@@ -40,11 +40,9 @@ export RG_NAME="rg-${BASE_NAME}-${ENVIRONMENT}"
 # globally unique.
 SHARED_RG_NAME="rg-${BASE_NAME}-shared"
 SHARED_ACR_NAME="$(echo "acr${BASE_NAME}" | tr '[:upper:]' '[:lower:]' | tr -d '-')"
-# Key Vault name for this environment, and the single source of truth for it:
-# provision-env.sh/teardown.sh probe the vault by this name, and infra/main.bicepparam
-# reads it back through readEnvironmentVariable('VAULT_NAME'), so the template
-# never rebuilds the name from baseName/environment. Keep in mind the name is
-# globally unique: changing BASE_NAME or ENVIRONMENT changes it, and a
+# Key Vault name for this environment. Provisioning passes this value into the
+# Bicep templates; teardown probes and purges the same name. Keep in mind the
+# name is globally unique: changing BASE_NAME or ENVIRONMENT changes it, and a
 # soft-deleted vault keeps the old name reserved until it is purged.
 VAULT_NAME="kv-${BASE_NAME}-${ENVIRONMENT}"
 COSMOS_ACCOUNT_NAME="cosmos-${BASE_NAME}-${ENVIRONMENT}"

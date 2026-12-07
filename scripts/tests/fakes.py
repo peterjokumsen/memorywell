@@ -172,25 +172,3 @@ class FakeSqlConn:
     @property
     def sql(self) -> str:
         return "\n".join(self.statements)
-
-
-class FakeRedis:
-    """ping() returns True and set() records keys, values and any TTL."""
-
-    def __init__(self, pong: bool = True) -> None:
-        self._pong = pong
-        self.store: dict[str, Any] = {}
-        self.set_calls: list[tuple[str, Any, int | None]] = []
-        self.ping_calls = 0
-
-    def ping(self) -> bool:
-        self.ping_calls += 1
-        return self._pong
-
-    def set(self, key: str, value: Any, ex: int | None = None) -> bool:
-        self.set_calls.append((key, value, ex))
-        self.store[key] = value
-        return True
-
-    def get(self, key: str) -> Any:
-        return self.store.get(key)

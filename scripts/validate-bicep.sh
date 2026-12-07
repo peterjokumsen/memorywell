@@ -2,11 +2,10 @@
 # Compile every Bicep file in infra/ to prove it builds, writing the compiled
 # JSON somewhere harmless.
 #
-# Why not just run `az bicep build --file infra/main.bicep` by hand: without
-# `--stdout`, bicep drops a .json file next to its source, so a validation run
-# litters infra/ with build artifacts. This script always passes `--stdout` and
-# redirects the result into --outdir (default build/bicep), mirroring the
-# source tree. infra/ stays source-only.
+# This repository has multiple Bicep entry points and modules. The script
+# compiles every Bicep and parameter file, passing `--stdout` so a validation
+# run does not litter infra/ with build artifacts. Compiled output is redirected
+# into --outdir (default build/bicep), mirroring the source tree.
 #
 # Usage: validate-bicep.sh [--outdir <dir>] [--skip-params]
 #   --outdir <dir>   where to put the compiled JSON (default: build/bicep)

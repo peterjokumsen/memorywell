@@ -2,9 +2,9 @@
 upsert that mirrors a Cosmos memory.
 
 Pure: FakeSqlConn records the SQL so the assertions are about statement shape
-rather than results. Live Postgres behaviour is verified manually
-(docs/phase-2/step-5.md) — notably the `\\d documents` listing, which recorded SQL
-cannot prove.
+rather than results. Live Postgres behavior is verified manually with
+`scripts/verify-seed.sh` — notably the `\\d documents` listing, which recorded
+SQL cannot prove.
 """
 
 import re
@@ -38,8 +38,8 @@ def test_postgres_schema_is_idempotent():
 def test_postgres_schema_uses_quoted_camelcase_identifiers():
     """Postgres folds unquoted identifiers to lowercase.
 
-    Phase 4a queries "chronicleId"; an unquoted CREATE TABLE makes the column
-    chronicleid and that query silently returns nothing. Same for createdAt.
+    Consumers expect the documented camelCase names; an unquoted CREATE TABLE
+    makes the columns lowercase. Same for createdAt.
     """
     conn = FakeSqlConn()
     seed.postgres_schema(conn)
@@ -50,7 +50,7 @@ def test_postgres_schema_uses_quoted_camelcase_identifiers():
 
 
 def test_postgres_schema_declares_vector_and_jsonb_columns():
-    """The two column types step-2.md specifies: vector(N) and jsonb."""
+    """The schema uses vector(N) and jsonb columns."""
     conn = FakeSqlConn()
     seed.postgres_schema(conn)
 
@@ -92,11 +92,11 @@ def test_seed_documents_uses_a_uuid_id():
     seed.seed_documents(conn, {"id": "mem-seed-1", "body": "a memory"})
 
     sql = conn.sql.upper()
-    assert "UUID" in sql, "documents.id is uuid per step-2.md"
+    assert "UUID" in sql, "documents.id is a UUID"
 
 
 def test_seed_documents_writes_null_embedding():
-    """No embedding at seed time: generation is Phase 4a via the change feed."""
+    """The seed leaves embedding empty for a future embedding pipeline."""
     conn = FakeSqlConn()
     seed.seed_documents(conn, {"id": "mem-seed-1", "body": "a memory"})
 

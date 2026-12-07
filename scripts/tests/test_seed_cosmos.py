@@ -1,12 +1,12 @@
 """Cosmos-facing tests for scripts/seed.py: client resolution, containers,
 upserts, and the seeded household.
 
-Pure: FakeCosmosDb stands in for the database. Live Cosmos behaviour — and the
-run-twice idempotency check against a real account — is verified manually
-(docs/phase-2/step-5.md).
+Pure: FakeCosmosDb stands in for the database. Live Cosmos behavior and the
+run-twice idempotency check against a real account are verified manually with
+`scripts/verify-seed.sh`.
 
-Role labels are not asserted, only counts: AGENTS.md describes the roles in
-prose, so the vocabulary is not pinned to string values until Phase 3.
+Role labels are not asserted, only counts; the current labels are described in
+`docs/UX.md`.
 """
 
 import json
@@ -15,7 +15,7 @@ import pytest
 import seed
 from fakes import FakeCosmosDb, FakePartitionKey
 
-# PLAN.md:63 — none | special-occasions | monthly | weekly.
+# UX.md cadence options: none | special-occasions | monthly | weekly.
 VALID_CADENCES = {"none", "special-occasions", "monthly", "weekly"}
 
 
@@ -152,7 +152,7 @@ def test_seed_cosmos_writes_four_contributors(seeded):
 
 
 def test_seed_cosmos_contributors_have_owner_managed_fields(seeded):
-    """contact / relation / status are owner-managed (PLAN.md:31-32)."""
+    """contact / relation / status are owner-managed contributor fields."""
     for doc in seeded.docs_in("contributors"):
         assert {"contact", "relation", "status"} <= set(doc), (
             f"contributor {doc.get('id')} missing owner-managed fields"
@@ -167,7 +167,7 @@ def test_seed_cosmos_contributors_have_per_chronicle_maps(seeded):
 
 
 def test_seed_cosmos_prompt_cadence_values_are_valid(seeded):
-    """PLAN.md:63 fixes the enum: none | special-occasions | monthly | weekly."""
+    """Cadence options: none | special-occasions | monthly | weekly."""
     for doc in seeded.docs_in("contributors"):
         for chronicle_id, cadence in doc.get("promptCadence", {}).items():
             assert cadence in VALID_CADENCES, (
@@ -179,7 +179,7 @@ def test_seed_cosmos_prompt_cadence_values_are_valid(seeded):
 def test_seed_cosmos_exercises_weekly_and_default_monthly(seeded):
     """The brief asks for one 'weekly' and one default 'monthly'.
 
-    monthly is the default per PLAN.md:63, so a seed that only ever sets
+    monthly is the default, so a seed that only ever sets
     'weekly' would not prove the default path works.
     """
     cadences = {
@@ -240,7 +240,7 @@ def test_created_at_is_an_iso_utc_string(seeded):
 
 
 def test_seed_cosmos_is_idempotent():
-    """Running twice leaves identical counts — the Step 5 verify check."""
+    """Running twice leaves identical counts — the read-only verify check."""
     names = ("households", "chronicles", "contributors", "memories")
     first = FakeCosmosDb(container_names=names)
     seed.seed_cosmos(first)

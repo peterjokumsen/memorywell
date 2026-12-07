@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# Run the Phase 2 seed verification (scripts/verify_seed.py) against the live
+# Run seed verification (scripts/verify_seed.py) against the live
 # environment. Read-only — it checks the seed, it cannot break it.
 #
 #   ./scripts/verify-seed.sh     verify; exit 0 all passed, 1 a check failed
 #
-# This is the executable form of the Verify checklist in
-# docs/phase-2/step-5.md. It cannot run in CI: it needs live Azure resources,
-# which are not free, so the phase briefs keep such checks manual and this
-# script exists to make them repeatable rather than to gate a PR.
+# It cannot run in CI: it needs live Azure resources, which are not free. This
+# wrapper makes the live-store checks repeatable without making them a PR gate.
 #
 # Why a wrapper instead of running the Python directly: verify_seed.py needs
 # COSMOS_ENDPOINT, COSMOS_DATABASE and VAULT_NAME, which common.sh derives from
@@ -22,8 +20,7 @@ usage() {
   cat <<EOF
 Usage: $0
 
-Verifies the Phase 2 seed against the live stores (Cosmos, Redis, Postgres)
-and checks the docs/phase-2/step-5.md Verify list. Read-only.
+Verifies the seed against the live Cosmos and PostgreSQL stores. Read-only.
 
 Exit codes:
   0  every check passed

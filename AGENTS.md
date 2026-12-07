@@ -27,7 +27,7 @@ duplicating its status or rules here.
 ## Commands
 
 - **Install:** `pnpm install` at the repository root. Install Python
-  dependencies with `pip install -r requirements.txt` in the relevant service.
+  dependencies from each service's requirements file.
 - **Web:** `cd apps/web && npm run build` (`tsc -b && vite build`);
   `cd apps/web && npm test` (single file:
   `npx vitest run src/components/Chat.test.tsx`);
@@ -37,17 +37,20 @@ duplicating its status or rules here.
 - **API:** `cd backends/api && pytest -q` (single file:
   `pytest -q tests/test_api.py`).
 - **BFF:** `cd bffs/web-bff && pytest -q`.
-- **Functions:** No test command is currently documented for
-  `backends/functions`.
-- **Scripts:** `cd scripts && pytest -q`.
+- **Functions:** From `backends/functions`, run
+  `pip install -r requirements-test.txt && pytest -q`.
+- **Scripts:** From `scripts`, run
+  `pip install -r seed-requirements.txt && pytest -q`.
 - **API types:** `cd libs/api-types && npm run generate` (requires the BFF on
   port `7071`).
 - **Python lint/format:** Run `ruff check .` and `ruff format .` from the
   relevant Python service.
 - **Docs:** `pnpm docs:dup`.
-- **Phase checks:** Run applicable `pytest` and Ruff checks,
-  `./scripts/validate-bicep.sh`, `bash -n scripts/*.sh`, and
-  `./scripts/check-logging.sh`.
+- **Pre-commit:** `pre-commit run --all-files`.
+- **Phase checks:** Run affected tests and builds, `ruff check .`,
+  `./scripts/validate-bicep.sh`, `bash -n` on shell scripts,
+  `shellcheck --severity=warning scripts/*.sh`,
+  `./scripts/check-logging.sh`, and `pnpm docs:dup`.
 - **Development:** `pnpm dev:all` (Cosmos, Azurite, BFF, and web); or
   `pnpm dev:cosmos`, `pnpm dev:azurite`, `pnpm dev:bff`, and `pnpm dev:web`.
 

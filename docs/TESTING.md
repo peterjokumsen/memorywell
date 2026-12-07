@@ -6,6 +6,20 @@ automated test. Current delivery status and exact validation commands belong in
 the active phase brief and step documents; service test commands are listed in
 the repository's `AGENTS.md`.
 
+## Continuous integration coverage
+
+`.github/workflows/ci.yml` currently runs:
+
+- pre-commit hooks across all files
+- pytest for `backends/api`, `bffs/web-bff`, `backends/functions`, and `scripts`
+- React app tests, build, and oxlint
+- Bicep build and formatting checks
+- Bash syntax, ShellCheck, shell logging self-checks, and docs duplication
+
+`apps/web-angular` has local test and build commands but no dedicated CI job.
+Live Azure integration checks, including `scripts/verify-seed.sh`, require
+credentials/resources and are not run in CI.
+
 ## Agent behavior
 
 - **Prompter:** Questions use relevant chronicle context, avoid repeating recent

@@ -5,22 +5,26 @@
 Reduce idle hosting cost while keeping the application available; some compute
 may scale to zero.
 
-## Changes
+## Hosting configuration
 
-- Web on Azure Static Web Apps (free tier) — replaces App Service.
-- Drop Redis in prod (remove redis module usage / conditional).
-- Scale-to-zero Container App API (min replicas 0).
-- Functions on Flex Consumption (no always-ready).
-- Log Analytics daily cap.
-- Cheapest OpenAI model in params.
-- Budget alert module.
+- `infra/containerapp.bicep` defines the Static Web App and Container App. The
+  Container App scales from zero to one replica.
+- `infra/functions.bicep` deploys Functions on Flex Consumption.
+- The Log Analytics workspace has a 1 GB daily ingestion quota.
+- The current Bicep deployment does not define Redis. The Phase 2 roadmap's
+  Redis entry was not implemented in the current templates.
+- Budget-related modules exist, but verify whether the active deployment entry
+  point invokes them before assuming an alert is deployed.
+
+The templates describe configuration, not the live state of every Azure
+environment. `scripts/publish-web.sh` deploys the frontend to Static Web Apps;
+`scripts/provision-env.sh` applies the environment Bicep templates.
 
 ## Cost and safety guardrails
 
 - Cost strategy favors Cosmos DB serverless, scale-to-zero compute, Functions
   Flex Consumption without always-ready instances, and a Log Analytics daily
-  cap. Phase 9 also targets removing Redis from production; check the deployed
-  configuration before assuming any of these settings are active.
+  cap. Redis is not part of the current Bicep deployment.
 - The earlier **~$50–90/month while running** figure is a planning estimate,
   not measured or guaranteed current spend. Use Azure cost data and the budget
   alert for current estimates.

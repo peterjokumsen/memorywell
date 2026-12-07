@@ -2,9 +2,9 @@
 # Container image build, push, and optional Container App update.
 # Run after a successful Bicep deployment (provision-env.sh or provision-all.sh).
 #
-# A container is a directory directly under $ROOT that carries a container.json
-# manifest. The manifest is the source of truth for how the directory maps onto
-# an image and (optionally) a Container App:
+# A container project under $ROOT that carries a container.json manifest. The
+# manifest is the source of truth for how the directory maps onto an image and
+# (optionally) a Container App:
 #
 #   {
 #     "image": "api",              // ACR repository name (default: directory name)
@@ -88,7 +88,7 @@ IMAGE_TAG="${ENVIRONMENT}-$(date -u +%Y%m%d-%H%M%S)-publish"
 export IMAGE_TAG
 
 # --- Discover containers (manifest-driven) ---
-# A "container" is a directory directly under $ROOT with a container.json.
+# A "container" is a project directory under $ROOT with a container.json.
 # Dockerfiles alone are deliberately not enough: silently picking up a stray
 # Dockerfile (web/, a scratch directory) is how a publish script builds the
 # wrong thing.
@@ -105,7 +105,7 @@ BRUNO_VARS=()
 declare -A SEEN_IMAGES=()
 shopt -s nullglob
 
-for manifest in "$ROOT"/*/container.json; do
+for manifest in "$ROOT"/*/container.json "$ROOT"/*/*/container.json; do
   container_dir="$(dirname "$manifest")"
   name="$(basename "$container_dir")"
 
@@ -202,7 +202,9 @@ for manifest in "$ROOT"/*/container.json; do
 done
 
 # Report Dockerfiles that no manifest claims, so nothing is silently ignored.
-for dockerfile in "$ROOT"/*/[Dd]ockerfile "$ROOT"/*/Dockerfile.*; do
+for dockerfile in \
+  "$ROOT"/*/[Dd]ockerfile "$ROOT"/*/Dockerfile.* \
+  "$ROOT"/*/*/[Dd]ockerfile "$ROOT"/*/*/Dockerfile.*; do
   container_dir="$(dirname "$dockerfile")"
   if [[ ! -f "$container_dir/container.json" ]]; then
     warn "  Ignoring ${dockerfile#"$ROOT"/}: no container.json manifest"
@@ -211,12 +213,12 @@ done
 
 if [[ ${#ONLY[@]} -gt 0 && ${#DIRS[@]} -eq 0 ]]; then
   error "No container matched: ${ONLY[*]}"
-  error "Available: $(for m in "$ROOT"/*/container.json; do basename "$(dirname "$m")"; done | tr '\n' ' ')"
+  error "Available: $(for m in "$ROOT"/*/container.json "$ROOT"/*/*/container.json; do basename "$(dirname "$m")"; done | tr '\n' ' ')"
   exit 1
 fi
 
 if [[ ${#DIRS[@]} -eq 0 ]]; then
-  error "No containers discovered (no container.json under a direct subdirectory of $ROOT)"
+  error "No containers discovered (no container.json under a supported project directory in $ROOT)"
   exit 1
 fi
 

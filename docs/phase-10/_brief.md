@@ -4,13 +4,14 @@
 
 Audit the repository for misalignment between documented intent and the
 implementation, reconcile documentation with current repository facts, and
-capture follow-ups. Remove AI-200 exam framing while retaining accurate
-architecture and product decisions.
+capture follow-ups. Remove exam-oriented learning language while retaining
+accurate architecture and product decisions.
 
 ## Status
 
-In progress. The initial repository inventory and realignment report are
-available; the checklist below is the source of truth for remaining work.
+Checklist complete; ready for human validation and PR merge. Remaining
+deployment, product, security, and CI coverage follow-ups are recorded in
+`docs/REALIGNMENT_REPORT.md` and do not block this phase.
 
 ## Prerequisites
 
@@ -23,13 +24,13 @@ Phases 1–7 and 9 complete; Phase 8 is intentionally skipped.
 - [x] Split roadmap, as-built architecture, UX intent, and verification
       scenarios into focused documents; move cost guidance to `HOSTING.md` and
       update documentation pointers.
-- [ ] Audit documentation against the implementation and record discrepancies
+- [x] Audit documentation against the implementation and record discrepancies
       and follow-ups.
-- [ ] Audit process documentation against CI, provisioning, development
+- [x] Audit process documentation against CI, provisioning, development
       scripts, and test commands.
-- [ ] Remove remaining AI-200 exam framing while preserving accurate
+- [x] Remove remaining exam-oriented project framing while preserving accurate
       architecture facts.
-- [ ] Apply agreed small realignment fixes and finalize the realignment report.
+- [x] Apply agreed small realignment fixes and finalize the realignment report.
 
 ## Steps
 

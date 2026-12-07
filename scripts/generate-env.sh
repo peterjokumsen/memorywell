@@ -137,7 +137,7 @@ success "  Generated 32-character password (not shown)."
 
 step "Resolving signed-in user for Cosmos data-plane access..."
 # A service principal has no signed-in user; the grant is optional, so an
-# empty value is valid and main.bicepparam treats it as "skip".
+# empty value is valid and skips the optional developer-principal role grant.
 if DEVELOPER_OBJECT_ID="$(az ad signed-in-user show --query id -o tsv 2>/dev/null)" && [[ -n "$DEVELOPER_OBJECT_ID" ]]; then
   success "  Cosmos principal: $DEVELOPER_OBJECT_ID"
 else

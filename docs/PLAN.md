@@ -42,9 +42,9 @@ product experience and architecture live in their focused documents.
    undocumented or later-phase scope.
 3. Agent validates each step and records `## What changed`, `## Why`,
    `## ELI5`, and `## Validate` in its `step-x.md`. Run the applicable local
-   gates (`pytest`, Ruff, `./scripts/validate-bicep.sh`,
-   `bash -n scripts/*.sh`, and `./scripts/check-logging.sh`) and resolve
-   failures before handoff.
+   repository gates: pre-commit, affected tests/builds, Ruff, Bicep
+   build/formatting, shell syntax and ShellCheck, logging self-check, and
+   documentation duplication check. Resolve failures before handoff.
 4. Agent opens one PR for the whole phase and stops for human validation. The
    agent never merges and does not silently revert human edits; the human
    validates, may adjust the work, and merges the PR when satisfied.
@@ -52,7 +52,7 @@ product experience and architecture live in their focused documents.
 | #           | Phase                       | Contents                                                                                                                                                                                                                                       |
 | ----------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1           | Foundation                  | Bicep: shared resource group (ACR shared across envs; AppConfig deferred for cost/value — returns with Phase 4 keys) + env resource group with Log Analytics, Key Vault; skeleton API deployed to Container Apps (revision management day one) |
-| 2           | Data layer                  | Cosmos DB (chronicles/contributors/invites/memories/flags, indexing policy + vector), Postgres/pgvector, Managed Redis; multi-owner + alias fields; seed script                                                                                |
+| 2           | Data layer                  | Cosmos DB containers and vector index; PostgreSQL/pgvector; multi-owner + alias fields; seed script. Redis is not in the current Bicep deployment.                                                                                             |
 | 3           | Messaging                   | Service Bus queue/topic/DLQ (`memory.recorded`, `memory.flagged`, `alias.*`), Event Grid custom events, Functions (timer + SB + change feed + HTTP claim)                                                                                      |
 | 4a          | Prompter                    | Persona system prompts, RAG question generation with alias injection + cadence filter, single-shot follow-ups; multi-turn fields written but gated off                                                                                         |
 | 4b          | Curator                     | Metadata extraction + structured alias-intent output, canonical write + embedding wiring, conversation API                                                                                                                                     |
@@ -61,8 +61,8 @@ product experience and architecture live in their focused documents.
 | 6           | Voice/photo pipeline        | Blob (tiering, compressed formats) -> Service Bus -> STT -> transcript back to Cosmos                                                                                                                                                          |
 | 7           | Observability               | OpenTelemetry end-to-end, KQL workbook (incl. flag rate), DLQ alert                                                                                                                                                                            |
 | 8 - skipped | Productization              | Multi-household invites, milestone grouping polish, digest generation, JSON export / physical-book stub; freemium noted as future, out of scope                                                                                                |
-| 9           | Cheap, always-on hosting    | SWA free for web; drop Redis in prod; scale-to-zero API; Flex Consumption Functions; Log Analytics cap; cheapest OpenAI model; budget alert.                                                                                                   |
-| 10          | Review & realignment        | Audit functionality/processes, reconcile docs with code, drop AI-200 exam framing, capture follow-ups.                                                                                                                                         |
+| 9           | Low-cost hosting            | SWA for web; scale-to-zero Container App; Flex Consumption Functions; Log Analytics cap and budget controls. Redis is not in the current Bicep deployment.                                                                                     |
+| 10          | Review & realignment        | Audit functionality and processes, reconcile documentation with code, and capture follow-ups.                                                                                                                                                  |
 | 11          | Overview UX                 | Household/chronicle overview dashboard UX (scope to be clarified).                                                                                                                                                                             |
 | 12          | Data durability and backups | Cosmos continuous backup; Postgres automated backups; Blob soft delete + versioning; TTL on transient docs; backup-verify script; RPO/RTO.                                                                                                     |
 | 13          | Quality control             | Application works in dev environment and have a plan in place for deploying to production                                                                                                                                                      |

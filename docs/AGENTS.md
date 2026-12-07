@@ -2,6 +2,11 @@
 
 Consolidated from Phases 4a–4c.
 
+This is a behavior summary for the Prompter, Curator, and Guardian. Their API
+logic lives in `backends/api`; the status of Service Bus/Event Grid handlers and
+end-to-end wiring is tracked in [`EVENTS.md`](EVENTS.md). Do not infer that a
+provisioned trigger or subscription implements the behavior described below.
+
 ## Execution mode
 
 Phase documentation (brief + step docs) is authored during planning. Once

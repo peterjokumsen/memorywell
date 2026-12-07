@@ -21,6 +21,6 @@ if [[ -z "$BFF_APP_NAME" ]]; then
 fi
 
 step "Publishing BFF to $BFF_APP_NAME..."
-cd "$ROOT/bff"
+cd "$ROOT/bffs/web-bff"
 func azure functionapp publish "$BFF_APP_NAME" --python
 echo "Published BFF"
