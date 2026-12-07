@@ -1,23 +1,20 @@
-"""Config, credentials and cache tests for scripts/seed.py.
+"""Configuration, credentials, and drift checks for scripts/seed.py.
 
 Store-specific tests live next door: test_seed_cosmos.py, test_seed_postgres.py.
 What stays here is the cross-cutting part — reading the environment, fetching
-secrets from Key Vault, pinging the cache — plus the drift guards, which compare
-seed.py against infra/ files that no store test would otherwise open.
+secrets from Key Vault, and drift guards that compare seed.py against infra/
+files that no store-specific test would otherwise open.
 
 Pure only: no Azure, no network, no database. Anything that needs a live store
-belongs in the Step 5 manual Verify checklist (docs/phase-2/step-5.md), not here
-— it cannot run in CI, which has no credentials, and the resources are not free.
+belongs in the manual verification procedure, not here — CI has no Azure
+credentials and live resources are not free.
 
-Four of these are drift guards rather than behaviour tests: 1536 is recorded in
-three places, the secret names in two, and the Redis and Postgres URL formats
-are decided in infra. Nothing else catches any of them drifting apart.
+These drift guards pin the embedding dimensions, secret name, and PostgreSQL
+connection-string format across the seed and infrastructure definitions.
 
-Two things deliberately NOT asserted, because nothing in the repo pins them:
-  - the exact role strings (AGENTS.md says "N owners + Full Contributor +
-    Observer" in prose, not as enum values) — assert counts, not labels;
-  - the exact Redis key name — assert that *a* key was written.
-Pin them once Phase 3 settles the vocabulary, then tighten.
+One thing is deliberately not asserted because the role vocabulary is not yet
+formalized; tests assert contributor counts rather than exact role strings.
+Pin the role vocabulary once it is formalized, then tighten.
 """
 
 import re
@@ -47,8 +44,8 @@ def test_embedding_dims_match_cosmos_vector_index():
 
     assert seed.EMBEDDING_DIMS == cosmos_dims, (
         f"seed.EMBEDDING_DIMS is {seed.EMBEDDING_DIMS} but {COSMOS_BICEP.name} "
-        f"declares dimensions: {cosmos_dims}. Change both, and record the "
-        f"decision in docs/phase-2/step-1.md."
+        f"declares dimensions: {cosmos_dims}. Change both and document the "
+        f"decision in the relevant architecture documentation."
     )
 
 
@@ -72,8 +69,8 @@ def test_secret_names_match_common_sh():
     """seed.SECRET_* must equal the names common.sh feeds to Bicep.
 
     The secret names are written in two places by design: constants here, and
-    assignments in common.sh that main.bicepparam reads into platform.bicep and
-    on to secret.bicep / containerapp.bicep. Keeping the seed on constants (not
+    assignments in common.sh that provisioning passes to Bicep and on to
+    secret.bicep / containerapp.bicep. Keeping the seed on constants (not
     env lookups) means nothing can redirect it at a different secret at runtime,
     but it also means the two copies can drift.
 
@@ -100,7 +97,7 @@ def test_postgres_secret_is_a_url_not_an_ado_connection_string():
     succeeded.
 
     postgres.bicep builds the string; this pins the scheme so the two agree, the
-    same guard as the Redis URL above.
+    same guard as the generated deployment secret.
     """
     postgres_bicep = (REPO_ROOT / "infra" / "modules" / "postgres.bicep").read_text()
 

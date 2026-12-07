@@ -1,6 +1,6 @@
 """Cosmos change feed stub for the ``memories`` container.
 
-Every new or updated memory document lands here. Phase 4b turns this into
+Every new or updated memory document lands here. The planned behavior is
 embedding generation + cache refresh; for now it only proves the change-feed
 processor is wired to the container and its lease container.
 

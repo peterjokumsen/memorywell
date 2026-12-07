@@ -1,7 +1,7 @@
-"""Phase 2 seed: Postgres schema + one household of sample data.
+"""Seed the PostgreSQL schema and one household of sample data.
 
-Idempotent. Running it twice leaves identical row counts in Cosmos, Postgres
-and Redis, which is what the Step 5 verify check relies on.
+Idempotent. Running it repeatedly keeps stable row counts in Cosmos and
+PostgreSQL, which the read-only verification script checks.
 
 Usage:
     source scripts/common.sh && .venv/bin/python scripts/seed.py
@@ -11,7 +11,7 @@ COSMOS_DATABASE and VAULT_NAME from the environment rather than deriving
 them, so the shell stays the single source of truth for resource names.
 
 Credentials come from Key Vault via DefaultAzureCredential — never from .env
-and never from a literal in this file. See docs/phase-2/step-5.md.
+and never from a literal in this file.
 """
 
 from __future__ import annotations
@@ -39,13 +39,13 @@ from psycopg.types.json import Json
 # and deliberately NOT read from the environment: routing them through
 # require_env would imply they are tunable, which is exactly the drift the
 # COSMOS_DATABASE comment in common.sh warns about. scripts/common.sh owns the
-# same two names for the Bicep side (main.bicepparam -> _types.bicep ->
-# platform.bicep -> secret.bicep); the drift test in tests/test_seed.py fails if
-# these two ever diverge.
+# same two names for the Bicep side, passed by scripts/common.sh into the
+# environment deployment; the drift test in tests/test_seed.py fails if these
+# two ever diverge.
 SECRET_POSTGRES = "postgres-connection-string"
 
-# Step 2 fixed this at 1536 to match the Cosmos memories vector index
-# (docs/phase-2/step-1.md). Changing one side means changing both.
+# Fixed at 1536 to match the Cosmos memories vector index documented in
+# `docs/DB_SCHEMA_CURRENT.md`. Changing one side means changing both.
 EMBEDDING_DIMS = 1536
 
 # Fixed ids, not generated: an upsert keyed on a stable id is what makes the
@@ -78,9 +78,7 @@ def _contributors() -> list[dict]:
     (contact, relation, status) and contributor-managed (displayAlias,
     promptCadence, per chronicle).
 
-    Role strings are NOT pinned by any test: AGENTS.md describes the roles in
-    prose, so these are the labels used here and Phase 3 may settle them into an
-    enum. The tests assert counts, not labels.
+    Role strings are not pinned by tests; the tests assert counts, not labels.
 
     Cadence values are the PLAN.md enum: none | special-occasions | monthly |
     weekly, with monthly the default. The mix deliberately includes a 'weekly'
@@ -178,16 +176,16 @@ def resolve_secrets() -> dict[str, str]:
 def postgres_schema(conn: psycopg.Connection) -> None:
     """Create the vector extension and `documents` table if absent.
 
-    Schema is fixed by docs/phase-2/step-2.md — copy it, do not redesign it:
+    Schema is documented in docs/DB_SCHEMA_CURRENT.md:
 
         id uuid pk, chronicleId, contributorId, topic, createdAt,
         embedding vector(1536), metadata jsonb
 
     Two things that spec implies and that are easy to miss:
       - camelCase identifiers need quoting ("chronicleId"), because Postgres
-        folds unquoted names to lowercase and Phase 4a queries the quoted form.
-      - CREATE EXTENSION vector is required, not optional: step 2's
-        azure.extensions allowlist makes the extension permitted, not installed.
+        folds unquoted names to lowercase.
+      - CREATE EXTENSION vector is required: the Azure `azure.extensions`
+        allowlist permits the extension but does not install it.
 
     IF NOT EXISTS on both statements keeps this idempotent and lets a torn-down
     Postgres heal itself the next time the seed runs.
@@ -224,12 +222,11 @@ def seed_documents(conn: psycopg.Connection, memory: dict) -> None:
     The id is uuid5(namespace, cosmos_doc_id), NOT uuid4(): it has to be stable
     across runs for ON CONFLICT to ever fire. A fresh uuid4 each run would never
     collide, so every seed would append another row and the "run it twice, counts
-    match" check in docs/phase-2/step-5.md would fail. Deterministic id, derived
-    from the Cosmos id, gives both properties at once.
+    match" check in verify_seed.py would fail. A deterministic ID derived from
+    the Cosmos ID gives both properties at once.
 
-    `embedding` is left NULL and is not touched by the upsert: Phase 4a fills it
-    via the change feed, and re-running the seed afterwards must not wipe the
-    vectors that phase generated.
+    `embedding` is left NULL and is not touched by the upsert. A future
+    embedding pipeline can populate it without the seed wiping generated vectors.
     """
     doc_id = uuid.uuid5(uuid.NAMESPACE_URL, memory["id"])
     # Read straight through as the ISO string it already is. createdAt is a
@@ -266,10 +263,9 @@ def seed_documents(conn: psycopg.Connection, memory: dict) -> None:
 
 # --- Cosmos -----------------------------------------------------------------
 
-# Partition keys, mirrored from infra/modules/cosmos.bicep (Step 1). Only used on
-# the create path, which normally does not run: provision-env.sh creates all nine.
-# Kept here so the seed still works against a fresh account, and asserted against
-# cosmos.bicep by the drift test so the two cannot diverge.
+# Business-container partition keys, mirrored from infra/modules/cosmos.bicep.
+# Only used on the create fallback path: Bicep provisions these containers, plus
+# the separate `leases` container used by the change-feed extension.
 CONTAINER_PARTITION_KEYS = {
     "households": "/id",
     "chronicles": "/householdId",
@@ -365,7 +361,7 @@ def seed_cosmos(db) -> dict:
     # One timestamp for the whole seed, and a string rather than a datetime —
     # see now_iso(). Re-running produces a new value, which the upsert then
     # overwrites; that is the intent, not a violation of the idempotency rule
-    # (which is about row counts, and what step-5.md verifies).
+    # (which is about row counts, and what verify_seed.py verifies).
     now = now_iso()
 
     upsert(
@@ -422,7 +418,7 @@ def count_items(db, container_name: str) -> int:
 
     A COUNT query rather than reading the items: the seed runs against a
     container that may hold real data, and this is only here to print the
-    counts step-5.md verifies. The cross-partition flag is required — the
+    counts verify_seed.py checks. The cross-partition flag is required — the
     containers partition on /chronicleId or /householdId, so a plain query would
     only see one partition and undercount.
 
@@ -450,8 +446,8 @@ def main() -> None:
     seed_cosmos runs first so its memory doc is available to mirror into
     Postgres without rebuilding it.
 
-    Counts at the end are the verify evidence for docs/phase-2/step-5.md, so
-    print them — but never print a connection string or secret value.
+    Counts at the end are useful verification evidence, so print them — but
+    never print a connection string or secret value.
     """
     secrets = resolve_secrets()
     cosmos_client, database_name, _ = resolve_cosmos()

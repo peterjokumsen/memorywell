@@ -1,22 +1,21 @@
-"""Read-only verification of the Phase 2 seed, against the live stores.
+"""Read-only verification of the seed against the live stores.
 
-Covers the Verify checklist in docs/phase-2/step-5.md, which is otherwise a list
-of things to go and look at. Run it through scripts/verify-seed.sh, which
-sources common.sh first:
+Verifies the seeded Cosmos and PostgreSQL state. Run it through
+scripts/verify-seed.sh, which sources common.sh first:
 
     ./scripts/verify-seed.sh
 
-Read-only: it reads the seeded documents, PINGs Redis and selects from
-`documents`. It never writes, so it is safe to run against a live environment
-and cannot be the thing that broke the seed it is checking.
+Read-only: it reads the seeded documents and selects from `documents`. It never
+writes, so it is safe to run against a live environment and cannot be the thing
+that broke the seed it is checking.
 
 Prints no secret values. Connection strings come from Key Vault through the same
 resolve_secrets() the seed uses and go straight into the clients; only derived
 facts (counts, column names, PING) reach stdout.
 
 Nothing here runs in CI. It needs live Azure resources, which are not free, so
-like every manual check in the phase briefs it stays out of pytest; the pure
-tests in scripts/tests/ cover the parts that can be.
+it stays out of pytest; the pure tests in scripts/tests/ cover the parts that
+can be.
 """
 
 from __future__ import annotations
@@ -27,10 +26,8 @@ import uuid
 import psycopg
 import seed
 
-# The column list step-2.md specifies, in order, as information_schema reports
-# it. Postgres preserves the case of quoted identifiers, so "chronicleId" comes
-# back camelCase — and an unquoted CREATE TABLE would have produced "chronicleid",
-# which is the failure the quoting exists to prevent.
+# Postgres preserves the case of quoted identifiers, so "chronicleId" comes
+# back camelCase. An unquoted CREATE TABLE would produce "chronicleid".
 EXPECTED_COLUMNS = [
     ("id", "uuid"),
     ("chronicleId", "text"),
@@ -41,7 +38,7 @@ EXPECTED_COLUMNS = [
     ("metadata", "jsonb"),
 ]
 
-# PLAN.md:63 — none | special-occasions | monthly | weekly.
+# UX.md cadence options: none | special-occasions | monthly | weekly.
 VALID_CADENCES = {"none", "special-occasions", "monthly", "weekly"}
 
 MULTI_TURN_FIELDS = ("promptId", "parentMemoryId", "turnCount", "conversationId")
@@ -124,7 +121,7 @@ def verify_cosmos(db) -> None:
         if cadence not in VALID_CADENCES
     }
     check(
-        "every promptCadence is a PLAN.md enum value",
+        "every promptCadence is a documented cadence value",
         not bad_cadences,
         f"unexpected {sorted(bad_cadences)}",
     )
@@ -161,7 +158,7 @@ def verify_postgres(url: str) -> None:
             "WHERE table_name = 'documents' ORDER BY ordinal_position"
         ).fetchall()
         check(
-            f"\\d documents matches step-2.md ({len(EXPECTED_COLUMNS)} columns)",
+            f"documents schema matches DB_SCHEMA_CURRENT.md ({len(EXPECTED_COLUMNS)} columns)",
             [tuple(row) for row in columns] == EXPECTED_COLUMNS,
             f"got {[tuple(row) for row in columns]}",
         )
@@ -178,7 +175,7 @@ def verify_postgres(url: str) -> None:
 
         extensions = {row[0] for row in conn.execute("SELECT extname FROM pg_extension")}
         check(
-            "vector extension still installed (step-2.md allowlist not regressed)",
+            "vector extension is installed",
             "vector" in extensions,
             f"extensions={sorted(extensions)}",
         )
@@ -198,7 +195,7 @@ def verify_postgres(url: str) -> None:
 
 
 def main() -> int:
-    print("Phase 2 seed verification (read-only)")
+    print("Seed verification (read-only)")
     client, database_name, _ = seed.resolve_cosmos()
     db = client.get_database_client(database_name)
     secrets = seed.resolve_secrets()

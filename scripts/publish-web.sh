@@ -16,7 +16,7 @@ fi
 step "Acquiring SWA token..."
 TOKEN="$(az staticwebapp secrets list --name "web-$BASE_NAME" --resource-group "$RG_NAME" --query properties.apiKey -o tsv)"
 
-cd "$ROOT/web"
+cd "$ROOT/apps/web"
 step "Building web..."
 npm ci
 npm run build

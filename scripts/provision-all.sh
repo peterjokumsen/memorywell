@@ -73,10 +73,16 @@ if ! run "$SCRIPT_DIR/provision-shared.sh" "${shared_args[@]}"; then
   exit 1
 fi
 
-if [[ "$BICEP_ONLY" == "0" ]]; then
+if [[ "$BICEP_ONLY" == "0" && "$ACTION" == "create" && "$DEPLOYMENT_MODE" != "databases" ]]; then
   step "Publishing containers..."
-  # publish-containers.sh renders no Bicep, so --action does not apply.
-  run "$SCRIPT_DIR/publish-containers.sh"
+  # Publish a unique tag before deploying the Container App so Bicep receives
+  # the image string that will create its revision.
+  APP_IMAGE_TAG="${ENVIRONMENT}-$(date -u +%Y%m%d-%H%M%S)-deploy"
+  run "$SCRIPT_DIR/publish-containers.sh" --tag "$APP_IMAGE_TAG"
+  IMAGE="$(login_server)/api:$APP_IMAGE_TAG"
+  export IMAGE
+elif [[ "$ACTION" == "what-if" ]]; then
+  info "Skipping container publication for what-if."
 fi
 
 step "Provisioning environment resources..."

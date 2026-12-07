@@ -1,4 +1,12 @@
-This is a beautiful concept-essentially a "digital time capsule" or a "collaborative legacy journal." By shifting the focus from a solo parenting task to a multi-generational shared experience, you turn a storage tool into a living family heirloom.
+# Initial product idea
+
+This is the original concept note, not the current product or implementation
+specification. See [`UX.md`](UX.md) for the current experience intent and
+phase briefs for delivery scope.
+
+The concept is a "digital time capsule" or a "collaborative legacy journal."
+By shifting the focus from a solo parenting task to a multi-generational shared
+experience, the product turns a storage tool into a living family heirloom.
 Here is a breakdown of how to approach this from a product and feature perspective:
 
 1. The Core Concept: "The Circle of Care"

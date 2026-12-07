@@ -1,4 +1,4 @@
-"""Tests for scripts/seed.py main(): the wiring between the three stores.
+"""Tests for scripts/seed.py main(): the wiring between Cosmos and PostgreSQL.
 
 main() is the one function with no store-specific test, and it is where the
 seed's cross-store mistakes land: it is the only caller of resolve_secrets,
@@ -68,9 +68,8 @@ def wired(monkeypatch):
     return {"db": db, "connections": connections}
 
 
-def test_main_seeds_all_three_stores(wired):
-    """A run that completes the whole seed: Cosmos documents, a Postgres row,
-    a Redis key."""
+def test_main_seeds_cosmos_and_postgres(wired):
+    """A run that completes the seed: Cosmos documents and a PostgreSQL row."""
     seed.main()
 
     assert wired["db"].count_in("memories") == 1
@@ -78,7 +77,7 @@ def test_main_seeds_all_three_stores(wired):
 
 
 def test_main_reports_a_count_per_container(wired, capsys):
-    """step-5.md verifies by reading these lines, so the counts are evidence
+    """verify_seed.py checks these counts, so the output is evidence
     and must cover every seeded container."""
     seed.main()
 

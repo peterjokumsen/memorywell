@@ -5,7 +5,7 @@ endpoint is anonymous by necessity: a browser following a magic link cannot
 supply a function key.
 
 The stub only checks that a token is present. Real claim logic — single-use
-enforcement, expiry, and writing household membership — lands in Phase 5/8.
+enforcement, expiry, and writing household membership — is not implemented.
 
 Registered as a blueprint in ``function_app.py``: a trigger module that is not
 registered there never reaches the host's route table.

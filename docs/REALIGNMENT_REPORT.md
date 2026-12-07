@@ -1,0 +1,77 @@
+# Realignment report (Phase 10)
+
+## Inventory
+
+- Frontends: `apps/web`, `apps/web-angular`
+- Services: `backends/api`, `backends/functions`, `bffs/web-bff`
+- Shared types: `libs/api-types`
+- Operations: `scripts/`, `infra/`, `.github/workflows/`, and `bruno/`
+- Documentation: `docs/` and the repository `README.md` / `AGENTS.md`
+
+## Documentation drift findings
+
+- The root README and roadmap carried obsolete phase status and process
+  descriptions. `PLAN.md` now owns the roadmap/phase contract and no longer
+  duplicates task status.
+- Workspace, infrastructure, BFF, and data-store docs named old paths or
+  services (including a .NET backend and Redis) not present in the current
+  workspace/templates. These were reconciled against package metadata, source,
+  Bicep, and scripts.
+- Event, media, and observability docs described planned end-to-end flows as
+  implemented. They now distinguish provisioned resources from handlers that
+  remain stubs.
+- Detailed UX, as-built architecture, hosting/cost, and verification material
+  was separated from `PLAN.md` into focused documents.
+- Exam-oriented wording was removed from the project overview and roadmap.
+
+## Process audit and fixes
+
+- CI previously omitted the existing Functions tests and React lint check. A
+  test-only Functions requirements file and CI job were added; the web job now
+  runs oxlint.
+- The Functions test imported a removed `http_admin` module. It now tests the
+  current invite-claim stub.
+- Publish scripts referenced obsolete `web/`, `bff/`, and `functions/` paths.
+  They now target `apps/web`, `bffs/web-bff`, and `backends/functions`.
+- Container discovery only searched top-level directories and missed
+  `backends/api`. Discovery now includes nested project manifests.
+- Full provisioning now tags and passes the built API image into the Container
+  App deployment. Bicep-only and what-if runs skip code/image publication;
+  provisioning modes are supported by both orchestration scripts.
+- Seed and test comments referenced Redis and phase-step documents that no
+  longer exist. They now describe the Cosmos/PostgreSQL implementation and its
+  current verification docs.
+- The CI teardown instructions now match the workflow's `SHARED_LOCK` default
+  and current naming/configuration behavior.
+
+## Validation
+
+- API pytest: **31 passed, 1 skipped**
+- BFF pytest: **1 passed**
+- Functions pytest: **2 passed**
+- Scripts pytest: **44 passed**
+- React Vitest: **26 passed**; build passed; oxlint passed with two existing
+  fast-refresh warnings
+- Angular Vitest: **2 passed**; build passed
+- Bicep validation: **34 files compiled**
+- `pre-commit run --all-files`: passed
+- Bash syntax, ShellCheck, and `scripts/check-logging.sh`: passed
+- Documentation duplication check: **0 clones**
+- Local Markdown link check and `git diff --check`: passed
+
+## Follow-ups
+
+- `apps/web-angular` has local tests/builds but no dedicated CI job.
+- Several event-driven Functions handlers and Event Grid routes are still
+  stubs; see `EVENTS.md` and `VOICE_PHOTO_PIPELINE.md`. The docs do not claim
+  those flows are end-to-end.
+- The BFF currently allows anonymous HTTP access and wildcard CORS. Production
+  authorization and an explicit CORS policy remain requirements.
+- Direct `provision-env.sh` runs use the configured `IMAGE` or the template's
+  sample-image default. The full `provision-all.sh` path builds and supplies the
+  API image.
+- A full `--action what-if` cascade depends on `.provision-outputs.json` from a
+  prior foundation deployment; a clean environment cannot preview every
+  dependent template in one pass yet.
+- Live Azure verification remains manual because it requires credentials and
+  billable resources.

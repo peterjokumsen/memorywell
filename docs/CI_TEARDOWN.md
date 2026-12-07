@@ -165,14 +165,16 @@ Add **variables** (Settings → Secrets and variables → Actions → Variables 
 
 `SHARED_LOCK` controls what happens to `rg-<base>-shared` (the ACR):
 
-| `SHARED_LOCK`                   | Scheduled nightly run | Manual run with `delete_shared: false` |
-| ------------------------------- | --------------------- | -------------------------------------- |
-| `true`                          | kept                  | kept                                   |
-| anything else (default:`false`) | deleted               | kept                                   |
-| any + `delete_shared: true`     | —                     | deleted                                |
+| `SHARED_LOCK`                     | Scheduled nightly run | Manual run with `delete_shared: false` |
+| --------------------------------- | --------------------- | -------------------------------------- |
+| `true` (the workflow default)     | kept                  | kept                                   |
+| anything else                     | deleted               | deleted                                |
+| any value + `delete_shared: true` | —                     | deleted                                |
 
-Since ACR has a cost, for now keeping this at `false` as environment variable.
-When shared RG is needed for environments other than `dev`, should switch this to `true`.
+The workflow defaults `SHARED_LOCK` to `true`, preserving the shared ACR during
+nightly environment teardown. Set it to another value only when the shared
+resource group should also be deleted; it can be recreated with
+`./scripts/provision-shared.sh`.
 
 Note that `az login`/RBAC aside, the ACR deletion is what makes the next deploy
 slow — recreate it with `./scripts/provision-shared.sh`.
@@ -222,7 +224,7 @@ slow — recreate it with `./scripts/provision-shared.sh`.
 
 | Symptom                                              | Cause / fix                                                                                                                                            |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `AADSTS70021: No matching federated identity record` | Federated-credential `subject` does not match `repo:<owner>/<repo>:environment:azure`                                                                  |
+| `AADSTS70021: No matching federated identity record` | Federated-credential `subject` does not match `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:azure`                                             |
 | `AuthorizationFailed` on `az group delete`           | Role assignment missing or not yet propagated (~5 min). Re-check with the verify command in 1.2                                                        |
 | `Forbidden` on `az keyvault purge`                   | Add **Owner** at subscription scope (see 1.2)                                                                                                          |
 | Verify step: `still soft-deleted`                    | Now auto-purged; a leftover usually means the purge was refused. Check the step output, then purge manually: `az keyvault purge --name kv-memwell-dev` |
@@ -232,9 +234,9 @@ slow — recreate it with `./scripts/provision-shared.sh`.
 ## 6. Related
 
 - `scripts/teardown.sh` — the script this workflow calls (flags: `--purge-vault`, `--shared`)
-- `scripts/common.sh` — naming rules (`rg-<base>-<env>`, `kv-<base>-<env>`, `rg-<base>-shared`); these are the single source of truth, since `infra/main.bicepparam` reads the exported `VAULT_NAME`/`RG_NAME`/`SHARED_RG_NAME` env vars rather than rebuilding names itself
+- `scripts/common.sh` — naming rules (`rg-<base>-<env>`, `kv-<base>-<env>`, `rg-<base>-shared`); these are the single source of truth for names passed into the Bicep deployment scripts.
 - `scripts/_log.sh` + `scripts/_log-local.sh` / `scripts/_log-ghactions.sh` — the script loggers (sourced, not run). Under Actions (`GITHUB_ACTIONS=true`) the GitHub backend is picked automatically and every level is written **twice**: to the step's text log, and to the workflow run summary (`$GITHUB_STEP_SUMMARY`), which renders above the log. `step` becomes a `##` heading, `warn`/`error` are summary bullets _and_ annotations (annotations alone render as isolated one-liners), `success` is a summary bullet, `info` stays log-only so the summary does not drown in it. The Verify step adds a per-poll state table and a closing outcome table to the same summary. Both backends print to stderr, so nothing lands in the `$(...)` captures the scripts rely on. Force one locally with `LOG_FORMAT=github ./scripts/teardown.sh` to preview CI output (with `GITHUB_STEP_SUMMARY=/tmp/sum.md` to see the summary), or `LOG_FORMAT=local` to override the automatic pick
 - `scripts/_azure.sh` — shared `az` helpers (`subscription_name`, `group_exists`, `fetch_deployment_outputs`, vault probes)
 - `scripts/check-state.sh --rg <name>` — single-group report used by the **Verify** step for progress: the group's provisioning state and its resources' states, no command traces, no log files. Exit code carries the verdict (0 gone, 1 not Succeeded, 2 all Succeeded, 64 usage error). Useful on its own after a partial deploy: `./scripts/check-state.sh --rg rg-memwell-dev`; add `--summary` to have it contribute a markdown table to the run summary
 - `logs/<script>-<timestamp>_{commands,stdout,stderr}.log` — written by `init_command_log`: the `+ az …` traces, command stdout, and command stderr, as three separate files. Probes whose console output is hidden are still recorded, and command output captured by `$(...)` lands here rather than on the console. The run uploads them as the `script-logs-<env>` artifact (`if: always()`, 7-day retention), so a failed run stays diagnosable after the runner is gone
-- `docs/PLAN.md` § Cost & safety — the cost model this workflow protects
+- `docs/HOSTING.md` — hosting and cost guardrails this workflow supports

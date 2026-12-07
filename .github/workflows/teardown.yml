@@ -1,6 +1,6 @@
 name: scheduled-teardown
 
-# Cost control: the dev environment (Cosmos, Postgres, Redis, Container Apps,
+# Cost control: the dev environment (Cosmos, Postgres, Container Apps,
 # Functions) costs money while it runs, so it is destroyed nightly and rebuilt
 # on demand. Setup for the Azure app registration, RBAC and GitHub secrets is
 # documented in docs/CI_TEARDOWN.md.

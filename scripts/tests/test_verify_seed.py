@@ -1,8 +1,7 @@
-"""Tests for scripts/verify_seed.py — the manual Phase 2 verification script.
+"""Tests for scripts/verify_seed.py — the manual live-store verification script.
 
-verify_seed.py checks live Azure resources, so none of its checks can run here;
-they stay in docs/phase-2/step-5.md's Verify list and in the script itself. What
-is testable is everything around them: that a failing check is reported and
+verify_seed.py checks live Azure resources, so none of its checks can run here.
+What is testable is everything around them: that a failing check is reported and
 counted rather than passing quietly, and that the schema it expects is the
 schema seed.py actually creates. Without the second one, editing the DDL and
 forgetting the verifier's copy would leave a green script checking a table
@@ -57,7 +56,7 @@ def test_detail_is_shown_on_failure_not_on_pass(capsys):
 def _ddl_column_names() -> list[str]:
     """Column names, in order, from the CREATE TABLE seed.py executes.
 
-    Parsed rather than restated: step-2.md owns the schema, seed.py implements
+    Parsed rather than restated: DB_SCHEMA_CURRENT.md documents the schema, seed.py implements
     it, and this is how the verifier's own expectation is held to that
     implementation instead of to a third copy of the same list.
     """
@@ -88,7 +87,7 @@ def test_expected_columns_match_the_ddl_seed_creates():
 
 
 def test_expected_columns_are_the_documented_seven():
-    """The list is step-2.md's schema, verbatim and in order: id, chronicleId,
+    """The list is the documented schema, verbatim and in order: id, chronicleId,
     contributorId, topic, createdAt, embedding, metadata."""
     assert [name for name, _ in verify_seed.EXPECTED_COLUMNS] == [
         "id",

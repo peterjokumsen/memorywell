@@ -27,8 +27,8 @@ else
   RG_STATE="absent"
 fi
 
-# Create the group when missing, ahead of the role grant below. main.bicep
-# declares it `existing`, so this script is the only thing that creates it —
+# Create the group when missing, ahead of the role grant below. The foundation
+# template declares it `existing`, so this script is the thing that creates it —
 # which is the point: the Key Vault Secrets Officer grant must target the group
 # before the deployment writes connection strings into the vault. Tags are
 # deliberately NOT passed here; infra/modules/rgtags.bicep applies them during

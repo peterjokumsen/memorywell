@@ -1,12 +1,26 @@
 # Observability
 
-Consolidated from Phase 7.
+## Current instrumentation
 
-## Overview
+- `backends/api/telemetry.py` instruments the FastAPI app with OpenTelemetry.
+  It exports through Azure Monitor when
+  `APPLICATIONINSIGHTS_CONNECTION_STRING` is set, through OTLP when configured,
+  and can emit console spans when explicitly enabled.
+- `backends/functions/function_app.py` configures Azure Monitor for the
+  Functions host when an Application Insights connection string is available.
+- The active foundation template provisions a Log Analytics workspace and
+  Application Insights resource. Other workbook and alert modules exist in
+  `infra/modules/`; verify their wiring in the selected deployment template
+  before assuming those resources are deployed.
+- `scripts/check-logging.sh` validates the shared shell logging backends and
+  command-log behavior; it is not an application telemetry test.
 
-- OpenTelemetry instrumentation across API, Functions, and worker.
-- KQL workbook (including flag rate) in Bicep infra.
-- DLQ alert wired into existing monitoring resources.
-- App Insights + OTel SDK (traces, metrics, logs); Azure Monitor alerts on Service Bus DLQ depth.
-- Structured logging conventions (`scripts/check-logging.sh`).
-  "
+## References
+
+- Resource definitions: `infra/foundation.bicep`,
+  `infra/modules/monitor.bicep`, and `infra/modules/appinsights.bicep`
+- Event and dead-letter behavior: [`EVENTS.md`](EVENTS.md)
+- Shell logging conventions: `scripts/_log.sh` and
+  `scripts/check-logging.sh`
+
+Use the active phase brief for observability work that is still planned.

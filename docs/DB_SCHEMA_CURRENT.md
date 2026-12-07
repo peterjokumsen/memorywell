@@ -1,46 +1,53 @@
-# Current Database Schema (pre-overhaul)
+# Current data stores
 
-## Phase 2 — Data Layer (provisioning)
+This is the provisioned data shape described by `infra/modules/cosmos.bicep`,
+`infra/modules/postgres.bicep`, and `scripts/seed.py`. The seed script and Bicep
+templates are the implementation sources of truth.
 
-- Group A: Cosmos DB for NoSQL (account, database, containers).
-- Group B: PostgreSQL Flexible Server (server, database, pgvector).
-- Group C: Redis cache.
-- Seeded with invariant-correct sample data. No agents/API clients/messaging (Phases 3–4).
+## Cosmos DB
 
-Snapshot of data stores as implemented today. Source of truth: `scripts/seed.py`,
-`infra/modules/cosmos.bicep`, `infra/modules/postgres.bicep`.
+The database name is `memorywell`. The Bicep template defines these containers
+and partition keys:
 
-## Cosmos DB (database `memorywell`)
+| Container      | Partition key  | Notes                                                           |
+| -------------- | -------------- | --------------------------------------------------------------- |
+| `households`   | `/id`          | Household documents                                             |
+| `chronicles`   | `/householdId` | Per-child chronicles                                            |
+| `contributors` | `/householdId` | Membership, role, alias, and cadence data                       |
+| `invites`      | `/householdId` | Household invitations                                           |
+| `prompts`      | `/chronicleId` | Prompt records                                                  |
+| `memories`     | `/chronicleId` | Vector index on `/embedding` (float32, cosine, 1536 dimensions) |
+| `transcripts`  | `/chronicleId` | Voice transcription records                                     |
+| `flags`        | `/chronicleId` | Guardian/review flags                                           |
+| `aliasHistory` | `/chronicleId` | Alias history                                                   |
+| `leases`       | `/id`          | Cosmos change-feed processor leases                             |
 
-Nine containers, partition keys as listed.
+The seed writes one household, two chronicles, four contributor membership
+records, and one memory. The memory snapshots its contributor and alias and
+includes the single-shot/multi-turn fields used by the current data shape.
 
-| Container    | Partition key | Notes                                                                                                                                                                                                         |
-| ------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| households   | /id           | `{id, name, createdAt}`                                                                                                                                                                                       |
-| chronicles   | /householdId  | `{id, householdId, name, createdAt}`                                                                                                                                                                          |
-| contributors | /householdId  | owner-managed fields (contact, relation, status) + per-chronicle `displayAlias`, `promptCadence` maps                                                                                                         |
-| invites      | /householdId  |                                                                                                                                                                                                               |
-| prompts      | /chronicleId  |                                                                                                                                                                                                               |
-| memories     | /chronicleId  | vector index on `/embedding` (float32, cosine, 1536 dims); fields: id, householdId, chronicleId, contributorId, aliasAtWriteTime, body, topic, promptId, parentMemoryId, turnCount, conversationId, createdAt |
-| transcripts  | /chronicleId  |                                                                                                                                                                                                               |
-| flags        | /chronicleId  |                                                                                                                                                                                                               |
-| aliasHistory | /chronicleId  |                                                                                                                                                                                                               |
+## PostgreSQL
 
-Seed data: 1 household, 2 chronicles, 4 contributors, 1 memory.
-
-## Postgres (documents table)
+The `memorywell` database allows the `vector` extension; `scripts/seed.py`
+installs it and creates the `documents` table if absent:
 
 ```sql
-CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS documents (
-  id            uuid PRIMARY KEY,
+  id              uuid PRIMARY KEY,
   "chronicleId"   text,
   "contributorId" text,
-  topic         text,
+  topic           text,
   "createdAt"     timestamptz,
-  embedding     vector(1536),
-  metadata      jsonb
+  embedding       vector(1536),
+  metadata        jsonb
 );
 ```
 
-`id` = `uuid5(NAMESPACE_URL, cosmos memory id)` (stable). `embedding` left NULL at seed; filled later via change feed.
+The seed mirrors the Cosmos memory into this table using a stable UUID derived
+from the Cosmos document ID. Embeddings are nullable in the seed row.
+
+## Current scope
+
+The current Bicep deployment defines Cosmos DB and PostgreSQL; it does not
+define a Redis resource. The separate `leases` container is infrastructure for
+the change-feed trigger and is not one of the BFF's CRUD entities.

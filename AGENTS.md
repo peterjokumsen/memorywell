@@ -1,53 +1,94 @@
-# AI Agent Guidelines
+# AGENTS.md — MemoryWell
 
-## 1. Deep Understanding Before Code Modifications
+MemoryWell is a family memory and knowledge platform. The product roadmap and
+phase execution contract live in `docs/PLAN.md`; UX intent is in `docs/UX.md`;
+the as-built system overview is in `docs/ARCHITECTURE.md`; and cross-cutting
+verification scenarios are in `docs/TESTING.md`. Phase scope and execution
+status live in `docs/phase-<n>/_brief.md` and the corresponding step documents.
+Detailed implementation and operations guidance lives in the focused topic
+documents under `docs/`. Update the authoritative document rather than
+duplicating its status or rules here.
 
-Before making, proposing, or editing any code in this repository:
+## Stack & Layout
 
-- **Investigate First**: Read and analyze relevant existing files, context, imports, and dependencies before generating or modifying code.
-- **Non-default branch**: All changes must be made on a non-default branch; never commit directly to the default branch (e.g., `main`). Create a feature/fix branch first.
-- **Trace Impact**: Understand the call stack, data flow, and side effects across the project to ensure changes do not break adjacent functionality.
-- **Formulate a Plan**: Define a concise step-by-step plan of the required changes and confirm the root cause or target behavior prior to implementation.
-- **Minimize Unnecessary Edits**: Do not refactor unrelated files or make speculative edits outside the scope of the immediate task.
-- **Document everything without duplication**: All changes should have related documentation to describe the change, if nothing exists then it should be created.
-- **Clean architecture**: Shoul apply SOLID principles for all changes, especially open-close and liskov.
+- **Stack:** Nx monorepo using pnpm 12.21 and Node 24. React 19 + Vite primary
+  PWA, Angular 22 transition PWA, Azure Functions Python BFF and admin workers,
+  FastAPI/Python AI backend, OpenAPI-generated TypeScript types, and Azure
+  infrastructure in Bicep.
+- **Paths:** `apps/web` (React PWA), `apps/web-angular` (Angular PWA),
+  `libs/api-types` (generated API types), `bffs/web-bff` (Python Azure
+  Functions BFF), `backends/api` (FastAPI AI backend), `backends/functions`
+  (admin/background functions), `infra/` (Bicep), `scripts/` (seeding and
+  utilities), and `bruno/` (API collection).
+- See `docs/ARCHITECTURE.md` for the system map and topic documents such as
+  `docs/INFRASTRUCTURE.md`, `docs/DB_SCHEMA_CURRENT.md`, and
+  `docs/WEB_API_BFF.md` for further detail.
 
-## 3. Documented Phases (Automatic Implementation)
+## Commands
 
-When a phase and its steps are documented (`docs/phase-<n>/_brief.md` plus
-`docs/phase-<n>/step-x.md`), the agent implements the entire phase
-automatically on a single branch named `phase-<n>-<brief-description>`: implement
-all steps, run the local gates, record the `## What changed` / `## Why` /
-`## ELI5` / `## Validate` sections, and open one PR for the whole phase. The
-agent never merges; the human merges.
+- **Install:** `pnpm install` at the repository root. Install Python
+  dependencies from each service's requirements file.
+- **Web:** `cd apps/web && npm run build` (`tsc -b && vite build`);
+  `cd apps/web && npm test` (single file:
+  `npx vitest run src/components/Chat.test.tsx`);
+  `cd apps/web && npm run lint`.
+- **Angular:** `cd apps/web-angular && npm run build`;
+  `cd apps/web-angular && npm test`.
+- **API:** `cd backends/api && pytest -q` (single file:
+  `pytest -q tests/test_api.py`).
+- **BFF:** `cd bffs/web-bff && pytest -q`.
+- **Functions:** From `backends/functions`, run
+  `pip install -r requirements-test.txt && pytest -q`.
+- **Scripts:** From `scripts`, run
+  `pip install -r seed-requirements.txt && pytest -q`.
+- **API types:** `cd libs/api-types && npm run generate` (requires the BFF on
+  port `7071`).
+- **Python lint/format:** Run `ruff check .` and `ruff format .` from the
+  relevant Python service.
+- **Docs:** `pnpm docs:dup`.
+- **Pre-commit:** `pre-commit run --all-files`.
+- **Phase checks:** Run affected tests and builds, `ruff check .`,
+  `./scripts/validate-bicep.sh`, `bash -n` on shell scripts,
+  `shellcheck --severity=warning scripts/*.sh`,
+  `./scripts/check-logging.sh`, and `pnpm docs:dup`.
+- **Development:** `pnpm dev:all` (Cosmos, Azurite, BFF, and web); or
+  `pnpm dev:cosmos`, `pnpm dev:azurite`, `pnpm dev:bff`, and `pnpm dev:web`.
 
-- All work happens on the `phase-<n>-<brief-description>` branch; never commit
-  directly to the default branch and do not use per-step branches/PRs.
-- Automatic implementation applies only to already-documented phases; do not
-  skip undocumented phases or pre-implement later ones.
-- The agent never silently reverts human edits pushed to the branch.
+## Phase Workflow
 
-## 2. Semantic Commit Conventions
+Follow the phase execution contract in `docs/PLAN.md` and `docs/AGENTS.md`.
+Before implementation, review the active phase brief and its ordered step
+documents; do not extend scope to undocumented or later-phase work. Implement
+the documented phase one step at a time on its
+`phase-<n>-<brief-description>` branch. Validate each step, record the
+`## What changed`, `## Why`, `## ELI5`, and `## Validate` sections in its step
+document, and run the applicable phase checks before opening one PR for the
+phase. Stop for human validation; the agent does not merge.
 
-All commit messages generated or suggested must adhere strictly to the **Conventional Commits** standard.
+## Guardrails & Gotchas
 
-### Commit Format
+- **Generated types:** Do not hand-edit `apps/web/src/api/types.generated.ts`,
+  `libs/api-types/src/generated.ts`, or other generated files; regenerate them
+  from the BFF OpenAPI document.
+- **OpenAPI flow:** BFF `/api/openapi.json` → `libs/api-types`.
+- **Python tests:** Run pytest from the relevant service directory; tests may
+  add that service directory to `sys.path`.
+- **Testing:** Python uses pytest; React and Angular use Vitest. Run affected
+  service tests and the relevant build/lint checks before finishing.
+- **Formatting:** Python uses Ruff (E/F/I/UP/B), 100 columns, double quotes,
+  and four-space indentation. TS/JS uses Prettier, 100 columns, two-space
+  indentation, double quotes, and trailing commas; line endings are LF.
+- **Infrastructure:** Validate Bicep changes with
+  `./scripts/validate-bicep.sh`.
 
-`<type>(<optional-scope>): <short imperative description>`
+## Git & Safety Boundaries
 
-### Commit Types
-
-- `feat`: A new feature for the user or codebase
-- `fix`: A bug fix
-- `docs`: Documentation-only changes
-- `style`: Formatting, missing semi-colons, code style changes (no logic impact)
-- `refactor`: Code change that neither fixes a bug nor adds a feature
-- `perf`: A code change that improves performance
-- `test`: Adding missing tests or correcting existing tests
-- `chore`: Maintenance tasks, dependency updates, or build configuration changes
-
-### Rules
-
-- Keep commit titles in the imperative, present tense ("add user auth" not "added user auth").
-- Keep the title concise (50 characters or less preferred, 72 max).
-- Include scope in parentheses when changes are isolated to a specific module or component (e.g., `feat(api): add user endpoint`).
+- **Branching:** Never commit to `main`; use feature branches or the phase
+  branch defined by the phase workflow.
+- **Commits:** Conventional Commits, imperative, at most 72 characters
+  (for example, `feat(scope): add feature`, `fix: correct behavior`, or
+  `docs: clarify setup`).
+- **Do not edit manually:** `pnpm-lock.yaml`, `package-lock.json`, generated
+  types, `__pycache__`, build artifacts, or `.env` files.
+- **Secrets:** Use `.env.example` as the template; never commit `.env` or
+  secrets.

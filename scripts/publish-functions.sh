@@ -3,8 +3,8 @@
 #
 # The Function App itself (Flex Consumption, Python 3.11) is deployed by
 # infra/modules/functions.bicep through provision-env.sh; this script only ships
-# the code in functions/ (zip deploy + remote build) and points Bruno at the
-# resulting hostname. Run it after a successful Bicep deployment.
+# the code in backends/functions/ (zip deploy + remote build) and points Bruno
+# at the resulting hostname. Run it after a successful Bicep deployment.
 #
 # Why Core Tools and not `az`: `func azure functionapp publish` performs the
 # Linux consumption remote build (Oryx restores requirements.txt) and uploads
@@ -50,18 +50,18 @@ if ! APP_STATE=$(run_hide_stderr az functionapp show \
 fi
 success "  Function App state: $APP_STATE"
 
-if [[ ! -f "$ROOT/functions/function_app.py" ]]; then
-  error "Missing $ROOT/functions/function_app.py (Python v2 entry point)."
+if [[ ! -f "$ROOT/backends/functions/function_app.py" ]]; then
+  error "Missing $ROOT/backends/functions/function_app.py (Python v2 entry point)."
   exit 1
 fi
 
-step "Publishing $ROOT/functions to $FUNCTION_APP_NAME..."
+step "Publishing $ROOT/backends/functions to $FUNCTION_APP_NAME..."
 # Core Tools detects the Python worker from host.json/function_app.py and, for a
-# Flex app, builds requirements.txt remotely. Run from functions/
+# Flex app, builds requirements.txt remotely. Run from backends/functions/
 # so only the project is zipped (the local .venv and local.settings.json are
 # excluded by .funcignore).
 (
-  cd "$ROOT/functions"
+  cd "$ROOT/backends/functions"
   run func azure functionapp publish "$FUNCTION_APP_NAME"
 )
 

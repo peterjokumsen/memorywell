@@ -1,7 +1,7 @@
 """Daily cadence sweep (stub).
 
-One timer tick per day at 08:00 UTC. In Phase 4a this walks every
-(chronicle, contributor) pair and decides whether a prompt is due: weekly if 7d
+One timer tick per day at 08:00 UTC. The planned behavior is to walk each
+(chronicle, contributor) pair and decide whether a prompt is due: weekly if 7d
 elapsed, monthly if 30d elapsed, special-occasions only on calendar/milestone
 events, and ``none`` skips proactive prompts entirely. For now it only proves
 the timer trigger is registered and firing.

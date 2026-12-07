@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Phase 1 — teardown. Destroys everything between study sessions.
-# Cost control depends on this. See docs/phase-1/step-6.md.
+# Destroy the environment resource group between study sessions.
+# See docs/CI_TEARDOWN.md for scheduled teardown setup and operation.
 set -euo pipefail
 
 # prepare environment variables
