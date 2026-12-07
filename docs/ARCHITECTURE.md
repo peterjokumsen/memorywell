@@ -1,0 +1,54 @@
+# Architecture (as built)
+
+This document describes repository components and boundaries that exist in the
+current codebase. It is not a target-state design. Planned changes belong in
+[`PLAN.md`](PLAN.md) and their phase briefs; implementation details belong in
+the focused documents linked below.
+
+## Components
+
+| Component                  | Location             | Responsibility                                                                    |
+| -------------------------- | -------------------- | --------------------------------------------------------------------------------- |
+| Primary web app            | `apps/web`           | React 19 + Vite PWA; primary browser application.                                 |
+| Transition web app         | `apps/web-angular`   | Angular 22 PWA maintained alongside the primary app.                              |
+| Web BFF                    | `bffs/web-bff`       | Python 3.11 Azure Functions app providing CRUD endpoints and an OpenAPI document. |
+| AI API                     | `backends/api`       | FastAPI service containing the Prompter, Curator, Guardian, and RAG modules.      |
+| Background functions       | `backends/functions` | Python Azure Functions for timer, HTTP, Service Bus, and Cosmos change-feed work. |
+| Shared API types           | `libs/api-types`     | TypeScript types generated from the BFF OpenAPI document.                         |
+| Infrastructure             | `infra`              | Azure resources described with Bicep.                                             |
+| Scripts and API collection | `scripts`, `bruno`   | Repository utilities, seeding, and API requests.                                  |
+
+## Platform
+
+The infrastructure code targets Azure and is authored in Bicep. The repository
+contains definitions for the app, data, messaging, identity, and monitoring
+layers. A resource definition does not by itself mean that the resource is
+deployed in every environment; consult `INFRASTRUCTURE.md` and `HOSTING.md` for
+deployment and hosting details.
+
+## Integration boundaries
+
+- The BFF publishes `/api/openapi.json`; `libs/api-types` generates shared
+  TypeScript API types from it.
+- The web application and BFF are separate projects. See
+  [`WEB_API_BFF.md`](WEB_API_BFF.md) for the BFF endpoints and local-development
+  details.
+- AI API and background-function behavior is implemented in
+  `backends/api` and `backends/functions`. See
+  [`EVENTS.md`](EVENTS.md) for the event catalog and documented message flows.
+- Azure resource definitions and provisioning procedures are maintained in
+  [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) and
+  [`HOSTING.md`](HOSTING.md).
+
+## Focused architecture references
+
+- Data stores and schema: [`DB_SCHEMA_CURRENT.md`](DB_SCHEMA_CURRENT.md)
+- Events and message flows: [`EVENTS.md`](EVENTS.md)
+- Web API boundary: [`WEB_API_BFF.md`](WEB_API_BFF.md)
+- Voice and photo processing: [`VOICE_PHOTO_PIPELINE.md`](VOICE_PHOTO_PIPELINE.md)
+- Observability: [`OBSERVABILITY.md`](OBSERVABILITY.md)
+- Hosting and cost controls: [`HOSTING.md`](HOSTING.md)
+
+These references contain implementation details and may describe phase-specific
+work. Use the code and infrastructure definitions to verify current behavior;
+phase briefs indicate work status.

@@ -1,12 +1,13 @@
 # AGENTS.md — MemoryWell
 
-MemoryWell is a family memory and knowledge platform. Product decisions and the
-roadmap live in `docs/PLAN.md`; phase scope and execution status live in
-`docs/phase-<n>/_brief.md` and the corresponding step documents. Phase execution
-rules are documented in `docs/PLAN.md` and `docs/AGENTS.md`. Topic documents in
-`docs/` describe architecture and operational details. Consult and update the
-authoritative document rather than duplicating phase status or detailed rules
-here.
+MemoryWell is a family memory and knowledge platform. The product roadmap and
+phase execution contract live in `docs/PLAN.md`; UX intent is in `docs/UX.md`;
+the as-built system overview is in `docs/ARCHITECTURE.md`; and cross-cutting
+verification scenarios are in `docs/TESTING.md`. Phase scope and execution
+status live in `docs/phase-<n>/_brief.md` and the corresponding step documents.
+Detailed implementation and operations guidance lives in the focused topic
+documents under `docs/`. Update the authoritative document rather than
+duplicating its status or rules here.
 
 ## Stack & Layout
 
@@ -19,8 +20,9 @@ here.
   Functions BFF), `backends/api` (FastAPI AI backend), `backends/functions`
   (admin/background functions), `infra/` (Bicep), `scripts/` (seeding and
   utilities), and `bruno/` (API collection).
-- See `docs/PLAN.md` and topic documents such as `docs/INFRASTRUCTURE.md`,
-  `docs/DB_SCHEMA_CURRENT.md`, and `docs/WEB_API_BFF.md` for further detail.
+- See `docs/ARCHITECTURE.md` for the system map and topic documents such as
+  `docs/INFRASTRUCTURE.md`, `docs/DB_SCHEMA_CURRENT.md`, and
+  `docs/WEB_API_BFF.md` for further detail.
 
 ## Commands
 
