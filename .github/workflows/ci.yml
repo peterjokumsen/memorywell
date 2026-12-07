@@ -314,6 +314,6 @@ jobs:
       - name: Enable pnpm
         run: corepack enable
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --ignore-scripts
       - name: Check documentation duplication
         run: pnpm run docs:dup
