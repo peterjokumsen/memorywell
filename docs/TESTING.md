@@ -11,7 +11,8 @@ commands are listed in the repository's `AGENTS.md`.
 `.github/workflows/ci.yml` currently runs:
 
 - pre-commit hooks across all files
-- pytest for `backends/api`, `bffs/web-bff`, `backends/functions`, and `scripts`
+- Nx-discovered .NET 10 builds and tests for the API, BFF, and Functions
+- pytest for the Python utility scripts
 - React app tests, build, and oxlint
 - Bicep build and formatting checks
 - Bash syntax, ShellCheck, shell logging self-checks, and docs duplication
@@ -47,7 +48,7 @@ credentials/resources and are not run in CI.
 ## Verification ownership
 
 - Keep phase-specific acceptance criteria and exact commands in
-  `docs/phase-<n>/step-*.md`.
+  `docs/phase-<n>/_brief.md`.
 - Use `EVENTS.md`, `VOICE_PHOTO_PIPELINE.md`, and `OBSERVABILITY.md` for the
   relevant flow details.
 - Confirm actual automated coverage in the service tests; these scenarios do

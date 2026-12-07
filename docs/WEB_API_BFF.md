@@ -1,8 +1,8 @@
 # Web API (BFF)
 
-The web backend-for-frontend is the Python Azure Functions app in
-`bffs/web-bff`. Its function registrations are in `function_app.py`; generic
-CRUD behavior is in `crud.py`.
+The web backend-for-frontend is the .NET 10 Azure Functions isolated-worker app
+in `bffs/web-bff`. Its REPR-style HTTP Functions preserve the existing CRUD
+routes, Cosmos document shape, and OpenAPI contract.
 
 ## Entities and endpoints
 
@@ -23,7 +23,7 @@ With the default Functions `/api` route prefix, each entity supports:
 
 `OPTIONS` is supported for CORS. Deleted records are excluded unless
 `includeDeleted=true`. The implementation uses Cosmos DB through
-`bffs/web-bff/cosmos.py`.
+`bffs/web-bff/Services/CosmosEntityStore.cs`.
 
 ## OpenAPI and generated types
 
@@ -40,6 +40,9 @@ Do not edit generated files by hand.
 ## Local development
 
 - Start the BFF: `pnpm dev:bff` (Functions host on port `7071`).
+- The app uses the .NET isolated worker and requires the .NET 10 SDK plus Azure
+  Functions Core Tools v4. Copy `local.settings.json.template` to the ignored
+  `local.settings.json` for local Cosmos emulator settings.
 - Start the web/SWA proxy after the BFF is responding:
   `pnpm dev:web`.
 - Start Cosmos emulator, Azurite, BFF, and web together:

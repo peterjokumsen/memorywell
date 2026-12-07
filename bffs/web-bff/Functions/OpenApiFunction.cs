@@ -1,0 +1,171 @@
+using System.Text.Json;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.Http;
+
+namespace MemoryWell.WebBff.Functions;
+
+public sealed class OpenApiFunction
+{
+    [Function("openapi")]
+    public async Task<HttpResponseData> GetOpenApi(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "openapi.json")] HttpRequestData request,
+        CancellationToken cancellationToken)
+    {
+        var response = request.CreateResponse(System.Net.HttpStatusCode.OK);
+        response.Headers.Add("Content-Type", "application/json");
+        await response.WriteStringAsync(OpenApiContract.Build(), cancellationToken);
+        return response;
+    }
+}
+
+public static class OpenApiContract
+{
+    private static readonly IReadOnlyList<(string Name, string[] Required)> Entities =
+    [
+        ("households", ["name"]),
+        ("chronicles", ["name", "householdId"]),
+        ("contributors", ["name", "householdId"]),
+        ("invites", ["householdId"]),
+        ("prompts", ["chronicleId"]),
+        ("memories", ["chronicleId"]),
+        ("transcripts", ["chronicleId"]),
+        ("flags", ["chronicleId"]),
+        ("aliasHistory", ["chronicleId"]),
+    ];
+
+    public static string Build()
+    {
+        var paths = new Dictionary<string, object>();
+        var schemas = new Dictionary<string, object>();
+        foreach (var (name, required) in Entities)
+        {
+            var schemaName = char.ToUpperInvariant(name[0]) + name[1..];
+            var properties = new Dictionary<string, object>
+            {
+                ["id"] = new { type = "string" },
+                ["createdAt"] = new { type = "string", format = "date-time" },
+                ["updatedAt"] = new { type = "string", format = "date-time" },
+                ["isDeleted"] = new { type = "boolean" },
+                ["deletedAt"] = new { type = "string", format = "date-time", nullable = true },
+            };
+            foreach (var field in required)
+                properties.TryAdd(field, new { type = "string" });
+
+            schemas[schemaName] = new
+            {
+                type = "object",
+                properties,
+                required = required.Distinct().ToArray(),
+                additionalProperties = true,
+            };
+
+            var collectionPath = $"/api/{name}";
+            var itemPath = $"/api/{name}/{{id}}";
+            paths[collectionPath] = new Dictionary<string, object>
+            {
+                ["get"] = new
+                {
+                    parameters = ListParameters(),
+                    responses = Responses(("200", "OK")),
+                },
+                ["post"] = new
+                {
+                    requestBody = new
+                    {
+                        required = true,
+                        content = new Dictionary<string, object>
+                        {
+                            ["application/json"] = new
+                            {
+                                schema = new Dictionary<string, string>
+                                {
+                                    ["$ref"] = $"#/components/schemas/{schemaName}",
+                                },
+                            },
+                        },
+                    },
+                    responses = Responses(("201", "Created")),
+                },
+                ["options"] = new { responses = Responses(("204", "No Content")) },
+            };
+
+            var itemParameter = new[]
+            {
+                new
+                {
+                    name = "id",
+                    @in = "path",
+                    required = true,
+                    schema = new { type = "string" },
+                },
+            };
+            paths[itemPath] = new Dictionary<string, object>
+            {
+                ["get"] = new
+                {
+                    parameters = itemParameter,
+                    responses = Responses(("200", "OK"), ("404", "Not Found")),
+                },
+                ["put"] = new
+                {
+                    parameters = itemParameter,
+                    requestBody = ItemRequestBody(schemaName),
+                    responses = Responses(("200", "OK")),
+                },
+                ["patch"] = new
+                {
+                    parameters = itemParameter,
+                    requestBody = ItemRequestBody(schemaName),
+                    responses = Responses(("200", "OK")),
+                },
+                ["delete"] = new
+                {
+                    parameters = itemParameter,
+                    responses = Responses(("204", "No Content")),
+                },
+                ["options"] = new { responses = Responses(("204", "No Content")) },
+            };
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            openapi = "3.0.0",
+            info = new { title = "Memorywell BFF", version = "1.0.0" },
+            paths,
+            components = new { schemas },
+        });
+    }
+
+    private static object[] ListParameters() =>
+    [
+        QueryParameter("householdId"),
+        QueryParameter("chronicleId"),
+        QueryParameter("contributorId"),
+        QueryParameter("includeDeleted"),
+    ];
+
+    private static object QueryParameter(string name) =>
+        new { name, @in = "query", schema = new { type = "string" } };
+
+    private static object ItemRequestBody(string schemaName) =>
+        new
+        {
+            required = true,
+            content = new Dictionary<string, object>
+            {
+                ["application/json"] = new
+                {
+                    schema = new Dictionary<string, string>
+                    {
+                        ["$ref"] = $"#/components/schemas/{schemaName}",
+                    },
+                },
+            },
+        };
+
+    private static IReadOnlyDictionary<string, object> Responses(params (string Code, string Description)[] responses) =>
+        responses.ToDictionary(
+            response => response.Code,
+            response => (object)new { description = response.Description },
+            StringComparer.Ordinal);
+}

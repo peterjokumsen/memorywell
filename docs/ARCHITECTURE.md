@@ -7,16 +7,16 @@ the focused documents linked below.
 
 ## Components
 
-| Component                  | Location             | Responsibility                                                                    |
-| -------------------------- | -------------------- | --------------------------------------------------------------------------------- |
-| Primary web app            | `apps/web`           | React 19 + Vite PWA; primary browser application.                                 |
-| Transition web app         | `apps/web-angular`   | Angular 22 PWA maintained alongside the primary app.                              |
-| Web BFF                    | `bffs/web-bff`       | Python 3.11 Azure Functions app providing CRUD endpoints and an OpenAPI document. |
-| AI API                     | `backends/api`       | FastAPI service containing the Prompter, Curator, Guardian, and RAG modules.      |
-| Background functions       | `backends/functions` | Python Azure Functions for timer, HTTP, Service Bus, and Cosmos change-feed work. |
-| Shared API types           | `libs/api-types`     | TypeScript types generated from the BFF OpenAPI document.                         |
-| Infrastructure             | `infra`              | Azure resources described with Bicep.                                             |
-| Scripts and API collection | `scripts`, `bruno`   | Repository utilities, seeding, and API requests.                                  |
+| Component                  | Location             | Responsibility                                                                              |
+| -------------------------- | -------------------- | ------------------------------------------------------------------------------------------- |
+| Primary web app            | `apps/web`           | React 19 + Vite PWA; primary browser application.                                           |
+| Transition web app         | `apps/web-angular`   | Angular 22 PWA maintained alongside the primary app.                                        |
+| Web BFF                    | `bffs/web-bff`       | .NET 10 isolated Azure Functions app providing Cosmos CRUD endpoints and OpenAPI.           |
+| AI API                     | `backends/api`       | .NET 10 ASP.NET Core API with REPR slices and Prompter, Curator, Guardian, and RAG modules. |
+| Background functions       | `backends/functions` | .NET 10 isolated Azure Functions for timer, HTTP, Service Bus, and Cosmos change-feed work. |
+| Shared API types           | `libs/api-types`     | TypeScript types generated from the BFF OpenAPI document.                                   |
+| Infrastructure             | `infra`              | Azure resources described with Bicep.                                                       |
+| Scripts and API collection | `scripts`, `bruno`   | Repository utilities, seeding, and API requests.                                            |
 
 ## Platform
 
@@ -30,6 +30,8 @@ deployment and hosting details.
 
 - The BFF publishes `/api/openapi.json`; `libs/api-types` generates shared
   TypeScript API types from it.
+- The Nx workspace uses the official `@nx/dotnet` plugin to discover .NET
+  projects, infer build/test/publish targets, and connect project references.
 - The web application and BFF are separate projects. See
   [`WEB_API_BFF.md`](WEB_API_BFF.md) for the BFF endpoints and local-development
   details.

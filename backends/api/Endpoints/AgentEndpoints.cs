@@ -1,0 +1,105 @@
+using System.Text.Json.Serialization;
+using MemoryWell.Api.Agents;
+using MemoryWell.Api.Services;
+
+namespace MemoryWell.Api.Endpoints;
+
+public sealed record PromptRequest
+{
+    [JsonPropertyName("chronicle_id")]
+    public string? ChronicleId { get; init; }
+
+    [JsonPropertyName("contributor_id")]
+    public string? ContributorId { get; init; }
+
+    [JsonPropertyName("alias")]
+    public string? Alias { get; init; }
+
+    [JsonPropertyName("persona")]
+    public string Persona { get; init; } = Agents.Persona.DefaultName;
+
+    [JsonPropertyName("mode")]
+    public string Mode { get; init; } = "checkin";
+
+    [JsonPropertyName("memories")]
+    public IReadOnlyList<string> Memories { get; init; } = [];
+
+    [JsonPropertyName("new_memory")]
+    public string? NewMemory { get; init; }
+}
+
+public sealed record PromptResponse(string Question);
+
+public sealed class AgentEndpoints
+{
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/health", () => TypedResults.Ok(new { status = "ok" }))
+            .WithName("Health")
+            .WithSummary("Check API health");
+        app.MapGet("/ready", () => TypedResults.Ok(new { status = "ok" }))
+            .WithName("Ready")
+            .WithSummary("Check API readiness");
+        app.MapPost("/prompts", CreatePrompt)
+            .WithName("CreatePrompt")
+            .WithSummary("Generate a prompt question");
+        app.MapPost("/uploads", UploadFile)
+            .WithName("UploadFile")
+            .WithSummary("Receive an upload and return queued metadata");
+    }
+
+    private static async Task<IResult> CreatePrompt(
+        PromptRequest request,
+        IChatCompletionClient completionClient,
+        CancellationToken cancellationToken)
+    {
+        if (request.ChronicleId is null
+            || request.ContributorId is null
+            || request.Alias is null
+            || request.Persona is null
+            || request.Mode is null
+            || request.Memories is null
+            || request.Memories.Any(memory => memory is null))
+        {
+            return TypedResults.Json(
+                new { detail = "chronicle_id, contributor_id, and alias are required" },
+                statusCode: StatusCodes.Status422UnprocessableEntity);
+        }
+
+        var context = new PromptContext(
+            request.ChronicleId,
+            request.ContributorId,
+            request.Alias,
+            request.Persona,
+            request.Memories,
+            request.Mode,
+            request.NewMemory);
+        var question = await Prompter.GenerateQuestionAsync(context, completionClient, cancellationToken);
+        return TypedResults.Ok(new PromptResponse(question));
+    }
+
+    private static async Task<IResult> UploadFile(HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.HasFormContentType)
+            return TypedResults.Json(new { detail = "file is required" }, statusCode: 422);
+
+        var form = await request.ReadFormAsync(cancellationToken);
+        var file = form.Files.GetFile("file");
+        if (file is null)
+            return TypedResults.Json(new { detail = "file is required" }, statusCode: 422);
+
+        await using var stream = file.OpenReadStream();
+        var size = await CountBytesAsync(stream, cancellationToken);
+        return TypedResults.Ok(new { filename = file.FileName, size, status = "queued" });
+    }
+
+    private static async Task<long> CountBytesAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[81920];
+        long length = 0;
+        int read;
+        while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+            length += read;
+        return length;
+    }
+}

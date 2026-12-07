@@ -20,7 +20,12 @@ if [[ -z "$BFF_APP_NAME" ]]; then
   exit 1
 fi
 
-step "Publishing BFF to $BFF_APP_NAME..."
+if ! command -v func >/dev/null 2>&1; then
+  echo "Azure Functions Core Tools (func) not found." >&2
+  exit 1
+fi
+
+step "Publishing .NET isolated BFF to $BFF_APP_NAME..."
 cd "$ROOT/bffs/web-bff"
-func azure functionapp publish "$BFF_APP_NAME" --python
-echo "Published BFF"
+func azure functionapp publish "$BFF_APP_NAME" --dotnet-version 10.0
+echo "Published .NET isolated BFF"

@@ -1,14 +1,8 @@
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.hypothesis/
-.mypy_cache/
-.ruff_cache/
-.venv/
-venv/
+bin/
+obj/
+tests/
 .env
 .env.*
-tests/
 .git/
 .vscode/
 # Container manifest is publish metadata, not application code
