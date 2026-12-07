@@ -3,11 +3,11 @@
 MemoryWell is a family memory and knowledge platform. The product roadmap and
 phase execution contract live in `docs/PLAN.md`; UX intent is in `docs/UX.md`;
 the as-built system overview is in `docs/ARCHITECTURE.md`; and cross-cutting
-verification scenarios are in `docs/TESTING.md`. Phase scope and execution
-status live in `docs/phase-<n>/_brief.md` and the corresponding step documents.
-Detailed implementation and operations guidance lives in the focused topic
-documents under `docs/`. Update the authoritative document rather than
-duplicating its status or rules here.
+verification scenarios are in `docs/TESTING.md`. Phase scope, ordered steps,
+execution notes, and status live in `docs/phase-<n>/_brief.md`; phases do not
+use separate step documents. Detailed implementation and operations guidance
+lives in the focused topic documents under `docs/`. Update the authoritative
+document rather than duplicating its status or rules here.
 
 ## Stack & Layout
 
@@ -57,12 +57,11 @@ duplicating its status or rules here.
 ## Phase Workflow
 
 Follow the phase execution contract in `docs/PLAN.md` and `docs/AGENTS.md`.
-Before implementation, review the active phase brief and its ordered step
-documents; do not extend scope to undocumented or later-phase work. Implement
-the documented phase one step at a time on its
-`phase-<n>-<brief-description>` branch. Validate each step, record the
-`## What changed`, `## Why`, `## ELI5`, and `## Validate` sections in its step
-document, and run the applicable phase checks before opening one PR for the
+Before implementation, review the active phase brief; do not extend scope to
+undocumented or later-phase work. Implement the documented phase one step at a
+time on its `phase-<n>-<brief-description>` branch. Validate each step and
+record the `## What changed`, `## Why`, `## ELI5`, and `## Validate` sections in
+the phase brief. Run the applicable phase checks before opening one PR for the
 phase. Stop for human validation; the agent does not merge.
 
 ## Guardrails & Gotchas

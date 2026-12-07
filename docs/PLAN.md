@@ -32,16 +32,15 @@ product experience and architecture live in their focused documents.
 
 **Phase execution contract (applies to every phase below):**
 
-1. Agent writes a phase brief as `docs/phase-<n>/_brief.md` before coding: goal,
-   relevant product/architecture concepts, prerequisites, the ordered-step
-   index, the file outline, and what to demo before proceeding. Each ordered
-   step gets its own `docs/phase-<n>/step-x.md` with its scope, implementation
-   notes, and validation checks.
+1. Agent writes one phase brief as `docs/phase-<n>/_brief.md` before coding:
+   goal, relevant product/architecture concepts, prerequisites, ordered steps,
+   file outline, and what to demo before proceeding. The brief is the complete
+   phase plan; do not create separate `step-x.md` documents.
 2. Agent creates branch `phase-<n>-<brief-description>` from the base branch
-   and implements the documented phase one step at a time. Do not implement
-   undocumented or later-phase scope.
+   and implements the documented phase one ordered step at a time. Do not
+   implement undocumented or later-phase scope.
 3. Agent validates each step and records `## What changed`, `## Why`,
-   `## ELI5`, and `## Validate` in its `step-x.md`. Run the applicable local
+   `## ELI5`, and `## Validate` in the phase brief. Run the applicable local
    repository gates: pre-commit, affected tests/builds, Ruff, Bicep
    build/formatting, shell syntax and ShellCheck, logging self-check, and
    documentation duplication check. Resolve failures before handoff.

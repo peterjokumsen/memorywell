@@ -9,9 +9,9 @@ accurate architecture and product decisions.
 
 ## Status
 
-Checklist complete; ready for human validation and PR merge. Remaining
-deployment, product, security, and CI coverage follow-ups are recorded in
-`docs/REALIGNMENT_REPORT.md` and do not block this phase.
+Merged in PR #76. Remaining deployment, product, security, and CI coverage
+follow-ups are recorded in `docs/REALIGNMENT_REPORT.md` and do not block this
+phase.
 
 ## Prerequisites
 

@@ -3,8 +3,8 @@
 This document collects cross-cutting behavior to verify across MemoryWell. The
 scenarios are acceptance goals, not a claim that every scenario already has an
 automated test. Current delivery status and exact validation commands belong in
-the active phase brief and step documents; service test commands are listed in
-the repository's `AGENTS.md`.
+the active phase brief; phases do not use separate step documents. Service test
+commands are listed in the repository's `AGENTS.md`.
 
 ## Continuous integration coverage
 
