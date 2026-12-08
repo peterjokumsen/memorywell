@@ -19,7 +19,7 @@ four topics:
 
 The queue and topic subscriptions are configured for dead-lettering and a
 maximum delivery count of 10. The Function trigger registrations are in
-`backends/functions/function_app.py`.
+the .NET isolated worker files under `backends/functions/Functions/`.
 
 ## Event Grid
 
@@ -44,7 +44,7 @@ subscription or implemented emitter/consumer.
 | `http_invite_claim` | `POST /api/invites/claim`             | Requires a token and returns a stub response; it does not claim an invite.           |
 | `event_logger`      | `POST /api/log`                       | Handles Event Grid validation and logs delivered events.                             |
 
-The FastAPI application contains Prompter, Curator, and Guardian-related code,
+The ASP.NET Core API contains Prompter, Curator, and Guardian-related code,
 but the presence of that code and the provisioned message resources does not
 mean these event-driven flows are connected. See [`ARCHITECTURE.md`](ARCHITECTURE.md)
 for component boundaries and [`TESTING.md`](TESTING.md) for acceptance goals.

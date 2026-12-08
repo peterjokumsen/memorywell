@@ -43,6 +43,11 @@ directly, set `IMAGE` to a previously published image to avoid the template's
 sample-image default. Deployment modes are `all`, `container-apps`, and
 `databases`; the container-apps mode expects existing database outputs.
 
+The background Functions app and BFF run on the .NET 10 isolated worker.
+Their Flex Consumption runtime is declared as `dotnet-isolated` in the
+corresponding Bicep modules; `scripts/publish-functions.sh` and
+`scripts/publish-bff.sh` publish the matching .NET projects.
+
 ## Validation and teardown
 
 - Validate all Bicep and parameter files with `./scripts/validate-bicep.sh`.

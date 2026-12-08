@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-# Publish the Python Function App code with Azure Functions Core Tools.
+# Publish the .NET isolated Function App with Azure Functions Core Tools.
 #
-# The Function App itself (Flex Consumption, Python 3.11) is deployed by
+# The Function App itself (Flex Consumption, .NET isolated 10) is deployed by
 # infra/modules/functions.bicep through provision-env.sh; this script only ships
-# the code in backends/functions/ (zip deploy + remote build) and points Bruno
+# the code in backends/functions/ and points Bruno
 # at the resulting hostname. Run it after a successful Bicep deployment.
-#
-# Why Core Tools and not `az`: `func azure functionapp publish` performs the
-# Linux consumption remote build (Oryx restores requirements.txt) and uploads
-# only the project, so there is no container image and no local Python
-# packaging step to keep in sync.
 set -euo pipefail
 
 # prepare environment variables
@@ -50,19 +45,17 @@ if ! APP_STATE=$(run_hide_stderr az functionapp show \
 fi
 success "  Function App state: $APP_STATE"
 
-if [[ ! -f "$ROOT/backends/functions/function_app.py" ]]; then
-  error "Missing $ROOT/backends/functions/function_app.py (Python v2 entry point)."
+if [[ ! -f "$ROOT/backends/functions/MemoryWell.Functions.csproj" ]]; then
+  error "Missing $ROOT/backends/functions/MemoryWell.Functions.csproj."
   exit 1
 fi
 
-step "Publishing $ROOT/backends/functions to $FUNCTION_APP_NAME..."
-# Core Tools detects the Python worker from host.json/function_app.py and, for a
-# Flex app, builds requirements.txt remotely. Run from backends/functions/
-# so only the project is zipped (the local .venv and local.settings.json are
-# excluded by .funcignore).
+step "Publishing .NET isolated Functions to $FUNCTION_APP_NAME..."
+# Run from the project directory so Core Tools packages its function metadata
+# and published binaries while .funcignore excludes local settings and tests.
 (
   cd "$ROOT/backends/functions"
-  run func azure functionapp publish "$FUNCTION_APP_NAME"
+  run func azure functionapp publish "$FUNCTION_APP_NAME" --dotnet-version 10.0
 )
 
 step "Reading the deployed hostname..."

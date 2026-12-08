@@ -11,48 +11,48 @@ document rather than duplicating its status or rules here.
 
 ## Stack & Layout
 
-- **Stack:** Nx monorepo using pnpm 12.21 and Node 24. React 19 + Vite primary
-  PWA, Angular 22 transition PWA, Azure Functions Python BFF and admin workers,
-  FastAPI/Python AI backend, OpenAPI-generated TypeScript types, and Azure
-  infrastructure in Bicep.
+- **Stack:** Nx monorepo using pnpm 12.21, Node 24, and the official
+  `@nx/dotnet` C# plugin. React 19 + Vite primary PWA, Angular 22 transition
+  PWA, .NET 10 ASP.NET Core API, .NET 10 Azure Functions isolated-worker BFF
+  and background Functions, OpenAPI-generated TypeScript types, and Azure
+  infrastructure in Bicep. Repository utility scripts remain Python 3.11.
 - **Paths:** `apps/web` (React PWA), `apps/web-angular` (Angular PWA),
-  `libs/api-types` (generated API types), `bffs/web-bff` (Python Azure
-  Functions BFF), `backends/api` (FastAPI AI backend), `backends/functions`
-  (admin/background functions), `infra/` (Bicep), `scripts/` (seeding and
-  utilities), and `bruno/` (API collection).
+  `libs/api-types` (generated API types), `bffs/web-bff` (.NET isolated Azure
+  Functions BFF), `backends/api` (.NET 10 ASP.NET Core AI API),
+  `backends/functions` (.NET isolated background Functions), `infra/` (Bicep),
+  `scripts/` (Python seeding and utilities), and `bruno/` (API collection).
 - See `docs/ARCHITECTURE.md` for the system map and topic documents such as
   `docs/INFRASTRUCTURE.md`, `docs/DB_SCHEMA_CURRENT.md`, and
   `docs/WEB_API_BFF.md` for further detail.
 
 ## Commands
 
-- **Install:** `pnpm install` at the repository root. Install Python
-  dependencies from each service's requirements file.
+- **Install:** `pnpm install` at the repository root and install the .NET 10
+  SDK. Python dependencies remain only for `scripts/`.
+- **Nx/.NET:** `pnpm exec nx show projects`; run
+  `pnpm exec nx run-many -t build test -p "MemoryWell.*"`. Restore with
+  `dotnet restore MemoryWell.sln`.
+- **API:** `pnpm dev:api` starts the ASP.NET Core service on port `8000`.
 - **Web:** `cd apps/web && npm run build` (`tsc -b && vite build`);
   `cd apps/web && npm test` (single file:
   `npx vitest run src/components/Chat.test.tsx`);
   `cd apps/web && npm run lint`.
 - **Angular:** `cd apps/web-angular && npm run build`;
   `cd apps/web-angular && npm test`.
-- **API:** `cd backends/api && pytest -q` (single file:
-  `pytest -q tests/test_api.py`).
-- **BFF:** `cd bffs/web-bff && pytest -q`.
-- **Functions:** From `backends/functions`, run
-  `pip install -r requirements-test.txt && pytest -q`.
 - **Scripts:** From `scripts`, run
   `pip install -r seed-requirements.txt && pytest -q`.
 - **API types:** `cd libs/api-types && npm run generate` (requires the BFF on
   port `7071`).
-- **Python lint/format:** Run `ruff check .` and `ruff format .` from the
-  relevant Python service.
+- **Python scripts:** Run Ruff and pytest from `scripts/`.
 - **Docs:** `pnpm docs:dup`.
 - **Pre-commit:** `pre-commit run --all-files`.
-- **Phase checks:** Run affected tests and builds, `ruff check .`,
+- **Phase checks:** Run affected Nx/.NET tests and builds, Python script tests,
   `./scripts/validate-bicep.sh`, `bash -n` on shell scripts,
   `shellcheck --severity=warning scripts/*.sh`,
   `./scripts/check-logging.sh`, and `pnpm docs:dup`.
 - **Development:** `pnpm dev:all` (Cosmos, Azurite, BFF, and web); or
-  `pnpm dev:cosmos`, `pnpm dev:azurite`, `pnpm dev:bff`, and `pnpm dev:web`.
+  `pnpm dev:cosmos`, `pnpm dev:azurite`, `pnpm dev:bff`, `pnpm dev:api`, and
+  `pnpm dev:web`.
 
 ## Phase Workflow
 
@@ -70,10 +70,9 @@ phase. Stop for human validation; the agent does not merge.
   `libs/api-types/src/generated.ts`, or other generated files; regenerate them
   from the BFF OpenAPI document.
 - **OpenAPI flow:** BFF `/api/openapi.json` → `libs/api-types`.
-- **Python tests:** Run pytest from the relevant service directory; tests may
-  add that service directory to `sys.path`.
-- **Testing:** Python uses pytest; React and Angular use Vitest. Run affected
-  service tests and the relevant build/lint checks before finishing.
+- **Testing:** .NET services use `dotnet test` through Nx; Python scripts use
+  pytest; React and Angular use Vitest. Run affected service tests and relevant
+  build/lint checks before finishing.
 - **Formatting:** Python uses Ruff (E/F/I/UP/B), 100 columns, double quotes,
   and four-space indentation. TS/JS uses Prettier, 100 columns, two-space
   indentation, double quotes, and trailing commas; line endings are LF.

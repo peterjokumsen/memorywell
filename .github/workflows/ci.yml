@@ -47,86 +47,53 @@ jobs:
       - name: Run pre-commit on all files
         uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
 
-  test:
-    name: Tests (api)
+  dotnet:
+    name: .NET services (Nx)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-dotnet@v5
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: backends/api/requirements.txt
+          dotnet-version: "10.0.x"
 
-      - name: Install dependencies
-        working-directory: backends/api
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore .NET solution
+        run: dotnet restore MemoryWell.sln
+
+      - name: Check .NET formatting
+        run: dotnet format MemoryWell.sln --verify-no-changes --no-restore
+
+      - name: Verify Nx project discovery
         run: |
           set -euo pipefail
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          projects="$(./node_modules/.bin/nx show projects --json)"
+          for project in \
+            MemoryWell.Api MemoryWell.Api.Tests \
+            MemoryWell.WebBff MemoryWell.WebBff.Tests \
+            MemoryWell.Functions MemoryWell.Functions.Tests; do
+            jq -e --arg project "$project" 'index($project) != null' <<< "$projects" >/dev/null
+          done
 
-      # Tests import `main` via a sys.path insert, so pytest runs from api/.
-      - name: Run pytest
-        working-directory: backends/api
-        run: pytest -q
-
-  bff:
-    name: Tests (bff)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: bffs/web-bff/requirements.txt
-
-      - name: Install dependencies
-        working-directory: bffs/web-bff
+      - name: Build and test .NET projects through Nx
         run: |
-          set -euo pipefail
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Run pytest
-        working-directory: bffs/web-bff
-        run: pytest -q
-
-  functions:
-    name: Tests (functions)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            backends/functions/requirements.txt
-            backends/functions/requirements-test.txt
-
-      - name: Install dependencies
-        working-directory: backends/functions
-        run: |
-          set -euo pipefail
-          python -m pip install --upgrade pip
-          pip install -r requirements-test.txt
-
-      - name: Run pytest
-        working-directory: backends/functions
-        run: pytest -q
+          ./node_modules/.bin/nx run-many \
+            --targets=build,test \
+            --projects=MemoryWell.Api,MemoryWell.Api.Tests,MemoryWell.WebBff,MemoryWell.WebBff.Tests,MemoryWell.Functions,MemoryWell.Functions.Tests \
+            --parallel=3
 
   web:
     name: Tests (web)

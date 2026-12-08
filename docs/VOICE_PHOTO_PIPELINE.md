@@ -9,7 +9,7 @@ workflow.
 
 ## Current code
 
-- `backends/api/main.py` exposes `POST /uploads`, but currently reads the
+- `backends/api` exposes `POST /uploads`, but currently reads the
   request body and returns filename/size metadata; it does not persist the file
   to Blob Storage or enqueue a job.
 - `backends/functions/sb_transcription` receives a Service Bus message and logs

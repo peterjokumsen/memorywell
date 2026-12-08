@@ -2,12 +2,12 @@
 
 ## Current instrumentation
 
-- `backends/api/telemetry.py` instruments the FastAPI app with OpenTelemetry.
+- `backends/api/Program.cs` instruments the ASP.NET Core API with OpenTelemetry.
   It exports through Azure Monitor when
   `APPLICATIONINSIGHTS_CONNECTION_STRING` is set, through OTLP when configured,
   and can emit console spans when explicitly enabled.
-- `backends/functions/function_app.py` configures Azure Monitor for the
-  Functions host when an Application Insights connection string is available.
+- `backends/functions/Program.cs` configures Azure Monitor for the isolated
+  Functions worker when an Application Insights connection string is available.
 - The active foundation template provisions a Log Analytics workspace and
   Application Insights resource. Other workbook and alert modules exist in
   `infra/modules/`; verify their wiring in the selected deployment template

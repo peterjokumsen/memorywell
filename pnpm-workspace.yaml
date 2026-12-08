@@ -3,3 +3,12 @@ packages:
   - "libs/*"
   - "bffs/*"
   - "backends/*"
+
+# Explicitly approved native setup scripts required by the Nx/frontend toolchain.
+allowBuilds:
+  "@parcel/watcher@2.6.0": true
+  "esbuild@0.28.2": true
+  "lmdb@3.5.9": true
+  "msgpackr-extract@3.0.7": true
+  "nx@24.0.6": true
+  "nx@24.1.1": true

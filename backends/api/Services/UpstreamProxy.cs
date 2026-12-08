@@ -1,0 +1,70 @@
+using System.Text;
+using System.Text.Json;
+
+namespace MemoryWell.Api.Services;
+
+public interface IUpstreamProxy
+{
+    Task<IResult> ForwardAsync(
+        string destination,
+        string path,
+        HttpMethod method,
+        HttpRequest request,
+        CancellationToken cancellationToken,
+        QueryString? queryOverride = null);
+}
+
+public sealed class UpstreamProxy(
+    IHttpClientFactory httpClientFactory,
+    IConfiguration configuration) : IUpstreamProxy
+{
+    public async Task<IResult> ForwardAsync(
+        string destination,
+        string path,
+        HttpMethod method,
+        HttpRequest request,
+        CancellationToken cancellationToken,
+        QueryString? queryOverride = null)
+    {
+        var baseUrl = destination switch
+        {
+            "services" => configuration["SERVICES_BASE_URL"] ?? "http://localhost:8000",
+            "functions" => configuration["FUNCTIONS_BASE_URL"] ?? "http://localhost:7071",
+            _ => throw new ArgumentOutOfRangeException(nameof(destination)),
+        };
+        var uri = $"{baseUrl.TrimEnd('/')}{path}{queryOverride ?? request.QueryString}";
+        using var outbound = new HttpRequestMessage(method, uri);
+
+        if (method != HttpMethod.Get
+            && method != HttpMethod.Delete
+            && method != HttpMethod.Options
+            && request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            using var reader = new StreamReader(request.Body, Encoding.UTF8, leaveOpen: true);
+            var body = await reader.ReadToEndAsync(cancellationToken);
+            outbound.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        }
+
+        using var response = await httpClientFactory.CreateClient(destination)
+            .SendAsync(outbound, cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NoContent)
+            return Results.NoContent();
+
+        var content = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (string.IsNullOrEmpty(content))
+            return Results.Content("", "application/json", statusCode: (int)response.StatusCode);
+
+        try
+        {
+            using var _ = JsonDocument.Parse(content);
+            return Results.Content(content, "application/json", statusCode: (int)response.StatusCode);
+        }
+        catch (JsonException)
+        {
+            return Results.Content(
+                JsonSerializer.Serialize(content),
+                "application/json",
+                statusCode: (int)response.StatusCode);
+        }
+    }
+}

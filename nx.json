@@ -10,5 +10,15 @@
     "lint": {
       "cache": true
     }
+  },
+  "plugins": ["@nx/dotnet"],
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*"],
+    "production": [
+      "default",
+      "!{projectRoot}/**/*.Tests/**/*",
+      "!{projectRoot}/**/bin/**/*",
+      "!{projectRoot}/**/obj/**/*"
+    ]
   }
 }

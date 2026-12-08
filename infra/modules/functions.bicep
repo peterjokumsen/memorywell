@@ -20,6 +20,7 @@ var appName = 'func-${inputs.global.baseName}-${inputs.global.environment}'
 
 // Flex uses an identity-based storage connection instead of an account key.
 var baseAppSettings = [
+  { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'dotnet-isolated' }
   { name: 'AzureWebJobsStorage__accountName', value: storageAccountName }
   { name: 'AzureWebJobsStorage__credential', value: 'managedidentity' }
   { name: 'AzureWebJobsStorage__clientId', value: identityClientId }
@@ -112,8 +113,8 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
     }
     functionAppConfig: {
       runtime: {
-        name: 'python'
-        version: '3.11'
+        name: 'dotnet-isolated'
+        version: '10'
       }
       scaleAndConcurrency: {
         instanceMemoryMB: 2048
