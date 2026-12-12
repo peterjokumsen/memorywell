@@ -96,10 +96,10 @@ log_vars() {
 # --- command log -------------------------------------------------------------
 #
 # init_command_log <name> creates three files under $ROOT/logs/<date>:
-#   <name>-HHMMSS_commands.log  the `+ az …` traces
-#   <name>-HHMMSS_stdout.log    stdout: command output + step/info/
+#   HHMMSS-<name>_commands.log  the `+ az …` traces
+#   HHMMSS-<name>_stdout.log    stdout: command output + step/info/
 #                               success/debug/group messages
-#   <name>-HHMMSS_stderr.log    stderr: command output + warn/error
+#   HHMMSS-<name>_stderr.log    stderr: command output + warn/error
 # Separate streams (not one interleaved transcript) so a failure can be read
 # without the noise, and so nothing has to guess which stream a line came from.
 # All three are set together by init_command_log; each may also be exported
@@ -125,9 +125,9 @@ init_command_log() {
   date_dir="$(date -u +%Y%m%d)"
   stamp="$(date -u +%H%M%S)"
   mkdir -p "$ROOT/logs/$date_dir"
-  COMMAND_LOG="$ROOT/logs/$date_dir/${name}-${stamp}_commands.log"
-  STDOUT_LOG="$ROOT/logs/$date_dir/${name}-${stamp}_stdout.log"
-  STDERR_LOG="$ROOT/logs/$date_dir/${name}-${stamp}_stderr.log"
+  COMMAND_LOG="$ROOT/logs/$date_dir/${stamp}-${name}_commands.log"
+  STDOUT_LOG="$ROOT/logs/$date_dir/${stamp}-${name}_stdout.log"
+  STDERR_LOG="$ROOT/logs/$date_dir/${stamp}-${name}_stderr.log"
   export COMMAND_LOG STDOUT_LOG STDERR_LOG
   # `info`, not `debug`: under Actions a ::debug:: line is invisible unless the
   # whole job runs with debug logging, so the run gave no hint that a transcript
