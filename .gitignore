@@ -247,3 +247,7 @@ logs/
 **/bin/
 **/obj/
 /artifacts/
+
+.nx/polygraph
+.claude/worktrees
+.claude/settings.local.json
