@@ -160,13 +160,13 @@ run_backend() {
   step "Backend: $backend"
 
   check "emit exits 0" _is_zero "$rc"
-  check "commands log created" _exactly_one "$workdir/logs" '*_commands.log'
-  check "stdout log created" _exactly_one "$workdir/logs" '*_stdout.log'
-  check "stderr log created" _exactly_one "$workdir/logs" '*_stderr.log'
+  check "commands log created" _exactly_one "$workdir/logs" '*/*_commands.log'
+  check "stdout log created" _exactly_one "$workdir/logs" '*/*_stdout.log'
+  check "stderr log created" _exactly_one "$workdir/logs" '*/*_stderr.log'
 
-  commands_log="$(ls "$workdir"/logs/*_commands.log)"
-  STDOUT_LOG="$(ls "$workdir"/logs/*_stdout.log)"
-  STDERR_LOG="$(ls "$workdir"/logs/*_stderr.log)"
+  commands_log="$(ls "$workdir"/logs/*/*_commands.log)"
+  STDOUT_LOG="$(ls "$workdir"/logs/*/*_stdout.log)"
+  STDERR_LOG="$(ls "$workdir"/logs/*/*_stderr.log)"
   local stdout_log="$STDOUT_LOG" stderr_log="$STDERR_LOG"
 
   # --- the command log: one trace per run* call, console-quiet optional ------
