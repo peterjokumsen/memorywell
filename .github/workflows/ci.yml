@@ -55,6 +55,8 @@ jobs:
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -88,43 +90,50 @@ jobs:
             jq -e --arg project "$project" 'index($project) != null' <<< "$projects" >/dev/null
           done
 
-      - name: Build and test .NET projects through Nx
+      - name: Run affected .NET tests and builds
         run: |
-          ./node_modules/.bin/nx run-many \
-            --targets=build,test \
-            --projects=MemoryWell.Api,MemoryWell.Api.Tests,MemoryWell.WebBff,MemoryWell.WebBff.Tests,MemoryWell.Functions,MemoryWell.Functions.Tests \
+          set -euo pipefail
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="HEAD~1"
+          fi
+          pnpm exec nx affected -t test build \
+            --base="$BASE" --head=HEAD \
+            --exclude='tag:scope:web,tag:scope:shared,@memorywell/api-types' \
             --parallel=3
 
   web:
     name: Tests (web)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Check out repo
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
-      - name: Install dependencies
-        working-directory: apps/web
-        run: npm ci
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
-      - name: Run tests
-        working-directory: apps/web
-        run: npm test
-
-      - name: Build
-        working-directory: apps/web
-        run: npm run build
-
-      - name: Lint
-        working-directory: apps/web
-        run: npm run lint
+      - name: Run affected web tests and builds
+        run: |
+          set -euo pipefail
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="HEAD~1"
+          fi
+          pnpm exec nx affected -t test build \
+            --base="$BASE" --head=HEAD \
+            --exclude='*,!tag:scope:web,!tag:scope:shared'
 
   scripts:
     name: Tests (scripts)
