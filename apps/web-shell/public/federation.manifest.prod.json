@@ -1,0 +1,9 @@
+{
+  "web-dashboard": "__REMOTES_BASE_URL__/web-dashboard/remoteEntry.json",
+  "web-timeline": "__REMOTES_BASE_URL__/web-timeline/remoteEntry.json",
+  "web-capture": "__REMOTES_BASE_URL__/web-capture/remoteEntry.json",
+  "web-chat": "__REMOTES_BASE_URL__/web-chat/remoteEntry.json",
+  "web-review": "__REMOTES_BASE_URL__/web-review/remoteEntry.json",
+  "web-admin": "__REMOTES_BASE_URL__/web-admin/remoteEntry.json",
+  "web-admin-invite-claim": "__REMOTES_BASE_URL__/web-admin-invite-claim/remoteEntry.json"
+}

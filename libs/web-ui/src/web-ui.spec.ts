@@ -1,0 +1,10 @@
+import { describe, it, expect } from "vitest";
+import { PageHeaderComponent } from "./components/page-header.component";
+import { StatusBannerComponent } from "./components/status-banner.component";
+
+describe("web-ui exports", () => {
+  it("defines standalone PageHeaderComponent and StatusBannerComponent", () => {
+    expect(PageHeaderComponent).toBeDefined();
+    expect(StatusBannerComponent).toBeDefined();
+  });
+});

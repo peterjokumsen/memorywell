@@ -7,16 +7,18 @@ the focused documents linked below.
 
 ## Components
 
-| Component                  | Location             | Responsibility                                                                              |
-| -------------------------- | -------------------- | ------------------------------------------------------------------------------------------- |
-| Primary web app            | `apps/web`           | React 19 + Vite PWA; primary browser application.                                           |
-| Transition web app         | `apps/web-angular`   | Angular 22 PWA maintained alongside the primary app.                                        |
-| Web BFF                    | `bffs/web-bff`       | .NET 10 isolated Azure Functions app providing Cosmos CRUD endpoints and OpenAPI.           |
-| AI API                     | `backends/api`       | .NET 10 ASP.NET Core API with REPR slices and Prompter, Curator, Guardian, and RAG modules. |
-| Background functions       | `backends/functions` | .NET 10 isolated Azure Functions for timer, HTTP, Service Bus, and Cosmos change-feed work. |
-| Shared API types           | `libs/api-types`     | TypeScript types generated from the BFF OpenAPI document.                                   |
-| Infrastructure             | `infra`              | Azure resources described with Bicep.                                                       |
-| Scripts and API collection | `scripts`, `bruno`   | Repository utilities, seeding, and API requests.                                            |
+| Component                  | Location             | Responsibility                                                                                                                               |
+| -------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web host shell             | `apps/web-shell`     | Angular 22 Native Federation host; navigation, Easy Auth, lazy remote routing.                                                               |
+| Web feature remotes        | `apps/web-*`         | 7 independently deployable Angular 22 micro-frontends (`dashboard`, `timeline`, `capture`, `chat`, `review`, `admin`, `admin-invite-claim`). |
+| Mobile app (planned)       | _(future)_           | React Native mobile client consuming shared framework-agnostic libraries.                                                                    |
+| Shared web & core libs     | `libs/*`             | Framework-agnostic (`api-types`, `domain`, `api-client`) and Angular (`web-auth`, `web-ui`).                                                 |
+| Web BFF                    | `bffs/web-bff`       | .NET 10 isolated Azure Functions app providing Cosmos CRUD endpoints and OpenAPI.                                                            |
+| AI API                     | `backends/api`       | .NET 10 ASP.NET Core API with REPR slices and Prompter, Curator, Guardian, and RAG modules.                                                  |
+| Background functions       | `backends/functions` | .NET 10 isolated Azure Functions for timer, HTTP, Service Bus, and Cosmos change-feed work.                                                  |
+| Shared API types           | `libs/api-types`     | TypeScript types generated from the BFF OpenAPI document.                                                                                    |
+| Infrastructure             | `infra`              | Azure resources described with Bicep.                                                                                                        |
+| Scripts and API collection | `scripts`, `bruno`   | Repository utilities, seeding, and API requests.                                                                                             |
 
 ## Platform
 

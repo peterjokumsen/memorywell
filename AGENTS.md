@@ -45,15 +45,16 @@ Every AI coding session must follow this four-step workflow:
 ## Stack & Layout
 
 - **Stack:** Nx 24 monorepo using pnpm 12.21, Node 24, and the official
-  `@nx/dotnet` C# plugin. React 19 + Vite 8 primary PWA, Angular 22 transition
-  PWA, .NET 10 ASP.NET Core API, .NET 10 Azure Functions isolated-worker BFF
-  and background Functions, OpenAPI-generated TypeScript types, and Azure
-  infrastructure in Bicep. Repository utility scripts use Python 3.11.
-- **Paths:** `apps/web` (`web`, React PWA), `apps/web-angular` (`web-angular`,
-  Angular PWA), `libs/api-types` (`@memorywell/api-types`, generated API types),
-  `bffs/web-bff` (`MemoryWell.WebBff`, .NET isolated Azure Functions BFF),
-  `backends/api` (`MemoryWell.Api`, .NET 10 ASP.NET Core AI API),
-  `backends/functions` (`MemoryWell.Functions`, .NET isolated background
+  `@nx/dotnet` C# plugin. Angular 22 Native Federation micro-frontends for web
+  (with React Native mobile planned), .NET 10 ASP.NET Core API, .NET 10 Azure
+  Functions isolated-worker BFF and background Functions, OpenAPI-generated
+  TypeScript types, and Azure infrastructure in Bicep. Repository utility
+  scripts use Python 3.11.
+- **Paths:** `apps/web-shell` (host) and `apps/web-*` (7 remote MFEs),
+  `libs/api-types`, `libs/domain`, `libs/api-client`, `libs/web-auth`,
+  `libs/web-ui`, `bffs/web-bff` (`MemoryWell.WebBff`, .NET isolated Azure
+  Functions BFF), `backends/api` (`MemoryWell.Api`, .NET 10 ASP.NET Core AI
+  API), `backends/functions` (`MemoryWell.Functions`, .NET isolated background
   Functions), `infra/` (Bicep), `scripts/` (Python seeding and shell
   utilities), and `bruno/` (API collection).
 - See `docs/ARCHITECTURE.md` for the system map and topic documents such as
@@ -67,14 +68,10 @@ Every AI coding session must follow this four-step workflow:
   `scripts/seed-requirements.txt`.
 - **Nx / .NET:** `CI=true pnpm exec nx show projects`; build and test all .NET
   projects with `pnpm exec nx run-many -t build test -p "MemoryWell.*"`.
-- **React Web (`apps/web`):**
-  - Type-check & build: `cd apps/web && npm run build` (`tsc -b && vite build`)
-  - Lint: `cd apps/web && npm run lint` (`oxlint`)
-  - Test: `cd apps/web && npm test` (`vitest run`; single file:
-    `cd apps/web && npx vitest run src/components/Chat.test.tsx`)
-- **Angular (`apps/web-angular`):**
-  - Build: `cd apps/web-angular && npm run build` (`ng build`)
-  - Test: `cd apps/web-angular && npm test` (`ng test`)
+- **Web MFEs (`apps/web-*` & `libs/*`):**
+  - Build all: `pnpm build:web` (`nx run-many -t build -p web-shell,web-*`)
+  - Test all: `pnpm test:web` (`nx run-many -t test`)
+  - Single app: `CI=true pnpm exec nx build web-shell` / `CI=true pnpm exec nx test web-shell`
 - **API Types (`libs/api-types`):** `cd libs/api-types && npm run generate`
   (requires BFF running on port `7071`).
 - **Python (`scripts/`):**

@@ -22,6 +22,19 @@ resource sa 'Microsoft.Storage/storageAccounts@2023-01-01' = {
 resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-01-01' = {
   parent: sa
   name: 'default'
+  properties: {
+    cors: {
+      corsRules: [
+        {
+          allowedOrigins: ['*']
+          allowedMethods: ['GET', 'HEAD', 'OPTIONS']
+          allowedHeaders: ['*']
+          exposedHeaders: ['*']
+          maxAgeInSeconds: 3600
+        }
+      ]
+    }
+  }
 }
 
 resource dlqContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' = {
@@ -54,3 +67,4 @@ output storageAccountName string = sa.name
 output dlqContainerName string = dlqContainer.name
 output deploymentContainerName string = deploymentContainer.name
 output bffDeploymentContainerName string = bffDeploymentContainer.name
+output staticWebsiteEndpoint string = sa.properties.primaryEndpoints.web

@@ -1,0 +1,146 @@
+import type {
+  ChildChronicle,
+  Contributor,
+  Household,
+  Invite,
+  Memory,
+  ReviewFlag,
+} from "@memorywell/domain";
+import { ApiClientConfig, apiJson } from "./client";
+
+export const BFF_ENTITIES = [
+  "households",
+  "chronicles",
+  "contributors",
+  "invites",
+  "prompts",
+  "memories",
+  "transcripts",
+  "flags",
+  "aliasHistory",
+] as const;
+
+export type BffEntity = (typeof BFF_ENTITIES)[number];
+
+function buildQuery(params?: Record<string, string>): string {
+  if (!params) return "";
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== "");
+  if (entries.length === 0) return "";
+  return "?" + new URLSearchParams(entries).toString();
+}
+
+export class BffClient {
+  constructor(private readonly config: ApiClientConfig = {}) {}
+
+  list<T = unknown>(entity: BffEntity, params?: Record<string, string>): Promise<T[]> {
+    return apiJson<T[]>(`/api/${entity}${buildQuery(params)}`, {}, this.config);
+  }
+
+  get<T = unknown>(entity: BffEntity, id: string, params?: Record<string, string>): Promise<T> {
+    return apiJson<T>(
+      `/api/${entity}/${encodeURIComponent(id)}${buildQuery(params)}`,
+      {},
+      this.config,
+    );
+  }
+
+  create<T = unknown>(entity: BffEntity, body: unknown): Promise<T> {
+    return apiJson<T>(
+      `/api/${entity}`,
+      { method: "POST", body: JSON.stringify(body) },
+      this.config,
+    );
+  }
+
+  update<T = unknown>(entity: BffEntity, id: string, body: unknown): Promise<T> {
+    return apiJson<T>(
+      `/api/${entity}/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify(body) },
+      this.config,
+    );
+  }
+
+  patch<T = unknown>(entity: BffEntity, id: string, body: unknown): Promise<T> {
+    return apiJson<T>(
+      `/api/${entity}/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+      this.config,
+    );
+  }
+
+  delete(entity: BffEntity, id: string): Promise<void> {
+    return apiJson<void>(
+      `/api/${entity}/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+      this.config,
+    );
+  }
+
+  listHouseholds(): Promise<Household[]> {
+    return this.list<Household>("households");
+  }
+
+  createHousehold(name: string): Promise<Household> {
+    return this.create<Household>("households", { name });
+  }
+
+  listChronicles(householdId: string): Promise<ChildChronicle[]> {
+    return this.list<ChildChronicle>("chronicles", { householdId });
+  }
+
+  createChronicle(householdId: string, name: string): Promise<ChildChronicle> {
+    return this.create<ChildChronicle>("chronicles", { householdId, name });
+  }
+
+  listContributors(householdId: string): Promise<Contributor[]> {
+    return this.list<Contributor>("contributors", { householdId });
+  }
+
+  createContributor(householdId: string, payload: Partial<Contributor>): Promise<Contributor> {
+    return this.create<Contributor>("contributors", { householdId, ...payload });
+  }
+
+  listMemories(chronicleId: string): Promise<Memory[]> {
+    return this.list<Memory>("memories", { chronicleId });
+  }
+
+  createMemory(payload: {
+    chronicleId: string;
+    contributorId: string;
+    alias: string;
+    text: string;
+    tags?: string[];
+  }): Promise<Memory> {
+    return this.create<Memory>("memories", payload);
+  }
+
+  listFlags(householdId?: string): Promise<ReviewFlag[]> {
+    return this.list<ReviewFlag>("flags", householdId ? { householdId } : undefined);
+  }
+
+  updateFlagStatus(id: string, status: ReviewFlag["status"]): Promise<ReviewFlag> {
+    return this.patch<ReviewFlag>("flags", id, { status });
+  }
+
+  claimInvite(code: string, displayAlias: string): Promise<Invite> {
+    return apiJson<Invite>(
+      "/api/invites/claim",
+      { method: "POST", body: JSON.stringify({ code, displayAlias }) },
+      this.config,
+    );
+  }
+
+  sendChatPrompt(payload: {
+    chronicleId: string;
+    contributorId: string;
+    message: string;
+  }): Promise<{ reply: string; savedMemoryId?: string }> {
+    return apiJson<{ reply: string; savedMemoryId?: string }>(
+      "/api/prompts/chat",
+      { method: "POST", body: JSON.stringify(payload) },
+      this.config,
+    );
+  }
+}
+
+export const defaultBffClient = new BffClient();

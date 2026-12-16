@@ -1,0 +1,9 @@
+{
+  "web-dashboard": "http://localhost:4201/remoteEntry.json",
+  "web-timeline": "http://localhost:4202/remoteEntry.json",
+  "web-capture": "http://localhost:4203/remoteEntry.json",
+  "web-chat": "http://localhost:4204/remoteEntry.json",
+  "web-review": "http://localhost:4205/remoteEntry.json",
+  "web-admin": "http://localhost:4206/remoteEntry.json",
+  "web-admin-invite-claim": "http://localhost:4207/remoteEntry.json"
+}

@@ -8,9 +8,9 @@ remain alongside them but are not Nx projects.
 
 The current project list is:
 
-- `web` — React 19 + Vite application in `apps/web`
-- `web-angular` — Angular 22 application in `apps/web-angular`
-- `@memorywell/api-types` — generated TypeScript API types in `libs/api-types`
+- `web-shell` — Angular 22 Native Federation host in `apps/web-shell`
+- `web-dashboard`, `web-timeline`, `web-capture`, `web-chat`, `web-review`, `web-admin`, `web-admin-invite-claim` — Angular 22 remote micro-frontends in `apps/web-*`
+- `@memorywell/api-types`, `domain`, `api-client`, `web-auth`, `web-ui` — shared libraries in `libs/`
 - `MemoryWell.Api` / `MemoryWell.Api.Tests` — ASP.NET Core API and tests
 - `MemoryWell.WebBff` / `MemoryWell.WebBff.Tests` — isolated Functions BFF and tests
 - `MemoryWell.Functions` / `MemoryWell.Functions.Tests` — background Functions and tests

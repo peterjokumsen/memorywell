@@ -1,0 +1,81 @@
+{
+  "$schema": "../../node_modules/@angular/cli/lib/config/schema.json",
+  "version": 1,
+  "cli": {
+    "packageManager": "pnpm"
+  },
+  "projects": {
+    "web-admin-invite-claim": {
+      "projectType": "application",
+      "root": "",
+      "sourceRoot": "src",
+      "prefix": "mw",
+      "architect": {
+        "build": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "target": "web-admin-invite-claim:esbuild:production"
+          },
+          "configurations": {
+            "development": {
+              "target": "web-admin-invite-claim:esbuild:development",
+              "dev": true
+            },
+            "production": {
+              "target": "web-admin-invite-claim:esbuild:production"
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "esbuild": {
+          "builder": "@angular/build:application",
+          "options": {
+            "outputPath": "../../dist/apps/web-admin-invite-claim",
+            "browser": "src/main.ts",
+            "tsConfig": "tsconfig.app.json",
+            "inlineStyleLanguage": "scss",
+            "styles": ["src/styles.scss"]
+          },
+          "configurations": {
+            "production": {
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "target": "web-admin-invite-claim:serve-original:development",
+            "rebuildDelay": 0,
+            "dev": true,
+            "port": 4207
+          }
+        },
+        "serve-original": {
+          "builder": "@angular/build:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "web-admin-invite-claim:esbuild:production"
+            },
+            "development": {
+              "buildTarget": "web-admin-invite-claim:esbuild:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "buildTarget": "web-admin-invite-claim:esbuild:development"
+          }
+        }
+      }
+    }
+  }
+}
