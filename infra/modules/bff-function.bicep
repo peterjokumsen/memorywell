@@ -15,7 +15,6 @@ var planName = 'plan-bff-${inputs.global.baseName}-${inputs.global.environment}'
 var appName = 'bff-${inputs.global.baseName}-${inputs.global.environment}'
 
 var baseAppSettings = [
-  { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'dotnet-isolated' }
   { name: 'AzureWebJobsStorage__accountName', value: storageAccountName }
   { name: 'AzureWebJobsStorage__credential', value: 'managedidentity' }
   { name: 'AzureWebJobsStorage__clientId', value: identityClientId }
@@ -83,7 +82,7 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
     functionAppConfig: {
       runtime: {
         name: 'dotnet-isolated'
-        version: '10'
+        version: '10.0'
       }
       scaleAndConcurrency: {
         instanceMemoryMB: 2048

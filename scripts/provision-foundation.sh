@@ -81,6 +81,11 @@ if [[ "$ACTION" == "what-if" ]]; then
 else
   OUT="$(fetch_deployment_outputs "$DEPLOYMENT_NAME-foundation" "[properties.outputs.identityId.value, properties.outputs.identityClientId.value, properties.outputs.identityPrincipalId.value, properties.outputs.storageAccountName.value, properties.outputs.storageAccountId.value, properties.outputs.deploymentContainerName.value, properties.outputs.bffDeploymentContainerName.value, properties.outputs.dlqContainerName.value, properties.outputs.monitorCustomerId.value, properties.outputs.monitorWorkspaceId.value, properties.outputs.monitorApiVersion.value, properties.outputs.appInsightsConnectionString.value]" 12)"
   IFS=$'\t' read -r ID CLIENT PRINCIPAL STOR STORID DEP BFFDEP DLQ MONC MONW MONA AICS <<< "$OUT"
-  jq -n --arg id "$ID" --arg client "$CLIENT" --arg principal "$PRINCIPAL" --arg stor "$STOR" --arg storid "$STORID" --arg dep "$DEP" --arg bffdep "$BFFDEP" --arg dlq "$DLQ" --arg monc "$MONC" --arg monw "$MONW" --arg mona "$MONA" --arg aics "$AICS" '{foundation:{identityId:$id,identityClientId:$client,identityPrincipalId:$principal,storageAccountName:$stor,storageAccountId:$storid,deploymentContainerName:$dep,bffDeploymentContainerName:$bffdep,dlqContainerName:$dlq,monitorCustomerId:$monc,monitorWorkspaceId:$monw,monitorApiVersion:$mona,appInsightsConnectionString:$aics}}' > "$ROOT/.provision-outputs.json"
+  FOUNDATION_JSON="$(jq -n --arg id "$ID" --arg client "$CLIENT" --arg principal "$PRINCIPAL" --arg stor "$STOR" --arg storid "$STORID" --arg dep "$DEP" --arg bffdep "$BFFDEP" --arg dlq "$DLQ" --arg monc "$MONC" --arg monw "$MONW" --arg mona "$MONA" --arg aics "$AICS" '{foundation:{identityId:$id,identityClientId:$client,identityPrincipalId:$principal,storageAccountName:$stor,storageAccountId:$storid,deploymentContainerName:$dep,bffDeploymentContainerName:$bffdep,dlqContainerName:$dlq,monitorCustomerId:$monc,monitorWorkspaceId:$monw,monitorApiVersion:$mona,appInsightsConnectionString:$aics}}')"
+  if [[ -f "$ROOT/.provision-outputs.json" ]]; then
+    jq --argjson f "$FOUNDATION_JSON" '.foundation = $f.foundation' "$ROOT/.provision-outputs.json" > "$ROOT/.provision-outputs.json.tmp" && mv "$ROOT/.provision-outputs.json.tmp" "$ROOT/.provision-outputs.json"
+  else
+    printf '%s\n' "$FOUNDATION_JSON" > "$ROOT/.provision-outputs.json"
+  fi
   success "Foundation provisioned."
 fi
