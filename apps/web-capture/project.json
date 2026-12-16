@@ -1,0 +1,39 @@
+{
+  "name": "web-capture",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/web-capture/src",
+  "projectType": "application",
+  "tags": ["scope:web", "type:remote", "platform:angular"],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/dist/apps/web-capture"],
+      "options": {
+        "command": "npx ng build",
+        "cwd": "apps/web-capture"
+      }
+    },
+    "serve": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx ng serve --port 4203",
+        "cwd": "apps/web-capture"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx ng test --watch=false",
+        "cwd": "apps/web-capture"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/coverage"],
+      "options": {
+        "command": "npx ng test --watch=false --coverage --coverage-reporters=lcov --coverage-reporters=json-summary",
+        "cwd": "apps/web-capture"
+      }
+    }
+  }
+}

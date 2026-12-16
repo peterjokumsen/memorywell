@@ -1,0 +1,22 @@
+{
+  "name": "ts-lib-api-client",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/ts-lib-api-client/src",
+  "projectType": "library",
+  "tags": ["scope:shared", "platform:agnostic"],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx vitest run --root libs/ts-lib-api-client"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/coverage"],
+      "options": {
+        "command": "npx vitest run --root libs/ts-lib-api-client --coverage --coverage.reporter=lcov --coverage.reporter=json-summary"
+      }
+    }
+  }
+}

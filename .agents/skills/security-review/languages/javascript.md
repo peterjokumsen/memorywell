@@ -53,13 +53,13 @@ setInterval(userInput, 1000)  // FLAG: If string argument
 ```jsx
 // CHECK: URL validation for href/src
 const SafeLink = ({ url, children }) => {
-  const isValid = url.startsWith("https://") || url.startsWith("/");
+  const isValid = url.startsWith('https://') || url.startsWith('/');
   if (!isValid) return null;
   return <a href={url}>{children}</a>;
 };
 
 // CHECK: Sanitize before dangerouslySetInnerHTML
-import DOMPurify from "dompurify";
+import DOMPurify from 'dompurify';
 <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }} />;
 ```
 
@@ -109,13 +109,13 @@ new Vue({ template: userInput })
 ```javascript
 // SAFE: Parameterized queries (most ORMs)
 User.findOne({ where: { id: userId } }); // Sequelize
-db.collection("users").findOne({ _id: userId }); // MongoDB with proper driver
+db.collection('users').findOne({ _id: userId }); // MongoDB with proper driver
 
 // SAFE: res.json auto-serializes
 res.json({ data: userInput });
 
 // SAFE: Template engines escape by default
-res.render("template", { name: userInput }); // EJS, Pug, Handlebars
+res.render('template', { name: userInput }); // EJS, Pug, Handlebars
 ```
 
 ### Flag These (Express-Specific)
@@ -126,8 +126,8 @@ db.query(`SELECT * FROM users WHERE id = ${userId}`); // FLAG
 connection.query('SELECT * FROM users WHERE name = "' + name + '"'); // FLAG
 
 // NoSQL Injection
-db.collection("users").find({ $where: userInput }); // FLAG: Code execution
-db.collection("users").find({ name: { $regex: userInput } }); // FLAG: ReDoS
+db.collection('users').find({ $where: userInput }); // FLAG: Code execution
+db.collection('users').find({ name: { $regex: userInput } }); // FLAG: ReDoS
 
 // Command Injection
 exec(userInput); // FLAG: Critical
@@ -254,7 +254,7 @@ document.write(userInput);
 // DOM XSS Sinks - Critical with user input
 element.innerHTML = userInput;
 element.outerHTML = userInput;
-element.insertAdjacentHTML("beforeend", userInput);
+element.insertAdjacentHTML('beforeend', userInput);
 document.write(userInput);
 document.writeln(userInput);
 
@@ -270,7 +270,7 @@ window.open(userInput);
 // Safe DOM APIs (no XSS)
 element.textContent = userInput; // SAFE: Text only
 element.innerText = userInput; // SAFE: Text only
-element.setAttribute("data-x", userInput); // SAFE: Non-event attrs
+element.setAttribute('data-x', userInput); // SAFE: Non-event attrs
 document.createTextNode(userInput); // SAFE
 
 // Dangerous DOM APIs (check if user-controlled)
@@ -305,7 +305,7 @@ $.extend(true, target, userInput); // jQuery deep extend
 // SAFE: Prototype pollution prevention
 function safeMerge(target, source) {
   for (let key in source) {
-    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       continue;
     }
     target[key] = source[key];
@@ -338,7 +338,7 @@ const input: UserInput = req.body as UserInput; // No actual validation
 db.query(`SELECT * FROM users WHERE id = ${input.id}`); // Still SQL injection
 
 // SAFE: Runtime validation
-import { z } from "zod";
+import { z } from 'zod';
 const UserInput = z.object({
   id: z.number(),
   name: z.string(),

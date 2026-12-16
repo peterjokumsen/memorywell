@@ -1,0 +1,58 @@
+@use '@angular/material' as mat;
+
+:root {
+  --mw-sage-100: #eaefea;
+  --mw-sage-300: #a8bba6;
+  --mw-sage-500: #7ca17a;
+  --mw-sage-700: #4a6048;
+  --mw-amber-400: #d18057;
+  --mw-amber-600: #b86b43;
+  --mw-neutral-0: #ffffff;
+  --mw-neutral-50: #f4f3ee;
+  --mw-neutral-100: #ebe8df;
+  --mw-neutral-200: #dcd8cd;
+  --mw-neutral-800: #1c1f1d;
+  --mw-neutral-900: #121413;
+
+  --mw-bg: var(--mw-neutral-50);
+  --mw-surface: var(--mw-neutral-0);
+  --mw-surface-variant: var(--mw-neutral-100);
+  --mw-primary: var(--mw-sage-700);
+  --mw-text: #1c201d;
+  --mw-text-muted: #666e65;
+  --mw-border: var(--mw-neutral-200);
+  --mw-milestone: var(--mw-amber-600);
+  --mw-radius-card: 16px;
+}
+
+[data-theme='dark'] {
+  --mw-bg: var(--mw-neutral-900);
+  --mw-surface: var(--mw-neutral-800);
+  --mw-surface-variant: #262a27;
+  --mw-primary: var(--mw-sage-500);
+  --mw-text: #eaece8;
+  --mw-text-muted: #9ca39b;
+  --mw-border: #2e332f;
+}
+
+html {
+  height: 100%;
+  @include mat.theme(
+    (
+      color: (
+        primary: mat.$green-palette,
+        tertiary: mat.$orange-palette,
+      ),
+      typography: Roboto,
+      density: 0,
+    )
+  );
+}
+
+body {
+  margin: 0;
+  height: 100%;
+  background-color: var(--mw-bg);
+  color: var(--mw-text);
+  font: var(--mat-sys-body-medium);
+}

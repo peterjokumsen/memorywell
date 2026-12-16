@@ -13,8 +13,8 @@ npm install @azure/cosmos @azure/identity
 Create `src/cosmosClient.js`:
 
 ```javascript
-const { CosmosClient } = require("@azure/cosmos");
-const { DefaultAzureCredential } = require("@azure/identity");
+const { CosmosClient } = require('@azure/cosmos');
+const { DefaultAzureCredential } = require('@azure/identity');
 
 const client = new CosmosClient({
   endpoint: process.env.COSMOS_ENDPOINT,
@@ -33,14 +33,14 @@ module.exports = { container };
 Add to `src/index.js`:
 
 ```javascript
-const { container } = require("./cosmosClient");
+const { container } = require('./cosmosClient');
 
-app.get("/api/items", async (req, res) => {
+app.get('/api/items', async (req, res) => {
   const { resources } = await container.items.readAll().fetchAll();
   res.json(resources);
 });
 
-app.post("/api/items", async (req, res) => {
+app.post('/api/items', async (req, res) => {
   const { resource } = await container.items.create(req.body);
   res.status(201).json(resource);
 });

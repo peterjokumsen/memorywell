@@ -28,8 +28,8 @@ With the default Functions `/api` route prefix, each entity supports:
 ## OpenAPI and generated types
 
 - The BFF serves its spec at `GET /api/openapi.json`.
-- `cd libs/api-types && npm run generate` generates
-  `libs/api-types/src/generated.ts` from the running BFF on port `7071`.
+- `cd libs/ts-lib-api-types && npm run generate` generates
+  `libs/ts-lib-api-types/src/generated.ts` from the running BFF on port `7071`.
 - The React app also has a generated client type file:
   `cd apps/web && npm run generate:api-types` reads
   `apps/web/src/api/openapi.json` and writes

@@ -13,8 +13,8 @@ npm install @azure/app-configuration @azure/identity
 > **Auth:** `DefaultAzureCredential` is for local development. See [auth-best-practices.md](../auth-best-practices.md) for production patterns.
 
 ```typescript
-import { AppConfigurationClient } from "@azure/app-configuration";
-import { DefaultAzureCredential } from "@azure/identity";
+import { AppConfigurationClient } from '@azure/app-configuration';
+import { DefaultAzureCredential } from '@azure/identity';
 const client = new AppConfigurationClient(
   process.env.AZURE_APPCONFIG_ENDPOINT!,
   new DefaultAzureCredential(),

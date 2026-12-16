@@ -57,26 +57,26 @@
 ## Minimal Example
 
 ```javascript
-const { app } = require("@azure/functions");
-const df = require("durable-functions");
+const { app } = require('@azure/functions');
+const df = require('durable-functions');
 
 // Activity
-df.app.activity("sayHello", {
+df.app.activity('sayHello', {
   handler: (city) => `Hello ${city}!`,
 });
 
 // Orchestrator
-df.app.orchestration("myOrchestration", function* (context) {
-  const result1 = yield context.df.callActivity("sayHello", "Tokyo");
-  const result2 = yield context.df.callActivity("sayHello", "Seattle");
+df.app.orchestration('myOrchestration', function* (context) {
+  const result1 = yield context.df.callActivity('sayHello', 'Tokyo');
+  const result2 = yield context.df.callActivity('sayHello', 'Seattle');
   return `${result1}, ${result2}`;
 });
 
 // HTTP Starter
-app.http("HttpStart", {
-  route: "orchestrators/{orchestrationName}",
-  methods: ["POST"],
-  authLevel: "function",
+app.http('HttpStart', {
+  route: 'orchestrators/{orchestrationName}',
+  methods: ['POST'],
+  authLevel: 'function',
   extraInputs: [df.input.durableClient()],
   handler: async (request, context) => {
     const client = df.getClient(context);
@@ -91,11 +91,11 @@ app.http("HttpStart", {
 ### Fan-Out/Fan-In
 
 ```javascript
-df.app.orchestration("fanOutFanIn", function* (context) {
-  const cities = ["Tokyo", "Seattle", "London", "Paris", "Berlin"];
+df.app.orchestration('fanOutFanIn', function* (context) {
+  const cities = ['Tokyo', 'Seattle', 'London', 'Paris', 'Berlin'];
 
   // Fan-out: schedule all activities in parallel
-  const tasks = cities.map((city) => context.df.callActivity("sayHello", city));
+  const tasks = cities.map((city) => context.df.callActivity('sayHello', city));
 
   // Fan-in: wait for all to complete
   const results = yield context.df.Task.all(tasks);
@@ -106,22 +106,22 @@ df.app.orchestration("fanOutFanIn", function* (context) {
 ### Human Interaction
 
 ```javascript
-df.app.orchestration("approvalWorkflow", function* (context) {
-  yield context.df.callActivity("sendApprovalRequest", context.df.getInput());
+df.app.orchestration('approvalWorkflow', function* (context) {
+  yield context.df.callActivity('sendApprovalRequest', context.df.getInput());
 
   // Wait for approval event with timeout
   const expiration = new Date(context.df.currentUtcDateTime);
   expiration.setDate(expiration.getDate() + 3);
 
-  const approvalTask = context.df.waitForExternalEvent("ApprovalEvent");
+  const approvalTask = context.df.waitForExternalEvent('ApprovalEvent');
   const timeoutTask = context.df.createTimer(expiration);
 
   const winner = yield context.df.Task.any([approvalTask, timeoutTask]);
 
   if (winner === approvalTask) {
-    return approvalTask.result ? "Approved" : "Rejected";
+    return approvalTask.result ? 'Approved' : 'Rejected';
   }
-  return "Timed out";
+  return 'Timed out';
 });
 ```
 
@@ -137,11 +137,11 @@ df.app.orchestration("approvalWorkflow", function* (context) {
 ### Replay-Safe Logging
 
 ```javascript
-df.app.orchestration("myOrchestration", function* (context) {
+df.app.orchestration('myOrchestration', function* (context) {
   if (!context.df.isReplaying) {
-    console.log("Started"); // Only logs once, not on replay
+    console.log('Started'); // Only logs once, not on replay
   }
-  const result = yield context.df.callActivity("myActivity", "input");
+  const result = yield context.df.callActivity('myActivity', 'input');
   return result;
 });
 ```
@@ -149,22 +149,22 @@ df.app.orchestration("myOrchestration", function* (context) {
 ## Error Handling & Retry
 
 ```javascript
-df.app.orchestration("workflowWithRetry", function* (context) {
+df.app.orchestration('workflowWithRetry', function* (context) {
   const retryOptions = new df.RetryOptions(5000, 3); // firstRetryInterval, maxAttempts
   retryOptions.backoffCoefficient = 2.0;
   retryOptions.maxRetryIntervalInMilliseconds = 60000;
 
   try {
     const result = yield context.df.callActivityWithRetry(
-      "unreliableService",
+      'unreliableService',
       retryOptions,
       context.df.getInput(),
     );
     return result;
   } catch (ex) {
     context.df.setCustomStatus({ error: ex.message });
-    yield context.df.callActivity("compensationActivity", context.df.getInput());
-    return "Compensated";
+    yield context.df.callActivity('compensationActivity', context.df.getInput());
+    return 'Compensated';
   }
 });
 ```
@@ -177,9 +177,9 @@ For applications running outside Azure Functions (containers, VMs, Azure Contain
 const {
   createAzureManagedWorkerBuilder,
   createAzureManagedClient,
-} = require("@microsoft/durabletask-js-azuremanaged");
+} = require('@microsoft/durabletask-js-azuremanaged');
 
-const connectionString = "Endpoint=http://localhost:8080;Authentication=None;TaskHub=default";
+const connectionString = 'Endpoint=http://localhost:8080;Authentication=None;TaskHub=default';
 
 // Activity
 const sayHello = async (_ctx, name) => `Hello ${name}!`;
@@ -201,9 +201,9 @@ async function main() {
 
   // Client
   const client = createAzureManagedClient(connectionString);
-  const instanceId = await client.scheduleNewOrchestration("myOrchestration", "World");
+  const instanceId = await client.scheduleNewOrchestration('myOrchestration', 'World');
   const state = await client.waitForOrchestrationCompletion(instanceId, true, 30);
-  console.log("Output:", state.serializedOutput);
+  console.log('Output:', state.serializedOutput);
 
   await client.stop();
   await worker.stop();

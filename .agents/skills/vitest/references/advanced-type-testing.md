@@ -13,10 +13,10 @@ Type tests use `.test-d.ts` extension:
 
 ```ts
 // math.test-d.ts
-import { expectTypeOf } from "vitest";
-import { add } from "./math";
+import { expectTypeOf } from 'vitest';
+import { add } from './math';
 
-test("add returns number", () => {
+test('add returns number', () => {
   expectTypeOf(add).returns.toBeNumber();
 });
 ```
@@ -33,13 +33,13 @@ defineConfig({
       only: false,
 
       // Checker: 'tsc' or 'vue-tsc'
-      checker: "tsc",
+      checker: 'tsc',
 
       // Include patterns
-      include: ["**/*.test-d.ts"],
+      include: ['**/*.test-d.ts'],
 
       // tsconfig to use
-      tsconfig: "./tsconfig.json",
+      tsconfig: './tsconfig.json',
     },
   },
 });
@@ -48,7 +48,7 @@ defineConfig({
 ## expectTypeOf API
 
 ```ts
-import { expectTypeOf } from "vitest";
+import { expectTypeOf } from 'vitest';
 
 // Basic type checks
 expectTypeOf<string>().toBeString();
@@ -69,12 +69,12 @@ expectTypeOf<symbol>().toBeSymbol();
 ## Value Type Checking
 
 ```ts
-const value = "hello";
+const value = 'hello';
 expectTypeOf(value).toBeString();
 
-const obj = { name: "test", count: 42 };
+const obj = { name: 'test', count: 42 };
 expectTypeOf(obj).toExtend<{ name: string }>();
-expectTypeOf(obj).toHaveProperty("name");
+expectTypeOf(obj).toHaveProperty('name');
 ```
 
 ## Function Types
@@ -101,11 +101,11 @@ interface User {
   email?: string;
 }
 
-expectTypeOf<User>().toHaveProperty("id");
-expectTypeOf<User>().toHaveProperty("name").toBeString();
+expectTypeOf<User>().toHaveProperty('id');
+expectTypeOf<User>().toHaveProperty('name').toBeString();
 
 // Check shape
-expectTypeOf({ id: 1, name: "test" }).toExtend<User>();
+expectTypeOf({ id: 1, name: 'test' }).toExtend<User>();
 ```
 
 ## Equality vs Matching
@@ -132,8 +132,8 @@ expectTypeOf<A>().toEqualTypeOf<{ x: number }>(); // Exact match
 ## Branded Types
 
 ```ts
-type UserId = number & { __brand: "UserId" };
-type PostId = number & { __brand: "PostId" };
+type UserId = number & { __brand: 'UserId' };
+type PostId = number & { __brand: 'PostId' };
 
 expectTypeOf<UserId>().not.toEqualTypeOf<PostId>();
 expectTypeOf<UserId>().not.toEqualTypeOf<number>();
@@ -146,8 +146,8 @@ function identity<T>(value: T): T {
   return value;
 }
 
-expectTypeOf(identity<string>).returns.toBeString();
-expectTypeOf(identity<number>).returns.toBeNumber();
+expectTypeOf(identity).returns.toBeString();
+expectTypeOf(identity).returns.toBeNumber();
 ```
 
 ## Nullable Types
@@ -164,13 +164,13 @@ expectTypeOf<string>().not.toBeNullable();
 Assert a value matches a type (no assertion at runtime):
 
 ```ts
-import { assertType } from "vitest";
+import { assertType } from 'vitest';
 
 function getUser(): User | null {
-  return { id: 1, name: "test" };
+  return { id: 1, name: 'test' };
 }
 
-test("returns user", () => {
+test('returns user', () => {
   const result = getUser();
 
   // @ts-expect-error - should fail type check
@@ -186,7 +186,7 @@ test("returns user", () => {
 Test that code produces type error:
 
 ```ts
-test("rejects wrong types", () => {
+test('rejects wrong types', () => {
   function requireString(s: string) {}
 
   // @ts-expect-error - number not assignable to string
@@ -213,16 +213,16 @@ Combine runtime and type tests:
 
 ```ts
 // user.test.ts
-import { describe, expect, expectTypeOf, test } from "vitest";
-import { createUser } from "./user";
+import { describe, expect, expectTypeOf, test } from 'vitest';
+import { createUser } from './user';
 
-describe("createUser", () => {
-  test("runtime: creates user", () => {
-    const user = createUser("John");
-    expect(user.name).toBe("John");
+describe('createUser', () => {
+  test('runtime: creates user', () => {
+    const user = createUser('John');
+    expect(user.name).toBe('John');
   });
 
-  test("types: returns User type", () => {
+  test('types: returns User type', () => {
     expectTypeOf(createUser).returns.toExtend<{ name: string }>();
   });
 });

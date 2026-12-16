@@ -1,0 +1,22 @@
+{
+  "name": "web-lib-ui",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/web-lib-ui/src",
+  "projectType": "library",
+  "tags": ["scope:web", "platform:angular"],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx vitest run --root libs/web-lib-ui"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/coverage"],
+      "options": {
+        "command": "npx vitest run --root libs/web-lib-ui --coverage --coverage.reporter=lcov --coverage.reporter=json-summary"
+      }
+    }
+  }
+}

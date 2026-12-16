@@ -16,7 +16,7 @@ CSRF attacks trick authenticated users into performing unintended actions by exp
   <input name="amount" value="10000" />
 </form>
 <script>
-  document.getElementById("evil").submit();
+  document.getElementById('evil').submit();
 </script>
 ```
 
@@ -130,11 +130,11 @@ For AJAX/API requests, require a custom header that can't be set cross-origin wi
 
 ```javascript
 // Client
-fetch("/api/transfer", {
-  method: "POST",
+fetch('/api/transfer', {
+  method: 'POST',
   headers: {
-    "Content-Type": "application/json",
-    "X-CSRF-Token": getCSRFToken(), // Or any custom header
+    'Content-Type': 'application/json',
+    'X-CSRF-Token': getCSRFToken(), // Or any custom header
   },
   body: JSON.stringify(data),
 });
@@ -290,16 +290,16 @@ Modern variant where JavaScript code uses attacker-controlled input:
 ```javascript
 // VULNERABLE: URL fragment used in request
 const param = window.location.hash.substring(1);
-fetch(`/api/action?${param}`, { method: "POST" });
+fetch(`/api/action?${param}`, { method: 'POST' });
 
 // Attack: https://example.com#action=delete&target=all
 
 // SAFE: Validate before use
-const allowedActions = ["view", "refresh"];
+const allowedActions = ['view', 'refresh'];
 const param = window.location.hash.substring(1);
 const parsed = new URLSearchParams(param);
-if (allowedActions.includes(parsed.get("action"))) {
-  fetch(`/api/action?${param}`, { method: "POST" });
+if (allowedActions.includes(parsed.get('action'))) {
+  fetch(`/api/action?${param}`, { method: 'POST' });
 }
 ```
 

@@ -8,14 +8,14 @@ description: Mock functions, modules, timers, and dates with vi utilities
 ## Mock Functions
 
 ```ts
-import { expect, vi } from "vitest";
+import { expect, vi } from 'vitest';
 
 // Create mock function
 const fn = vi.fn();
-fn("hello");
+fn('hello');
 
 expect(fn).toHaveBeenCalled();
-expect(fn).toHaveBeenCalledWith("hello");
+expect(fn).toHaveBeenCalledWith('hello');
 
 // With implementation
 const add = vi.fn((a, b) => a + b);
@@ -25,11 +25,11 @@ expect(add(1, 2)).toBe(3);
 fn.mockReturnValue(42);
 fn.mockReturnValueOnce(1).mockReturnValueOnce(2);
 fn.mockResolvedValue({ data: true });
-fn.mockRejectedValue(new Error("fail"));
+fn.mockRejectedValue(new Error('fail'));
 
 // Mock implementation
 fn.mockImplementation((x) => x * 2);
-fn.mockImplementationOnce(() => "first call");
+fn.mockImplementationOnce(() => 'first call');
 ```
 
 `fn.mock.instances` (and `contexts`) has one entry per call: `this` for plain calls, or the object `new` returned (`undefined` if the constructor threw). `mockReturnValue`/`mockResolvedValue` etc. throw when the mock is called with `new`; use `mockImplementation` for classes.
@@ -43,7 +43,7 @@ const cart = {
   getTotal: () => 100,
 };
 
-const spy = vi.spyOn(cart, "getTotal");
+const spy = vi.spyOn(cart, 'getTotal');
 cart.getTotal();
 
 expect(spy).toHaveBeenCalled();
@@ -59,7 +59,7 @@ spy.mockRestore();
 Since v4, `vi.spyOn`/`vi.fn` can mock **constructors** — provide a `function` or `class` implementation (an arrow function throws "not a constructor"):
 
 ```ts
-const Spy = vi.spyOn(cart, "Apples").mockImplementation(
+const Spy = vi.spyOn(cart, 'Apples').mockImplementation(
   class {
     getApples() {
       return 0;
@@ -76,13 +76,13 @@ Define per-argument behaviors without writing `if`/`switch` in `mockImplementati
 ```ts
 vi.when(db.findById)
   .calledWith(1)
-  .thenResolve({ id: 1, name: "Ella" })
+  .thenResolve({ id: 1, name: 'Ella' })
   .calledWith(2)
-  .thenResolve({ id: 2, name: "Gracie" });
+  .thenResolve({ id: 2, name: 'Gracie' });
 
 // Actions: thenReturn / thenThrow / thenResolve / thenReject (+ *Once variants)
 // `calledWith` supports asymmetric matchers
-vi.when(sendEmail).calledWith(expect.stringContaining("@")).thenReturn({ ok: true });
+vi.when(sendEmail).calledWith(expect.stringContaining('@')).thenReturn({ ok: true });
 ```
 
 - Behaviors match **first-in-first-out** (register specific before broad); stacked actions on one behavior consume **last-in-first-out**, with `{ times }` to limit.
@@ -94,9 +94,9 @@ vi.when(sendEmail).calledWith(expect.stringContaining("@")).thenReturn({ ok: tru
 In runtimes with Explicit Resource Management (Node 24+, TS 5.2+), declare spies/mocks with `using` to auto-restore when the block exits — works with `vi.spyOn`, `vi.fn`, `vi.doMock`, and `vi.when`:
 
 ```ts
-it("mocks console only here", () => {
-  using spy = vi.spyOn(console, "log").mockImplementation(() => {});
-  debug("message");
+it('mocks console only here', () => {
+  using spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+  debug('message');
   expect(spy).toHaveBeenCalled();
 }); // console.log restored automatically — no afterEach
 ```
@@ -107,14 +107,14 @@ it("mocks console only here", () => {
 
 ```ts
 // vi.mock is hoisted to top of file
-vi.mock("./api", () => ({
-  fetchUser: vi.fn(() => ({ id: 1, name: "Mock" })),
+vi.mock('./api', () => ({
+  fetchUser: vi.fn(() => ({ id: 1, name: 'Mock' })),
 }));
 
-import { fetchUser } from "./api";
+import { fetchUser } from './api';
 
-test("mocked module", () => {
-  expect(fetchUser()).toEqual({ id: 1, name: "Mock" });
+test('mocked module', () => {
+  expect(fetchUser()).toEqual({ id: 1, name: 'Mock' });
 });
 ```
 
@@ -123,7 +123,7 @@ test("mocked module", () => {
 Pass `import('./db.js')` instead of a string. TypeScript infers the module type, so the factory's return value is type-checked and `importOriginal` is typed. IDE renames/moves also update the path.
 
 ```ts
-vi.mock(import("./db.js"), () => ({
+vi.mock(import('./db.js'), () => ({
   getUser: vi.fn(),
 }));
 ```
@@ -131,7 +131,7 @@ vi.mock(import("./db.js"), () => ({
 ### Partial Mock
 
 ```ts
-vi.mock(import("./utils"), async (importOriginal) => {
+vi.mock(import('./utils'), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
@@ -144,11 +144,11 @@ vi.mock(import("./utils"), async (importOriginal) => {
 
 ```ts
 // Keep implementation but spy on calls
-vi.mock("./calculator", { spy: true });
+vi.mock('./calculator', { spy: true });
 
-import { add } from "./calculator";
+import { add } from './calculator';
 
-test("spy on module", () => {
+test('spy on module', () => {
   const result = add(1, 2); // Real implementation
   expect(result).toBe(3);
   expect(add).toHaveBeenCalledWith(1, 2);
@@ -169,8 +169,8 @@ src/
 
 ```ts
 // Just call vi.mock with no factory
-vi.mock("axios");
-vi.mock("./api/client");
+vi.mock('axios');
+vi.mock('./api/client');
 ```
 
 ## Dynamic Mocking (vi.doMock)
@@ -178,22 +178,22 @@ vi.mock("./api/client");
 Not hoisted - use for dynamic imports:
 
 ```ts
-test("dynamic mock", async () => {
-  vi.doMock("./config", () => ({
-    apiUrl: "http://test.local",
+test('dynamic mock', async () => {
+  vi.doMock('./config', () => ({
+    apiUrl: 'http://test.local',
   }));
 
-  const { apiUrl } = await import("./config");
-  expect(apiUrl).toBe("http://test.local");
+  const { apiUrl } = await import('./config');
+  expect(apiUrl).toBe('http://test.local');
 
-  vi.doUnmock("./config");
+  vi.doUnmock('./config');
 });
 ```
 
 ## Mock Timers
 
 ```ts
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from 'vitest';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -203,7 +203,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("timers", () => {
+test('timers', () => {
   const fn = vi.fn();
   setTimeout(fn, 1000);
 
@@ -222,7 +222,7 @@ vi.advanceTimersToNextTimer(); // Advance to next timer
 ### Async Timer Methods
 
 ```ts
-test("async timers", async () => {
+test('async timers', async () => {
   vi.useFakeTimers();
 
   let resolved = false;
@@ -242,7 +242,7 @@ test("async timers", async () => {
 ## Mock Dates
 
 ```ts
-vi.setSystemTime(new Date("2024-01-01"));
+vi.setSystemTime(new Date('2024-01-01'));
 expect(new Date().getFullYear()).toBe(2024);
 
 vi.useRealTimers(); // Restore
@@ -255,7 +255,7 @@ vi.setSystemTime(0);
 Temporal.Now.instant().epochMilliseconds; // 0
 
 // keep Temporal native:
-vi.useFakeTimers({ toNotFake: ["Temporal"] });
+vi.useFakeTimers({ toNotFake: ['Temporal'] });
 ```
 
 ### Auto-advancing and Tick Modes
@@ -268,8 +268,8 @@ While fake timers are on, `vi.waitFor`/`vi.waitUntil` advance timers by `interva
 
 ```ts
 vi.stubGlobal(
-  "fetch",
-  vi.fn(() => Promise.resolve({ json: () => ({ data: "mock" }) })),
+  'fetch',
+  vi.fn(() => Promise.resolve({ json: () => ({ data: 'mock' }) })),
 );
 
 // Restore
@@ -279,8 +279,8 @@ vi.unstubAllGlobals();
 ## Mock Environment Variables
 
 ```ts
-vi.stubEnv("API_KEY", "test-key");
-expect(import.meta.env.API_KEY).toBe("test-key");
+vi.stubEnv('API_KEY', 'test-key');
+expect(import.meta.env.API_KEY).toBe('test-key');
 
 // Restore
 vi.unstubAllEnvs();
@@ -324,15 +324,15 @@ defineConfig({
 ```ts
 const mockFn = vi.hoisted(() => vi.fn());
 
-vi.mock("./module", () => ({
+vi.mock('./module', () => ({
   getData: mockFn,
 }));
 
-import { getData } from "./module";
+import { getData } from './module';
 
-test("hoisted mock", () => {
-  mockFn.mockReturnValue("test");
-  expect(getData()).toBe("test");
+test('hoisted mock', () => {
+  mockFn.mockReturnValue('test');
+  expect(getData()).toBe('test');
 });
 ```
 

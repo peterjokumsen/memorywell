@@ -10,34 +10,34 @@ Group related tests into suites for organization and shared setup.
 ## Basic Usage
 
 ```ts
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from 'vitest';
 
-describe("Math", () => {
-  test("adds numbers", () => {
+describe('Math', () => {
+  test('adds numbers', () => {
     expect(1 + 1).toBe(2);
   });
 
-  test("subtracts numbers", () => {
+  test('subtracts numbers', () => {
     expect(3 - 1).toBe(2);
   });
 });
 
 // Alias: suite
-import { suite } from "vitest";
-suite("equivalent to describe", () => {});
+import { suite } from 'vitest';
+suite('equivalent to describe', () => {});
 ```
 
 ## Nested Suites
 
 ```ts
-describe("User", () => {
-  describe("when logged in", () => {
-    test("shows dashboard", () => {});
-    test("can update profile", () => {});
+describe('User', () => {
+  describe('when logged in', () => {
+    test('shows dashboard', () => {});
+    test('can update profile', () => {});
   });
 
-  describe("when logged out", () => {
-    test("shows login page", () => {});
+  describe('when logged out', () => {
+    test('shows login page', () => {});
   });
 });
 ```
@@ -46,9 +46,9 @@ describe("User", () => {
 
 ```ts
 // All tests inherit options
-describe("slow tests", { timeout: 30_000 }, () => {
-  test("test 1", () => {}); // 30s timeout
-  test("test 2", () => {}); // 30s timeout
+describe('slow tests', { timeout: 30_000 }, () => {
+  test('test 1', () => {}); // 30s timeout
+  test('test 2', () => {}); // 30s timeout
 });
 ```
 
@@ -57,36 +57,36 @@ describe("slow tests", { timeout: 30_000 }, () => {
 ### Skip Suites
 
 ```ts
-describe.skip("skipped suite", () => {
-  test("wont run", () => {});
+describe.skip('skipped suite', () => {
+  test('wont run', () => {});
 });
 
 // Conditional
-describe.skipIf(process.env.CI)("not in CI", () => {});
-describe.runIf(!process.env.CI)("only local", () => {});
+describe.skipIf(process.env.CI)('not in CI', () => {});
+describe.runIf(!process.env.CI)('only local', () => {});
 ```
 
 ### Focus Suites
 
 ```ts
-describe.only("only this suite runs", () => {
-  test("runs", () => {});
+describe.only('only this suite runs', () => {
+  test('runs', () => {});
 });
 ```
 
 ### Todo Suites
 
 ```ts
-describe.todo("implement later");
+describe.todo('implement later');
 ```
 
 ### Concurrent Suites
 
 ```ts
 // All tests run in parallel
-describe.concurrent("parallel tests", () => {
-  test("test 1", async ({ expect }) => {});
-  test("test 2", async ({ expect }) => {});
+describe.concurrent('parallel tests', () => {
+  test('test 1', async ({ expect }) => {});
+  test('test 2', async ({ expect }) => {});
 });
 ```
 
@@ -95,12 +95,12 @@ describe.concurrent("parallel tests", () => {
 `describe.sequential` was **removed in v5**. Use `{ concurrent: false }` to opt a suite out of inherited/global concurrency:
 
 ```ts
-describe.concurrent("parallel", () => {
-  test("concurrent 1", async () => {});
+describe.concurrent('parallel', () => {
+  test('concurrent 1', async () => {});
 
-  describe("must be sequential", { concurrent: false }, () => {
-    test("step 1", async () => {});
-    test("step 2", async () => {});
+  describe('must be sequential', { concurrent: false }, () => {
+    test('step 1', async () => {});
+    test('step 2', async () => {});
   });
 });
 ```
@@ -108,14 +108,14 @@ describe.concurrent("parallel", () => {
 ### Shuffle Tests
 
 ```ts
-describe.shuffle("random order", () => {
-  test("test 1", () => {});
-  test("test 2", () => {});
-  test("test 3", () => {});
+describe.shuffle('random order', () => {
+  test('test 1', () => {});
+  test('test 2', () => {});
+  test('test 3', () => {});
 });
 
 // Or with option
-describe("random", { shuffle: true }, () => {});
+describe('random', { shuffle: true }, () => {});
 ```
 
 ## Parameterized Suites
@@ -124,10 +124,10 @@ describe("random", { shuffle: true }, () => {});
 
 ```ts
 describe.each([
-  { name: "Chrome", version: 100 },
-  { name: "Firefox", version: 90 },
-])("$name browser", ({ name, version }) => {
-  test("has version", () => {
+  { name: 'Chrome', version: 100 },
+  { name: 'Firefox', version: 90 },
+])('$name browser', ({ name, version }) => {
+  test('has version', () => {
     expect(version).toBeGreaterThan(0);
   });
 });
@@ -137,10 +137,10 @@ describe.each([
 
 ```ts
 describe.for([
-  ["Chrome", 100],
-  ["Firefox", 90],
-])("%s browser", ([name, version]) => {
-  test("has version", () => {
+  ['Chrome', 100],
+  ['Firefox', 90],
+])('%s browser', ([name, version]) => {
+  test('has version', () => {
     expect(version).toBeGreaterThan(0);
   });
 });
@@ -149,7 +149,7 @@ describe.for([
 ## Hooks in Suites
 
 ```ts
-describe("Database", () => {
+describe('Database', () => {
   let db;
 
   beforeAll(async () => {
@@ -164,8 +164,8 @@ describe("Database", () => {
     await db.clear();
   });
 
-  test("insert works", async () => {
-    await db.insert({ name: "test" });
+  test('insert works', async () => {
+    await db.insert({ name: 'test' });
     expect(await db.count()).toBe(1);
   });
 });
@@ -176,8 +176,8 @@ describe("Database", () => {
 Modifiers can be chained:
 
 ```ts
-describe.skip.concurrent("skipped concurrent", () => {});
-describe.only.shuffle("only and shuffled", () => {});
+describe.skip.concurrent('skipped concurrent', () => {});
+describe.only.shuffle('only and shuffled', () => {});
 ```
 
 ## Key Points

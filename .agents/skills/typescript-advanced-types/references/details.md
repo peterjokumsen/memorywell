@@ -6,14 +6,14 @@
 
 ```typescript
 type EventMap = {
-  "user:created": { id: string; name: string };
-  "user:updated": { id: string };
-  "user:deleted": { id: string };
+  'user:created': { id: string; name: string };
+  'user:updated': { id: string };
+  'user:deleted': { id: string };
 };
 
-class TypedEventEmitter<T extends Record<string, any>> {
+class TypedEventEmitter<T extends Record> {
   private listeners: {
-    [K in keyof T]?: Array<(data: T[K]) => void>;
+    [K in keyof T]?: Array;
   } = {};
 
   on<K extends keyof T>(event: K, callback: (data: T[K]) => void): void {
@@ -33,27 +33,27 @@ class TypedEventEmitter<T extends Record<string, any>> {
 
 const emitter = new TypedEventEmitter<EventMap>();
 
-emitter.on("user:created", (data) => {
+emitter.on('user:created', (data) => {
   console.log(data.id, data.name); // Type-safe!
 });
 
-emitter.emit("user:created", { id: "1", name: "John" });
+emitter.emit('user:created', { id: '1', name: 'John' });
 // emitter.emit("user:created", { id: "1" });  // Error: missing 'name'
 ```
 
 ### Pattern 2: Type-Safe API Client
 
 ```typescript
-type HTTPMethod = "GET" | "POST" | "PUT" | "DELETE";
+type HTTPMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 type EndpointConfig = {
-  "/users": {
+  '/users': {
     GET: { response: User[] };
     POST: { body: { name: string; email: string }; response: User };
   };
-  "/users/:id": {
+  '/users/:id': {
     GET: { params: { id: string }; response: User };
-    PUT: { params: { id: string }; body: Partial<User>; response: User };
+    PUT: { params: { id: string }; body: Partial; response: User };
     DELETE: { params: { id: string }; response: void };
   };
 };
@@ -62,21 +62,21 @@ type ExtractParams<T> = T extends { params: infer P } ? P : never;
 type ExtractBody<T> = T extends { body: infer B } ? B : never;
 type ExtractResponse<T> = T extends { response: infer R } ? R : never;
 
-class APIClient<Config extends Record<string, Record<HTTPMethod, any>>> {
+class APIClient<Config extends Record> {
   async request<Path extends keyof Config, Method extends keyof Config[Path]>(
     path: Path,
     method: Method,
-    ...[options]: ExtractParams<Config[Path][Method]> extends never
-      ? ExtractBody<Config[Path][Method]> extends never
+    ...[options]: ExtractParams extends never
+      ? ExtractBody extends never
         ? []
-        : [{ body: ExtractBody<Config[Path][Method]> }]
+        : [{ body: ExtractBody }]
       : [
           {
-            params: ExtractParams<Config[Path][Method]>;
-            body?: ExtractBody<Config[Path][Method]>;
+            params: ExtractParams;
+            body?: ExtractBody;
           },
         ]
-  ): Promise<ExtractResponse<Config[Path][Method]>> {
+  ): Promise {
     // Implementation here
     return {} as any;
   }
@@ -85,16 +85,16 @@ class APIClient<Config extends Record<string, Record<HTTPMethod, any>>> {
 const api = new APIClient<EndpointConfig>();
 
 // Type-safe API calls
-const users = await api.request("/users", "GET");
+const users = await api.request('/users', 'GET');
 // Type: User[]
 
-const newUser = await api.request("/users", "POST", {
-  body: { name: "John", email: "john@example.com" },
+const newUser = await api.request('/users', 'POST', {
+  body: { name: 'John', email: 'john@example.com' },
 });
 // Type: User
 
-const user = await api.request("/users/:id", "GET", {
-  params: { id: "123" },
+const user = await api.request('/users/:id', 'GET', {
+  params: { id: '123' },
 });
 // Type: User
 ```
@@ -107,28 +107,28 @@ type BuilderState<T> = {
 };
 
 type RequiredKeys<T> = {
-  [K in keyof T]-?: {} extends Pick<T, K> ? never : K;
+  [K in keyof T]-?: {} extends Pick ? never : K;
 }[keyof T];
 
 type OptionalKeys<T> = {
-  [K in keyof T]-?: {} extends Pick<T, K> ? K : never;
+  [K in keyof T]-?: {} extends Pick ? K : never;
 }[keyof T];
 
-type IsComplete<T, S> = RequiredKeys<T> extends keyof S
-  ? S[RequiredKeys<T>] extends undefined
+type IsComplete<T, S> = RequiredKeys extends keyof S
+  ? S[RequiredKeys] extends undefined
     ? false
     : true
   : false;
 
-class Builder<T, S extends BuilderState<T> = {}> {
+class Builder<T, S extends BuilderState = {}> {
   private state: S = {} as S;
 
-  set<K extends keyof T>(key: K, value: T[K]): Builder<T, S & Record<K, T[K]>> {
+  set<K extends keyof T>(key: K, value: T[K]): Builder {
     this.state[key] = value;
     return this as any;
   }
 
-  build(this: IsComplete<T, S> extends true ? this : never): T {
+  build(this: IsComplete extends true ? this : never): T {
     return this.state as T;
   }
 }
@@ -142,7 +142,7 @@ interface User {
 
 const builder = new Builder<User>();
 
-const user = builder.set("id", "1").set("name", "John").set("email", "john@example.com").build(); // OK: all required fields set
+const user = builder.set('id', '1').set('name', 'John').set('email', 'john@example.com').build(); // OK: all required fields set
 
 // const incomplete = builder
 //   .set("id", "1")
@@ -156,16 +156,12 @@ type DeepReadonly<T> = {
   readonly [P in keyof T]: T[P] extends object
     ? T[P] extends Function
       ? T[P]
-      : DeepReadonly<T[P]>
+      : DeepReadonly
     : T[P];
 };
 
 type DeepPartial<T> = {
-  [P in keyof T]?: T[P] extends object
-    ? T[P] extends Array<infer U>
-      ? Array<DeepPartial<U>>
-      : DeepPartial<T[P]>
-    : T[P];
+  [P in keyof T]?: T[P] extends object ? (T[P] extends Array ? Array : DeepPartial) : T[P];
 };
 
 interface Config {
@@ -186,10 +182,10 @@ interface Config {
   };
 }
 
-type ReadonlyConfig = DeepReadonly<Config>;
+type ReadonlyConfig = DeepReadonly;
 // All nested properties are readonly
 
-type PartialConfig = DeepPartial<Config>;
+type PartialConfig = DeepPartial;
 // All nested properties are optional
 ```
 
@@ -202,18 +198,18 @@ type ValidationRule<T> = {
 };
 
 type FieldValidation<T> = {
-  [K in keyof T]?: ValidationRule<T[K]>[];
+  [K in keyof T]?: ValidationRule[];
 };
 
 type ValidationErrors<T> = {
   [K in keyof T]?: string[];
 };
 
-class FormValidator<T extends Record<string, any>> {
-  constructor(private rules: FieldValidation<T>) {}
+class FormValidator<T extends Record> {
+  constructor(private rules: FieldValidation) {}
 
-  validate(data: T): ValidationErrors<T> | null {
-    const errors: ValidationErrors<T> = {};
+  validate(data: T): ValidationErrors | null {
+    const errors: ValidationErrors = {};
     let hasErrors = false;
 
     for (const key in this.rules) {
@@ -248,25 +244,25 @@ interface LoginForm {
 const validator = new FormValidator<LoginForm>({
   email: [
     {
-      validate: (v) => v.includes("@"),
-      message: "Email must contain @",
+      validate: (v) => v.includes('@'),
+      message: 'Email must contain @',
     },
     {
       validate: (v) => v.length > 0,
-      message: "Email is required",
+      message: 'Email is required',
     },
   ],
   password: [
     {
       validate: (v) => v.length >= 8,
-      message: "Password must be at least 8 characters",
+      message: 'Password must be at least 8 characters',
     },
   ],
 });
 
 const errors = validator.validate({
-  email: "invalid",
-  password: "short",
+  email: 'invalid',
+  password: 'short',
 });
 // Type: { email?: string[]; password?: string[]; } | null
 ```
@@ -275,63 +271,63 @@ const errors = validator.validate({
 
 ```typescript
 type Success<T> = {
-  status: "success";
+  status: 'success';
   data: T;
 };
 
 type AsyncError = {
-  status: "error";
+  status: 'error';
   error: string;
 };
 
 type Loading = {
-  status: "loading";
+  status: 'loading';
 };
 
-type AsyncState<T> = Success<T> | AsyncError | Loading;
+type AsyncState<T> = Success | AsyncError | Loading;
 
-function handleState<T>(state: AsyncState<T>): void {
+function handleState<T>(state: AsyncState): void {
   switch (state.status) {
-    case "success":
+    case 'success':
       console.log(state.data); // Type: T
       break;
-    case "error":
+    case 'error':
       console.log(state.error); // Type: string
       break;
-    case "loading":
-      console.log("Loading...");
+    case 'loading':
+      console.log('Loading...');
       break;
   }
 }
 
 // Type-safe state machine
 type State =
-  | { type: "idle" }
-  | { type: "fetching"; requestId: string }
-  | { type: "success"; data: any }
-  | { type: "error"; error: Error };
+  | { type: 'idle' }
+  | { type: 'fetching'; requestId: string }
+  | { type: 'success'; data: any }
+  | { type: 'error'; error: Error };
 
 type StateEvent =
-  | { type: "FETCH"; requestId: string }
-  | { type: "SUCCESS"; data: any }
-  | { type: "ERROR"; error: Error }
-  | { type: "RESET" };
+  | { type: 'FETCH'; requestId: string }
+  | { type: 'SUCCESS'; data: any }
+  | { type: 'ERROR'; error: Error }
+  | { type: 'RESET' };
 
 function reducer(state: State, event: StateEvent): State {
   switch (state.type) {
-    case "idle":
-      return event.type === "FETCH" ? { type: "fetching", requestId: event.requestId } : state;
-    case "fetching":
-      if (event.type === "SUCCESS") {
-        return { type: "success", data: event.data };
+    case 'idle':
+      return event.type === 'FETCH' ? { type: 'fetching', requestId: event.requestId } : state;
+    case 'fetching':
+      if (event.type === 'SUCCESS') {
+        return { type: 'success', data: event.data };
       }
-      if (event.type === "ERROR") {
-        return { type: "error", error: event.error };
+      if (event.type === 'ERROR') {
+        return { type: 'error', error: event.error };
       }
       return state;
-    case "success":
-    case "error":
-      return event.type === "RESET" ? { type: "idle" } : state;
+    case 'success':
+    case 'error':
+      return event.type === 'RESET' ? { type: 'idle' } : state;
   }
 }
 ```
@@ -345,32 +341,32 @@ function reducer(state: State, event: StateEvent): State {
 type ElementType<T> = T extends (infer U)[] ? U : never;
 
 type NumArray = number[];
-type Num = ElementType<NumArray>; // number
+type Num = ElementType; // number
 
 // Extract promise type
-type PromiseType<T> = T extends Promise<infer U> ? U : never;
+type PromiseType<T> = T extends Promise ? U : never;
 
-type AsyncNum = PromiseType<Promise<number>>; // number
+type AsyncNum = PromiseType; // number
 
 // Extract function parameters
 type InferParameters<T> = T extends (...args: infer P) => unknown ? P : never;
 
 function foo(a: string, b: number) {}
-type FooParams = InferParameters<typeof foo>; // [string, number]
+type FooParams = InferParameters; // [string, number]
 ```
 
 ### 2. Type Guards
 
 ```typescript
 function isString(value: unknown): value is string {
-  return typeof value === "string";
+  return typeof value === 'string';
 }
 
 function isArrayOf<T>(value: unknown, guard: (item: unknown) => item is T): value is T[] {
   return Array.isArray(value) && value.every(guard);
 }
 
-const data: unknown = ["a", "b", "c"];
+const data: unknown = ['a', 'b', 'c'];
 
 if (isArrayOf(data, isString)) {
   data.forEach((s) => s.toUpperCase()); // Type: string[]
@@ -381,8 +377,8 @@ if (isArrayOf(data, isString)) {
 
 ```typescript
 function assertIsString(value: unknown): asserts value is string {
-  if (typeof value !== "string") {
-    throw new Error("Not a string");
+  if (typeof value !== 'string') {
+    throw new Error('Not a string');
   }
 }
 

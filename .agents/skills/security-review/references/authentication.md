@@ -186,10 +186,10 @@ Microsoft research indicates MFA blocks 99.9% of account compromises.
 const publicKeyCredential = await navigator.credentials.create({
   publicKey: {
     challenge: serverChallenge,
-    rp: { name: "Example Corp", id: "example.com" },
+    rp: { name: 'Example Corp', id: 'example.com' },
     user: { id: userId, name: username, displayName: displayName },
-    pubKeyCredParams: [{ type: "public-key", alg: -7 }], // ES256
-    authenticatorSelection: { userVerification: "preferred" },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }], // ES256
+    authenticatorSelection: { userVerification: 'preferred' },
   },
 });
 ```

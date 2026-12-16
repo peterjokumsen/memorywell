@@ -57,12 +57,12 @@ resource storageRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-
 ### Node.js
 
 ```javascript
-const { BlobServiceClient } = require("@azure/storage-blob");
+const { BlobServiceClient } = require('@azure/storage-blob');
 
 const blobServiceClient = BlobServiceClient.fromConnectionString(
   process.env.AZURE_STORAGE_CONNECTION_STRING,
 );
-const containerClient = blobServiceClient.getContainerClient("uploads");
+const containerClient = blobServiceClient.getContainerClient('uploads');
 ```
 
 ### Python
@@ -90,8 +90,8 @@ var containerClient = blobServiceClient.GetBlobContainerClient("uploads");
 Use `DefaultAzureCredential` for local development (in production, use `ManagedIdentityCredential` — see [auth-best-practices.md](../../auth-best-practices.md)):
 
 ```javascript
-const { DefaultAzureCredential } = require("@azure/identity");
-const { BlobServiceClient } = require("@azure/storage-blob");
+const { DefaultAzureCredential } = require('@azure/identity');
+const { BlobServiceClient } = require('@azure/storage-blob');
 
 const client = new BlobServiceClient(
   `https://${accountName}.blob.core.windows.net`,

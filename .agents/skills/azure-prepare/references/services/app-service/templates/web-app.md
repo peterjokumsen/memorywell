@@ -90,7 +90,7 @@ app.Run();
 ```javascript
 // next.config.js
 module.exports = {
-  output: "standalone", // Required for App Service deployment
+  output: 'standalone', // Required for App Service deployment
 };
 ```
 
@@ -112,16 +112,16 @@ CSRF_TRUSTED_ORIGINS = ['https://*.azurewebsites.net']
 ### Express + React (served from build)
 
 ```javascript
-const express = require("express");
-const path = require("path");
+const express = require('express');
+const path = require('path');
 const app = express();
 
 app.use(express.json());
-app.use("/api", apiRouter);
-app.use(express.static(path.join(__dirname, "../web/build")));
-app.get("/health", (req, res) => res.json({ status: "healthy" }));
-app.get("*", (req, res) => {
-  res.sendFile(path.join(__dirname, "../web/build/index.html"));
+app.use('/api', apiRouter);
+app.use(express.static(path.join(__dirname, '../web/build')));
+app.get('/health', (req, res) => res.json({ status: 'healthy' }));
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, '../web/build/index.html'));
 });
 
 app.listen(process.env.PORT || 3000);

@@ -58,7 +58,7 @@ For the full comparison matrix (scale limits, instance sizing, deployment slots,
 > Use the azure-documentation MCP tool to fetch current supported versions:
 >
 > ```yaml
-> intent: "Azure Functions supported language runtime versions"
+> intent: 'Azure Functions supported language runtime versions'
 > learn: true
 > ```
 

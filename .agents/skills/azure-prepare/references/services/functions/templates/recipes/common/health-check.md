@@ -17,15 +17,15 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
 ## TypeScript
 
 ```typescript
-import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
+import { app, HttpRequest, HttpResponseInit, InvocationContext } from '@azure/functions';
 
-app.http("health", {
-  methods: ["GET"],
-  authLevel: "anonymous",
-  handler: async (request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> => {
+app.http('health', {
+  methods: ['GET'],
+  authLevel: 'anonymous',
+  handler: async (request: HttpRequest, context: InvocationContext): Promise => {
     return {
       status: 200,
-      jsonBody: { status: "healthy" },
+      jsonBody: { status: 'healthy' },
     };
   },
 });
@@ -34,14 +34,14 @@ app.http("health", {
 ## JavaScript
 
 ```javascript
-const { app } = require("@azure/functions");
+const { app } = require('@azure/functions');
 
-app.http("health", {
-  methods: ["GET"],
-  authLevel: "anonymous",
+app.http('health', {
+  methods: ['GET'],
+  authLevel: 'anonymous',
   handler: async () => ({
     status: 200,
-    jsonBody: { status: "healthy" },
+    jsonBody: { status: 'healthy' },
   }),
 });
 ```

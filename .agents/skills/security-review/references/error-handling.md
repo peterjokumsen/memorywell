@@ -275,7 +275,7 @@ async function processUser(userId) {
 }
 
 // VULNERABLE: Missing error handler
-app.get("/api/data", async (req, res) => {
+app.get('/api/data', async (req, res) => {
   const data = await fetchData(); // Unhandled rejection crashes server
   res.json(data);
 });
@@ -290,8 +290,8 @@ async function processUser(userId) {
     const user = await fetchUser(userId);
     return user;
   } catch (error) {
-    logger.error("Failed to fetch user", { userId, error });
-    throw new UserFetchError("Unable to fetch user");
+    logger.error('Failed to fetch user', { userId, error });
+    throw new UserFetchError('Unable to fetch user');
   }
 }
 
@@ -301,7 +301,7 @@ const asyncHandler = (fn) => (req, res, next) => {
 };
 
 app.get(
-  "/api/data",
+  '/api/data',
   asyncHandler(async (req, res) => {
     const data = await fetchData();
     res.json(data);
@@ -309,8 +309,8 @@ app.get(
 );
 
 // Global handler for unhandled rejections
-process.on("unhandledRejection", (reason, promise) => {
-  logger.error("Unhandled Rejection", { reason });
+process.on('unhandledRejection', (reason, promise) => {
+  logger.error('Unhandled Rejection', { reason });
   // Don't exit - handle gracefully
 });
 ```

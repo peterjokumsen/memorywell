@@ -5,7 +5,7 @@ info:
 
 http:
   method: POST
-  url: "{{fns_url}}/api/invites/claim?token=abc"
+  url: '{{fns_url}}/api/invites/claim?token=abc'
   params:
     - name: token
       value: abc

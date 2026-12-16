@@ -1,0 +1,22 @@
+{
+  "name": "ts-lib-domain",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/ts-lib-domain/src",
+  "projectType": "library",
+  "tags": ["scope:shared", "platform:agnostic"],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx vitest run --root libs/ts-lib-domain"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/coverage"],
+      "options": {
+        "command": "npx vitest run --root libs/ts-lib-domain --coverage --coverage.reporter=lcov --coverage.reporter=json-summary"
+      }
+    }
+  }
+}

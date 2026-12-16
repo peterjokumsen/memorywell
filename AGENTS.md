@@ -14,7 +14,6 @@ document rather than duplicating its status or rules here.
 Every AI coding session must follow this four-step workflow:
 
 1. **Discover & Plan First (No Edits Yet):**
-
    - Inspect relevant files, existing architectural patterns (Nx project
      boundaries, BFF/API/frontend contracts, OpenAPI type generation), and test
      setups before proposing changes.
@@ -24,7 +23,6 @@ Every AI coding session must follow this four-step workflow:
      to execute immediately.
 
 2. **Minimal, Idiomatic Implementation:**
-
    - Strictly match this repository's detected conventions, naming, types, and
      architecture.
    - Keep diffs small and focused—do not refactor unrelated code or add
@@ -32,7 +30,6 @@ Every AI coding session must follow this four-step workflow:
    - Never leave `TODO` placeholders, stubbed logic, or commented-out dead code.
 
 3. **Verify Before Finishing:**
-
    - Run the exact lint, type-check, build, and test commands configured in
      this repository for the affected stack(s) after making changes (and run
      `pre-commit run --all-files` or phase checks when applicable).
@@ -45,15 +42,17 @@ Every AI coding session must follow this four-step workflow:
 ## Stack & Layout
 
 - **Stack:** Nx 24 monorepo using pnpm 12.21, Node 24, and the official
-  `@nx/dotnet` C# plugin. React 19 + Vite 8 primary PWA, Angular 22 transition
-  PWA, .NET 10 ASP.NET Core API, .NET 10 Azure Functions isolated-worker BFF
-  and background Functions, OpenAPI-generated TypeScript types, and Azure
-  infrastructure in Bicep. Repository utility scripts use Python 3.11.
-- **Paths:** `apps/web` (`web`, React PWA), `apps/web-angular` (`web-angular`,
-  Angular PWA), `libs/api-types` (`@memorywell/api-types`, generated API types),
-  `bffs/web-bff` (`MemoryWell.WebBff`, .NET isolated Azure Functions BFF),
-  `backends/api` (`MemoryWell.Api`, .NET 10 ASP.NET Core AI API),
-  `backends/functions` (`MemoryWell.Functions`, .NET isolated background
+  `@nx/dotnet` C# plugin. Angular 22 Native Federation micro-frontends for web
+  (with React Native mobile planned), .NET 10 ASP.NET Core API, .NET 10 Azure
+  Functions isolated-worker BFF and background Functions, OpenAPI-generated
+  TypeScript types, and Azure infrastructure in Bicep. Repository utility
+  scripts use Python 3.11.
+- **Paths:** `apps/web-shell` (host) and `apps/web-*` (7 remote MFEs),
+  `libs/ts-lib-api-types`, `libs/ts-lib-domain`, `libs/ts-lib-api-client`,
+  `libs/web-lib-auth`, `libs/web-lib-ui`, `bffs/web-bff` (`MemoryWell.WebBff`,
+  .NET isolated Azure
+  Functions BFF), `backends/api` (`MemoryWell.Api`, .NET 10 ASP.NET Core AI
+  API), `backends/functions` (`MemoryWell.Functions`, .NET isolated background
   Functions), `infra/` (Bicep), `scripts/` (Python seeding and shell
   utilities), and `bruno/` (API collection).
 - See `docs/ARCHITECTURE.md` for the system map and topic documents such as
@@ -63,19 +62,15 @@ Every AI coding session must follow this four-step workflow:
 ## Commands
 
 - **Install:** `pnpm install` at the repository root and install the .NET 10
-  SDK (`dotnet restore MemoryWell.sln`). Python dependencies live in
+  SDK (`dotnet restore MemoryWell.slnx`). Python dependencies live in
   `scripts/seed-requirements.txt`.
 - **Nx / .NET:** `CI=true pnpm exec nx show projects`; build and test all .NET
   projects with `pnpm exec nx run-many -t build test -p "MemoryWell.*"`.
-- **React Web (`apps/web`):**
-  - Type-check & build: `cd apps/web && npm run build` (`tsc -b && vite build`)
-  - Lint: `cd apps/web && npm run lint` (`oxlint`)
-  - Test: `cd apps/web && npm test` (`vitest run`; single file:
-    `cd apps/web && npx vitest run src/components/Chat.test.tsx`)
-- **Angular (`apps/web-angular`):**
-  - Build: `cd apps/web-angular && npm run build` (`ng build`)
-  - Test: `cd apps/web-angular && npm test` (`ng test`)
-- **API Types (`libs/api-types`):** `cd libs/api-types && npm run generate`
+- **Web MFEs (`apps/web-*` & `libs/*`):**
+  - Build all: `pnpm build:web` (`nx run-many -t build -p web-shell,web-*`)
+  - Test all: `pnpm test:web` (`nx run-many -t test`)
+  - Single app: `CI=true pnpm exec nx build web-shell` / `CI=true pnpm exec nx test web-shell`
+- **API Types (`libs/ts-lib-api-types`):** `cd libs/ts-lib-api-types && npm run generate`
   (requires BFF running on port `7071`).
 - **Python (`scripts/`):**
   - Lint & format: `ruff check scripts` and `ruff format --check scripts`
@@ -93,9 +88,9 @@ Every AI coding session must follow this four-step workflow:
 ## Guardrails & Gotchas
 
 - **Generated types:** Do not hand-edit `apps/web/src/api/types.generated.ts`,
-  `libs/api-types/src/generated.ts`, or other generated files; regenerate them
+  `libs/ts-lib-api-types/src/generated.ts`, or other generated files; regenerate them
   from the BFF OpenAPI document.
-- **OpenAPI flow:** BFF `/api/openapi.json` → `libs/api-types`.
+- **OpenAPI flow:** BFF `/api/openapi.json` → `libs/ts-lib-api-types`.
 - **Testing:** .NET services use `dotnet test` through Nx (`MemoryWell.*`);
   Python scripts use `pytest`; React and Angular use Vitest. Run affected
   service tests and relevant build/lint checks before finishing.

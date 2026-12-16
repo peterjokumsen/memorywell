@@ -45,12 +45,14 @@ htmlcov/
 .cache
 nosetests.xml
 coverage.xml
+coverage/
 *.cover
 *.py.cover
 *.lcov
 .hypothesis/
 .pytest_cache/
 cover/
+TestResults/
 
 # Translations
 *.mo
@@ -238,6 +240,7 @@ logs/
 .provision-outputs.json
 
 
+.angular
 
 .nx/cache
 .nx/workspace-data
@@ -251,3 +254,7 @@ logs/
 .nx/polygraph
 .claude/worktrees
 .claude/settings.local.json
+.codex
+.github/skills
+.github/agents
+.github/prompts

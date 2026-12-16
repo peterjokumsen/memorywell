@@ -13,13 +13,13 @@ npm install ioredis @azure/identity
 Create `src/cache.js`:
 
 ```javascript
-const Redis = require("ioredis");
-const { DefaultAzureCredential } = require("@azure/identity");
+const Redis = require('ioredis');
+const { DefaultAzureCredential } = require('@azure/identity');
 
 const credential = new DefaultAzureCredential();
-const TOKEN_SCOPE = "https://redis.azure.com/.default";
+const TOKEN_SCOPE = 'https://redis.azure.com/.default';
 // Redis ACL auth requires both username and token as password
-const REDIS_USERNAME = "default";
+const REDIS_USERNAME = 'default';
 const TOKEN_REFRESH_MARGIN = 5 * 60 * 1000; // 5 minutes in ms
 
 let _client = null;
@@ -46,7 +46,7 @@ async function getRedisClient() {
   const token = await getToken();
   _client = new Redis({
     host: process.env.REDIS_HOST,
-    port: parseInt(process.env.REDIS_PORT || "6380"),
+    port: parseInt(process.env.REDIS_PORT || '6380'),
     tls: { servername: process.env.REDIS_HOST },
     username: REDIS_USERNAME,
     password: token,
@@ -64,14 +64,14 @@ module.exports = { getRedisClient };
 ### Usage
 
 ```javascript
-const { getRedisClient } = require("./cache");
+const { getRedisClient } = require('./cache');
 
-app.get("/api/cached", async (req, res) => {
+app.get('/api/cached', async (req, res) => {
   const client = await getRedisClient();
-  let value = await client.get("my-key");
+  let value = await client.get('my-key');
   if (!value) {
-    value = "computed-value";
-    await client.setex("my-key", 300, value); // TTL 5 minutes
+    value = 'computed-value';
+    await client.setex('my-key', 300, value); // TTL 5 minutes
   }
   res.json({ value });
 });

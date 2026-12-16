@@ -26,7 +26,7 @@ cursor.execute("SELECT * FROM users WHERE username = %s", (user_input,))
 
 ```javascript
 // SAFE: Parameterized query (node-postgres)
-const result = await client.query("SELECT * FROM users WHERE id = $1", [userId]);
+const result = await client.query('SELECT * FROM users WHERE id = $1', [userId]);
 ```
 
 **2. Stored Procedures**

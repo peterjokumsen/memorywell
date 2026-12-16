@@ -4,7 +4,7 @@
 
 - Frontends: `apps/web`, `apps/web-angular`
 - Services: `backends/api`, `backends/functions`, `bffs/web-bff`
-- Shared types: `libs/api-types`
+- Shared types: `libs/ts-lib-api-types`
 - Operations: `scripts/`, `infra/`, `.github/workflows/`, and `bruno/`
 - Documentation: `docs/` and the repository `README.md` / `AGENTS.md`
 

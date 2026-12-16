@@ -75,8 +75,8 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: "22"
-          cache: "npm"
+          node-version: '22'
+          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
@@ -121,8 +121,8 @@ integration:
     - uses: actions/checkout@v6
     - uses: actions/setup-node@v6
       with:
-        node-version: "22"
-        cache: "npm"
+        node-version: '22'
+        cache: 'npm'
     - run: npm ci
     - name: Run migrations
       run: npx prisma migrate deploy
@@ -145,8 +145,8 @@ e2e:
     - uses: actions/checkout@v6
     - uses: actions/setup-node@v6
       with:
-        node-version: "22"
-        cache: "npm"
+        node-version: '22'
+        cache: 'npm'
     - run: npm ci
     - name: Install Playwright
       run: npx playwright install --with-deps chromium
@@ -218,7 +218,7 @@ Feature flags decouple deployment from release. Deploy incomplete or risky featu
 
 ```typescript
 // Simple feature flag pattern
-if (featureFlags.isEnabled("new-checkout-flow", { userId })) {
+if (featureFlags.isEnabled('new-checkout-flow', { userId })) {
   return renderNewCheckout();
 }
 return renderLegacyCheckout();
@@ -255,7 +255,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to rollback to"
+        description: 'Version to rollback to'
         required: true
 
 jobs:
@@ -340,7 +340,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
-        with: { node-version: "22", cache: "npm" }
+        with: { node-version: '22', cache: 'npm' }
       - run: npm ci
       - run: npm run lint
 
@@ -349,7 +349,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
-        with: { node-version: "22", cache: "npm" }
+        with: { node-version: '22', cache: 'npm' }
       - run: npm ci
       - run: npx tsc --noEmit
 
@@ -358,7 +358,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
-        with: { node-version: "22", cache: "npm" }
+        with: { node-version: '22', cache: 'npm' }
       - run: npm ci
       - run: npm test -- --coverage
 ```

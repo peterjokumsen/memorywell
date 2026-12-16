@@ -13,8 +13,8 @@ npm install jsonwebtoken jwks-rsa
 Add `middleware/auth.js`:
 
 ```javascript
-const jwt = require("jsonwebtoken");
-const jwksClient = require("jwks-rsa");
+const jwt = require('jsonwebtoken');
+const jwksClient = require('jwks-rsa');
 
 const client = jwksClient({
   jwksUri: `https://login.microsoftonline.com/${process.env.AZURE_TENANT_ID}/discovery/v2.0/keys`,
@@ -26,29 +26,29 @@ const client = jwksClient({
 const AUDIENCE = process.env.AZURE_APP_ID_URI || process.env.AZURE_CLIENT_ID;
 
 function authMiddleware(req, res, next) {
-  const token = req.headers.authorization?.split(" ")[1];
-  if (!token) return res.status(401).json({ error: "No token" });
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) return res.status(401).json({ error: 'No token' });
 
   const decoded = jwt.decode(token, { complete: true });
   if (!decoded || !decoded.header || !decoded.header.kid) {
-    return res.status(401).json({ error: "Invalid token" });
+    return res.status(401).json({ error: 'Invalid token' });
   }
 
   client.getSigningKey(decoded.header.kid, (err, key) => {
     if (err || !key) {
-      return res.status(401).json({ error: "Invalid token" });
+      return res.status(401).json({ error: 'Invalid token' });
     }
 
     jwt.verify(
       token,
       key.getPublicKey(),
       {
-        algorithms: ["RS256"],
+        algorithms: ['RS256'],
         audience: AUDIENCE,
         issuer: `https://login.microsoftonline.com/${process.env.AZURE_TENANT_ID}/v2.0`,
       },
       (err, payload) => {
-        if (err) return res.status(401).json({ error: "Invalid token" });
+        if (err) return res.status(401).json({ error: 'Invalid token' });
         req.user = payload;
         next();
       },
@@ -66,9 +66,9 @@ module.exports = { authMiddleware };
 Add to `src/index.js`:
 
 ```javascript
-const { authMiddleware } = require("./middleware/auth");
+const { authMiddleware } = require('./middleware/auth');
 
-app.get("/api/me", authMiddleware, (req, res) => {
+app.get('/api/me', authMiddleware, (req, res) => {
   res.json({ name: req.user?.name, oid: req.user?.oid });
 });
 ```

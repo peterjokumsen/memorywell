@@ -13,7 +13,7 @@ npm install @azure/identity
 > **Auth:** `DefaultAzureCredential` is for local development. See [auth-best-practices.md](../auth-best-practices.md) for production patterns.
 
 ```typescript
-import { DefaultAzureCredential } from "@azure/identity";
+import { DefaultAzureCredential } from '@azure/identity';
 const credential = new DefaultAzureCredential();
 ```
 

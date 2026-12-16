@@ -29,7 +29,7 @@ project-root/                # ← azure.yaml project: "."
 **This file MUST exist and MUST NOT be removed when replacing trigger files.**
 
 ```javascript
-const { app } = require("@azure/functions");
+const { app } = require('@azure/functions');
 
 app.setup({
   enableHttpStream: true,
@@ -41,7 +41,7 @@ app.setup({
 **This file MUST exist and MUST NOT be removed when replacing trigger files.**
 
 ```typescript
-import { app } from "@azure/functions";
+import { app } from '@azure/functions';
 
 app.setup({
   enableHttpStream: true,

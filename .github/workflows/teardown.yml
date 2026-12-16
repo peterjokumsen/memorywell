@@ -8,7 +8,7 @@ on:
   schedule:
     # Nightly at 02:00 UTC. GitHub disables scheduled workflows on repos with
     # no activity for 60 days, so check the Actions tab after long breaks.
-    - cron: "0 2 * * *"
+    - cron: '0 2 * * *'
   workflow_dispatch:
     inputs:
       environment:
@@ -52,7 +52,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Resolve config
         id: config
@@ -112,7 +112,7 @@ jobs:
           fi
 
       - name: Log in to Azure (OIDC)
-        uses: azure/login@v3
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -126,7 +126,7 @@ jobs:
           # soft-deleted after `group delete --no-wait`. Short on purpose: the
           # Verify step owns the long wait (it is already polling the group),
           # and this must not eat into the job's timeout budget.
-          VAULT_PURGE_WAIT_MINUTES: "5"
+          VAULT_PURGE_WAIT_MINUTES: '5'
         run: |
           set -euo pipefail
           flags=(--purge-vault)
@@ -155,13 +155,13 @@ jobs:
           VAULT_NAME: ${{ steps.config.outputs.vault_name }}
           # The RG delete is async (teardown.sh uses --no-wait). Draining the
           # managed environment alone routinely takes >5 min, so allow 30.
-          RG_WAIT_TIMEOUT_MINUTES: "30"
-          RG_POLL_SECONDS: "20"
+          RG_WAIT_TIMEOUT_MINUTES: '30'
+          RG_POLL_SECONDS: '20'
           # Every 10 min, alongside the poll, print what is left to drain.
-          RG_REPORT_INTERVAL_MINUTES: "10"
+          RG_REPORT_INTERVAL_MINUTES: '10'
           # After the group is gone the vault can take a further few minutes to
           # surface as soft-deleted; purge it rather than failing the run.
-          VAULT_SOFT_DELETE_WAIT_MINUTES: "10"
+          VAULT_SOFT_DELETE_WAIT_MINUTES: '10'
         run: |
           set -euo pipefail
           # `summary` is the only thing this step needs from the scripts, and it
@@ -354,7 +354,7 @@ jobs:
       # something to keep.
       - name: Upload script logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: script-logs-${{ inputs.environment || 'dev' }}
           path: logs/

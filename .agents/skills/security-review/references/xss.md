@@ -28,13 +28,14 @@ document.createTextNode(userInput);
 ```
 
 **HTML Entity Encoding**
+
 | Character | Encoding |
-|-----------|----------|
-| `<` | `&lt;` |
-| `>` | `&gt;` |
-| `&` | `&amp;` |
-| `"` | `&quot;` |
-| `'` | `&#x27;` |
+| --------- | -------- |
+| `<`       | `&lt;`   |
+| `>`       | `&gt;`   |
+| `&`       | `&amp;`  |
+| `"`       | `&quot;` |
+| `'`       | `&#x27;` |
 
 ### HTML Attribute Context
 
@@ -65,7 +66,7 @@ eval(userInput);
 setTimeout("doSomething('" + userInput + "')", 1000);
 
 // VULNERABLE: Function constructor
-new Function("return " + userInput)();
+new Function('return ' + userInput)();
 
 // SAFE: JSON encoding for data
 const data = JSON.parse(jsonString);
@@ -125,9 +126,9 @@ const encoded = encodeURIComponent(userInput);
 
 ```javascript
 elem.textContent = variable;
-elem.insertAdjacentText("beforeend", variable);
+elem.insertAdjacentText('beforeend', variable);
 elem.className = variable; // for class names
-elem.setAttribute("data-value", variable);
+elem.setAttribute('data-value', variable);
 formField.value = variable;
 document.createTextNode(variable);
 ```
@@ -213,14 +214,14 @@ When users must submit HTML (rich text editors), use a sanitization library.
 
 ```javascript
 // Recommended: DOMPurify
-import DOMPurify from "dompurify";
+import DOMPurify from 'dompurify';
 
 const clean = DOMPurify.sanitize(dirty);
 
 // With configuration
 const clean = DOMPurify.sanitize(dirty, {
-  ALLOWED_TAGS: ["b", "i", "em", "strong", "a"],
-  ALLOWED_ATTR: ["href"],
+  ALLOWED_TAGS: ['b', 'i', 'em', 'strong', 'a'],
+  ALLOWED_ATTR: ['href'],
 });
 ```
 

@@ -1,0 +1,88 @@
+export type Role = 'Owner' | 'Full Contributor' | 'Observer' | 'Recipient';
+
+export type Cadence = 'none' | 'special-occasions' | 'monthly' | 'weekly';
+
+export interface Household {
+  id: string;
+  name: string;
+  ownerIds?: string[];
+  createdAt?: string;
+}
+
+export interface ChildChronicle {
+  id: string;
+  householdId?: string;
+  name: string;
+  age: string;
+  avatar: string;
+  memoryCount: number;
+  lastActivity: string;
+}
+
+export interface Contributor {
+  id: string;
+  householdId?: string;
+  name: string;
+  canonicalRelation: string;
+  displayAlias: string;
+  role: Role;
+  cadence: Cadence;
+  avatar?: string;
+}
+
+export interface Memory {
+  id: string;
+  chronicleId: string;
+  contributorId?: string;
+  authorName: string;
+  authorAlias: string;
+  authorRelation: string;
+  date: string;
+  text: string;
+  audioDuration?: string;
+  hasAudio?: boolean;
+  photoUrl?: string;
+  tags?: string[];
+  milestoneChapter?: string;
+  flagged?: boolean;
+}
+
+export interface ReviewFlag {
+  id: string;
+  type: 'memory' | 'alias';
+  reason: string;
+  score: number;
+  authorAlias: string;
+  contentPreview: string;
+  requestedAlias?: string;
+  status: 'pending' | 'approved' | 'hidden' | 'dismissed';
+  timestamp: string;
+}
+
+export interface Invite {
+  id: string;
+  householdId: string;
+  code?: string;
+  role: Role;
+  canonicalRelation: string;
+  displayAlias?: string;
+  status: 'pending' | 'claimed' | 'revoked';
+  expiresAt?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  sender: 'prompter' | 'user';
+  text: string;
+  timestamp: string;
+  savedMemoryId?: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  timestamp: string;
+  actor: string;
+  action: string;
+  target: string;
+  details: string;
+}

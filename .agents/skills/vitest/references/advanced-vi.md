@@ -8,7 +8,7 @@ description: vi helper for mocking, timers, utilities
 The `vi` helper provides mocking and utility functions.
 
 ```ts
-import { vi } from "vitest";
+import { vi } from 'vitest';
 ```
 
 ## Mock Functions
@@ -26,8 +26,8 @@ fn.mockReturnValue(42);
 fn.mockReturnValueOnce(1);
 fn.mockResolvedValue(data);
 fn.mockRejectedValue(error);
-fn.mockImplementation(() => "result");
-fn.mockImplementationOnce(() => "once");
+fn.mockImplementation(() => 'result');
+fn.mockImplementationOnce(() => 'once');
 
 // Clear/reset
 fn.mockClear(); // Clear call history
@@ -38,54 +38,54 @@ fn.mockRestore(); // Restore original (for spies)
 ## Spying
 
 ```ts
-const obj = { method: () => "original" };
+const obj = { method: () => 'original' };
 
-const spy = vi.spyOn(obj, "method");
+const spy = vi.spyOn(obj, 'method');
 obj.method();
 
 expect(spy).toHaveBeenCalled();
 
 // Mock implementation
-spy.mockReturnValue("mocked");
+spy.mockReturnValue('mocked');
 
 // Spy on getter/setter
-vi.spyOn(obj, "prop", "get").mockReturnValue("value");
+vi.spyOn(obj, 'prop', 'get').mockReturnValue('value');
 ```
 
 ## Module Mocking
 
 ```ts
 // Hoisted to top of file
-vi.mock("./module", () => ({
+vi.mock('./module', () => ({
   fn: vi.fn(),
 }));
 
 // Partial mock
-vi.mock("./module", async (importOriginal) => ({
+vi.mock('./module', async (importOriginal) => ({
   ...(await importOriginal()),
   specificFn: vi.fn(),
 }));
 
 // Spy mode - keep implementation
-vi.mock("./module", { spy: true });
+vi.mock('./module', { spy: true });
 
 // Import actual module inside mock
-const actual = await vi.importActual("./module");
+const actual = await vi.importActual('./module');
 
 // Import as mock
-const mocked = await vi.importMock("./module");
+const mocked = await vi.importMock('./module');
 ```
 
 ## Dynamic Mocking
 
 ```ts
 // Not hoisted - use with dynamic imports
-vi.doMock("./config", () => ({ key: "value" }));
-const config = await import("./config");
+vi.doMock('./config', () => ({ key: 'value' }));
+const config = await import('./config');
 
 // Unmock
-vi.doUnmock("./config");
-vi.unmock("./module"); // Hoisted
+vi.doUnmock('./config');
+vi.unmock('./module'); // Hoisted
 ```
 
 ## Conditional Mocking — vi.when (v5)
@@ -93,7 +93,7 @@ vi.unmock("./module"); // Hoisted
 Argument-specific spy behaviors:
 
 ```ts
-vi.when(spy).calledWith(1).thenReturn("one").calledWith(2).thenReturn("two");
+vi.when(spy).calledWith(1).thenReturn('one').calledWith(2).thenReturn('two');
 
 // then* actions: thenReturn / thenThrow / thenResolve / thenReject (+ *Once)
 // options: { times }, second arg { onUnmatched: 'throw' | 'passthrough' | fn }
@@ -109,12 +109,12 @@ Wrap reusable assertion functions so failures point at the **call site**, not in
 
 ```ts
 const expectValidUser = vi.defineHelper((user: unknown) => {
-  expect(user).toHaveProperty("id");
-  expect(user).toHaveProperty("email");
+  expect(user).toHaveProperty('id');
+  expect(user).toHaveProperty('email');
 });
 
-test("returns a valid user", async () => {
-  expectValidUser(await fetchUser("alice")); // failures reported here
+test('returns a valid user', async () => {
+  expectValidUser(await fetchUser('alice')); // failures reported here
 });
 ```
 
@@ -134,13 +134,13 @@ await vi.dynamicImportSettled();
 vi.useFakeTimers();
 
 // Choose which timers to fake (toFake and toNotFake are mutually exclusive)
-vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-vi.useFakeTimers({ toNotFake: ["setInterval"] });
+vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+vi.useFakeTimers({ toNotFake: ['setInterval'] });
 
 // v5: Temporal is faked alongside Date when present on globalThis;
 // exclude it with toNotFake: ['Temporal']
 
-setTimeout(() => console.log("done"), 1000);
+setTimeout(() => console.log('done'), 1000);
 
 // Advance time
 vi.advanceTimersByTime(1000);
@@ -167,7 +167,7 @@ vi.useRealTimers();
 ## Mock Date/Time
 
 ```ts
-vi.setSystemTime(new Date("2024-01-01"));
+vi.setSystemTime(new Date('2024-01-01'));
 expect(new Date().getFullYear()).toBe(2024);
 // v5: also drives Temporal.Now when Temporal is available
 
@@ -179,12 +179,12 @@ vi.getRealSystemTime(); // Get real time (ms)
 
 ```ts
 // Stub global
-vi.stubGlobal("fetch", vi.fn());
+vi.stubGlobal('fetch', vi.fn());
 vi.unstubAllGlobals();
 
 // Stub environment
-vi.stubEnv("API_KEY", "test");
-vi.stubEnv("NODE_ENV", "test");
+vi.stubEnv('API_KEY', 'test');
+vi.stubEnv('NODE_ENV', 'test');
 vi.unstubAllEnvs();
 ```
 
@@ -195,7 +195,7 @@ Run code before imports:
 ```ts
 const mock = vi.hoisted(() => vi.fn());
 
-vi.mock("./module", () => ({
+vi.mock('./module', () => ({
   fn: mock, // Can reference hoisted variable
 }));
 ```
@@ -206,14 +206,14 @@ vi.mock("./module", () => ({
 // Wait for callback to succeed
 await vi.waitFor(
   async () => {
-    const el = document.querySelector(".loaded");
+    const el = document.querySelector('.loaded');
     expect(el).toBeTruthy();
   },
   { timeout: 5000, interval: 100 },
 );
 
 // Wait for truthy value
-const element = await vi.waitUntil(() => document.querySelector(".loaded"), { timeout: 5000 });
+const element = await vi.waitUntil(() => document.querySelector('.loaded'), { timeout: 5000 });
 ```
 
 ## Mock Object
@@ -222,13 +222,13 @@ Mock all methods of an object:
 
 ```ts
 const original = {
-  method: () => "real",
-  nested: { fn: () => "nested" },
+  method: () => 'real',
+  nested: { fn: () => 'nested' },
 };
 
 const mocked = vi.mockObject(original);
 mocked.method(); // undefined (mocked)
-mocked.method.mockReturnValue("mocked");
+mocked.method.mockReturnValue('mocked');
 
 // Spy mode
 const spied = vi.mockObject(original, { spy: true });
@@ -260,11 +260,11 @@ vi.restoreAllMocks(); // Restore originals (spies)
 TypeScript helper for mocked values:
 
 ```ts
-import { myFn } from "./module";
-vi.mock("./module");
+import { myFn } from './module';
+vi.mock('./module');
 
 // Type as mock
-vi.mocked(myFn).mockReturnValue("typed");
+vi.mocked(myFn).mockReturnValue('typed');
 
 // Deep mocking
 vi.mocked(myModule, { deep: true });

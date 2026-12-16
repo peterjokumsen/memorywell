@@ -3,7 +3,7 @@ name: Deploy Infrastructure
 on:
   push:
     branches: [main]
-    paths: ["infra/**"]
+    paths: ['infra/**']
 
 jobs:
   deploy:

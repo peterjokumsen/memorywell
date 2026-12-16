@@ -36,7 +36,7 @@ model TodoItem {
 Create `src/db.js`:
 
 ```javascript
-const { PrismaClient } = require("@prisma/client");
+const { PrismaClient } = require('@prisma/client');
 
 const prisma = new PrismaClient();
 module.exports = { prisma };
@@ -47,32 +47,32 @@ module.exports = { prisma };
 Add to `src/index.js`:
 
 ```javascript
-const { prisma } = require("./db");
+const { prisma } = require('./db');
 
-app.get("/api/todos", async (req, res) => {
+app.get('/api/todos', async (req, res) => {
   const todos = await prisma.todoItem.findMany();
   res.json(todos);
 });
 
-app.post("/api/todos", async (req, res) => {
+app.post('/api/todos', async (req, res) => {
   const body = req.body || {};
-  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
   if (!title) {
-    return res.status(400).json({ error: "title is required and must be a non-empty string" });
+    return res.status(400).json({ error: 'title is required and must be a non-empty string' });
   }
   const isComplete = body.isComplete === undefined ? false : body.isComplete;
-  if (typeof isComplete !== "boolean") {
-    return res.status(400).json({ error: "isComplete must be a boolean" });
+  if (typeof isComplete !== 'boolean') {
+    return res.status(400).json({ error: 'isComplete must be a boolean' });
   }
   const todo = await prisma.todoItem.create({ data: { title, isComplete } });
   res.status(201).json(todo);
 });
 
-app.get("/api/todos/:id", async (req, res) => {
+app.get('/api/todos/:id', async (req, res) => {
   const todo = await prisma.todoItem.findUnique({
     where: { id: parseInt(req.params.id) },
   });
-  if (!todo) return res.status(404).json({ error: "Not found" });
+  if (!todo) return res.status(404).json({ error: 'Not found' });
   res.json(todo);
 });
 ```

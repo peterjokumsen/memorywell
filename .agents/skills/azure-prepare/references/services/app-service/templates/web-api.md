@@ -84,8 +84,8 @@ app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 **Node.js (Express)**
 
 ```javascript
-app.get("/health", (req, res) => {
-  res.json({ status: "healthy" });
+app.get('/health', (req, res) => {
+  res.json({ status: 'healthy' });
 });
 ```
 
