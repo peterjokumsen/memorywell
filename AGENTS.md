@@ -48,8 +48,9 @@ Every AI coding session must follow this four-step workflow:
   TypeScript types, and Azure infrastructure in Bicep. Repository utility
   scripts use Python 3.11.
 - **Paths:** `apps/web-shell` (host) and `apps/web-*` (7 remote MFEs),
-  `libs/api-types`, `libs/domain`, `libs/api-client`, `libs/web-lib-auth`,
-  `libs/web-lib-ui`, `bffs/web-bff` (`MemoryWell.WebBff`, .NET isolated Azure
+  `libs/ts-lib-api-types`, `libs/ts-lib-domain`, `libs/ts-lib-api-client`,
+  `libs/web-lib-auth`, `libs/web-lib-ui`, `bffs/web-bff` (`MemoryWell.WebBff`,
+  .NET isolated Azure
   Functions BFF), `backends/api` (`MemoryWell.Api`, .NET 10 ASP.NET Core AI
   API), `backends/functions` (`MemoryWell.Functions`, .NET isolated background
   Functions), `infra/` (Bicep), `scripts/` (Python seeding and shell
@@ -69,7 +70,7 @@ Every AI coding session must follow this four-step workflow:
   - Build all: `pnpm build:web` (`nx run-many -t build -p web-shell,web-*`)
   - Test all: `pnpm test:web` (`nx run-many -t test`)
   - Single app: `CI=true pnpm exec nx build web-shell` / `CI=true pnpm exec nx test web-shell`
-- **API Types (`libs/api-types`):** `cd libs/api-types && npm run generate`
+- **API Types (`libs/ts-lib-api-types`):** `cd libs/ts-lib-api-types && npm run generate`
   (requires BFF running on port `7071`).
 - **Python (`scripts/`):**
   - Lint & format: `ruff check scripts` and `ruff format --check scripts`
@@ -87,9 +88,9 @@ Every AI coding session must follow this four-step workflow:
 ## Guardrails & Gotchas
 
 - **Generated types:** Do not hand-edit `apps/web/src/api/types.generated.ts`,
-  `libs/api-types/src/generated.ts`, or other generated files; regenerate them
+  `libs/ts-lib-api-types/src/generated.ts`, or other generated files; regenerate them
   from the BFF OpenAPI document.
-- **OpenAPI flow:** BFF `/api/openapi.json` → `libs/api-types`.
+- **OpenAPI flow:** BFF `/api/openapi.json` → `libs/ts-lib-api-types`.
 - **Testing:** .NET services use `dotnet test` through Nx (`MemoryWell.*`);
   Python scripts use `pytest`; React and Angular use Vitest. Run affected
   service tests and relevant build/lint checks before finishing.

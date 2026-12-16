@@ -2,8 +2,8 @@ import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from "@ang
 import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
 import { MatChipsModule } from "@angular/material/chips";
-import { defaultBffClient } from "@memorywell/api-client";
-import type { ReviewFlag } from "@memorywell/domain";
+import { defaultBffClient } from "@memorywell/ts-lib-api-client";
+import type { ReviewFlag } from "@memorywell/ts-lib-domain";
 import { SessionContextService } from "@memorywell/web-lib-auth";
 import {
   EmptyStateComponent,

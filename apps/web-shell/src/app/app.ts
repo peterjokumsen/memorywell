@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, OnInit, inject } from "@angular/cor
 import { MatButtonModule } from "@angular/material/button";
 import { MatToolbarModule } from "@angular/material/toolbar";
 import { RouterLink, RouterLinkActive, RouterOutlet } from "@angular/router";
-import { isOwnerRole } from "@memorywell/domain";
+import { isOwnerRole } from "@memorywell/ts-lib-domain";
 import { AuthService, SessionContextService } from "@memorywell/web-lib-auth";
 
 @Component({

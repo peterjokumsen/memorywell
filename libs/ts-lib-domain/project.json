@@ -1,14 +1,14 @@
 {
-  "name": "domain",
+  "name": "ts-lib-domain",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
-  "sourceRoot": "libs/domain/src",
+  "sourceRoot": "libs/ts-lib-domain/src",
   "projectType": "library",
   "tags": ["scope:shared", "platform:agnostic"],
   "targets": {
     "test": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "npx vitest run --root libs/domain"
+        "command": "npx vitest run --root libs/ts-lib-domain"
       }
     }
   }

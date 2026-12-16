@@ -22,9 +22,9 @@ esbuild application builder and runtime `federation.manifest.json`.
 ### Shared Libraries
 
 - **Framework-agnostic (Angular web + future React Native mobile):**
-  - `libs/api-types` (`@memorywell/api-types`) — OpenAPI-generated types.
-  - `libs/domain` (`@memorywell/domain`) — Domain models, permissions, cadence/alias helpers.
-  - `libs/api-client` (`@memorywell/api-client`) — Typed `fetch`-based BFF client.
+  - `libs/ts-lib-api-types` (`@memorywell/ts-lib-api-types`) — OpenAPI-generated types.
+  - `libs/ts-lib-domain` (`@memorywell/ts-lib-domain`) — Domain models, permissions, cadence/alias helpers.
+  - `libs/ts-lib-api-client` (`@memorywell/ts-lib-api-client`) — Typed `fetch`-based BFF client.
 - **Angular-only:**
   - `libs/web-lib-auth` (`@memorywell/web-lib-auth`) — Signals-based singleton auth & session context.
   - `libs/web-lib-ui` (`@memorywell/web-lib-ui`) — Angular Material + SCSS theme tokens and UI primitives.
@@ -37,8 +37,8 @@ esbuild application builder and runtime `federation.manifest.json`.
 
 ## Mobile (Planned)
 
-Mobile will use **React Native** in a later phase, consuming `@memorywell/api-types`,
-`@memorywell/domain`, and `@memorywell/api-client`.
+Mobile will use **React Native** in a later phase, consuming `@memorywell/ts-lib-api-types`,
+`@memorywell/ts-lib-domain`, and `@memorywell/ts-lib-api-client`.
 
 ## Deployment
 

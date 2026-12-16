@@ -4,8 +4,8 @@ import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
 import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
-import { defaultBffClient } from "@memorywell/api-client";
-import { isValidAlias } from "@memorywell/domain";
+import { defaultBffClient } from "@memorywell/ts-lib-api-client";
+import { isValidAlias } from "@memorywell/ts-lib-domain";
 import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
 
 @Component({

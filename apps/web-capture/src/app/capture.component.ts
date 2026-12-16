@@ -5,8 +5,8 @@ import { MatCardModule } from "@angular/material/card";
 import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
 import { MatSelectModule } from "@angular/material/select";
-import { defaultBffClient } from "@memorywell/api-client";
-import { CADENCE_OPTIONS, type Cadence, isValidAlias } from "@memorywell/domain";
+import { defaultBffClient } from "@memorywell/ts-lib-api-client";
+import { CADENCE_OPTIONS, type Cadence, isValidAlias } from "@memorywell/ts-lib-domain";
 import { AuthService, SessionContextService } from "@memorywell/web-lib-auth";
 import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
 

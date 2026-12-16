@@ -1,14 +1,14 @@
 {
-  "name": "api-client",
+  "name": "ts-lib-api-client",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
-  "sourceRoot": "libs/api-client/src",
+  "sourceRoot": "libs/ts-lib-api-client/src",
   "projectType": "library",
   "tags": ["scope:shared", "platform:agnostic"],
   "targets": {
     "test": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "npx vitest run --root libs/api-client"
+        "command": "npx vitest run --root libs/ts-lib-api-client"
       }
     }
   }

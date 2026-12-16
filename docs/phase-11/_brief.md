@@ -33,7 +33,7 @@ Phase 10 is merged; awaiting human review.
 - Preserve existing routes, methods, status codes, request/response shapes,
   OpenAPI schemas, Cosmos data shape, Function trigger names, and configuration
   keys unless a contract change is separately approved.
-- Keep the BFF OpenAPI generation flow compatible with `libs/api-types` and
+- Keep the BFF OpenAPI generation flow compatible with `libs/ts-lib-api-types` and
   regenerate generated client types through their existing generators.
 - Do not silently change the current anonymous-access/CORS behavior during the
   framework migration. Document the production authorization and CORS follow-up
@@ -154,7 +154,7 @@ and build/test all of the new C# projects.
   isolated Functions apps.
 - `dotnet format MemoryWell.sln --verify-no-changes --no-restore`: passed.
 - A running BFF host served the 18-path OpenAPI contract; the existing
-  `libs/api-types` generator regenerated `libs/api-types/src/generated.ts`.
+  `libs/ts-lib-api-types` generator regenerated `libs/ts-lib-api-types/src/generated.ts`.
 - A running Functions host loaded all six triggers and returned the unchanged
   invite-claim stub response. The ASP.NET Core API served health and OpenAPI.
 - Cosmos CRUD also passed a local emulator round-trip for create, read, list,

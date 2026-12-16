@@ -1,5 +1,5 @@
 {
-  "name": "@memorywell/api-types",
+  "name": "@memorywell/ts-lib-api-types",
   "version": "0.0.0",
   "private": true,
   "nx": {

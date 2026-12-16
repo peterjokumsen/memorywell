@@ -1,6 +1,6 @@
 import { inject } from "@angular/core";
 import { CanActivateFn, Router } from "@angular/router";
-import { isOwnerRole } from "@memorywell/domain";
+import { isOwnerRole } from "@memorywell/ts-lib-domain";
 import { AuthService } from "./auth.service";
 
 export const authGuard: CanActivateFn = () => {

@@ -1,5 +1,5 @@
 import { Injectable, computed, signal } from "@angular/core";
-import type { ChildChronicle, Household } from "@memorywell/domain";
+import type { ChildChronicle, Household } from "@memorywell/ts-lib-domain";
 
 export type ThemeMode = "light" | "dark";
 

@@ -5,7 +5,7 @@ import type {
   Invite,
   Memory,
   ReviewFlag,
-} from "@memorywell/domain";
+} from "@memorywell/ts-lib-domain";
 import { ApiClientConfig, apiJson } from "./client";
 
 export const BFF_ENTITIES = [

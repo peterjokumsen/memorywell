@@ -1,5 +1,5 @@
 import { Injectable, computed, signal } from "@angular/core";
-import type { Role } from "@memorywell/domain";
+import type { Role } from "@memorywell/ts-lib-domain";
 
 export interface AuthPrincipal {
   userId: string;

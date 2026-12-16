@@ -10,8 +10,8 @@ import { MatCardModule } from "@angular/material/card";
 import { MatChipsModule } from "@angular/material/chips";
 import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
-import { defaultBffClient } from "@memorywell/api-client";
-import type { Memory } from "@memorywell/domain";
+import { defaultBffClient } from "@memorywell/ts-lib-api-client";
+import type { Memory } from "@memorywell/ts-lib-domain";
 import { SessionContextService } from "@memorywell/web-lib-auth";
 import {
   EmptyStateComponent,
