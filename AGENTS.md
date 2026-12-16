@@ -9,18 +9,53 @@ use separate step documents. Detailed implementation and operations guidance
 lives in the focused topic documents under `docs/`. Update the authoritative
 document rather than duplicating its status or rules here.
 
+## Coding Workflow
+
+Every AI coding session must follow this four-step workflow:
+
+1. **Discover & Plan First (No Edits Yet):**
+
+   - Inspect relevant files, existing architectural patterns (Nx project
+     boundaries, BFF/API/frontend contracts, OpenAPI type generation), and test
+     setups before proposing changes.
+   - Output a concise, phased implementation plan listing the exact files to
+     modify or create and edge cases to handle.
+   - Wait for explicit user approval before modifying files unless instructed
+     to execute immediately.
+
+2. **Minimal, Idiomatic Implementation:**
+
+   - Strictly match this repository's detected conventions, naming, types, and
+     architecture.
+   - Keep diffs small and focused—do not refactor unrelated code or add
+     unrequested dependencies.
+   - Never leave `TODO` placeholders, stubbed logic, or commented-out dead code.
+
+3. **Verify Before Finishing:**
+
+   - Run the exact lint, type-check, build, and test commands configured in
+     this repository for the affected stack(s) after making changes (and run
+     `pre-commit run --all-files` or phase checks when applicable).
+   - Diagnose and fix any failures before reporting completion.
+
+4. **Concise Summary:**
+   - Conclude with a brief bulleted summary of what changed, why, and the
+     exact verification commands executed.
+
 ## Stack & Layout
 
-- **Stack:** Nx monorepo using pnpm 12.21, Node 24, and the official
-  `@nx/dotnet` C# plugin. React 19 + Vite primary PWA, Angular 22 transition
+- **Stack:** Nx 24 monorepo using pnpm 12.21, Node 24, and the official
+  `@nx/dotnet` C# plugin. React 19 + Vite 8 primary PWA, Angular 22 transition
   PWA, .NET 10 ASP.NET Core API, .NET 10 Azure Functions isolated-worker BFF
   and background Functions, OpenAPI-generated TypeScript types, and Azure
-  infrastructure in Bicep. Repository utility scripts remain Python 3.11.
-- **Paths:** `apps/web` (React PWA), `apps/web-angular` (Angular PWA),
-  `libs/api-types` (generated API types), `bffs/web-bff` (.NET isolated Azure
-  Functions BFF), `backends/api` (.NET 10 ASP.NET Core AI API),
-  `backends/functions` (.NET isolated background Functions), `infra/` (Bicep),
-  `scripts/` (Python seeding and utilities), and `bruno/` (API collection).
+  infrastructure in Bicep. Repository utility scripts use Python 3.11.
+- **Paths:** `apps/web` (`web`, React PWA), `apps/web-angular` (`web-angular`,
+  Angular PWA), `libs/api-types` (`@memorywell/api-types`, generated API types),
+  `bffs/web-bff` (`MemoryWell.WebBff`, .NET isolated Azure Functions BFF),
+  `backends/api` (`MemoryWell.Api`, .NET 10 ASP.NET Core AI API),
+  `backends/functions` (`MemoryWell.Functions`, .NET isolated background
+  Functions), `infra/` (Bicep), `scripts/` (Python seeding and shell
+  utilities), and `bruno/` (API collection).
 - See `docs/ARCHITECTURE.md` for the system map and topic documents such as
   `docs/INFRASTRUCTURE.md`, `docs/DB_SCHEMA_CURRENT.md`, and
   `docs/WEB_API_BFF.md` for further detail.
@@ -28,41 +63,32 @@ document rather than duplicating its status or rules here.
 ## Commands
 
 - **Install:** `pnpm install` at the repository root and install the .NET 10
-  SDK. Python dependencies remain only for `scripts/`.
-- **Nx/.NET:** `pnpm exec nx show projects`; run
-  `pnpm exec nx run-many -t build test -p "MemoryWell.*"`. Restore with
-  `dotnet restore MemoryWell.sln`.
-- **API:** `pnpm dev:api` starts the ASP.NET Core service on port `8000`.
-- **Web:** `cd apps/web && npm run build` (`tsc -b && vite build`);
-  `cd apps/web && npm test` (single file:
-  `npx vitest run src/components/Chat.test.tsx`);
-  `cd apps/web && npm run lint`.
-- **Angular:** `cd apps/web-angular && npm run build`;
-  `cd apps/web-angular && npm test`.
-- **Scripts:** From `scripts`, run
-  `pip install -r seed-requirements.txt && pytest -q`.
-- **API types:** `cd libs/api-types && npm run generate` (requires the BFF on
-  port `7071`).
-- **Python scripts:** Run Ruff and pytest from `scripts/`.
-- **Docs:** `pnpm docs:dup`.
-- **Pre-commit:** `pre-commit run --all-files`.
-- **Phase checks:** Run affected Nx/.NET tests and builds, Python script tests,
-  `./scripts/validate-bicep.sh`, `bash -n` on shell scripts,
-  `shellcheck --severity=warning scripts/*.sh`,
-  `./scripts/check-logging.sh`, and `pnpm docs:dup`.
+  SDK (`dotnet restore MemoryWell.sln`). Python dependencies live in
+  `scripts/seed-requirements.txt`.
+- **Nx / .NET:** `CI=true pnpm exec nx show projects`; build and test all .NET
+  projects with `pnpm exec nx run-many -t build test -p "MemoryWell.*"`.
+- **React Web (`apps/web`):**
+  - Type-check & build: `cd apps/web && npm run build` (`tsc -b && vite build`)
+  - Lint: `cd apps/web && npm run lint` (`oxlint`)
+  - Test: `cd apps/web && npm test` (`vitest run`; single file:
+    `cd apps/web && npx vitest run src/components/Chat.test.tsx`)
+- **Angular (`apps/web-angular`):**
+  - Build: `cd apps/web-angular && npm run build` (`ng build`)
+  - Test: `cd apps/web-angular && npm test` (`ng test`)
+- **API Types (`libs/api-types`):** `cd libs/api-types && npm run generate`
+  (requires BFF running on port `7071`).
+- **Python (`scripts/`):**
+  - Lint & format: `ruff check scripts` and `ruff format --check scripts`
+  - Test: `cd scripts && pytest -q`
+- **Infra, Shell & Docs:**
+  - Bicep: `./scripts/validate-bicep.sh`
+  - Shell: `bash -n scripts/*.sh` and
+    `shellcheck --severity=warning scripts/*.sh`
+  - Logging & Docs: `./scripts/check-logging.sh` and `pnpm docs:dup`
+  - Pre-commit: `pre-commit run --all-files`
 - **Development:** `pnpm dev:all` (Cosmos, Azurite, BFF, and web); or
-  `pnpm dev:cosmos`, `pnpm dev:azurite`, `pnpm dev:bff`, `pnpm dev:api`, and
-  `pnpm dev:web`.
-
-## Phase Workflow
-
-Follow the phase execution contract in `docs/PLAN.md` and `docs/AGENTS.md`.
-Before implementation, review the active phase brief; do not extend scope to
-undocumented or later-phase work. Implement the documented phase one step at a
-time on its `phase-<n>-<brief-description>` branch. Validate each step and
-record the `## What changed`, `## Why`, `## ELI5`, and `## Validate` sections in
-the phase brief. Run the applicable phase checks before opening one PR for the
-phase. Stop for human validation; the agent does not merge.
+  `pnpm dev:cosmos`, `pnpm dev:azurite`, `pnpm dev:bff` (port `7071`),
+  `pnpm dev:api` (port `8000`), and `pnpm dev:web`.
 
 ## Guardrails & Gotchas
 
@@ -70,19 +96,20 @@ phase. Stop for human validation; the agent does not merge.
   `libs/api-types/src/generated.ts`, or other generated files; regenerate them
   from the BFF OpenAPI document.
 - **OpenAPI flow:** BFF `/api/openapi.json` → `libs/api-types`.
-- **Testing:** .NET services use `dotnet test` through Nx; Python scripts use
-  pytest; React and Angular use Vitest. Run affected service tests and relevant
-  build/lint checks before finishing.
-- **Formatting:** Python uses Ruff (E/F/I/UP/B), 100 columns, double quotes,
-  and four-space indentation. TS/JS uses Prettier, 100 columns, two-space
-  indentation, double quotes, and trailing commas; line endings are LF.
+- **Testing:** .NET services use `dotnet test` through Nx (`MemoryWell.*`);
+  Python scripts use `pytest`; React and Angular use Vitest. Run affected
+  service tests and relevant build/lint checks before finishing.
+- **Formatting:** Python uses Ruff (`E`/`F`/`I`/`UP`/`B`), 100 columns, double
+  quotes, and four-space indentation (`pyproject.toml`). TS/JS/Markdown/JSON
+  use Prettier, 100 columns, two-space indentation, double quotes, and trailing
+  commas; line endings are LF.
 - **Infrastructure:** Validate Bicep changes with
   `./scripts/validate-bicep.sh`.
 
 ## Git & Safety Boundaries
 
 - **Branching:** Never commit to `main`; use feature branches or the phase
-  branch defined by the phase workflow.
+  branch (`phase-<n>-<brief-description>`) defined by `docs/PLAN.md`.
 - **Commits:** Conventional Commits, imperative, at most 72 characters
   (for example, `feat(scope): add feature`, `fix: correct behavior`, or
   `docs: clarify setup`).
