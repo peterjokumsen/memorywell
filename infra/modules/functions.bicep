@@ -113,7 +113,7 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
     functionAppConfig: {
       runtime: {
         name: 'dotnet-isolated'
-        version: '10'
+        version: '10.0'
       }
       scaleAndConcurrency: {
         instanceMemoryMB: 2048
