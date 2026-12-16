@@ -17,6 +17,7 @@
     "docs:dup": "jscpd docs --min-lines 10 --min-tokens 50"
   },
   "dependencies": {
+    "@angular-architects/native-federation": "^22.3.1",
     "@angular/cdk": "^22.3.0",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
@@ -26,7 +27,6 @@
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
     "@angular/service-worker": "^22.3.0",
-    "@angular-architects/native-federation": "^22.3.1",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },
@@ -34,18 +34,24 @@
     "@angular/build": "^22.3.0",
     "@angular/cli": "^22.3.0",
     "@angular/compiler-cli": "^22.3.0",
+    "@eslint/js": "^10.0.1",
     "@nx/angular": "24.1.1",
+    "@nx/conformance": "^24.1.1",
     "@nx/dotnet": "24.1.1",
+    "@nx/eslint": "^24.1.1",
+    "@nx/eslint-plugin": "^24.1.1",
     "@nx/js": "24.1.1",
     "@nx/node": "24.1.1",
     "@nx/vitest": "24.1.1",
     "concurrently": "^9.0.0",
     "es-module-shims": "^2.6.0",
+    "eslint": "^10.17.0",
     "jscpd": "^4.0.0",
     "jsdom": "^28.1.0",
     "nx": "24.1.1",
     "prettier": "^3.8.1",
     "typescript": "~6.0.2",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^4.1.0",
     "wait-on": "^8.0.0"
   }

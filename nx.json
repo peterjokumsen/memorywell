@@ -11,14 +11,51 @@
       "cache": true
     }
   },
-  "plugins": ["@nx/dotnet"],
+  "plugins": [
+    "@nx/dotnet",
+    {
+      "plugin": "@nx/eslint/plugin",
+      "options": {
+        "targetName": "lint"
+      }
+    }
+  ],
   "namedInputs": {
     "default": ["{projectRoot}/**/*"],
     "production": [
       "default",
       "!{projectRoot}/**/*.Tests/**/*",
       "!{projectRoot}/**/bin/**/*",
-      "!{projectRoot}/**/obj/**/*"
+      "!{projectRoot}/**/obj/**/*",
+      "!{projectRoot}/.eslintrc.json",
+      "!{projectRoot}/eslint.config.mjs"
     ]
-  }
+  },
+  "conformance": {
+    "rules": [
+      {
+        "rule": "@nx/conformance/enforce-project-boundaries",
+        "options": {
+          "depConstraints": [
+            {
+              "sourceTag": "platform:angular",
+              "onlyDependOnProjectsWithTags": ["platform:angular", "platform:agnostic"]
+            },
+            {
+              "sourceTag": "platform:agnostic",
+              "onlyDependOnProjectsWithTags": ["platform:agnostic"]
+            },
+            {
+              "sourceTag": "platform:dotnet",
+              "onlyDependOnProjectsWithTags": ["platform:dotnet"]
+            }
+          ]
+        }
+      },
+      {
+        "rule": "./tools/require-platform-tag/index.ts"
+      }
+    ]
+  },
+  "analytics": true
 }
