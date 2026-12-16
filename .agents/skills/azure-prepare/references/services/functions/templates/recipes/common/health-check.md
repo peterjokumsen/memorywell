@@ -22,7 +22,7 @@ import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/fu
 app.http("health", {
   methods: ["GET"],
   authLevel: "anonymous",
-  handler: async (request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> => {
+  handler: async (request: HttpRequest, context: InvocationContext): Promise => {
     return {
       status: 200,
       jsonBody: { status: "healthy" },

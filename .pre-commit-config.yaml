@@ -26,6 +26,11 @@ repos:
       - id: prettier
         files: \.(ts|tsx|js|jsx|json|css|scss|md|yaml|yml)$
         exclude: ^(pnpm-lock\.yaml|package-lock\.json|LICENSE)$
+        additional_dependencies:
+          - prettier@3.8.1
+          - prettier-plugin-organize-imports@4.3.0
+          - typescript@6.0.2
+        language_version: "20.11.1"
 
   - repo: local
     hooks:

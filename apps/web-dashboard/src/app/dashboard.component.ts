@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from "@angular/core";
-import { RouterLink } from "@angular/router";
 import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
+import { RouterLink } from "@angular/router";
 import { defaultBffClient } from "@memorywell/api-client";
 import { SessionContextService } from "@memorywell/web-auth";
 import {

@@ -168,7 +168,7 @@ Vue SFC files need a type declaration. Usually exists in each project's `src/` a
 ```ts
 declare module "*.vue" {
   import { defineComponent } from "vue";
-  const component: ReturnType<typeof defineComponent>;
+  const component: ReturnType;
   export default component;
 }
 ```

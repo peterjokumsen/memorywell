@@ -74,10 +74,10 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Restore .NET solution
-        run: dotnet restore MemoryWell.sln
+        run: dotnet restore MemoryWell.slnx
 
       - name: Check .NET formatting
-        run: dotnet format MemoryWell.sln --verify-no-changes --no-restore
+        run: dotnet format MemoryWell.slnx --verify-no-changes --no-restore
 
       - name: Verify Nx project discovery
         run: |

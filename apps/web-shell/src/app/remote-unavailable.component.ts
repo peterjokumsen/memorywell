@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
-import { ActivatedRoute } from "@angular/router";
 import { MatButtonModule } from "@angular/material/button";
+import { ActivatedRoute } from "@angular/router";
 import { EmptyStateComponent } from "@memorywell/web-ui";
 
 @Component({

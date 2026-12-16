@@ -14,7 +14,6 @@ document rather than duplicating its status or rules here.
 Every AI coding session must follow this four-step workflow:
 
 1. **Discover & Plan First (No Edits Yet):**
-
    - Inspect relevant files, existing architectural patterns (Nx project
      boundaries, BFF/API/frontend contracts, OpenAPI type generation), and test
      setups before proposing changes.
@@ -24,7 +23,6 @@ Every AI coding session must follow this four-step workflow:
      to execute immediately.
 
 2. **Minimal, Idiomatic Implementation:**
-
    - Strictly match this repository's detected conventions, naming, types, and
      architecture.
    - Keep diffs small and focused—do not refactor unrelated code or add
@@ -32,7 +30,6 @@ Every AI coding session must follow this four-step workflow:
    - Never leave `TODO` placeholders, stubbed logic, or commented-out dead code.
 
 3. **Verify Before Finishing:**
-
    - Run the exact lint, type-check, build, and test commands configured in
      this repository for the affected stack(s) after making changes (and run
      `pre-commit run --all-files` or phase checks when applicable).
@@ -64,7 +61,7 @@ Every AI coding session must follow this four-step workflow:
 ## Commands
 
 - **Install:** `pnpm install` at the repository root and install the .NET 10
-  SDK (`dotnet restore MemoryWell.sln`). Python dependencies live in
+  SDK (`dotnet restore MemoryWell.slnx`). Python dependencies live in
   `scripts/seed-requirements.txt`.
 - **Nx / .NET:** `CI=true pnpm exec nx show projects`; build and test all .NET
   projects with `pnpm exec nx run-many -t build test -p "MemoryWell.*"`.

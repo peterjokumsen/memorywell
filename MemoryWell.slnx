@@ -1,0 +1,27 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/backends/" />
+  <Folder Name="/backends/api/">
+    <Project Path="backends/api/MemoryWell.Api.csproj" />
+  </Folder>
+  <Folder Name="/backends/api/tests/">
+    <Project Path="backends/api/tests/MemoryWell.Api.Tests.csproj" />
+  </Folder>
+  <Folder Name="/backends/functions/">
+    <Project Path="backends/functions/MemoryWell.Functions.csproj" />
+  </Folder>
+  <Folder Name="/backends/functions/tests/">
+    <Project Path="backends/functions/tests/MemoryWell.Functions.Tests.csproj" />
+  </Folder>
+  <Folder Name="/bffs/" />
+  <Folder Name="/bffs/web-bff/">
+    <Project Path="bffs/web-bff/MemoryWell.WebBff.csproj" />
+  </Folder>
+  <Folder Name="/bffs/web-bff/tests/">
+    <Project Path="bffs/web-bff/tests/MemoryWell.WebBff.Tests.csproj" />
+  </Folder>
+</Solution>

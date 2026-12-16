@@ -1,5 +1,5 @@
-import { Routes } from "@angular/router";
 import { loadRemoteModule } from "@angular-architects/native-federation";
+import { Routes } from "@angular/router";
 import { authGuard, ownerGuard } from "@memorywell/web-auth";
 import { LandingPageComponent } from "./landing/landing-page.component";
 import { RemoteUnavailableComponent } from "./remote-unavailable.component";

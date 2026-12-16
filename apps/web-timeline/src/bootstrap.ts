@@ -1,6 +1,6 @@
 import { ApplicationConfig, Component, provideBrowserGlobalErrorListeners } from "@angular/core";
-import { provideRouter, RouterOutlet } from "@angular/router";
 import { bootstrapApplication } from "@angular/platform-browser";
+import { provideRouter, RouterOutlet } from "@angular/router";
 import { routes } from "./app/remote.routes";
 
 @Component({

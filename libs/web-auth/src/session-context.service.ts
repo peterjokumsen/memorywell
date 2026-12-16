@@ -51,7 +51,7 @@ export class SessionContextService {
     const next: ThemeMode = this._theme() === "light" ? "dark" : "light";
     this._theme.set(next);
     if (typeof document !== "undefined") {
-      document.documentElement.setAttribute("data-theme", next);
+      document.documentElement.dataset["theme"] = next;
     }
   }
 }

@@ -74,8 +74,8 @@ const merged = merge({ name: "John" }, { age: 30 });
 ```typescript
 type IsString<T> = T extends string ? true : false;
 
-type A = IsString<string>; // true
-type B = IsString<number>; // false
+type A = IsString; // true
+type B = IsString; // false
 ```
 
 **Extracting Return Types:**
@@ -87,7 +87,7 @@ function getUser() {
   return { id: 1, name: "John" };
 }
 
-type User = InferReturnType<typeof getUser>;
+type User = InferReturnType;
 // Type: { id: number; name: string; }
 ```
 
@@ -96,7 +96,7 @@ type User = InferReturnType<typeof getUser>;
 ```typescript
 type ToArray<T> = T extends any ? T[] : never;
 
-type StrOrNumArray = ToArray<string | number>;
+type StrOrNumArray = ToArray;
 // Type: string[] | number[]
 ```
 
@@ -115,8 +115,8 @@ type TypeName<T> = T extends string
           ? "function"
           : "object";
 
-type T1 = TypeName<string>; // "string"
-type T2 = TypeName<() => void>; // "function"
+type T1 = TypeName; // "string"
+type T2 = TypeName; // "function"
 ```
 
 ### 3. Mapped Types
@@ -135,7 +135,7 @@ interface User {
   name: string;
 }
 
-type ReadonlyUser = MakeReadonly<User>;
+type ReadonlyUser = MakeReadonly;
 // Type: { readonly id: number; readonly name: string; }
 ```
 
@@ -148,7 +148,7 @@ type MakePartial<T> = {
 
 type User = { id: number; name: string };
 
-type PartialUser = MakePartial<User>;
+type PartialUser = MakePartial;
 // Type: { id?: number; name?: string; }
 ```
 
@@ -156,7 +156,7 @@ type PartialUser = MakePartial<User>;
 
 ```typescript
 type Getters<T> = {
-  [K in keyof T as `get${Capitalize<string & K>}`]: () => T[K];
+  [K in keyof T as `get${Capitalize}`]: () => T[K];
 };
 
 interface Person {
@@ -164,7 +164,7 @@ interface Person {
   age: number;
 }
 
-type PersonGetters = Getters<Person>;
+type PersonGetters = Getters;
 // Type: { getName: () => string; getAge: () => number; }
 ```
 
@@ -182,7 +182,7 @@ interface Mixed {
   active: boolean;
 }
 
-type OnlyNumbers = PickByType<Mixed, number>;
+type OnlyNumbers = PickByType;
 // Type: { id: number; age: number; }
 ```
 
@@ -194,17 +194,17 @@ type OnlyNumbers = PickByType<Mixed, number>;
 
 ```typescript
 type EventName = "click" | "focus" | "blur";
-type EventHandler = `on${Capitalize<EventName>}`;
+type EventHandler = `on${Capitalize}`;
 // Type: "onClick" | "onFocus" | "onBlur"
 ```
 
 **String Manipulation:**
 
 ```typescript
-type UppercaseGreeting = Uppercase<"hello">; // "HELLO"
-type LowercaseGreeting = Lowercase<"HELLO">; // "hello"
-type CapitalizedName = Capitalize<"john">; // "John"
-type UncapitalizedName = Uncapitalize<"John">; // "john"
+type UppercaseGreeting = Uppercase; // "HELLO"
+type LowercaseGreeting = Lowercase; // "hello"
+type CapitalizedName = Capitalize; // "John"
+type UncapitalizedName = Uncapitalize; // "john"
 ```
 
 **Path Building:**
@@ -212,7 +212,7 @@ type UncapitalizedName = Uncapitalize<"John">; // "john"
 ```typescript
 type Path<T> = T extends object
   ? {
-      [K in keyof T]: K extends string ? `${K}` | `${K}.${Path<T[K]>}` : never;
+      [K in keyof T]: K extends string ? `${K}` | `${K}.${Path}` : never;
     }[keyof T]
   : never;
 
@@ -226,7 +226,7 @@ interface Config {
   };
 }
 
-type ConfigPath = Path<Config>;
+type ConfigPath = Path;
 // Type: "server" | "database" | "server.host" | "server.port" | "database.url"
 ```
 
@@ -243,31 +243,31 @@ interface User {
 }
 
 // Partial<T> - Make all properties optional
-type PartialUser = Partial<User>;
+type PartialUser = Partial;
 
 // Required<T> - Make all properties required
-type RequiredUser = Required<PartialUser>;
+type RequiredUser = Required;
 
 // Readonly<T> - Make all properties readonly
-type ReadonlyUser = Readonly<User>;
+type ReadonlyUser = Readonly;
 
 // Pick<T, K> - Select specific properties
-type UserName = Pick<User, "name" | "email">;
+type UserName = Pick;
 
 // Omit<T, K> - Remove specific properties
-type UserWithoutPassword = Omit<User, "password">;
+type UserWithoutPassword = Omit;
 
 // Exclude<T, U> - Exclude types from union
-type T1 = Exclude<"a" | "b" | "c", "a">; // "b" | "c"
+type T1 = Exclude; // "b" | "c"
 
 // Extract<T, U> - Extract types from union
-type T2 = Extract<"a" | "b" | "c", "a" | "b">; // "a" | "b"
+type T2 = Extract; // "a" | "b"
 
 // NonNullable<T> - Exclude null and undefined
-type T3 = NonNullable<string | null | undefined>; // string
+type T3 = NonNullable; // string
 
 // Record<K, T> - Create object type with keys K and values T
-type PageInfo = Record<"home" | "about", { title: string }>;
+type PageInfo = Record;
 ```
 
 ## Detailed worked examples and patterns
@@ -293,15 +293,15 @@ Detailed sections (starting with `## Advanced Patterns`) live in `references/det
 // Type assertion tests
 type AssertEqual<T, U> = [T] extends [U] ? ([U] extends [T] ? true : false) : false;
 
-type Test1 = AssertEqual<string, string>; // true
-type Test2 = AssertEqual<string, number>; // false
-type Test3 = AssertEqual<string | number, string>; // false
+type Test1 = AssertEqual; // true
+type Test2 = AssertEqual; // false
+type Test3 = AssertEqual; // false
 
 // Expect error helper
 type ExpectError<T extends never> = T;
 
 // Example usage
-type ShouldError = ExpectError<AssertEqual<string, number>>;
+type ShouldError = ExpectError;
 ```
 
 ## Common Pitfalls

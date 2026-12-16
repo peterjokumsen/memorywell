@@ -119,13 +119,11 @@ Choices: [
 1. **List resource types and quantities** that will be deployed from the planned architecture (e.g., 2x Standard D4s v3 VMs, 1x VNet, 3x Storage Accounts)
 
 2. **Determine limits for each resource type** using the user-selected subscription and region:
-
    - Reference [./resources-limits-quotas.md](./resources-limits-quotas.md) for documented limits
    - Use **azure-quotas** skill to check current quotas and usage for the selected subscription and region
    - If `az quota list` returns `BadRequest` error, the resource provider doesn't support quota API
 
 3. **For resources that don't support quota API** (e.g., Microsoft.DocumentDB, or when you get `BadRequest` from `az quota list`):
-
    - Invoke **azure-resource-lookup** skill to count existing deployments of that resource type in the selected subscription and region
    - Use the count to calculate: `Total After Deployment = Current Count + Planned Deployment`
    - Reference [Azure service limits documentation](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits) for the limit value

@@ -1,5 +1,5 @@
-import { createConformanceRule } from "@nx/conformance";
 import type { ConformanceViolation } from "@nx/conformance";
+import { createConformanceRule } from "@nx/conformance";
 
 export default createConformanceRule({
   name: "require-platform-tag",

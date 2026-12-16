@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import { PageHeaderComponent } from "./components/page-header.component";
 import { StatusBannerComponent } from "./components/status-banner.component";
 

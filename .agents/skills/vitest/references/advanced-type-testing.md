@@ -146,8 +146,8 @@ function identity<T>(value: T): T {
   return value;
 }
 
-expectTypeOf(identity<string>).returns.toBeString();
-expectTypeOf(identity<number>).returns.toBeNumber();
+expectTypeOf(identity).returns.toBeString();
+expectTypeOf(identity).returns.toBeNumber();
 ```
 
 ## Nullable Types
