@@ -26,6 +26,14 @@
         "command": "npx ng test --watch=false",
         "cwd": "apps/web-shell"
       }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/coverage"],
+      "options": {
+        "command": "npx ng test --watch=false --coverage --coverage-reporters=lcov --coverage-reporters=json-summary",
+        "cwd": "apps/web-shell"
+      }
     }
   }
 }

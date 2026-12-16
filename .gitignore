@@ -45,12 +45,14 @@ htmlcov/
 .cache
 nosetests.xml
 coverage.xml
+coverage/
 *.cover
 *.py.cover
 *.lcov
 .hypothesis/
 .pytest_cache/
 cover/
+TestResults/
 
 # Translations
 *.mo

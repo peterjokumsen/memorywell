@@ -43,6 +43,7 @@
     "@nx/js": "24.1.1",
     "@nx/node": "24.1.1",
     "@nx/vitest": "24.1.1",
+    "@vitest/coverage-v8": "4.1.12",
     "concurrently": "^9.0.0",
     "es-module-shims": "^2.6.0",
     "eslint": "^10.17.0",

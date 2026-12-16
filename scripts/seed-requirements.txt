@@ -5,3 +5,4 @@ psycopg[binary]==3.2.3
 # Test runner only, not imported by seed.py. Kept here so one file installs
 # everything needed for the utility scripts and their tests.
 pytest==8.3.4
+pytest-cov==7.1.0

@@ -11,13 +11,17 @@ commands are listed in the repository's `AGENTS.md`.
 `.github/workflows/ci.yml` currently runs:
 
 - pre-commit hooks across all files
-- Nx-discovered .NET 10 builds and tests for the API, BFF, and Functions
-- pytest for the Python utility scripts
-- React app tests, build, and oxlint
+- Nx-discovered .NET 10 lint, build, and affected tests with Coverlet coverage
+- affected Angular/web lint, build, and tests with Vitest coverage
+- affected agnostic TS library tests with Vitest coverage
+- pytest for the Python utility scripts with coverage
 - Bicep build and formatting checks
 - Bash syntax, ShellCheck, shell logging self-checks, and docs duplication
 
-`apps/web-angular` has local test and build commands but no dedicated CI job.
+Coverage runs publish GitHub Actions artifacts (`coverage-*`) and write a
+Markdown summary to the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is
+collected for affected projects only and does not enforce minimum thresholds.
+
 Live Azure integration checks, including `scripts/verify-seed.sh`, require
 credentials/resources and are not run in CI.
 
