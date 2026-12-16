@@ -1,8 +1,10 @@
 {
+  "azureFunctions.projectSubpath": "bffs/web-bff",
   "editor.formatOnSave": true,
   "editor.trimAutoWhitespace": true,
   "files.eol": "\n",
   "files.insertFinalNewline": true,
+  "json.format.keepLines": true,
   "[python]": {
     "editor.defaultFormatter": "charliermarsh.ruff"
   },
@@ -66,6 +68,5 @@
     "titleBar.inactiveBackground": "#42b88399",
     "titleBar.inactiveForeground": "#15202b99"
   },
-  "peacock.color": "#42b883",
-  "azureFunctions.projectSubpath": "bffs/web-bff"
+  "peacock.color": "#42b883"
 }
