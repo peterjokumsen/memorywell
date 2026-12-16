@@ -6,8 +6,8 @@ import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
 import { defaultBffClient } from "@memorywell/api-client";
 import type { Contributor } from "@memorywell/domain";
-import { SessionContextService } from "@memorywell/web-auth";
-import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-ui";
+import { SessionContextService } from "@memorywell/web-lib-auth";
+import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
 
 @Component({
   selector: "mw-admin",

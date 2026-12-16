@@ -26,8 +26,8 @@ esbuild application builder and runtime `federation.manifest.json`.
   - `libs/domain` (`@memorywell/domain`) — Domain models, permissions, cadence/alias helpers.
   - `libs/api-client` (`@memorywell/api-client`) — Typed `fetch`-based BFF client.
 - **Angular-only:**
-  - `libs/web-auth` (`@memorywell/web-auth`) — Signals-based singleton auth & session context.
-  - `libs/web-ui` (`@memorywell/web-ui`) — Angular Material + SCSS theme tokens and UI primitives.
+  - `libs/web-lib-auth` (`@memorywell/web-lib-auth`) — Signals-based singleton auth & session context.
+  - `libs/web-lib-ui` (`@memorywell/web-lib-ui`) — Angular Material + SCSS theme tokens and UI primitives.
 
 ### Commands
 

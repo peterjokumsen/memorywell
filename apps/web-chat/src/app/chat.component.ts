@@ -6,8 +6,8 @@ import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
 import { defaultBffClient } from "@memorywell/api-client";
 import type { ChatMessage } from "@memorywell/domain";
-import { AuthService, SessionContextService } from "@memorywell/web-auth";
-import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-ui";
+import { AuthService, SessionContextService } from "@memorywell/web-lib-auth";
+import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
 
 @Component({
   selector: "mw-chat",

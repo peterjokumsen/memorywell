@@ -1,14 +1,14 @@
 {
-  "name": "web-ui",
+  "name": "web-lib-ui",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
-  "sourceRoot": "libs/web-ui/src",
+  "sourceRoot": "libs/web-lib-ui/src",
   "projectType": "library",
   "tags": ["scope:web", "platform:angular"],
   "targets": {
     "test": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "npx vitest run --root libs/web-ui"
+        "command": "npx vitest run --root libs/web-lib-ui"
       }
     }
   }

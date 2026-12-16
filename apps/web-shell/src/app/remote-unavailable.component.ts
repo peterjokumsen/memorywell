@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
 import { MatButtonModule } from "@angular/material/button";
 import { ActivatedRoute } from "@angular/router";
-import { EmptyStateComponent } from "@memorywell/web-ui";
+import { EmptyStateComponent } from "@memorywell/web-lib-ui";
 
 @Component({
   selector: "mw-remote-unavailable",

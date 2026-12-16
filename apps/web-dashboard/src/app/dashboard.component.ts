@@ -3,12 +3,12 @@ import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
 import { RouterLink } from "@angular/router";
 import { defaultBffClient } from "@memorywell/api-client";
-import { SessionContextService } from "@memorywell/web-auth";
+import { SessionContextService } from "@memorywell/web-lib-auth";
 import {
   EmptyStateComponent,
   PageHeaderComponent,
   StatusBannerComponent,
-} from "@memorywell/web-ui";
+} from "@memorywell/web-lib-ui";
 
 @Component({
   selector: "mw-dashboard",

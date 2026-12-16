@@ -17,8 +17,8 @@
       "@memorywell/api-types": ["./libs/api-types/src/index.ts"],
       "@memorywell/domain": ["./libs/domain/src/index.ts"],
       "@memorywell/api-client": ["./libs/api-client/src/index.ts"],
-      "@memorywell/web-auth": ["./libs/web-auth/src/index.ts"],
-      "@memorywell/web-ui": ["./libs/web-ui/src/index.ts"]
+      "@memorywell/web-lib-auth": ["./libs/web-lib-auth/src/index.ts"],
+      "@memorywell/web-lib-ui": ["./libs/web-lib-ui/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp", "dist"]

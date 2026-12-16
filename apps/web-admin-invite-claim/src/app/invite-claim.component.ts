@@ -6,7 +6,7 @@ import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
 import { defaultBffClient } from "@memorywell/api-client";
 import { isValidAlias } from "@memorywell/domain";
-import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-ui";
+import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
 
 @Component({
   selector: "mw-invite-claim",

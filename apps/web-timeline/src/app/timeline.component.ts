@@ -12,12 +12,12 @@ import { MatFormFieldModule } from "@angular/material/form-field";
 import { MatInputModule } from "@angular/material/input";
 import { defaultBffClient } from "@memorywell/api-client";
 import type { Memory } from "@memorywell/domain";
-import { SessionContextService } from "@memorywell/web-auth";
+import { SessionContextService } from "@memorywell/web-lib-auth";
 import {
   EmptyStateComponent,
   PageHeaderComponent,
   StatusBannerComponent,
-} from "@memorywell/web-ui";
+} from "@memorywell/web-lib-ui";
 
 @Component({
   selector: "mw-timeline",

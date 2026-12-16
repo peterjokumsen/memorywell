@@ -4,12 +4,12 @@ import { MatCardModule } from "@angular/material/card";
 import { MatChipsModule } from "@angular/material/chips";
 import { defaultBffClient } from "@memorywell/api-client";
 import type { ReviewFlag } from "@memorywell/domain";
-import { SessionContextService } from "@memorywell/web-auth";
+import { SessionContextService } from "@memorywell/web-lib-auth";
 import {
   EmptyStateComponent,
   PageHeaderComponent,
   StatusBannerComponent,
-} from "@memorywell/web-ui";
+} from "@memorywell/web-lib-ui";
 
 @Component({
   selector: "mw-review",

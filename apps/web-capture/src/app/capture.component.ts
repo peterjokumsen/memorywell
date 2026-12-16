@@ -7,8 +7,8 @@ import { MatInputModule } from "@angular/material/input";
 import { MatSelectModule } from "@angular/material/select";
 import { defaultBffClient } from "@memorywell/api-client";
 import { CADENCE_OPTIONS, type Cadence, isValidAlias } from "@memorywell/domain";
-import { AuthService, SessionContextService } from "@memorywell/web-auth";
-import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-ui";
+import { AuthService, SessionContextService } from "@memorywell/web-lib-auth";
+import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
 
 @Component({
   selector: "mw-capture",

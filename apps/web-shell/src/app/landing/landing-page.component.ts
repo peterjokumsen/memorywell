@@ -2,8 +2,8 @@ import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
 import { MatButtonModule } from "@angular/material/button";
 import { MatCardModule } from "@angular/material/card";
 import { RouterLink } from "@angular/router";
-import { AuthService } from "@memorywell/web-auth";
-import { PageHeaderComponent } from "@memorywell/web-ui";
+import { AuthService } from "@memorywell/web-lib-auth";
+import { PageHeaderComponent } from "@memorywell/web-lib-ui";
 
 @Component({
   selector: "mw-landing-page",

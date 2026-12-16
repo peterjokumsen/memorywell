@@ -3,7 +3,7 @@ import { MatButtonModule } from "@angular/material/button";
 import { MatToolbarModule } from "@angular/material/toolbar";
 import { RouterLink, RouterLinkActive, RouterOutlet } from "@angular/router";
 import { isOwnerRole } from "@memorywell/domain";
-import { AuthService, SessionContextService } from "@memorywell/web-auth";
+import { AuthService, SessionContextService } from "@memorywell/web-lib-auth";
 
 @Component({
   selector: "mw-root",

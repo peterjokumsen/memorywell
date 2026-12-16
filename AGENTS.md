@@ -48,8 +48,8 @@ Every AI coding session must follow this four-step workflow:
   TypeScript types, and Azure infrastructure in Bicep. Repository utility
   scripts use Python 3.11.
 - **Paths:** `apps/web-shell` (host) and `apps/web-*` (7 remote MFEs),
-  `libs/api-types`, `libs/domain`, `libs/api-client`, `libs/web-auth`,
-  `libs/web-ui`, `bffs/web-bff` (`MemoryWell.WebBff`, .NET isolated Azure
+  `libs/api-types`, `libs/domain`, `libs/api-client`, `libs/web-lib-auth`,
+  `libs/web-lib-ui`, `bffs/web-bff` (`MemoryWell.WebBff`, .NET isolated Azure
   Functions BFF), `backends/api` (`MemoryWell.Api`, .NET 10 ASP.NET Core AI
   API), `backends/functions` (`MemoryWell.Functions`, .NET isolated background
   Functions), `infra/` (Bicep), `scripts/` (Python seeding and shell
