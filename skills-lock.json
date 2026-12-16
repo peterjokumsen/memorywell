@@ -1,0 +1,145 @@
+{
+  "skills": {
+    "accessibility": {
+      "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
+      "computedHash": "c668809f5df57feb87cc06f1bc37fb340d1d92e26bacb6edbeab9258d22e76a5",
+      "skillPath": "skills/accessibility/SKILL.md",
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
+    },
+    "angular-component": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "cfdee9cfac81e7839cd0eec21129436d0590c0606a81b0f276b5789559de3f72",
+      "skillPath": "skills/angular-component/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "angular-di": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "9132894c2456d291288db2f7b736094df737e0d5e2e3f5635bc6ce5e9a380a44",
+      "skillPath": "skills/angular-di/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "angular-directives": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "255d3c68604cd1f4a75f16a24d792a5541465a8e56e9e3cc37c049e4aca226b8",
+      "skillPath": "skills/angular-directives/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "angular-forms": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "4d2265ac4b56029a74b1671715e42dcc749ac993b69135285034be416fd1726d",
+      "skillPath": "skills/angular-forms/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "angular-http": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "bc9674fb2ac60e2d2b8e1616c63b8242605143c3d2b6bbb9c8a89d00d995ef56",
+      "skillPath": "skills/angular-http/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "angular-routing": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "7213ec2c8d3c66d6e11749d7778a83a154c00e1ee4578bf0a41398228bb5193e",
+      "skillPath": "skills/angular-routing/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "angular-signals": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "33c7a5525c638582f7cebad79a97b4741b5c998d8c278bd55645319fb1f73870",
+      "skillPath": "skills/angular-signals/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "angular-ssr": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "5faa6f8ca82f40dcb6c21a1ee5c8ebf9b0da52d331512588de812984168659aa",
+      "skillPath": "skills/angular-ssr/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "angular-testing": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "615fcf73c340a50a28840d274b35250de12f40cac12e2df7e02eb429f66b9c67",
+      "skillPath": "skills/angular-testing/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "angular-tooling": {
+      "commit": "18996fd1b2bf663c978065a8d5417393e72ccc6a",
+      "computedHash": "b118a4c8854a033533a645a13724773e47de648e1eea4d713e0f5e3a9fa43d6d",
+      "skillPath": "skills/angular-tooling/SKILL.md",
+      "source": "analogjs/angular-skills",
+      "sourceType": "github"
+    },
+    "azure-deploy": {
+      "commit": "ca66c8f7540fb71ab970dd0094551dee43453e47",
+      "computedHash": "6c12c077960a3470ef789a64aa04a5c86f146e23fbd0262c6ffc1980c5e418eb",
+      "skillPath": "skills/azure-deploy/SKILL.md",
+      "source": "microsoft/azure-skills",
+      "sourceType": "github"
+    },
+    "azure-prepare": {
+      "commit": "ca66c8f7540fb71ab970dd0094551dee43453e47",
+      "computedHash": "94469682b85745675ea851034487b68766183373068b4dcc565f230e758619c0",
+      "skillPath": "skills/azure-prepare/SKILL.md",
+      "source": "microsoft/azure-skills",
+      "sourceType": "github"
+    },
+    "azure-validate": {
+      "commit": "ca66c8f7540fb71ab970dd0094551dee43453e47",
+      "computedHash": "0cb906621911266d762ba55f897cf64e0ea08c4369e7d919faf3a62da84bf6c5",
+      "skillPath": "skills/azure-validate/SKILL.md",
+      "source": "microsoft/azure-skills",
+      "sourceType": "github"
+    },
+    "ci-cd-and-automation": {
+      "commit": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+      "computedHash": "307f1eeee27c29693dd6b229b1706f6a867eef5a7f381d4d6f06736a4c230576",
+      "skillPath": "skills/ci-cd-and-automation/SKILL.md",
+      "source": "addyosmani/agent-skills",
+      "sourceType": "github"
+    },
+    "dotnet-best-practices": {
+      "commit": "09282f29d6d8c7d54a4b503fb9aa02b606f49cf4",
+      "computedHash": "2e386d6bb04d6e0c706faa8755059d961c57d9319dab2ce19c41d28198cc7be9",
+      "skillPath": "skills/dotnet-best-practices/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "security-review": {
+      "commit": "c6bfe453920f579a497019f3b03e8adbf182c32d",
+      "computedHash": "4af8c6b37142b46cbbca40d5f5e6c505699b8785486a7306faf1b79dcce7ff47",
+      "skillPath": "skills/security-review/SKILL.md",
+      "source": "getsentry/skills",
+      "sourceType": "github"
+    },
+    "typescript-advanced-types": {
+      "commit": "ec7a90c03fcb6a453bf79e14de611b23d04c1c53",
+      "computedHash": "4ec5abb7c8d48abd6dfea0c4acd9816b5e114ac4c8da9be0fdac68bed92e9abf",
+      "skillPath": "plugins/javascript-typescript/skills/typescript-advanced-types/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "vitest": {
+      "commit": "33347c73b1227a4e15ee653fc4d617ac2e820b86",
+      "computedHash": "bd95e41d66d76da9008893c9bc48c30f0a68f352cd2b00017767f5e4c129501d",
+      "skillPath": "skills/vitest/SKILL.md",
+      "source": "antfu/skills",
+      "sourceType": "github"
+    },
+    "webapp-testing": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "computedHash": "48cd9a742a59250edec6db89cf081ef5465f365e2133f6d6c5e29c380b754b7d",
+      "skillPath": "skills/webapp-testing/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
