@@ -238,6 +238,7 @@ logs/
 .provision-outputs.json
 
 
+.angular
 
 .nx/cache
 .nx/workspace-data
@@ -251,3 +252,7 @@ logs/
 .nx/polygraph
 .claude/worktrees
 .claude/settings.local.json
+.codex
+.github/skills
+.github/agents
+.github/prompts
