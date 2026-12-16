@@ -53,16 +53,33 @@ def fmt_fraction(covered: int | None, total: int | None) -> str:
     return f"{covered}/{total}"
 
 
+def _has_traversal(path: str) -> bool:
+    """Reject inputs that try to escape via ``..`` or NUL bytes."""
+    if "\x00" in path:
+        return True
+    for part in path.replace("\\", "/").split("/"):
+        if part == "..":
+            return True
+    return False
+
+
 def discover(inputs: list[str]) -> list[str]:
     files: list[str] = []
     for raw in inputs:
+        if _has_traversal(raw):
+            continue
         matches = glob.glob(raw, recursive=True)
         candidates = matches if matches else [raw]
         for path in candidates:
+            if _has_traversal(path):
+                continue
             if os.path.isdir(path):
                 for root, _, names in os.walk(path):
                     for name in names:
-                        files.append(os.path.join(root, name))
+                        candidate = os.path.join(root, name)
+                        if _has_traversal(candidate):
+                            continue
+                        files.append(candidate)
             elif os.path.isfile(path):
                 files.append(path)
     # de-dupe while preserving order
