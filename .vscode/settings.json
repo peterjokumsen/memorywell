@@ -1,8 +1,10 @@
 {
+  "azureFunctions.projectSubpath": "bffs/web-bff",
   "editor.formatOnSave": true,
   "editor.trimAutoWhitespace": true,
   "files.eol": "\n",
   "files.insertFinalNewline": true,
+  "json.format.keepLines": true,
   "[python]": {
     "editor.defaultFormatter": "charliermarsh.ruff"
   },
