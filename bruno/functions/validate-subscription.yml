@@ -5,7 +5,7 @@ info:
 
 http:
   method: POST
-  url: "{{fns_url}}/api/log"
+  url: '{{fns_url}}/api/log'
   headers:
     - name: Content-Type
       value: application/json

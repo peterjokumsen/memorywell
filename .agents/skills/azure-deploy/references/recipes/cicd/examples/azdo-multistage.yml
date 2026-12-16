@@ -9,8 +9,8 @@ stages:
               steps:
                 - task: AzureCLI@2
                   inputs:
-                    azureSubscription: "azure-dev"
-                    scriptType: "bash"
+                    azureSubscription: 'azure-dev'
+                    scriptType: 'bash'
                     inlineScript: azd up --no-prompt --environment dev
 
   - stage: Prod
@@ -24,6 +24,6 @@ stages:
               steps:
                 - task: AzureCLI@2
                   inputs:
-                    azureSubscription: "azure-prod"
-                    scriptType: "bash"
+                    azureSubscription: 'azure-prod'
+                    scriptType: 'bash'
                     inlineScript: azd up --no-prompt --environment prod

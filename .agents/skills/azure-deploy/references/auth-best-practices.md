@@ -38,10 +38,10 @@ var credential = Environment.GetEnvironmentVariable("AZURE_FUNCTIONS_ENVIRONMENT
 ### TypeScript / JavaScript
 
 ```typescript
-import { DefaultAzureCredential, ManagedIdentityCredential } from "@azure/identity";
+import { DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 
 const credential =
-  process.env.NODE_ENV === "development"
+  process.env.NODE_ENV === 'development'
     ? new DefaultAzureCredential() // local dev — uses CLI/VS credentials
     : new ManagedIdentityCredential(); // production — deterministic, no fallback chain
 // For user-assigned identity: new ManagedIdentityCredential("<client-id>")
@@ -83,7 +83,7 @@ var credential = "Development".equals(System.getenv("AZURE_FUNCTIONS_ENVIRONMENT
 4. **Visual Studio / VS Code** — sign in via Azure extension
 
 ```typescript
-import { DefaultAzureCredential } from "@azure/identity";
+import { DefaultAzureCredential } from '@azure/identity';
 
 // Local development only — uses CLI/PowerShell/VS Code credentials
 const credential = new DefaultAzureCredential();
@@ -96,10 +96,10 @@ Detect the runtime environment and select the appropriate credential. The key pr
 > **Tip:** Azure Functions sets `AZURE_FUNCTIONS_ENVIRONMENT` to `"Development"` when running locally. For App Service or containers, use any environment variable you control (e.g. `NODE_ENV`, `ASPNETCORE_ENVIRONMENT`).
 
 ```typescript
-import { DefaultAzureCredential, ManagedIdentityCredential } from "@azure/identity";
+import { DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 
 function getCredential() {
-  if (process.env.NODE_ENV === "development") {
+  if (process.env.NODE_ENV === 'development') {
     return new DefaultAzureCredential(); // picks up az login / VS Code creds
   }
   return process.env.AZURE_CLIENT_ID

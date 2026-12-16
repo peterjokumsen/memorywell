@@ -1,17 +1,17 @@
-import type { Role } from "./models";
+import type { Role } from './models';
 
-export function isOwnerRole(role: Role | string | undefined | null): boolean {
-  return role === "Owner";
+export function isOwnerRole(role?: Role): boolean {
+  return role === 'Owner';
 }
 
-export function canContribute(role: Role | string | undefined | null): boolean {
-  return role === "Owner" || role === "Full Contributor";
+export function canContribute(role?: Role): boolean {
+  return role === 'Owner' || role === 'Full Contributor';
 }
 
-export function canReviewFlags(role: Role | string | undefined | null): boolean {
+export function canReviewFlags(role?: Role): boolean {
   return isOwnerRole(role);
 }
 
-export function canManageCircle(role: Role | string | undefined | null): boolean {
+export function canManageCircle(role?: Role): boolean {
   return isOwnerRole(role);
 }

@@ -5,7 +5,7 @@ export class ApiError extends Error {
     public readonly body?: unknown,
   ) {
     super(message);
-    this.name = "ApiError";
+    this.name = 'ApiError';
   }
 }
 
@@ -21,17 +21,17 @@ export async function apiFetch(
   config: ApiClientConfig = {},
 ): Promise<Response> {
   const fetchFn = config.fetchImpl ?? fetch;
-  const baseUrl = config.baseUrl ?? "";
+  const baseUrl = config.baseUrl ?? '';
   const extraHeaders = config.getHeaders ? config.getHeaders() : {};
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+  const headers = {
+    'Content-Type': 'application/json',
     ...extraHeaders,
-    ...((init.headers as Record<string, string> | undefined) ?? {}),
+    ...(init.headers ?? {}),
   };
 
   return fetchFn(`${baseUrl}${path}`, {
     ...init,
-    credentials: init.credentials ?? "include",
+    credentials: init.credentials ?? 'include',
     headers,
   });
 }

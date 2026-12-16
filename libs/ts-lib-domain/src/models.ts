@@ -1,6 +1,6 @@
-export type Role = "Owner" | "Full Contributor" | "Observer" | "Recipient";
+export type Role = 'Owner' | 'Full Contributor' | 'Observer' | 'Recipient';
 
-export type Cadence = "none" | "special-occasions" | "monthly" | "weekly";
+export type Cadence = 'none' | 'special-occasions' | 'monthly' | 'weekly';
 
 export interface Household {
   id: string;
@@ -49,13 +49,13 @@ export interface Memory {
 
 export interface ReviewFlag {
   id: string;
-  type: "memory" | "alias";
+  type: 'memory' | 'alias';
   reason: string;
   score: number;
   authorAlias: string;
   contentPreview: string;
   requestedAlias?: string;
-  status: "pending" | "approved" | "hidden" | "dismissed";
+  status: 'pending' | 'approved' | 'hidden' | 'dismissed';
   timestamp: string;
 }
 
@@ -66,13 +66,13 @@ export interface Invite {
   role: Role;
   canonicalRelation: string;
   displayAlias?: string;
-  status: "pending" | "claimed" | "revoked";
+  status: 'pending' | 'claimed' | 'revoked';
   expiresAt?: string;
 }
 
 export interface ChatMessage {
   id: string;
-  sender: "prompter" | "user";
+  sender: 'prompter' | 'user';
   text: string;
   timestamp: string;
   savedMemoryId?: string;

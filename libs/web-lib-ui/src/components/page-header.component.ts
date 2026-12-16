@@ -1,7 +1,7 @@
-import { ChangeDetectionStrategy, Component, input } from "@angular/core";
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
 @Component({
-  selector: "mw-page-header",
+  selector: 'mw-page-header',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -46,5 +46,5 @@ import { ChangeDetectionStrategy, Component, input } from "@angular/core";
 })
 export class PageHeaderComponent {
   readonly title = input.required<string>();
-  readonly subtitle = input<string>("");
+  readonly subtitle = input<string>('');
 }

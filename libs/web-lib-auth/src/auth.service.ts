@@ -1,5 +1,5 @@
-import { Injectable, computed, signal } from "@angular/core";
-import type { Role } from "@memorywell/ts-lib-domain";
+import { Injectable, computed, signal } from '@angular/core';
+import type { Role } from '@memorywell/ts-lib-domain';
 
 export interface AuthPrincipal {
   userId: string;
@@ -7,11 +7,11 @@ export interface AuthPrincipal {
   roles?: string[];
 }
 
-@Injectable({ providedIn: "root" })
+@Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly _principal = signal<AuthPrincipal | null>(null);
   private readonly _loading = signal<boolean>(true);
-  private readonly _devRole = signal<Role>("Owner");
+  private readonly _devRole = signal<Role>('Owner');
 
   readonly principal = this._principal.asReadonly();
   readonly loading = this._loading.asReadonly();
@@ -21,7 +21,7 @@ export class AuthService {
   async loadSession(fetchImpl: typeof fetch = fetch): Promise<void> {
     this._loading.set(true);
     try {
-      const response = await fetchImpl("/.auth/me", { credentials: "include" });
+      const response = await fetchImpl('/.auth/me', { credentials: 'include' });
       if (!response.ok) {
         this._principal.set(null);
         return;
@@ -45,7 +45,7 @@ export class AuthService {
     }
   }
 
-  setDevIdentity(userId: string, userDetails: string, role: Role = "Owner"): void {
+  setDevIdentity(userId: string, userDetails: string, role: Role = 'Owner'): void {
     this._principal.set({ userId, userDetails, roles: [role] });
     this._devRole.set(role);
     this._loading.set(false);

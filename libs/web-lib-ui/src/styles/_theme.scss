@@ -1,4 +1,4 @@
-@use "@angular/material" as mat;
+@use '@angular/material' as mat;
 
 :root {
   --mw-sage-100: #eaefea;
@@ -25,7 +25,7 @@
   --mw-radius-card: 16px;
 }
 
-[data-theme="dark"] {
+[data-theme='dark'] {
   --mw-bg: var(--mw-neutral-900);
   --mw-surface: var(--mw-neutral-800);
   --mw-surface-variant: #262a27;

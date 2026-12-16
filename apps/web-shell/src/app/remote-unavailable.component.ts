@@ -1,10 +1,10 @@
-import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
-import { MatButtonModule } from "@angular/material/button";
-import { ActivatedRoute } from "@angular/router";
-import { EmptyStateComponent } from "@memorywell/web-lib-ui";
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
+import { ActivatedRoute } from '@angular/router';
+import { EmptyStateComponent } from '@memorywell/web-lib-ui';
 
 @Component({
-  selector: "mw-remote-unavailable",
+  selector: 'mw-remote-unavailable',
   standalone: true,
   imports: [MatButtonModule, EmptyStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -19,7 +19,7 @@ import { EmptyStateComponent } from "@memorywell/web-lib-ui";
 })
 export class RemoteUnavailableComponent {
   private readonly route = inject(ActivatedRoute);
-  readonly remoteName = this.route.snapshot.data["remote"] ?? "requested";
+  readonly remoteName = this.route.snapshot.data['remote'] ?? 'requested';
 
   reload(): void {
     window.location.reload();

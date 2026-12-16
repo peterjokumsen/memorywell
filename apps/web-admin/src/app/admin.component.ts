@@ -1,16 +1,16 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from "@angular/core";
-import { FormsModule } from "@angular/forms";
-import { MatButtonModule } from "@angular/material/button";
-import { MatCardModule } from "@angular/material/card";
-import { MatFormFieldModule } from "@angular/material/form-field";
-import { MatInputModule } from "@angular/material/input";
-import { defaultBffClient } from "@memorywell/ts-lib-api-client";
-import type { Contributor } from "@memorywell/ts-lib-domain";
-import { SessionContextService } from "@memorywell/web-lib-auth";
-import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import type { Contributor } from '@memorywell/ts-lib-domain';
+import { SessionContextService } from '@memorywell/web-lib-auth';
+import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
 
 @Component({
-  selector: "mw-admin",
+  selector: 'mw-admin',
   standalone: true,
   imports: [
     FormsModule,
@@ -96,8 +96,8 @@ export class AdminComponent implements OnInit {
   private readonly session = inject(SessionContextService);
   readonly contributors = signal<Contributor[]>([]);
   readonly statusMessage = signal<string | null>(null);
-  readonly statusTone = signal<"info" | "success" | "error">("info");
-  chronicleName = "";
+  readonly statusTone = signal<'info' | 'success' | 'error'>('info');
+  chronicleName = '';
 
   async ngOnInit(): Promise<void> {
     const householdId = this.session.activeHouseholdId();
@@ -105,8 +105,8 @@ export class AdminComponent implements OnInit {
     try {
       this.contributors.set(await defaultBffClient.listContributors(householdId));
     } catch (err) {
-      this.statusTone.set("error");
-      this.statusMessage.set(err instanceof Error ? err.message : "Failed to load contributors");
+      this.statusTone.set('error');
+      this.statusMessage.set(err instanceof Error ? err.message : 'Failed to load contributors');
     }
   }
 
@@ -114,20 +114,20 @@ export class AdminComponent implements OnInit {
     const name = this.chronicleName.trim();
     const householdId = this.session.activeHouseholdId();
     if (!name || !householdId) {
-      this.statusTone.set("error");
-      this.statusMessage.set("Select a household and enter a chronicle name.");
+      this.statusTone.set('error');
+      this.statusMessage.set('Select a household and enter a chronicle name.');
       return;
     }
 
     try {
       const created = await defaultBffClient.createChronicle(householdId, name);
       this.session.setChronicles([...this.session.chronicles(), created]);
-      this.chronicleName = "";
-      this.statusTone.set("success");
+      this.chronicleName = '';
+      this.statusTone.set('success');
       this.statusMessage.set(`Created chronicle "${created.name}".`);
     } catch (err) {
-      this.statusTone.set("error");
-      this.statusMessage.set(err instanceof Error ? err.message : "Failed to create chronicle");
+      this.statusTone.set('error');
+      this.statusMessage.set(err instanceof Error ? err.message : 'Failed to create chronicle');
     }
   }
 }

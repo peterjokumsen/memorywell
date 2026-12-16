@@ -1,7 +1,7 @@
-import { inject } from "@angular/core";
-import { CanActivateFn, Router } from "@angular/router";
-import { isOwnerRole } from "@memorywell/ts-lib-domain";
-import { AuthService } from "./auth.service";
+import { inject } from '@angular/core';
+import { CanActivateFn, Router } from '@angular/router';
+import { isOwnerRole } from '@memorywell/ts-lib-domain';
+import { AuthService } from './auth.service';
 
 export const authGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
@@ -9,7 +9,7 @@ export const authGuard: CanActivateFn = () => {
   if (auth.isAuthenticated()) {
     return true;
   }
-  return router.createUrlTree(["/"]);
+  return router.createUrlTree(['/']);
 };
 
 export const ownerGuard: CanActivateFn = () => {
@@ -18,5 +18,5 @@ export const ownerGuard: CanActivateFn = () => {
   if (auth.isAuthenticated() && isOwnerRole(auth.currentRole())) {
     return true;
   }
-  return router.createUrlTree(["/dashboard"]);
+  return router.createUrlTree(['/dashboard']);
 };

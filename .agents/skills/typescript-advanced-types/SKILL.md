@@ -32,7 +32,7 @@ function identity<T>(value: T): T {
 }
 
 const num = identity<number>(42); // Type: number
-const str = identity<string>("hello"); // Type: string
+const str = identity<string>('hello'); // Type: string
 const auto = identity(true); // Type inferred: boolean
 ```
 
@@ -48,7 +48,7 @@ function logLength<T extends HasLength>(item: T): T {
   return item;
 }
 
-logLength("hello"); // OK: string has length
+logLength('hello'); // OK: string has length
 logLength([1, 2, 3]); // OK: array has length
 logLength({ length: 10 }); // OK: object has length
 // logLength(42);             // Error: number has no length
@@ -61,7 +61,7 @@ function merge<T, U>(obj1: T, obj2: U): T & U {
   return { ...obj1, ...obj2 };
 }
 
-const merged = merge({ name: "John" }, { age: 30 });
+const merged = merge({ name: 'John' }, { age: 30 });
 // Type: { name: string } & { age: number }
 ```
 
@@ -84,7 +84,7 @@ type B = IsString; // false
 type InferReturnType<T> = T extends (...args: never[]) => infer R ? R : never;
 
 function getUser() {
-  return { id: 1, name: "John" };
+  return { id: 1, name: 'John' };
 }
 
 type User = InferReturnType;
@@ -104,16 +104,16 @@ type StrOrNumArray = ToArray;
 
 ```typescript
 type TypeName<T> = T extends string
-  ? "string"
+  ? 'string'
   : T extends number
-    ? "number"
+    ? 'number'
     : T extends boolean
-      ? "boolean"
+      ? 'boolean'
       : T extends undefined
-        ? "undefined"
+        ? 'undefined'
         : T extends Function
-          ? "function"
-          : "object";
+          ? 'function'
+          : 'object';
 
 type T1 = TypeName; // "string"
 type T2 = TypeName; // "function"
@@ -193,7 +193,7 @@ type OnlyNumbers = PickByType;
 **Basic Template Literal:**
 
 ```typescript
-type EventName = "click" | "focus" | "blur";
+type EventName = 'click' | 'focus' | 'blur';
 type EventHandler = `on${Capitalize}`;
 // Type: "onClick" | "onFocus" | "onBlur"
 ```

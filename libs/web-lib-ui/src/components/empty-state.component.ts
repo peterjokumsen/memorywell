@@ -1,8 +1,8 @@
-import { ChangeDetectionStrategy, Component, input } from "@angular/core";
-import { MatCardModule } from "@angular/material/card";
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { MatCardModule } from '@angular/material/card';
 
 @Component({
-  selector: "mw-empty-state",
+  selector: 'mw-empty-state',
   standalone: true,
   imports: [MatCardModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,5 +35,5 @@ import { MatCardModule } from "@angular/material/card";
 })
 export class EmptyStateComponent {
   readonly title = input.required<string>();
-  readonly description = input<string>("");
+  readonly description = input<string>('');
 }

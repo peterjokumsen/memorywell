@@ -1,17 +1,17 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
-import { FormsModule } from "@angular/forms";
-import { MatButtonModule } from "@angular/material/button";
-import { MatCardModule } from "@angular/material/card";
-import { MatFormFieldModule } from "@angular/material/form-field";
-import { MatInputModule } from "@angular/material/input";
-import { MatSelectModule } from "@angular/material/select";
-import { defaultBffClient } from "@memorywell/ts-lib-api-client";
-import { CADENCE_OPTIONS, type Cadence, isValidAlias } from "@memorywell/ts-lib-domain";
-import { AuthService, SessionContextService } from "@memorywell/web-lib-auth";
-import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
+import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { CADENCE_OPTIONS, type Cadence, isValidAlias } from '@memorywell/ts-lib-domain';
+import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
+import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
 
 @Component({
-  selector: "mw-capture",
+  selector: 'mw-capture',
   standalone: true,
   imports: [
     FormsModule,
@@ -50,7 +50,7 @@ import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-
             </mat-form-field>
 
             <button mat-flat-button color="primary" type="submit" [disabled]="saving()">
-              {{ saving() ? "Saving…" : "Save Memory" }}
+              {{ saving() ? 'Saving…' : 'Save Memory' }}
             </button>
           </form>
         </mat-card-content>
@@ -101,23 +101,23 @@ export class CaptureComponent {
   private readonly session = inject(SessionContextService);
 
   readonly cadenceOptions = CADENCE_OPTIONS;
-  alias = "Family Member";
-  text = "";
-  cadence: Cadence = "monthly";
+  alias = 'Family Member';
+  text = '';
+  cadence: Cadence = 'monthly';
 
   readonly saving = signal(false);
   readonly statusMessage = signal<string | null>(null);
-  readonly statusTone = signal<"info" | "success" | "error">("info");
+  readonly statusTone = signal<'info' | 'success' | 'error'>('info');
 
   async saveMemory(): Promise<void> {
     if (!isValidAlias(this.alias) || !this.text.trim()) {
-      this.statusTone.set("error");
-      this.statusMessage.set("Please enter a valid alias and memory text.");
+      this.statusTone.set('error');
+      this.statusMessage.set('Please enter a valid alias and memory text.');
       return;
     }
 
-    const chronicleId = this.session.activeChronicleId() ?? "default";
-    const contributorId = this.auth.principal()?.userId ?? "anonymous";
+    const chronicleId = this.session.activeChronicleId() ?? 'default';
+    const contributorId = this.auth.principal()?.userId ?? 'anonymous';
 
     this.saving.set(true);
     try {
@@ -127,12 +127,12 @@ export class CaptureComponent {
         alias: this.alias.trim(),
         text: this.text.trim(),
       });
-      this.text = "";
-      this.statusTone.set("success");
-      this.statusMessage.set("Memory saved to chronicle.");
+      this.text = '';
+      this.statusTone.set('success');
+      this.statusMessage.set('Memory saved to chronicle.');
     } catch (err) {
-      this.statusTone.set("error");
-      this.statusMessage.set(err instanceof Error ? err.message : "Failed to save memory");
+      this.statusTone.set('error');
+      this.statusMessage.set(err instanceof Error ? err.message : 'Failed to save memory');
     } finally {
       this.saving.set(false);
     }

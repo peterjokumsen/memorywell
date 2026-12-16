@@ -1,18 +1,18 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from "@angular/core";
-import { MatButtonModule } from "@angular/material/button";
-import { MatCardModule } from "@angular/material/card";
-import { MatChipsModule } from "@angular/material/chips";
-import { defaultBffClient } from "@memorywell/ts-lib-api-client";
-import type { ReviewFlag } from "@memorywell/ts-lib-domain";
-import { SessionContextService } from "@memorywell/web-lib-auth";
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { MatChipsModule } from '@angular/material/chips';
+import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import type { ReviewFlag } from '@memorywell/ts-lib-domain';
+import { SessionContextService } from '@memorywell/web-lib-auth';
 import {
   EmptyStateComponent,
   PageHeaderComponent,
   StatusBannerComponent,
-} from "@memorywell/web-lib-ui";
+} from '@memorywell/web-lib-ui';
 
 @Component({
-  selector: "mw-review",
+  selector: 'mw-review',
   standalone: true,
   imports: [
     MatButtonModule,
@@ -44,7 +44,7 @@ import {
           <mat-card appearance="outlined" class="flag-card">
             <mat-card-header>
               <mat-card-title
-                >{{ flag.type === "alias" ? "Alias Request" : "Memory Flag" }} ·
+                >{{ flag.type === 'alias' ? 'Alias Request' : 'Memory Flag' }} ·
                 {{ flag.authorAlias }}</mat-card-title
               >
               <mat-card-subtitle>{{ flag.reason }} (score {{ flag.score }})</mat-card-subtitle>
@@ -95,18 +95,18 @@ export class ReviewComponent implements OnInit {
       const householdId = this.session.activeHouseholdId() ?? undefined;
       this.flags.set(await defaultBffClient.listFlags(householdId));
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : "Failed to load review queue");
+      this.error.set(err instanceof Error ? err.message : 'Failed to load review queue');
     } finally {
       this.loading.set(false);
     }
   }
 
-  async resolve(id: string, status: ReviewFlag["status"]): Promise<void> {
+  async resolve(id: string, status: ReviewFlag['status']): Promise<void> {
     try {
       const updated = await defaultBffClient.updateFlagStatus(id, status);
       this.flags.update((items) => items.map((f) => (f.id === id ? updated : f)));
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : "Failed to update flag");
+      this.error.set(err instanceof Error ? err.message : 'Failed to update flag');
     }
   }
 }

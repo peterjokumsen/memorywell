@@ -1,9 +1,9 @@
-import { ChangeDetectionStrategy, Component, input } from "@angular/core";
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
-export type BannerTone = "info" | "success" | "error";
+export type BannerTone = 'info' | 'success' | 'error';
 
 @Component({
-  selector: "mw-status-banner",
+  selector: 'mw-status-banner',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -38,5 +38,5 @@ export type BannerTone = "info" | "success" | "error";
 })
 export class StatusBannerComponent {
   readonly message = input<string | null>(null);
-  readonly tone = input<BannerTone>("info");
+  readonly tone = input<BannerTone>('info');
 }

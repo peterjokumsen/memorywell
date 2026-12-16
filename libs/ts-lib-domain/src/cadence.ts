@@ -1,4 +1,4 @@
-import type { Cadence } from "./models";
+import type { Cadence } from './models';
 
 export interface CadenceOption {
   value: Cadence;
@@ -8,24 +8,24 @@ export interface CadenceOption {
 
 export const CADENCE_OPTIONS: readonly CadenceOption[] = [
   {
-    value: "weekly",
-    label: "Weekly",
-    description: "A gentle prompt once a week",
+    value: 'weekly',
+    label: 'Weekly',
+    description: 'A gentle prompt once a week',
   },
   {
-    value: "monthly",
-    label: "Monthly",
-    description: "One thoughtful reflection each month",
+    value: 'monthly',
+    label: 'Monthly',
+    description: 'One thoughtful reflection each month',
   },
   {
-    value: "special-occasions",
-    label: "Special Occasions",
-    description: "Birthdays, holidays, and key milestones",
+    value: 'special-occasions',
+    label: 'Special Occasions',
+    description: 'Birthdays, holidays, and key milestones',
   },
   {
-    value: "none",
-    label: "Paused",
-    description: "No scheduled prompts (contribute anytime)",
+    value: 'none',
+    label: 'Paused',
+    description: 'No scheduled prompts (contribute anytime)',
   },
 ];
 

@@ -1,15 +1,15 @@
-import { Injectable, computed, signal } from "@angular/core";
-import type { ChildChronicle, Household } from "@memorywell/ts-lib-domain";
+import { Injectable, computed, signal } from '@angular/core';
+import type { ChildChronicle, Household } from '@memorywell/ts-lib-domain';
 
-export type ThemeMode = "light" | "dark";
+export type ThemeMode = 'light' | 'dark';
 
-@Injectable({ providedIn: "root" })
+@Injectable({ providedIn: 'root' })
 export class SessionContextService {
   private readonly _households = signal<Household[]>([]);
   private readonly _activeHouseholdId = signal<string | null>(null);
   private readonly _chronicles = signal<ChildChronicle[]>([]);
   private readonly _activeChronicleId = signal<string | null>(null);
-  private readonly _theme = signal<ThemeMode>("light");
+  private readonly _theme = signal<ThemeMode>('light');
 
   readonly households = this._households.asReadonly();
   readonly activeHouseholdId = this._activeHouseholdId.asReadonly();
@@ -48,10 +48,10 @@ export class SessionContextService {
   }
 
   toggleTheme(): void {
-    const next: ThemeMode = this._theme() === "light" ? "dark" : "light";
+    const next: ThemeMode = this._theme() === 'light' ? 'dark' : 'light';
     this._theme.set(next);
-    if (typeof document !== "undefined") {
-      document.documentElement.dataset["theme"] = next;
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset['theme'] = next;
     }
   }
 }

@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{bff_url}}/api/invites"
+  url: '{{bff_url}}/api/invites'
   auth: inherit
 
 settings:

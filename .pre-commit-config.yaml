@@ -30,7 +30,7 @@ repos:
           - prettier@3.8.1
           - prettier-plugin-organize-imports@4.3.0
           - typescript@6.0.2
-        language_version: "20.11.1"
+        language_version: '20.11.1'
 
   - repo: local
     hooks:

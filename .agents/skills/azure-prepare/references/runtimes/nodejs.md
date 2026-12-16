@@ -14,10 +14,10 @@ Azure load balancers and reverse proxies sit in front of your app. Without trust
 const app = express();
 
 // REQUIRED for Azure - trust the Azure load balancer
-app.set("trust proxy", 1); // Trust first proxy
+app.set('trust proxy', 1); // Trust first proxy
 
 // Or trust all proxies (less secure but simpler)
-app.set("trust proxy", true);
+app.set('trust proxy', true);
 ```
 
 ### 2. Cookie Configuration
@@ -31,8 +31,8 @@ app.use(
     resave: false,
     saveUninitialized: false,
     cookie: {
-      secure: process.env.NODE_ENV === "production", // HTTPS only in prod
-      sameSite: "lax", // Required for Azure
+      secure: process.env.NODE_ENV === 'production', // HTTPS only in prod
+      sameSite: 'lax', // Required for Azure
       httpOnly: true,
       maxAge: 24 * 60 * 60 * 1000, // 24 hours
     },
@@ -51,8 +51,8 @@ app.use(
 Azure Container Apps and App Service check your app's health:
 
 ```javascript
-app.get("/health", (req, res) => {
-  res.status(200).json({ status: "healthy", timestamp: new Date().toISOString() });
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'healthy', timestamp: new Date().toISOString() });
 });
 ```
 
@@ -72,7 +72,7 @@ Azure sets the port via environment variable:
 
 ```javascript
 const port = process.env.PORT || process.env.WEBSITES_PORT || 3000;
-app.listen(port, "0.0.0.0", () => {
+app.listen(port, '0.0.0.0', () => {
   console.log(`Server running on port ${port}`);
 });
 ```
@@ -82,11 +82,11 @@ app.listen(port, "0.0.0.0", () => {
 ### 5. Environment Detection
 
 ```javascript
-const isProduction = process.env.NODE_ENV === "production";
+const isProduction = process.env.NODE_ENV === 'production';
 const isAzure = process.env.WEBSITE_SITE_NAME || process.env.CONTAINER_APP_NAME;
 
 if (isProduction || isAzure) {
-  app.set("trust proxy", 1);
+  app.set('trust proxy', 1);
 }
 ```
 
@@ -96,21 +96,21 @@ if (isProduction || isAzure) {
 
 ```javascript
 // app.js - Production-ready Express configuration for Azure
-const express = require("express");
-const session = require("express-session");
+const express = require('express');
+const session = require('express-session');
 
 const app = express();
-const isProduction = process.env.NODE_ENV === "production";
+const isProduction = process.env.NODE_ENV === 'production';
 
 // Trust Azure load balancer
 if (isProduction) {
-  app.set("trust proxy", 1);
+  app.set('trust proxy', 1);
 }
 
 // Security headers
 app.use((req, res, next) => {
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
   next();
 });
 
@@ -121,12 +121,12 @@ app.use(express.urlencoded({ extended: true }));
 // Session (if using)
 app.use(
   session({
-    secret: process.env.SESSION_SECRET || "dev-secret-change-in-prod",
+    secret: process.env.SESSION_SECRET || 'dev-secret-change-in-prod',
     resave: false,
     saveUninitialized: false,
     cookie: {
       secure: isProduction,
-      sameSite: "lax",
+      sameSite: 'lax',
       httpOnly: true,
       maxAge: 24 * 60 * 60 * 1000,
     },
@@ -134,24 +134,24 @@ app.use(
 );
 
 // Health check
-app.get("/health", (req, res) => {
-  res.status(200).json({ status: "ok" });
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'ok' });
 });
 
 // Your routes here
-app.get("/", (req, res) => {
-  res.json({ message: "Hello from Azure!" });
+app.get('/', (req, res) => {
+  res.json({ message: 'Hello from Azure!' });
 });
 
 // Error handler
 app.use((err, req, res, next) => {
   console.error(err.stack);
-  res.status(500).json({ error: isProduction ? "Internal error" : err.message });
+  res.status(500).json({ error: isProduction ? 'Internal error' : err.message });
 });
 
 // Start server
 const port = process.env.PORT || 3000;
-app.listen(port, "0.0.0.0", () => {
+app.listen(port, '0.0.0.0', () => {
   console.log(`Server running on port ${port}`);
 });
 ```
@@ -216,7 +216,7 @@ CMD ["node", "app.js"]
 const TRUSTED_HOST = process.env.APP_PUBLIC_HOSTNAME;
 
 app.use((req, res, next) => {
-  if (req.get("x-forwarded-proto") !== "https" && process.env.NODE_ENV === "production") {
+  if (req.get('x-forwarded-proto') !== 'https' && process.env.NODE_ENV === 'production') {
     if (!TRUSTED_HOST) return next();
     return res.redirect(`https://${TRUSTED_HOST}${req.originalUrl}`);
   }
@@ -268,7 +268,7 @@ services:
     host: containerapp
     env:
       NODE_ENV: production
-      PORT: "3000"
+      PORT: '3000'
 ```
 
 **Bicep:**

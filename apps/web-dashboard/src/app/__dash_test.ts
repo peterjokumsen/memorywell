@@ -1,17 +1,17 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from "@angular/core";
-import { MatButtonModule } from "@angular/material/button";
-import { MatCardModule } from "@angular/material/card";
-import { RouterLink } from "@angular/router";
-import { defaultBffClient } from "@memorywell/ts-lib-api-client";
-import { SessionContextService } from "@memorywell/web-lib-auth";
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { RouterLink } from '@angular/router';
+import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { SessionContextService } from '@memorywell/web-lib-auth';
 import {
   EmptyStateComponent,
   PageHeaderComponent,
   StatusBannerComponent,
-} from "@memorywell/web-lib-ui";
+} from '@memorywell/web-lib-ui';
 
 @Component({
-  selector: "mw-dashboard",
+  selector: 'mw-dashboard',
   standalone: true,
   imports: [
     RouterLink,
@@ -115,7 +115,7 @@ export class DashboardComponent implements OnInit {
         this.session.setChronicles(chronicles);
       }
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : "Failed to load dashboard");
+      this.error.set(err instanceof Error ? err.message : 'Failed to load dashboard');
     } finally {
       this.loading.set(false);
     }

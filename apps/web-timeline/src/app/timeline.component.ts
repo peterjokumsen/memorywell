@@ -5,22 +5,22 @@ import {
   computed,
   inject,
   signal,
-} from "@angular/core";
-import { MatCardModule } from "@angular/material/card";
-import { MatChipsModule } from "@angular/material/chips";
-import { MatFormFieldModule } from "@angular/material/form-field";
-import { MatInputModule } from "@angular/material/input";
-import { defaultBffClient } from "@memorywell/ts-lib-api-client";
-import type { Memory } from "@memorywell/ts-lib-domain";
-import { SessionContextService } from "@memorywell/web-lib-auth";
+} from '@angular/core';
+import { MatCardModule } from '@angular/material/card';
+import { MatChipsModule } from '@angular/material/chips';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import type { Memory } from '@memorywell/ts-lib-domain';
+import { SessionContextService } from '@memorywell/web-lib-auth';
 import {
   EmptyStateComponent,
   PageHeaderComponent,
   StatusBannerComponent,
-} from "@memorywell/web-lib-ui";
+} from '@memorywell/web-lib-ui';
 
 @Component({
-  selector: "mw-timeline",
+  selector: 'mw-timeline',
   standalone: true,
   imports: [
     MatCardModule,
@@ -74,7 +74,7 @@ import {
                   <mat-chip>{{ memory.milestoneChapter }}</mat-chip>
                 }
                 @if (memory.hasAudio) {
-                  <mat-chip>Voice {{ memory.audioDuration ?? "" }}</mat-chip>
+                  <mat-chip>Voice {{ memory.audioDuration ?? '' }}</mat-chip>
                 }
                 @for (tag of memory.tags ?? []; track tag) {
                   <mat-chip>{{ tag }}</mat-chip>
@@ -116,7 +116,7 @@ import {
 export class TimelineComponent implements OnInit {
   readonly session = inject(SessionContextService);
   readonly memories = signal<Memory[]>([]);
-  readonly query = signal("");
+  readonly query = signal('');
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
 
@@ -127,7 +127,7 @@ export class TimelineComponent implements OnInit {
       (m) =>
         m.text.toLowerCase().includes(q) ||
         m.authorAlias.toLowerCase().includes(q) ||
-        (m.milestoneChapter ?? "").toLowerCase().includes(q),
+        (m.milestoneChapter ?? '').toLowerCase().includes(q),
     );
   });
 
@@ -138,7 +138,7 @@ export class TimelineComponent implements OnInit {
     try {
       this.memories.set(await defaultBffClient.listMemories(chronicleId));
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : "Failed to load timeline");
+      this.error.set(err instanceof Error ? err.message : 'Failed to load timeline');
     } finally {
       this.loading.set(false);
     }

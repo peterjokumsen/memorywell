@@ -16,7 +16,7 @@ Prototype pollution allows attackers to modify JavaScript object prototypes, aff
 // VULNERABLE: Merge without protection
 function merge(target, source) {
   for (let key in source) {
-    if (typeof source[key] === "object") {
+    if (typeof source[key] === 'object') {
       target[key] = merge(target[key] || {}, source[key]);
     } else {
       target[key] = source[key];
@@ -43,10 +43,10 @@ const safeObject = Object.create(null);
 // Method 2: Check for __proto__ and constructor
 function safeMerge(target, source) {
   for (let key in source) {
-    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       continue; // Skip dangerous keys
     }
-    if (typeof source[key] === "object" && source[key] !== null) {
+    if (typeof source[key] === 'object' && source[key] !== null) {
       target[key] = safeMerge(target[key] || {}, source[key]);
     } else {
       target[key] = source[key];
@@ -57,7 +57,7 @@ function safeMerge(target, source) {
 
 // Method 3: Use Map instead of Object
 const safeStore = new Map();
-safeStore.set("__proto__", "value"); // Just a key, no pollution
+safeStore.set('__proto__', 'value'); // Just a key, no pollution
 
 // Method 4: Object.freeze prototypes (defense in depth)
 Object.freeze(Object.prototype);
@@ -97,7 +97,7 @@ DOM clobbering exploits named HTML elements that automatically become properties
 <script>
   // Intended: document.location.href
   // Actual: returns "https://evil.com" (the form element's input)
-  if (document.location.href.includes("trusted.com")) {
+  if (document.location.href.includes('trusted.com')) {
     // Always false - href is now the input element
   }
 </script>
@@ -124,11 +124,11 @@ const location = new URL(window.location); // Creates new object
 // Method 4: Sanitize HTML that could clobber
 // Remove id and name attributes from untrusted HTML
 function sanitizeHTML(html) {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  const elements = doc.querySelectorAll("[id], [name]");
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const elements = doc.querySelectorAll('[id], [name]');
   elements.forEach((el) => {
-    el.removeAttribute("id");
-    el.removeAttribute("name");
+    el.removeAttribute('id');
+    el.removeAttribute('name');
   });
   return doc.body.innerHTML;
 }
@@ -142,8 +142,8 @@ function sanitizeHTML(html) {
 
 ```javascript
 // VULNERABLE: No authentication
-const ws = new WebSocket("wss://api.example.com/ws");
-ws.onopen = () => ws.send(JSON.stringify({ action: "getData" }));
+const ws = new WebSocket('wss://api.example.com/ws');
+ws.onopen = () => ws.send(JSON.stringify({ action: 'getData' }));
 
 // SAFE: Token-based authentication
 const token = getAuthToken();
@@ -151,7 +151,7 @@ const ws = new WebSocket(`wss://api.example.com/ws?token=${token}`);
 
 // Or via first message
 ws.onopen = () => {
-  ws.send(JSON.stringify({ type: "auth", token: token }));
+  ws.send(JSON.stringify({ type: 'auth', token: token }));
 };
 ```
 

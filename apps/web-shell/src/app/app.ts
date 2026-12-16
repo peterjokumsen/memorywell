@@ -1,12 +1,12 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject } from "@angular/core";
-import { MatButtonModule } from "@angular/material/button";
-import { MatToolbarModule } from "@angular/material/toolbar";
-import { RouterLink, RouterLinkActive, RouterOutlet } from "@angular/router";
-import { isOwnerRole } from "@memorywell/ts-lib-domain";
-import { AuthService, SessionContextService } from "@memorywell/web-lib-auth";
+import { ChangeDetectionStrategy, Component, OnInit, inject } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
+import { MatToolbarModule } from '@angular/material/toolbar';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { isOwnerRole } from '@memorywell/ts-lib-domain';
+import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
 
 @Component({
-  selector: "mw-root",
+  selector: 'mw-root',
   standalone: true,
   imports: [RouterOutlet, RouterLink, RouterLinkActive, MatToolbarModule, MatButtonModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,7 +29,7 @@ import { AuthService, SessionContextService } from "@memorywell/web-lib-auth";
         <span class="spacer"></span>
 
         <button mat-stroked-button type="button" (click)="session.toggleTheme()">
-          {{ session.theme() === "light" ? "Dark" : "Light" }}
+          {{ session.theme() === 'light' ? 'Dark' : 'Light' }}
         </button>
 
         @if (auth.principal(); as user) {

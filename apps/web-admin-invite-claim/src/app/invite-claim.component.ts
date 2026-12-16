@@ -1,15 +1,15 @@
-import { ChangeDetectionStrategy, Component, signal } from "@angular/core";
-import { FormsModule } from "@angular/forms";
-import { MatButtonModule } from "@angular/material/button";
-import { MatCardModule } from "@angular/material/card";
-import { MatFormFieldModule } from "@angular/material/form-field";
-import { MatInputModule } from "@angular/material/input";
-import { defaultBffClient } from "@memorywell/ts-lib-api-client";
-import { isValidAlias } from "@memorywell/ts-lib-domain";
-import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
+import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { isValidAlias } from '@memorywell/ts-lib-domain';
+import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
 
 @Component({
-  selector: "mw-invite-claim",
+  selector: 'mw-invite-claim',
   standalone: true,
   imports: [
     FormsModule,
@@ -43,7 +43,7 @@ import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-
           </mat-form-field>
 
           <button mat-flat-button color="primary" type="submit" [disabled]="submitting()">
-            {{ submitting() ? "Claiming…" : "Join Circle of Care" }}
+            {{ submitting() ? 'Claiming…' : 'Join Circle of Care' }}
           </button>
         </form>
       </mat-card-content>
@@ -64,27 +64,27 @@ import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-
   ],
 })
 export class InviteClaimComponent {
-  code = "";
-  displayAlias = "";
+  code = '';
+  displayAlias = '';
   readonly submitting = signal(false);
   readonly statusMessage = signal<string | null>(null);
-  readonly statusTone = signal<"info" | "success" | "error">("info");
+  readonly statusTone = signal<'info' | 'success' | 'error'>('info');
 
   async claim(): Promise<void> {
     if (!this.code.trim() || !isValidAlias(this.displayAlias)) {
-      this.statusTone.set("error");
-      this.statusMessage.set("Please enter a valid invite code and display alias.");
+      this.statusTone.set('error');
+      this.statusMessage.set('Please enter a valid invite code and display alias.');
       return;
     }
 
     this.submitting.set(true);
     try {
       await defaultBffClient.claimInvite(this.code.trim(), this.displayAlias.trim());
-      this.statusTone.set("success");
-      this.statusMessage.set("Invite claimed! Welcome to the Circle of Care.");
+      this.statusTone.set('success');
+      this.statusMessage.set('Invite claimed! Welcome to the Circle of Care.');
     } catch (err) {
-      this.statusTone.set("error");
-      this.statusMessage.set(err instanceof Error ? err.message : "Failed to claim invite");
+      this.statusTone.set('error');
+      this.statusMessage.set(err instanceof Error ? err.message : 'Failed to claim invite');
     } finally {
       this.submitting.set(false);
     }

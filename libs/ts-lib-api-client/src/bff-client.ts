@@ -5,28 +5,28 @@ import type {
   Invite,
   Memory,
   ReviewFlag,
-} from "@memorywell/ts-lib-domain";
-import { ApiClientConfig, apiJson } from "./client";
+} from '@memorywell/ts-lib-domain';
+import { ApiClientConfig, apiJson } from './client';
 
 export const BFF_ENTITIES = [
-  "households",
-  "chronicles",
-  "contributors",
-  "invites",
-  "prompts",
-  "memories",
-  "transcripts",
-  "flags",
-  "aliasHistory",
+  'households',
+  'chronicles',
+  'contributors',
+  'invites',
+  'prompts',
+  'memories',
+  'transcripts',
+  'flags',
+  'aliasHistory',
 ] as const;
 
 export type BffEntity = (typeof BFF_ENTITIES)[number];
 
 function buildQuery(params?: Record<string, string>): string {
-  if (!params) return "";
-  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== "");
-  if (entries.length === 0) return "";
-  return "?" + new URLSearchParams(entries).toString();
+  if (!params) return '';
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== '');
+  if (entries.length === 0) return '';
+  return '?' + new URLSearchParams(entries).toString();
 }
 
 export class BffClient {
@@ -47,7 +47,7 @@ export class BffClient {
   create<T = unknown>(entity: BffEntity, body: unknown): Promise<T> {
     return apiJson<T>(
       `/api/${entity}`,
-      { method: "POST", body: JSON.stringify(body) },
+      { method: 'POST', body: JSON.stringify(body) },
       this.config,
     );
   }
@@ -55,7 +55,7 @@ export class BffClient {
   update<T = unknown>(entity: BffEntity, id: string, body: unknown): Promise<T> {
     return apiJson<T>(
       `/api/${entity}/${encodeURIComponent(id)}`,
-      { method: "PUT", body: JSON.stringify(body) },
+      { method: 'PUT', body: JSON.stringify(body) },
       this.config,
     );
   }
@@ -63,7 +63,7 @@ export class BffClient {
   patch<T = unknown>(entity: BffEntity, id: string, body: unknown): Promise<T> {
     return apiJson<T>(
       `/api/${entity}/${encodeURIComponent(id)}`,
-      { method: "PATCH", body: JSON.stringify(body) },
+      { method: 'PATCH', body: JSON.stringify(body) },
       this.config,
     );
   }
@@ -71,37 +71,37 @@ export class BffClient {
   delete(entity: BffEntity, id: string): Promise<void> {
     return apiJson<void>(
       `/api/${entity}/${encodeURIComponent(id)}`,
-      { method: "DELETE" },
+      { method: 'DELETE' },
       this.config,
     );
   }
 
   listHouseholds(): Promise<Household[]> {
-    return this.list<Household>("households");
+    return this.list<Household>('households');
   }
 
   createHousehold(name: string): Promise<Household> {
-    return this.create<Household>("households", { name });
+    return this.create<Household>('households', { name });
   }
 
   listChronicles(householdId: string): Promise<ChildChronicle[]> {
-    return this.list<ChildChronicle>("chronicles", { householdId });
+    return this.list<ChildChronicle>('chronicles', { householdId });
   }
 
   createChronicle(householdId: string, name: string): Promise<ChildChronicle> {
-    return this.create<ChildChronicle>("chronicles", { householdId, name });
+    return this.create<ChildChronicle>('chronicles', { householdId, name });
   }
 
   listContributors(householdId: string): Promise<Contributor[]> {
-    return this.list<Contributor>("contributors", { householdId });
+    return this.list<Contributor>('contributors', { householdId });
   }
 
   createContributor(householdId: string, payload: Partial<Contributor>): Promise<Contributor> {
-    return this.create<Contributor>("contributors", { householdId, ...payload });
+    return this.create<Contributor>('contributors', { householdId, ...payload });
   }
 
   listMemories(chronicleId: string): Promise<Memory[]> {
-    return this.list<Memory>("memories", { chronicleId });
+    return this.list<Memory>('memories', { chronicleId });
   }
 
   createMemory(payload: {
@@ -111,21 +111,21 @@ export class BffClient {
     text: string;
     tags?: string[];
   }): Promise<Memory> {
-    return this.create<Memory>("memories", payload);
+    return this.create<Memory>('memories', payload);
   }
 
   listFlags(householdId?: string): Promise<ReviewFlag[]> {
-    return this.list<ReviewFlag>("flags", householdId ? { householdId } : undefined);
+    return this.list<ReviewFlag>('flags', householdId ? { householdId } : undefined);
   }
 
-  updateFlagStatus(id: string, status: ReviewFlag["status"]): Promise<ReviewFlag> {
-    return this.patch<ReviewFlag>("flags", id, { status });
+  updateFlagStatus(id: string, status: ReviewFlag['status']): Promise<ReviewFlag> {
+    return this.patch<ReviewFlag>('flags', id, { status });
   }
 
   claimInvite(code: string, displayAlias: string): Promise<Invite> {
     return apiJson<Invite>(
-      "/api/invites/claim",
-      { method: "POST", body: JSON.stringify({ code, displayAlias }) },
+      '/api/invites/claim',
+      { method: 'POST', body: JSON.stringify({ code, displayAlias }) },
       this.config,
     );
   }
@@ -136,8 +136,8 @@ export class BffClient {
     message: string;
   }): Promise<{ reply: string; savedMemoryId?: string }> {
     return apiJson<{ reply: string; savedMemoryId?: string }>(
-      "/api/prompts/chat",
-      { method: "POST", body: JSON.stringify(payload) },
+      '/api/prompts/chat',
+      { method: 'POST', body: JSON.stringify(payload) },
       this.config,
     );
   }

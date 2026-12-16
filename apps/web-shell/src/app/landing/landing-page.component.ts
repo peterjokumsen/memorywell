@@ -1,12 +1,12 @@
-import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
-import { MatButtonModule } from "@angular/material/button";
-import { MatCardModule } from "@angular/material/card";
-import { RouterLink } from "@angular/router";
-import { AuthService } from "@memorywell/web-lib-auth";
-import { PageHeaderComponent } from "@memorywell/web-lib-ui";
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { RouterLink } from '@angular/router';
+import { AuthService } from '@memorywell/web-lib-auth';
+import { PageHeaderComponent } from '@memorywell/web-lib-ui';
 
 @Component({
-  selector: "mw-landing-page",
+  selector: 'mw-landing-page',
   standalone: true,
   imports: [RouterLink, MatButtonModule, MatCardModule, PageHeaderComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -70,6 +70,6 @@ export class LandingPageComponent {
   readonly auth = inject(AuthService);
 
   useDevIdentity(): void {
-    this.auth.setDevIdentity("dev-owner-1", "Dev Parent", "Owner");
+    this.auth.setDevIdentity('dev-owner-1', 'Dev Parent', 'Owner');
   }
 }

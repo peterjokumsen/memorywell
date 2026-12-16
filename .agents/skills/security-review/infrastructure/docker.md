@@ -272,7 +272,7 @@ secrets:
 services:
   app:
     image: myimage
-    user: "1000:1000"
+    user: '1000:1000'
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -286,7 +286,7 @@ services:
       resources:
         limits:
           memory: 512M
-          cpus: "1"
+          cpus: '1'
 ```
 
 ### Network Isolation

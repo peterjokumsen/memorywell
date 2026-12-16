@@ -1,16 +1,16 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
-import { FormsModule } from "@angular/forms";
-import { MatButtonModule } from "@angular/material/button";
-import { MatCardModule } from "@angular/material/card";
-import { MatFormFieldModule } from "@angular/material/form-field";
-import { MatInputModule } from "@angular/material/input";
-import { defaultBffClient } from "@memorywell/ts-lib-api-client";
-import type { ChatMessage } from "@memorywell/ts-lib-domain";
-import { AuthService, SessionContextService } from "@memorywell/web-lib-auth";
-import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-ui";
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import type { ChatMessage } from '@memorywell/ts-lib-domain';
+import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
+import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
 
 @Component({
-  selector: "mw-chat",
+  selector: 'mw-chat',
   standalone: true,
   imports: [
     FormsModule,
@@ -34,7 +34,7 @@ import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-
       <mat-card-content class="messages">
         @for (msg of messages(); track msg.id) {
           <div class="message" [class.message--user]="msg.sender === 'user'">
-            <strong>{{ msg.sender === "prompter" ? "Prompter" : "You" }}:</strong>
+            <strong>{{ msg.sender === 'prompter' ? 'Prompter' : 'You' }}:</strong>
             <span>{{ msg.text }}</span>
           </div>
         }
@@ -46,7 +46,7 @@ import { PageHeaderComponent, StatusBannerComponent } from "@memorywell/web-lib-
           <input matInput name="draft" [(ngModel)]="draft" placeholder="Tell me about..." />
         </mat-form-field>
         <button mat-flat-button color="primary" type="submit" [disabled]="sending()">
-          {{ sending() ? "Sending…" : "Send" }}
+          {{ sending() ? 'Sending…' : 'Send' }}
         </button>
       </form>
     </mat-card>
@@ -93,15 +93,15 @@ export class ChatComponent {
 
   readonly messages = signal<ChatMessage[]>([
     {
-      id: "welcome",
-      sender: "prompter",
-      text: "What is a small moment from this week you would love for them to remember years from now?",
+      id: 'welcome',
+      sender: 'prompter',
+      text: 'What is a small moment from this week you would love for them to remember years from now?',
       timestamp: new Date().toISOString(),
     },
   ]);
   readonly sending = signal(false);
   readonly error = signal<string | null>(null);
-  draft = "";
+  draft = '';
 
   async send(): Promise<void> {
     const text = this.draft.trim();
@@ -109,30 +109,30 @@ export class ChatComponent {
 
     this.messages.update((list) => [
       ...list,
-      { id: crypto.randomUUID(), sender: "user", text, timestamp: new Date().toISOString() },
+      { id: crypto.randomUUID(), sender: 'user', text, timestamp: new Date().toISOString() },
     ]);
-    this.draft = "";
+    this.draft = '';
     this.sending.set(true);
     this.error.set(null);
 
     try {
       const res = await defaultBffClient.sendChatPrompt({
-        chronicleId: this.session.activeChronicleId() ?? "default",
-        contributorId: this.auth.principal()?.userId ?? "anonymous",
+        chronicleId: this.session.activeChronicleId() ?? 'default',
+        contributorId: this.auth.principal()?.userId ?? 'anonymous',
         message: text,
       });
       this.messages.update((list) => [
         ...list,
         {
           id: crypto.randomUUID(),
-          sender: "prompter",
+          sender: 'prompter',
           text: res.reply,
           timestamp: new Date().toISOString(),
           savedMemoryId: res.savedMemoryId,
         },
       ]);
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : "Failed to reach Prompter");
+      this.error.set(err instanceof Error ? err.message : 'Failed to reach Prompter');
     } finally {
       this.sending.set(false);
     }

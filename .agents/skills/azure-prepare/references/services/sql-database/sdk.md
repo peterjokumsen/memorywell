@@ -3,13 +3,13 @@
 ## Node.js (mssql)
 
 ```javascript
-const sql = require("mssql");
+const sql = require('mssql');
 
 const config = {
   server: process.env.SQL_SERVER,
   database: process.env.SQL_DATABASE,
   authentication: {
-    type: "azure-active-directory-default",
+    type: 'azure-active-directory-default',
   },
   options: {
     encrypt: true,
