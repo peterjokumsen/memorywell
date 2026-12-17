@@ -59,7 +59,7 @@ jobs:
       - name: Run fast pre-commit hooks
         env:
           SKIP: prettier,ruff,ruff-format,bicep-format
-        run: pre-commit run --all-files
+        uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
 
       # Format check: affected files on PRs, all files on main/dispatch.
       - name: Check formatting (nx)
