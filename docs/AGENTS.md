@@ -9,13 +9,10 @@ provisioned trigger or subscription implements the behavior described below.
 
 ## Execution mode
 
-The phase brief is authored during planning and is the complete phase plan;
-phases do not use separate step documents. Once documented, the agent
-implements the entire phase one ordered step at a time on a single branch named
-`phase-<n>-<brief-description>`, runs the local gates, records the
-`## What changed` / `## Why` / `## ELI5` / `## Validate` sections in the phase
-brief, and opens one PR for the whole phase. The human validates and merges;
-the agent never merges. No per-step branches or PRs.
+Work is tracked in GitHub Issues (`peterjokumsen/memorywell`). The agent posts
+its ordered step plan as a comment on the issue before coding, implements on a
+`feat/<n>-<slug>` or `fix/<n>-<slug>` branch, runs local gates, and opens one PR
+(`Closes #<n>`) for human validation and merge. The agent never merges.
 
 ## Phase 4a — Prompter
 

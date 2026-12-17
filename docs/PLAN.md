@@ -8,8 +8,9 @@ loop: Prompter (asks), Curator (stores), Guardian (flags for owner review).
 This document is the product roadmap and phase execution contract; detailed
 product experience and architecture live in their focused documents.
 
-> **Execution status:** Tracked in each `docs/phase-<n>/_brief.md`; do not use
-> this roadmap to track task completion.
+> **Execution status:** All active and future planning is tracked in
+> **GitHub Issues** (`peterjokumsen/memorywell`). Historical phase briefs remain
+> in `docs/phase-10/_brief.md` and `docs/phase-11/_brief.md`.
 > **Target repository:** `memorywell`.
 
 ---
@@ -18,8 +19,7 @@ product experience and architecture live in their focused documents.
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) describes the as-built system and
   repository boundaries.
-- [`UX.md`](UX.md) records product roles, journeys, and experience intent;
-  consult phase briefs and the frontend docs for implementation status.
+- [`UX.md`](UX.md) records product roles, journeys, and experience intent.
 - [`TESTING.md`](TESTING.md) collects cross-cutting verification scenarios.
 - [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md), [`HOSTING.md`](HOSTING.md),
   [`DB_SCHEMA_CURRENT.md`](DB_SCHEMA_CURRENT.md), [`EVENTS.md`](EVENTS.md),
@@ -28,25 +28,29 @@ product experience and architecture live in their focused documents.
 
 ---
 
-## Build phases
+## Issue Execution Contract
 
-**Phase execution contract (applies to every phase below):**
+1. Each work item is a minimal GitHub issue containing its goal and scope.
+2. Agent inspects the codebase, posts the ordered step plan as a comment on the
+   issue, and proceeds immediately unless blocked.
+3. Agent creates branch `feat/<n>-<slug>` or `fix/<n>-<slug>` from the base
+   branch and implements only the issue's documented scope.
+4. Agent runs applicable local gates (affected tests/builds, Ruff, Bicep,
+   shell checks, `pnpm docs:dup`, `pre-commit`) and resolves failures before
+   opening a PR.
+5. Agent opens one PR referencing `Closes #<n>` and stops for human validation
+   and merge. The agent never merges.
 
-1. Agent writes one phase brief as `docs/phase-<n>/_brief.md` before coding:
-   goal, relevant product/architecture concepts, prerequisites, ordered steps,
-   file outline, and what to demo before proceeding. The brief is the complete
-   phase plan; do not create separate `step-x.md` documents.
-2. Agent creates branch `phase-<n>-<brief-description>` from the base branch
-   and implements the documented phase one ordered step at a time. Do not
-   implement undocumented or later-phase scope.
-3. Agent validates each step and records `## What changed`, `## Why`,
-   `## ELI5`, and `## Validate` in the phase brief. Run the applicable local
-   repository gates: pre-commit, affected tests/builds, Ruff, Bicep
-   build/formatting, shell syntax and ShellCheck, logging self-check, and
-   documentation duplication check. Resolve failures before handoff.
-4. Agent opens one PR for the whole phase and stops for human validation. The
-   agent never merges and does not silently revert human edits; the human
-   validates, may adjust the work, and merges the PR when satisfied.
+## Active Roadmap (GitHub Issues)
+
+- [#87 — Overview UX](https://github.com/peterjokumsen/memorywell/issues/87) (former Phase 12)
+- [#88 — Data durability and backups](https://github.com/peterjokumsen/memorywell/issues/88) (former Phase 13)
+- [#89 — Quality control](https://github.com/peterjokumsen/memorywell/issues/89) (former Phase 14)
+
+## Historical Phases (1–11)
+
+Phases 1–11 were executed under the prior phase-brief model and are preserved
+for historical context:
 
 | #           | Phase                        | Contents                                                                                                                                                                                                                                       |
 | ----------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -63,14 +67,6 @@ product experience and architecture live in their focused documents.
 | 9           | Low-cost hosting             | SWA for web; scale-to-zero Container App; Flex Consumption Functions; Log Analytics cap and budget controls. Redis is not in the current Bicep deployment.                                                                                     |
 | 10          | Review & realignment         | Audit functionality and processes, reconcile documentation with code, and capture follow-ups.                                                                                                                                                  |
 | 11          | Python API migration to .NET | Migrate the FastAPI backend, Python BFF, and Python Functions APIs to .NET using REPR endpoints; preserve contracts and update CI/deployment.                                                                                                  |
-| 12          | Overview UX                  | Household/chronicle overview dashboard UX (scope to be clarified).                                                                                                                                                                             |
-| 13          | Data durability and backups  | Cosmos continuous backup; Postgres automated backups; Blob soft delete + versioning; TTL on transient docs; backup-verify script; RPO/RTO.                                                                                                     |
-| 14          | Quality control              | Application works in dev environment and have a plan in place for deploying to production                                                                                                                                                      |
-
-**Phases run in the order above**, sequentially. Work only on the documented
-scope of the phase being executed; do not skip ahead or pre-implement later
-phases. Each phase uses one `phase-<n>-<brief-description>` branch and one PR.
-The human validates and merges the phase PR; the agent does not merge.
 
 ---
 
