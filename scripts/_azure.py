@@ -15,10 +15,10 @@ from pathlib import Path
 
 try:
     from ._common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
-    from ._log import endgroup, error, group, info, run, run_capture, run_hide_stderr, warn
+    from ._log import endgroup, error, group, info, run, run_capture, run_hide_stderr, spinner, warn
 except ImportError:
     from _common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
-    from _log import endgroup, error, group, info, run, run_capture, run_hide_stderr, warn
+    from _log import endgroup, error, group, info, run, run_capture, run_hide_stderr, spinner, warn
 
 SUBSCRIPTION_NAME_FILE = CACHE_DIR / f"memorywell-subscription-name-{SUBSCRIPTION_ID}"
 
@@ -255,29 +255,51 @@ def run_deployment(
         info(f"Deployment {deployment_name} submitted; polling {rg_name} every {poll_seconds}s.")
 
     try:
-        while proc.poll() is None:
-            time.sleep(poll_seconds)
-            if proc.poll() is not None:
-                break
-            elapsed += poll_seconds
-            if is_what_if:
-                info(f"  still running after ~{_elapsed_label(elapsed)}...")
-                continue
-            state = _poll_deployment_state(deployment_name)
-            info(f"  still running after ~{_elapsed_label(elapsed)} (deployment state: {state}).")
-            if elapsed % 60 == 0:
-                group(f"Resource group {rg_name}")
-                try:
-                    import sys as _sys
+        try:
+            from ._log import IS_TTY as _TTY
+        except ImportError:
+            from _log import IS_TTY as _TTY
+        _tty_wait = bool(_TTY) and not (os.environ.get("GITHUB_ACTIONS") == "true")
+        if _tty_wait:
+            # Prefer a transient loading symbol over polling lines on TTYs.
+            ctx = spinner("Deployment submitted; waiting for completion...")
+        else:
+            ctx = None
+        if ctx is not None:
+            ctx.__enter__()
+        try:
+            while proc.poll() is None:
+                time.sleep(poll_seconds)
+                if proc.poll() is not None:
+                    break
+                elapsed += poll_seconds
+                if _tty_wait:
+                    # Keep periodic (60s) state diagnostics silent-ish: skip.
+                    continue
+                if is_what_if:
+                    info(f"  still running after ~{_elapsed_label(elapsed)}...")
+                    continue
+                state = _poll_deployment_state(deployment_name)
+                msg = (
+                    f"  still running after ~{_elapsed_label(elapsed)} (deployment state: {state})."
+                )
+                info(msg)
+                if elapsed % 60 == 0:
+                    group(f"Resource group {rg_name}")
+                    try:
+                        import sys as _sys
 
-                    _sys.path.insert(0, str(Path(__file__).resolve().parent))
-                    from check import run_state_check  # type: ignore
+                        _sys.path.insert(0, str(Path(__file__).resolve().parent))
+                        from check import run_state_check  # type: ignore
 
-                    run_state_check(rg_name, summary=False)
-                except Exception:
-                    check_bin = str(Path(__file__).resolve().parent / "check")
-                    subprocess.run([check_bin, "--rg", rg_name], check=False)  # NOSONAR
-                endgroup()
+                        run_state_check(rg_name, summary=False)
+                    except Exception:
+                        check_bin = str(Path(__file__).resolve().parent / "check")
+                        subprocess.run([check_bin, "--rg", rg_name], check=False)  # NOSONAR
+                    endgroup()
+        finally:
+            if ctx is not None:
+                ctx.__exit__(None, None, None)
         rc = proc.returncode or 0
     except KeyboardInterrupt:
         proc.kill()
