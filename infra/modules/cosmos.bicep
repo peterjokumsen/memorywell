@@ -67,6 +67,14 @@ resource containersLoop 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/cont
                 indexingMode: 'consistent'
                 includedPaths: [{ path: '/*' }]
                 excludedPaths: [{ path: '/"_etag"/?' }, { path: '/embedding/*' }]
+                vectorIndexes: [
+                  {
+                    path: '/embedding'
+                    type: 'quantizedFlat'
+                  }
+                ]
+              }
+              vectorEmbeddingPolicy: {
                 vectorEmbeddings: [
                   {
                     path: '/embedding'

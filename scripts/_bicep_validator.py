@@ -39,6 +39,17 @@ class BicepValidator:
         return mode
 
     @staticmethod
+    def _warning_text(*outputs: str) -> str:
+        lines = []
+        for out in outputs:
+            if not out:
+                continue
+            for line in str(out).splitlines():
+                if "warning" in line.lower():
+                    lines.append(line.strip())
+        return "\n".join(lines)
+
+    @staticmethod
     def _run_bicep(mode: str, bicep_file: Path) -> subprocess.CompletedProcess:
         if mode == "az":
             return subprocess.run(  # NOSONAR
@@ -77,6 +88,9 @@ class BicepValidator:
             r = self._run_bicep(mode, bicep_file)
             if r.returncode != 0:
                 raise RuntimeError(r.stderr)
+            warnings = self._warning_text(r.stderr, r.stdout)
+            if warnings:
+                raise RuntimeError(warnings)
             out.write_text(r.stdout)
             success(f"ok {rel}")
             ok = True
@@ -103,6 +117,9 @@ class BicepValidator:
             r = self._run_bicep_params(mode, param_file)
             if r.returncode != 0:
                 raise RuntimeError(r.stderr)
+            warnings = self._warning_text(r.stderr, r.stdout)
+            if warnings:
+                raise RuntimeError(warnings)
             out.write_text(r.stdout)
             success(f"ok {rel}")
             ok = True
