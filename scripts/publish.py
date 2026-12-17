@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -64,17 +65,14 @@ def _bruno_set_var(path: Path, var: str, value: str) -> bool:
     """Port of _bruno.sh bruno_set_var."""
     text = path.read_text() if path.is_file() else ""
     lines = text.splitlines(keepends=True)
-    # find "- name: <var>" then set following "value:" line
     i = 0
     found = False
     while i < len(lines):
         if f"name: {var}" in lines[i]:
-            # find next value: line
             j = i + 1
             while j < len(lines) and "value:" not in lines[j]:
                 j += 1
             if j < len(lines):
-                # replace value
                 indent = lines[j][: len(lines[j]) - len(lines[j].lstrip())]
                 lines[j] = f"{indent}value: {value}\n"
                 found = True
@@ -83,6 +81,345 @@ def _bruno_set_var(path: Path, var: str, value: str) -> bool:
     if found:
         path.write_text("".join(lines))
     return found
+
+
+def _app_name_for_role(role: str) -> str:
+    if role == "-":
+        return ""
+    if role == "":
+        return f"ca-{BASE_NAME}-{ENVIRONMENT}"
+    return f"ca-{BASE_NAME}-{ENVIRONMENT}-{role}"
+
+
+def _parse_manifest(manifest) -> dict | None:
+    try:
+        return json.loads(manifest.read_text())
+    except json.JSONDecodeError:
+        error(f"Invalid container manifest: {manifest.relative_to(ROOT)}")
+        return None
+
+
+def _normalize_manifest(m: dict, name: str):
+    image = m.get("image") or name
+    context = m.get("context", ".")
+    dockerfile = m.get("dockerfile", "Dockerfile")
+    app_role = m.get("appRole", "-")
+    if app_role is None or app_role == "":
+        app_role = ""
+    if "appRole" not in m:
+        app_role = "-"
+    health_path = m.get("healthPath", "")
+    bruno_var = m.get("brunoVar", "")
+    if not image:
+        image = name
+    if not context:
+        context = "."
+    if not dockerfile:
+        dockerfile = "Dockerfile"
+    return image, context, dockerfile, app_role, health_path, bruno_var
+
+
+def _validate_manifest_fields(image, app_role, health_path, bruno_var, manifest) -> bool:
+    if not re.match(r"^[a-z0-9]+([._/-][a-z0-9]+)*$", image):
+        error(f"Invalid image name '{image}' in {manifest.relative_to(ROOT)}")
+        return False
+    if app_role not in ("-", "") and not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", app_role):
+        error(f"Invalid appRole '{app_role}' in {manifest.relative_to(ROOT)}")
+        return False
+    if health_path and not re.match(r"^/[\w/.-]*$", health_path):
+        error(f"Invalid healthPath '{health_path}'")
+        return False
+    if bruno_var and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", bruno_var):
+        error(f"Invalid brunoVar '{bruno_var}'")
+        return False
+    return True
+
+
+def _resolve_context(container_dir, context, dockerfile) -> Path | None:
+    context_path = (container_dir / context).resolve()
+    try:
+        context_path.relative_to(ROOT)
+    except ValueError:
+        error(f"Build context escapes {ROOT}")
+        return None
+    if not context_path.is_dir():
+        error(f"Build context '{context}' does not exist")
+        return None
+    if not (context_path / dockerfile).is_file():
+        error(f"Dockerfile '{dockerfile}' not found")
+        return None
+    return context_path
+
+
+def _process_manifest(manifest, only, seen_images):
+    """Validate one manifest; return collected tuple, 'skip', or None on error."""
+    container_dir = manifest.parent
+    name = container_dir.name
+    m = _parse_manifest(manifest)
+    if m is None:
+        return None
+    image, context, dockerfile, app_role, health_path, bruno_var = _normalize_manifest(m, name)
+
+    if image in seen_images:
+        error(f"Duplicate image '{image}'")
+        return None
+    if not _validate_manifest_fields(image, app_role, health_path, bruno_var, manifest):
+        return None
+    seen_images.add(image)
+
+    context_path = _resolve_context(container_dir, context, dockerfile)
+    if context_path is None:
+        return None
+
+    if only and name not in only and image not in only:
+        return "skip"
+
+    return name, image, context_path, dockerfile, app_role, health_path, bruno_var
+
+
+def _collect_entries(manifests, only, seen_images):
+    entries = []
+    for manifest in manifests:
+        processed = _process_manifest(manifest, only, seen_images)
+        if processed is None:
+            return None
+        if processed == "skip":
+            continue
+        entries.append(processed)
+    return entries
+
+
+def _collect_containers(only: list[str]) -> tuple | None:
+    """Discover and validate container manifests. Return collected lists or None on error."""
+    manifests: list[Path] = []
+    for pattern in ("*/container.json", "*/*/container.json"):
+        manifests.extend(sorted(ROOT.glob(pattern)))
+
+    seen_images: set = set()
+    entries = _collect_entries(manifests, only, seen_images)
+    if entries is None:
+        return None
+
+    dirs: list[str] = []
+    images: list[str] = []
+    contexts: list[Path] = []
+    dockerfiles: list[str] = []
+    app_roles: list[str] = []
+    health_paths: list[str] = []
+    bruno_vars: list[str] = []
+    for entry in entries:
+        name, image, context_path, dockerfile, app_role, health_path, bruno_var = entry
+        dirs.append(name)
+        images.append(image)
+        contexts.append(context_path)
+        dockerfiles.append(dockerfile)
+        app_roles.append(app_role)
+        health_paths.append(health_path)
+        bruno_vars.append(bruno_var)
+
+    if only and not dirs:
+        error(f"No container matched: {' '.join(only)}")
+        return None
+    if not dirs:
+        error(f"No containers discovered under {ROOT}")
+        return None
+
+    return dirs, images, contexts, dockerfiles, app_roles, health_paths, bruno_vars
+
+
+def _print_container_list(dirs, images, dockerfiles, app_roles, health_paths, bruno_vars) -> None:
+    for i, d in enumerate(dirs):
+        print(
+            f"  {d:12s} {images[i]:22s} {dockerfiles[i]:18s} "
+            f"{_app_name_for_role(app_roles[i]) or '<none>':22s} "
+            f"{health_paths[i] or '<none>':14s} "
+            f"{bruno_vars[i] or '<none>'}"
+        )
+
+
+def _dry_run_containers(dirs, contexts, dockerfiles, images, tag, image_tag) -> None:
+    for i in range(len(dirs)):
+        print(
+            f"  (cd {contexts[i]} && az acr build -r {SHARED_ACR_NAME} "
+            f"--file {dockerfiles[i]} -t {images[i]}:{tag} "
+            f"-t {images[i]}:{image_tag} .)"
+        )
+
+
+def _wait_for_health(url: str, max_attempts: int = 12) -> bool:
+    import re
+    import urllib.request
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if parsed.scheme != "https" or not re.match(r"^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$", host):
+        error(f"Refusing health check for unsafe URL: {url}")
+        return False
+    if "/" in host or "?" in host or "#" in host or "@" in host:
+        error(f"Refusing health check for unsafe URL: {url}")
+        return False
+    step(f"Waiting for {url} ...")
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=5) as resp:  # NOSONAR
+                if 200 <= resp.status < 400:
+                    success(f"  Healthy: {url}")
+                    return True
+        except Exception:
+            pass
+        warn(f"  Attempt {attempt}/{max_attempts} failed, retrying in 5s...")
+        time.sleep(5)
+    error(f"Health check failed after {max_attempts} attempts: {url}")
+    return False
+
+
+def _fetch_deployment_info() -> tuple[str, str] | None:
+    if not LAST_DEPLOYMENT_FILE.is_file():
+        error(f"No recorded deployment ({LAST_DEPLOYMENT_FILE}). Run provision-env first.")
+        return None
+    deployment_name_val = LAST_DEPLOYMENT_FILE.read_text().strip()
+    step("Fetching Bicep deployment outputs...")
+    out = None
+    try:
+        out = fetch_deployment_outputs(
+            deployment_name_val,
+            "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
+            2,
+        )
+    except Exception:
+        try:
+            out = fetch_deployment_outputs(
+                f"{deployment_name_val}-1",
+                "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
+                2,
+            )
+        except Exception:
+            error("Failed to fetch deployment outputs.")
+            return None
+    parts = out.split("\t")
+    registry = parts[0]
+    login_srv = parts[1] if len(parts) > 1 else ""
+    log_vars(f"REGISTRY={registry}", f"LOGIN_SERVER={login_srv}")
+    if login_server() != login_srv and login_srv:
+        error("Login server mismatch")
+        return None
+    return registry, login_srv
+
+
+def _update_container_apps(dirs, images, app_roles, health_paths, bruno_vars, image_tag) -> None:
+    r = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "group",
+            "show",
+            "--name",
+            RG_NAME,
+            "--query",
+            "properties.provisioningState",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0:
+        error(f"Resource group {RG_NAME} does not exist. Run provision-env first.")
+        return
+    if (r.stdout or "").strip() == "Deleting":
+        error("Resource group is still deleting.")
+        return
+
+    info_result = _fetch_deployment_info()
+    if info_result is None:
+        return
+    _registry, login_srv = info_result
+
+    bruno_dev_env = ROOT / "bruno" / "environments" / "dev.yml"
+    bruno_updated = False
+
+    bruno_updated = False
+
+    for i in range(len(dirs)):
+        updated = _update_one_app(
+            i,
+            images,
+            app_roles,
+            health_paths,
+            bruno_vars,
+            image_tag,
+            login_srv,
+            bruno_dev_env,
+        )
+        if updated:
+            bruno_updated = True
+
+    if bruno_updated:
+        success("Bruno dev environment updated.")
+    success("Container deployment completed successfully.")
+
+
+def _update_one_app(
+    i,
+    images,
+    app_roles,
+    health_paths,
+    bruno_vars,
+    image_tag,
+    login_srv,
+    bruno_dev_env,
+) -> bool:
+    app_role = app_roles[i]
+    if app_role == "-":
+        return False
+    app_name = _app_name_for_role(app_role)
+    r = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "containerapp",
+            "show",
+            "--name",
+            app_name,
+            "--resource-group",
+            RG_NAME,
+            "--query",
+            "properties.configuration.ingress.fqdn",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    app_fqdn = (r.stdout or "").strip()
+    if r.returncode != 0 or not app_fqdn:
+        warn(f"  Container App {app_name} not found or has no ingress; skipping {images[i]}")
+        return False
+    step(f"Deploying {app_name} ({login_srv}/{images[i]}:{image_tag})...")
+    run(
+        "az",
+        "containerapp",
+        "update",
+        "--name",
+        app_name,
+        "--resource-group",
+        RG_NAME,
+        "--image",
+        f"{login_srv}/{images[i]}:{image_tag}",
+    )
+    hp = health_paths[i]
+    if hp:
+        _wait_for_health(f"https://{app_fqdn}{hp}")
+    bv = bruno_vars[i]
+    bruno_updated = False
+    if bv and bruno_dev_env.is_file():
+        if _bruno_set_var(bruno_dev_env, bv, f"https://{app_fqdn}"):
+            success(f"  Bruno {bv} -> https://{app_fqdn}")
+            bruno_updated = True
+        else:
+            warn(f"  Bruno variable '{bv}' not found")
+    elif bv:
+        warn("  Bruno dev environment not found")
+    return bruno_updated
 
 
 # ---------------------------------------------------------------------------
@@ -98,129 +435,21 @@ def publish_containers(
     init_command_log("publish-containers")
     only = only or []
 
-    # discover manifests
-    manifests: list[Path] = []
-    for pattern in ("*/container.json", "*/*/container.json"):
-        manifests.extend(sorted(ROOT.glob(pattern)))
-
-    dirs: list[str] = []
-    images: list[str] = []
-    contexts: list[Path] = []
-    dockerfiles: list[str] = []
-    app_roles: list[str] = []
-    health_paths: list[str] = []
-    bruno_vars: list[str] = []
-    seen_images: set = set()
-
-    import re
-
-    for manifest in manifests:
-        container_dir = manifest.parent
-        name = container_dir.name
-        try:
-            m = json.loads(manifest.read_text())
-        except json.JSONDecodeError:
-            error(f"Invalid container manifest: {manifest.relative_to(ROOT)}")
-            return 1
-        image = m.get("image") or name
-        context = m.get("context", ".")
-        dockerfile = m.get("dockerfile", "Dockerfile")
-        app_role = m.get("appRole", "-")
-        if app_role is None or app_role == "":
-            app_role = ""  # primary app
-        # manifest uses "" for primary; bash uses "" (empty) for primary, "-" for no app
-        # normalize: None -> "-", keep "" as primary
-        if "appRole" not in m:
-            app_role = "-"
-        health_path = m.get("healthPath", "")
-        bruno_var = m.get("brunoVar", "")
-
-        if not image:
-            image = name
-        if not context:
-            context = "."
-        if not dockerfile:
-            dockerfile = "Dockerfile"
-
-        # validate image name
-        if not re.match(r"^[a-z0-9]+([._/-][a-z0-9]+)*$", image):
-            error(f"Invalid image name '{image}' in {manifest.relative_to(ROOT)}")
-            return 1
-        if image in seen_images:
-            error(f"Duplicate image '{image}'")
-            return 1
-        seen_images.add(image)
-
-        if app_role not in ("-", "") and not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", app_role):
-            error(f"Invalid appRole '{app_role}' in {manifest.relative_to(ROOT)}")
-            return 1
-        if health_path and not re.match(r"^/[A-Za-z0-9/._-]*$", health_path):
-            error(f"Invalid healthPath '{health_path}'")
-            return 1
-        if bruno_var and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", bruno_var):
-            error(f"Invalid brunoVar '{bruno_var}'")
-            return 1
-
-        context_path = (container_dir / context).resolve()
-        try:
-            context_path.relative_to(ROOT)
-        except ValueError:
-            error(f"Build context escapes {ROOT}")
-            return 1
-        if not context_path.is_dir():
-            error(f"Build context '{context}' does not exist")
-            return 1
-        if not (context_path / dockerfile).is_file():
-            error(f"Dockerfile '{dockerfile}' not found")
-            return 1
-
-        if only:
-            if name not in only and image not in only:
-                continue
-
-        dirs.append(name)
-        images.append(image)
-        contexts.append(context_path)
-        dockerfiles.append(dockerfile)
-        app_roles.append(app_role)
-        health_paths.append(health_path)
-        bruno_vars.append(bruno_var)
-
-    if only and not dirs:
-        error(f"No container matched: {' '.join(only)}")
+    collected = _collect_containers(only)
+    if collected is None:
         return 1
-    if not dirs:
-        error(f"No containers discovered under {ROOT}")
-        return 1
+    dirs, images, contexts, dockerfiles, app_roles, health_paths, bruno_vars = collected
 
     success(f"Discovered {len(dirs)} container(s): {' '.join(dirs)}")
 
-    def app_name_for_role(role: str) -> str:
-        if role == "-":
-            return ""
-        if role == "":
-            return f"ca-{BASE_NAME}-{ENVIRONMENT}"
-        return f"ca-{BASE_NAME}-{ENVIRONMENT}-{role}"
-
     if list_only:
-        for i, d in enumerate(dirs):
-            print(
-                f"  {d:12s} {images[i]:22s} {dockerfiles[i]:18s} "
-                f"{app_name_for_role(app_roles[i]) or '<none>':22s} "
-                f"{health_paths[i] or '<none>':14s} "
-                f"{bruno_vars[i] or '<none>'}"
-            )
+        _print_container_list(dirs, images, dockerfiles, app_roles, health_paths, bruno_vars)
         return 0
 
     image_tag = f"{ENVIRONMENT}-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-publish"
 
     if dry_run:
-        for i in range(len(dirs)):
-            print(
-                f"  (cd {contexts[i]} && az acr build -r {SHARED_ACR_NAME} "
-                f"--file {dockerfiles[i]} -t {images[i]}:{tag} "
-                f"-t {images[i]}:{image_tag} .)"
-            )
+        _dry_run_containers(dirs, contexts, dockerfiles, images, tag, image_tag)
         return 0
 
     run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
@@ -251,132 +480,7 @@ def publish_containers(
         success("Run with --update-apps to update Container Apps and run health checks.")
         return 0
 
-    # update apps
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "group",
-            "show",
-            "--name",
-            RG_NAME,
-            "--query",
-            "properties.provisioningState",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if r.returncode != 0:
-        error(f"Resource group {RG_NAME} does not exist. Run provision-env first.")
-        return 1
-    if (r.stdout or "").strip() == "Deleting":
-        error("Resource group is still deleting.")
-        return 1
-
-    if not LAST_DEPLOYMENT_FILE.is_file():
-        error(f"No recorded deployment ({LAST_DEPLOYMENT_FILE}). Run provision-env first.")
-        return 1
-    deployment_name_val = LAST_DEPLOYMENT_FILE.read_text().strip()
-
-    step("Fetching Bicep deployment outputs...")
-    try:
-        out = fetch_deployment_outputs(
-            deployment_name_val,
-            "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
-            2,
-        )
-    except Exception:
-        # try with -1 suffix like bash
-        try:
-            out = fetch_deployment_outputs(
-                f"{deployment_name_val}-1",
-                "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
-                2,
-            )
-        except Exception:
-            error("Failed to fetch deployment outputs.")
-            return 1
-    parts = out.split("\t")
-    registry = parts[0]
-    login_srv = parts[1] if len(parts) > 1 else ""
-    log_vars(f"REGISTRY={registry}", f"LOGIN_SERVER={login_srv}")
-    if login_server() != login_srv and login_srv:
-        error("Login server mismatch")
-        return 1
-
-    def wait_for_health(url: str, max_attempts: int = 12) -> bool:
-        step(f"Waiting for {url} ...")
-        for attempt in range(1, max_attempts + 1):
-            rr = subprocess.run(  # NOSONAR
-                ["curl", "-sSf", "--max-time", "5", "-o", "/dev/null", url]
-            )
-            if rr.returncode == 0:
-                success(f"  Healthy: {url}")
-                return True
-            warn(f"  Attempt {attempt}/{max_attempts} failed, retrying in 5s...")
-            time.sleep(5)
-        error(f"Health check failed after {max_attempts} attempts: {url}")
-        return False
-
-    bruno_dev_env = ROOT / "bruno" / "environments" / "dev.yml"
-    bruno_updated = False
-
-    for i in range(len(dirs)):
-        app_role = app_roles[i]
-        if app_role == "-":
-            continue
-        app_name = app_name_for_role(app_role)
-        # fetch fqdn
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "containerapp",
-                "show",
-                "--name",
-                app_name,
-                "--resource-group",
-                RG_NAME,
-                "--query",
-                "properties.configuration.ingress.fqdn",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        app_fqdn = (r.stdout or "").strip()
-        if r.returncode != 0 or not app_fqdn:
-            warn(f"  Container App {app_name} not found or has no ingress; skipping {images[i]}")
-            continue
-        step(f"Deploying {app_name} ({login_srv}/{images[i]}:{image_tag})...")
-        run(
-            "az",
-            "containerapp",
-            "update",
-            "--name",
-            app_name,
-            "--resource-group",
-            RG_NAME,
-            "--image",
-            f"{login_srv}/{images[i]}:{image_tag}",
-        )
-        hp = health_paths[i]
-        if hp:
-            wait_for_health(f"https://{app_fqdn}{hp}")
-        bv = bruno_vars[i]
-        if bv and bruno_dev_env.is_file():
-            if _bruno_set_var(bruno_dev_env, bv, f"https://{app_fqdn}"):
-                success(f"  Bruno {bv} -> https://{app_fqdn}")
-                bruno_updated = True
-            else:
-                warn(f"  Bruno variable '{bv}' not found")
-        elif bv:
-            warn("  Bruno dev environment not found")
-
-    if bruno_updated:
-        success("Bruno dev environment updated.")
-    success("Container deployment completed successfully.")
+    _update_container_apps(dirs, images, app_roles, health_paths, bruno_vars, image_tag)
     return 0
 
 
@@ -524,6 +628,40 @@ def publish_bff(outputs_path: str | None = None) -> int:
     return 0
 
 
+def _deploy_remote(app: str, storage_account: str, root: Path) -> None:
+    if not storage_account:
+        info(f"Skipping remote {app} upload: storage not set")
+        return
+    step(f"Building remote {app}...")
+    subprocess.run(  # NOSONAR
+        ["pnpm", "exec", "nx", "build", app],
+        cwd=str(root),
+        check=True,
+        env={**os.environ, "CI": "true"},
+    )
+    step(f"Uploading remote {app} to $web/remotes/{app}...")
+    subprocess.run(  # NOSONAR
+        [
+            "az",
+            "storage",
+            "blob",
+            "upload-batch",
+            "--account-name",
+            storage_account,
+            "--auth-mode",
+            "login",
+            "--destination",
+            "$web",
+            "--destination-path",
+            f"remotes/{app}",
+            "--source",
+            str(root / "dist" / "apps" / app / "browser"),
+            "--overwrite",
+        ],
+        check=True,
+    )
+
+
 def publish_web(outputs_path: str | None = None) -> int:
     init_command_log("publish-web")
     if outputs_path:
@@ -597,143 +735,124 @@ def publish_web(outputs_path: str | None = None) -> int:
         if web_endpoint:
             remotes_base_url = web_endpoint.rstrip("/") + "/remotes"
 
-    def deploy_remote(app: str) -> None:
-        if not storage_account:
-            info(f"Skipping remote {app} upload: storage not set")
-            return
-        step(f"Building remote {app}...")
-        subprocess.run(  # NOSONAR
-            ["pnpm", "exec", "nx", "build", app],
-            cwd=str(ROOT),
-            check=True,
-            env={**os.environ, "CI": "true"},
-        )
-        step(f"Uploading remote {app} to $web/remotes/{app}...")
-        subprocess.run(  # NOSONAR
-            [
-                "az",
-                "storage",
-                "blob",
-                "upload-batch",
-                "--account-name",
-                storage_account,
-                "--auth-mode",
-                "login",
-                "--destination",
-                "$web",
-                "--destination-path",
-                f"remotes/{app}",
-                "--source",
-                str(ROOT / "dist" / "apps" / app / "browser"),
-                "--overwrite",
-            ],
-            check=True,
-        )
-
     if apps_to_deploy == "all" or "web-shell" in apps_to_deploy:
-        step("Acquiring SWA token...")
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "staticwebapp",
-                "secrets",
-                "list",
-                "--name",
-                f"web-{BASE_NAME}",
-                "--resource-group",
-                RG_NAME,
-                "--query",
-                "properties.apiKey",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+        _deploy_web_shell(
+            base_name=BASE_NAME,
+            rg_name=RG_NAME,
+            remotes_base_url=remotes_base_url,
+            data=data,
+            root=ROOT,
         )
-        token = (r.stdout or "").strip()
-        step("Building web-shell...")
-        subprocess.run(  # NOSONAR
-            ["pnpm", "exec", "nx", "build", "web-shell"],
-            cwd=str(ROOT),
-            check=True,
-            env={**os.environ, "CI": "true"},
-        )
-        shell_dist = ROOT / "dist" / "apps" / "web-shell" / "browser"
-        manifest = shell_dist / "federation.manifest.prod.json"
-        if remotes_base_url and manifest.is_file():
-            content = manifest.read_text()
-            content = content.replace("__REMOTES_BASE_URL__", remotes_base_url)
-            (shell_dist / "federation.manifest.json").write_text(content)
-        step("Deploying web-shell to Azure Static Web Apps...")
-        subprocess.run(  # NOSONAR
-            [
-                "npx",
-                "-y",
-                "@azure/static-web-apps-cli",
-                "deploy",
-                str(shell_dist),
-                "--deployment-token",
-                token,
-                "--env",
-                "production",
-            ],
-            check=True,
-        )
-        bff_app_name = data.get("bff", {}).get("functionAppName", "")
-        if bff_app_name:
-            step("Linking BFF as bring-your-own API...")
-            r1 = subprocess.run(  # NOSONAR
-                ["az", "account", "show", "--query", "id", "-o", "tsv"],
-                capture_output=True,
-                text=True,
-            )
-            sub_id = (r1.stdout or "").strip()
-            bff_resource_id = (
-                f"/subscriptions/{sub_id}/resourceGroups/{RG_NAME}"
-                f"/providers/Microsoft.Web/sites/{bff_app_name}"
-            )
-            r2 = subprocess.run(  # NOSONAR
-                [
-                    "az",
-                    "staticwebapp",
-                    "show",
-                    "--name",
-                    f"web-{BASE_NAME}",
-                    "--resource-group",
-                    RG_NAME,
-                    "--query",
-                    "location",
-                    "-o",
-                    "tsv",
-                ],
-                capture_output=True,
-                text=True,
-            )
-            region = (r2.stdout or "").strip()
-            subprocess.run(  # NOSONAR
-                [
-                    "az",
-                    "staticwebapp",
-                    "backends",
-                    "link",
-                    "--name",
-                    f"web-{BASE_NAME}",
-                    "--resource-group",
-                    RG_NAME,
-                    "--backend-resource-id",
-                    bff_resource_id,
-                    "--backend-region",
-                    region,
-                ],
-                check=True,
-            )
 
     for remote in remotes:
         if apps_to_deploy == "all" or remote in apps_to_deploy:
-            deploy_remote(remote)
+            _deploy_remote(remote, storage_account, ROOT)
 
     print("Published web micro-frontends")
     return 0
+
+
+def _deploy_web_shell(base_name, rg_name, remotes_base_url, data, root) -> None:
+    step("Acquiring SWA token...")
+    r = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "staticwebapp",
+            "secrets",
+            "list",
+            "--name",
+            f"web-{base_name}",
+            "--resource-group",
+            rg_name,
+            "--query",
+            "properties.apiKey",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    token = (r.stdout or "").strip()
+    step("Building web-shell...")
+    subprocess.run(  # NOSONAR
+        ["pnpm", "exec", "nx", "build", "web-shell"],
+        cwd=str(root),
+        check=True,
+        env={**os.environ, "CI": "true"},
+    )
+    shell_dist = root / "dist" / "apps" / "web-shell" / "browser"
+    manifest = shell_dist / "federation.manifest.prod.json"
+    if remotes_base_url and manifest.is_file():
+        content = manifest.read_text()
+        content = content.replace("__REMOTES_BASE_URL__", remotes_base_url)
+        (shell_dist / "federation.manifest.json").write_text(content)
+    step("Deploying web-shell to Azure Static Web Apps...")
+    subprocess.run(  # NOSONAR
+        [
+            "npx",
+            "-y",
+            "@azure/static-web-apps-cli",
+            "deploy",
+            str(shell_dist),
+            "--deployment-token",
+            token,
+            "--env",
+            "production",
+        ],
+        check=True,
+    )
+    bff_app_name = data.get("bff", {}).get("functionAppName", "")
+    if bff_app_name:
+        _link_bff(base_name, rg_name, bff_app_name)
+
+
+def _link_bff(base_name, rg_name, bff_app_name) -> None:
+    step("Linking BFF as bring-your-own API...")
+    r1 = subprocess.run(  # NOSONAR
+        ["az", "account", "show", "--query", "id", "-o", "tsv"],
+        capture_output=True,
+        text=True,
+    )
+    sub_id = (r1.stdout or "").strip()
+    bff_resource_id = (
+        f"/subscriptions/{sub_id}/resourceGroups/{rg_name}"
+        f"/providers/Microsoft.Web/sites/{bff_app_name}"
+    )
+    r2 = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "staticwebapp",
+            "show",
+            "--name",
+            f"web-{base_name}",
+            "--resource-group",
+            rg_name,
+            "--query",
+            "location",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    region = (r2.stdout or "").strip()
+    subprocess.run(  # NOSONAR
+        [
+            "az",
+            "staticwebapp",
+            "backends",
+            "link",
+            "--name",
+            f"web-{base_name}",
+            "--resource-group",
+            rg_name,
+            "--backend-resource-id",
+            bff_resource_id,
+            "--backend-region",
+            region,
+        ],
+        check=True,
+    )
 
 
 def publish_all() -> int:

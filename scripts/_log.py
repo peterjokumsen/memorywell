@@ -220,46 +220,55 @@ def log_cmd(*args) -> None:
             f.write(f"+ {cmd}\n")
 
 
+def _run_simple(cmd, kwargs):
+    """Run without log capture, honouring verbose mode."""
+    if _VERBOSE:
+        result = subprocess.run(cmd, **kwargs)
+        return result.returncode
+    result = subprocess.run(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        **{k: v for k, v in kwargs.items() if k not in ("stdout", "stderr")},
+    )
+    return result.returncode
+
+
+def _write_log(path, data, stream):
+    if not path or not data:
+        return
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(data)
+    if _VERBOSE:
+        stream.write(data)
+
+
+def _run_capturing(cmd, kwargs):
+    """Run capturing stdout/stderr into the configured log files."""
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        **{k: v for k, v in kwargs.items() if k not in ("stdout", "stderr")},
+    )
+    out, err = proc.communicate()
+    rc = proc.returncode
+    _write_log(STDOUT_LOG, out, sys.stdout)
+    _write_log(STDERR_LOG, err, sys.stderr)
+    return rc
+
+
 def run(*args, **kwargs) -> int:
     """Run a command, logging like bash run(). Returns exit code."""
     log_cmd(*args)
     cmd = list(args)
     try:
         if not (STDOUT_LOG or STDERR_LOG):
-            if _VERBOSE:
-                result = subprocess.run(cmd, **kwargs)
-                rc = result.returncode
-            else:
-                result = subprocess.run(
-                    cmd,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    **{k: v for k, v in kwargs.items() if k not in ("stdout", "stderr")},
-                )
-                rc = result.returncode
+            rc = _run_simple(cmd, kwargs)
         else:
-            # capture stdout/stderr to logs while keeping console behaviour
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                **{k: v for k, v in kwargs.items() if k not in ("stdout", "stderr")},
-            )
-            out, err = proc.communicate()
-            rc = proc.returncode
-            if STDOUT_LOG and out:
-                Path(STDOUT_LOG).parent.mkdir(parents=True, exist_ok=True)
-                with open(STDOUT_LOG, "a", encoding="utf-8") as f:
-                    f.write(out)
-                if _VERBOSE:
-                    sys.stdout.write(out)
-            if STDERR_LOG and err:
-                Path(STDERR_LOG).parent.mkdir(parents=True, exist_ok=True)
-                with open(STDERR_LOG, "a", encoding="utf-8") as f:
-                    f.write(err)
-                if _VERBOSE:
-                    sys.stderr.write(err)
+            rc = _run_capturing(cmd, kwargs)
         if rc != 0 and not _VERBOSE:
             _log_stderr(f"+ {_LAST_CMD}")
         return rc

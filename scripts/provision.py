@@ -64,6 +64,9 @@ from _log import (  # noqa: E402
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
 
 
+PROV_STATE_QUERY = "properties.provisioningState"
+
+
 def _load_outputs() -> dict[str, Any]:
     if OUTPUTS_FILE.is_file():
         try:
@@ -112,28 +115,7 @@ def _shared_deployment_name() -> str:
     return name
 
 
-def provision_shared(action: str, bicep_only: bool) -> int:
-    init_command_log("provision-shared")
-    shared_dep = _shared_deployment_name()
-
-    _run_az_account_set()
-
-    step(f"Checking shared resource group {SHARED_RG_NAME} state...")
-    try:
-        rc = run_hide_stderr(
-            "az",
-            "group",
-            "show",
-            "--name",
-            SHARED_RG_NAME,
-            "--query",
-            "properties.provisioningState",
-            "-o",
-            "tsv",
-        )
-    except Exception:
-        rc = 1
-    # capture output
+def _shared_rg_state() -> str:
     r = subprocess.run(  # NOSONAR
         [
             "az",
@@ -142,15 +124,85 @@ def provision_shared(action: str, bicep_only: bool) -> int:
             "--name",
             SHARED_RG_NAME,
             "--query",
-            "properties.provisioningState",
+            PROV_STATE_QUERY,
             "-o",
             "tsv",
         ],
         capture_output=True,
         text=True,
     )
-    shared_state = (r.stdout or "").strip() if r.returncode == 0 else "absent"
-    if r.returncode == 0:
+    return (r.stdout or "").strip() if r.returncode == 0 else "absent"
+
+
+def _wait_for_shared_deployment(shared_dep: str, max_attempts: int = 60) -> int:
+    attempt = 1
+    while True:
+        r = subprocess.run(  # NOSONAR
+            [
+                "az",
+                "deployment",
+                "sub",
+                "show",
+                "--name",
+                shared_dep,
+                "--query",
+                PROV_STATE_QUERY,
+                "-o",
+                "tsv",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        state = (r.stdout or "").strip()
+        if state == "Succeeded":
+            success(f"Shared deployment {shared_dep} succeeded.")
+            return 0
+        if state in ("Failed", "Canceled"):
+            error(f"Shared deployment {shared_dep} ended with state: {state}.")
+            run_hide_stderr(
+                "az",
+                "deployment",
+                "sub",
+                "show",
+                "--name",
+                shared_dep,
+                "--query",
+                "properties.error",
+                "-o",
+                "json",
+            )
+            return 1
+        if attempt >= max_attempts:
+            error("Shared deployment not Succeeded after checks: " + str(max_attempts))
+            return 1
+        warn(f"Attempt {attempt}/{max_attempts}: state is {state or 'unknown'}, retrying in 60s...")
+        time.sleep(15)
+        attempt += 1
+
+
+def provision_shared(action: str, bicep_only: bool) -> int:
+    init_command_log("provision-shared")
+    shared_dep = _shared_deployment_name()
+
+    _run_az_account_set()
+
+    step(f"Checking shared resource group {SHARED_RG_NAME} state...")
+    try:
+        run_hide_stderr(
+            "az",
+            "group",
+            "show",
+            "--name",
+            SHARED_RG_NAME,
+            "--query",
+            PROV_STATE_QUERY,
+            "-o",
+            "tsv",
+        )
+    except Exception:
+        pass
+    shared_state = _shared_rg_state()
+    if shared_state != "absent":
         success(f"Resource group {SHARED_RG_NAME} exists (provisioningState: {shared_state}).")
         if shared_state == "Deleting":
             error(f"Shared RG {SHARED_RG_NAME} still deleting (ACR purge can take minutes).")
@@ -196,50 +248,9 @@ def provision_shared(action: str, bicep_only: bool) -> int:
         return 0
 
     step(f"Waiting for shared deployment {shared_dep} to succeed...")
-    attempt = 1
-    max_attempts = 60
-    while True:
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "deployment",
-                "sub",
-                "show",
-                "--name",
-                shared_dep,
-                "--query",
-                "properties.provisioningState",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        state = (r.stdout or "").strip()
-        if state == "Succeeded":
-            success(f"Shared deployment {shared_dep} succeeded.")
-            break
-        if state in ("Failed", "Canceled"):
-            error(f"Shared deployment {shared_dep} ended with state: {state}.")
-            run_hide_stderr(
-                "az",
-                "deployment",
-                "sub",
-                "show",
-                "--name",
-                shared_dep,
-                "--query",
-                "properties.error",
-                "-o",
-                "json",
-            )
-            return 1
-        if attempt >= max_attempts:
-            error("Shared deployment not Succeeded after checks: " + str(max_attempts))
-            return 1
-        warn(f"Attempt {attempt}/{max_attempts}: state is {state or 'unknown'}, retrying in 60s...")
-        time.sleep(15)
-        attempt += 1
+    rc = _wait_for_shared_deployment(shared_dep)
+    if rc != 0:
+        return rc
 
     out = fetch_deployment_outputs(
         shared_dep,
@@ -262,7 +273,6 @@ def provision_shared(action: str, bicep_only: bool) -> int:
 # ---------------------------------------------------------------------------
 def provision_foundation(action: str) -> int:
     init_command_log("provision-foundation")
-    dep_name = deployment_name() + "-foundation"  # careful: foundation uses its own
     # Actually bash uses DEPLOYMENT_NAME-foundation where DEPLOYMENT_NAME is deployment_name()
     base_dep = deployment_name()
     dep_name = f"{base_dep}-foundation"
@@ -278,7 +288,7 @@ def provision_foundation(action: str) -> int:
             "--name",
             RG_NAME,
             "--query",
-            "properties.provisioningState",
+            PROV_STATE_QUERY,
             "-o",
             "tsv",
         ],
@@ -299,7 +309,6 @@ def provision_foundation(action: str) -> int:
     step(f"Ensuring resource group {RG_NAME} exists...")
     if rg_state == "absent":
         run("az", "group", "create", "--name", RG_NAME, "--location", LOCATION)
-        rg_state = "Created"
 
     step(f"Granting Key Vault write access in {RG_NAME}...")
     kv_writer = "Key Vault Secrets Officer"
@@ -682,10 +691,7 @@ def provision_containerapp(action: str) -> int:
 ENV_SUBSTEPS = ("foundation", "databases", "functions", "eventgrid", "containerapp")
 
 
-def provision_env(action: str, bicep_only: bool, deployment_mode: str, only: str | None) -> int:
-    init_command_log("provision-env")
-
-    # validate
+def _validate_env_args(action: str, deployment_mode: str, bicep_only: bool) -> int | None:
     if action not in ("create", "what-if"):
         error(f"Invalid --action: {action} (expected create or what-if)")
         return 1
@@ -695,10 +701,72 @@ def provision_env(action: str, bicep_only: bool, deployment_mode: str, only: str
     if bicep_only and action == "what-if":
         error("--bicep-only is not compatible with --action what-if")
         return 1
+    return None
+
+
+def _step_databases(action, deployment_mode, only, completed, bicep_only):
+    if not (deployment_mode in ("all", "databases") and (not only or only == "databases")):
+        return None
+    step("provision-databases")
+    rc = provision_databases(action)
+    if rc != 0:
+        _report_failure(rc, completed, "provision-databases")
+        return rc
+    completed.append("provision-databases")
+    return 0
+
+
+def _step_functions(action, deployment_mode, only, completed, bicep_only):
+    if not (deployment_mode in ("all", "container-apps") and (not only or only == "functions")):
+        return None
+    step("provision-functions")
+    rc = provision_functions(action)
+    if rc != 0:
+        _report_failure(rc, completed, "provision-functions")
+        return rc
+    if action == "create" and not bicep_only:
+        step("publish-functions")
+        info("Functions/BFF publication is handled by publish.py; skipping inline.")
+    completed.append("provision-functions + publish-functions")
+    return 0
+
+
+def _step_eventgrid(action, deployment_mode, only, completed, bicep_only):
+    if not (deployment_mode in ("all", "container-apps") and (not only or only == "eventgrid")):
+        return None
+    step("provision-eventgrid")
+    rc = provision_eventgrid(action)
+    if rc != 0:
+        _report_failure(rc, completed, "provision-eventgrid")
+        return rc
+    completed.append("provision-eventgrid")
+    return 0
+
+
+def _step_containerapp(action, deployment_mode, only, completed, bicep_only):
+    if not (deployment_mode in ("all", "container-apps") and (not only or only == "containerapp")):
+        return None
+    step("provision-containerapp")
+    rc = provision_containerapp(action)
+    if rc != 0:
+        _report_failure(rc, completed, "provision-containerapp")
+        return rc
+    if action == "create" and not bicep_only:
+        step("publish-web")
+        info("Web publication is handled by publish.py; skipping inline.")
+    completed.append("provision-containerapp + publish-web")
+    return 0
+
+
+def provision_env(action: str, bicep_only: bool, deployment_mode: str, only: str | None) -> int:
+    init_command_log("provision-env")
+
+    rc = _validate_env_args(action, deployment_mode, bicep_only)
+    if rc is not None:
+        return rc
 
     _run_az_account_set()
 
-    # foundation always
     step("provision-foundation")
     rc = provision_foundation(action)
     if rc != 0:
@@ -706,47 +774,10 @@ def provision_env(action: str, bicep_only: bool, deployment_mode: str, only: str
 
     completed: list[str] = ["provision-foundation"]
 
-    # databases
-    if (deployment_mode in ("all", "databases")) and (not only or only == "databases"):
-        step("provision-databases")
-        rc = provision_databases(action)
-        if rc != 0:
-            _report_failure(rc, completed, "provision-databases")
-            return rc
-        completed.append("provision-databases")
-
-    # functions
-    if (deployment_mode in ("all", "container-apps")) and (not only or only == "functions"):
-        step("provision-functions")
-        rc = provision_functions(action)
-        if rc != 0:
-            _report_failure(rc, completed, "provision-functions")
-            return rc
-        if action == "create" and not bicep_only:
-            step("publish-functions")
-            info("Functions/BFF publication is handled by publish.py; skipping inline.")
-        completed.append("provision-functions + publish-functions")
-
-    # eventgrid
-    if (deployment_mode in ("all", "container-apps")) and (not only or only == "eventgrid"):
-        step("provision-eventgrid")
-        rc = provision_eventgrid(action)
-        if rc != 0:
-            _report_failure(rc, completed, "provision-eventgrid")
-            return rc
-        completed.append("provision-eventgrid")
-
-    # containerapp
-    if (deployment_mode in ("all", "container-apps")) and (not only or only == "containerapp"):
-        step("provision-containerapp")
-        rc = provision_containerapp(action)
-        if rc != 0:
-            _report_failure(rc, completed, "provision-containerapp")
-            return rc
-        if action == "create" and not bicep_only:
-            step("publish-web")
-            info("Web publication is handled by publish.py; skipping inline.")
-        completed.append("provision-containerapp + publish-web")
+    for step_fn in (_step_databases, _step_functions, _step_eventgrid, _step_containerapp):
+        r = step_fn(action, deployment_mode, only, completed, bicep_only)
+        if r is not None and r != 0:
+            return r
 
     success(f"Provisioning complete. Outputs: {OUTPUTS_FILE}")
     return 0
