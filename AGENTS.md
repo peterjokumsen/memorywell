@@ -67,6 +67,14 @@ authoritative document rather than duplicating rules here.
 - **Do not edit/commit:** `pnpm-lock.yaml`, `package-lock.json`, generated
   types, `__pycache__`, build artifacts, or `.env` / secrets.
 
+## Sub-Agent Delegation (OpenCode)
+
+- Keep code edits (.NET, Angular, Python, Bicep) in the primary `build` agent.
+- Use `@nx-explorer` only when tracing cross-project dependencies or DTO contracts across multiple apps/libs.
+- Use `@nx-verifier` after multi-file changes to run `nx affected` checks.
+- Use `@bicep-checker` whenever `.bicep` or `.bicepparam` files are added or modified.
+- Use `@reviewer` only when explicitly requested before a commit/PR.
+
 <!-- nx configuration start-->
 <!-- Leave the start & end comments to automatically receive updates. -->
 
