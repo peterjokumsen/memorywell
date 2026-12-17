@@ -155,11 +155,28 @@ def _process_manifest(manifest, only, seen_images):
     return name, image, context_path, dockerfile, app_role, health_path, bruno_var
 
 
+def _collect_entries(manifests, only, seen_images):
+    entries = []
+    for manifest in manifests:
+        processed = _process_manifest(manifest, only, seen_images)
+        if processed is None:
+            return None
+        if processed == "skip":
+            continue
+        entries.append(processed)
+    return entries
+
+
 def _collect_containers(only: list[str]) -> tuple | None:
     """Discover and validate container manifests. Return collected lists or None on error."""
     manifests: list[Path] = []
     for pattern in ("*/container.json", "*/*/container.json"):
         manifests.extend(sorted(ROOT.glob(pattern)))
+
+    seen_images: set = set()
+    entries = _collect_entries(manifests, only, seen_images)
+    if entries is None:
+        return None
 
     dirs: list[str] = []
     images: list[str] = []
@@ -168,15 +185,8 @@ def _collect_containers(only: list[str]) -> tuple | None:
     app_roles: list[str] = []
     health_paths: list[str] = []
     bruno_vars: list[str] = []
-    seen_images: set = set()
-
-    for manifest in manifests:
-        processed = _process_manifest(manifest, only, seen_images)
-        if processed is None:
-            return None
-        if processed == "skip":
-            continue
-        name, image, context_path, dockerfile, app_role, health_path, bruno_var = processed
+    for entry in entries:
+        name, image, context_path, dockerfile, app_role, health_path, bruno_var = entry
         dirs.append(name)
         images.append(image)
         contexts.append(context_path)
@@ -296,7 +306,6 @@ def _update_container_apps(dirs, images, app_roles, health_paths, bruno_vars, im
     for i in range(len(dirs)):
         updated = _update_one_app(
             i,
-            dirs,
             images,
             app_roles,
             health_paths,
@@ -315,7 +324,6 @@ def _update_container_apps(dirs, images, app_roles, health_paths, bruno_vars, im
 
 def _update_one_app(
     i,
-    dirs,
     images,
     app_roles,
     health_paths,
@@ -435,9 +443,7 @@ def publish_containers(
         success("Run with --update-apps to update Container Apps and run health checks.")
         return 0
 
-    _update_container_apps(
-        dirs, images, contexts, dockerfiles, app_roles, health_paths, bruno_vars, image_tag
-    )
+    _update_container_apps(dirs, images, app_roles, health_paths, bruno_vars, image_tag)
     return 0
 
 
@@ -692,44 +698,10 @@ def publish_web(outputs_path: str | None = None) -> int:
         if web_endpoint:
             remotes_base_url = web_endpoint.rstrip("/") + "/remotes"
 
-    def deploy_remote(app: str) -> None:
-        if not storage_account:
-            info(f"Skipping remote {app} upload: storage not set")
-            return
-        step(f"Building remote {app}...")
-        subprocess.run(  # NOSONAR
-            ["pnpm", "exec", "nx", "build", app],
-            cwd=str(ROOT),
-            check=True,
-            env={**os.environ, "CI": "true"},
-        )
-        step(f"Uploading remote {app} to $web/remotes/{app}...")
-        subprocess.run(  # NOSONAR
-            [
-                "az",
-                "storage",
-                "blob",
-                "upload-batch",
-                "--account-name",
-                storage_account,
-                "--auth-mode",
-                "login",
-                "--destination",
-                "$web",
-                "--destination-path",
-                f"remotes/{app}",
-                "--source",
-                str(ROOT / "dist" / "apps" / app / "browser"),
-                "--overwrite",
-            ],
-            check=True,
-        )
-
     if apps_to_deploy == "all" or "web-shell" in apps_to_deploy:
         _deploy_web_shell(
             base_name=BASE_NAME,
             rg_name=RG_NAME,
-            storage_account=storage_account,
             remotes_base_url=remotes_base_url,
             data=data,
             root=ROOT,
