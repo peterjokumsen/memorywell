@@ -27,12 +27,100 @@ ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / ".env.example"
 TARGET = ROOT / ".env"
 
+REQUIRED_KEYS = (
+    "BASE_NAME",
+    "ENVIRONMENT",
+    "LOCATION",
+    "SUBSCRIPTION_ID",
+    "POSTGRES_ADMIN_PASSWORD",
+    "DEVELOPER_OBJECT_ID",
+)
+
 
 def example_value(key: str) -> str:
     for line in EXAMPLE.read_text().splitlines():
         if line.startswith(key + "="):
             return line[len(key) + 1 :]
     return ""
+
+
+def _validate_example() -> bool:
+    lines = EXAMPLE.read_text().splitlines()
+    for key in REQUIRED_KEYS:
+        if not any(line.startswith(key + "=") for line in lines):
+            error(f"{EXAMPLE} is missing {key}=; update the template first.")
+            return False
+    return True
+
+
+def _resolve_subscription() -> str | None:
+    step("Resolving subscription...")
+    r = subprocess.run(
+        ["az", "account", "show", "--query", "id", "-o", "tsv"], capture_output=True, text=True
+    )
+    subscription_id = (r.stdout or "").strip()
+    if r.returncode != 0 or not subscription_id:
+        error("Could not read the current subscription. Run 'az login' first.")
+        return None
+    success(f"  Subscription: {subscription_id}")
+    return subscription_id
+
+
+def _resolve_developer_oid() -> str:
+    step("Resolving signed-in user for Cosmos data-plane access...")
+    r = subprocess.run(
+        ["az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"],
+        capture_output=True,
+        text=True,
+    )
+    developer_oid = (r.stdout or "").strip() if r.returncode == 0 else ""
+    if developer_oid:
+        success(f"  Cosmos principal: {developer_oid}")
+    else:
+        developer_oid = ""
+        warn("  No signed-in user (service principal?); DEVELOPER_OBJECT_ID left empty.")
+    return developer_oid
+
+
+def _generate_password() -> str:
+    step("Generating Postgres admin password...")
+    password = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32))
+    if len(password) != 32:
+        error("Password generation failed (expected 32 characters).")
+        return ""
+    success("  Generated 32-character password (not shown).")
+    return password
+
+
+def _build_lines(
+    base_name, environment, location, subscription_id, password, developer_oid
+) -> list[str]:
+    lines_out = []
+    for line in EXAMPLE.read_text().splitlines():
+        if line.startswith("BASE_NAME="):
+            lines_out.append(f"BASE_NAME={base_name}")
+        elif line.startswith("ENVIRONMENT="):
+            lines_out.append(f"ENVIRONMENT={environment}")
+        elif line.startswith("LOCATION="):
+            lines_out.append(f"LOCATION={location}")
+        elif line.startswith("SUBSCRIPTION_ID="):
+            lines_out.append(f"SUBSCRIPTION_ID={subscription_id}")
+        elif line.startswith("POSTGRES_ADMIN_PASSWORD="):
+            lines_out.append(f"POSTGRES_ADMIN_PASSWORD={password}")
+        elif line.startswith("DEVELOPER_OBJECT_ID="):
+            lines_out.append(f"DEVELOPER_OBJECT_ID={developer_oid}")
+        else:
+            lines_out.append(line)
+    return lines_out
+
+
+def _backup_existing() -> None:
+    if not TARGET.exists():
+        return
+    backup = TARGET.with_name(TARGET.name + ".bak." + datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
+    backup.write_bytes(TARGET.read_bytes())
+    os.chmod(backup, 0o600)
+    warn(f"  Backed up existing .env to {backup.relative_to(ROOT)}")
 
 
 def main(argv: list | None = None) -> int:
@@ -47,19 +135,8 @@ def main(argv: list | None = None) -> int:
     if not EXAMPLE.is_file():
         error(f"Missing {EXAMPLE}")
         return 1
-
-    for key in (
-        "BASE_NAME",
-        "ENVIRONMENT",
-        "LOCATION",
-        "SUBSCRIPTION_ID",
-        "POSTGRES_ADMIN_PASSWORD",
-        "DEVELOPER_OBJECT_ID",
-    ):
-        if not any(line.startswith(key + "=") for line in EXAMPLE.read_text().splitlines()):
-            error(f"{EXAMPLE} is missing {key}=; update the template first.")
-            return 1
-
+    if not _validate_example():
+        return 1
     if TARGET.exists() and not args.force:
         error(f"{TARGET} already exists. Re-run with --force to replace it.")
         return 1
@@ -85,61 +162,20 @@ def main(argv: list | None = None) -> int:
         error("az CLI not found. Install it and run 'az login' first.")
         return 1
 
-    step("Resolving subscription...")
-    r = subprocess.run(
-        ["az", "account", "show", "--query", "id", "-o", "tsv"], capture_output=True, text=True
-    )
-    subscription_id = (r.stdout or "").strip()
-    if r.returncode != 0 or not subscription_id:
-        error("Could not read the current subscription. Run 'az login' first.")
+    subscription_id = _resolve_subscription()
+    if subscription_id is None:
         return 1
-    success(f"  Subscription: {subscription_id}")
-
-    step("Generating Postgres admin password...")
-    password = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32))
-    if len(password) != 32:
-        error("Password generation failed (expected 32 characters).")
+    password = _generate_password()
+    if not password:
         return 1
-    success("  Generated 32-character password (not shown).")
-
-    step("Resolving signed-in user for Cosmos data-plane access...")
-    r = subprocess.run(
-        ["az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"],
-        capture_output=True,
-        text=True,
-    )
-    developer_oid = (r.stdout or "").strip() if r.returncode == 0 else ""
-    if developer_oid:
-        success(f"  Cosmos principal: {developer_oid}")
-    else:
-        developer_oid = ""
-        warn("  No signed-in user (service principal?); DEVELOPER_OBJECT_ID left empty.")
+    developer_oid = _resolve_developer_oid()
 
     step(f"Writing {TARGET.relative_to(ROOT)}...")
-    if TARGET.exists():
-        backup = TARGET.with_name(
-            TARGET.name + ".bak." + datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-        )
-        backup.write_bytes(TARGET.read_bytes())
-        os.chmod(backup, 0o600)
-        warn(f"  Backed up existing .env to {backup.relative_to(ROOT)}")
+    _backup_existing()
 
-    lines_out = []
-    for line in EXAMPLE.read_text().splitlines():
-        if line.startswith("BASE_NAME="):
-            lines_out.append(f"BASE_NAME={base_name}")
-        elif line.startswith("ENVIRONMENT="):
-            lines_out.append(f"ENVIRONMENT={environment}")
-        elif line.startswith("LOCATION="):
-            lines_out.append(f"LOCATION={location}")
-        elif line.startswith("SUBSCRIPTION_ID="):
-            lines_out.append(f"SUBSCRIPTION_ID={subscription_id}")
-        elif line.startswith("POSTGRES_ADMIN_PASSWORD="):
-            lines_out.append(f"POSTGRES_ADMIN_PASSWORD={password}")
-        elif line.startswith("DEVELOPER_OBJECT_ID="):
-            lines_out.append(f"DEVELOPER_OBJECT_ID={developer_oid}")
-        else:
-            lines_out.append(line)
+    lines_out = _build_lines(
+        base_name, environment, location, subscription_id, password, developer_oid
+    )
 
     tmp = ROOT / f".env.{os.getpid()}"
     tmp.write_text("\n".join(lines_out) + "\n")
