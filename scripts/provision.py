@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import subprocess
@@ -750,6 +751,16 @@ def _step_databases(action, deployment_mode, only, completed, bicep_only):
     return 0
 
 
+def _invoke_publish(label: str, producer) -> int:
+    """Run a publish step, reporting failures and returning its exit code."""
+    step(label)
+    try:
+        return producer()
+    except Exception as exc:  # noqa: BLE001
+        error(f"{label} failed: {exc}")
+        return getattr(exc, "returncode", None) or 1
+
+
 def _step_functions(action, deployment_mode, only, completed, bicep_only):
     if not (deployment_mode in ("all", "container-apps") and (not only or only == "functions")):
         return None
@@ -759,21 +770,11 @@ def _step_functions(action, deployment_mode, only, completed, bicep_only):
         _report_failure(rc, completed, "provision-functions")
         return rc
     if action == "create" and not bicep_only:
-        step("publish-functions")
-        try:
-            rc = _publish_fn("publish_functions")()
-        except Exception as exc:  # noqa: BLE001
-            error(f"publish-functions failed: {exc}")
-            rc = getattr(exc, "returncode", None) or 1
+        rc = _invoke_publish("publish-functions", _publish_fn("publish_functions"))
         if rc != 0:
             _report_failure(rc, completed, "publish-functions")
             return rc
-        step("publish-bff")
-        try:
-            rc = _publish_fn("publish_bff")()
-        except Exception as exc:  # noqa: BLE001
-            error(f"publish-bff failed: {exc}")
-            rc = getattr(exc, "returncode", None) or 1
+        rc = _invoke_publish("publish-bff", _publish_fn("publish_bff"))
         if rc != 0:
             _report_failure(rc, completed, "publish-bff")
             return rc
@@ -802,21 +803,14 @@ def _step_containerapp(action, deployment_mode, only, completed, bicep_only):
         _report_failure(rc, completed, "provision-containerapp")
         return rc
     if action == "create" and not bicep_only:
-        step("publish-containers")
-        try:
-            rc = _publish_fn("publish_containers")(tag="latest", update_apps=True)
-        except Exception as exc:  # noqa: BLE001
-            error(f"publish-containers failed: {exc}")
-            rc = getattr(exc, "returncode", None) or 1
+        rc = _invoke_publish(
+            "publish-containers",
+            functools.partial(_publish_fn("publish_containers"), tag="latest", update_apps=True),
+        )
         if rc != 0:
             _report_failure(rc, completed, "publish-containers")
             return rc
-        step("publish-web")
-        try:
-            rc = _publish_fn("publish_web")()
-        except Exception as exc:  # noqa: BLE001
-            error(f"publish-web failed: {exc}")
-            rc = getattr(exc, "returncode", None) or 1
+        rc = _invoke_publish("publish-web", _publish_fn("publish_web"))
         if rc != 0:
             _report_failure(rc, completed, "publish-web")
             return rc
