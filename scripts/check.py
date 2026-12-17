@@ -99,8 +99,7 @@ def check_state(argv: list[str]) -> int:
         else:
             error(f"Unknown argument: {a}")
             return EXIT_USAGE
-        i += 0 if False else 0
-        # (loop increment handled above per branch; ensure increment)
+    # (loop increment handled above per branch)
     # The above while has manual increments; re-run simpler parse instead:
     # Redo with index-based loop properly:
     auto = False

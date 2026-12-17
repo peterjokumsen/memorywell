@@ -282,7 +282,7 @@ def publish_containers(
     step("Fetching Bicep deployment outputs...")
     try:
         out = fetch_deployment_outputs(
-            f"{deployment_name_val}-1" if False else deployment_name_val,
+            deployment_name_val,
             "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
             2,
         )
@@ -493,8 +493,14 @@ def publish_functions() -> int:
 
 def publish_bff(outputs_path: str | None = None) -> int:
     init_command_log("publish-bff")
-    outputs = Path(outputs_path) if outputs_path else OUTPUTS_FILE  # NOSONAR
-    bff_app_name = ""
+    if outputs_path:
+        candidate = Path(outputs_path).resolve()
+        if ROOT.resolve() not in candidate.parents and candidate != OUTPUTS_FILE.resolve():
+            error("outputs path must be within the repository root")
+            return 1
+        outputs = candidate
+    else:
+        outputs = OUTPUTS_FILE  # NOSONAR
     if outputs.is_file():
         try:
             bff_app_name = json.loads(outputs.read_text()).get("bff", {}).get("functionAppName", "")
@@ -520,7 +526,14 @@ def publish_bff(outputs_path: str | None = None) -> int:
 
 def publish_web(outputs_path: str | None = None) -> int:
     init_command_log("publish-web")
-    outputs = Path(outputs_path) if outputs_path else OUTPUTS_FILE  # NOSONAR
+    if outputs_path:
+        candidate = Path(outputs_path).resolve()
+        if ROOT.resolve() not in candidate.parents and candidate != OUTPUTS_FILE.resolve():
+            error("outputs path must be within the repository root")
+            return 1
+        outputs = candidate
+    else:
+        outputs = OUTPUTS_FILE  # NOSONAR
     data = {}
     if outputs.is_file():
         try:

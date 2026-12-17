@@ -170,7 +170,6 @@ def run_deployment(
     os.close(err_fd)
 
     cmd = ["az", "deployment", "sub", *az_args]
-    " ".join(__import__("shlex").quote(str(a)) for a in cmd)
     from ._log import log_cmd
 
     log_cmd(*cmd)
