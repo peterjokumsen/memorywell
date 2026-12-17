@@ -797,10 +797,8 @@ def _interactive_menu() -> list[str]:
     try:
         import questionary
     except ImportError:
-        error(
-            "questionary is required for interactive mode. Install scripts/seed-requirements.txt."
-        )
-        sys.exit(1)
+        warn("questionary missing; defaulting to 'all'.")
+        return ["all"]
 
     target = questionary.select(
         "What would you like to provision?",
