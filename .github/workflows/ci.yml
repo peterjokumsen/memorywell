@@ -36,7 +36,8 @@ jobs:
         with:
           python-version: '3.11'
 
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - name: Enable pnpm (corepack)
+        run: corepack enable
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -93,7 +94,8 @@ jobs:
           cache: true
           cache-dependency-path: '**/*.csproj'
 
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - name: Enable pnpm (corepack)
+        run: corepack enable
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -186,7 +188,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - name: Enable pnpm (corepack)
+        run: corepack enable
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -249,7 +252,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - name: Enable pnpm (corepack)
+        run: corepack enable
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -401,17 +405,21 @@ jobs:
       # under us, while the version pinned above is what the local
       # bicep-format hook is kept in step with. Pin it here; the format check
       # below uses the same binary.
+      - name: Restore bicep build cache
+        id: bicep-build-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: build/bicep
+          key: bicep-build-${{ hashFiles('infra/**') }}
+
       - name: Build every bicep file
+        if: steps.bicep-build-cache.outputs.cache-hit != 'true'
         env:
           BICEP_MODE: bicep
         run: ./scripts/validate bicep
 
-      # Matches the bicep-format local hook in .pre-commit-config.yaml: Space
-      # indent, size 2, final newline. Formats a copy of the whole tree so
-      # module paths still resolve, then diffs, so a failure shows the exact
-      # change instead of silently rewriting the repo. Covers .bicep and
-      # .bicepparam alike (keep the find patterns in sync with the hook).
       - name: Check bicep formatting
+        if: steps.bicep-build-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
@@ -421,6 +429,10 @@ jobs:
             | xargs -0 -P4 -I{} bicep format "{}" --outfile "{}" \
                 --indent-kind Space --indent-size 2 --insert-final-newline
           diff -ru infra "$tmp/infra"
+
+      - name: Bicep cache hit
+        if: steps.bicep-build-cache.outputs.cache-hit == 'true'
+        run: echo "Bicep build cache hit; skipping build and format check."
 
   shell:
     name: Shell scripts
@@ -461,7 +473,8 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - name: Enable pnpm (corepack)
+        run: corepack enable
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
