@@ -90,12 +90,21 @@ def _outputs_ready(out: str, expected_fields: int) -> bool:
     return True
 
 
-def fetch_deployment_outputs(
-    deployment_name: str, query: str, expected_fields: int, max_attempts: int = 10, delay: int = 10
-) -> str:
-    attempt = 1
-    while True:
-        run_hide_stderr(
+def _fetch_outputs_once(deployment_name: str, query: str) -> str:
+    run_hide_stderr(
+        "az",
+        "deployment",
+        "sub",
+        "show",
+        "--name",
+        deployment_name,
+        "--query",
+        query,
+        "-o",
+        "tsv",
+    )
+    r = subprocess.run(  # NOSONAR
+        [
             "az",
             "deployment",
             "sub",
@@ -106,40 +115,39 @@ def fetch_deployment_outputs(
             query,
             "-o",
             "tsv",
-        )
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "deployment",
-                "sub",
-                "show",
-                "--name",
-                deployment_name,
-                "--query",
-                query,
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        out = (r.stdout or "").replace("\r", "").rstrip("\n").replace("\n", "\t")
+        ],
+        capture_output=True,
+        text=True,
+    )
+    return (r.stdout or "").replace("\r", "").rstrip("\n").replace("\n", "\t")
+
+
+def _report_missing_outputs(deployment_name: str) -> None:
+    error("Deployment missing expected outputs: " + deployment_name)
+    run_hide_stderr(
+        "az",
+        "deployment",
+        "sub",
+        "show",
+        "--name",
+        deployment_name,
+        "--query",
+        "properties.outputs",
+        "-o",
+        "json",
+    )
+
+
+def fetch_deployment_outputs(
+    deployment_name: str, query: str, expected_fields: int, max_attempts: int = 10, delay: int = 10
+) -> str:
+    attempt = 1
+    while True:
+        out = _fetch_outputs_once(deployment_name, query)
         if _outputs_ready(out, expected_fields):
             return out
         if attempt >= max_attempts:
-            error("Deployment missing expected outputs: " + deployment_name)
-            run_hide_stderr(
-                "az",
-                "deployment",
-                "sub",
-                "show",
-                "--name",
-                deployment_name,
-                "--query",
-                "properties.outputs",
-                "-o",
-                "json",
-            )
+            _report_missing_outputs(deployment_name)
             raise RuntimeError("deployment outputs missing")
         warn(
             f"Attempt {attempt}/{max_attempts}: outputs not yet available, retrying in {delay}s..."
