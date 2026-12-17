@@ -63,7 +63,6 @@ def step(msg: str) -> None:
             with open(STDERR_LOG, "a", encoding="utf-8") as f:
                 f.write(f"##[group]{msg}\n")
     else:
-        print(f"==> {msg}", file=sys.stderr)
         _log_stderr(f"==> {msg}")
 
 
