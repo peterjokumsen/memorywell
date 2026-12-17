@@ -28,7 +28,7 @@ def reset_failures():
 def test_passing_check_is_reported_ok(capsys):
     verify_seed.check("a thing is true", True)
 
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "ok    a thing is true" in out
     assert "FAIL" not in out
 
@@ -37,7 +37,7 @@ def test_failing_check_is_reported_and_counted(capsys):
     """A verifier that cannot fail is worse than none: it reads as a pass."""
     verify_seed.check("a thing is true", False, "it is not")
 
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "FAIL  a thing is true — it is not" in out
     assert verify_seed._failures == 1
 
@@ -47,7 +47,7 @@ def test_detail_is_shown_on_failure_not_on_pass(capsys):
     noise and, worse, invites copying explanations of things that are fine."""
     verify_seed.check("passes", True, "nothing to explain")
 
-    assert "nothing to explain" not in capsys.readouterr().out
+    assert "nothing to explain" not in capsys.readouterr().err
 
 
 # --- expected schema ---------------------------------------------------------

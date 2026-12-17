@@ -23,6 +23,11 @@ from __future__ import annotations
 import sys
 import uuid
 
+try:
+    from ._log import info
+except ImportError:
+    from _log import info
+
 import psycopg
 import seed
 
@@ -48,13 +53,13 @@ _failures = 0
 
 
 def ok(message: str) -> None:
-    print(f"  ok    {message}")
+    info(f"  ok    {message}")
 
 
 def bad(message: str) -> None:
     global _failures
     _failures += 1
-    print(f"  FAIL  {message}")
+    info(f"  FAIL  {message}")
 
 
 def check(description: str, condition: bool, detail: str = "") -> None:
@@ -66,7 +71,7 @@ def check(description: str, condition: bool, detail: str = "") -> None:
 
 
 def section(title: str) -> None:
-    print(f"\n{title}")
+    info(f"\n{title}")
 
 
 def fetch_one(db, container_name: str, doc_id: str, partition_key: str) -> dict:
@@ -141,7 +146,7 @@ def verify_cosmos(db) -> None:
         counts == expected,
         f"expected {expected}",
     )
-    print(
+    info(
         "  note  counts match a fresh seed; to prove idempotency, run the seed "
         "twice more and\n        compare — this script only reads."
     )
@@ -195,7 +200,7 @@ def verify_postgres(url: str) -> None:
 
 
 def main() -> int:
-    print("Seed verification (read-only)")
+    info("Seed verification (read-only)")
     client, database_name, _ = seed.resolve_cosmos()
     db = client.get_database_client(database_name)
     secrets = seed.resolve_secrets()
@@ -203,11 +208,11 @@ def main() -> int:
     verify_cosmos(db)
     verify_postgres(secrets[seed.SECRET_POSTGRES])
 
-    print()
+    info("")
     if _failures:
-        print(f"{_failures} check(s) FAILED.")
+        info(f"{_failures} check(s) FAILED.")
         return 1
-    print("All checks passed.")
+    info("All checks passed.")
     return 0
 
 

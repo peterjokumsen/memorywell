@@ -214,18 +214,14 @@ def _flush_output(out_file, err_file):
     err_data = _read_file_safe(err_file)
 
     try:
-        from ._log import STDOUT_LOG as _sl
+        from ._log import _append_run_log as _arl
     except ImportError:
-        from _log import STDOUT_LOG as _sl
-    _append_to_log(_sl, out_data)
+        from _log import _append_run_log as _arl
+    _arl("deployment stdout", out_data)
     if out_data and os.environ.get("VERBOSE", "0") == "1":
         _sys.stdout.write(out_data)
 
-    try:
-        from ._log import STDERR_LOG as _el
-    except ImportError:
-        from _log import STDERR_LOG as _el
-    _append_to_log(_el, err_data)
+    _arl("deployment stderr", err_data)
     if err_data and os.environ.get("VERBOSE", "0") == "1":
         _sys.stderr.write(err_data)
 
