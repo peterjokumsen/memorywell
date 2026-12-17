@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -174,6 +175,15 @@ def _outputs_get(outputs_file: Path, path: str) -> str:
     return "" if cur is None else str(cur)
 
 
+_SAFE_HOST_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$")
+
+
+def _is_safe_host(host: str) -> bool:
+    if not host or "/" in host or "?" in host or "#" in host or "@" in host:
+        return False
+    return bool(_SAFE_HOST_RE.match(host))
+
+
 def _probe_function_app(app: str, rg_name: str) -> tuple[int, int]:
     """Return (failures, skips) delta."""
     if not app:
@@ -278,11 +288,14 @@ def _probe_api(fqdn: str) -> tuple[int, int]:
     if not fqdn:
         info("API: skipped (container app not provisioned yet).")
         return 0, 1
+    if not _is_safe_host(fqdn):
+        error(f"API host is not a valid hostname: {fqdn}")
+        return 1, 0
     failures = 0
     skips = 0
     for path in ("/health", "/ready"):
         try:
-            with urllib.request.urlopen(f"https://{fqdn}{path}", timeout=20) as resp:  # NOSONAR
+            with urllib.request.urlopen(f"https://{fqdn}{path}", timeout=20) as resp:
                 body = resp.read().decode()
                 code = resp.status
         except Exception:
@@ -308,10 +321,11 @@ def _probe_bff(bff_fqdn: str) -> tuple[int, int]:
     if not bff_fqdn:
         info("BFF: skipped (not provisioned yet).")
         return 0, 1
+    if not _is_safe_host(bff_fqdn):
+        error(f"BFF host is not a valid hostname: {bff_fqdn}")
+        return 1, 0
     try:
-        with urllib.request.urlopen(
-            f"https://{bff_fqdn}/api/openapi.json", timeout=20
-        ) as resp:  # NOSONAR
+        with urllib.request.urlopen(f"https://{bff_fqdn}/api/openapi.json", timeout=20) as resp:
             body = resp.read().decode()
             code = resp.status
     except Exception:
@@ -336,8 +350,19 @@ def _probe_web(web_url: str) -> tuple[int, int]:
     if not web_url:
         info("Web app: skipped (not provisioned yet).")
         return 0, 1
+    # validate the URL host before issuing the request
     try:
-        with urllib.request.urlopen(web_url, timeout=20) as resp:  # NOSONAR
+        from urllib.parse import urlparse
+
+        parsed = urlparse(web_url)
+        if parsed.scheme != "https" or not _is_safe_host(parsed.hostname or ""):
+            error(f"Web app URL is not a safe https URL: {web_url}")
+            return 1, 0
+    except Exception:
+        error(f"Web app URL is not a safe https URL: {web_url}")
+        return 1, 0
+    try:
+        with urllib.request.urlopen(web_url, timeout=20) as resp:
             code = resp.status
     except Exception:
         code = "000"
