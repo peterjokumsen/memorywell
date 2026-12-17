@@ -27,6 +27,20 @@ if LOG_FORMAT not in ("local", "github"):
     print(f"Unknown LOG_FORMAT: {LOG_FORMAT} (expected local or github)", file=sys.stderr)
     sys.exit(1)
 
+# ANSI color support for the local backend (disabled under GitHub Actions or
+# when stdout/stderr is not a TTY, or when NO_COLOR is set).
+_NO_COLOR = os.environ.get("NO_COLOR") is not None
+_COLOR = (not _NO_COLOR) and (LOG_FORMAT != "github") and sys.stderr.isatty()
+
+_RESET = "\033[0m" if _COLOR else ""
+_BOLD = "\033[1m" if _COLOR else ""
+_DIM = "\033[2m" if _COLOR else ""
+_RED = "\033[31m" if _COLOR else ""
+_GREEN = "\033[32m" if _COLOR else ""
+_YELLOW = "\033[33m" if _COLOR else ""
+_BLUE = "\033[34m" if _COLOR else ""
+_CYAN = "\033[36m" if _COLOR else ""
+
 COMMAND_LOG = os.environ.get("COMMAND_LOG", "")
 STDOUT_LOG = os.environ.get("STDOUT_LOG", "")
 STDERR_LOG = os.environ.get("STDERR_LOG", "")
@@ -63,7 +77,7 @@ def step(msg: str) -> None:
             with open(STDERR_LOG, "a", encoding="utf-8") as f:
                 f.write(f"##[group]{msg}\n")
     else:
-        _log_stderr(f"==> {msg}")
+        _log_stderr(f"{_CYAN}{_BOLD}==>{_RESET} {msg}")
 
 
 def info(msg: str) -> None:
@@ -82,14 +96,14 @@ def success(msg: str) -> None:
             with open(STDERR_LOG, "a", encoding="utf-8") as f:
                 f.write(f"::notice::{msg}\n")
     else:
-        _log_stdout(f"OK: {msg}")
+        _log_stdout(f"{_GREEN}{_BOLD}OK:{_RESET} {msg}")
 
 
 def warn(msg: str) -> None:
     if _is_github():
         print(f"::warning::{msg}", file=sys.stderr)
     else:
-        _log_stderr(f"WARN: {msg}")
+        _log_stderr(f"{_YELLOW}{_BOLD}WARN:{_RESET} {msg}")
     if STDERR_LOG:
         Path(STDERR_LOG).parent.mkdir(parents=True, exist_ok=True)
         with open(STDERR_LOG, "a", encoding="utf-8") as f:
@@ -100,7 +114,7 @@ def error(msg: str) -> None:
     if _is_github():
         print(f"::error::{msg}", file=sys.stderr)
     else:
-        _log_stderr(f"ERROR: {msg}")
+        _log_stderr(f"{_RED}{_BOLD}ERROR:{_RESET} {msg}")
     if STDERR_LOG:
         Path(STDERR_LOG).parent.mkdir(parents=True, exist_ok=True)
         with open(STDERR_LOG, "a", encoding="utf-8") as f:
@@ -111,7 +125,7 @@ def debug(msg: str) -> None:
     if _is_github():
         print(f"::debug::{msg}", file=sys.stderr)
     else:
-        _log_stderr(f"DEBUG: {msg}")
+        _log_stderr(f"{_DIM}DEBUG:{_RESET} {msg}")
 
 
 def group(msg: str) -> None:
@@ -156,7 +170,8 @@ def init_command_log(name: str) -> None:
     os.environ["COMMAND_LOG"] = COMMAND_LOG
     os.environ["STDOUT_LOG"] = STDOUT_LOG
     os.environ["STDERR_LOG"] = STDERR_LOG
-    info(f"Logs: {COMMAND_LOG} | {STDOUT_LOG} | {STDERR_LOG}")
+    if os.environ.get("VERBOSE", "0") == "1":
+        info(f"Logs: {COMMAND_LOG} | {STDOUT_LOG} | {STDERR_LOG}")
 
 
 def _join_quoted(args) -> str:
