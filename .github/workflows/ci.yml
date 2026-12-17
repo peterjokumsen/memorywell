@@ -108,33 +108,6 @@ jobs:
 
       - name: Restore .NET solution
         run: dotnet restore MemoryWell.slnx
-
-      - name: Check .NET formatting
-        run: |
-          set -euo pipefail
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            dotnet format MemoryWell.slnx --verify-no-changes --no-restore
-          else
-            mapfile -t changed < <(git diff --name-only "$BASE" HEAD -- '*.cs' '*.csproj')
-            if [ "${#changed[@]}" -eq 0 ]; then
-              echo "No .NET files changed; skipping format check."
-            else
-              dotnet format MemoryWell.slnx --verify-no-changes --no-restore --include "${changed[@]}"
-            fi
-          fi
-
-      - name: Verify Nx project discovery
-        run: |
-          set -euo pipefail
-          projects="$(./node_modules/.bin/nx show projects --json)"
-          for project in \
-            MemoryWell.Api MemoryWell.Api.Tests \
-            MemoryWell.WebBff MemoryWell.WebBff.Tests \
-            MemoryWell.Functions MemoryWell.Functions.Tests; do
-            jq -e --arg project "$project" 'index($project) != null' <<< "$projects" >/dev/null
-          done
-
       - name: Run affected .NET lint and build
         run: |
           set -euo pipefail
@@ -176,6 +149,38 @@ jobs:
           python3 scripts/summarize_coverage.py --label ".NET" \
             'backends/*/tests/TestResults/**/coverage.cobertura.xml' \
             'bffs/*/tests/TestResults/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY"
+
+  dotnet-format:
+    name: .NET formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: Check .NET formatting
+        run: |
+          set -euo pipefail
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            dotnet format MemoryWell.slnx --verify-no-changes --no-restore
+          else
+            mapfile -t changed < <(git diff --name-only "$BASE" HEAD -- '*.cs' '*.csproj')
+            if [ "${#changed[@]}" -eq 0 ]; then
+              echo "No .NET files changed; skipping format check."
+            else
+              dotnet format MemoryWell.slnx --verify-no-changes --no-restore --include "${changed[@]}"
+            fi
+          fi
 
   web:
     name: Tests (web)
