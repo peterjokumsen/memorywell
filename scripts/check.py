@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,6 +49,10 @@ EXIT_NOT_SUCCEEDED = 1
 EXIT_ALL_SUCCEEDED = 2
 EXIT_USAGE = 64
 
+CONST_PROVISIONING_STATE = "provisioningState"
+CONST_RESOURCES_HEADER = "  Resources:"
+CONST_RG_NEEDS_NAME = "--rg needs a resource group name"
+
 
 def _state_color(state: str) -> str:
     if state == "Succeeded":
@@ -79,6 +84,154 @@ def _print_state_line(name: str, state: str, name_width: int, state_width: int =
     info(f"  {name:<{name_width}}: {colored_state}  {status}")
 
 
+def _name_width(resources) -> int:
+    if resources:
+        return max([len(CONST_PROVISIONING_STATE)] + [len(n) for n, _ in resources])
+    return len(CONST_PROVISIONING_STATE)
+
+
+@dataclass
+class CheckStateOptions:
+    auto: bool = False
+    env_only: bool = False
+    shared_only: bool = False
+    rg_only: str = ""
+    summary: bool = False
+    explicit: bool = False
+
+
+def _parse_check_state_args(argv: list[str]):
+    opts = CheckStateOptions()
+    args = list(argv)
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--auto":
+            opts.auto = True
+            i += 1
+        elif a == "--env-only":
+            opts.env_only = True
+            opts.explicit = True
+            i += 1
+        elif a == "--shared-only":
+            opts.shared_only = True
+            opts.explicit = True
+            i += 1
+        elif a == "--summary":
+            opts.summary = True
+            i += 1
+        elif a == "--rg":
+            if i + 1 >= len(args):
+                error(CONST_RG_NEEDS_NAME)
+                return None, EXIT_USAGE
+            opts.rg_only = args[i + 1]
+            i += 2
+            opts.explicit = True
+        elif a.startswith("--rg="):
+            opts.rg_only = a.split("=", 1)[1]
+            i += 1
+            opts.explicit = True
+        elif a in ("-h", "--help"):
+            print("Usage: check.py state [options]")
+            return None, 0
+        else:
+            error(f"Unknown argument: {a}")
+            return None, EXIT_USAGE
+    if not opts.explicit:
+        opts.auto = True
+    if opts.rg_only and (opts.env_only or opts.shared_only):
+        error("--rg cannot be combined with --env-only or --shared-only")
+        return None, EXIT_USAGE
+    if opts.rg_only and opts.auto:
+        error("--rg cannot be combined with --auto")
+        return None, EXIT_USAGE
+    if opts.summary and not opts.rg_only:
+        error("--summary only applies to --rg")
+        return None, EXIT_USAGE
+    if opts.rg_only == "" and any(a.startswith("--rg") for a in args):
+        error(CONST_RG_NEEDS_NAME)
+        return None, EXIT_USAGE
+    return opts, None
+
+
+def _collect_group(rg: str, overall: dict) -> tuple:
+    r = subprocess.run(
+        [
+            "az",
+            "group",
+            "show",
+            "--name",
+            rg,
+            "--query",
+            "properties.provisioningState",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0:
+        return "absent", [], True
+    rg_state = (r.stdout or "").strip()
+    r2 = subprocess.run(
+        [
+            "az",
+            "resource",
+            "list",
+            "--resource-group",
+            rg,
+            "--query",
+            "sort_by(@, &name)[].{n:name, i:id}",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    resources = []
+    if r2.returncode == 0:
+        for line in (r2.stdout or "").splitlines():
+            parts = line.split("\t")
+            if len(parts) < 2:
+                continue
+            name, rid = parts[0], parts[1]
+            if not name:
+                continue
+            r3 = subprocess.run(
+                [
+                    "az",
+                    "resource",
+                    "show",
+                    "--ids",
+                    rid,
+                    "--query",
+                    "properties.provisioningState || provisioningState",
+                    "-o",
+                    "tsv",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            state = (r3.stdout or "").strip() or "n/a"
+            if state in ("None", "null"):
+                state = "n/a"
+            resources.append((name, state))
+            if state not in ("Succeeded", "n/a"):
+                overall["v"] = 1
+    else:
+        overall["v"] = 1
+    return rg_state, resources, True
+
+
+def _sub_name() -> str:
+    try:
+        from _azure import subscription_name
+
+        return subscription_name()
+    except Exception:
+        return "(unknown)"
+
+
 def check_state(argv: list[str]) -> int:
     global BASE_NAME, RG_NAME, SHARED_RG_NAME, SUBSCRIPTION_ID
     try:
@@ -90,117 +243,14 @@ def check_state(argv: list[str]) -> int:
         SUBSCRIPTION_ID = _c.SUBSCRIPTION_ID
     except Exception:
         pass
-    # parse
-    auto = False
-    env_only = False
-    shared_only = False
-    rg_only = ""
-    summary_flag = False
-    explicit = False
-    args = list(argv)
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "--auto":
-            auto = True
-            explicit = False
-            i += 1
-        elif a == "--env-only":
-            shared_only = False
-            env_only = True
-            explicit = True
-            i += 1
-        elif a == "--shared-only":
-            env_only = False
-            shared_only = True
-            explicit = True
-            i += 1
-        elif a == "--summary":
-            summary_flag = True
-            i += 1
-        elif a == "--rg":
-            if i + 1 >= len(args):
-                error("--rg needs a resource group name")
-                return EXIT_USAGE
-            rg_only = args[i + 1]
-            i += 2
-            explicit = True
-        elif a.startswith("--rg="):
-            rg_only = a.split("=", 1)[1]
-            i += 1
-            explicit = True
-        elif a in ("-h", "--help"):
-            print("Usage: check.py state [options]")
-            return 0
-        else:
-            error(f"Unknown argument: {a}")
-            return EXIT_USAGE
-    # (loop increment handled above per branch)
-    # The above while has manual increments; re-run simpler parse instead:
-    # Redo with index-based loop properly:
-    auto = False
-    env_only = False
-    shared_only = False
-    rg_only = ""
-    summary_flag = False
-    explicit = False
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "--auto":
-            auto = True
-            i += 1
-        elif a == "--env-only":
-            env_only = True
-            explicit = True
-            i += 1
-        elif a == "--shared-only":
-            shared_only = True
-            explicit = True
-            i += 1
-        elif a == "--summary":
-            summary_flag = True
-            i += 1
-        elif a == "--rg":
-            if i + 1 >= len(args):
-                error("--rg needs a resource group name")
-                return EXIT_USAGE
-            rg_only = args[i + 1]
-            i += 2
-            explicit = True
-        elif a.startswith("--rg="):
-            rg_only = a.split("=", 1)[1]
-            i += 1
-            explicit = True
-        elif a in ("-h", "--help"):
-            print("Usage: check.py state [options]")
-            return 0
-        else:
-            error(f"Unknown argument: {a}")
-            return EXIT_USAGE
 
-    # default auto when no explicit mode
-    if not explicit:
-        auto = True
-
-    # validations
-    if rg_only and (env_only or shared_only):
-        error("--rg cannot be combined with --env-only or --shared-only")
-        return EXIT_USAGE
-    if rg_only and auto:
-        error("--rg cannot be combined with --auto")
-        return EXIT_USAGE
-    if summary_flag and not rg_only:
-        error("--summary only applies to --rg")
-        return EXIT_USAGE
-    if rg_only == "" and any(a.startswith("--rg") for a in args):
-        # --rg with empty value
-        error("--rg needs a resource group name")
-        return EXIT_USAGE
+    opts, rc = _parse_check_state_args(argv)
+    if rc is not None:
+        return rc
+    assert opts is not None
 
     # rg-only mode: quiet probes
-    os.environ.get("TRACE_COMMANDS")
-    if rg_only:
+    if opts.rg_only:
         os.environ["TRACE_COMMANDS"] = "0"
         run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
     else:
@@ -210,113 +260,33 @@ def check_state(argv: list[str]) -> int:
 
     overall = {"v": 0}
 
-    def collect_group(rg: str):
-        # returns (rg_state, resources list of (name,state), ok)
-        r = subprocess.run(
-            [
-                "az",
-                "group",
-                "show",
-                "--name",
-                rg,
-                "--query",
-                "properties.provisioningState",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        if r.returncode != 0:
-            return "absent", [], True
-        rg_state = (r.stdout or "").strip()
-        # resources
-        r2 = subprocess.run(
-            [
-                "az",
-                "resource",
-                "list",
-                "--resource-group",
-                rg,
-                "--query",
-                "sort_by(@, &name)[].{n:name, i:id}",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        resources = []
-        if r2.returncode == 0:
-            for line in (r2.stdout or "").splitlines():
-                parts = line.split("\t")
-                if len(parts) < 2:
-                    continue
-                name, rid = parts[0], parts[1]
-                if not name:
-                    continue
-                r3 = subprocess.run(
-                    [
-                        "az",
-                        "resource",
-                        "show",
-                        "--ids",
-                        rid,
-                        "--query",
-                        "properties.provisioningState || provisioningState",
-                        "-o",
-                        "tsv",
-                    ],
-                    capture_output=True,
-                    text=True,
-                )
-                state = (r3.stdout or "").strip() or "n/a"
-                if state in ("None", "null"):
-                    state = "n/a"
-                resources.append((name, state))
-                if state not in ("Succeeded", "n/a"):
-                    overall["v"] = 1
-        else:
-            overall["v"] = 1
-        return rg_state, resources, True
-
     # Single-group mode
-    if rg_only:
-        rg_state, resources, _ = collect_group(rg_only)
-        step(f"Resource group {rg_only}")
+    if opts.rg_only:
+        rg_state, resources, _ = _collect_group(opts.rg_only, overall)
+        step(f"Resource group {opts.rg_only}")
         if rg_state == "absent":
             info("not found (deleted or never created)")
-            if summary_flag:
-                summary(f"### {rg_only} — gone (deleted or never created)")
+            if opts.summary:
+                summary(f"### {opts.rg_only} — gone (deleted or never created)")
             return EXIT_ABSENT
-        # report state color via helper
-        name_width = (
-            max([len("provisioningState")] + [len(n) for n, _ in resources])
-            if resources
-            else len("provisioningState")
-        )
-        _print_state_line("provisioningState", rg_state, name_width)
-        info("  Resources:")
+        nw = _name_width(resources)
+        _print_state_line(CONST_PROVISIONING_STATE, rg_state, nw)
+        info(CONST_RESOURCES_HEADER)
         for name, state in resources:
-            _print_state_line(name, state, name_width)
-        if summary_flag:
+            _print_state_line(name, state, nw)
+        if opts.summary:
             block = (
-                f"### {rg_only} at {time.strftime('%H:%M:%S', time.gmtime())} UTC"
+                f"### {opts.rg_only} at {time.strftime('%H:%M:%S', time.gmtime())} UTC"
                 "\n\n| Resource | State |\n| --- | --- |"
                 f"\n| _resource group_ | {rg_state} |"
             )
             for name, state in resources:
                 block += f"\n| {name} | {state or 'unknown'} |"
             summary(block)
-        if overall["v"] == 0:
-            # also consider rg_state
-            if rg_state != "Succeeded":
-                # resource group itself not succeeded counts as not succeeded
-                if rg_state not in ("n/a",):
-                    overall["v"] = 1
+        if overall["v"] == 0 and rg_state != "Succeeded" and rg_state not in ("n/a",):
+            overall["v"] = 1
         if overall["v"] == 0 and rg_state == "Succeeded":
             return EXIT_ALL_SUCCEEDED
-        # if rg_state not succeeded
         if rg_state != "Succeeded":
             return EXIT_NOT_SUCCEEDED
         if overall["v"] == 1:
@@ -325,7 +295,7 @@ def check_state(argv: list[str]) -> int:
 
     # Determine groups to check
     groups_to_check: list[str] = []
-    if auto:
+    if opts.auto:
         r = subprocess.run(
             [
                 "az",
@@ -346,14 +316,10 @@ def check_state(argv: list[str]) -> int:
             return 0
         info(f"Found {len(groups_to_check)} group(s): {' '.join(groups_to_check)}")
     else:
-        if env_only or (not shared_only):
-            # env default on unless shared_only
-            pass
-        if not shared_only:
+        if not opts.shared_only:
             groups_to_check.append(RG_NAME)
-        if not env_only:
+        if not opts.env_only:
             groups_to_check.append(SHARED_RG_NAME)
-        # dedup
         seen = set()
         uniq = []
         for g in groups_to_check:
@@ -362,65 +328,53 @@ def check_state(argv: list[str]) -> int:
                 uniq.append(g)
         groups_to_check = uniq
 
-    # For non-auto (env/shared), also fetch sub deployments
-    check_env = not shared_only
-    check_shared = not env_only
+    check_env = not opts.shared_only
+    check_shared = not opts.env_only
 
     # Collect
-    collected = {}  # rg -> (state, resources)
+    collected = {}
     for rg in groups_to_check:
-        collected[rg] = collect_group(rg)
+        collected[rg] = _collect_group(rg, overall)
 
     # Report
     success("Information collection completed.")
     print("")
     step("Report")
     group("Report")
-    if auto:
+    if opts.auto:
         log_vars("Subscription=" + _sub_name(), "Scope=auto-discovered")
-        for _idx, rg in enumerate(groups_to_check):
+        for rg in groups_to_check:
             st, res, _ = collected[rg]
             step(f"Resource group {rg}")
-            name_width = (
-                max([len("provisioningState")] + [len(n) for n, _ in res])
-                if res
-                else len("provisioningState")
-            )
-            _print_state_line("provisioningState", st, name_width)
-            info("  Resources:")
+            nw = _name_width(res)
+            _print_state_line(CONST_PROVISIONING_STATE, st, nw)
+            info(CONST_RESOURCES_HEADER)
             for name, state in res:
-                _print_state_line(name, state, name_width)
+                _print_state_line(name, state, nw)
     else:
-        log_vars(
-            "Subscription=" + _sub_name(),
-            "Scope=environment + shared"
-            if (check_env and check_shared)
-            else ("environment only" if check_env else "shared only"),
-        )
+        if check_env and check_shared:
+            scope = "environment + shared"
+        elif check_env:
+            scope = "environment only"
+        else:
+            scope = "shared only"
+        log_vars("Subscription=" + _sub_name(), "Scope=" + scope)
         if check_env and RG_NAME in collected:
             st, res, _ = collected[RG_NAME]
             step(f"Resource group {RG_NAME} (environment)")
-            name_width = (
-                max([len("provisioningState")] + [len(n) for n, _ in res])
-                if res
-                else len("provisioningState")
-            )
-            _print_state_line("provisioningState", st, name_width)
-            info("  Resources:")
+            nw = _name_width(res)
+            _print_state_line(CONST_PROVISIONING_STATE, st, nw)
+            info(CONST_RESOURCES_HEADER)
             for name, state in res:
-                _print_state_line(name, state, name_width)
+                _print_state_line(name, state, nw)
         if check_shared and SHARED_RG_NAME in collected:
             st, res, _ = collected[SHARED_RG_NAME]
             step(f"Resource group {SHARED_RG_NAME} (shared)")
-            name_width = (
-                max([len("provisioningState")] + [len(n) for n, _ in res])
-                if res
-                else len("provisioningState")
-            )
-            _print_state_line("provisioningState", st, name_width)
-            info("  Resources:")
+            nw = _name_width(res)
+            _print_state_line(CONST_PROVISIONING_STATE, st, nw)
+            info(CONST_RESOURCES_HEADER)
             for name, state in res:
-                _print_state_line(name, state, name_width)
+                _print_state_line(name, state, nw)
     endgroup()
 
     step("Summary")
@@ -431,33 +385,9 @@ def check_state(argv: list[str]) -> int:
     return overall["v"]
 
 
-def _sub_name() -> str:
-    try:
-        from _azure import subscription_name
-
-        return subscription_name()
-    except Exception:
-        return "(unknown)"
-
-
-def _report_state_line(state: str, msg: str, indent: bool = False) -> None:
-    if state in ("Succeeded",):
-        success(msg)
-    elif state in ("Failed", "Canceled"):
-        error(msg)
-    elif state in ("absent", "n/a"):
-        info(msg)
-    else:
-        warn(msg)
-
-
 def check_logging() -> int:
-    # Port of check-logging.sh: emit with both backends, then validate.
-    # Simpler: just run a self-test of _log module.
     os.environ.setdefault("LOG_FORMAT", "local")
-    # re-import not needed; just report
     step("check-logging: validating logging backends")
-    # Test local backend output
     info("info line")
     success("success line")
     warn("warn line")
@@ -469,11 +399,9 @@ def check_logging() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    # determine target: if first arg is a known target
     if argv and argv[0] in ("state", "logging"):
         target = argv.pop(0)
     else:
-        # flags imply state
         target = "state"
     if target == "logging":
         return check_logging()
