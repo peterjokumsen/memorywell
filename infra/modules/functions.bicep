@@ -140,6 +140,9 @@ resource authSettings 'Microsoft.Web/sites/config@2023-12-01' = {
     globalValidation: {
       requireAuthentication: true
       unauthenticatedClientAction: 'Return401'
+      excludedPaths: [
+        '/api/log'
+      ]
     }
     platform: {
       enabled: true
