@@ -48,9 +48,8 @@ authoritative document rather than duplicating rules here.
 - **API Types:** `cd libs/ts-lib-api-types && npm run generate` (BFF on `:7071`)
 - **Python (`scripts/`):** `ruff check scripts`, `ruff format --check scripts`,
   `cd scripts && pytest -q`
-- **Infra, Shell & Docs:** `./scripts/validate-bicep.sh`,
-  `bash -n scripts/*.sh`, `shellcheck --severity=warning scripts/*.sh`,
-  `./scripts/check-logging.sh`, `pnpm docs:dup`, `pre-commit run --all-files`
+- **Infra, Shell & Docs:** `./scripts/validate bicep`, `./scripts/check logging`,
+  `pnpm docs:dup`, `pre-commit run --all-files`
 - **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`, `dev:api`,
   `dev:web`)
 
