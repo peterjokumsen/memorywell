@@ -64,13 +64,17 @@ def _has_traversal(path: str) -> bool:
 
 
 def _base_dir_for(raw: str) -> str:
-    """Base directory used to contain resolved paths for an input."""
-    if os.path.isabs(raw):
-        if os.path.isdir(raw):
-            return raw
-        parent = os.path.dirname(raw)
-        if parent:
-            return parent
+    """Base directory used to contain resolved paths for an input.
+
+    A directory input is contained within itself; a file input is contained
+    within its parent directory. Relative inputs with no parent fall back to
+    the current working directory.
+    """
+    if os.path.isdir(raw) and not os.path.islink(raw):
+        return raw
+    parent = os.path.dirname(raw)
+    if parent:
+        return parent
     return os.getcwd()
 
 
@@ -99,20 +103,17 @@ def discover(inputs: list[str]) -> list[str]:
                 continue
             if not _safe_path(path, base_dir):
                 continue
-            if os.path.isdir(path):
-                for root, _, names in os.walk(path):
-                    if not _safe_path(root, base_dir):
-                        continue
-                    for name in names:
-                        candidate = os.path.join(root, name)
-                        if _has_traversal(candidate):
-                            continue
-                        if not _safe_path(candidate, base_dir):
-                            continue
-                        files.append(candidate)
+            if os.path.isdir(path) and not os.path.islink(path):
+                # Use discover itself for directories so containment is
+                # re-evaluated per directory and traversal checks stay uniform.
+                try:
+                    children = sorted(os.listdir(path))
+                except OSError:
+                    children = []
+                child_paths = [os.path.join(path, name) for name in children]
+                files.extend(discover(child_paths))
             elif os.path.isfile(path):
-                if _safe_path(path, base_dir):
-                    files.append(path)
+                files.append(path)
     # de-dupe while preserving order
     seen: set[str] = set()
     out: list[str] = []
