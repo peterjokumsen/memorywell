@@ -53,10 +53,13 @@ jobs:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
 
-      # Fast, all-file hygiene hooks only; heavy formatting moved to nx/pre-commit
-      # hooks below and to the platform jobs.
+      # Fast, all-file hygiene hooks only. Heavy hooks (prettier, ruff, ruff-format,
+      # bicep-format) are skipped here and run via nx/pre-commit hooks or the
+      # platform jobs below.
       - name: Run fast pre-commit hooks
-        run: pre-commit run trailing-whitespace end-of-file-fixer check-merge-conflict check-yaml mixed-line-ending --all-files
+        env:
+          SKIP: prettier,ruff,ruff-format,bicep-format
+        run: pre-commit run --all-files
 
       # Format check: affected files on PRs, all files on main/dispatch.
       - name: Check formatting (nx)
