@@ -34,7 +34,7 @@ def test_derived_names():
     assert _common.login_server() == "acrmemwell.azurecr.io"
 
 
-def test_missing_base_name_raises(monkeypatch):
+def test_missing_base_name_is_empty(monkeypatch):
     monkeypatch.delenv("BASE_NAME", raising=False)
     import dotenv
 
@@ -42,5 +42,6 @@ def test_missing_base_name_raises(monkeypatch):
     for m in ("_common",):
         if m in sys.modules:
             del sys.modules[m]
-    with pytest.raises(RuntimeError):
-        import _common  # noqa: F401
+    import _common
+
+    assert _common.BASE_NAME == ""

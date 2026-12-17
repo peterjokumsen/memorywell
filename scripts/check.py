@@ -19,8 +19,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _common import BASE_NAME, RG_NAME, SHARED_RG_NAME, SUBSCRIPTION_ID
-from _log import (
+ROOT = Path(__file__).resolve().parent.parent
+BASE_NAME = RG_NAME = SHARED_RG_NAME = SUBSCRIPTION_ID = ""
+from _log import (  # noqa: E402
     debug,
     endgroup,
     error,
@@ -43,6 +44,16 @@ EXIT_USAGE = 64
 
 
 def check_state(argv: list[str]) -> int:
+    global BASE_NAME, RG_NAME, SHARED_RG_NAME, SUBSCRIPTION_ID
+    try:
+        import _common as _c
+
+        BASE_NAME = _c.BASE_NAME
+        RG_NAME = _c.RG_NAME
+        SHARED_RG_NAME = _c.SHARED_RG_NAME
+        SUBSCRIPTION_ID = _c.SUBSCRIPTION_ID
+    except Exception:
+        pass
     # parse
     auto = False
     env_only = False

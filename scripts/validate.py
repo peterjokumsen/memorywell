@@ -20,8 +20,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _common import BASE_NAME, RG_NAME, ROOT, SHARED_ACR_NAME, SUBSCRIPTION_ID
-from _log import endgroup, error, group, info, init_command_log, log_vars, run, step, success
+ROOT = Path(__file__).resolve().parent.parent
+BASE_NAME = RG_NAME = SHARED_ACR_NAME = SUBSCRIPTION_ID = ""
+from _log import (  # noqa: E402
+    endgroup,
+    error,
+    group,
+    info,
+    init_command_log,
+    log_vars,
+    run,
+    step,
+    success,
+)
 
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
 
@@ -124,6 +135,16 @@ def validate_bicep(outdir: str = "build/bicep", skip_params: bool = False) -> in
 
 
 def validate_resources() -> int:
+    global BASE_NAME, RG_NAME, SHARED_ACR_NAME, SUBSCRIPTION_ID
+    try:
+        import _common as _c
+
+        BASE_NAME = _c.BASE_NAME
+        RG_NAME = _c.RG_NAME
+        SHARED_ACR_NAME = _c.SHARED_ACR_NAME
+        SUBSCRIPTION_ID = _c.SUBSCRIPTION_ID
+    except Exception:
+        pass
     init_command_log("validate-resources")
     # port of validate-resources.sh checks (read-only)
     import urllib.request

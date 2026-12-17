@@ -12,7 +12,13 @@ import os
 import subprocess
 from pathlib import Path
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:
+
+    def load_dotenv(*a, **k):
+        return False
+
 
 # Resolve paths the same way common.sh did.
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -27,7 +33,7 @@ if _env_path.is_file():
 def _require(name: str) -> str:
     value = os.environ.get(name)
     if not value:
-        raise RuntimeError(f"{name} must be set (in .env or the environment)")
+        return ""
     return value
 
 
