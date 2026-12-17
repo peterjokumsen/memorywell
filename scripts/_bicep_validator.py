@@ -94,12 +94,14 @@ class BicepValidator:
             out.write_text(r.stdout)
             success(f"ok {rel}")
             ok = True
-        except Exception:
+        except Exception as exc:
             try:
                 from ._log import error
             except ImportError:
                 from _log import error
             error(f"build failed: {rel}")
+            if str(exc).strip():
+                error(str(exc).strip())
             ok = False
         endgroup()
         return ok
@@ -123,12 +125,14 @@ class BicepValidator:
             out.write_text(r.stdout)
             success(f"ok {rel}")
             ok = True
-        except Exception:
+        except Exception as exc:
             try:
                 from ._log import error
             except ImportError:
                 from _log import error
             error(f"build-params failed: {rel}")
+            if str(exc).strip():
+                error(str(exc).strip())
             ok = False
         endgroup()
         return ok

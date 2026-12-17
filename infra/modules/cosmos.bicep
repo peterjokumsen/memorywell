@@ -91,7 +91,7 @@ resource containersLoop 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/cont
   }
 ]
 
-// Cosmos data-plane roles are defined under the account// (<account>/sqlRoleDefinitions/...), not under Microsoft.Authorization, so
+// Cosmos data-plane roles are defined under the account (<account>/sqlRoleDefinitions/...), not under Microsoft.Authorization, so
 // they cannot use subscriptionResourceId() the way acr-pull.bicep does.
 //
 // 00000000-0000-0000-0000-000000000002 = Built-in Data **Contributor**.
