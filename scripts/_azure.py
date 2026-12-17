@@ -254,7 +254,8 @@ def run_deployment(
             Path(_sl).parent.mkdir(parents=True, exist_ok=True)
             with open(_sl, "a", encoding="utf-8") as f:
                 f.write(out_data)
-        sys.stdout.write(out_data)
+        if os.environ.get("VERBOSE", "0") == "1":
+            sys.stdout.write(out_data)
     if err_data:
         try:
             from ._log import STDERR_LOG as _el
@@ -265,7 +266,8 @@ def run_deployment(
             Path(_el).parent.mkdir(parents=True, exist_ok=True)
             with open(_el, "a", encoding="utf-8") as f:
                 f.write(err_data)
-        sys.stderr.write(err_data)
+        if os.environ.get("VERBOSE", "0") == "1":
+            sys.stderr.write(err_data)
 
     for p in (out_file, err_file):
         try:

@@ -22,6 +22,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 ROOT = Path(__file__).resolve().parent.parent
 BASE_NAME = RG_NAME = SHARED_RG_NAME = SUBSCRIPTION_ID = ""
 from _log import (  # noqa: E402
+    _BOLD,
+    _CYAN,
+    _GREEN,
+    _RED,
+    _RESET,
+    _YELLOW,
     debug,
     endgroup,
     error,
@@ -41,6 +47,36 @@ EXIT_ABSENT = 0
 EXIT_NOT_SUCCEEDED = 1
 EXIT_ALL_SUCCEEDED = 2
 EXIT_USAGE = 64
+
+
+def _state_color(state: str) -> str:
+    if state == "Succeeded":
+        return f"{_GREEN}{_BOLD}"
+    if state in ("Failed", "Canceled"):
+        return f"{_RED}{_BOLD}"
+    if state in ("absent", "n/a"):
+        return _CYAN
+    return f"{_YELLOW}{_BOLD}"
+
+
+def _status_token(state: str) -> str:
+    if state in ("absent", "n/a"):
+        return " " * 7
+    color = _state_color(state)
+    if state == "Succeeded":
+        label = "OK:"
+    elif state in ("Failed", "Canceled"):
+        label = "ERROR:"
+    else:
+        label = "WARN:"
+    return f"{color}{label:<6}{_RESET} "
+
+
+def _print_state_line(name: str, state: str, name_width: int, state_width: int = 12) -> None:
+    color = _state_color(state)
+    colored_state = f"{color}{str(state):<{state_width}}{_RESET}"
+    status = _status_token(state)
+    info(f"  {name:<{name_width}}: {colored_state}  {status}")
 
 
 def check_state(argv: list[str]) -> int:
@@ -254,25 +290,15 @@ def check_state(argv: list[str]) -> int:
                 summary(f"### {rg_only} — gone (deleted or never created)")
             return EXIT_ABSENT
         # report state color via helper
-        if rg_state == "Succeeded":
-            success(f"provisioningState: {rg_state}")
-        elif rg_state in ("Failed", "Canceled"):
-            error(f"provisioningState: {rg_state}")
-        else:
-            warn(f"provisioningState: {rg_state}")
+        name_width = (
+            max([len("provisioningState")] + [len(n) for n, _ in resources])
+            if resources
+            else len("provisioningState")
+        )
+        _print_state_line("provisioningState", rg_state, name_width)
         info("  Resources:")
         for name, state in resources:
-            msg = f"  {name}: {state}"
-            if state == "Succeeded":
-                success(msg)
-            elif state in ("Failed", "Canceled"):
-                error(msg)
-            elif state == "absent":
-                info(msg)
-            elif state == "n/a":
-                info(msg)
-            else:
-                warn(msg)
+            _print_state_line(name, state, name_width)
         if summary_flag:
             block = (
                 f"### {rg_only} at {time.strftime('%H:%M:%S', time.gmtime())} UTC"
@@ -355,10 +381,15 @@ def check_state(argv: list[str]) -> int:
         for _idx, rg in enumerate(groups_to_check):
             st, res, _ = collected[rg]
             step(f"Resource group {rg}")
-            _report_state_line(st, f"provisioningState: {st}")
+            name_width = (
+                max([len("provisioningState")] + [len(n) for n, _ in res])
+                if res
+                else len("provisioningState")
+            )
+            _print_state_line("provisioningState", st, name_width)
             info("  Resources:")
             for name, state in res:
-                _report_state_line(state, f"  {name}: {state}", indent=True)
+                _print_state_line(name, state, name_width)
     else:
         log_vars(
             "Subscription=" + _sub_name(),
@@ -369,17 +400,27 @@ def check_state(argv: list[str]) -> int:
         if check_env and RG_NAME in collected:
             st, res, _ = collected[RG_NAME]
             step(f"Resource group {RG_NAME} (environment)")
-            _report_state_line(st, f"provisioningState: {st}")
+            name_width = (
+                max([len("provisioningState")] + [len(n) for n, _ in res])
+                if res
+                else len("provisioningState")
+            )
+            _print_state_line("provisioningState", st, name_width)
             info("  Resources:")
             for name, state in res:
-                _report_state_line(state, f"  {name}: {state}", indent=True)
+                _print_state_line(name, state, name_width)
         if check_shared and SHARED_RG_NAME in collected:
             st, res, _ = collected[SHARED_RG_NAME]
             step(f"Resource group {SHARED_RG_NAME} (shared)")
-            _report_state_line(st, f"provisioningState: {st}")
+            name_width = (
+                max([len("provisioningState")] + [len(n) for n, _ in res])
+                if res
+                else len("provisioningState")
+            )
+            _print_state_line("provisioningState", st, name_width)
             info("  Resources:")
             for name, state in res:
-                _report_state_line(state, f"  {name}: {state}", indent=True)
+                _print_state_line(name, state, name_width)
     endgroup()
 
     step("Summary")

@@ -47,9 +47,13 @@ STDERR_LOG = os.environ.get("STDERR_LOG", "")
 
 _VERBOSE = os.environ.get("VERBOSE", "0") == "1"
 _TRACE_COMMANDS = os.environ.get("TRACE_COMMANDS", "1") != "0"
+_GROUP_DEPTH = 0
 
 
 def _log_stdout(msg: str) -> None:
+    global _GROUP_DEPTH
+    if (not _is_github()) and _GROUP_DEPTH > 0:
+        msg = ("  " * _GROUP_DEPTH) + msg
     if STDOUT_LOG:
         Path(STDOUT_LOG).parent.mkdir(parents=True, exist_ok=True)
         with open(STDOUT_LOG, "a", encoding="utf-8") as f:
@@ -58,6 +62,9 @@ def _log_stdout(msg: str) -> None:
 
 
 def _log_stderr(msg: str) -> None:
+    global _GROUP_DEPTH
+    if (not _is_github()) and _GROUP_DEPTH > 0:
+        msg = ("  " * _GROUP_DEPTH) + msg
     if STDERR_LOG:
         Path(STDERR_LOG).parent.mkdir(parents=True, exist_ok=True)
         with open(STDERR_LOG, "a", encoding="utf-8") as f:
@@ -129,12 +136,30 @@ def debug(msg: str) -> None:
 
 
 def group(msg: str) -> None:
-    step(msg)
+    global _GROUP_DEPTH
+    if _is_github():
+        print(f"##[group]{msg}", file=sys.stderr)
+        if STDERR_LOG:
+            Path(STDERR_LOG).parent.mkdir(parents=True, exist_ok=True)
+            with open(STDERR_LOG, "a", encoding="utf-8") as f:
+                f.write(f"##[group]{msg}\n")
+    else:
+        _log_stdout(f"--- {msg} ---")
+        _GROUP_DEPTH += 1
 
 
 def endgroup() -> None:
+    global _GROUP_DEPTH
     if _is_github():
         print("::endgroup::", file=sys.stderr)
+        if STDERR_LOG:
+            Path(STDERR_LOG).parent.mkdir(parents=True, exist_ok=True)
+            with open(STDERR_LOG, "a", encoding="utf-8") as f:
+                f.write("::endgroup::\n")
+    else:
+        if _GROUP_DEPTH > 0:
+            _GROUP_DEPTH -= 1
+        _log_stdout("---")
 
 
 def summary(msg: str) -> None:
@@ -201,8 +226,17 @@ def run(*args, **kwargs) -> int:
     cmd = list(args)
     try:
         if not (STDOUT_LOG or STDERR_LOG):
-            result = subprocess.run(cmd, **kwargs)
-            rc = result.returncode
+            if _VERBOSE:
+                result = subprocess.run(cmd, **kwargs)
+                rc = result.returncode
+            else:
+                result = subprocess.run(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    **{k: v for k, v in kwargs.items() if k not in ("stdout", "stderr")},
+                )
+                rc = result.returncode
         else:
             # capture stdout/stderr to logs while keeping console behaviour
             proc = subprocess.Popen(
@@ -218,12 +252,14 @@ def run(*args, **kwargs) -> int:
                 Path(STDOUT_LOG).parent.mkdir(parents=True, exist_ok=True)
                 with open(STDOUT_LOG, "a", encoding="utf-8") as f:
                     f.write(out)
-                sys.stdout.write(out)
+                if _VERBOSE:
+                    sys.stdout.write(out)
             if STDERR_LOG and err:
                 Path(STDERR_LOG).parent.mkdir(parents=True, exist_ok=True)
                 with open(STDERR_LOG, "a", encoding="utf-8") as f:
                     f.write(err)
-                sys.stderr.write(err)
+                if _VERBOSE:
+                    sys.stderr.write(err)
         if rc != 0 and not _VERBOSE:
             _log_stderr(f"+ {_LAST_CMD}")
         return rc
