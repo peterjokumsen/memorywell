@@ -232,111 +232,42 @@ def _sub_name() -> str:
         return "(unknown)"
 
 
-def check_state(argv: list[str]) -> int:
-    global BASE_NAME, RG_NAME, SHARED_RG_NAME, SUBSCRIPTION_ID
-    try:
-        import _common as _c
-
-        BASE_NAME = _c.BASE_NAME
-        RG_NAME = _c.RG_NAME
-        SHARED_RG_NAME = _c.SHARED_RG_NAME
-        SUBSCRIPTION_ID = _c.SUBSCRIPTION_ID
-    except Exception:
-        pass
-
-    opts, rc = _parse_check_state_args(argv)
-    if rc is not None:
-        return rc
-    assert opts is not None
-
-    # rg-only mode: quiet probes
-    if opts.rg_only:
-        os.environ["TRACE_COMMANDS"] = "0"
-        run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
-    else:
-        init_command_log("check-state")
-        step("Setting subscription...")
-        run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
-
-    overall = {"v": 0}
-
-    # Single-group mode
-    if opts.rg_only:
-        rg_state, resources, _ = _collect_group(opts.rg_only, overall)
-        step(f"Resource group {opts.rg_only}")
-        if rg_state == "absent":
-            info("not found (deleted or never created)")
-            if opts.summary:
-                summary(f"### {opts.rg_only} — gone (deleted or never created)")
-            return EXIT_ABSENT
-        nw = _name_width(resources)
-        _print_state_line(CONST_PROVISIONING_STATE, rg_state, nw)
-        info(CONST_RESOURCES_HEADER)
-        for name, state in resources:
-            _print_state_line(name, state, nw)
+def _handle_single_group(opts: CheckStateOptions, overall: dict) -> int:
+    rg_state, resources, _ = _collect_group(opts.rg_only, overall)
+    step(f"Resource group {opts.rg_only}")
+    if rg_state == "absent":
+        info("not found (deleted or never created)")
         if opts.summary:
-            block = (
-                f"### {opts.rg_only} at {time.strftime('%H:%M:%S', time.gmtime())} UTC"
-                "\n\n| Resource | State |\n| --- | --- |"
-                f"\n| _resource group_ | {rg_state} |"
-            )
-            for name, state in resources:
-                block += f"\n| {name} | {state or 'unknown'} |"
-            summary(block)
-        if overall["v"] == 0 and rg_state != "Succeeded" and rg_state not in ("n/a",):
-            overall["v"] = 1
-        if overall["v"] == 0 and rg_state == "Succeeded":
-            return EXIT_ALL_SUCCEEDED
-        if rg_state != "Succeeded":
-            return EXIT_NOT_SUCCEEDED
-        if overall["v"] == 1:
-            return EXIT_NOT_SUCCEEDED
-        return EXIT_ALL_SUCCEEDED
-
-    # Determine groups to check
-    groups_to_check: list[str] = []
-    if opts.auto:
-        r = subprocess.run(
-            [
-                "az",
-                "group",
-                "list",
-                "--query",
-                f"[?starts_with(name, 'rg-{BASE_NAME}-')].name",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+            summary(f"### {opts.rg_only} — gone (deleted or never created)")
+        return EXIT_ABSENT
+    nw = _name_width(resources)
+    _print_state_line(CONST_PROVISIONING_STATE, rg_state, nw)
+    info(CONST_RESOURCES_HEADER)
+    for name, state in resources:
+        _print_state_line(name, state, nw)
+    if opts.summary:
+        block = (
+            f"### {opts.rg_only} at {time.strftime('%H:%M:%S', time.gmtime())} UTC"
+            "\n\n| Resource | State |\n| --- | --- |"
+            f"\n| _resource group_ | {rg_state} |"
         )
-        groups_to_check = [g for g in (r.stdout or "").splitlines() if g.strip()]
-        if not groups_to_check:
-            info(f"No resource groups found matching rg-{BASE_NAME}-*")
-            success("Check complete: nothing deployed yet.")
-            return 0
-        info(f"Found {len(groups_to_check)} group(s): {' '.join(groups_to_check)}")
-    else:
-        if not opts.shared_only:
-            groups_to_check.append(RG_NAME)
-        if not opts.env_only:
-            groups_to_check.append(SHARED_RG_NAME)
-        seen = set()
-        uniq = []
-        for g in groups_to_check:
-            if g not in seen:
-                seen.add(g)
-                uniq.append(g)
-        groups_to_check = uniq
+        for name, state in resources:
+            block += f"\n| {name} | {state or 'unknown'} |"
+        summary(block)
+    if overall["v"] == 0 and rg_state != "Succeeded" and rg_state not in ("n/a",):
+        overall["v"] = 1
+    if overall["v"] == 0 and rg_state == "Succeeded":
+        return EXIT_ALL_SUCCEEDED
+    if rg_state != "Succeeded":
+        return EXIT_NOT_SUCCEEDED
+    if overall["v"] == 1:
+        return EXIT_NOT_SUCCEEDED
+    return EXIT_ALL_SUCCEEDED
 
+
+def _render_report(opts: CheckStateOptions, groups_to_check, collected, overall) -> None:
     check_env = not opts.shared_only
     check_shared = not opts.env_only
-
-    # Collect
-    collected = {}
-    for rg in groups_to_check:
-        collected[rg] = _collect_group(rg, overall)
-
-    # Report
     success("Information collection completed.")
     print("")
     step("Report")
@@ -376,6 +307,80 @@ def check_state(argv: list[str]) -> int:
             for name, state in res:
                 _print_state_line(name, state, nw)
     endgroup()
+
+
+def check_state(argv: list[str]) -> int:
+    global BASE_NAME, RG_NAME, SHARED_RG_NAME, SUBSCRIPTION_ID
+    try:
+        import _common as _c
+
+        BASE_NAME = _c.BASE_NAME
+        RG_NAME = _c.RG_NAME
+        SHARED_RG_NAME = _c.SHARED_RG_NAME
+        SUBSCRIPTION_ID = _c.SUBSCRIPTION_ID
+    except Exception:
+        pass
+
+    opts, rc = _parse_check_state_args(argv)
+    if rc is not None:
+        return rc
+    assert opts is not None
+
+    # rg-only mode: quiet probes
+    if opts.rg_only:
+        os.environ["TRACE_COMMANDS"] = "0"
+        run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
+    else:
+        init_command_log("check-state")
+        step("Setting subscription...")
+        run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
+
+    overall = {"v": 0}
+
+    if opts.rg_only:
+        return _handle_single_group(opts, overall)
+
+    # Determine groups to check
+    groups_to_check: list[str] = []
+    if opts.auto:
+        r = subprocess.run(
+            [
+                "az",
+                "group",
+                "list",
+                "--query",
+                f"[?starts_with(name, 'rg-{BASE_NAME}-')].name",
+                "-o",
+                "tsv",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        groups_to_check = [g for g in (r.stdout or "").splitlines() if g.strip()]
+        if not groups_to_check:
+            info(f"No resource groups found matching rg-{BASE_NAME}-*")
+            success("Check complete: nothing deployed yet.")
+            return 0
+        info(f"Found {len(groups_to_check)} group(s): {' '.join(groups_to_check)}")
+    else:
+        if not opts.shared_only:
+            groups_to_check.append(RG_NAME)
+        if not opts.env_only:
+            groups_to_check.append(SHARED_RG_NAME)
+        seen = set()
+        uniq = []
+        for g in groups_to_check:
+            if g not in seen:
+                seen.add(g)
+                uniq.append(g)
+        groups_to_check = uniq
+
+    # Collect
+    collected = {}
+    for rg in groups_to_check:
+        collected[rg] = _collect_group(rg, overall)
+
+    _render_report(opts, groups_to_check, collected, overall)
 
     step("Summary")
     if overall["v"] == 0:
