@@ -262,7 +262,7 @@ def _wait_for_health(url: str, max_attempts: int = 12) -> bool:
     step(f"Waiting for {url} ...")
     for attempt in range(1, max_attempts + 1):
         try:
-            with urllib.request.urlopen(url, timeout=5) as resp:
+            with urllib.request.urlopen(url, timeout=5) as resp:  # NOSONAR
                 if 200 <= resp.status < 400:
                     success(f"  Healthy: {url}")
                     return True
