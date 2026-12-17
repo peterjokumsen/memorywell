@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,15 +38,7 @@ from _log import (  # noqa: E402
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
 
 
-def validate_bicep(outdir: str = "build/bicep", skip_params: bool = False) -> int:
-    init_command_log("validate-bicep")
-
-    outdir_path = Path(outdir)
-    if not outdir_path.is_absolute():
-        outdir_path = ROOT / outdir_path
-
-    # compiler selection
-    mode = os.environ.get("BICEP_MODE", "auto")
+def _select_bicep_compiler(mode: str) -> str | None:
     if mode == "auto":
         if subprocess.run(["which", "az"], capture_output=True).returncode == 0:  # NOSONAR
             mode = "az"
@@ -53,10 +46,87 @@ def validate_bicep(outdir: str = "build/bicep", skip_params: bool = False) -> in
             mode = "bicep"
         else:
             error("Neither 'az' nor 'bicep' is on PATH.")
-            return 1
+            return None
     if mode not in ("az", "bicep"):
         error(f"Unknown BICEP_MODE: {mode}")
-        return 64
+        return None
+    return mode
+
+
+def _run_bicep(mode: str, bicep_file: Path) -> subprocess.CompletedProcess:
+    if mode == "az":
+        return subprocess.run(  # NOSONAR
+            ["az", "bicep", "build", "--file", str(bicep_file), "--stdout"],
+            capture_output=True,
+            text=True,
+        )
+    return subprocess.run(  # NOSONAR
+        ["bicep", "build", str(bicep_file), "--stdout"], capture_output=True, text=True
+    )
+
+
+def _run_bicep_params(mode: str, param_file: Path) -> subprocess.CompletedProcess:
+    if mode == "bicep":
+        return subprocess.run(  # NOSONAR
+            ["bicep", "build-params", str(param_file), "--stdout"],
+            capture_output=True,
+            text=True,
+        )
+    return subprocess.run(  # NOSONAR
+        ["az", "bicep", "build-params", "--file", str(param_file), "--stdout"],
+        capture_output=True,
+        text=True,
+    )
+
+
+def _build_one_bicep(bicep_file: Path, mode: str, outdir_path: Path, root: Path) -> bool:
+    rel = bicep_file.relative_to(root)
+    group(f"build {rel}")
+    out = (outdir_path / rel).with_suffix(".json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = _run_bicep(mode, bicep_file)
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr)
+        out.write_text(r.stdout)
+        success(f"ok {rel}")
+        ok = True
+    except Exception:
+        error(f"build failed: {rel}")
+        ok = False
+    endgroup()
+    return ok
+
+
+def _build_one_param(param_file: Path, mode: str, outdir_path: Path, root: Path) -> bool:
+    rel = param_file.relative_to(root)
+    group(f"build-params {rel}")
+    out = (outdir_path / rel).with_suffix(".parameters.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = _run_bicep_params(mode, param_file)
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr)
+        out.write_text(r.stdout)
+        success(f"ok {rel}")
+        ok = True
+    except Exception:
+        error(f"build-params failed: {rel}")
+        ok = False
+    endgroup()
+    return ok
+
+
+def validate_bicep(outdir: str = "build/bicep", skip_params: bool = False) -> int:
+    init_command_log("validate-bicep")
+
+    outdir_path = Path(outdir)
+    if not outdir_path.is_absolute():
+        outdir_path = ROOT / outdir_path
+
+    mode = _select_bicep_compiler(os.environ.get("BICEP_MODE", "auto"))
+    if mode is None:
+        return 1
 
     info(f"Compiler: {mode}")
     info(f"Output: {outdir_path}")
@@ -67,61 +137,15 @@ def validate_bicep(outdir: str = "build/bicep", skip_params: bool = False) -> in
     bicep_files = sorted((ROOT / "infra").rglob("*.bicep"))
     for f in bicep_files:
         count += 1
-        rel = f.relative_to(ROOT)
-        group(f"build {rel}")
-        out = outdir_path / rel
-        out = out.with_suffix(".json")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            if mode == "az":
-                r = subprocess.run(  # NOSONAR
-                    ["az", "bicep", "build", "--file", str(f), "--stdout"],
-                    capture_output=True,
-                    text=True,
-                )
-            else:
-                r = subprocess.run(  # NOSONAR
-                    ["bicep", "build", str(f), "--stdout"], capture_output=True, text=True
-                )
-            if r.returncode != 0:
-                raise RuntimeError(r.stderr)
-            out.write_text(r.stdout)
-            success(f"ok {rel}")
-        except Exception:
-            error(f"build failed: {rel}")
+        if not _build_one_bicep(f, mode, outdir_path, ROOT):
             failures += 1
-        endgroup()
 
     if not skip_params:
         param_files = sorted((ROOT / "infra").rglob("*.bicepparam"))
         for f in param_files:
             count += 1
-            rel = f.relative_to(ROOT)
-            group(f"build-params {rel}")
-            out = outdir_path / rel
-            out = out.with_suffix(".parameters.json")
-            out.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                if mode == "bicep":
-                    r = subprocess.run(  # NOSONAR
-                        ["bicep", "build-params", str(f), "--stdout"],
-                        capture_output=True,
-                        text=True,
-                    )
-                else:
-                    r = subprocess.run(  # NOSONAR
-                        ["az", "bicep", "build-params", "--file", str(f), "--stdout"],
-                        capture_output=True,
-                        text=True,
-                    )
-                if r.returncode != 0:
-                    raise RuntimeError(r.stderr)
-                out.write_text(r.stdout)
-                success(f"ok {rel}")
-            except Exception:
-                error(f"build-params failed: {rel}")
+            if not _build_one_param(f, mode, outdir_path, ROOT):
                 failures += 1
-            endgroup()
 
     step("Summary")
     log_vars(
@@ -132,6 +156,196 @@ def validate_bicep(outdir: str = "build/bicep", skip_params: bool = False) -> in
         return 1
     success(f"All {count} file(s) compiled cleanly.")
     return 0
+
+
+def _outputs_get(outputs_file: Path, path: str) -> str:
+    if not outputs_file.is_file():
+        return ""
+    try:
+        data = json.loads(outputs_file.read_text())
+    except json.JSONDecodeError:
+        return ""
+    cur = data
+    for part in path.strip(".").split("."):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        else:
+            return ""
+    return "" if cur is None else str(cur)
+
+
+def _probe_function_app(app: str, rg_name: str) -> tuple[int, int]:
+    """Return (failures, skips) delta."""
+    if not app:
+        info("Function App: skipped (not provisioned yet).")
+        return 0, 1
+    r = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "functionapp",
+            "show",
+            "--name",
+            app,
+            "--resource-group",
+            rg_name,
+            "--query",
+            "name",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0:
+        info(f"Function App {app}: skipped (not provisioned yet).")
+        return 0, 1
+    r2 = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "functionapp",
+            "show",
+            "--name",
+            app,
+            "--resource-group",
+            rg_name,
+            "--query",
+            "properties.state",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    state = (r2.stdout or "").strip()
+    if state == "Running":
+        success(f"Function App {app}: Running.")
+        return 0, 0
+    error(f"Function App {app}: state={state or 'unknown'}.")
+    return 1, 0
+
+
+def _probe_container_app(app: str, rg_name: str) -> tuple[int, int]:
+    if not app:
+        info("Container App: skipped (not provisioned yet).")
+        return 0, 1
+    r = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "containerapp",
+            "show",
+            "--name",
+            app,
+            "--resource-group",
+            rg_name,
+            "--query",
+            "properties.runningStatus",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    status = (r.stdout or "").strip()
+    if status in ("Running", "Ready"):
+        success(f"Container App {app}: {status}.")
+        return 0, 0
+    error(f"Container App {app}: runningStatus={status or 'unknown'}.")
+    return 1, 0
+
+
+def _probe_acr(shared_acr_name: str) -> tuple[int, int]:
+    r = subprocess.run(  # NOSONAR
+        ["az", "acr", "show", "--name", shared_acr_name, "--query", "name", "-o", "tsv"],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0:
+        info(f"ACR {shared_acr_name}: skipped (not provisioned yet).")
+        return 0, 1
+    rr = subprocess.run(  # NOSONAR
+        ["az", "acr", "check-health", "--name", shared_acr_name, "--yes", "--ignore-errors"],
+        capture_output=True,
+        text=True,
+    )
+    if rr.returncode == 0:
+        success(f"ACR {shared_acr_name}: healthy.")
+        return 0, 0
+    error(f"ACR {shared_acr_name}: health check failed.")
+    return 1, 0
+
+
+def _probe_api(fqdn: str) -> tuple[int, int]:
+    if not fqdn:
+        info("API: skipped (container app not provisioned yet).")
+        return 0, 1
+    failures = 0
+    skips = 0
+    for path in ("/health", "/ready"):
+        try:
+            with urllib.request.urlopen(f"https://{fqdn}{path}", timeout=20) as resp:  # NOSONAR
+                body = resp.read().decode()
+                code = resp.status
+        except Exception:
+            code = "000"
+            body = ""
+        if code == 200:
+            try:
+                status = json.loads(body).get("status", "")
+            except Exception:
+                status = ""
+            if status == "ok":
+                success(f"API {path}: HTTP 200 (status=ok).")
+            else:
+                error(f"API {path}: HTTP 200 but status={status or '<missing>'}.")
+                failures += 1
+        else:
+            error(f"API {path}: HTTP {code}.")
+            failures += 1
+    return failures, skips
+
+
+def _probe_bff(bff_fqdn: str) -> tuple[int, int]:
+    if not bff_fqdn:
+        info("BFF: skipped (not provisioned yet).")
+        return 0, 1
+    try:
+        with urllib.request.urlopen(
+            f"https://{bff_fqdn}/api/openapi.json", timeout=20
+        ) as resp:  # NOSONAR
+            body = resp.read().decode()
+            code = resp.status
+    except Exception:
+        code = "000"
+        body = ""
+    if code != 200:
+        error(f"BFF /api/openapi.json: HTTP {code}.")
+        return 1, 0
+    try:
+        json.loads(body)
+        if '"openapi"' in body:
+            success("BFF /api/openapi.json: HTTP 200 (valid OpenAPI).")
+            return 0, 0
+        error("BFF /api/openapi.json: HTTP 200 but body is not valid OpenAPI.")
+        return 1, 0
+    except Exception:
+        error("BFF /api/openapi.json: HTTP 200 but body is not valid OpenAPI.")
+        return 1, 0
+
+
+def _probe_web(web_url: str) -> tuple[int, int]:
+    if not web_url:
+        info("Web app: skipped (not provisioned yet).")
+        return 0, 1
+    try:
+        with urllib.request.urlopen(web_url, timeout=20) as resp:  # NOSONAR
+            code = resp.status
+    except Exception:
+        code = "000"
+    if code == 200:
+        success(f"Web app {web_url}: HTTP 200.")
+        return 0, 0
+    error(f"Web app {web_url}: HTTP {code}.")
+    return 1, 0
 
 
 def validate_resources() -> int:
@@ -146,41 +360,15 @@ def validate_resources() -> int:
     except Exception:
         pass
     init_command_log("validate-resources")
-    # port of validate-resources.sh checks (read-only)
-    import urllib.request
-
-    OUTPUTS_FILE_LOCAL = ROOT / ".provision-outputs.json"
+    outputs_file = ROOT / ".provision-outputs.json"
 
     def outputs_get(path: str) -> str:
-        if not OUTPUTS_FILE_LOCAL.is_file():
-            return ""
-        try:
-            data = json.loads(OUTPUTS_FILE_LOCAL.read_text())
-        except json.JSONDecodeError:
-            return ""
-        cur = data
-        for part in path.strip(".").split("."):
-            if isinstance(cur, dict) and part in cur:
-                cur = cur[part]
-            else:
-                return ""
-        return "" if cur is None else str(cur)
+        return _outputs_get(outputs_file, path)
 
     failures = 0
     skips = 0
     run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
 
-    def fail(msg):
-        nonlocal failures
-        error(msg)
-        failures += 1
-
-    def skip(msg):
-        nonlocal skips
-        info(msg)
-        skips += 1
-
-    # provisioning state
     r = subprocess.run(  # NOSONAR
         [
             "az",
@@ -198,177 +386,45 @@ def validate_resources() -> int:
     if not groups:
         success("Provisioning state: no resource groups found (nothing deployed yet).")
     else:
+        check_bin = str(Path(__file__).resolve().parent / "check")
         for g in groups:
-            check_bin = str(Path(__file__).resolve().parent / "check")
             rr = subprocess.run([check_bin, "--rg", g], capture_output=True, text=True)  # NOSONAR
             rc = rr.returncode
             if rc == 0:
-                skip(f"Resource group {g}: absent.")
+                info(f"Resource group {g}: absent.")
+                skips += 1
             elif rc == 2:
                 success(f"Resource group {g}: all Succeeded.")
             else:
-                fail(f"Resource group {g}: not all Succeeded.")
+                error(f"Resource group {g}: not all Succeeded.")
+                failures += 1
 
-    # function apps
-    for app in (outputs_get(".functions.functionAppName"), outputs_get(".bff.functionAppName")):
-        if not app:
-            skip("Function App: skipped (not provisioned yet).")
-            continue
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "functionapp",
-                "show",
-                "--name",
-                app,
-                "--resource-group",
-                RG_NAME,
-                "--query",
-                "name",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        if r.returncode != 0:
-            skip(f"Function App {app}: skipped (not provisioned yet).")
-            continue
-        r2 = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "functionapp",
-                "show",
-                "--name",
-                app,
-                "--resource-group",
-                RG_NAME,
-                "--query",
-                "properties.state",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        state = (r2.stdout or "").strip()
-        if state == "Running":
-            success(f"Function App {app}: Running.")
-        else:
-            fail(f"Function App {app}: state={state or 'unknown'}.")
+    f_delta, s_delta = _probe_function_app(outputs_get(".functions.functionAppName"), RG_NAME)
+    failures += f_delta
+    skips += s_delta
+    f_delta, s_delta = _probe_function_app(outputs_get(".bff.functionAppName"), RG_NAME)
+    failures += f_delta
+    skips += s_delta
 
-    # container app
-    app = outputs_get(".containerapp.appName")
-    if not app:
-        skip("Container App: skipped (not provisioned yet).")
-    else:
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "containerapp",
-                "show",
-                "--name",
-                app,
-                "--resource-group",
-                RG_NAME,
-                "--query",
-                "properties.runningStatus",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        status = (r.stdout or "").strip()
-        if status in ("Running", "Ready"):
-            success(f"Container App {app}: {status}.")
-        else:
-            fail(f"Container App {app}: runningStatus={status or 'unknown'}.")
+    f_delta, s_delta = _probe_container_app(outputs_get(".containerapp.appName"), RG_NAME)
+    failures += f_delta
+    skips += s_delta
 
-    # acr
-    r = subprocess.run(  # NOSONAR
-        ["az", "acr", "show", "--name", SHARED_ACR_NAME, "--query", "name", "-o", "tsv"],
-        capture_output=True,
-        text=True,
-    )
-    if r.returncode != 0:
-        skip(f"ACR {SHARED_ACR_NAME}: skipped (not provisioned yet).")
-    else:
-        rr = subprocess.run(  # NOSONAR
-            ["az", "acr", "check-health", "--name", SHARED_ACR_NAME, "--yes", "--ignore-errors"],
-            capture_output=True,
-            text=True,
-        )
-        if rr.returncode == 0:
-            success(f"ACR {SHARED_ACR_NAME}: healthy.")
-        else:
-            fail(f"ACR {SHARED_ACR_NAME}: health check failed.")
+    f_delta, s_delta = _probe_acr(SHARED_ACR_NAME)
+    failures += f_delta
+    skips += s_delta
 
-    # api health
-    fqdn = outputs_get(".containerapp.fqdn")
-    if not fqdn:
-        skip("API: skipped (container app not provisioned yet).")
-    else:
-        for path in ("/health", "/ready"):
-            try:
-                with urllib.request.urlopen(f"https://{fqdn}{path}", timeout=20) as resp:  # NOSONAR
-                    body = resp.read().decode()
-                    code = resp.status
-            except Exception:
-                code = "000"
-                body = ""
-            if code == 200:
-                try:
-                    status = json.loads(body).get("status", "")
-                except Exception:
-                    status = ""
-                if status == "ok":
-                    success(f"API {path}: HTTP 200 (status=ok).")
-                else:
-                    fail(f"API {path}: HTTP 200 but status={status or '<missing>'}.")
-            else:
-                fail(f"API {path}: HTTP {code}.")
+    f_delta, s_delta = _probe_api(outputs_get(".containerapp.fqdn"))
+    failures += f_delta
+    skips += s_delta
 
-    # bff openapi
-    bff_fqdn = outputs_get(".bff.functionAppFqdn")
-    if not bff_fqdn:
-        skip("BFF: skipped (not provisioned yet).")
-    else:
-        try:
-            with urllib.request.urlopen(  # NOSONAR
-                f"https://{bff_fqdn}/api/openapi.json", timeout=20
-            ) as resp:
-                body = resp.read().decode()
-                code = resp.status
-        except Exception:
-            code = "000"
-            body = ""
-        if code != 200:
-            fail(f"BFF /api/openapi.json: HTTP {code}.")
-        else:
-            try:
-                json.loads(body)
-                if '"openapi"' in body:
-                    success("BFF /api/openapi.json: HTTP 200 (valid OpenAPI).")
-                else:
-                    fail("BFF /api/openapi.json: HTTP 200 but body is not valid OpenAPI.")
-            except Exception:
-                fail("BFF /api/openapi.json: HTTP 200 but body is not valid OpenAPI.")
+    f_delta, s_delta = _probe_bff(outputs_get(".bff.functionAppFqdn"))
+    failures += f_delta
+    skips += s_delta
 
-    # web app
-    web_url = outputs_get(".containerapp.webAppUrl")
-    if not web_url:
-        skip("Web app: skipped (not provisioned yet).")
-    else:
-        try:
-            with urllib.request.urlopen(web_url, timeout=20) as resp:  # NOSONAR
-                code = resp.status
-        except Exception:
-            code = "000"
-        if code == 200:
-            success(f"Web app {web_url}: HTTP 200.")
-        else:
-            fail(f"Web app {web_url}: HTTP {code}.")
+    f_delta, s_delta = _probe_web(outputs_get(".containerapp.webAppUrl"))
+    failures += f_delta
+    skips += s_delta
 
     step("Summary")
     info(f"Skipped (not yet provisioned): {skips}")
@@ -381,7 +437,6 @@ def validate_resources() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    # interactive? validate has no interactive menu requirement beyond default all
     parser = argparse.ArgumentParser(prog="validate.py")
     parser.add_argument("target", nargs="?", default="bicep", choices=["bicep", "resources"])
     parser.add_argument("--outdir", default="build/bicep")
