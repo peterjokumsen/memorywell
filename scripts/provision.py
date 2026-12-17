@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import subprocess
@@ -60,6 +61,40 @@ from _log import (  # noqa: E402
     success,
     warn,
 )
+
+# Optional publish module (reused for inline publication during provisioning).
+try:
+    import publish as _publish_module
+except Exception:  # pragma: no cover - import guard
+    _publish_module = None
+
+publish = _publish_module
+
+_ORIGINAL_PUBLISH_FNS = {}
+if _publish_module is not None:
+    for _name in ("publish_containers", "publish_functions", "publish_bff", "publish_web"):
+        _ORIGINAL_PUBLISH_FNS[_name] = getattr(_publish_module, _name, None)
+
+# Module-level aliases so callers/tests can patch either provision.<fn> or
+# provision.publish.<fn>.
+publish_containers = getattr(_publish_module, "publish_containers", None)
+publish_functions = getattr(_publish_module, "publish_functions", None)
+publish_bff = getattr(_publish_module, "publish_bff", None)
+publish_web = getattr(_publish_module, "publish_web", None)
+
+
+def _publish_fn(name: str):
+    """Resolve a publish helper, honouring monkeypatches on either module."""
+    local = globals().get(name)
+    mod = globals().get("publish")
+    mod_fn = getattr(mod, name, None) if mod is not None else None
+    orig = _ORIGINAL_PUBLISH_FNS.get(name)
+    if local is not None and local is not orig:
+        return local
+    if mod_fn is not None and mod_fn is not orig:
+        return mod_fn
+    return local if local is not None else mod_fn
+
 
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
 
@@ -716,6 +751,16 @@ def _step_databases(action, deployment_mode, only, completed, bicep_only):
     return 0
 
 
+def _invoke_publish(label: str, producer) -> int:
+    """Run a publish step, reporting failures and returning its exit code."""
+    step(label)
+    try:
+        return producer()
+    except Exception as exc:  # noqa: BLE001
+        error(f"{label} failed: {exc}")
+        return getattr(exc, "returncode", None) or 1
+
+
 def _step_functions(action, deployment_mode, only, completed, bicep_only):
     if not (deployment_mode in ("all", "container-apps") and (not only or only == "functions")):
         return None
@@ -725,8 +770,14 @@ def _step_functions(action, deployment_mode, only, completed, bicep_only):
         _report_failure(rc, completed, "provision-functions")
         return rc
     if action == "create" and not bicep_only:
-        step("publish-functions")
-        info("Functions/BFF publication is handled by publish.py; skipping inline.")
+        rc = _invoke_publish("publish-functions", _publish_fn("publish_functions"))
+        if rc != 0:
+            _report_failure(rc, completed, "publish-functions")
+            return rc
+        rc = _invoke_publish("publish-bff", _publish_fn("publish_bff"))
+        if rc != 0:
+            _report_failure(rc, completed, "publish-bff")
+            return rc
     completed.append("provision-functions + publish-functions")
     return 0
 
@@ -752,8 +803,17 @@ def _step_containerapp(action, deployment_mode, only, completed, bicep_only):
         _report_failure(rc, completed, "provision-containerapp")
         return rc
     if action == "create" and not bicep_only:
-        step("publish-web")
-        info("Web publication is handled by publish.py; skipping inline.")
+        rc = _invoke_publish(
+            "publish-containers",
+            functools.partial(_publish_fn("publish_containers"), tag="latest", update_apps=True),
+        )
+        if rc != 0:
+            _report_failure(rc, completed, "publish-containers")
+            return rc
+        rc = _invoke_publish("publish-web", _publish_fn("publish_web"))
+        if rc != 0:
+            _report_failure(rc, completed, "publish-web")
+            return rc
     completed.append("provision-containerapp + publish-web")
     return 0
 
@@ -806,11 +866,6 @@ def provision_all(action: str, bicep_only: bool, deployment_mode: str) -> int:
     if rc != 0:
         error("Shared deployment failed; aborting before environment deployment.")
         return rc
-
-    # publish containers (only for create + non-databases + non-bicep)
-    if (not bicep_only) and action == "create" and deployment_mode != "databases":
-        step("Publishing containers...")
-        info("Container publication is handled by publish.py; skipping inline.")
 
     step("Provisioning environment resources...")
     rc = provision_env(action, bicep_only, deployment_mode, None)

@@ -487,8 +487,33 @@ def publish_containers(
 from _azure import fetch_deployment_outputs  # noqa: E402
 
 
+def _ensure_dotnet_runtime(project_dir: Path) -> None:
+    """Ensure local.settings.json declares the .NET isolated worker runtime.
+
+    `func azure functionapp publish` infers the worker runtime from
+    local.settings.json; a stale/missing value (e.g. 'python') makes the CLI
+    refuse to publish a .NET project. Repair the file in place, preserving
+    any other settings.
+    """
+    settings_path = project_dir / "local.settings.json"
+    data: dict[str, Any] = {}
+    if settings_path.is_file():
+        try:
+            data = json.loads(settings_path.read_text())
+        except (json.JSONDecodeError, OSError):
+            data = {}
+    data.setdefault("IsEncrypted", False)
+    values = data.setdefault("Values", {})
+    if not isinstance(values, dict):
+        values = {}
+        data["Values"] = values
+    values["FUNCTIONS_WORKER_RUNTIME"] = "dotnet-isolated"
+    settings_path.write_text(json.dumps(data, indent=2) + "\n")
+
+
 def publish_functions() -> int:
     init_command_log("publish-functions")
+    _ensure_dotnet_runtime(ROOT / "backends" / "functions")
     if subprocess.run(["which", "func"], capture_output=True).returncode != 0:  # NOSONAR
         error("Azure Functions Core Tools (func) not found.")
         error("Install it with: npm install -g azure-functions-core-tools@4 --unsafe-perm")
@@ -597,6 +622,7 @@ def publish_functions() -> int:
 
 def publish_bff(outputs_path: str | None = None) -> int:
     init_command_log("publish-bff")
+    _ensure_dotnet_runtime(ROOT / "bffs" / "web-bff")
     if outputs_path:
         candidate = Path(outputs_path).resolve()
         if ROOT.resolve() not in candidate.parents and candidate != OUTPUTS_FILE.resolve():

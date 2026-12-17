@@ -35,8 +35,8 @@ it as an existing group.
    `.provision-outputs.json`; subsequent publish scripts consume those outputs.
 
 `scripts/provision env` provisions the foundation, databases, Functions/BFF,
-Event Grid, and Container Apps/SWA layers, and publishes the Functions, BFF, and
-web projects on a normal create run. `scripts/provision` first provisions
+Event Grid, and Container Apps/SWA layers, and publishes the containers,
+Functions, BFF, and web projects on a normal create run. `scripts/provision` first provisions
 the shared ACR, builds the manifest-declared API image with a unique tag, and
 passes that image to the environment deployment. When running `provision env`
 directly, set `IMAGE` to a previously published image to avoid the template's
