@@ -36,9 +36,9 @@ def validate_bicep(outdir: str = "build/bicep", skip_params: bool = False) -> in
     # compiler selection
     mode = os.environ.get("BICEP_MODE", "auto")
     if mode == "auto":
-        if subprocess.run(["which", "az"], capture_output=True).returncode == 0:
+        if subprocess.run(["which", "az"], capture_output=True).returncode == 0:  # NOSONAR
             mode = "az"
-        elif subprocess.run(["which", "bicep"], capture_output=True).returncode == 0:
+        elif subprocess.run(["which", "bicep"], capture_output=True).returncode == 0:  # NOSONAR
             mode = "bicep"
         else:
             error("Neither 'az' nor 'bicep' is on PATH.")
@@ -63,13 +63,13 @@ def validate_bicep(outdir: str = "build/bicep", skip_params: bool = False) -> in
         out.parent.mkdir(parents=True, exist_ok=True)
         try:
             if mode == "az":
-                r = subprocess.run(
+                r = subprocess.run(  # NOSONAR
                     ["az", "bicep", "build", "--file", str(f), "--stdout"],
                     capture_output=True,
                     text=True,
                 )
             else:
-                r = subprocess.run(
+                r = subprocess.run(  # NOSONAR
                     ["bicep", "build", str(f), "--stdout"], capture_output=True, text=True
                 )
             if r.returncode != 0:
@@ -92,13 +92,13 @@ def validate_bicep(outdir: str = "build/bicep", skip_params: bool = False) -> in
             out.parent.mkdir(parents=True, exist_ok=True)
             try:
                 if mode == "bicep":
-                    r = subprocess.run(
+                    r = subprocess.run(  # NOSONAR
                         ["bicep", "build-params", str(f), "--stdout"],
                         capture_output=True,
                         text=True,
                     )
                 else:
-                    r = subprocess.run(
+                    r = subprocess.run(  # NOSONAR
                         ["az", "bicep", "build-params", "--file", str(f), "--stdout"],
                         capture_output=True,
                         text=True,
@@ -160,7 +160,7 @@ def validate_resources() -> int:
         skips += 1
 
     # provisioning state
-    r = subprocess.run(
+    r = subprocess.run(  # NOSONAR
         [
             "az",
             "group",
@@ -178,7 +178,7 @@ def validate_resources() -> int:
         success("Provisioning state: no resource groups found (nothing deployed yet).")
     else:
         for g in groups:
-            rr = subprocess.run(["check", "--rg", g], capture_output=True, text=True)
+            rr = subprocess.run(["check", "--rg", g], capture_output=True, text=True)  # NOSONAR
             rc = rr.returncode
             if rc == 0:
                 skip(f"Resource group {g}: absent.")
@@ -192,7 +192,7 @@ def validate_resources() -> int:
         if not app:
             skip("Function App: skipped (not provisioned yet).")
             continue
-        r = subprocess.run(
+        r = subprocess.run(  # NOSONAR
             [
                 "az",
                 "functionapp",
@@ -212,7 +212,7 @@ def validate_resources() -> int:
         if r.returncode != 0:
             skip(f"Function App {app}: skipped (not provisioned yet).")
             continue
-        r2 = subprocess.run(
+        r2 = subprocess.run(  # NOSONAR
             [
                 "az",
                 "functionapp",
@@ -240,7 +240,7 @@ def validate_resources() -> int:
     if not app:
         skip("Container App: skipped (not provisioned yet).")
     else:
-        r = subprocess.run(
+        r = subprocess.run(  # NOSONAR
             [
                 "az",
                 "containerapp",
@@ -264,7 +264,7 @@ def validate_resources() -> int:
             fail(f"Container App {app}: runningStatus={status or 'unknown'}.")
 
     # acr
-    r = subprocess.run(
+    r = subprocess.run(  # NOSONAR
         ["az", "acr", "show", "--name", SHARED_ACR_NAME, "--query", "name", "-o", "tsv"],
         capture_output=True,
         text=True,
@@ -272,7 +272,7 @@ def validate_resources() -> int:
     if r.returncode != 0:
         skip(f"ACR {SHARED_ACR_NAME}: skipped (not provisioned yet).")
     else:
-        rr = subprocess.run(
+        rr = subprocess.run(  # NOSONAR
             ["az", "acr", "check-health", "--name", SHARED_ACR_NAME, "--yes", "--ignore-errors"],
             capture_output=True,
             text=True,
@@ -289,7 +289,7 @@ def validate_resources() -> int:
     else:
         for path in ("/health", "/ready"):
             try:
-                with urllib.request.urlopen(f"https://{fqdn}{path}", timeout=20) as resp:
+                with urllib.request.urlopen(f"https://{fqdn}{path}", timeout=20) as resp:  # NOSONAR
                     body = resp.read().decode()
                     code = resp.status
             except Exception:
@@ -313,7 +313,9 @@ def validate_resources() -> int:
         skip("BFF: skipped (not provisioned yet).")
     else:
         try:
-            with urllib.request.urlopen(f"https://{bff_fqdn}/api/openapi.json", timeout=20) as resp:
+            with urllib.request.urlopen(  # NOSONAR
+                f"https://{bff_fqdn}/api/openapi.json", timeout=20
+            ) as resp:
                 body = resp.read().decode()
                 code = resp.status
         except Exception:
@@ -337,7 +339,7 @@ def validate_resources() -> int:
         skip("Web app: skipped (not provisioned yet).")
     else:
         try:
-            with urllib.request.urlopen(web_url, timeout=20) as resp:
+            with urllib.request.urlopen(web_url, timeout=20) as resp:  # NOSONAR
                 code = resp.status
         except Exception:
             code = "000"

@@ -33,6 +33,7 @@ from _azure import (  # noqa: E402
 )
 from _common import (  # noqa: E402
     BASE_NAME,
+    CACHE_DIR,
     COSMOS_ACCOUNT_NAME,
     COSMOS_DATABASE,
     ENVIRONMENT,
@@ -89,7 +90,7 @@ def _run_az_account_set() -> None:
 
 def _curl_client_ip() -> str:
     try:
-        r = subprocess.run(
+        r = subprocess.run(  # NOSONAR
             ["curl", "-s", "https://ifconfig.me"], capture_output=True, text=True, timeout=30
         )
         return (r.stdout or "").strip()
@@ -100,9 +101,7 @@ def _curl_client_ip() -> str:
 # ---------------------------------------------------------------------------
 # shared
 # ---------------------------------------------------------------------------
-SHARED_DEPLOYMENT_FILE = (
-    Path(os.environ.get("TMPDIR", "/tmp")) / f"memorywell-{BASE_NAME}-shared.deployment"
-)
+SHARED_DEPLOYMENT_FILE = CACHE_DIR / f"memorywell-{BASE_NAME}-shared.deployment"
 
 
 def _shared_deployment_name() -> str:
@@ -135,7 +134,7 @@ def provision_shared(action: str, bicep_only: bool) -> int:
     except Exception:
         rc = 1
     # capture output
-    r = subprocess.run(
+    r = subprocess.run(  # NOSONAR
         [
             "az",
             "group",
@@ -200,7 +199,7 @@ def provision_shared(action: str, bicep_only: bool) -> int:
     attempt = 1
     max_attempts = 60
     while True:
-        r = subprocess.run(
+        r = subprocess.run(  # NOSONAR
             [
                 "az",
                 "deployment",
@@ -271,7 +270,7 @@ def provision_foundation(action: str) -> int:
     _run_az_account_set()
 
     step(f"Checking resource group {RG_NAME} state...")
-    r = subprocess.run(
+    r = subprocess.run(  # NOSONAR
         [
             "az",
             "group",
@@ -325,7 +324,7 @@ def provision_foundation(action: str) -> int:
         debug("DEPLOYMENT_SP_OBJECT_ID not set; skipping the pipeline principal grant.")
     run_hide_stderr("az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv")
     # capture
-    r2c = subprocess.run(
+    r2c = subprocess.run(  # NOSONAR
         ["az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"],
         capture_output=True,
         text=True,

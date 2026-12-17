@@ -46,9 +46,17 @@ COSMOS_ENDPOINT = f"https://{COSMOS_ACCOUNT_NAME}.documents.azure.com:443/"
 COSMOS_DATABASE = "memorywell"
 POSTGRES_CONNECTION_STRING_KEY = "postgres-connection-string"
 
-LAST_DEPLOYMENT_FILE = (
-    Path(os.environ.get("TMPDIR", "/tmp")) / f"memorywell-{BASE_NAME}-{ENVIRONMENT}.deployment"
-)
+CACHE_DIR = Path.home() / ".cache" / "memorywell"
+try:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+except OSError:
+    pass
+try:
+    os.chmod(CACHE_DIR, 0o700)
+except OSError:
+    pass
+
+LAST_DEPLOYMENT_FILE = CACHE_DIR / f"memorywell-{BASE_NAME}-{ENVIRONMENT}.deployment"
 
 # In-memory caches for lazy helpers (mirror bash globals).
 _deployment_name_cache: str | None = None

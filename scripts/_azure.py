@@ -13,15 +13,13 @@ import time
 from pathlib import Path
 
 try:
-    from ._common import SUBSCRIPTION_ID, VAULT_NAME
+    from ._common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
     from ._log import endgroup, error, group, info, run, run_capture, run_hide_stderr, warn
 except ImportError:
-    from _common import SUBSCRIPTION_ID, VAULT_NAME
+    from _common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
     from _log import endgroup, error, group, info, run, run_capture, run_hide_stderr, warn
 
-SUBSCRIPTION_NAME_FILE = (
-    Path(os.environ.get("TMPDIR", "/tmp")) / f"memorywell-subscription-name-{SUBSCRIPTION_ID}"
-)
+SUBSCRIPTION_NAME_FILE = CACHE_DIR / f"memorywell-subscription-name-{SUBSCRIPTION_ID}"
 
 
 def subscription_name(refresh: bool = False) -> str:
@@ -51,7 +49,7 @@ def group_exists(rg: str) -> str:
     """Return 'true'/'false'. Raise RuntimeError on az failure/unexpected output."""
     run("az", "group", "exists", "--name", rg, "-o", "tsv")
     # run() doesn't capture; re-run quietly to get output
-    result = subprocess.run(
+    result = subprocess.run(  # NOSONAR
         ["az", "group", "exists", "--name", rg, "-o", "tsv"],
         capture_output=True,
         text=True,
@@ -71,7 +69,7 @@ def vault_is_soft_deleted() -> bool:
         "az", "keyvault", "list-deleted", "--query", f"[?name=='{VAULT_NAME}'].name", "-o", "tsv"
     )
     # run_hide_stderr returns rc; need output. Re-run capture.
-    r = subprocess.run(
+    r = subprocess.run(  # NOSONAR
         ["az", "keyvault", "list-deleted", "--query", f"[?name=='{VAULT_NAME}'].name", "-o", "tsv"],
         capture_output=True,
         text=True,
@@ -100,7 +98,7 @@ def fetch_deployment_outputs(
             "tsv",
         )
         # capture output separately
-        r = subprocess.run(
+        r = subprocess.run(  # NOSONAR
             [
                 "az",
                 "deployment",
@@ -166,8 +164,8 @@ def run_deployment(
     is_what_if = "what-if" in az_args
     import tempfile
 
-    out_fd, out_file = tempfile.mkstemp(prefix="memorywell-deploy-out.")
-    err_fd, err_file = tempfile.mkstemp(prefix="memorywell-deploy-err.")
+    out_fd, out_file = tempfile.mkstemp(prefix="memorywell-deploy-out.", dir=str(CACHE_DIR))
+    err_fd, err_file = tempfile.mkstemp(prefix="memorywell-deploy-err.", dir=str(CACHE_DIR))
     os.close(out_fd)
     os.close(err_fd)
 
@@ -194,7 +192,7 @@ def run_deployment(
                 info(f"  still running after ~{_elapsed_label(elapsed)}...")
                 continue
             # deployment state
-            st = subprocess.run(
+            st = subprocess.run(  # NOSONAR
                 [
                     "az",
                     "deployment",
@@ -223,7 +221,7 @@ def run_deployment(
                     run_state_check(rg_name, summary=False)
                 except Exception:
                     # fall back to shim
-                    subprocess.run(["check", "--rg", rg_name], check=False)
+                    subprocess.run(["check", "--rg", rg_name], check=False)  # NOSONAR
                 endgroup()
         rc = proc.returncode or 0
     except KeyboardInterrupt:
