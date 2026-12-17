@@ -114,7 +114,7 @@ def fetch_deployment_outputs(
             capture_output=True,
             text=True,
         )
-        out = (r.stdout or "").replace("\r", "").replace("\n", "\t")
+        out = (r.stdout or "").replace("\r", "").rstrip("\n").replace("\n", "\t")
         if out:
             fields = out.split("\t")
             has_empty = False
@@ -223,7 +223,8 @@ def run_deployment(
                     run_state_check(rg_name, summary=False)
                 except Exception:
                     # fall back to shim
-                    subprocess.run(["check", "--rg", rg_name], check=False)  # NOSONAR
+                    check_bin = str(Path(__file__).resolve().parent / "check")
+                    subprocess.run([check_bin, "--rg", rg_name], check=False)  # NOSONAR
                 endgroup()
         rc = proc.returncode or 0
     except KeyboardInterrupt:

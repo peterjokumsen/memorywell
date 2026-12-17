@@ -199,7 +199,8 @@ def validate_resources() -> int:
         success("Provisioning state: no resource groups found (nothing deployed yet).")
     else:
         for g in groups:
-            rr = subprocess.run(["check", "--rg", g], capture_output=True, text=True)  # NOSONAR
+            check_bin = str(Path(__file__).resolve().parent / "check")
+            rr = subprocess.run([check_bin, "--rg", g], capture_output=True, text=True)  # NOSONAR
             rc = rr.returncode
             if rc == 0:
                 skip(f"Resource group {g}: absent.")
