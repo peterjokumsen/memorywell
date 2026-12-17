@@ -192,41 +192,42 @@ def _poll_deployment_state(deployment_name: str) -> str:
     return (st.stdout or "").strip() or "unknown"
 
 
+def _read_file_safe(path) -> str:
+    try:
+        return Path(path).read_text() if Path(path).is_file() else ""
+    except Exception:
+        return ""
+
+
+def _append_to_log(log_path, data) -> None:
+    if not log_path or not data:
+        return
+    Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(data)
+
+
 def _flush_output(out_file, err_file):
-    try:
-        out_data = Path(out_file).read_text() if Path(out_file).is_file() else ""
-    except Exception:
-        out_data = ""
-    try:
-        err_data = Path(err_file).read_text() if Path(err_file).is_file() else ""
-    except Exception:
-        err_data = ""
     import sys as _sys
 
-    if out_data:
-        try:
-            from ._log import STDOUT_LOG as _sl
-        except ImportError:
-            from _log import STDOUT_LOG as _sl
+    out_data = _read_file_safe(out_file)
+    err_data = _read_file_safe(err_file)
 
-        if _sl:
-            Path(_sl).parent.mkdir(parents=True, exist_ok=True)
-            with open(_sl, "a", encoding="utf-8") as f:
-                f.write(out_data)
-        if os.environ.get("VERBOSE", "0") == "1":
-            _sys.stdout.write(out_data)
-    if err_data:
-        try:
-            from ._log import STDERR_LOG as _el
-        except ImportError:
-            from _log import STDERR_LOG as _el
+    try:
+        from ._log import STDOUT_LOG as _sl
+    except ImportError:
+        from _log import STDOUT_LOG as _sl
+    _append_to_log(_sl, out_data)
+    if out_data and os.environ.get("VERBOSE", "0") == "1":
+        _sys.stdout.write(out_data)
 
-        if _el:
-            Path(_el).parent.mkdir(parents=True, exist_ok=True)
-            with open(_el, "a", encoding="utf-8") as f:
-                f.write(err_data)
-        if os.environ.get("VERBOSE", "0") == "1":
-            _sys.stderr.write(err_data)
+    try:
+        from ._log import STDERR_LOG as _el
+    except ImportError:
+        from _log import STDERR_LOG as _el
+    _append_to_log(_el, err_data)
+    if err_data and os.environ.get("VERBOSE", "0") == "1":
+        _sys.stderr.write(err_data)
 
 
 def run_deployment(

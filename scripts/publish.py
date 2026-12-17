@@ -91,6 +91,70 @@ def _app_name_for_role(role: str) -> str:
     return f"ca-{BASE_NAME}-{ENVIRONMENT}-{role}"
 
 
+def _process_manifest(manifest, only, seen_images):
+    """Validate one manifest; return collected tuple, 'skip', or None on error."""
+    container_dir = manifest.parent
+    name = container_dir.name
+    try:
+        m = json.loads(manifest.read_text())
+    except json.JSONDecodeError:
+        error(f"Invalid container manifest: {manifest.relative_to(ROOT)}")
+        return None
+    image = m.get("image") or name
+    context = m.get("context", ".")
+    dockerfile = m.get("dockerfile", "Dockerfile")
+    app_role = m.get("appRole", "-")
+    if app_role is None or app_role == "":
+        app_role = ""
+    if "appRole" not in m:
+        app_role = "-"
+    health_path = m.get("healthPath", "")
+    bruno_var = m.get("brunoVar", "")
+
+    if not image:
+        image = name
+    if not context:
+        context = "."
+    if not dockerfile:
+        dockerfile = "Dockerfile"
+
+    if not re.match(r"^[a-z0-9]+([._/-][a-z0-9]+)*$", image):
+        error(f"Invalid image name '{image}' in {manifest.relative_to(ROOT)}")
+        return None
+    if image in seen_images:
+        error(f"Duplicate image '{image}'")
+        return None
+    seen_images.add(image)
+
+    if app_role not in ("-", "") and not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", app_role):
+        error(f"Invalid appRole '{app_role}' in {manifest.relative_to(ROOT)}")
+        return None
+    if health_path and not re.match(r"^/[\w/.-]*$", health_path):
+        error(f"Invalid healthPath '{health_path}'")
+        return None
+    if bruno_var and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", bruno_var):
+        error(f"Invalid brunoVar '{bruno_var}'")
+        return None
+
+    context_path = (container_dir / context).resolve()
+    try:
+        context_path.relative_to(ROOT)
+    except ValueError:
+        error(f"Build context escapes {ROOT}")
+        return None
+    if not context_path.is_dir():
+        error(f"Build context '{context}' does not exist")
+        return None
+    if not (context_path / dockerfile).is_file():
+        error(f"Dockerfile '{dockerfile}' not found")
+        return None
+
+    if only and name not in only and image not in only:
+        return "skip"
+
+    return name, image, context_path, dockerfile, app_role, health_path, bruno_var
+
+
 def _collect_containers(only: list[str]) -> tuple | None:
     """Discover and validate container manifests. Return collected lists or None on error."""
     manifests: list[Path] = []
@@ -107,65 +171,12 @@ def _collect_containers(only: list[str]) -> tuple | None:
     seen_images: set = set()
 
     for manifest in manifests:
-        container_dir = manifest.parent
-        name = container_dir.name
-        try:
-            m = json.loads(manifest.read_text())
-        except json.JSONDecodeError:
-            error(f"Invalid container manifest: {manifest.relative_to(ROOT)}")
+        processed = _process_manifest(manifest, only, seen_images)
+        if processed is None:
             return None
-        image = m.get("image") or name
-        context = m.get("context", ".")
-        dockerfile = m.get("dockerfile", "Dockerfile")
-        app_role = m.get("appRole", "-")
-        if app_role is None or app_role == "":
-            app_role = ""  # primary app
-        if "appRole" not in m:
-            app_role = "-"
-        health_path = m.get("healthPath", "")
-        bruno_var = m.get("brunoVar", "")
-
-        if not image:
-            image = name
-        if not context:
-            context = "."
-        if not dockerfile:
-            dockerfile = "Dockerfile"
-
-        if not re.match(r"^[a-z0-9]+([._/-][a-z0-9]+)*$", image):
-            error(f"Invalid image name '{image}' in {manifest.relative_to(ROOT)}")
-            return None
-        if image in seen_images:
-            error(f"Duplicate image '{image}'")
-            return None
-        seen_images.add(image)
-
-        if app_role not in ("-", "") and not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", app_role):
-            error(f"Invalid appRole '{app_role}' in {manifest.relative_to(ROOT)}")
-            return None
-        if health_path and not re.match(r"^/[\w/.\-]*$", health_path):
-            error(f"Invalid healthPath '{health_path}'")
-            return None
-        if bruno_var and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", bruno_var):
-            error(f"Invalid brunoVar '{bruno_var}'")
-            return None
-
-        context_path = (container_dir / context).resolve()
-        try:
-            context_path.relative_to(ROOT)
-        except ValueError:
-            error(f"Build context escapes {ROOT}")
-            return None
-        if not context_path.is_dir():
-            error(f"Build context '{context}' does not exist")
-            return None
-        if not (context_path / dockerfile).is_file():
-            error(f"Dockerfile '{dockerfile}' not found")
-            return None
-
-        if only and name not in only and image not in only:
+        if processed == "skip":
             continue
-
+        name, image, context_path, dockerfile, app_role, health_path, bruno_var = processed
         dirs.append(name)
         images.append(image)
         contexts.append(context_path)
@@ -249,9 +260,7 @@ def _fetch_deployment_info() -> tuple[str, str] | None:
     return registry, login_srv
 
 
-def _update_container_apps(
-    dirs, images, contexts, dockerfiles, app_roles, health_paths, bruno_vars, image_tag
-) -> None:
+def _update_container_apps(dirs, images, app_roles, health_paths, bruno_vars, image_tag) -> None:
     r = subprocess.run(  # NOSONAR
         [
             "az",
@@ -282,60 +291,90 @@ def _update_container_apps(
     bruno_dev_env = ROOT / "bruno" / "environments" / "dev.yml"
     bruno_updated = False
 
+    bruno_updated = False
+
     for i in range(len(dirs)):
-        app_role = app_roles[i]
-        if app_role == "-":
-            continue
-        app_name = _app_name_for_role(app_role)
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "containerapp",
-                "show",
-                "--name",
-                app_name,
-                "--resource-group",
-                RG_NAME,
-                "--query",
-                "properties.configuration.ingress.fqdn",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+        updated = _update_one_app(
+            i,
+            dirs,
+            images,
+            app_roles,
+            health_paths,
+            bruno_vars,
+            image_tag,
+            login_srv,
+            bruno_dev_env,
         )
-        app_fqdn = (r.stdout or "").strip()
-        if r.returncode != 0 or not app_fqdn:
-            warn(f"  Container App {app_name} not found or has no ingress; skipping {images[i]}")
-            continue
-        step(f"Deploying {app_name} ({login_srv}/{images[i]}:{image_tag})...")
-        run(
-            "az",
-            "containerapp",
-            "update",
-            "--name",
-            app_name,
-            "--resource-group",
-            RG_NAME,
-            "--image",
-            f"{login_srv}/{images[i]}:{image_tag}",
-        )
-        hp = health_paths[i]
-        if hp:
-            _wait_for_health(f"https://{app_fqdn}{hp}")
-        bv = bruno_vars[i]
-        if bv and bruno_dev_env.is_file():
-            if _bruno_set_var(bruno_dev_env, bv, f"https://{app_fqdn}"):
-                success(f"  Bruno {bv} -> https://{app_fqdn}")
-                bruno_updated = True
-            else:
-                warn(f"  Bruno variable '{bv}' not found")
-        elif bv:
-            warn("  Bruno dev environment not found")
+        if updated:
+            bruno_updated = True
 
     if bruno_updated:
         success("Bruno dev environment updated.")
     success("Container deployment completed successfully.")
+
+
+def _update_one_app(
+    i,
+    dirs,
+    images,
+    app_roles,
+    health_paths,
+    bruno_vars,
+    image_tag,
+    login_srv,
+    bruno_dev_env,
+) -> bool:
+    app_role = app_roles[i]
+    if app_role == "-":
+        return False
+    app_name = _app_name_for_role(app_role)
+    r = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "containerapp",
+            "show",
+            "--name",
+            app_name,
+            "--resource-group",
+            RG_NAME,
+            "--query",
+            "properties.configuration.ingress.fqdn",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    app_fqdn = (r.stdout or "").strip()
+    if r.returncode != 0 or not app_fqdn:
+        warn(f"  Container App {app_name} not found or has no ingress; skipping {images[i]}")
+        return False
+    step(f"Deploying {app_name} ({login_srv}/{images[i]}:{image_tag})...")
+    run(
+        "az",
+        "containerapp",
+        "update",
+        "--name",
+        app_name,
+        "--resource-group",
+        RG_NAME,
+        "--image",
+        f"{login_srv}/{images[i]}:{image_tag}",
+    )
+    hp = health_paths[i]
+    if hp:
+        _wait_for_health(f"https://{app_fqdn}{hp}")
+    bv = bruno_vars[i]
+    bruno_updated = False
+    if bv and bruno_dev_env.is_file():
+        if _bruno_set_var(bruno_dev_env, bv, f"https://{app_fqdn}"):
+            success(f"  Bruno {bv} -> https://{app_fqdn}")
+            bruno_updated = True
+        else:
+            warn(f"  Bruno variable '{bv}' not found")
+    elif bv:
+        warn("  Bruno dev environment not found")
+    return bruno_updated
 
 
 # ---------------------------------------------------------------------------
@@ -704,7 +743,7 @@ def publish_web(outputs_path: str | None = None) -> int:
     return 0
 
 
-def _deploy_web_shell(base_name, rg_name, storage_account, remotes_base_url, data, root) -> None:
+def _deploy_web_shell(base_name, rg_name, remotes_base_url, data, root) -> None:
     step("Acquiring SWA token...")
     r = subprocess.run(  # NOSONAR
         [
@@ -755,10 +794,10 @@ def _deploy_web_shell(base_name, rg_name, storage_account, remotes_base_url, dat
     )
     bff_app_name = data.get("bff", {}).get("functionAppName", "")
     if bff_app_name:
-        _link_bff(base_name, rg_name, bff_app_name, root)
+        _link_bff(base_name, rg_name, bff_app_name)
 
 
-def _link_bff(base_name, rg_name, bff_app_name, root) -> None:
+def _link_bff(base_name, rg_name, bff_app_name) -> None:
     step("Linking BFF as bring-your-own API...")
     r1 = subprocess.run(  # NOSONAR
         ["az", "account", "show", "--query", "id", "-o", "tsv"],

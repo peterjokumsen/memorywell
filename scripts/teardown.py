@@ -22,6 +22,7 @@ from _common import RG_NAME, ROOT, SHARED_RG_NAME, SUBSCRIPTION_ID, VAULT_NAME
 from _log import endgroup, error, group, info, init_command_log, log_vars, run, step, success, warn
 
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
+USAGE = "Usage: teardown.py [--purge-vault] [--shared]"
 
 
 def _parse_args(argv: list[str]) -> tuple[bool, bool] | None:
@@ -29,7 +30,7 @@ def _parse_args(argv: list[str]) -> tuple[bool, bool] | None:
     delete_shared = False
     for a in argv:
         if a in ("-h", "--help"):
-            print("Usage: teardown.py [--purge-vault] [--shared]")
+            print(USAGE)
             return None
         if a == "--purge-vault":
             purge_vault = True
@@ -37,7 +38,7 @@ def _parse_args(argv: list[str]) -> tuple[bool, bool] | None:
             delete_shared = True
         else:
             error(f"Unknown argument: {a}")
-            print("Usage: teardown.py [--purge-vault] [--shared]", file=sys.stderr)
+            print(USAGE, file=sys.stderr)
             return None
     return purge_vault, delete_shared
 
@@ -95,7 +96,7 @@ def _delete_shared() -> None:
 def main(argv: list | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if any(a in ("-h", "--help") for a in argv):
-        print("Usage: teardown.py [--purge-vault] [--shared]")
+        print(USAGE)
         return 0
     parsed = _parse_args(argv)
     if parsed is None:

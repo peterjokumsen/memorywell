@@ -139,19 +139,26 @@ def _parse_check_state_args(argv: list[str]):
             return None, EXIT_USAGE
     if not opts.explicit:
         opts.auto = True
+    rc = _validate_check_opts(opts, args)
+    if rc is not None:
+        return None, rc
+    return opts, None
+
+
+def _validate_check_opts(opts: CheckStateOptions, args: list[str]) -> int | None:
     if opts.rg_only and (opts.env_only or opts.shared_only):
         error("--rg cannot be combined with --env-only or --shared-only")
-        return None, EXIT_USAGE
+        return EXIT_USAGE
     if opts.rg_only and opts.auto:
         error("--rg cannot be combined with --auto")
-        return None, EXIT_USAGE
+        return EXIT_USAGE
     if opts.summary and not opts.rg_only:
         error("--summary only applies to --rg")
-        return None, EXIT_USAGE
+        return EXIT_USAGE
     if opts.rg_only == "" and any(a.startswith("--rg") for a in args):
         error(CONST_RG_NEEDS_NAME)
-        return None, EXIT_USAGE
-    return opts, None
+        return EXIT_USAGE
+    return None
 
 
 def _collect_group(rg: str, overall: dict) -> tuple:
@@ -190,37 +197,41 @@ def _collect_group(rg: str, overall: dict) -> tuple:
     )
     resources = []
     if r2.returncode == 0:
-        for line in (r2.stdout or "").splitlines():
-            parts = line.split("\t")
-            if len(parts) < 2:
-                continue
-            name, rid = parts[0], parts[1]
-            if not name:
-                continue
-            r3 = subprocess.run(
-                [
-                    "az",
-                    "resource",
-                    "show",
-                    "--ids",
-                    rid,
-                    "--query",
-                    "properties.provisioningState || provisioningState",
-                    "-o",
-                    "tsv",
-                ],
-                capture_output=True,
-                text=True,
-            )
-            state = (r3.stdout or "").strip() or "n/a"
-            if state in ("None", "null"):
-                state = "n/a"
-            resources.append((name, state))
-            if state not in ("Succeeded", "n/a"):
-                overall["v"] = 1
+        _collect_resources(r2, resources, overall)
     else:
         overall["v"] = 1
     return rg_state, resources, True
+
+
+def _collect_resources(r2, resources, overall) -> None:
+    for line in (r2.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        name, rid = parts[0], parts[1]
+        if not name:
+            continue
+        r3 = subprocess.run(
+            [
+                "az",
+                "resource",
+                "show",
+                "--ids",
+                rid,
+                "--query",
+                "properties.provisioningState || provisioningState",
+                "-o",
+                "tsv",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        state = (r3.stdout or "").strip() or "n/a"
+        if state in ("None", "null"):
+            state = "n/a"
+        resources.append((name, state))
+        if state not in ("Succeeded", "n/a"):
+            overall["v"] = 1
 
 
 def _sub_name() -> str:
@@ -265,7 +276,7 @@ def _handle_single_group(opts: CheckStateOptions, overall: dict) -> int:
     return EXIT_ALL_SUCCEEDED
 
 
-def _render_report(opts: CheckStateOptions, groups_to_check, collected, overall) -> None:
+def _render_report(opts: CheckStateOptions, groups_to_check, collected) -> None:
     check_env = not opts.shared_only
     check_shared = not opts.env_only
     success("Information collection completed.")
@@ -273,40 +284,48 @@ def _render_report(opts: CheckStateOptions, groups_to_check, collected, overall)
     step("Report")
     group("Report")
     if opts.auto:
-        log_vars("Subscription=" + _sub_name(), "Scope=auto-discovered")
-        for rg in groups_to_check:
-            st, res, _ = collected[rg]
-            step(f"Resource group {rg}")
-            nw = _name_width(res)
-            _print_state_line(CONST_PROVISIONING_STATE, st, nw)
-            info(CONST_RESOURCES_HEADER)
-            for name, state in res:
-                _print_state_line(name, state, nw)
+        _render_auto(groups_to_check, collected)
     else:
-        if check_env and check_shared:
-            scope = "environment + shared"
-        elif check_env:
-            scope = "environment only"
-        else:
-            scope = "shared only"
-        log_vars("Subscription=" + _sub_name(), "Scope=" + scope)
-        if check_env and RG_NAME in collected:
-            st, res, _ = collected[RG_NAME]
-            step(f"Resource group {RG_NAME} (environment)")
-            nw = _name_width(res)
-            _print_state_line(CONST_PROVISIONING_STATE, st, nw)
-            info(CONST_RESOURCES_HEADER)
-            for name, state in res:
-                _print_state_line(name, state, nw)
-        if check_shared and SHARED_RG_NAME in collected:
-            st, res, _ = collected[SHARED_RG_NAME]
-            step(f"Resource group {SHARED_RG_NAME} (shared)")
-            nw = _name_width(res)
-            _print_state_line(CONST_PROVISIONING_STATE, st, nw)
-            info(CONST_RESOURCES_HEADER)
-            for name, state in res:
-                _print_state_line(name, state, nw)
+        _render_explicit(check_env, check_shared, collected)
     endgroup()
+
+
+def _render_auto(groups_to_check, collected) -> None:
+    log_vars("Subscription=" + _sub_name(), "Scope=auto-discovered")
+    for rg in groups_to_check:
+        st, res, _ = collected[rg]
+        step(f"Resource group {rg}")
+        nw = _name_width(res)
+        _print_state_line(CONST_PROVISIONING_STATE, st, nw)
+        info(CONST_RESOURCES_HEADER)
+        for name, state in res:
+            _print_state_line(name, state, nw)
+
+
+def _render_explicit(check_env, check_shared, collected) -> None:
+    if check_env and check_shared:
+        scope = "environment + shared"
+    elif check_env:
+        scope = "environment only"
+    else:
+        scope = "shared only"
+    log_vars("Subscription=" + _sub_name(), "Scope=" + scope)
+    if check_env and RG_NAME in collected:
+        st, res, _ = collected[RG_NAME]
+        step(f"Resource group {RG_NAME} (environment)")
+        nw = _name_width(res)
+        _print_state_line(CONST_PROVISIONING_STATE, st, nw)
+        info(CONST_RESOURCES_HEADER)
+        for name, state in res:
+            _print_state_line(name, state, nw)
+    if check_shared and SHARED_RG_NAME in collected:
+        st, res, _ = collected[SHARED_RG_NAME]
+        step(f"Resource group {SHARED_RG_NAME} (shared)")
+        nw = _name_width(res)
+        _print_state_line(CONST_PROVISIONING_STATE, st, nw)
+        info(CONST_RESOURCES_HEADER)
+        for name, state in res:
+            _print_state_line(name, state, nw)
 
 
 def check_state(argv: list[str]) -> int:
@@ -380,7 +399,7 @@ def check_state(argv: list[str]) -> int:
     for rg in groups_to_check:
         collected[rg] = _collect_group(rg, overall)
 
-    _render_report(opts, groups_to_check, collected, overall)
+    _render_report(opts, groups_to_check, collected)
 
     step("Summary")
     if overall["v"] == 0:

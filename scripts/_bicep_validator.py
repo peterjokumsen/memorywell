@@ -116,6 +116,18 @@ class BicepValidator:
         endgroup()
         return ok
 
+    def _compile_bicep_files(self, mode: str) -> None:
+        for f in sorted((self.root / "infra").rglob("*.bicep")):
+            self.count += 1
+            if not self._build_one_bicep(f, mode):
+                self.failures += 1
+
+    def _compile_param_files(self, mode: str) -> None:
+        for f in sorted((self.root / "infra").rglob("*.bicepparam")):
+            self.count += 1
+            if not self._build_one_param(f, mode):
+                self.failures += 1
+
     def run(self) -> int:
         try:
             from ._log import init_command_log, step
@@ -132,18 +144,9 @@ class BicepValidator:
         info(f"Compiler: {mode}")
         info(f"Output: {self.outdir}")
 
-        bicep_files = sorted((self.root / "infra").rglob("*.bicep"))
-        for f in bicep_files:
-            self.count += 1
-            if not self._build_one_bicep(f, mode):
-                self.failures += 1
-
+        self._compile_bicep_files(mode)
         if not self.skip_params:
-            param_files = sorted((self.root / "infra").rglob("*.bicepparam"))
-            for f in param_files:
-                self.count += 1
-                if not self._build_one_param(f, mode):
-                    self.failures += 1
+            self._compile_param_files(mode)
 
         step("Summary")
         log_vars(
