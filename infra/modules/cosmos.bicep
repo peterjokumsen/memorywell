@@ -8,6 +8,9 @@ resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
   location: inputs.global.location
   tags: inputs.tags
   kind: 'GlobalDocumentDB'
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {
     capabilities: [{ name: 'EnableServerless' }]
     consistencyPolicy: { defaultConsistencyLevel: 'Session' }

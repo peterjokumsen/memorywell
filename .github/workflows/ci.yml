@@ -282,14 +282,14 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: scripts/seed-requirements.txt
+          cache-dependency-path: scripts/seed-requirements.lock
 
       - name: Install dependencies
         working-directory: scripts
         run: |
           set -euo pipefail
-          python -m pip install --upgrade pip
-          pip install -r seed-requirements.txt
+          python -m pip install --upgrade --only-binary :all: pip
+          pip install --require-hashes --only-binary :all: -r seed-requirements.lock
 
       # Pure unit tests only — they import seed but never call Azure. Checks
       # against live Cosmos/PostgreSQL resources require credentials and stay
@@ -335,7 +335,7 @@ jobs:
           # Into ~/.local/bin, not /usr/local/bin: the runner user cannot
           # write there.
           mkdir -p ~/.local/bin
-          curl -fsSL -o ~/.local/bin/bicep \
+          curl --proto '=https' --tlsv1.2 -fsSL -o ~/.local/bin/bicep \
             "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64"
           chmod +x ~/.local/bin/bicep
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

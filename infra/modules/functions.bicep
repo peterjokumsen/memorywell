@@ -133,6 +133,20 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
   }
 }
 
+resource authSettings 'Microsoft.Web/sites/config@2023-12-01' = {
+  parent: app
+  name: 'authsettingsV2'
+  properties: {
+    globalValidation: {
+      requireAuthentication: true
+      unauthenticatedClientAction: 'Return401'
+    }
+    platform: {
+      enabled: true
+    }
+  }
+}
+
 output appName string = app.name
 output defaultHostname string = app.properties.defaultHostName
 output logUrl string = 'https://${app.properties.defaultHostName}/api/log'
