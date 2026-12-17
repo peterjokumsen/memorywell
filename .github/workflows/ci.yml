@@ -332,14 +332,18 @@ jobs:
           python -m pip install --upgrade --only-binary :all: pip
           pip install --require-hashes --only-binary :all: -r seed-requirements.lock
 
-      # Python lint/format moved here from the old all-file pre-commit job.
+      # Python lint/format via pre-commit (ruff hooks), instead of a manual
+      # ruff download, so the pinned hook version stays the single source.
+      - name: Cache pre-commit environments
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+
       - name: Check Python lint and formatting (ruff)
-        working-directory: scripts
-        run: |
-          set -euo pipefail
-          pip install 'ruff==0.12.3'
-          python -m ruff check .
-          python -m ruff format --check .
+        env:
+          SKIP: trailing-whitespace,end-of-file-fixer,check-merge-conflict,check-yaml,mixed-line-ending,prettier,bicep-format
+        uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
 
       # Pure unit tests only — they import seed but never call Azure. Checks
       # against live Cosmos/PostgreSQL resources require credentials and stay
