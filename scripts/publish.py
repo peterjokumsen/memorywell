@@ -135,7 +135,7 @@ def _validate_manifest_fields(image, app_role, health_path, bruno_var, manifest)
     return True
 
 
-def _resolve_context(container_dir, context, dockerfile, manifest) -> Path | None:
+def _resolve_context(container_dir, context, dockerfile) -> Path | None:
     context_path = (container_dir / context).resolve()
     try:
         context_path.relative_to(ROOT)
@@ -167,7 +167,7 @@ def _process_manifest(manifest, only, seen_images):
         return None
     seen_images.add(image)
 
-    context_path = _resolve_context(container_dir, context, dockerfile, manifest)
+    context_path = _resolve_context(container_dir, context, dockerfile)
     if context_path is None:
         return None
 
@@ -247,12 +247,22 @@ def _dry_run_containers(dirs, contexts, dockerfiles, images, tag, image_tag) -> 
 
 
 def _wait_for_health(url: str, max_attempts: int = 12) -> bool:
+    import urllib.request
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    if parsed.scheme != "https":
+        error(f"Refusing health check for non-https URL: {url}")
+        return False
     step(f"Waiting for {url} ...")
     for attempt in range(1, max_attempts + 1):
-        rr = subprocess.run(["curl", "-sSf", "--max-time", "5", "-o", "/dev/null", url])
-        if rr.returncode == 0:
-            success(f"  Healthy: {url}")
-            return True
+        try:
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                if 200 <= resp.status < 400:
+                    success(f"  Healthy: {url}")
+                    return True
+        except Exception:
+            pass
         warn(f"  Attempt {attempt}/{max_attempts} failed, retrying in 5s...")
         time.sleep(5)
     error(f"Health check failed after {max_attempts} attempts: {url}")
