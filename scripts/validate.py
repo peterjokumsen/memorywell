@@ -34,6 +34,7 @@ from _log import (  # noqa: E402
     run,
     step,
     success,
+    warn,
 )
 
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
@@ -184,6 +185,31 @@ def _is_safe_host(host: str) -> bool:
     return bool(_SAFE_HOST_RE.match(host))
 
 
+def _validated_request(url: str) -> tuple[int, str]:
+    """Validate the URL host and issue a GET, returning (status_code, body).
+
+    Centralises SSRF protection (host allow-list via ``_is_safe_host``) and
+    request/response logging so callers do not invoke ``urllib`` directly.
+    """
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if parsed.scheme != "https" or not _is_safe_host(host):
+        error(f"Refusing request to unsafe URL: {url}")
+        return 0, ""
+    info(f"Requesting {url}")
+    try:
+        with urllib.request.urlopen(url, timeout=20) as resp:
+            body = resp.read().decode()
+            code = resp.status
+            info(f"Response {code} from {host}")
+            return code, body
+    except Exception as exc:
+        warn(f"Request failed for {url}: {exc}")
+        return 0, ""
+
+
 def _probe_function_app(app: str, rg_name: str) -> tuple[int, int]:
     """Return (failures, skips) delta."""
     if not app:
@@ -294,13 +320,7 @@ def _probe_api(fqdn: str) -> tuple[int, int]:
     failures = 0
     skips = 0
     for path in ("/health", "/ready"):
-        try:
-            with urllib.request.urlopen(f"https://{fqdn}{path}", timeout=20) as resp:
-                body = resp.read().decode()
-                code = resp.status
-        except Exception:
-            code = "000"
-            body = ""
+        code, body = _validated_request(f"https://{fqdn}{path}")
         if code == 200:
             try:
                 status = json.loads(body).get("status", "")
@@ -324,13 +344,7 @@ def _probe_bff(bff_fqdn: str) -> tuple[int, int]:
     if not _is_safe_host(bff_fqdn):
         error(f"BFF host is not a valid hostname: {bff_fqdn}")
         return 1, 0
-    try:
-        with urllib.request.urlopen(f"https://{bff_fqdn}/api/openapi.json", timeout=20) as resp:
-            body = resp.read().decode()
-            code = resp.status
-    except Exception:
-        code = "000"
-        body = ""
+    code, body = _validated_request(f"https://{bff_fqdn}/api/openapi.json")
     if code != 200:
         error(f"BFF /api/openapi.json: HTTP {code}.")
         return 1, 0
@@ -350,22 +364,13 @@ def _probe_web(web_url: str) -> tuple[int, int]:
     if not web_url:
         info("Web app: skipped (not provisioned yet).")
         return 0, 1
-    # validate the URL host before issuing the request
-    try:
-        from urllib.parse import urlparse
+    from urllib.parse import urlparse
 
-        parsed = urlparse(web_url)
-        if parsed.scheme != "https" or not _is_safe_host(parsed.hostname or ""):
-            error(f"Web app URL is not a safe https URL: {web_url}")
-            return 1, 0
-    except Exception:
+    parsed = urlparse(web_url)
+    if parsed.scheme != "https" or not _is_safe_host(parsed.hostname or ""):
         error(f"Web app URL is not a safe https URL: {web_url}")
         return 1, 0
-    try:
-        with urllib.request.urlopen(web_url, timeout=20) as resp:
-            code = resp.status
-    except Exception:
-        code = "000"
+    code, _body = _validated_request(web_url)
     if code == 200:
         success(f"Web app {web_url}: HTTP 200.")
         return 0, 0
