@@ -259,7 +259,7 @@ def run_deployment(
             from ._log import IS_TTY as _TTY
         except ImportError:
             from _log import IS_TTY as _TTY
-        _tty_wait = bool(_TTY) and not (os.environ.get("GITHUB_ACTIONS") == "true")
+        _tty_wait = bool(_TTY) and os.environ.get("GITHUB_ACTIONS") != "true"
         if _tty_wait:
             # Prefer a transient loading symbol over polling lines on TTYs.
             ctx = spinner("Deployment submitted; waiting for completion...")

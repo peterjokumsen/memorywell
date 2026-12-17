@@ -331,6 +331,9 @@ def next_step(msg: str) -> None:
     warn(f"Next step: {msg}")
 
 
+_NEXT_STEP_VERBOSE = "Re-run with VERBOSE=1 for full traces, or inspect the run log."
+
+
 def _join_quoted(args) -> str:
     return " ".join(shlex.quote(str(a)) for a in args)
 
@@ -383,7 +386,7 @@ def _run_capturing(cmd, kwargs):
             sys.stderr.write(err)
     if rc != 0:
         failure_excerpt(err or out)
-        next_step("Re-run with VERBOSE=1 for full traces, or inspect the run log.")
+        next_step(_NEXT_STEP_VERBOSE)
     return rc
 
 
@@ -421,7 +424,7 @@ def run_hide_stderr(*args, **kwargs) -> int:
                 sys.stderr.write(proc.stderr)
         if proc.returncode != 0:
             failure_excerpt(proc.stderr or "")
-            next_step("Re-run with VERBOSE=1 for full traces, or inspect the run log.")
+            next_step(_NEXT_STEP_VERBOSE)
         return proc.returncode
     except FileNotFoundError as exc:
         _log_stderr(str(exc))
@@ -449,7 +452,7 @@ def run_quiet(*args, **kwargs) -> int:
                 sys.stderr.write(proc.stderr)
         if proc.returncode != 0:
             failure_excerpt(proc.stderr or proc.stdout or "")
-            next_step("Re-run with VERBOSE=1 for full traces, or inspect the run log.")
+            next_step(_NEXT_STEP_VERBOSE)
         return proc.returncode
     except FileNotFoundError as exc:
         _log_stderr(str(exc))
@@ -466,5 +469,5 @@ def run_capture(*args, **kwargs) -> subprocess.CompletedProcess:
         _append_run_log("stderr", result.stderr)
     if result.returncode != 0:
         failure_excerpt(result.stderr or result.stdout or "")
-        next_step("Re-run with VERBOSE=1 for full traces, or inspect the run log.")
+        next_step(_NEXT_STEP_VERBOSE)
     return result
