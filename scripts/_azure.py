@@ -170,7 +170,10 @@ def run_deployment(
     os.close(err_fd)
 
     cmd = ["az", "deployment", "sub", *az_args]
-    from ._log import log_cmd
+    try:
+        from ._log import log_cmd
+    except ImportError:
+        from _log import log_cmd
 
     log_cmd(*cmd)
     proc = subprocess.Popen(cmd, stdout=open(out_file, "w"), stderr=open(err_file, "w"))
@@ -241,7 +244,10 @@ def run_deployment(
     import sys
 
     if out_data:
-        from ._log import STDOUT_LOG as _sl
+        try:
+            from ._log import STDOUT_LOG as _sl
+        except ImportError:
+            from _log import STDOUT_LOG as _sl
 
         if _sl:
             Path(_sl).parent.mkdir(parents=True, exist_ok=True)
@@ -249,7 +255,10 @@ def run_deployment(
                 f.write(out_data)
         sys.stdout.write(out_data)
     if err_data:
-        from ._log import STDERR_LOG as _el
+        try:
+            from ._log import STDERR_LOG as _el
+        except ImportError:
+            from _log import STDERR_LOG as _el
 
         if _el:
             Path(_el).parent.mkdir(parents=True, exist_ok=True)
@@ -264,7 +273,10 @@ def run_deployment(
             pass
 
     if rc != 0:
-        from ._log import error as _err
+        try:
+            from ._log import error as _err
+        except ImportError:
+            from _log import error as _err
 
         _err(f"az deployment sub {deployment_name} exited {rc}; see its output above.")
     return rc
