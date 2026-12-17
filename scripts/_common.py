@@ -52,6 +52,25 @@ COSMOS_ENDPOINT = f"https://{COSMOS_ACCOUNT_NAME}.documents.azure.com:443/"
 COSMOS_DATABASE = "memorywell"
 POSTGRES_CONNECTION_STRING_KEY = "postgres-connection-string"
 
+# Export derived names so Bicep parameter files (readEnvironmentVariable) and
+# child processes see them, mirroring common.sh's `export`.
+for _name, _value in {
+    "BASE_NAME": BASE_NAME,
+    "ENVIRONMENT": ENVIRONMENT,
+    "LOCATION": LOCATION,
+    "SUBSCRIPTION_ID": SUBSCRIPTION_ID,
+    "RG_NAME": RG_NAME,
+    "SHARED_RG_NAME": SHARED_RG_NAME,
+    "SHARED_ACR_NAME": SHARED_ACR_NAME,
+    "VAULT_NAME": VAULT_NAME,
+    "COSMOS_ACCOUNT_NAME": COSMOS_ACCOUNT_NAME,
+    "COSMOS_DATABASE": COSMOS_DATABASE,
+    "COSMOS_ENDPOINT": COSMOS_ENDPOINT,
+    "FUNCTION_APP_NAME": FUNCTION_APP_NAME,
+    "POSTGRES_CONNECTION_STRING_KEY": POSTGRES_CONNECTION_STRING_KEY,
+}.items():
+    os.environ.setdefault(_name, _value)
+
 CACHE_DIR = Path.home() / ".cache" / "memorywell"
 try:
     CACHE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
