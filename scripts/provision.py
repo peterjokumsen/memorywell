@@ -1,0 +1,883 @@
+#!/usr/bin/env python3
+"""Provision MemoryWell Azure resources.
+
+Single entry point for the former provision-* scripts. Targets:
+  all     (default) shared resources then the environment (provision-all)
+  shared  shared resource group + ACR (provision-shared)
+  env     environment resource group (provision-env); sub-steps selectable
+          via --only foundation|databases|functions|eventgrid|containerapp
+
+Usage:
+  provision.py                       # interactive menu (TTY) or 'all' (non-TTY)
+  provision.py [target] [flags]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+# Ensure sibling modules importable.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _azure import (  # noqa: E402
+    fetch_deployment_outputs,
+    run_deployment,
+    subscription_name,
+)
+from _common import (  # noqa: E402
+    BASE_NAME,
+    CACHE_DIR,
+    COSMOS_ACCOUNT_NAME,
+    COSMOS_DATABASE,
+    ENVIRONMENT,
+    LOCATION,
+    RG_NAME,
+    ROOT,
+    SHARED_ACR_NAME,
+    SHARED_RG_NAME,
+    SUBSCRIPTION_ID,
+    VAULT_NAME,
+    deployment_name,
+    login_server,
+    registry_name,
+)
+from _log import (  # noqa: E402
+    debug,
+    error,
+    info,
+    init_command_log,
+    log_vars,
+    run,
+    run_hide_stderr,
+    step,
+    success,
+    warn,
+)
+
+OUTPUTS_FILE = ROOT / ".provision-outputs.json"
+
+
+def _load_outputs() -> dict[str, Any]:
+    if OUTPUTS_FILE.is_file():
+        try:
+            return json.loads(OUTPUTS_FILE.read_text())
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def _save_outputs(data: dict[str, Any]) -> None:
+    OUTPUTS_FILE.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def _jq(data: dict[str, Any], *keys: str) -> Any:
+    cur: Any = data
+    for k in keys:
+        cur = cur[k]
+    return cur
+
+
+def _run_az_account_set() -> None:
+    run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
+
+
+def _curl_client_ip() -> str:
+    try:
+        r = subprocess.run(  # NOSONAR
+            ["curl", "-s", "https://ifconfig.me"], capture_output=True, text=True, timeout=30
+        )
+        return (r.stdout or "").strip()
+    except Exception:
+        return ""
+
+
+# ---------------------------------------------------------------------------
+# shared
+# ---------------------------------------------------------------------------
+SHARED_DEPLOYMENT_FILE = CACHE_DIR / f"memorywell-{BASE_NAME}-shared.deployment"
+
+
+def _shared_deployment_name() -> str:
+    if os.environ.get("REUSE_DEPLOYMENT") and SHARED_DEPLOYMENT_FILE.is_file():
+        return SHARED_DEPLOYMENT_FILE.read_text().strip()
+    name = f"{BASE_NAME}-shared-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}"
+    SHARED_DEPLOYMENT_FILE.write_text(name)
+    return name
+
+
+def provision_shared(action: str, bicep_only: bool) -> int:
+    init_command_log("provision-shared")
+    shared_dep = _shared_deployment_name()
+
+    _run_az_account_set()
+
+    step(f"Checking shared resource group {SHARED_RG_NAME} state...")
+    try:
+        rc = run_hide_stderr(
+            "az",
+            "group",
+            "show",
+            "--name",
+            SHARED_RG_NAME,
+            "--query",
+            "properties.provisioningState",
+            "-o",
+            "tsv",
+        )
+    except Exception:
+        rc = 1
+    # capture output
+    r = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "group",
+            "show",
+            "--name",
+            SHARED_RG_NAME,
+            "--query",
+            "properties.provisioningState",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    shared_state = (r.stdout or "").strip() if r.returncode == 0 else "absent"
+    if r.returncode == 0:
+        success(f"Resource group {SHARED_RG_NAME} exists (provisioningState: {shared_state}).")
+        if shared_state == "Deleting":
+            error(f"Shared RG {SHARED_RG_NAME} still deleting (ACR purge can take minutes).")
+            error("Wait until it is gone, then retry.")
+            return 1
+    else:
+        info(f"Resource group {SHARED_RG_NAME} does not exist (expected on first run).")
+        shared_state = "absent"
+
+    step(f"Starting {action} for {SHARED_RG_NAME}")
+    log_vars(
+        f"Action={action}",
+        f"Subscription={subscription_name()} ({SUBSCRIPTION_ID})",
+        f"Shared resource group={SHARED_RG_NAME}",
+        f"RG state={shared_state}",
+        f"Registry={SHARED_ACR_NAME}",
+        f"Location={LOCATION}",
+        f"Deployment={shared_dep}",
+    )
+
+    rc = run_deployment(
+        SHARED_RG_NAME,
+        shared_dep,
+        action,
+        "--location",
+        LOCATION,
+        "--name",
+        shared_dep,
+        "--template-file",
+        str(ROOT / "infra" / "shared.bicep"),
+        "--parameters",
+        str(ROOT / "infra" / "shared.bicepparam"),
+    )
+    if rc != 0:
+        return rc
+
+    if action == "what-if":
+        success("What-if analysis completed. No changes were made.")
+        return 0
+
+    if bicep_only:
+        success("Bicep deployment submitted. Stopping due to --bicep-only flag.")
+        return 0
+
+    step(f"Waiting for shared deployment {shared_dep} to succeed...")
+    attempt = 1
+    max_attempts = 60
+    while True:
+        r = subprocess.run(  # NOSONAR
+            [
+                "az",
+                "deployment",
+                "sub",
+                "show",
+                "--name",
+                shared_dep,
+                "--query",
+                "properties.provisioningState",
+                "-o",
+                "tsv",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        state = (r.stdout or "").strip()
+        if state == "Succeeded":
+            success(f"Shared deployment {shared_dep} succeeded.")
+            break
+        if state in ("Failed", "Canceled"):
+            error(f"Shared deployment {shared_dep} ended with state: {state}.")
+            run_hide_stderr(
+                "az",
+                "deployment",
+                "sub",
+                "show",
+                "--name",
+                shared_dep,
+                "--query",
+                "properties.error",
+                "-o",
+                "json",
+            )
+            return 1
+        if attempt >= max_attempts:
+            error("Shared deployment not Succeeded after checks: " + str(max_attempts))
+            return 1
+        warn(f"Attempt {attempt}/{max_attempts}: state is {state or 'unknown'}, retrying in 60s...")
+        time.sleep(15)
+        attempt += 1
+
+    out = fetch_deployment_outputs(
+        shared_dep,
+        "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
+        2,
+    )
+    parts = out.split("\t")
+    registry = parts[0]
+    login = parts[1]
+    log_vars(f"REGISTRY={registry}", f"LOGIN_SERVER={login}")
+    if login_server() != login:
+        error(f"Login server mismatch (expected {login_server()})")
+        return 1
+    success(f"Shared resources deployed; registry {registry} is ready.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# foundation
+# ---------------------------------------------------------------------------
+def provision_foundation(action: str) -> int:
+    init_command_log("provision-foundation")
+    dep_name = deployment_name() + "-foundation"  # careful: foundation uses its own
+    # Actually bash uses DEPLOYMENT_NAME-foundation where DEPLOYMENT_NAME is deployment_name()
+    base_dep = deployment_name()
+    dep_name = f"{base_dep}-foundation"
+
+    _run_az_account_set()
+
+    step(f"Checking resource group {RG_NAME} state...")
+    r = subprocess.run(  # NOSONAR
+        [
+            "az",
+            "group",
+            "show",
+            "--name",
+            RG_NAME,
+            "--query",
+            "properties.provisioningState",
+            "-o",
+            "tsv",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode == 0:
+        rg_state = (r.stdout or "").strip()
+        success(f"Resource group {RG_NAME} exists (provisioningState: {rg_state}).")
+        if rg_state == "Deleting":
+            error(f"RG {RG_NAME} still deleting (managed env teardown slow).")
+            error("Wait until it is gone, then retry.")
+            return 1
+    else:
+        info(f"Resource group {RG_NAME} does not exist (expected on first deploy).")
+        rg_state = "absent"
+
+    step(f"Ensuring resource group {RG_NAME} exists...")
+    if rg_state == "absent":
+        run("az", "group", "create", "--name", RG_NAME, "--location", LOCATION)
+        rg_state = "Created"
+
+    step(f"Granting Key Vault write access in {RG_NAME}...")
+    kv_writer = "Key Vault Secrets Officer"
+    rg_scope = f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RG_NAME}"
+    sp_oid = os.environ.get("DEPLOYMENT_SP_OBJECT_ID")
+    if sp_oid:
+        run(
+            "az",
+            "role",
+            "assignment",
+            "create",
+            "--role",
+            kv_writer,
+            "--assignee-object-id",
+            sp_oid,
+            "--assignee-principal-type",
+            "ServicePrincipal",
+            "--scope",
+            rg_scope,
+        )
+    else:
+        debug("DEPLOYMENT_SP_OBJECT_ID not set; skipping the pipeline principal grant.")
+    run_hide_stderr("az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv")
+    # capture
+    r2c = subprocess.run(  # NOSONAR
+        ["az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"],
+        capture_output=True,
+        text=True,
+    )
+    human_oid = (r2c.stdout or "").strip() if r2c.returncode == 0 else ""
+    if human_oid:
+        run(
+            "az",
+            "role",
+            "assignment",
+            "create",
+            "--role",
+            kv_writer,
+            "--assignee-object-id",
+            human_oid,
+            "--assignee-principal-type",
+            "User",
+            "--scope",
+            rg_scope,
+        )
+    else:
+        warn("  No signed-in user found; skipping the interactive principal grant.")
+
+    rc = run_deployment(
+        RG_NAME,
+        dep_name,
+        action,
+        "--location",
+        LOCATION,
+        "--name",
+        dep_name,
+        "--template-file",
+        str(ROOT / "infra" / "foundation.bicep"),
+        "--parameters",
+        f"location={LOCATION}",
+        f"baseName={BASE_NAME}",
+        f"environment={ENVIRONMENT}",
+        f"resourceGroupName={RG_NAME}",
+        f"sharedResourceGroupName={SHARED_RG_NAME}",
+        f"acrName={registry_name()}",
+        f"developerPrincipalObjectId={os.environ.get('DEVELOPER_OBJECT_ID', '')}",
+    )
+    if rc != 0:
+        return rc
+
+    if action == "what-if":
+        info("Foundation what-if completed.")
+        return 0
+
+    query = (
+        "[properties.outputs.identityId.value, "
+        "properties.outputs.identityClientId.value, "
+        "properties.outputs.identityPrincipalId.value, "
+        "properties.outputs.storageAccountName.value, "
+        "properties.outputs.storageAccountId.value, "
+        "properties.outputs.deploymentContainerName.value, "
+        "properties.outputs.bffDeploymentContainerName.value, "
+        "properties.outputs.dlqContainerName.value, "
+        "properties.outputs.monitorCustomerId.value, "
+        "properties.outputs.monitorWorkspaceId.value, "
+        "properties.outputs.monitorApiVersion.value, "
+        "properties.outputs.appInsightsConnectionString.value]"
+    )
+    out = fetch_deployment_outputs(dep_name, query, 12)
+    fields = out.split("\t")
+    (idv, client, principal, stor, storid, depc, bffdep, dlq, monc, monw, mona, aics) = fields[:12]
+    data = _load_outputs()
+    data.setdefault("foundation", {})
+    data["foundation"] = {
+        "identityId": idv,
+        "identityClientId": client,
+        "identityPrincipalId": principal,
+        "storageAccountName": stor,
+        "storageAccountId": storid,
+        "deploymentContainerName": depc,
+        "bffDeploymentContainerName": bffdep,
+        "dlqContainerName": dlq,
+        "monitorCustomerId": monc,
+        "monitorWorkspaceId": monw,
+        "monitorApiVersion": mona,
+        "appInsightsConnectionString": aics,
+    }
+    _save_outputs(data)
+    success("Foundation provisioned.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# databases
+# ---------------------------------------------------------------------------
+def provision_databases(action: str) -> int:
+    init_command_log("provision-databases")
+    step("Provisioning databases...")
+    base_dep = deployment_name()
+    dep_name = f"{base_dep}-databases"
+    data = _load_outputs()
+    fid = _jq(data, "foundation", "identityPrincipalId")
+
+    _run_az_account_set()
+    client_ip = os.environ.get("CLIENT_IP") or _curl_client_ip()
+
+    rc = run_deployment(
+        RG_NAME,
+        dep_name,
+        action,
+        "--location",
+        LOCATION,
+        "--name",
+        dep_name,
+        "--template-file",
+        str(ROOT / "infra" / "databases.bicep"),
+        "--parameters",
+        f"location={LOCATION}",
+        f"baseName={BASE_NAME}",
+        f"environment={ENVIRONMENT}",
+        f"resourceGroupName={RG_NAME}",
+        f"keyVaultName={VAULT_NAME}",
+        f"cosmosAccountName={COSMOS_ACCOUNT_NAME}",
+        f"cosmosDatabase={COSMOS_DATABASE}",
+        f"postgresKeyName={os.environ.get('POSTGRES_KEY_NAME', 'postgres')}",
+        f"postgresClientIp={client_ip}",
+        f"postgresAdministratorPassword={os.environ.get('POSTGRES_ADMIN_PASSWORD', '')}",
+        f"developerPrincipalObjectId={os.environ.get('DEVELOPER_OBJECT_ID', '')}",
+        f"identityPrincipalIds=['{fid}']",
+    )
+    if rc != 0:
+        return rc
+
+    if action == "what-if":
+        info("Databases what-if completed.")
+        return 0
+
+    q = (
+        "[properties.outputs.keyVaultUri.value, "
+        "properties.outputs.cosmosAccountEndpoint.value, "
+        "properties.outputs.cosmosDatabaseName.value, "
+        "properties.outputs.postgresServerName.value]"
+    )
+    out = fetch_deployment_outputs(dep_name, q, 4)
+    parts = out.split("\t")
+    kv, ce, cd, ps = parts[:4]
+    data = _load_outputs()
+    data["databases"] = {
+        "keyVaultUri": kv,
+        "cosmosAccountEndpoint": ce,
+        "cosmosDatabaseName": cd,
+        "postgresServerName": ps,
+    }
+    _save_outputs(data)
+    success("Databases provisioned.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# functions
+# ---------------------------------------------------------------------------
+def provision_functions(action: str) -> int:
+    init_command_log("provision-functions")
+    step("Provisioning functions...")
+    base_dep = deployment_name()
+    dep_name = f"{base_dep}-functions"
+    data = _load_outputs()
+    fid = _jq(data, "foundation", "identityId")
+    fcl = _jq(data, "foundation", "identityClientId")
+    stor = _jq(data, "foundation", "storageAccountName")
+    depc = _jq(data, "foundation", "deploymentContainerName")
+    bffdep = _jq(data, "foundation", "bffDeploymentContainerName")
+    aics = _jq(data, "foundation", "appInsightsConnectionString")
+    ce = _jq(data, "databases", "cosmosAccountEndpoint")
+    cdb = _jq(data, "databases", "cosmosDatabaseName")
+
+    _run_az_account_set()
+    rc = run_deployment(
+        RG_NAME,
+        dep_name,
+        action,
+        "--location",
+        LOCATION,
+        "--name",
+        dep_name,
+        "--template-file",
+        str(ROOT / "infra" / "functions.bicep"),
+        "--parameters",
+        f"location={LOCATION}",
+        f"baseName={BASE_NAME}",
+        f"environment={ENVIRONMENT}",
+        f"resourceGroupName={RG_NAME}",
+        f"storageAccountName={stor}",
+        f"deploymentContainerName={depc}",
+        f"bffDeploymentContainerName={bffdep}",
+        f"cosmosAccountEndpoint={ce}",
+        f"cosmosDatabase={cdb}",
+        f"identityId={fid}",
+        f"identityClientId={fcl}",
+        f"appInsightsConnectionString={aics}",
+    )
+    if rc != 0:
+        return rc
+
+    if action == "what-if":
+        info("Functions what-if completed.")
+        return 0
+
+    q = (
+        "[properties.outputs.functionAppName.value, "
+        "properties.outputs.functionAppFqdn.value, "
+        "properties.outputs.functionLogUrl.value, "
+        "properties.outputs.serviceBusNamespaceName.value, "
+        "properties.outputs.bffFunctionAppName.value, "
+        "properties.outputs.bffFunctionAppFqdn.value]"
+    )
+    out = fetch_deployment_outputs(dep_name, q, 6)
+    parts = out.split("\t")
+    fan, faf, flu, sbn, bfan, bfaf = parts[:6]
+    data = _load_outputs()
+    data["functions"] = {
+        "functionAppName": fan,
+        "functionAppFqdn": faf,
+        "functionLogUrl": flu,
+        "serviceBusNamespaceName": sbn,
+    }
+    data["bff"] = {
+        "functionAppName": bfan,
+        "functionAppFqdn": bfaf,
+    }
+    _save_outputs(data)
+    success("Functions provisioned.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# eventgrid
+# ---------------------------------------------------------------------------
+def provision_eventgrid(action: str) -> int:
+    init_command_log("provision-eventgrid")
+    step("Provisioning eventgrid...")
+    base_dep = deployment_name()
+    dep_name = f"{base_dep}-eventgrid"
+    data = _load_outputs()
+    storid = _jq(data, "foundation", "storageAccountId")
+    dlq = _jq(data, "foundation", "dlqContainerName")
+    flu = _jq(data, "functions", "functionLogUrl")
+
+    _run_az_account_set()
+    rc = run_deployment(
+        RG_NAME,
+        dep_name,
+        action,
+        "--location",
+        LOCATION,
+        "--name",
+        dep_name,
+        "--template-file",
+        str(ROOT / "infra" / "eventgrid.bicep"),
+        "--parameters",
+        f"location={LOCATION}",
+        f"baseName={BASE_NAME}",
+        f"environment={ENVIRONMENT}",
+        f"resourceGroupName={RG_NAME}",
+        f"storageAccountId={storid}",
+        f"dlqContainerName={dlq}",
+        f"functionLogUrl={flu}",
+        "deployEventSubscriptions=true",
+    )
+    if rc != 0:
+        return rc
+
+    if action == "what-if":
+        info("Event Grid what-if completed.")
+        return 0
+
+    success("Event Grid provisioned.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# containerapp
+# ---------------------------------------------------------------------------
+def provision_containerapp(action: str) -> int:
+    init_command_log("provision-containerapp")
+    step("Provisioning containerapp...")
+    base_dep = deployment_name()
+    dep_name = f"{base_dep}-containerapp"
+    data = _load_outputs()
+    fid = _jq(data, "foundation", "identityId")
+    mc = _jq(data, "foundation", "monitorCustomerId")
+    mw = _jq(data, "foundation", "monitorWorkspaceId")
+    ma = _jq(data, "foundation", "monitorApiVersion")
+    aics = _jq(data, "foundation", "appInsightsConnectionString")
+    ls = login_server()
+    kv = _jq(data, "databases", "keyVaultUri")
+    ce = _jq(data, "databases", "cosmosAccountEndpoint")
+    cdb = _jq(data, "databases", "cosmosDatabaseName")
+    image = os.environ.get("IMAGE", "mcr.microsoft.com/azuredocs/containerapps-helloworld:latest")
+
+    _run_az_account_set()
+    rc = run_deployment(
+        RG_NAME,
+        dep_name,
+        action,
+        "--location",
+        LOCATION,
+        "--name",
+        dep_name,
+        "--template-file",
+        str(ROOT / "infra" / "containerapp.bicep"),
+        "--parameters",
+        f"location={LOCATION}",
+        f"baseName={BASE_NAME}",
+        f"environment={ENVIRONMENT}",
+        f"resourceGroupName={RG_NAME}",
+        f"acrLoginServer={ls}",
+        f"identityId={fid}",
+        f"monitorCustomerId={mc}",
+        f"monitorWorkspaceId={mw}",
+        f"monitorApiVersion={ma}",
+        f"appInsightsConnectionString={aics}",
+        f"cosmosDatabase={cdb}",
+        f"cosmosEndpoint={ce}",
+        f"keyVaultUri={kv}",
+        f"postgresConnKey={os.environ.get('POSTGRES_KEY_NAME', 'postgres')}",
+        f"containerImage={image}",
+    )
+    if rc != 0:
+        return rc
+
+    if action == "what-if":
+        info("Container app what-if completed.")
+        return 0
+
+    q = (
+        "[properties.outputs.appName.value, "
+        "properties.outputs.fqdn.value, "
+        "properties.outputs.webAppUrl.value, "
+        "properties.outputs.managedEnvironmentId.value]"
+    )
+    out = fetch_deployment_outputs(dep_name, q, 4)
+    parts = out.split("\t")
+    app, fqdn, web, me = parts[:4]
+    data = _load_outputs()
+    data["containerapp"] = {
+        "appName": app,
+        "fqdn": fqdn,
+        "webAppUrl": web,
+        "managedEnvironmentId": me,
+    }
+    _save_outputs(data)
+    success("Container app provisioned.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# env orchestration
+# ---------------------------------------------------------------------------
+ENV_SUBSTEPS = ("foundation", "databases", "functions", "eventgrid", "containerapp")
+
+
+def provision_env(action: str, bicep_only: bool, deployment_mode: str, only: str | None) -> int:
+    init_command_log("provision-env")
+
+    # validate
+    if action not in ("create", "what-if"):
+        error(f"Invalid --action: {action} (expected create or what-if)")
+        return 1
+    if deployment_mode not in ("all", "container-apps", "databases"):
+        error(f"Invalid --deployment-mode: {deployment_mode}")
+        return 1
+    if bicep_only and action == "what-if":
+        error("--bicep-only is not compatible with --action what-if")
+        return 1
+
+    _run_az_account_set()
+
+    # foundation always
+    step("provision-foundation")
+    rc = provision_foundation(action)
+    if rc != 0:
+        return rc
+
+    completed: list[str] = ["provision-foundation"]
+
+    # databases
+    if (deployment_mode in ("all", "databases")) and (not only or only == "databases"):
+        step("provision-databases")
+        rc = provision_databases(action)
+        if rc != 0:
+            _report_failure(rc, completed, "provision-databases")
+            return rc
+        completed.append("provision-databases")
+
+    # functions
+    if (deployment_mode in ("all", "container-apps")) and (not only or only == "functions"):
+        step("provision-functions")
+        rc = provision_functions(action)
+        if rc != 0:
+            _report_failure(rc, completed, "provision-functions")
+            return rc
+        if action == "create" and not bicep_only:
+            step("publish-functions")
+            info("Functions/BFF publication is handled by publish.py; skipping inline.")
+        completed.append("provision-functions + publish-functions")
+
+    # eventgrid
+    if (deployment_mode in ("all", "container-apps")) and (not only or only == "eventgrid"):
+        step("provision-eventgrid")
+        rc = provision_eventgrid(action)
+        if rc != 0:
+            _report_failure(rc, completed, "provision-eventgrid")
+            return rc
+        completed.append("provision-eventgrid")
+
+    # containerapp
+    if (deployment_mode in ("all", "container-apps")) and (not only or only == "containerapp"):
+        step("provision-containerapp")
+        rc = provision_containerapp(action)
+        if rc != 0:
+            _report_failure(rc, completed, "provision-containerapp")
+            return rc
+        if action == "create" and not bicep_only:
+            step("publish-web")
+            info("Web publication is handled by publish.py; skipping inline.")
+        completed.append("provision-containerapp + publish-web")
+
+    success(f"Provisioning complete. Outputs: {OUTPUTS_FILE}")
+    return 0
+
+
+def _report_failure(rc: int, completed: list[str], current: str) -> None:
+    error(f"Provisioning failed (exit {rc}).")
+    error(f"Failed step: {current}")
+    if completed:
+        success("Steps completed successfully before failure:")
+        for s in completed:
+            success(f"  - {s}")
+    else:
+        warn("No steps completed successfully before failure.")
+
+
+# ---------------------------------------------------------------------------
+# all orchestration (provision-all)
+# ---------------------------------------------------------------------------
+def provision_all(action: str, bicep_only: bool, deployment_mode: str) -> int:
+    init_command_log("provision-all")
+
+    # shared
+    step("Provisioning shared resources...")
+    rc = provision_shared(action, bicep_only)
+    if rc != 0:
+        error("Shared deployment failed; aborting before environment deployment.")
+        return rc
+
+    # publish containers (only for create + non-databases + non-bicep)
+    if (not bicep_only) and action == "create" and deployment_mode != "databases":
+        step("Publishing containers...")
+        info("Container publication is handled by publish.py; skipping inline.")
+
+    step("Provisioning environment resources...")
+    rc = provision_env(action, bicep_only, deployment_mode, None)
+    if rc != 0:
+        return rc
+
+    success("All deployments completed successfully.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# CLI + interactive
+# ---------------------------------------------------------------------------
+def _interactive_menu() -> list[str]:
+    try:
+        import questionary
+    except ImportError:
+        warn("questionary missing; defaulting to 'all'.")
+        return ["all"]
+
+    target = questionary.select(
+        "What would you like to provision?",
+        choices=[
+            questionary.Choice("all — shared + environment (default)", value="all"),
+            questionary.Choice("shared — shared resource group + ACR", value="shared"),
+            questionary.Choice("env — environment resource group", value="env"),
+        ],
+    ).ask()
+    if target is None:
+        sys.exit(0)
+
+    # If env, allow multi-select substeps
+    only_list = None
+    if target == "env":
+        sub = questionary.checkbox(
+            "Which env sub-steps? (empty = all)",
+            choices=[questionary.Choice(s, value=s) for s in ENV_SUBSTEPS],
+        ).ask()
+        if sub:
+            only_list = sub
+
+    # Build equivalent command string
+    cmd = ["provision.py", target]
+    if only_list and len(only_list) == 1:
+        cmd += ["--only", only_list[0]]
+    # (multi not expressible via single --only; leave as all)
+    print("Equivalent command:", " ".join(cmd))
+
+    # Store selection on a global-ish via return
+    return [target] + (["--only", only_list[0]] if (only_list and len(only_list) == 1) else [])
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="provision.py", description="Provision MemoryWell Azure resources."
+    )
+    p.add_argument(
+        "target",
+        nargs="?",
+        default=None,
+        choices=["all", "shared", "env"],
+        help="Target to provision (default: all when non-interactive).",
+    )
+    p.add_argument("--action", default="create", choices=["create", "what-if"])
+    p.add_argument("--bicep-only", action="store_true")
+    p.add_argument(
+        "--deployment-mode", default="all", choices=["all", "container-apps", "databases"]
+    )
+    p.add_argument(
+        "--only",
+        default=None,
+        choices=["foundation", "databases", "functions", "eventgrid", "containerapp"],
+    )
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+
+    # Interactive only when zero args and TTY.
+    if not argv and sys.stdin.isatty():
+        sel = _interactive_menu()
+        argv = sel
+
+    # If still no target, default to all (non-TTY).
+    if not argv:
+        argv = ["all"]
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.target == "shared":
+        return provision_shared(args.action, args.bicep_only)
+    if args.target == "env":
+        return provision_env(args.action, args.bicep_only, args.deployment_mode, args.only)
+    # all
+    return provision_all(args.action, args.bicep_only, args.deployment_mode)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -17,8 +17,8 @@ may scale to zero.
   point invokes them before assuming an alert is deployed.
 
 The templates describe configuration, not the live state of every Azure
-environment. `scripts/publish-web.sh` deploys the frontend to Static Web Apps;
-`scripts/provision-env.sh` applies the environment Bicep templates.
+environment. `scripts/publish web` deploys the frontend to Static Web Apps;
+`scripts/provision env` applies the environment Bicep templates.
 
 ## Cost and safety guardrails
 
@@ -28,7 +28,7 @@ environment. `scripts/publish-web.sh` deploys the frontend to Static Web Apps;
 - The earlier **~$50–90/month while running** figure is a planning estimate,
   not measured or guaranteed current spend. Use Azure cost data and the budget
   alert for current estimates.
-- `scripts/teardown.sh` is the teardown path between study sessions; follow
+- `scripts/teardown` is the teardown path between study sessions; follow
   `INFRASTRUCTURE.md` for its behavior and Key Vault purge options.
 - Keep secrets out of the repository. Use ignored local environment files and
   the configured Azure secret-management path for deployed resources.

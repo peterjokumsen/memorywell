@@ -25,7 +25,7 @@ import seed
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COSMOS_BICEP = REPO_ROOT / "infra" / "modules" / "cosmos.bicep"
-COMMON_SH = REPO_ROOT / "scripts" / "common.sh"
+COMMON_SH = REPO_ROOT / "scripts" / "_common.py"
 
 
 def test_embedding_dims_match_cosmos_vector_index():
@@ -59,7 +59,7 @@ def _common_sh_secret_names() -> dict[str, str]:
     text = COMMON_SH.read_text()
     found = {}
     for name in ("POSTGRES_CONNECTION_STRING_KEY",):
-        match = re.search(rf'^{name}="([^"]*)"', text, re.MULTILINE)
+        match = re.search(rf'^{name}\s*=\s*"([^"]*)"', text, re.MULTILINE)
         assert match is not None, f"{name} not assigned in {COMMON_SH}"
         found[name] = match.group(1)
     return found
@@ -81,7 +81,7 @@ def test_secret_names_match_common_sh():
     names = _common_sh_secret_names()
 
     assert seed.SECRET_POSTGRES == names["POSTGRES_CONNECTION_STRING_KEY"], (
-        f"seed.SECRET_POSTGRES is {seed.SECRET_POSTGRES!r} but common.sh sets "
+        f"seed.SECRET_POSTGRES is {seed.SECRET_POSTGRES!r} but _common.py sets "
         f"POSTGRES_CONNECTION_STRING_KEY to {names['POSTGRES_CONNECTION_STRING_KEY']!r}. "
         f"Change both."
     )

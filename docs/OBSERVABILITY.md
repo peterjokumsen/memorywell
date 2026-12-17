@@ -12,7 +12,7 @@
   Application Insights resource. Other workbook and alert modules exist in
   `infra/modules/`; verify their wiring in the selected deployment template
   before assuming those resources are deployed.
-- `scripts/check-logging.sh` validates the shared shell logging backends and
+- `scripts/check logging` validates the shared shell logging backends and
   command-log behavior; it is not an application telemetry test.
 
 ## References
@@ -20,7 +20,7 @@
 - Resource definitions: `infra/foundation.bicep`,
   `infra/modules/monitor.bicep`, and `infra/modules/appinsights.bicep`
 - Event and dead-letter behavior: [`EVENTS.md`](EVENTS.md)
-- Shell logging conventions: `scripts/_log.sh` and
-  `scripts/check-logging.sh`
+- Logging conventions: `scripts/_log.py` and
+  `scripts/check logging` (self-check)
 
 Use the active phase brief for observability work that is still planned.
