@@ -14,6 +14,9 @@ resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
     name: 'Standard_B1ms'
     tier: 'Burstable'
   }
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {
     version: '16'
     administratorLogin: administratorLogin

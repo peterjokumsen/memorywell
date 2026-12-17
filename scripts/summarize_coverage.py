@@ -63,25 +63,56 @@ def _has_traversal(path: str) -> bool:
     return False
 
 
+def _base_dir_for(raw: str) -> str:
+    """Base directory used to contain resolved paths for an input."""
+    if os.path.isabs(raw):
+        if os.path.isdir(raw):
+            return raw
+        parent = os.path.dirname(raw)
+        if parent:
+            return parent
+    return os.getcwd()
+
+
+def _safe_path(path: str, base_dir: str) -> bool:
+    """Resolve a path canonically and ensure it stays within base_dir."""
+    try:
+        resolved = os.path.realpath(path)
+        base = os.path.realpath(base_dir)
+    except (OSError, ValueError):
+        return False
+    if resolved == base:
+        return True
+    return resolved.startswith(base + os.sep)
+
+
 def discover(inputs: list[str]) -> list[str]:
     files: list[str] = []
     for raw in inputs:
         if _has_traversal(raw):
             continue
+        base_dir = _base_dir_for(raw)
         matches = glob.glob(raw, recursive=True)
         candidates = matches if matches else [raw]
         for path in candidates:
             if _has_traversal(path):
                 continue
+            if not _safe_path(path, base_dir):
+                continue
             if os.path.isdir(path):
                 for root, _, names in os.walk(path):
+                    if not _safe_path(root, base_dir):
+                        continue
                     for name in names:
                         candidate = os.path.join(root, name)
                         if _has_traversal(candidate):
                             continue
+                        if not _safe_path(candidate, base_dir):
+                            continue
                         files.append(candidate)
             elif os.path.isfile(path):
-                files.append(path)
+                if _safe_path(path, base_dir):
+                    files.append(path)
     # de-dupe while preserving order
     seen: set[str] = set()
     out: list[str] = []

@@ -11,6 +11,9 @@ resource ns 'Microsoft.ServiceBus/namespaces@2024-01-01' = {
     name: 'Standard'
     tier: 'Standard'
   }
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {}
 }
 

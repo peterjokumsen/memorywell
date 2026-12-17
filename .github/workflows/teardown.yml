@@ -64,6 +64,7 @@ jobs:
           VAR_LOCATION: ${{ vars.LOCATION }}
           VAR_ENVIRONMENT: ${{ vars.ENVIRONMENT }}
           VAR_SHARED_LOCK: ${{ vars.SHARED_LOCK }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: |
           set -euo pipefail
 
@@ -79,7 +80,7 @@ jobs:
             echo "BASE_NAME=$base_name"
             echo "LOCATION=$location"
             echo "ENVIRONMENT=$environment"
-            echo "SUBSCRIPTION_ID=${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+            echo "SUBSCRIPTION_ID=$AZURE_SUBSCRIPTION_ID"
           } >> "$GITHUB_ENV"
 
           echo "base_name=$base_name" >> "$GITHUB_OUTPUT"
