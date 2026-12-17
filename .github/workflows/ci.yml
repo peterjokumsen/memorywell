@@ -167,6 +167,9 @@ jobs:
           cache: true
           cache-dependency-path: '**/*.csproj'
 
+      - name: Restore .NET solution
+        run: dotnet restore MemoryWell.slnx
+
       - name: Check .NET formatting
         run: |
           set -euo pipefail
