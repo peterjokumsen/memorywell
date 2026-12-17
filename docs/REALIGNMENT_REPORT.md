@@ -67,8 +67,8 @@
   those flows are end-to-end.
 - The BFF currently allows anonymous HTTP access and wildcard CORS. Production
   authorization and an explicit CORS policy remain requirements.
-- Direct `provision-env.sh` runs use the configured `IMAGE` or the template's
-  sample-image default. The full `provision-all.sh` path builds and supplies the
+- Direct `provision env` runs use the configured `IMAGE` or the template's
+  sample-image default. The full `provision` (all) path builds and supplies the
   API image.
 - A full `--action what-if` cascade depends on `.provision-outputs.json` from a
   prior foundation deployment; a clean environment cannot preview every

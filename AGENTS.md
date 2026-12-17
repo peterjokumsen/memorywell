@@ -100,7 +100,7 @@ Every AI coding session must follow this four-step workflow:
   use Prettier, 100 columns, two-space indentation, double quotes, and trailing
   commas; line endings are LF.
 - **Infrastructure:** Validate Bicep changes with
-  `./scripts/validate-bicep.sh`.
+  `./scripts/validate bicep`.
 
 ## Git & Safety Boundaries
 

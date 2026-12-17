@@ -21,7 +21,7 @@ it as an existing group.
 ## Provisioning flow
 
 1. Copy `.env.example` to the ignored `.env` and fill in the required
-   subscription, environment, and location values. `scripts/common.sh` owns
+   subscription, environment, and location values. `scripts/_common.py` owns
    resource naming and loads this file.
 2. Run `./scripts/provision all` for the shared and environment resources.
    The environment-only entry point is `./scripts/provision env` when the
@@ -38,7 +38,7 @@ it as an existing group.
 Event Grid, and Container Apps/SWA layers, and publishes the Functions, BFF, and
 web projects on a normal create run. `scripts/provision` first provisions
 the shared ACR, builds the manifest-declared API image with a unique tag, and
-passes that image to the environment deployment. When running `provision-env.sh`
+passes that image to the environment deployment. When running `provision env`
 directly, set `IMAGE` to a previously published image to avoid the template's
 sample-image default. Deployment modes are `all`, `container-apps`, and
 `databases`; the container-apps mode expects existing database outputs.

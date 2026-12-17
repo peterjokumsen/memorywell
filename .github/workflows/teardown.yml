@@ -45,7 +45,7 @@ jobs:
     # the `environment` workflow *input* below, which is the resource-group
     # name suffix in rg-<base>-<environment>.
     environment: azure # holds the OIDC federated credential; see docs/CI_TEARDOWN.md
-    # Worst case: teardown.sh's 5 min vault wait + Verify's 30 min group wait +
+    # Worst case: teardown's 5 min vault wait + Verify's 30 min group wait +
     # 10 min vault wait (VAULT_SOFT_DELETE_WAIT_MINUTES is left at its default
     # here, not passed like the 5 min above), with headroom for Azure's latency.
     timeout-minutes: 60
@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          # scripts/common.sh derives rg-<base>-<env> and the vault name from
+          # scripts/_common.py derives rg-<base>-<env> and the vault name from
           # BASE_NAME / ENVIRONMENT and then runs `az account set --subscription
           # $SUBSCRIPTION_ID`; it reads .env, which is git-ignored, so the values
           # are injected into the environment instead.
@@ -123,7 +123,7 @@ jobs:
         if: steps.config.outputs.dry_run == '0'
         env:
           DELETE_SHARED: ${{ steps.config.outputs.delete_shared }}
-          # teardown.sh waits this long for the vault to surface as
+          # teardown waits this long for the vault to surface as
           # soft-deleted after `group delete --no-wait`. Short on purpose: the
           # Verify step owns the long wait (it is already polling the group),
           # and this must not eat into the job's timeout budget.
@@ -154,7 +154,7 @@ jobs:
           BASE_NAME: ${{ steps.config.outputs.base_name }}
           ENVIRONMENT: ${{ steps.config.outputs.environment }}
           VAULT_NAME: ${{ steps.config.outputs.vault_name }}
-          # The RG delete is async (teardown.sh uses --no-wait). Draining the
+          # The RG delete is async (teardown uses --no-wait). Draining the
           # managed environment alone routinely takes >5 min, so allow 30.
           RG_WAIT_TIMEOUT_MINUTES: '30'
           RG_POLL_SECONDS: '20'
@@ -165,10 +165,14 @@ jobs:
           VAULT_SOFT_DELETE_WAIT_MINUTES: '10'
         run: |
           set -euo pipefail
-          # `summary` is the only thing this step needs from the scripts, and it
-          # is what puts the outcome on the run summary page instead of leaving
-          # it buried in a 30-minute log.
-          source scripts/_log.sh
+          # `summary` mirrors scripts/_log.py's summary(): append markdown to
+          # $GITHUB_STEP_SUMMARY (when present) and echo it to stderr.
+          summary() {
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            printf '%s\n' "$*" >&2
+          }
           rg_name="rg-$BASE_NAME-$ENVIRONMENT"
           status=0
           started_at="$(date -u +%H:%M:%S)"
@@ -179,7 +183,7 @@ jobs:
           max_attempts=$((timeout_min * 60 / poll_seconds))
           [[ "$max_attempts" -ge 1 ]] || max_attempts=1
 
-          # report_state: hand the group's current state to check-state.sh --rg,
+          # report_state: hand the group's current state to check state --rg,
           # which prints the provisioning state and every resource's state. This
           # is progress reporting only — the poll below decides when the group
           # is gone, so a report that cannot be produced (usage error, a broken
@@ -193,7 +197,7 @@ jobs:
               1) echo "--- still draining: some resources are not Succeeded ---" ;;
               2) echo "--- group exists, everything Succeeded ---" ;;
               *)
-                echo "::warning::check-state.sh --rg exited with $rc; no state report this time."
+                echo "::warning::check state --rg exited with $rc; no state report this time."
                 ;;
             esac
           }
@@ -240,7 +244,7 @@ jobs:
           # A soft-deleted Key Vault blocks the next same-name deploy, but it
           # only shows up in list-deleted *after* the group is gone — so a run
           # that judged the vault too early used to fail here even though
-          # teardown.sh had simply not seen it yet. Wait for it to surface,
+          # teardown had simply not seen it yet. Wait for it to surface,
           # then purge it: that is the state the next deploy needs. If it never
           # appears, the vault was already purged (or never existed).
           #
@@ -324,7 +328,7 @@ jobs:
           # The run summary: one table answering "is this environment gone and can I
           # deploy again?", which is the only question this workflow exists to
           # answer. The per-check state reports were appended above by
-          # check-state.sh --summary.
+          # check state --summary.
           if [[ "$gone" -eq 1 ]]; then
             rg_outcome="deleted (confirmed after ~$gone_after_minutes min)"
           else

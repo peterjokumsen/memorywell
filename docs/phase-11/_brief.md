@@ -161,7 +161,7 @@ and build/test all of the new C# projects.
   patch, and soft delete using an isolated temporary database, which was then
   removed. No Azure resource deployment or live-cloud integration was run.
 - `pnpm install --frozen-lockfile`, `pre-commit run --all-files`,
-  `pnpm docs:dup`, `./scripts/validate-bicep.sh` (34 files), shell syntax,
+  `pnpm docs:dup`, `./scripts/validate bicep` (34 files), shell syntax,
   ShellCheck, logging self-check, React tests/build, and the 44 Python script
   tests passed. No vulnerable NuGet packages were reported.
 - Production authorization/CORS remains a documented follow-up; no Azure

@@ -385,43 +385,23 @@ jobs:
       - name: bash -n
         run: |
           set -euo pipefail
-          while IFS= read -r file; do
+          # Remaining bash: the cosmos emulator launcher and the extensionless
+          # shims that exec the Python entry points.
+          for file in scripts/run-cosmos-emulator.sh scripts/provision scripts/publish scripts/validate scripts/check scripts/teardown scripts/generate_env; do
             echo "::group::bash -n $file"
             bash -n "$file"
             echo "::endgroup::"
-          done < <(find scripts -name '*.sh' | sort)
+          done
 
-      # Gate: warning-level shellcheck over scripts/. common.sh is sourced
-      # (no shebang), so it declares `# shellcheck shell=bash` instead.
+      # Gate: warning-level shellcheck over the remaining shell files.
       - name: shellcheck
         run: |
           set -euo pipefail
-          shellcheck --severity=warning scripts/*.sh
+          shellcheck --severity=warning scripts/run-cosmos-emulator.sh scripts/provision scripts/publish scripts/validate scripts/check scripts/teardown scripts/generate_env
 
-      # Emits through every printer and every command-log helper on both logging
-      # backends (no az, no .env), then asserts what the console streams, the
-      # three log files and the workflow summary each have to contain. The split
-      # is easy to break silently — an `info` that stops reaching a log, an
-      # unbalanced ::group::, an `exit` where a `return` belonged — and none of
-      # that shows up anywhere else until a failed run needs reading. The step
-      # summary it verifies is the one a reviewer reads first, so it is worth
-      # gating. See the script header for the full list of what is covered.
+      # Python logging self-check (replaces the old bash backend check).
       - name: Logging self-check
         run: ./scripts/check logging
-
-      # scripts/_log.sh picks one of two interchangeable logging backends at
-      # source time. A printer that exists in only one of them type-checks fine
-      # and then blows up at run time on the other platform, so the two
-      # `name() {` definition lists must stay identical. Private helpers
-      # (_gh_*) are deliberately excluded: they are backend-internal.
-      - name: Logging backends define the same functions
-        run: |
-          set -euo pipefail
-          fns() { grep -oE '^[a-z][a-z0-9_]*\(\)' "$1" | sort -u; }
-          if ! diff <(fns scripts/_log-local.sh) <(fns scripts/_log-ghactions.sh); then
-            echo "::error::scripts/_log-local.sh and scripts/_log-ghactions.sh define different functions."
-            exit 1
-          fi
 
   conformance:
     name: Conformance (boundaries & tags)
