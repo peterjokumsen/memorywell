@@ -55,7 +55,7 @@
 - Angular Vitest: **2 passed**; build passed
 - Bicep validation: **34 files compiled**
 - `pre-commit run --all-files`: passed
-- Bash syntax, ShellCheck, and `scripts/check-logging.sh`: passed
+- Bash syntax, ShellCheck, and `scripts/check logging`: passed
 - Documentation duplication check: **0 clones**
 - Local Markdown link check and `git diff --check`: passed
 

@@ -1,6 +1,6 @@
 # CI scheduled teardown
 
-`scripts/teardown.sh` is meant to run between study sessions. This workflow runs
+`scripts/teardown` is meant to run between study sessions. This workflow runs
 it for you: **nightly at 02:00 UTC** it deletes the environment resource group
 (`rg-<base>-<env>`, e.g. `rg-memwell-dev`) and purges the soft-deleted Key Vault
 so the next `provision-env.sh` can recreate it under the same name.
@@ -174,10 +174,10 @@ Add **variables** (Settings → Secrets and variables → Actions → Variables 
 The workflow defaults `SHARED_LOCK` to `true`, preserving the shared ACR during
 nightly environment teardown. Set it to another value only when the shared
 resource group should also be deleted; it can be recreated with
-`./scripts/provision-shared.sh`.
+`./scripts/provision shared`.
 
 Note that `az login`/RBAC aside, the ACR deletion is what makes the next deploy
-slow — recreate it with `./scripts/provision-shared.sh`.
+slow — recreate it with `./scripts/provision shared`.
 
 ---
 
@@ -205,14 +205,14 @@ slow — recreate it with `./scripts/provision-shared.sh`.
    deploy needs the name free.
 5. Confirm in the portal that `rg-memwell-dev` is gone and
    `rg-memwell-shared` still exists.
-6. Confirm the next `./scripts/provision-env.sh` succeeds — that is the real proof the
+6. Confirm the next `./scripts/provision env` succeeds — that is the real proof the
    vault was purged (an un-purged vault blocks the same name).
 
 ## 4. Pausing / operating
 
 - **Pause the nightlies:** GitHub → repo → Actions → `scheduled-teardown` →
   **Disable workflow**. Re-enable before your next study session.
-- **Rebuild:** `./scripts/provision-env.sh` (plus `./scripts/provision-shared.sh` if the
+- **Rebuild:** `./scripts/provision env` (plus `./scripts/provision shared` if the
   shared RG is gone).
 - **Long inactivity:** GitHub disables scheduled workflows on repos with no
   activity for 60 days, so the nightly simply stops running. Check the Actions
@@ -233,10 +233,10 @@ slow — recreate it with `./scripts/provision-shared.sh`.
 
 ## 6. Related
 
-- `scripts/teardown.sh` — the script this workflow calls (flags: `--purge-vault`, `--shared`)
+- `scripts/teardown` — the script this workflow calls (flags: `--purge-vault`, `--shared`)
 - `scripts/common.sh` — naming rules (`rg-<base>-<env>`, `kv-<base>-<env>`, `rg-<base>-shared`); these are the single source of truth for names passed into the Bicep deployment scripts.
-- `scripts/_log.sh` + `scripts/_log-local.sh` / `scripts/_log-ghactions.sh` — the script loggers (sourced, not run). Under Actions (`GITHUB_ACTIONS=true`) the GitHub backend is picked automatically and every level is written **twice**: to the step's text log, and to the workflow run summary (`$GITHUB_STEP_SUMMARY`), which renders above the log. `step` becomes a `##` heading, `warn`/`error` are summary bullets _and_ annotations (annotations alone render as isolated one-liners), `success` is a summary bullet, `info` stays log-only so the summary does not drown in it. The Verify step adds a per-poll state table and a closing outcome table to the same summary. Both backends print to stderr, so nothing lands in the `$(...)` captures the scripts rely on. Force one locally with `LOG_FORMAT=github ./scripts/teardown.sh` to preview CI output (with `GITHUB_STEP_SUMMARY=/tmp/sum.md` to see the summary), or `LOG_FORMAT=local` to override the automatic pick
+- `scripts/_log.sh` + `scripts/_log-local.sh` / `scripts/_log-ghactions.sh` — the script loggers (sourced, not run). Under Actions (`GITHUB_ACTIONS=true`) the GitHub backend is picked automatically and every level is written **twice**: to the step's text log, and to the workflow run summary (`$GITHUB_STEP_SUMMARY`), which renders above the log. `step` becomes a `##` heading, `warn`/`error` are summary bullets _and_ annotations (annotations alone render as isolated one-liners), `success` is a summary bullet, `info` stays log-only so the summary does not drown in it. The Verify step adds a per-poll state table and a closing outcome table to the same summary. Both backends print to stderr, so nothing lands in the `$(...)` captures the scripts rely on. Force one locally with `LOG_FORMAT=github ./scripts/teardown` to preview CI output (with `GITHUB_STEP_SUMMARY=/tmp/sum.md` to see the summary), or `LOG_FORMAT=local` to override the automatic pick
 - `scripts/_azure.sh` — shared `az` helpers (`subscription_name`, `group_exists`, `fetch_deployment_outputs`, vault probes)
-- `scripts/check-state.sh --rg <name>` — single-group report used by the **Verify** step for progress: the group's provisioning state and its resources' states, no command traces, no log files. Exit code carries the verdict (0 gone, 1 not Succeeded, 2 all Succeeded, 64 usage error). Useful on its own after a partial deploy: `./scripts/check-state.sh --rg rg-memwell-dev`; add `--summary` to have it contribute a markdown table to the run summary
+- `scripts/check state --rg <name>` — single-group report used by the **Verify** step for progress: the group's provisioning state and its resources' states, no command traces, no log files. Exit code carries the verdict (0 gone, 1 not Succeeded, 2 all Succeeded, 64 usage error). Useful on its own after a partial deploy: `./scripts/check state --rg rg-memwell-dev`; add `--summary` to have it contribute a markdown table to the run summary
 - `logs/<date>/<time>-<script>_{commands,stdout,stderr}.log` — written by `init_command_log`: the `+ az …` traces, command stdout, and command stderr, as three separate files. Probes whose console output is hidden are still recorded, and command output captured by `$(...)` lands here rather than on the console. The run uploads them as the `script-logs-<env>` artifact (`if: always()`, 7-day retention), so a failed run stays diagnosable after the runner is gone
 - `docs/HOSTING.md` — hosting and cost guardrails this workflow supports

@@ -76,10 +76,11 @@ Every AI coding session must follow this four-step workflow:
   - Lint & format: `ruff check scripts` and `ruff format --check scripts`
   - Test: `cd scripts && pytest -q`
 - **Infra, Shell & Docs:**
-  - Bicep: `./scripts/validate-bicep.sh`
-  - Shell: `bash -n scripts/*.sh` and
-    `shellcheck --severity=warning scripts/*.sh`
-  - Logging & Docs: `./scripts/check-logging.sh` and `pnpm docs:dup`
+  - Bicep: `./scripts/validate bicep`
+  - Python scripts: `ruff check scripts` and `ruff format --check scripts`
+  - Shell (shims only): `bash -n scripts/*` and
+    `shellcheck --severity=warning scripts/*` (where applicable)
+  - Logging & Docs: `./scripts/check logging` and `pnpm docs:dup`
   - Pre-commit: `pre-commit run --all-files`
 - **Development:** `pnpm dev:all` (Cosmos, Azurite, BFF, and web); or
   `pnpm dev:cosmos`, `pnpm dev:azurite`, `pnpm dev:bff` (port `7071`),

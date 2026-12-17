@@ -22,7 +22,7 @@ Coverage runs publish GitHub Actions artifacts (`coverage-*`) and write a
 Markdown summary to the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is
 collected for affected projects only and does not enforce minimum thresholds.
 
-Live Azure integration checks, including `scripts/verify-seed.sh`, require
+Live Azure integration checks, including `scripts/verify_seed.py` (or `scripts/verify-seed` shim), require
 credentials/resources and are not run in CI.
 
 ## Agent behavior
