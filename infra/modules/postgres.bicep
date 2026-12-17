@@ -49,6 +49,7 @@ resource database 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2025-08-0
 resource azureExtensions 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@2025-08-01' = {
   parent: server
   name: 'azure.extensions'
+  dependsOn: [database]
   properties: {
     value: 'vector'
     source: 'user-override'
