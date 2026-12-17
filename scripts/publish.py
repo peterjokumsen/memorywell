@@ -91,15 +91,15 @@ def _app_name_for_role(role: str) -> str:
     return f"ca-{BASE_NAME}-{ENVIRONMENT}-{role}"
 
 
-def _process_manifest(manifest, only, seen_images):
-    """Validate one manifest; return collected tuple, 'skip', or None on error."""
-    container_dir = manifest.parent
-    name = container_dir.name
+def _parse_manifest(manifest) -> dict | None:
     try:
-        m = json.loads(manifest.read_text())
+        return json.loads(manifest.read_text())
     except json.JSONDecodeError:
         error(f"Invalid container manifest: {manifest.relative_to(ROOT)}")
         return None
+
+
+def _normalize_manifest(m: dict, name: str):
     image = m.get("image") or name
     context = m.get("context", ".")
     dockerfile = m.get("dockerfile", "Dockerfile")
@@ -110,32 +110,32 @@ def _process_manifest(manifest, only, seen_images):
         app_role = "-"
     health_path = m.get("healthPath", "")
     bruno_var = m.get("brunoVar", "")
-
     if not image:
         image = name
     if not context:
         context = "."
     if not dockerfile:
         dockerfile = "Dockerfile"
+    return image, context, dockerfile, app_role, health_path, bruno_var
 
+
+def _validate_manifest_fields(image, app_role, health_path, bruno_var, manifest) -> bool:
     if not re.match(r"^[a-z0-9]+([._/-][a-z0-9]+)*$", image):
         error(f"Invalid image name '{image}' in {manifest.relative_to(ROOT)}")
-        return None
-    if image in seen_images:
-        error(f"Duplicate image '{image}'")
-        return None
-    seen_images.add(image)
-
+        return False
     if app_role not in ("-", "") and not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", app_role):
         error(f"Invalid appRole '{app_role}' in {manifest.relative_to(ROOT)}")
-        return None
+        return False
     if health_path and not re.match(r"^/[\w/.-]*$", health_path):
         error(f"Invalid healthPath '{health_path}'")
-        return None
+        return False
     if bruno_var and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", bruno_var):
         error(f"Invalid brunoVar '{bruno_var}'")
-        return None
+        return False
+    return True
 
+
+def _resolve_context(container_dir, context, dockerfile, manifest) -> Path | None:
     context_path = (container_dir / context).resolve()
     try:
         context_path.relative_to(ROOT)
@@ -147,6 +147,28 @@ def _process_manifest(manifest, only, seen_images):
         return None
     if not (context_path / dockerfile).is_file():
         error(f"Dockerfile '{dockerfile}' not found")
+        return None
+    return context_path
+
+
+def _process_manifest(manifest, only, seen_images):
+    """Validate one manifest; return collected tuple, 'skip', or None on error."""
+    container_dir = manifest.parent
+    name = container_dir.name
+    m = _parse_manifest(manifest)
+    if m is None:
+        return None
+    image, context, dockerfile, app_role, health_path, bruno_var = _normalize_manifest(m, name)
+
+    if image in seen_images:
+        error(f"Duplicate image '{image}'")
+        return None
+    if not _validate_manifest_fields(image, app_role, health_path, bruno_var, manifest):
+        return None
+    seen_images.add(image)
+
+    context_path = _resolve_context(container_dir, context, dockerfile, manifest)
+    if context_path is None:
         return None
 
     if only and name not in only and image not in only:
