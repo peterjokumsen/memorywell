@@ -341,7 +341,8 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           bicep --version
 
-      # The build itself lives in scripts/validate.py (bicep), so local and CI      # validate identically: it compiles every infra/**/*.bicep (and
+      # The build itself lives in scripts/validate.py (bicep), so local and CI
+      # validate identically: it compiles every infra/**/*.bicep (and
       # *.bicepparam, which CI previously did not cover) with `--stdout`, so no
       # .json lands next to the sources, and fails with one annotation per bad
       # file.
