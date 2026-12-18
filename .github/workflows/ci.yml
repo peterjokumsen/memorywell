@@ -625,7 +625,10 @@ jobs:
           BEGIN_ARGS=(dotnet sonarscanner begin /k:"${{ steps.auth.outputs.project-key }}" /o:"${{ steps.auth.outputs.organization }}" /d:sonar.host.url="https://sonarcloud.io")
           while IFS='=' read -r key value; do
             [ -z "$key" ] && continue
-            case "$key" in \#*) continue ;; esac
+            case "$key" in
+              \#*) continue ;;
+              *) ;;
+            esac
             [ -z "$value" ] && continue
             BEGIN_ARGS+=(/d:"$key=$value")
           done < sonar-project.properties
