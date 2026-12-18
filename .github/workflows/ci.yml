@@ -61,7 +61,7 @@ jobs:
         env:
           SKIP: prettier,ruff,ruff-format,bicep-format
         run: |
-          python -m pip install pre-commit
+          python -m pip install --only-binary :all: 'pre-commit==4.7.0'
           pre-commit run --show-diff-on-failure --color=always --all-files
 
       # Format check: affected files on PRs, all files on main/dispatch.
@@ -349,7 +349,7 @@ jobs:
         env:
           SKIP: trailing-whitespace,end-of-file-fixer,check-merge-conflict,check-yaml,mixed-line-ending,prettier,bicep-format
         run: |
-          python -m pip install pre-commit
+          python -m pip install --only-binary :all: 'pre-commit==4.7.0'
           pre-commit run --show-diff-on-failure --color=always --all-files
 
       # Pure unit tests only — they import seed but never call Azure. Checks
