@@ -58,6 +58,9 @@ EMBEDDING_DIMS = 1536
 HOUSEHOLD_ID = "hh-seed-1"
 CHRONICLE_IDS = ("chron-seed-1", "chron-seed-2")
 MEMORY_ID = "mem-seed-1"
+FLAG_MEMORY_ID = "flag-seed-1"
+FLAG_ALIAS_ID = "flag-seed-2"
+ALIAS_HISTORY_ID = "alias-history-seed-1"
 
 
 def now_iso() -> str:
@@ -344,7 +347,7 @@ def upsert(db, container_name: str, doc: dict) -> None:
 
 
 def seed_cosmos(db) -> dict:
-    """Write the household, chronicles, contributors and one memory.
+    """Write the household, chronicles, contributors, one memory, flags and alias history.
 
     Must cover the AGENTS.md domain invariants:
       - households: 1 doc
@@ -357,6 +360,9 @@ def seed_cosmos(db) -> dict:
       - memories: 1 doc snapshotting contributorId + aliasAtWriteTime, plus
         promptId / parentMemoryId / turnCount / conversationId (schema is
         multi-turn-ready even though the flow is single-shot)
+      - flags: one pending memory flag and one pending alias request, which
+        the web review queue (apps/web-review) lists and resolves
+      - aliasHistory: 1 doc recording a past alias change
 
     Schema only — no last-owner enforcement and no Guardian logic (later phases).
 
@@ -412,6 +418,57 @@ def seed_cosmos(db) -> dict:
     }
     upsert(db, "memories", memory)
 
+    # Review-queue documents: the BFF filters flags by householdId, and the
+    # review UI keys alias applies off chronicleId/contributorId, so both are
+    # carried on the flag even though the partition key is chronicleId.
+    chron1 = CHRONICLE_IDS[0]
+    flags = [
+        {
+            "id": FLAG_MEMORY_ID,
+            "householdId": HOUSEHOLD_ID,
+            "chronicleId": chron1,
+            "contributorId": author["id"],
+            "type": "memory",
+            "status": "pending",
+            "reason": "Possible sensitive detail",
+            "score": 0.82,
+            "authorAlias": author["displayAlias"][chron1],
+            "contentPreview": "Grandma's 60th birthday was a surprise party in the garden.",
+            "timestamp": now,
+        },
+        {
+            "id": FLAG_ALIAS_ID,
+            "householdId": HOUSEHOLD_ID,
+            "chronicleId": chron1,
+            "contributorId": contributors[2]["id"],
+            "type": "alias",
+            "status": "pending",
+            "reason": "Alias change requested",
+            "score": 0.4,
+            "authorAlias": contributors[2]["displayAlias"][chron1],
+            "contentPreview": f"{contributors[2]['displayAlias'][chron1]} → Aunt",
+            "requestedAlias": "Aunt",
+            "timestamp": now,
+        },
+    ]
+    for flag in flags:
+        upsert(db, "flags", flag)
+
+    upsert(
+        db,
+        "aliasHistory",
+        {
+            "id": ALIAS_HISTORY_ID,
+            "householdId": HOUSEHOLD_ID,
+            "chronicleId": chron1,
+            "contributorId": author["id"],
+            "previousAlias": "Granny",
+            "newAlias": author["displayAlias"][chron1],
+            "sourceFlagId": None,
+            "changedAt": now,
+        },
+    )
+
     return memory
 
 
@@ -466,7 +523,14 @@ def main() -> None:
 
         counts = {
             name: count_items(db, name)
-            for name in ("households", "chronicles", "contributors", "memories")
+            for name in (
+                "households",
+                "chronicles",
+                "contributors",
+                "memories",
+                "flags",
+                "aliasHistory",
+            )
         }
 
     success("Seed complete.")

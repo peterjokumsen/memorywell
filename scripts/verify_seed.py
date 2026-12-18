@@ -133,13 +133,22 @@ def verify_cosmos(db) -> None:
 
     counts = {
         name: seed.count_items(db, name)
-        for name in ("households", "chronicles", "contributors", "memories")
+        for name in (
+            "households",
+            "chronicles",
+            "contributors",
+            "memories",
+            "flags",
+            "aliasHistory",
+        )
     }
     expected = {
         "households": 1,
         "chronicles": len(seed.CHRONICLE_IDS),
         "contributors": 4,
         "memories": 1,
+        "flags": 2,
+        "aliasHistory": 1,
     }
     check(
         f"seeded counts {counts}",
