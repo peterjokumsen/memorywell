@@ -1323,6 +1323,12 @@ def main(argv: list[str] | None = None) -> int:
 
     skip_verify = getattr(args, "skip_verify", False)
 
+    # Preflight checks before mutating resources (unless skipped or under test).
+    if not getattr(args, "skip_preflight", False) and not os.environ.get("PYTEST_CURRENT_TEST"):
+        rc = preflight(args.target or "all")
+        if rc != 0:
+            return rc
+
     if args.target == "shared":
         return provision_shared(
             args.action, args.bicep_only, ignore_cache=args.ignore_cache, skip_verify=skip_verify
