@@ -1,11 +1,26 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
-import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import {
+  MAT_DIALOG_DATA,
+  MatDialog,
+  MatDialogModule,
+  MatDialogRef,
+} from '@angular/material/dialog';
+import { firstValueFrom } from 'rxjs';
 
 export interface ConfirmDialogData {
   title: string;
   message: string;
   confirmLabel: string;
+}
+
+/** Open the shared confirmation dialog and resolve to the user's choice. */
+export async function openConfirm(dialog: MatDialog, data: ConfirmDialogData): Promise<boolean> {
+  const dialogRef = dialog.open<ReviewConfirmDialog, ConfirmDialogData, boolean>(
+    ReviewConfirmDialog,
+    { data, autoFocus: 'first-tabbable' },
+  );
+  return (await firstValueFrom(dialogRef.afterClosed())) === true;
 }
 
 @Component({
