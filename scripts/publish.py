@@ -110,10 +110,10 @@ def _should_skip_publish(unit: str, fingerprint: str, ignore_cache: bool = False
     if ignore_cache:
         return False
     try:
-        from _log import DRY_RUN as _DRY
+        from _log import is_dry_run
     except ImportError:
-        from ._log import DRY_RUN as _DRY
-    if _DRY:
+        from ._log import is_dry_run
+    if is_dry_run():
         return False
     cache = _load_publish_cache()
     entry = cache.get(unit)
@@ -126,10 +126,10 @@ def _should_skip_publish(unit: str, fingerprint: str, ignore_cache: bool = False
 
 def _record_publish_success(unit: str, fingerprint: str) -> None:
     try:
-        from _log import DRY_RUN as _DRY
+        from _log import is_dry_run
     except ImportError:
-        from ._log import DRY_RUN as _DRY
-    if _DRY:
+        from ._log import is_dry_run
+    if is_dry_run():
         return
     cache = _load_publish_cache()
     cache[unit] = {"success": True, "fingerprint": fingerprint}

@@ -148,13 +148,13 @@ def _load_outputs() -> dict[str, Any]:
 
 def _is_dry_run() -> bool:
     try:
-        from _log import DRY_RUN as _DRY
+        from _log import is_dry_run
     except ImportError:
         try:
-            from ._log import DRY_RUN as _DRY
+            from ._log import is_dry_run
         except ImportError:
-            _DRY = False
-    return bool(_DRY)
+            return False
+    return bool(is_dry_run())
 
 
 def _save_outputs(data: dict[str, Any]) -> None:
@@ -400,11 +400,9 @@ def _shared_rg_state() -> str:
 
 
 def _wait_for_shared_deployment(shared_dep: str, max_attempts: int = 60) -> int:
-    try:
-        from _log import DRY_RUN as _DRY
-    except ImportError:
-        from _log import DRY_RUN as _DRY
-    if _DRY:
+    from _log import is_dry_run
+
+    if is_dry_run():
         return 0
     interactive = bool(getattr(sys.stderr, "isatty", lambda: False)()) and not CI
     attempt = 1
@@ -1387,9 +1385,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if getattr(args, "dry_run", False):
-        import _log as _log_mod
+        from _log import set_dry_run
 
-        _log_mod.DRY_RUN = True
+        set_dry_run(True)
         os.environ["DRY_RUN"] = "1"
 
     if getattr(args, "clear_cache", False):
