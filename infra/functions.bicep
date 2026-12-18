@@ -41,8 +41,8 @@ module serviceBus './modules/servicebus.bicep' = {
   params: { inputs: inputs, identityPrincipalIds: [] }
 }
 
-module functions './modules/functions.bicep' = {
-  name: '${deployment().name}-functions'
+module coreFunctions './modules/functions.bicep' = {
+  name: '${deployment().name}-core'
   scope: rg
   params: {
     inputs: inputs
@@ -54,6 +54,15 @@ module functions './modules/functions.bicep' = {
     identityClientId: identityClientId
     identityId: identityId
     appInsightsConnectionString: appInsightsConnectionString
+  }
+}
+
+module dlqAlert './modules/dlqalert.bicep' = {
+  name: '${deployment().name}-dlqalert'
+  scope: rg
+  params: {
+    inputs: inputs
+    serviceBusNamespace: serviceBus.outputs.namespaceName
   }
 }
 
@@ -73,8 +82,8 @@ module bffFunction './modules/bff-function.bicep' = {
 }
 
 output serviceBusNamespaceName string = serviceBus.outputs.namespaceName
-output functionAppName string = functions.outputs.appName
-output functionAppFqdn string = functions.outputs.defaultHostname
-output functionLogUrl string = functions.outputs.logUrl
+output functionAppName string = coreFunctions.outputs.appName
+output functionAppFqdn string = coreFunctions.outputs.defaultHostname
+output functionLogUrl string = coreFunctions.outputs.logUrl
 output bffFunctionAppName string = bffFunction.outputs.appName
 output bffFunctionAppFqdn string = bffFunction.outputs.defaultHostname

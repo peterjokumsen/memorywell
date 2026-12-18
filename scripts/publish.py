@@ -31,7 +31,6 @@ from _common import (
     BASE_NAME,
     ENVIRONMENT,
     FUNCTION_APP_NAME,
-    LAST_DEPLOYMENT_FILE,
     RG_NAME,
     ROOT,
     SHARED_ACR_NAME,
@@ -360,33 +359,32 @@ def _wait_for_health(url: str, max_attempts: int = 12) -> bool:
 
 
 def _fetch_deployment_info() -> tuple[str, str] | None:
-    if not LAST_DEPLOYMENT_FILE.is_file():
-        error(f"No recorded deployment ({LAST_DEPLOYMENT_FILE}). Run provision-env first.")
-        return None
-    deployment_name_val = LAST_DEPLOYMENT_FILE.read_text().strip()
-    step("Fetching Bicep deployment outputs...")
-    out = None
-    try:
-        out = fetch_deployment_outputs(
-            f"{deployment_name_val}-shared",
-            "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
-            2,
+    # Prefer registry info recorded during provisioning. A cache-hit provision
+    # run skips the shared deployment entirely, so its outputs cannot be
+    # fetched afterwards by deployment name.
+    shared = _load_outputs().get("shared") or {}
+    registry = shared.get("registryName") or SHARED_ACR_NAME
+    login_srv = shared.get("loginServer") or ""
+    if not login_srv:
+        r = run_capture(
+            "az",
+            "acr",
+            "show",
+            "--name",
+            registry,
+            "--query",
+            "loginServer",
+            "-o",
+            "tsv",
+            report_failure=False,
         )
-    except Exception:
-        try:
-            out = fetch_deployment_outputs(
-                deployment_name_val,
-                "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
-                2,
-            )
-        except Exception:
-            error("Failed to fetch deployment outputs.")
-            return None
-    parts = out.split("\t")
-    registry = parts[0]
-    login_srv = parts[1] if len(parts) > 1 else ""
+        if r.returncode == 0:
+            login_srv = (r.stdout or "").strip()
+    if not login_srv:
+        error(f"Could not resolve the ACR login server for {registry}.")
+        return None
     log_vars(f"REGISTRY={registry}", f"LOGIN_SERVER={login_srv}")
-    if login_server() != login_srv and login_srv:
+    if login_server() != login_srv:
         error("Login server mismatch")
         return None
     return registry, login_srv
@@ -558,9 +556,6 @@ def publish_containers(
 
     _update_container_apps(dirs, images, app_roles, health_paths, bruno_vars, image_tag)
     return 0
-
-
-from _azure import fetch_deployment_outputs  # noqa: E402
 
 
 def _ensure_dotnet_runtime(project_dir: Path) -> None:
@@ -782,6 +777,114 @@ def _deploy_remote(app: str, storage_account: str, root: Path) -> int:
     return rc
 
 
+def _ensure_storage_access(storage_account: str) -> None:
+    """Grant blob data access to the interactive principal in dev.
+
+    `az storage blob upload --auth-mode login` needs a data-plane role; the
+    deployment identity has none by default. Grants are dev-only and skipped
+    silently when the principal or account cannot be resolved.
+    """
+    if ENVIRONMENT != "dev" or not storage_account:
+        return
+    r = run_capture(
+        "az",
+        "storage",
+        "account",
+        "show",
+        "--name",
+        storage_account,
+        "--resource-group",
+        RG_NAME,
+        "--query",
+        "id",
+        "-o",
+        "tsv",
+        report_failure=False,
+    )
+    scope = (r.stdout or "").strip() if r.returncode == 0 else ""
+    if not scope:
+        return
+    role = "Storage Blob Data Contributor"
+    sp_oid = os.environ.get("DEPLOYMENT_SP_OBJECT_ID")
+    if sp_oid:
+        run(
+            "az",
+            "role",
+            "assignment",
+            "create",
+            "--role",
+            role,
+            "--assignee-object-id",
+            sp_oid,
+            "--assignee-principal-type",
+            "ServicePrincipal",
+            "--scope",
+            scope,
+        )
+    u = run_capture(
+        "az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv", report_failure=False
+    )
+    oid = (u.stdout or "").strip() if u.returncode == 0 else ""
+    if oid:
+        run(
+            "az",
+            "role",
+            "assignment",
+            "create",
+            "--role",
+            role,
+            "--assignee-object-id",
+            oid,
+            "--assignee-principal-type",
+            "User",
+            "--scope",
+            scope,
+        )
+    else:
+        warn("No signed-in user found; skipping the interactive storage grant.")
+
+
+def _storage_data_access_ok(storage_account: str) -> bool:
+    r = run_capture(
+        "az",
+        "storage",
+        "container",
+        "list",
+        "--account-name",
+        storage_account,
+        "--auth-mode",
+        "login",
+        "--query",
+        "length(@)",
+        "-o",
+        "tsv",
+        report_failure=False,
+    )
+    return r.returncode == 0
+
+
+def _wait_for_storage_access(
+    storage_account: str,
+    timeout: int = 300,
+    interval: int = 15,
+) -> bool:
+    """Poll until the granted blob role has propagated (dev only, 5m max)."""
+    if ENVIRONMENT != "dev" or not storage_account:
+        return True
+    waited = 0
+    while True:
+        if _storage_data_access_ok(storage_account):
+            if waited:
+                success(f"Storage data access available after ~{waited}s.")
+            return True
+        if waited >= timeout:
+            warn(f"Storage data access not available after {timeout}s; uploads may fail.")
+            return False
+        warn(f"Waiting for storage role assignment to propagate ({waited}s/{timeout}s)...")
+        time.sleep(interval)
+        waited += interval
+
+
 def publish_web(outputs_path: str | None = None) -> int:
     init_command_log("publish-web")
     if outputs_path:
@@ -798,11 +901,16 @@ def publish_web(outputs_path: str | None = None) -> int:
             data = json.loads(outputs.read_text())
         except json.JSONDecodeError:
             data = {}
-    storage_account = os.environ.get("MFE_STORAGE_ACCOUNT") or data.get("storage", {}).get(
-        "storageAccountName", ""
+    storage_account = (
+        os.environ.get("MFE_STORAGE_ACCOUNT")
+        or data.get("storage", {}).get("storageAccountName", "")
+        or data.get("foundation", {}).get("storageAccountName", "")
     )
     remotes_base_url = os.environ.get("REMOTES_BASE_URL", "")
     apps_to_deploy = os.environ.get("PUBLISH_APPS", "all")
+
+    _ensure_storage_access(storage_account)
+    _wait_for_storage_access(storage_account)
 
     remotes = [
         "web-dashboard",

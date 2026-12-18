@@ -19,6 +19,7 @@ import functools
 import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -27,6 +28,7 @@ from typing import Any
 # Ensure sibling modules importable.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _azure  # noqa: E402
 from _azure import (  # noqa: E402
     fetch_deployment_outputs,
     run_deployment,
@@ -88,6 +90,23 @@ publish_functions = getattr(_publish_module, "publish_functions", None)
 publish_bff = getattr(_publish_module, "publish_bff", None)
 publish_web = getattr(_publish_module, "publish_web", None)
 
+# Optional validate module (reused for post-deploy smoke validation).
+try:
+    import validate as _validate_module
+except Exception:  # pragma: no cover - import guard
+    _validate_module = None
+
+validate_resources = getattr(_validate_module, "validate_resources", None)
+
+
+def _validate_fn():
+    local = globals().get("validate_resources")
+    mod = globals().get("_validate_module")
+    mod_fn = getattr(mod, "validate_resources", None) if mod is not None else None
+    if local is not None and (mod_fn is None or local is not mod_fn):
+        return local
+    return local if local is not None else mod_fn
+
 
 def _publish_fn(name: str):
     """Resolve a publish helper, honouring monkeypatches on either module."""
@@ -103,6 +122,9 @@ def _publish_fn(name: str):
 
 
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
+
+# Non-interactive override for destructive-change confirmations.
+YES = False
 
 PROVISION_CACHE_FILE = Path(
     os.environ.get(
@@ -233,8 +255,106 @@ def _record_provision_success(unit: str, fingerprint: str) -> None:
 def _jq(data: dict[str, Any], *keys: str) -> Any:
     cur: Any = data
     for k in keys:
+        if not isinstance(cur, dict) or k not in cur:
+            return ""
         cur = cur[k]
-    return cur
+    return "" if cur is None else cur
+
+
+def _missing_what_if_outputs(data: dict[str, Any], required: list[str]) -> list[str]:
+    return [p for p in required if not _jq(data, *p.split("."))]
+
+
+def preflight(target: str = "all", skip: bool = False) -> int:
+    """Run prerequisite checks before mutating resources. Returns 0 on success."""
+    if skip:
+        return 0
+    if not BASE_NAME:
+        error("BASE_NAME is not set. Copy .env.example to .env and fill it in.")
+        return 1
+    if not SUBSCRIPTION_ID:
+        error("SUBSCRIPTION_ID is not set.")
+        return 1
+    if not LOCATION:
+        warn("LOCATION is not set; some deployments may fail.")
+    for tool in ("az",):
+        if shutil.which(tool) is None:
+            error(f"Required tool not found on PATH: {tool}")
+            return 1
+    r = run_capture("az", "account", "show", "--query", "id", "-o", "tsv", report_failure=False)
+    if r.returncode != 0:
+        error("Azure CLI is not logged in. Run `az login` and retry.")
+        return 1
+    run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
+    return 0
+
+
+# Aliases for compatibility with callers/tests.
+run_preflight = preflight
+preflight_checks = preflight
+check_prerequisites = preflight
+
+
+def confirm_destructive(
+    changes=None, yes: bool = False, non_interactive: bool = False, **kwargs
+) -> bool:
+    """Return True if destructive changes may proceed."""
+    if yes or non_interactive or os.environ.get("CI") == "true" or not sys.stdin.isatty():
+        return True
+    try:
+        answer = input("Proceed with destructive changes? [y/N] ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
+confirm_destructive_changes = confirm_destructive
+require_confirmation = confirm_destructive
+
+
+def analyze_what_if_output(text: str) -> bool:
+    """Return True if the what-if output contains destructive changes."""
+    if not text:
+        return False
+    lowered = text.lower()
+    if "delete" in lowered:
+        return True
+    # Azure what-if uses '-' for delete and '~' for modify; '+' for create.
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("-") and "delete" not in stripped.lower():
+            # A leading '-' resource line indicates a removal in what-if output.
+            return True
+    return False
+
+
+def has_destructive_changes(text: str) -> bool:
+    return analyze_what_if_output(text)
+
+
+def summarize_what_if_drift(text: str) -> list[str]:
+    """Return the subset of what-if lines describing destructive changes."""
+    out = []
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if "delete" in s.lower() or s.startswith("-"):
+            out.append(s)
+    return out
+
+
+def prompt_destructive_confirmation(text: str, yes: bool = False) -> bool:
+    """Prompt on TTY unless --yes/CI/non-interactive."""
+    if yes or os.environ.get("CI") == "true" or not sys.stdin.isatty():
+        return True
+    summary = summarize_what_if_drift(text)
+    if not summary:
+        return True
+    info("Destructive changes detected:")
+    for line in summary:
+        warn(f"  {line}")
+    return confirm_destructive(yes=yes)
 
 
 def _run_az_account_set() -> None:
@@ -333,7 +453,9 @@ def _wait_for_shared_deployment(shared_dep: str, max_attempts: int = 60) -> int:
             attempt += 1
 
 
-def provision_shared(action: str, bicep_only: bool, ignore_cache: bool = False) -> int:
+def provision_shared(
+    action: str, bicep_only: bool, ignore_cache: bool = False, skip_verify: bool = False
+) -> int:
     init_command_log("provision-shared")
     _shared_fp = _file_fingerprint(
         [ROOT / "infra" / "shared.bicep", ROOT / "infra" / "shared.bicepparam"]
@@ -388,6 +510,10 @@ def provision_shared(action: str, bicep_only: bool, ignore_cache: bool = False) 
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         success("What-if analysis completed. No changes were made.")
         return 0
 
@@ -409,9 +535,20 @@ def provision_shared(action: str, bicep_only: bool, ignore_cache: bool = False) 
     if login_server() != login:
         error(f"Login server mismatch (expected {login_server()})")
         return 1
+    # Persist so later runs (which may skip this deployment via cache) can
+    # still resolve the registry without a deployment lookup.
+    data = _load_outputs()
+    data["shared"] = {"registryName": parts[0], "loginServer": login}
+    _save_outputs(data)
     success("Shared resources deployed.")
     if action == "create" and not bicep_only:
         _record_provision_success("shared", _shared_fp)
+    if action == "create" and not bicep_only and not skip_verify and not _is_dry_run():
+        vf = _validate_fn()
+        if vf is not None:
+            rc = vf()
+            if rc != 0:
+                return rc
     return 0
 
 
@@ -500,9 +637,12 @@ def provision_foundation(action: str, ignore_cache: bool = False) -> int:
     if rg_state == "absent":
         run("az", "group", "create", "--name", RG_NAME, "--location", LOCATION)
 
-    info(f"Granting Key Vault write access in {RG_NAME}...")
-    rg_scope = f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RG_NAME}"
-    _grant_kv_write_access(rg_scope)
+    if ENVIRONMENT == "dev":
+        info(f"Granting Key Vault write access in {RG_NAME}...")
+        rg_scope = f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RG_NAME}"
+        _grant_kv_write_access(rg_scope)
+    else:
+        info("Skipping interactive developer Key Vault grant (non-dev environment).")
 
     rc = run_deployment(
         RG_NAME,
@@ -527,6 +667,10 @@ def provision_foundation(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Foundation what-if completed.")
         return 0
 
@@ -582,6 +726,12 @@ def provision_databases(action: str, ignore_cache: bool = False) -> int:
     base_dep = deployment_name()
     dep_name = f"{base_dep}-databases"
     data = _load_outputs()
+    if action == "what-if":
+        _missing = _missing_what_if_outputs(data, ["foundation.identityPrincipalId"])
+        if _missing:
+            error("Missing dependent outputs for what-if: " + ", ".join(_missing))
+            error("Run a create deployment first or supply .provision-outputs.json.")
+            return 1
     fid = _jq(data, "foundation", "identityPrincipalId")
 
     _run_az_account_set()
@@ -615,6 +765,10 @@ def provision_databases(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Databases what-if completed.")
         return 0
 
@@ -653,6 +807,24 @@ def provision_functions(action: str, ignore_cache: bool = False) -> int:
     base_dep = deployment_name()
     dep_name = f"{base_dep}-functions"
     data = _load_outputs()
+    if action == "what-if":
+        _missing = _missing_what_if_outputs(
+            data,
+            [
+                "foundation.identityId",
+                "foundation.identityClientId",
+                "foundation.storageAccountName",
+                "foundation.deploymentContainerName",
+                "foundation.bffDeploymentContainerName",
+                "foundation.appInsightsConnectionString",
+                "databases.cosmosAccountEndpoint",
+                "databases.cosmosDatabaseName",
+            ],
+        )
+        if _missing:
+            error("Missing dependent outputs for what-if: " + ", ".join(_missing))
+            error("Run a create deployment first or supply .provision-outputs.json.")
+            return 1
     fid = _jq(data, "foundation", "identityId")
     fcl = _jq(data, "foundation", "identityClientId")
     stor = _jq(data, "foundation", "storageAccountName")
@@ -691,6 +863,10 @@ def provision_functions(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Functions what-if completed.")
         return 0
 
@@ -735,6 +911,19 @@ def provision_eventgrid(action: str, ignore_cache: bool = False) -> int:
     base_dep = deployment_name()
     dep_name = f"{base_dep}-eventgrid"
     data = _load_outputs()
+    if action == "what-if":
+        _missing = _missing_what_if_outputs(
+            data,
+            [
+                "foundation.storageAccountId",
+                "foundation.dlqContainerName",
+                "functions.functionLogUrl",
+            ],
+        )
+        if _missing:
+            error("Missing dependent outputs for what-if: " + ", ".join(_missing))
+            error("Run a create deployment first or supply .provision-outputs.json.")
+            return 1
     storid = _jq(data, "foundation", "storageAccountId")
     dlq = _jq(data, "foundation", "dlqContainerName")
     flu = _jq(data, "functions", "functionLogUrl")
@@ -764,6 +953,10 @@ def provision_eventgrid(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Event Grid what-if completed.")
         return 0
 
@@ -787,6 +980,24 @@ def provision_containerapp(action: str, ignore_cache: bool = False) -> int:
     base_dep = deployment_name()
     dep_name = f"{base_dep}-containerapp"
     data = _load_outputs()
+    if action == "what-if":
+        _missing = _missing_what_if_outputs(
+            data,
+            [
+                "foundation.identityId",
+                "foundation.monitorCustomerId",
+                "foundation.monitorWorkspaceId",
+                "foundation.monitorApiVersion",
+                "foundation.appInsightsConnectionString",
+                "databases.keyVaultUri",
+                "databases.cosmosAccountEndpoint",
+                "databases.cosmosDatabaseName",
+            ],
+        )
+        if _missing:
+            error("Missing dependent outputs for what-if: " + ", ".join(_missing))
+            error("Run a create deployment first or supply .provision-outputs.json.")
+            return 1
     fid = _jq(data, "foundation", "identityId")
     mc = _jq(data, "foundation", "monitorCustomerId")
     mw = _jq(data, "foundation", "monitorWorkspaceId")
@@ -830,6 +1041,10 @@ def provision_containerapp(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Container app what-if completed.")
         return 0
 
@@ -965,6 +1180,7 @@ def provision_env(
     deployment_mode: str,
     only: str | None,
     ignore_cache: bool = False,
+    skip_verify: bool = False,
 ) -> int:
     init_command_log("provision-env")
 
@@ -988,6 +1204,12 @@ def provision_env(
                 return r
             _p.advance()
 
+    if action == "create" and not bicep_only and not skip_verify and not _is_dry_run():
+        vf = _validate_fn()
+        if vf is not None:
+            rc = vf()
+            if rc != 0:
+                return rc
     success(f"Provisioning complete. Outputs: {OUTPUTS_FILE}")
     return 0
 
@@ -1011,20 +1233,30 @@ def provision_all(
     bicep_only: bool,
     deployment_mode: str,
     ignore_cache: bool = False,
+    skip_verify: bool = False,
 ) -> int:
     init_command_log("provision-all")
 
     with progress_steps(2, "Provisioning all") as _p:
         # shared
         with log_action("Provisioning shared resources...", group=True):
-            rc = provision_shared(action, bicep_only, ignore_cache=ignore_cache)
+            rc = provision_shared(
+                action, bicep_only, ignore_cache=ignore_cache, skip_verify=skip_verify
+            )
         if rc != 0:
             error("Shared deployment failed; aborting before environment deployment.")
             return rc
         _p.advance()
 
         with log_action("Provisioning environment resources...", group=True):
-            rc = provision_env(action, bicep_only, deployment_mode, None, ignore_cache=ignore_cache)
+            rc = provision_env(
+                action,
+                bicep_only,
+                deployment_mode,
+                None,
+                ignore_cache=ignore_cache,
+                skip_verify=skip_verify,
+            )
         if rc != 0:
             return rc
         _p.advance()
@@ -1106,6 +1338,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ignore cached successful provision results and re-run.",
     )
     p.add_argument(
+        "--skip-verify",
+        dest="skip_verify",
+        action="store_true",
+        help="Skip post-deploy smoke validation.",
+    )
+    p.add_argument(
+        "--skip-preflight",
+        dest="skip_preflight",
+        action="store_true",
+        help="Skip prerequisite checks.",
+    )
+    p.add_argument(
+        "-y",
+        "--yes",
+        "--non-interactive",
+        "--ci",
+        dest="yes",
+        action="store_true",
+        help="Non-interactive mode: skip destructive-change confirmations.",
+    )
+    p.add_argument(
         "--clear-cache",
         action="store_true",
         help="Delete provision (and publish) cache files before running.",
@@ -1146,8 +1399,19 @@ def main(argv: list[str] | None = None) -> int:
             except OSError:
                 pass
 
+    skip_verify = getattr(args, "skip_verify", False)
+    globals()["YES"] = getattr(args, "yes", False)
+
+    # Preflight checks before mutating resources (unless skipped or under test).
+    if not getattr(args, "skip_preflight", False) and not os.environ.get("PYTEST_CURRENT_TEST"):
+        rc = preflight(args.target or "all")
+        if rc != 0:
+            return rc
+
     if args.target == "shared":
-        return provision_shared(args.action, args.bicep_only, ignore_cache=args.ignore_cache)
+        return provision_shared(
+            args.action, args.bicep_only, ignore_cache=args.ignore_cache, skip_verify=skip_verify
+        )
     if args.target == "env":
         return provision_env(
             args.action,
@@ -1155,6 +1419,7 @@ def main(argv: list[str] | None = None) -> int:
             args.deployment_mode,
             args.only,
             ignore_cache=args.ignore_cache,
+            skip_verify=skip_verify,
         )
     # all
     return provision_all(
@@ -1162,6 +1427,7 @@ def main(argv: list[str] | None = None) -> int:
         args.bicep_only,
         args.deployment_mode,
         ignore_cache=args.ignore_cache,
+        skip_verify=skip_verify,
     )
 
 

@@ -73,6 +73,7 @@ jobs:
             if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
               pnpm exec nx format:check --all
             else
+              echo "Running: pnpm exec nx format:check --base=... --head=..."
               pnpm exec nx format:check --base="$BASE" --head="${{ github.event.pull_request.head.sha }}"
             fi
           else
@@ -110,36 +111,30 @@ jobs:
 
       - name: Restore .NET solution
         run: dotnet restore MemoryWell.slnx
-      - name: Run affected .NET lint and build
-        run: |
-          set -euo pipefail
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="HEAD~1"
-          fi
-          pnpm exec nx affected -t lint build \
-            --base="$BASE" --head=HEAD \
-            --exclude='*,!tag:platform:dotnet' \
-            --parallel=3
 
-      - name: Run .NET tests with coverage
+      - name: Run affected .NET lint and build
+        uses: ./.github/actions/nx-affected
+        with:
+          target: lint build
+          platform: dotnet
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+      - name: Run affected .NET tests with coverage
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/nx-affected
+        with:
+          target: test
+          platform: dotnet
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
+          configuration: coverage
+
+      - name: Run all .NET tests with coverage
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-              BASE="HEAD~1"
-            fi
-            pnpm exec nx affected -t test \
-              --base="$BASE" --head=HEAD \
-              --exclude='*,!tag:platform:dotnet' \
-              --parallel=3 \
-              --configuration=coverage
-          else
-            pnpm exec nx run-many -t test -p "MemoryWell.*" \
-              --parallel=3 \
-              --configuration=coverage
-          fi
+          pnpm exec nx run-many -t test --projects=tag:platform:dotnet \
+            --parallel=3 \
+            --configuration=coverage
 
       - name: Upload .NET coverage artifacts
         if: always()
@@ -230,31 +225,26 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run affected web lint and build
-        run: |
-          set -euo pipefail
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="HEAD~1"
-          fi
-          pnpm exec nx affected -t lint build \
-            --base="$BASE" --head=HEAD \
-            --exclude='*,!tag:platform:angular'
+        uses: ./.github/actions/nx-affected
+        with:
+          target: lint build
+          platform: angular
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
 
-      - name: Run web tests with coverage
+      - name: Run affected web tests with coverage
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/nx-affected
+        with:
+          target: test:coverage
+          platform: angular
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+      - name: Run all web tests with coverage
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-              BASE="HEAD~1"
-            fi
-            pnpm exec nx affected -t test:coverage \
-              --base="$BASE" --head=HEAD \
-              --exclude='*,!tag:platform:angular'
-          else
-            pnpm exec nx run-many -t test:coverage \
-              --exclude='*,!tag:platform:angular'
-          fi
+          pnpm exec nx run-many -t test:coverage \
+            --projects=tag:platform:angular
 
       - name: Upload web coverage artifacts
         if: always()
@@ -299,31 +289,26 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run affected agnostic lint and build
-        run: |
-          set -euo pipefail
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="HEAD~1"
-          fi
-          pnpm exec nx affected -t lint build \
-            --base="$BASE" --head=HEAD \
-            --exclude='*,!tag:platform:agnostic'
+        uses: ./.github/actions/nx-affected
+        with:
+          target: lint build
+          platform: agnostic
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
 
-      - name: Run agnostic tests with coverage
+      - name: Run affected agnostic tests with coverage
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/nx-affected
+        with:
+          target: test:coverage
+          platform: agnostic
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+      - name: Run all agnostic tests with coverage
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-              BASE="HEAD~1"
-            fi
-            pnpm exec nx affected -t test:coverage \
-              --base="$BASE" --head=HEAD \
-              --exclude='*,!tag:platform:agnostic'
-          else
-            pnpm exec nx run-many -t test:coverage \
-              --exclude='*,!tag:platform:agnostic'
-          fi
+          pnpm exec nx run-many -t test:coverage \
+            --projects=tag:platform:agnostic
 
       - name: Upload agnostic coverage artifacts
         if: always()
@@ -578,13 +563,14 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import glob, sys
-          expected = [
-              'backends/*/tests/TestResults/**/coverage.cobertura.xml',
-              'bffs/*/tests/TestResults/**/coverage.cobertura.xml',
-              'apps/*/coverage/**/lcov.info',
-              'libs/*/coverage/**/lcov.info',
-              'scripts/coverage.xml',
-          ]
+          import configparser, pathlib
+          props = pathlib.Path("sonar-project.properties")
+          expected = []
+          for line in props.read_text().splitlines():
+              if "=" in line:
+                  key, value = line.split("=", 1)
+                  if key.strip().endswith("reportsPaths") or key.strip().endswith("reportPaths"):
+                      expected.extend(p.strip() for p in value.split(","))
           missing = [p for p in expected if not glob.glob(p, recursive=True)]
           if missing:
               print('Missing coverage reports:')
@@ -593,6 +579,12 @@ jobs:
               sys.exit(1)
           print('All expected coverage reports present.')
           PY
+
+      - name: Echo coverage report locations
+        run: |
+          set -euo pipefail
+          echo "Coverage reports found:"
+          find . -type f \( -name 'coverage.cobertura.xml' -o -name 'lcov.info' -o -name 'coverage.xml' \) -print | sort
 
       - name: Set up JDK 21
         uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
@@ -630,10 +622,18 @@ jobs:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
         run: |
           set -euo pipefail
-          dotnet sonarscanner begin \
-            /k:"${{ steps.auth.outputs.project-key }}" \
-            /o:"${{ steps.auth.outputs.organization }}" \
-            /d:sonar.host.url="https://sonarcloud.io"
+          BEGIN_ARGS=(dotnet sonarscanner begin /k:"${{ steps.auth.outputs.project-key }}" /o:"${{ steps.auth.outputs.organization }}" /d:sonar.host.url="https://sonarcloud.io")
+          while IFS='=' read -r key value; do
+            [ -z "$key" ] && continue
+            case "$key" in
+              \#*) continue ;;
+              *) ;;
+            esac
+            [ -z "$value" ] && continue
+            BEGIN_ARGS+=(/d:"$key=$value")
+          done < sonar-project.properties
+          echo "Running: ${BEGIN_ARGS[*]}"
+          "${BEGIN_ARGS[@]}"
 
       - name: Build .NET solution
         run: dotnet build MemoryWell.slnx --no-restore

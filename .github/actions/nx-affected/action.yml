@@ -1,0 +1,36 @@
+name: Run affected Nx targets
+description: Run an Nx affected target for a platform tag with base/head handling.
+
+inputs:
+  target:
+    description: Nx target(s) to run (e.g. "lint build", "test", "test:coverage")
+    required: true
+  platform:
+    description: Platform tag (dotnet, angular, agnostic)
+    required: true
+  base-sha:
+    description: Base commit SHA for affected comparison
+    required: false
+    default: ''
+  configuration:
+    description: Optional Nx configuration (e.g. coverage)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Run affected
+      shell: bash
+      run: |
+        set -euo pipefail
+        BASE="${{ inputs.base-sha }}"
+        if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+          BASE="HEAD~1"
+        fi
+        ARGS=(pnpm exec nx affected -t ${{ inputs.target }} --base="$BASE" --head=HEAD --exclude="*,!tag:platform:${{ inputs.platform }}" --parallel=3)
+        if [ -n "${{ inputs.configuration }}" ]; then
+          ARGS+=(--configuration="${{ inputs.configuration }}")
+        fi
+        echo "Running: ${ARGS[*]}"
+        "${ARGS[@]}"

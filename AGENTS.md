@@ -49,7 +49,7 @@ authoritative document rather than duplicating rules here.
 - **Python (`scripts/`):** `ruff check scripts`, `ruff format --check scripts`,
   `cd scripts && pytest -q`
 - **Infra, Shell & Docs:** `./scripts/validate bicep`, `./scripts/check logging`,
-  `pnpm docs:dup`, `pre-commit run --all-files`
+  `./scripts/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
 - **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`, `dev:api`,
   `dev:web`)
 
