@@ -5,7 +5,11 @@
     "configuration": {
       "type": "string",
       "description": "Test configuration (Debug or Release)."
+    },
+    "collect": {
+      "type": "string",
+      "description": "Code coverage collector for dotnet test."
     }
   },
-  "additionalProperties": false
+  "additionalProperties": true
 }

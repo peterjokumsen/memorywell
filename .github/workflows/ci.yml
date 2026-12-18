@@ -78,7 +78,7 @@ jobs:
           fi
 
   dotnet:
-    name: .NET services (Nx)
+    name: Tests (dotnet)
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
