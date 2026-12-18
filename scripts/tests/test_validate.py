@@ -342,3 +342,16 @@ def test_bff_probe_no_retry_on_bad_openapi(monkeypatch):
     monkeypatch.setattr(vp, "_validated_request", fake)
     assert BffProbe("safe.example.com").run() == (1, 0)
     assert calls["n"] == 1
+
+
+def test_resource_validator_run_uses_fallback_imports(monkeypatch, tmp_path):
+    import _resource_validator as rv_mod
+    import _validate_probes as probes
+
+    monkeypatch.setattr(rv_mod, "init_command_log", lambda *a, **k: None)
+    monkeypatch.setattr(rv_mod, "run", lambda *a, **k: None)
+    monkeypatch.setattr(rv_mod, "run_capture", lambda *a, **k: _completed(0, ""))
+    monkeypatch.setattr(probes, "run_capture", lambda *a, **k: _completed(0, ""))
+    rv = rv_mod.ResourceValidator()
+    rv.outputs_file = tmp_path / "missing.json"
+    assert rv.run() == 0
