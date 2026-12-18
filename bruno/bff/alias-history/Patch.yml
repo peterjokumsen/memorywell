@@ -1,11 +1,11 @@
 info:
-  name: Update aliasHistory
+  name: Patch alias-history
   type: http
-  seq: 4
+  seq: 5
 
 http:
-  method: PUT
-  url: '{{bff_url}}/api/aliasHistory/{{id}}'
+  method: PATCH
+  url: '{{bff_url}}/api/alias-history/{{id}}'
   auth: inherit
 
 body:

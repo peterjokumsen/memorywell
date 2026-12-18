@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -40,6 +41,7 @@ public static class OpenApiContract
         foreach (var (name, required) in Entities)
         {
             var schemaName = char.ToUpperInvariant(name[0]) + name[1..];
+            var routeName = ToKebabCase(name);
             var properties = new Dictionary<string, object>
             {
                 ["id"] = new { type = "string" },
@@ -59,8 +61,8 @@ public static class OpenApiContract
                 additionalProperties = true,
             };
 
-            var collectionPath = $"/api/{name}";
-            var itemPath = $"/api/{name}/{{id}}";
+            var collectionPath = $"/api/{routeName}";
+            var itemPath = $"/api/{routeName}/{{id}}";
             paths[collectionPath] = new Dictionary<string, object>
             {
                 ["get"] = new
@@ -134,6 +136,19 @@ public static class OpenApiContract
             paths,
             components = new { schemas },
         });
+    }
+
+    private static string ToKebabCase(string value)
+    {
+        var builder = new StringBuilder();
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsUpper(c) && i > 0)
+                builder.Append('-');
+            builder.Append(char.ToLowerInvariant(c));
+        }
+        return builder.ToString();
     }
 
     private static object[] ListParameters() =>

@@ -1,11 +1,11 @@
 info:
-  name: Delete aliasHistory
+  name: List alias-history
   type: http
-  seq: 6
+  seq: 1
 
 http:
-  method: DELETE
-  url: '{{bff_url}}/api/aliasHistory/{{id}}'
+  method: GET
+  url: '{{bff_url}}/api/alias-history'
   auth: inherit
 
 settings:

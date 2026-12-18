@@ -16,7 +16,7 @@ public static class ProxyEndpoints
         "memories",
         "transcripts",
         "flags",
-        "aliasHistory",
+        "alias-history",
     ];
 
     public static void Map(WebApplication app)

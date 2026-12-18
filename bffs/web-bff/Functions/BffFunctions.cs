@@ -91,12 +91,12 @@ public sealed class BffFunctions(BffCrudService crudService)
 
     [Function("aliasHistory_collection")]
     public Task<HttpResponseData> AliasHistoryCollection(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", "post", "options", Route = "aliasHistory")] HttpRequestData request,
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", "post", "options", Route = "alias-history")] HttpRequestData request,
         CancellationToken cancellationToken) => Collection("aliasHistory", request, cancellationToken);
 
     [Function("aliasHistory_item")]
     public Task<HttpResponseData> AliasHistoryItem(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", "put", "patch", "delete", "options", Route = "aliasHistory/{id}")] HttpRequestData request,
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", "put", "patch", "delete", "options", Route = "alias-history/{id}")] HttpRequestData request,
         CancellationToken cancellationToken) => Item("aliasHistory", request, cancellationToken);
 
     private async Task<HttpResponseData> Collection(

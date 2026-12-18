@@ -17,7 +17,7 @@ export const BFF_ENTITIES = [
   'memories',
   'transcripts',
   'flags',
-  'aliasHistory',
+  'alias-history',
 ] as const;
 
 export type BffEntity = (typeof BFF_ENTITIES)[number];

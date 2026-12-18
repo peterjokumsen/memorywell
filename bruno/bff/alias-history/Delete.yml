@@ -1,17 +1,12 @@
 info:
-  name: Create aliasHistory
+  name: Delete alias-history
   type: http
-  seq: 3
+  seq: 6
 
 http:
-  method: POST
-  url: '{{bff_url}}/api/aliasHistory'
+  method: DELETE
+  url: '{{bff_url}}/api/alias-history/{{id}}'
   auth: inherit
-
-body:
-  type: json
-  content: |
-    {}
 
 settings:
   encodeUrl: true
