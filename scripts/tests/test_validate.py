@@ -287,3 +287,58 @@ def test_resource_validator_outputs_get_invalid_json(tmp_path):
     rv = ResourceValidator()
     rv.outputs_file = f
     assert rv.outputs_get(".a") == ""
+
+
+# ---------------------------------------------------------------------------
+# Retry behaviour
+# ---------------------------------------------------------------------------
+
+
+def test_api_probe_retries_on_http_error(monkeypatch):
+    import _validate_probes as vp
+
+    monkeypatch.setattr(vp, "PROBE_MAX_ATTEMPTS", 2)
+    monkeypatch.setattr(vp, "PROBE_RETRY_DELAY", 0)
+    calls = {"n": 0}
+
+    def fake(url):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return (500, "")
+        return (200, '{"status":"ok"}')
+
+    monkeypatch.setattr(vp, "_validated_request", fake)
+    assert ApiProbe("safe.example.com").run() == (0, 0)
+    assert calls["n"] == 3
+
+
+def test_web_probe_retries_exhausted(monkeypatch):
+    import _validate_probes as vp
+
+    monkeypatch.setattr(vp, "PROBE_MAX_ATTEMPTS", 2)
+    monkeypatch.setattr(vp, "PROBE_RETRY_DELAY", 0)
+    calls = {"n": 0}
+
+    def fake(url):
+        calls["n"] += 1
+        return (500, "")
+
+    monkeypatch.setattr(vp, "_validated_request", fake)
+    assert WebProbe("https://safe.example.com").run() == (1, 0)
+    assert calls["n"] == 2
+
+
+def test_bff_probe_no_retry_on_bad_openapi(monkeypatch):
+    import _validate_probes as vp
+
+    monkeypatch.setattr(vp, "PROBE_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(vp, "PROBE_RETRY_DELAY", 0)
+    calls = {"n": 0}
+
+    def fake(url):
+        calls["n"] += 1
+        return (200, "not openapi")
+
+    monkeypatch.setattr(vp, "_validated_request", fake)
+    assert BffProbe("safe.example.com").run() == (1, 0)
+    assert calls["n"] == 1

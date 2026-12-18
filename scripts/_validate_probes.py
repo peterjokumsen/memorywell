@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import abc
 import json
+import os
 import re
+import time
 import urllib.request
 from urllib.parse import urlparse
 
@@ -20,6 +22,9 @@ except ImportError:
     from _log import error, info, run_capture, success, warn
 
 _SAFE_HOST_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$")
+
+PROBE_MAX_ATTEMPTS = int(os.environ.get("PROBE_MAX_ATTEMPTS", "3"))
+PROBE_RETRY_DELAY = float(os.environ.get("PROBE_RETRY_DELAY", "0"))
 
 
 def _is_safe_host(host: str) -> bool:
@@ -198,7 +203,17 @@ class ApiProbe(Probe):
             return 1, 0
         failures = 0
         for path in ("/health", "/ready"):
-            code, body = _validated_request(f"https://{self.fqdn}{path}")
+            code, body = 0, ""
+            for attempt in range(1, PROBE_MAX_ATTEMPTS + 1):
+                code, body = _validated_request(f"https://{self.fqdn}{path}")
+                if code == 200:
+                    break
+                if attempt < PROBE_MAX_ATTEMPTS:
+                    warn(
+                        f"API {path}: attempt {attempt}/{PROBE_MAX_ATTEMPTS} "
+                        f"failed (HTTP {code}); retrying..."
+                    )
+                    time.sleep(PROBE_RETRY_DELAY)
             if code == 200:
                 try:
                     status = json.loads(body).get("status", "")
@@ -210,7 +225,7 @@ class ApiProbe(Probe):
                     error(f"API {path}: HTTP 200 but status={status or '<missing>'}.")
                     failures += 1
             else:
-                error(f"API {path}: HTTP {code}.")
+                error(f"API {path}: HTTP {code} after {PROBE_MAX_ATTEMPTS} attempt(s).")
                 failures += 1
         return failures, 0
 
@@ -228,9 +243,18 @@ class BffProbe(Probe):
         if not _is_safe_host(self.bff_fqdn):
             error(f"BFF host is not a valid hostname: {self.bff_fqdn}")
             return 1, 0
-        code, body = _validated_request(f"https://{self.bff_fqdn}/api/openapi.json")
+        code, body = 0, ""
+        for attempt in range(1, PROBE_MAX_ATTEMPTS + 1):
+            code, body = _validated_request(f"https://{self.bff_fqdn}/api/openapi.json")
+            if code == 200:
+                break
+            if attempt < PROBE_MAX_ATTEMPTS:
+                warn(
+                    f"BFF: attempt {attempt}/{PROBE_MAX_ATTEMPTS} failed (HTTP {code}); retrying..."
+                )
+                time.sleep(PROBE_RETRY_DELAY)
         if code != 200:
-            error(f"BFF /api/openapi.json: HTTP {code}.")
+            error(f"BFF /api/openapi.json: HTTP {code} after {PROBE_MAX_ATTEMPTS} attempt(s).")
             return 1, 0
         try:
             json.loads(body)
@@ -258,9 +282,18 @@ class WebProbe(Probe):
         if parsed.scheme != "https" or not _is_safe_host(parsed.hostname or ""):
             error(f"Web app URL is not a safe https URL: {self.web_url}")
             return 1, 0
-        code, _body = _validated_request(self.web_url)
+        code, _body = 0, ""
+        for attempt in range(1, PROBE_MAX_ATTEMPTS + 1):
+            code, _body = _validated_request(self.web_url)
+            if code == 200:
+                break
+            if attempt < PROBE_MAX_ATTEMPTS:
+                warn(
+                    f"Web: attempt {attempt}/{PROBE_MAX_ATTEMPTS} failed (HTTP {code}); retrying..."
+                )
+                time.sleep(PROBE_RETRY_DELAY)
         if code == 200:
             success(f"Web app {self.web_url}: HTTP 200.")
             return 0, 0
-        error(f"Web app {self.web_url}: HTTP {code}.")
+        error(f"Web app {self.web_url}: HTTP {code} after {PROBE_MAX_ATTEMPTS} attempt(s).")
         return 1, 0
