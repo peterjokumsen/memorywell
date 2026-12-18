@@ -350,9 +350,9 @@ jobs:
 
           exit "$status"
 
-      # The three log files written by init_command_log (command traces, stdout,
-      # stderr) hold what the console deliberately hides: stderr from the
-      # existence probes, and command output consumed by a $(...) capture.
+      # The combined run log written by init_command_log holds what the
+      # console deliberately hides: stderr from the existence probes, and
+      # command output consumed by a $(...) capture.
       # `if: always()` so a red run is still diagnosable after the runner is
       # discarded; ignored on a dry run, which runs no scripts and so writes
       # none. Short retention: these are per-nightly debug artifacts, not

@@ -15,10 +15,10 @@ from pathlib import Path
 
 try:
     from ._common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
-    from ._log import endgroup, error, group, info, run, run_capture, run_hide_stderr, warn
+    from ._log import endgroup, error, group, info, run_capture, spinner, warn
 except ImportError:
     from _common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
-    from _log import endgroup, error, group, info, run, run_capture, run_hide_stderr, warn
+    from _log import endgroup, error, group, info, run_capture, spinner, warn
 
 SUBSCRIPTION_NAME_FILE = CACHE_DIR / f"memorywell-subscription-name-{SUBSCRIPTION_ID}"
 
@@ -48,12 +48,7 @@ def subscription_name(refresh: bool = False) -> str:
 
 def group_exists(rg: str) -> str:
     """Return 'true'/'false'. Raise RuntimeError on az failure/unexpected output."""
-    run("az", "group", "exists", "--name", rg, "-o", "tsv")
-    result = subprocess.run(  # NOSONAR
-        ["az", "group", "exists", "--name", rg, "-o", "tsv"],
-        capture_output=True,
-        text=True,
-    )
+    result = run_capture("az", "group", "exists", "--name", rg, "-o", "tsv")
     out = (result.stdout or "").strip()
     if result.returncode != 0:
         error(f"Could not check whether resource group {rg} exists (see above).")
@@ -65,13 +60,14 @@ def group_exists(rg: str) -> str:
 
 
 def vault_is_soft_deleted() -> bool:
-    run_hide_stderr(
-        "az", "keyvault", "list-deleted", "--query", f"[?name=='{VAULT_NAME}'].name", "-o", "tsv"
-    )
-    r = subprocess.run(  # NOSONAR
-        ["az", "keyvault", "list-deleted", "--query", f"[?name=='{VAULT_NAME}'].name", "-o", "tsv"],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "keyvault",
+        "list-deleted",
+        "--query",
+        f"[?name=='{VAULT_NAME}'].name",
+        "-o",
+        "tsv",
     )
     out = (r.stdout or "").strip()
     return VAULT_NAME in out
@@ -91,7 +87,7 @@ def _outputs_ready(out: str, expected_fields: int) -> bool:
 
 
 def _fetch_outputs_once(deployment_name: str, query: str) -> str:
-    run_hide_stderr(
+    r = run_capture(
         "az",
         "deployment",
         "sub",
@@ -103,28 +99,12 @@ def _fetch_outputs_once(deployment_name: str, query: str) -> str:
         "-o",
         "tsv",
     )
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "deployment",
-            "sub",
-            "show",
-            "--name",
-            deployment_name,
-            "--query",
-            query,
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
-    )
     return (r.stdout or "").replace("\r", "").rstrip("\n").replace("\n", "\t")
 
 
 def _report_missing_outputs(deployment_name: str) -> None:
     error("Deployment missing expected outputs: " + deployment_name)
-    run_hide_stderr(
+    run_capture(
         "az",
         "deployment",
         "sub",
@@ -173,21 +153,18 @@ def _prepare_tempfiles():
 
 
 def _poll_deployment_state(deployment_name: str) -> str:
-    st = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "deployment",
-            "sub",
-            "show",
-            "--name",
-            deployment_name,
-            "--query",
-            "properties.provisioningState",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    st = run_capture(
+        "az",
+        "deployment",
+        "sub",
+        "show",
+        "--name",
+        deployment_name,
+        "--query",
+        "properties.provisioningState",
+        "-o",
+        "tsv",
+        report_failure=False,
     )
     return (st.stdout or "").strip() or "unknown"
 
@@ -214,18 +191,14 @@ def _flush_output(out_file, err_file):
     err_data = _read_file_safe(err_file)
 
     try:
-        from ._log import STDOUT_LOG as _sl
+        from ._log import _append_run_log as _arl
     except ImportError:
-        from _log import STDOUT_LOG as _sl
-    _append_to_log(_sl, out_data)
+        from _log import _append_run_log as _arl
+    _arl("deployment stdout", out_data)
     if out_data and os.environ.get("VERBOSE", "0") == "1":
         _sys.stdout.write(out_data)
 
-    try:
-        from ._log import STDERR_LOG as _el
-    except ImportError:
-        from _log import STDERR_LOG as _el
-    _append_to_log(_el, err_data)
+    _arl("deployment stderr", err_data)
     if err_data and os.environ.get("VERBOSE", "0") == "1":
         _sys.stderr.write(err_data)
 
@@ -259,29 +232,51 @@ def run_deployment(
         info(f"Deployment {deployment_name} submitted; polling {rg_name} every {poll_seconds}s.")
 
     try:
-        while proc.poll() is None:
-            time.sleep(poll_seconds)
-            if proc.poll() is not None:
-                break
-            elapsed += poll_seconds
-            if is_what_if:
-                info(f"  still running after ~{_elapsed_label(elapsed)}...")
-                continue
-            state = _poll_deployment_state(deployment_name)
-            info(f"  still running after ~{_elapsed_label(elapsed)} (deployment state: {state}).")
-            if elapsed % 60 == 0:
-                group(f"Resource group {rg_name}")
-                try:
-                    import sys as _sys
+        try:
+            from ._log import IS_TTY as _TTY
+        except ImportError:
+            from _log import IS_TTY as _TTY
+        _tty_wait = bool(_TTY) and os.environ.get("GITHUB_ACTIONS") != "true"
+        if _tty_wait:
+            # Prefer a transient loading symbol over polling lines on TTYs.
+            ctx = spinner("Deployment submitted; waiting for completion...")
+        else:
+            ctx = None
+        if ctx is not None:
+            ctx.__enter__()
+        try:
+            while proc.poll() is None:
+                time.sleep(poll_seconds)
+                if proc.poll() is not None:
+                    break
+                elapsed += poll_seconds
+                if _tty_wait:
+                    # Keep periodic (60s) state diagnostics silent-ish: skip.
+                    continue
+                if is_what_if:
+                    info(f"  still running after ~{_elapsed_label(elapsed)}...")
+                    continue
+                state = _poll_deployment_state(deployment_name)
+                msg = (
+                    f"  still running after ~{_elapsed_label(elapsed)} (deployment state: {state})."
+                )
+                info(msg)
+                if elapsed % 60 == 0:
+                    group(f"Resource group {rg_name}")
+                    try:
+                        import sys as _sys
 
-                    _sys.path.insert(0, str(Path(__file__).resolve().parent))
-                    from check import run_state_check  # type: ignore
+                        _sys.path.insert(0, str(Path(__file__).resolve().parent))
+                        from check import run_state_check  # type: ignore
 
-                    run_state_check(rg_name, summary=False)
-                except Exception:
-                    check_bin = str(Path(__file__).resolve().parent / "check")
-                    subprocess.run([check_bin, "--rg", rg_name], check=False)  # NOSONAR
-                endgroup()
+                        run_state_check(rg_name, summary=False)
+                    except Exception:
+                        check_bin = str(Path(__file__).resolve().parent / "check")
+                        run_capture(check_bin, "--rg", rg_name)
+                    endgroup()
+        finally:
+            if ctx is not None:
+                ctx.__exit__(None, None, None)
         rc = proc.returncode or 0
     except KeyboardInterrupt:
         proc.kill()

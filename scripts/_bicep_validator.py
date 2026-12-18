@@ -8,10 +8,10 @@ from pathlib import Path
 
 try:
     from ._common import ROOT
-    from ._log import log_vars
+    from ._log import error, log_vars, run_capture
 except ImportError:
     from _common import ROOT
-    from _log import error, log_vars
+    from _log import error, log_vars, run_capture
 
 
 class BicepValidator:
@@ -26,9 +26,9 @@ class BicepValidator:
 
     def _select_compiler(self, mode: str) -> str | None:
         if mode == "auto":
-            if subprocess.run(["which", "az"], capture_output=True).returncode == 0:
+            if run_capture("which", "az", report_failure=False).returncode == 0:
                 mode = "az"
-            elif subprocess.run(["which", "bicep"], capture_output=True).returncode == 0:
+            elif run_capture("which", "bicep", report_failure=False).returncode == 0:
                 mode = "bicep"
             else:
                 error("Neither 'az' nor 'bicep' is on PATH.")
@@ -52,27 +52,41 @@ class BicepValidator:
     @staticmethod
     def _run_bicep(mode: str, bicep_file: Path) -> subprocess.CompletedProcess:
         if mode == "az":
-            return subprocess.run(  # NOSONAR
-                ["az", "bicep", "build", "--file", str(bicep_file), "--stdout"],
-                capture_output=True,
-                text=True,
+            return run_capture(
+                "az",
+                "bicep",
+                "build",
+                "--file",
+                str(bicep_file),
+                "--stdout",
+                report_failure=False,
             )
-        return subprocess.run(  # NOSONAR
-            ["bicep", "build", str(bicep_file), "--stdout"], capture_output=True, text=True
+        return run_capture(
+            "bicep",
+            "build",
+            str(bicep_file),
+            "--stdout",
+            report_failure=False,
         )
 
     @staticmethod
     def _run_bicep_params(mode: str, param_file: Path) -> subprocess.CompletedProcess:
         if mode == "bicep":
-            return subprocess.run(  # NOSONAR
-                ["bicep", "build-params", str(param_file), "--stdout"],
-                capture_output=True,
-                text=True,
+            return run_capture(
+                "bicep",
+                "build-params",
+                str(param_file),
+                "--stdout",
+                report_failure=False,
             )
-        return subprocess.run(  # NOSONAR
-            ["az", "bicep", "build-params", "--file", str(param_file), "--stdout"],
-            capture_output=True,
-            text=True,
+        return run_capture(
+            "az",
+            "bicep",
+            "build-params",
+            "--file",
+            str(param_file),
+            "--stdout",
+            report_failure=False,
         )
 
     def _build_one_bicep(self, bicep_file: Path, mode: str) -> bool:

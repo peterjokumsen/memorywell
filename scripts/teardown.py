@@ -10,7 +10,6 @@ Usage:
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -19,7 +18,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _azure import group_exists, vault_is_soft_deleted
 from _common import RG_NAME, ROOT, SHARED_RG_NAME, SUBSCRIPTION_ID, VAULT_NAME
-from _log import endgroup, error, group, info, init_command_log, log_vars, run, step, success, warn
+from _log import (
+    endgroup,
+    error,
+    group,
+    info,
+    init_command_log,
+    log_vars,
+    run,
+    run_capture,
+    step,
+    success,
+    warn,
+)
 
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
 USAGE = "Usage: teardown.py [--purge-vault] [--shared]"
@@ -44,9 +55,7 @@ def _parse_args(argv: list[str]) -> tuple[bool, bool] | None:
 
 
 def _vault_is_live() -> bool:
-    r = subprocess.run(
-        ["az", "keyvault", "show", "--name", VAULT_NAME], capture_output=True, text=True
-    )
+    r = run_capture("az", "keyvault", "show", "--name", VAULT_NAME, report_failure=False)
     return r.returncode == 0
 
 

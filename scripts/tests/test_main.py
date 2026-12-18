@@ -81,7 +81,7 @@ def test_main_reports_a_count_per_container(wired, capsys):
     and must cover every seeded container."""
     seed.main()
 
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "cosmos households: 1" in out
     assert "cosmos memories: 1" in out
     assert "postgres documents:" in out
@@ -92,5 +92,5 @@ def test_main_never_prints_a_secret(wired, capsys):
     one puts a password in a terminal scrollback and in any pasted log."""
     seed.main()
 
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "stub-value" not in out

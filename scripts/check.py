@@ -12,7 +12,6 @@ Usage:
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -37,6 +36,7 @@ from _log import (  # noqa: E402
     init_command_log,
     log_vars,
     run,
+    run_capture,
     step,
     success,
     summary,
@@ -162,38 +162,32 @@ def _validate_check_opts(opts: CheckStateOptions, args: list[str]) -> int | None
 
 
 def _collect_group(rg: str, overall: dict) -> tuple:
-    r = subprocess.run(
-        [
-            "az",
-            "group",
-            "show",
-            "--name",
-            rg,
-            "--query",
-            "properties.provisioningState",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "group",
+        "show",
+        "--name",
+        rg,
+        "--query",
+        "properties.provisioningState",
+        "-o",
+        "tsv",
+        report_failure=False,
     )
     if r.returncode != 0:
         return "absent", [], True
     rg_state = (r.stdout or "").strip()
-    r2 = subprocess.run(
-        [
-            "az",
-            "resource",
-            "list",
-            "--resource-group",
-            rg,
-            "--query",
-            "sort_by(@, &name)[].{n:name, i:id}",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r2 = run_capture(
+        "az",
+        "resource",
+        "list",
+        "--resource-group",
+        rg,
+        "--query",
+        "sort_by(@, &name)[].{n:name, i:id}",
+        "-o",
+        "tsv",
+        report_failure=False,
     )
     resources = []
     if r2.returncode == 0:
@@ -211,20 +205,17 @@ def _collect_resources(r2, resources, overall) -> None:
         name, rid = parts[0], parts[1]
         if not name:
             continue
-        r3 = subprocess.run(
-            [
-                "az",
-                "resource",
-                "show",
-                "--ids",
-                rid,
-                "--query",
-                "properties.provisioningState || provisioningState",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+        r3 = run_capture(
+            "az",
+            "resource",
+            "show",
+            "--ids",
+            rid,
+            "--query",
+            "properties.provisioningState || provisioningState",
+            "-o",
+            "tsv",
+            report_failure=False,
         )
         state = (r3.stdout or "").strip() or "n/a"
         if state in ("None", "null"):
@@ -362,18 +353,15 @@ def check_state(argv: list[str]) -> int:
     # Determine groups to check
     groups_to_check: list[str] = []
     if opts.auto:
-        r = subprocess.run(
-            [
-                "az",
-                "group",
-                "list",
-                "--query",
-                f"[?starts_with(name, 'rg-{BASE_NAME}-')].name",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+        r = run_capture(
+            "az",
+            "group",
+            "list",
+            "--query",
+            f"[?starts_with(name, 'rg-{BASE_NAME}-')].name",
+            "-o",
+            "tsv",
+            report_failure=False,
         )
         groups_to_check = [g for g in (r.stdout or "").splitlines() if g.strip()]
         if not groups_to_check:

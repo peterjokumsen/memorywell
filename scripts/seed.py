@@ -18,6 +18,11 @@ from __future__ import annotations
 
 import os
 import uuid
+
+try:
+    from ._log import info, success
+except ImportError:
+    from _log import info, success
 from datetime import UTC, datetime
 
 # These imports are unused until the function bodies below are filled in, which
@@ -464,12 +469,12 @@ def main() -> None:
             for name in ("households", "chronicles", "contributors", "memories")
         }
 
-    print("Seed complete.")
+    success("Seed complete.")
     for name, count in counts.items():
-        print(f"  cosmos {name}: {count}")
+        info(f"  cosmos {name}: {count}")
     with psycopg.connect(secrets[SECRET_POSTGRES]) as conn:
         row = conn.execute("SELECT count(*) FROM documents").fetchone()
-    print(f"  postgres documents: {row[0]}")
+    info(f"  postgres documents: {row[0]}")
 
 
 if __name__ == "__main__":
