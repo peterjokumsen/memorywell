@@ -131,7 +131,7 @@ jobs:
             --base="$BASE" --head=HEAD \
             --exclude='*,!tag:platform:dotnet' \
             --parallel=3 \
-            -- --collect "XPlat Code Coverage"
+            --configuration=coverage
 
       - name: Upload .NET coverage artifacts
         if: always()

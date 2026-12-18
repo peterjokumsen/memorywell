@@ -9,7 +9,12 @@
     },
     "test": {
       "executor": "@memorywell/api-plugin:test",
-      "dependsOn": ["build", "^build"]
+      "dependsOn": ["build", "^build"],
+      "configurations": {
+        "coverage": {
+          "collect": "XPlat Code Coverage"
+        }
+      }
     },
     "lint": {
       "executor": "@memorywell/api-plugin:lint"
