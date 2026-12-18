@@ -61,6 +61,8 @@ UNICODE = _unicode_ok()
 _VERBOSE = os.environ.get("VERBOSE", "0") == "1"
 _TRACE_COMMANDS = os.environ.get("TRACE_COMMANDS", "1") != "0"
 _GROUP_DEPTH = 0
+_ACTION_DEPTH = 0
+_ACTION_DETAIL_STARTED = False
 
 _RESET = "\033[0m" if COLOR else ""
 _BOLD = "\033[1m" if COLOR else ""
@@ -120,6 +122,23 @@ def _status_marker(kind: str) -> str:
         "debug": "DEBUG:",
     }
     return markers.get(kind, "-")
+
+
+def _loading_marker() -> str:
+    if UNICODE:
+        return "⠋"
+    return "..."
+
+
+class _Action:
+    def __init__(self) -> None:
+        self.failed = False
+
+    def fail(self) -> None:
+        self.failed = True
+
+    def succeed(self) -> None:
+        self.failed = False
 
 
 def _ensure_parent(path: str) -> None:
@@ -199,14 +218,24 @@ def step(msg: str) -> None:
 
 
 def info(msg: str) -> None:
+    global _ACTION_DETAIL_STARTED
     if _is_github():
         print(msg, file=sys.stderr)
-    else:
-        marker = _status_marker("info")
-        if UNICODE:
-            _log_stderr(f"{_BLUE}{marker}{_RESET} {msg}")
+        _append_run_log("info", msg)
+        return
+    if _ACTION_DEPTH > 0:
+        if not _ACTION_DETAIL_STARTED:
+            _ACTION_DETAIL_STARTED = True
+            _log_stderr(f"  {_DIM}▼{_RESET} {msg}")
         else:
-            _log_stderr(msg)
+            _log_stderr(f"  {_DIM}│{_RESET} {msg}")
+        _append_run_log("info", msg)
+        return
+    marker = _status_marker("info")
+    if UNICODE:
+        _log_stderr(f"{_BLUE}{marker}{_RESET} {msg}")
+    else:
+        _log_stderr(msg)
     _append_run_log("info", msg)
 
 
@@ -222,12 +251,22 @@ def success(msg: str) -> None:
 
 
 def warn(msg: str) -> None:
+    global _ACTION_DETAIL_STARTED
     if _is_github():
         line = f"::warning::{msg}"
         print(line, file=sys.stderr)
-    else:
-        marker = _status_marker("warn")
-        _log_stderr(f"{_YELLOW}{_BOLD}{marker}{_RESET} {msg}")
+        _append_run_log("warn", msg)
+        return
+    if _ACTION_DEPTH > 0:
+        if not _ACTION_DETAIL_STARTED:
+            _ACTION_DETAIL_STARTED = True
+            _log_stderr(f"  {_YELLOW}{_BOLD}▼{_RESET} {msg}")
+        else:
+            _log_stderr(f"  {_YELLOW}│{_RESET} {msg}")
+        _append_run_log("warn", msg)
+        return
+    marker = _status_marker("warn")
+    _log_stderr(f"{_YELLOW}{_BOLD}{marker}{_RESET} {msg}")
     _append_run_log("warn", msg)
 
 
@@ -242,12 +281,24 @@ def error(msg: str) -> None:
 
 
 def debug(msg: str) -> None:
+    global _ACTION_DETAIL_STARTED
     if _is_github():
         line = f"::debug::{msg}"
         print(line, file=sys.stderr)
-    else:
-        marker = _status_marker("debug")
-        _log_stderr(f"{_DIM}{marker}{_RESET} {msg}")
+        if _VERBOSE:
+            _append_run_log("debug", msg)
+        return
+    if _ACTION_DEPTH > 0:
+        if not _ACTION_DETAIL_STARTED:
+            _ACTION_DETAIL_STARTED = True
+            _log_stderr(f"  {_DIM}▼{_RESET} {msg}")
+        else:
+            _log_stderr(f"  {_DIM}│{_RESET} {msg}")
+        if _VERBOSE:
+            _append_run_log("debug", msg)
+        return
+    marker = _status_marker("debug")
+    _log_stderr(f"{_DIM}{marker}{_RESET} {msg}")
     if _VERBOSE:
         _append_run_log("debug", msg)
 
@@ -313,6 +364,39 @@ def spinner(msg: str):
             pass
     info(msg)
     yield
+
+
+@contextmanager
+def action(msg: str):
+    """Show a loading line that resolves to a result icon on completion."""
+    global _ACTION_DEPTH, _ACTION_DETAIL_STARTED
+    prev_detail = _ACTION_DETAIL_STARTED
+    _ACTION_DEPTH += 1
+    _ACTION_DETAIL_STARTED = False
+    act = _Action()
+    tty = bool(RICH_AVAILABLE and _RICH_CONSOLE is not None and not CI and IS_TTY and COLOR)
+    loading_line = f"{_loading_marker()} {_status_marker('step')} {msg}"
+    try:
+        if tty:
+            try:
+                with _RICH_CONSOLE.status(f"▶ {msg}", spinner="dots"):
+                    yield act
+            except BaseException:
+                act.failed = True
+                raise
+        else:
+            _log_stderr(loading_line)
+            yield act
+    except BaseException:
+        if tty:
+            _log_stderr(f"{_RED}{_BOLD}{_status_marker('error')}{_RESET} {msg}")
+        else:
+            _log_stderr(f"{_RED}{_BOLD}{_status_marker('error')}{_RESET} {msg}")
+        _append_run_log("error", f"{_status_marker('error')} {msg}")
+        raise
+    finally:
+        _ACTION_DEPTH -= 1
+        _ACTION_DETAIL_STARTED = prev_detail
 
 
 def failure_excerpt(text: str, *, lines: int = 20) -> None:

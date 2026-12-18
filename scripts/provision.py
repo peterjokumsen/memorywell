@@ -63,6 +63,9 @@ from _log import (  # noqa: E402
     success,
     warn,
 )
+from _log import (
+    action as log_action,
+)
 
 # Optional publish module (reused for inline publication during provisioning).
 try:
@@ -299,7 +302,7 @@ def provision_shared(action: str, bicep_only: bool, ignore_cache: bool = False) 
 
     _run_az_account_set()
 
-    step(f"Checking shared resource group {SHARED_RG_NAME} state...")
+    info(f"Checking shared resource group {SHARED_RG_NAME} state...")
     shared_state = _shared_rg_state()
     if shared_state != "absent":
         success(f"Resource group {SHARED_RG_NAME} exists (provisioningState: {shared_state}).")
@@ -383,7 +386,7 @@ def provision_foundation(action: str, ignore_cache: bool = False) -> int:
 
     _run_az_account_set()
 
-    step(f"Checking resource group {RG_NAME} state...")
+    info(f"Checking resource group {RG_NAME} state...")
     r = run_capture(
         "az",
         "group",
@@ -407,11 +410,11 @@ def provision_foundation(action: str, ignore_cache: bool = False) -> int:
         info(f"Resource group {RG_NAME} does not exist (expected on first deploy).")
         rg_state = "absent"
 
-    step(f"Ensuring resource group {RG_NAME} exists...")
+    info(f"Ensuring resource group {RG_NAME} exists...")
     if rg_state == "absent":
         run("az", "group", "create", "--name", RG_NAME, "--location", LOCATION)
 
-    step(f"Granting Key Vault write access in {RG_NAME}...")
+    info(f"Granting Key Vault write access in {RG_NAME}...")
     kv_writer = "Key Vault Secrets Officer"
     rg_scope = f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RG_NAME}"
     sp_oid = os.environ.get("DEPLOYMENT_SP_OBJECT_ID")
@@ -826,8 +829,8 @@ def _validate_env_args(action: str, deployment_mode: str, bicep_only: bool) -> i
 def _step_databases(action, deployment_mode, only, completed, bicep_only, ignore_cache=False):
     if not (deployment_mode in ("all", "databases") and (not only or only == "databases")):
         return None
-    step("provision-databases")
-    rc = provision_databases(action, ignore_cache=ignore_cache)
+    with log_action("provision-databases"):
+        rc = provision_databases(action, ignore_cache=ignore_cache)
     if rc != 0:
         _report_failure(rc, completed, "provision-databases")
         return rc
@@ -848,8 +851,8 @@ def _invoke_publish(label: str, producer) -> int:
 def _step_functions(action, deployment_mode, only, completed, bicep_only, ignore_cache=False):
     if not (deployment_mode in ("all", "container-apps") and (not only or only == "functions")):
         return None
-    step("provision-functions")
-    rc = provision_functions(action, ignore_cache=ignore_cache)
+    with log_action("provision-functions"):
+        rc = provision_functions(action, ignore_cache=ignore_cache)
     if rc != 0:
         _report_failure(rc, completed, "provision-functions")
         return rc
@@ -869,8 +872,8 @@ def _step_functions(action, deployment_mode, only, completed, bicep_only, ignore
 def _step_eventgrid(action, deployment_mode, only, completed, bicep_only, ignore_cache=False):
     if not (deployment_mode in ("all", "container-apps") and (not only or only == "eventgrid")):
         return None
-    step("provision-eventgrid")
-    rc = provision_eventgrid(action, ignore_cache=ignore_cache)
+    with log_action("provision-eventgrid"):
+        rc = provision_eventgrid(action, ignore_cache=ignore_cache)
     if rc != 0:
         _report_failure(rc, completed, "provision-eventgrid")
         return rc
@@ -881,8 +884,8 @@ def _step_eventgrid(action, deployment_mode, only, completed, bicep_only, ignore
 def _step_containerapp(action, deployment_mode, only, completed, bicep_only, ignore_cache=False):
     if not (deployment_mode in ("all", "container-apps") and (not only or only == "containerapp")):
         return None
-    step("provision-containerapp")
-    rc = provision_containerapp(action, ignore_cache=ignore_cache)
+    with log_action("provision-containerapp"):
+        rc = provision_containerapp(action, ignore_cache=ignore_cache)
     if rc != 0:
         _report_failure(rc, completed, "provision-containerapp")
         return rc
@@ -917,8 +920,8 @@ def provision_env(
 
     _run_az_account_set()
 
-    step("provision-foundation")
-    rc = provision_foundation(action, ignore_cache=ignore_cache)
+    with log_action("provision-foundation"):
+        rc = provision_foundation(action, ignore_cache=ignore_cache)
     if rc != 0:
         return rc
 
@@ -956,14 +959,14 @@ def provision_all(
     init_command_log("provision-all")
 
     # shared
-    step("Provisioning shared resources...")
-    rc = provision_shared(action, bicep_only, ignore_cache=ignore_cache)
+    with log_action("Provisioning shared resources..."):
+        rc = provision_shared(action, bicep_only, ignore_cache=ignore_cache)
     if rc != 0:
         error("Shared deployment failed; aborting before environment deployment.")
         return rc
 
-    step("Provisioning environment resources...")
-    rc = provision_env(action, bicep_only, deployment_mode, None, ignore_cache=ignore_cache)
+    with log_action("Provisioning environment resources..."):
+        rc = provision_env(action, bicep_only, deployment_mode, None, ignore_cache=ignore_cache)
     if rc != 0:
         return rc
 
