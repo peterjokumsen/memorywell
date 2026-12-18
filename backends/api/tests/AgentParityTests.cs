@@ -37,6 +37,16 @@ public sealed class AgentParityTests
     }
 
     [Fact]
+    public void PromptAliasFallsBackToStringWhenAliasMapHasUnsupportedShape()
+    {
+        var contributor = new Dictionary<string, object?>
+        {
+            ["displayAlias"] = 42,
+        };
+
+        Assert.Equal("Contributor", Prompter.GetAlias(contributor, "c1"));
+    }
+    [Fact]
     public void PromptHelpersPreserveAliasesAndCadenceRules()
     {
         var contributor = new Dictionary<string, object?>
