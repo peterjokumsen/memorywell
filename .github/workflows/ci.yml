@@ -626,7 +626,8 @@ jobs:
           JS_PATHS=$(grep '^sonar.javascript.lcov.reportPaths=' sonar-project.properties | cut -d= -f2-)
           PY_PATHS=$(grep '^sonar.python.coverage.reportPaths=' sonar-project.properties | cut -d= -f2-)
           TEST_INCL=$(grep '^sonar.test.inclusions=' sonar-project.properties | cut -d= -f2-)
-          echo "Using coverage paths from sonar-project.properties:"
+          EXCL=$(grep '^sonar.exclusions=' sonar-project.properties | cut -d= -f2-)
+          echo "Using settings from sonar-project.properties:"
           echo "  cs: $CS_PATHS"
           echo "  js: $JS_PATHS"
           echo "  py: $PY_PATHS"
@@ -637,7 +638,8 @@ jobs:
             /d:sonar.cs.cobertura.reportsPaths="$CS_PATHS" \
             /d:sonar.javascript.lcov.reportPaths="$JS_PATHS" \
             /d:sonar.python.coverage.reportPaths="$PY_PATHS" \
-            /d:sonar.test.inclusions="$TEST_INCL"
+            /d:sonar.test.inclusions="$TEST_INCL" \
+            /d:sonar.exclusions="$EXCL"
 
       - name: Build .NET solution
         run: dotnet build MemoryWell.slnx --no-restore
