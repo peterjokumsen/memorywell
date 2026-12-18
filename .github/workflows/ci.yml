@@ -136,7 +136,7 @@ jobs:
               --parallel=3 \
               --configuration=coverage
           else
-            pnpm exec nx run-many -t test -p "MemoryWell.*" \
+            pnpm exec nx run-many -t test --projects=tag:platform:dotnet \
               --parallel=3 \
               --configuration=coverage
           fi
@@ -253,7 +253,7 @@ jobs:
               --exclude='*,!tag:platform:angular'
           else
             pnpm exec nx run-many -t test:coverage \
-              --exclude='*,!tag:platform:angular'
+              --projects=tag:platform:angular
           fi
 
       - name: Upload web coverage artifacts
@@ -322,7 +322,7 @@ jobs:
               --exclude='*,!tag:platform:agnostic'
           else
             pnpm exec nx run-many -t test:coverage \
-              --exclude='*,!tag:platform:agnostic'
+              --projects=tag:platform:agnostic
           fi
 
       - name: Upload agnostic coverage artifacts
