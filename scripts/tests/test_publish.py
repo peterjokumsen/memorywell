@@ -105,3 +105,44 @@ def test_publish_web_env_storage_override(monkeypatch, tmp_path):
     )
     assert publish.publish_web() == 0
     assert calls == [("web-dashboard", "from-env")]
+
+
+def test_ensure_storage_access_grants_in_dev(monkeypatch):
+    import publish
+
+    monkeypatch.setattr(publish, "ENVIRONMENT", "dev")
+    monkeypatch.delenv("DEPLOYMENT_SP_OBJECT_ID", raising=False)
+
+    def fake_capture(*a, **k):
+        if "storage" in a:
+            return _R(
+                0,
+                "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/stacct\n",
+            )
+        return _R(0, "user-oid\n")
+
+    runs = []
+    monkeypatch.setattr(publish, "run_capture", fake_capture)
+    monkeypatch.setattr(publish, "run", lambda *a, **k: runs.append(a))
+    publish._ensure_storage_access("stacct")
+    assert any("role" in a and "user-oid" in a for a in runs)
+
+
+def test_ensure_storage_access_skips_outside_dev(monkeypatch):
+    import publish
+
+    monkeypatch.setattr(publish, "ENVIRONMENT", "prod")
+
+    def boom(*a, **k):
+        raise AssertionError("must not call az outside dev")
+
+    monkeypatch.setattr(publish, "run_capture", boom)
+    publish._ensure_storage_access("stacct")
+
+
+def test_ensure_storage_access_skips_without_scope(monkeypatch):
+    import publish
+
+    monkeypatch.setattr(publish, "ENVIRONMENT", "dev")
+    monkeypatch.setattr(publish, "run_capture", lambda *a, **k: _R(1))
+    publish._ensure_storage_access("stacct")

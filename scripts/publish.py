@@ -777,6 +777,73 @@ def _deploy_remote(app: str, storage_account: str, root: Path) -> int:
     return rc
 
 
+def _ensure_storage_access(storage_account: str) -> None:
+    """Grant blob data access to the interactive principal in dev.
+
+    `az storage blob upload --auth-mode login` needs a data-plane role; the
+    deployment identity has none by default. Grants are dev-only and skipped
+    silently when the principal or account cannot be resolved.
+    """
+    if ENVIRONMENT != "dev" or not storage_account:
+        return
+    r = run_capture(
+        "az",
+        "storage",
+        "account",
+        "show",
+        "--name",
+        storage_account,
+        "--resource-group",
+        RG_NAME,
+        "--query",
+        "id",
+        "-o",
+        "tsv",
+        report_failure=False,
+    )
+    scope = (r.stdout or "").strip() if r.returncode == 0 else ""
+    if not scope:
+        return
+    role = "Storage Blob Data Contributor"
+    sp_oid = os.environ.get("DEPLOYMENT_SP_OBJECT_ID")
+    if sp_oid:
+        run(
+            "az",
+            "role",
+            "assignment",
+            "create",
+            "--role",
+            role,
+            "--assignee-object-id",
+            sp_oid,
+            "--assignee-principal-type",
+            "ServicePrincipal",
+            "--scope",
+            scope,
+        )
+    u = run_capture(
+        "az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv", report_failure=False
+    )
+    oid = (u.stdout or "").strip() if u.returncode == 0 else ""
+    if oid:
+        run(
+            "az",
+            "role",
+            "assignment",
+            "create",
+            "--role",
+            role,
+            "--assignee-object-id",
+            oid,
+            "--assignee-principal-type",
+            "User",
+            "--scope",
+            scope,
+        )
+    else:
+        warn("No signed-in user found; skipping the interactive storage grant.")
+
+
 def publish_web(outputs_path: str | None = None) -> int:
     init_command_log("publish-web")
     if outputs_path:
@@ -800,6 +867,8 @@ def publish_web(outputs_path: str | None = None) -> int:
     )
     remotes_base_url = os.environ.get("REMOTES_BASE_URL", "")
     apps_to_deploy = os.environ.get("PUBLISH_APPS", "all")
+
+    _ensure_storage_access(storage_account)
 
     remotes = [
         "web-dashboard",
