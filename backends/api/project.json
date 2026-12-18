@@ -5,10 +5,12 @@
   "targets": {
     "build": {
       "executor": "@memorywell/api-plugin:build",
+      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"],
       "dependsOn": ["^build"]
     },
     "lint": {
-      "executor": "@memorywell/api-plugin:lint"
+      "executor": "@memorywell/api-plugin:lint",
+      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
     }
   }
 }

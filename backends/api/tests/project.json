@@ -5,7 +5,8 @@
   "targets": {
     "build": {
       "executor": "@memorywell/api-plugin:build",
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
     },
     "test": {
       "executor": "@memorywell/api-plugin:test",
@@ -14,10 +15,12 @@
         "coverage": {
           "collect": "XPlat Code Coverage"
         }
-      }
+      },
+      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
     },
     "lint": {
-      "executor": "@memorywell/api-plugin:lint"
+      "executor": "@memorywell/api-plugin:lint",
+      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
     }
   }
 }
