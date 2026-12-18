@@ -7,7 +7,6 @@ import {
   signal,
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
-import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
 import { RouterLink } from '@angular/router';
@@ -19,6 +18,10 @@ import {
   PageHeaderComponent,
   StatusBannerComponent,
 } from '@memorywell/web-lib-ui';
+import { ChronicleCardComponent } from './chronicle-card.component';
+import { RecentActivityFeedComponent } from './recent-activity-feed.component';
+
+const RECENT_PAGE_SIZE = 5;
 
 @Component({
   selector: 'mw-dashboard',
@@ -26,12 +29,13 @@ import {
   imports: [
     RouterLink,
     MatButtonModule,
-    MatCardModule,
     MatFormFieldModule,
     MatSelectModule,
     PageHeaderComponent,
     StatusBannerComponent,
     EmptyStateComponent,
+    ChronicleCardComponent,
+    RecentActivityFeedComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -84,70 +88,21 @@ import {
           } @else {
             <div class="chronicle-grid">
               @for (chronicle of session.chronicles(); track chronicle.id) {
-                <mat-card appearance="outlined" class="chronicle-card">
-                  <mat-card-header>
-                    <mat-card-title>{{ chronicle.name }}</mat-card-title>
-                    <mat-card-subtitle
-                      >{{ chronicle.age }} · {{ chronicle.memoryCount }} memories</mat-card-subtitle
-                    >
-                  </mat-card-header>
-                  <mat-card-content>
-                    <p class="activity">Last activity: {{ chronicle.lastActivity }}</p>
-                  </mat-card-content>
-                  <mat-card-actions>
-                    <a
-                      mat-flat-button
-                      color="primary"
-                      routerLink="/timeline"
-                      (click)="session.selectChronicle(chronicle.id)"
-                    >
-                      View Timeline
-                    </a>
-                    <a
-                      mat-stroked-button
-                      routerLink="/chat"
-                      (click)="session.selectChronicle(chronicle.id)"
-                    >
-                      Ask Prompter
-                    </a>
-                  </mat-card-actions>
-                </mat-card>
+                <mw-chronicle-card
+                  [chronicle]="chronicle"
+                  (selectChronicle)="session.selectChronicle($event)"
+                />
               }
             </div>
           }
         </section>
 
-        <aside class="activity-section">
-          <h2 class="section-title">Recent activity</h2>
-          @if (loadingActivity()) {
-            <p>Loading activity…</p>
-          } @else if (recentMemories().length === 0) {
-            <mw-empty-state
-              title="No memories yet"
-              description="Capture a memory to see recent activity here."
-            />
-          } @else {
-            <div class="activity-list">
-              @for (memory of recentMemories(); track memory.id) {
-                <mat-card appearance="outlined" class="activity-card">
-                  <mat-card-header>
-                    <mat-card-title>{{ memory.authorAlias }}</mat-card-title>
-                    <mat-card-subtitle>{{ memory.date }}</mat-card-subtitle>
-                  </mat-card-header>
-                  <mat-card-content>
-                    <p class="memory-text">{{ memory.text }}</p>
-                    @if (memory.milestoneChapter) {
-                      <span class="milestone">{{ memory.milestoneChapter }}</span>
-                    }
-                  </mat-card-content>
-                </mat-card>
-              }
-            </div>
-            @if (hasMore()) {
-              <button mat-stroked-button class="show-more" (click)="showMore()">Show more</button>
-            }
-          }
-        </aside>
+        <mw-recent-activity-feed
+          [memories]="recentMemories()"
+          [loading]="loadingActivity()"
+          [hasMore]="hasMore()"
+          (showMore)="showMore()"
+        />
       </div>
     }
   `,
@@ -171,43 +126,6 @@ import {
         grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
         gap: 1rem;
       }
-      .chronicle-card,
-      .activity-card {
-        border-radius: var(--mw-radius-card);
-      }
-      .activity,
-      .memory-text {
-        color: var(--mw-text-muted);
-        margin: 0.5rem 0;
-        line-height: 1.5;
-      }
-      .memory-text {
-        margin: 0.75rem 0;
-      }
-      mat-card-actions {
-        display: flex;
-        gap: 0.5rem;
-        padding: 0.75rem 1rem;
-      }
-      .section-title {
-        margin: 0 0 0.75rem;
-        font-size: 1.125rem;
-        font-weight: 600;
-        color: var(--mw-text);
-      }
-      .activity-list {
-        display: flex;
-        flex-direction: column;
-        gap: 0.75rem;
-      }
-      .milestone {
-        display: inline-block;
-        font-size: 0.75rem;
-        color: var(--mw-text-muted);
-      }
-      .show-more {
-        margin-top: 0.75rem;
-      }
     `,
   ],
 })
@@ -218,8 +136,10 @@ export class DashboardComponent implements OnInit {
   readonly error = signal<string | null>(null);
   readonly pendingReviews = signal(0);
   readonly allMemories = signal<Memory[]>([]);
-  readonly visibleCount = signal(5);
+  readonly visibleCount = signal(RECENT_PAGE_SIZE);
   readonly loadingActivity = signal(false);
+
+  private activeLoadId = 0;
 
   readonly isOwner = computed(() => this.auth.currentRole() === 'Owner');
 
@@ -255,16 +175,19 @@ export class DashboardComponent implements OnInit {
   }
 
   async loadHousehold(householdId: string): Promise<void> {
+    const loadId = ++this.activeLoadId;
     this.loading.set(true);
     this.error.set(null);
     this.allMemories.set([]);
-    this.visibleCount.set(5);
+    this.visibleCount.set(RECENT_PAGE_SIZE);
     try {
       const chronicles = await defaultBffClient.listChronicles(householdId);
+      if (loadId !== this.activeLoadId) return;
       this.session.setChronicles(chronicles);
 
       if (this.isOwner()) {
         const flags = await defaultBffClient.listFlags(householdId);
+        if (loadId !== this.activeLoadId) return;
         this.pendingReviews.set(flags.filter((f) => f.status === 'pending').length);
       } else {
         this.pendingReviews.set(0);
@@ -274,16 +197,20 @@ export class DashboardComponent implements OnInit {
       const memArrays = await Promise.all(
         chronicles.map((c) => defaultBffClient.listMemories(c.id).catch(() => [] as Memory[])),
       );
+      if (loadId !== this.activeLoadId) return;
       this.allMemories.set(memArrays.flat());
     } catch (err) {
+      if (loadId !== this.activeLoadId) return;
       this.error.set(err instanceof Error ? err.message : 'Failed to load household');
     } finally {
-      this.loading.set(false);
-      this.loadingActivity.set(false);
+      if (loadId === this.activeLoadId) {
+        this.loading.set(false);
+        this.loadingActivity.set(false);
+      }
     }
   }
 
   showMore(): void {
-    this.visibleCount.set(this.visibleCount() + 5);
+    this.visibleCount.set(this.visibleCount() + RECENT_PAGE_SIZE);
   }
 }
