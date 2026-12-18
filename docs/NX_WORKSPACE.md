@@ -14,6 +14,7 @@ The current project list is:
 - `MemoryWell.Api` / `MemoryWell.Api.Tests` — ASP.NET Core API and tests
 - `MemoryWell.WebBff` / `MemoryWell.WebBff.Tests` — isolated Functions BFF and tests
 - `MemoryWell.Functions` / `MemoryWell.Functions.Tests` — background Functions and tests
+- `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, and `check-web-deps` executors
 
 The official `@nx/dotnet` plugin discovers `.csproj` files, infers .NET targets,
 and maps MSBuild project references into the Nx graph. Use `pnpm nx show
@@ -45,9 +46,9 @@ leftover `node_modules` from the pre-Native-Federation `apps/web` or
 FsPath: .../apps/web/node_modules/@testing-library/jest-dom does not exist
 ```
 
-Each web project's `build` and `serve` targets run
-`scripts/check_web_deps.py` before Angular starts. Run it directly with
-`pnpm check:web-deps`.
+Each web project's `build` and `serve` targets use the local
+`@memorywell/web-plugin` executors (`tools/web-plugin`), which run that check
+before launching Angular. Run the check directly with `pnpm check:web-deps`.
 
 If it reports broken symlinks:
 

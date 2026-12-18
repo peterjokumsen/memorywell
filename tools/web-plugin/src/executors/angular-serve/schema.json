@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "version": 2,
+  "title": "Web serve executor",
+  "description": "Validate apps/ symlinks and run the Angular Native Federation dev server.",
+  "cli": "nx",
+  "type": "object",
+  "properties": {
+    "configuration": {
+      "type": "string",
+      "description": "Angular serve configuration to use."
+    },
+    "port": {
+      "type": "number",
+      "description": "Port for the Angular dev server."
+    }
+  },
+  "additionalProperties": false
+}

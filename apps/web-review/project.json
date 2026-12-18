@@ -6,18 +6,13 @@
   "tags": ["scope:web", "type:remote", "platform:angular"],
   "targets": {
     "build": {
-      "executor": "nx:run-commands",
-      "outputs": ["{workspaceRoot}/dist/apps/web-review"],
-      "options": {
-        "command": "python3 ../../scripts/check_web_deps.py && npx ng build",
-        "cwd": "apps/web-review"
-      }
+      "executor": "@memorywell/web-plugin:build",
+      "outputs": ["{workspaceRoot}/dist/apps/web-review"]
     },
     "serve": {
-      "executor": "nx:run-commands",
+      "executor": "@memorywell/web-plugin:serve",
       "options": {
-        "command": "python3 ../../scripts/check_web_deps.py && npx ng serve --port 4205",
-        "cwd": "apps/web-review"
+        "port": 4205
       }
     },
     "test": {

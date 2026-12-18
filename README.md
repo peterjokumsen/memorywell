@@ -22,7 +22,8 @@ for children to revisit later.
   with `pnpm dev:shell` and `pnpm dev:remotes`)
 - Build all Angular apps: `pnpm build:web`
 - Test the web workspace: `pnpm test:web`
-- Check for stale broken symlinks under `apps/`: `pnpm check:web-deps`
+- Check for stale broken symlinks under `apps/` using the local Nx plugin:
+  `pnpm check:web-deps`
 - Python service tests and infrastructure checks are listed in `AGENTS.md`
 
 ## Continuous integration

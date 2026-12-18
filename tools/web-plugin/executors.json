@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "executors": {
+    "build": {
+      "implementation": "./src/executors/angular-build/executor",
+      "schema": "./src/executors/angular-build/schema.json",
+      "description": "Validate apps/ symlinks and build an Angular Native Federation app."
+    },
+    "serve": {
+      "implementation": "./src/executors/angular-serve/executor",
+      "schema": "./src/executors/angular-serve/schema.json",
+      "description": "Validate apps/ symlinks and serve an Angular Native Federation app."
+    },
+    "check-web-deps": {
+      "implementation": "./src/executors/check-web-deps/executor",
+      "schema": "./src/executors/check-web-deps/schema.json",
+      "description": "Fail when apps/ contains broken symlinks before web builds."
+    }
+  }
+}

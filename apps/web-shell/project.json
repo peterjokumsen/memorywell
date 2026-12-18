@@ -6,18 +6,13 @@
   "tags": ["scope:web", "type:shell", "platform:angular"],
   "targets": {
     "build": {
-      "executor": "nx:run-commands",
-      "outputs": ["{workspaceRoot}/dist/apps/web-shell"],
-      "options": {
-        "command": "python3 ../../scripts/check_web_deps.py && npx ng build",
-        "cwd": "apps/web-shell"
-      }
+      "executor": "@memorywell/web-plugin:build",
+      "outputs": ["{workspaceRoot}/dist/apps/web-shell"]
     },
     "serve": {
-      "executor": "nx:run-commands",
+      "executor": "@memorywell/web-plugin:serve",
       "options": {
-        "command": "python3 ../../scripts/check_web_deps.py && npx ng serve --port 4200 --proxy-config proxy.conf.json",
-        "cwd": "apps/web-shell"
+        "port": 4200
       }
     },
     "test": {
