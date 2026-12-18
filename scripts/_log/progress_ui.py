@@ -1,14 +1,11 @@
-"""Progress handles and context managers.
-
-Named ``progress_ui`` so it does not shadow the public :func:`_log.progress`
-function re-exported by the package facade.
-"""
+"""Rich-backed progress handles and context managers."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 
-from .config import CI, COLOR, IS_TTY, RICH_AVAILABLE, RICH_CONSOLE
+from . import config
+from .config import CI
 from .console import info
 from .state import get_active_progress, pop_progress, push_progress
 
@@ -30,12 +27,12 @@ except Exception:  # pragma: no cover
 
 def _progress_tty() -> bool:
     return bool(
-        RICH_AVAILABLE
+        config.RICH_AVAILABLE
         and RICH_PROGRESS_AVAILABLE
-        and RICH_CONSOLE is not None
+        and config.RICH_CONSOLE is not None
         and not CI
-        and IS_TTY
-        and COLOR
+        and config.IS_TTY
+        and config.COLOR
     )
 
 
@@ -117,7 +114,7 @@ def progress_wait(msg: str):
                 "{task.description}",
                 table_column=Column(no_wrap=True, overflow="ellipsis", max_width=50),
             ),
-            console=RICH_CONSOLE,
+            console=config.RICH_CONSOLE,
             transient=True,
             expand=False,
         )
@@ -166,7 +163,7 @@ def progress_steps(total: int, description: str):
                 "{task.description}",
                 table_column=Column(no_wrap=True, overflow="ellipsis", max_width=50),
             ),
-            console=RICH_CONSOLE,
+            console=config.RICH_CONSOLE,
             transient=True,
             expand=False,
         )

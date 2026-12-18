@@ -6,16 +6,30 @@ import shlex
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 from .config import DRY_RUN_DELAY, TRACE_COMMANDS, VERBOSE
 from .console import _append_run_log, _log_stderr, error, info, warn
 from .state import get_active_progress, is_dry_run, last_cmd, run_log_path, set_last_cmd
 
 _NEXT_STEP_VERBOSE = "Re-run with VERBOSE=1 for full traces, or inspect the run log."
+_SUCCEEDED = "Succeeded\n"
 
 
 def next_step(msg: str) -> None:
     warn(f"Next step: {msg}")
+
+
+def failure_excerpt(text: str, *, lines: int = 20) -> None:
+    if not text:
+        return
+    excerpt = text.strip().splitlines()[-lines:]
+    if not excerpt:
+        return
+    error(f"Relevant stderr (last {lines} lines):")
+    for ln in excerpt:
+        _log_stderr(f"  {ln}")
+    _append_run_log("stderr-excerpt", "\n".join(excerpt))
 
 
 def _join_quoted(args) -> str:
@@ -35,9 +49,6 @@ def _truncate_cmd(cmd: list) -> str:
     if len(text) > 70:
         text = text[:67] + "..."
     return f"running: {text}"
-
-
-_SUCCEEDED = "Succeeded\n"
 
 
 def _dry_run_group_stdout(cmd: list, text: str) -> str:
@@ -90,8 +101,28 @@ def _dry_run_stdout(cmd: list) -> str:
     return ""
 
 
+def _mock(cmd: list) -> str:
+    """Short-circuit a command for dry-run; returns the mocked stdout."""
+    info(f"mocked {cmd}")
+    time.sleep(DRY_RUN_DELAY)
+    return _dry_run_stdout(cmd)
+
+
 def _sanitize_kwargs(kwargs):
     return {k: v for k, v in kwargs.items() if k not in ("stdout", "stderr")}
+
+
+@contextmanager
+def _progress_desc(cmd: list):
+    handle = get_active_progress()
+    previous = handle._description if handle is not None else None
+    if handle is not None:
+        handle.set_description(_truncate_cmd(cmd))
+    try:
+        yield
+    finally:
+        if handle is not None and previous is not None:
+            handle.set_description(previous)
 
 
 def _run_simple(cmd, kwargs):
@@ -102,7 +133,7 @@ def _run_simple(cmd, kwargs):
         cmd,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        **{k: v for k, v in kwargs.items() if k not in ("stdout", "stderr")},
+        **_sanitize_kwargs(kwargs),
     )
     return result.returncode
 
@@ -134,14 +165,9 @@ def run(*args, **kwargs) -> int:
     log_cmd(*args)
     cmd = list(args)
     if is_dry_run():
-        info(f"mocked {cmd}")
-        time.sleep(DRY_RUN_DELAY)
+        _mock(cmd)
         return 0
-    _hp = get_active_progress()
-    _prev_desc = _hp._description if _hp is not None else None
-    if _hp is not None:
-        _hp.set_description(_truncate_cmd(cmd))
-    try:
+    with _progress_desc(cmd):
         try:
             if not run_log_path():
                 rc = _run_simple(cmd, kwargs)
@@ -153,23 +179,15 @@ def run(*args, **kwargs) -> int:
             _log_stderr(str(exc))
             failure_excerpt(str(exc))
             return 127
-    finally:
-        if _hp is not None and _prev_desc is not None:
-            _hp.set_description(_prev_desc)
 
 
 def run_hide_stderr(*args, **kwargs) -> int:
     log_cmd(*args)
     cmd = list(args)
     if is_dry_run():
-        info(f"mocked {cmd}")
-        time.sleep(DRY_RUN_DELAY)
+        _mock(cmd)
         return 0
-    _hp = get_active_progress()
-    _prev_desc = _hp._description if _hp is not None else None
-    if _hp is not None:
-        _hp.set_description(_truncate_cmd(cmd))
-    try:
+    with _progress_desc(cmd):
         try:
             proc = subprocess.run(
                 cmd,
@@ -189,23 +207,15 @@ def run_hide_stderr(*args, **kwargs) -> int:
         except FileNotFoundError as exc:
             _log_stderr(str(exc))
             return 127
-    finally:
-        if _hp is not None and _prev_desc is not None:
-            _hp.set_description(_prev_desc)
 
 
 def run_quiet(*args, **kwargs) -> int:
     log_cmd(*args)
     cmd = list(args)
     if is_dry_run():
-        info(f"mocked {cmd}")
-        time.sleep(DRY_RUN_DELAY)
+        _mock(cmd)
         return 0
-    _hp = get_active_progress()
-    _prev_desc = _hp._description if _hp is not None else None
-    if _hp is not None:
-        _hp.set_description(_truncate_cmd(cmd))
-    try:
+    with _progress_desc(cmd):
         try:
             proc = subprocess.run(
                 cmd,
@@ -229,9 +239,6 @@ def run_quiet(*args, **kwargs) -> int:
         except FileNotFoundError as exc:
             _log_stderr(str(exc))
             return 127
-    finally:
-        if _hp is not None and _prev_desc is not None:
-            _hp.set_description(_prev_desc)
 
 
 def run_capture(*args, **kwargs) -> subprocess.CompletedProcess:
@@ -239,15 +246,8 @@ def run_capture(*args, **kwargs) -> subprocess.CompletedProcess:
     log_cmd(*args)
     cmd = list(args)
     if is_dry_run():
-        info(f"mocked {cmd}")
-        time.sleep(DRY_RUN_DELAY)
-        stdout = _dry_run_stdout(cmd)
-        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
-    _hp = get_active_progress()
-    _prev_desc = _hp._description if _hp is not None else None
-    if _hp is not None:
-        _hp.set_description(_truncate_cmd(cmd))
-    try:
+        return subprocess.CompletedProcess(cmd, 0, stdout=_mock(cmd), stderr="")
+    with _progress_desc(cmd):
         result = subprocess.run(cmd, capture_output=True, text=True, **kwargs)
         if result.stdout:
             _append_run_log("stdout", result.stdout)
@@ -257,18 +257,3 @@ def run_capture(*args, **kwargs) -> subprocess.CompletedProcess:
             failure_excerpt(result.stderr or result.stdout or "")
             next_step(_NEXT_STEP_VERBOSE)
         return result
-    finally:
-        if _hp is not None and _prev_desc is not None:
-            _hp.set_description(_prev_desc)
-
-
-def failure_excerpt(text: str, *, lines: int = 20) -> None:
-    if not text:
-        return
-    excerpt = text.strip().splitlines()[-lines:]
-    if not excerpt:
-        return
-    error(f"Relevant stderr (last {lines} lines):")
-    for ln in excerpt:
-        _log_stderr(f"  {ln}")
-    _append_run_log("stderr-excerpt", "\n".join(excerpt))

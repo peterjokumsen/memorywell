@@ -400,7 +400,10 @@ def _shared_rg_state() -> str:
 
 
 def _wait_for_shared_deployment(shared_dep: str, max_attempts: int = 60) -> int:
-    from _log import is_dry_run
+    try:
+        from ._log import is_dry_run
+    except ImportError:
+        from _log import is_dry_run
 
     if is_dry_run():
         return 0

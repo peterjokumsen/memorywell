@@ -24,6 +24,7 @@ def test_log_cmd_records_last_command(capsys):
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_log_cmd_traces_when_verbose(monkeypatch, capsys):
     monkeypatch.setenv("VERBOSE", "1")
     log = import_log()
@@ -31,6 +32,7 @@ def test_log_cmd_traces_when_verbose(monkeypatch, capsys):
     assert "+ az group show" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_run_dry_run_mocks_without_subprocess(monkeypatch, capsys):
     monkeypatch.setenv("DRY_RUN_DELAY", "0")
     log = import_log()
@@ -42,6 +44,7 @@ def test_run_dry_run_mocks_without_subprocess(monkeypatch, capsys):
     assert "mocked" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_run_capture_dry_run_returns_mock_stdout(monkeypatch):
     monkeypatch.setenv("DRY_RUN_DELAY", "0")
     log = import_log()
@@ -97,6 +100,7 @@ class _FakeProgress:
         self.removed.append(task_id)
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_log_cmd_skips_trace_when_disabled(monkeypatch, capsys):
     monkeypatch.setenv("VERBOSE", "1")
     monkeypatch.setenv("TRACE_COMMANDS", "0")
@@ -110,12 +114,14 @@ def test_run_simple_success_without_run_log():
     assert log.run(sys.executable, "-c", "pass") == 0
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_run_verbose_without_run_log(monkeypatch):
     monkeypatch.setenv("VERBOSE", "1")
     log = import_log()
     assert log.run(sys.executable, "-c", "pass") == 0
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_run_verbose_writes_captured_output(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("VERBOSE", "1")
     log = import_log()
@@ -164,6 +170,7 @@ def test_run_hide_stderr_failure_reports_excerpt(capsys):
     assert "Next step:" in err
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_run_hide_stderr_verbose(monkeypatch, capsys):
     monkeypatch.setenv("VERBOSE", "1")
     log = import_log()
@@ -184,6 +191,7 @@ def test_run_quiet_success(capsys):
     assert capsys.readouterr().out == ""
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_run_quiet_verbose(monkeypatch, capsys):
     monkeypatch.setenv("VERBOSE", "1")
     log = import_log()
@@ -224,6 +232,7 @@ def test_run_capture_failure_can_skip_report(capsys):
     assert "Relevant stderr" not in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_dry_run_short_circuits_every_runner(monkeypatch, capsys):
     monkeypatch.setenv("DRY_RUN_DELAY", "0")
     log = import_log()
@@ -256,6 +265,7 @@ def test_dry_run_short_circuits_every_runner(monkeypatch, capsys):
         (("az", "unknown", "cmd"), ""),
     ],
 )
+@pytest.mark.usefixtures("reimport_log")
 def test_run_capture_dry_run_mock_outputs(monkeypatch, cmd, expected):
     monkeypatch.setenv("DRY_RUN_DELAY", "0")
     log = import_log()

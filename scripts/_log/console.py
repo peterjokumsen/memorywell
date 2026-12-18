@@ -13,6 +13,7 @@ try:  # Imported as part of the ``scripts`` namespace package.
 except ImportError:  # Imported with ``scripts/`` on sys.path.
     from _common import ROOT
 
+from . import config
 from .config import (
     _BLUE,
     _BOLD,
@@ -23,27 +24,19 @@ from .config import (
     _RESET,
     _YELLOW,
     CI,
-    COLOR,
-    IS_TTY,
     LOG_FORMAT,
-    RICH_AVAILABLE,
-    RICH_CONSOLE,
     UNICODE,
     VERBOSE,
     is_github,
 )
 from .state import (
     action_depth,
-    action_detail_started,
-    action_is_group,
     group_depth,
     pop_action,
     pop_group,
     push_action,
     push_group,
     run_log_path,
-    set_action_detail_started,
-    set_action_is_group,
     set_log_paths,
 )
 
@@ -74,25 +67,8 @@ def _status_marker(kind: str) -> str:
     return markers.get(kind, "-")
 
 
-def _loading_marker() -> str:
-    if UNICODE:
-        return "⠋"
-    return "..."
-
-
 def _action_indent() -> str:
     return "  " * action_depth()
-
-
-class _Action:
-    def __init__(self) -> None:
-        self.failed = False
-
-    def fail(self) -> None:
-        self.failed = True
-
-    def succeed(self) -> None:
-        self.failed = False
 
 
 def _ensure_parent(path: str) -> None:
@@ -124,10 +100,6 @@ def init_command_log(name: str) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
     path = str(log_dir / f"{stamp}-{name}.log")
     set_log_paths(path)
-    os.environ["RUN_LOG"] = path
-    os.environ["COMMAND_LOG"] = path
-    os.environ["STDOUT_LOG"] = path
-    os.environ["STDERR_LOG"] = path
     _ensure_parent(path)
     with open(path, "a", encoding="utf-8") as f:
         f.write(f"=== MemoryWell run log: {name} ===\n")
@@ -142,9 +114,15 @@ def init_command_log(name: str) -> None:
 def _write_console(msg: str, *, stream=None) -> None:
     if stream is None:
         stream = sys.stderr
-    if RICH_AVAILABLE and RICH_CONSOLE is not None and not CI and IS_TTY and COLOR:
+    if (
+        config.RICH_AVAILABLE
+        and config.RICH_CONSOLE is not None
+        and not CI
+        and config.IS_TTY
+        and config.COLOR
+    ):
         try:
-            RICH_CONSOLE.print(msg)
+            config.RICH_CONSOLE.print(msg)
             return
         except Exception:
             pass
@@ -293,19 +271,25 @@ def log_vars(*pairs: str) -> None:
         info(line)
 
 
-def progress(msg: str) -> None:
-    info(msg)
-
-
 @contextmanager
 def spinner(msg: str):
-    if RICH_AVAILABLE and RICH_CONSOLE is not None and not CI and IS_TTY and COLOR:
+    use_rich = (
+        config.RICH_AVAILABLE
+        and config.RICH_CONSOLE is not None
+        and not CI
+        and config.IS_TTY
+        and config.COLOR
+    )
+    status = None
+    if use_rich:
         try:
-            with RICH_CONSOLE.status(msg, spinner="dots"):
-                yield
-            return
+            status = config.RICH_CONSOLE.status(msg, spinner="dots")
         except Exception:
-            pass
+            status = None
+    if status is not None:
+        with status:
+            yield
+        return
     info(msg)
     yield
 
@@ -313,22 +297,17 @@ def spinner(msg: str):
 @contextmanager
 def action(msg: str, group: bool = True):
     """Show a loading line that resolves to a result icon on completion."""
-    prev_detail = action_detail_started()
-    prev_group = action_is_group()
+    # ``group`` is kept for call-site compatibility; grouping is the caller's job.
+    del group
     header_indent = _action_indent()
     push_action()
-    set_action_detail_started(False)
-    set_action_is_group(True)
-    act = _Action()
     header = f"{header_indent}{_DIM}▼{_RESET} {msg}"
     try:
         _log_stderr(header)
-        yield act
+        yield
     except BaseException:
         _log_stderr(f"{_action_indent()}{_RED}{_BOLD}{_status_marker('error')}{_RESET} {msg}")
         _append_run_log("error", f"{_status_marker('error')} {msg}")
         raise
     finally:
         pop_action()
-        set_action_detail_started(prev_detail)
-        set_action_is_group(prev_group)
