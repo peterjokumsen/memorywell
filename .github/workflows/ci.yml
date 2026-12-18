@@ -568,7 +568,8 @@ jobs:
               'bffs/*/tests/TestResults/**/coverage.cobertura.xml',
               'apps/*/coverage/**/lcov.info',
               'libs/*/coverage/**/lcov.info',
-              'scripts/coverage.xml',
+              'ts-lib-*/coverage/**/lcov.info',
+              'coverage.xml',
           ]
           missing = [p for p in expected if not glob.glob(p, recursive=True)]
           if missing:
