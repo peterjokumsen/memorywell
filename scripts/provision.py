@@ -18,7 +18,6 @@ import argparse
 import functools
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -130,9 +129,7 @@ def _run_az_account_set() -> None:
 
 def _curl_client_ip() -> str:
     try:
-        r = subprocess.run(  # NOSONAR
-            ["curl", "-s", "https://ifconfig.me"], capture_output=True, text=True, timeout=30
-        )
+        r = run_capture("curl", "-s", "https://ifconfig.me", timeout=30, report_failure=False)
         return (r.stdout or "").strip()
     except Exception:
         return ""
@@ -153,20 +150,17 @@ def _shared_deployment_name() -> str:
 
 
 def _shared_rg_state() -> str:
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "group",
-            "show",
-            "--name",
-            SHARED_RG_NAME,
-            "--query",
-            PROV_STATE_QUERY,
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "group",
+        "show",
+        "--name",
+        SHARED_RG_NAME,
+        "--query",
+        PROV_STATE_QUERY,
+        "-o",
+        "tsv",
+        report_failure=False,
     )
     return (r.stdout or "").strip() if r.returncode == 0 else "absent"
 
@@ -176,21 +170,18 @@ def _wait_for_shared_deployment(shared_dep: str, max_attempts: int = 60) -> int:
     attempt = 1
     with spinner(f"Waiting for shared deployment {shared_dep} to succeed..."):
         while True:
-            r = subprocess.run(  # NOSONAR
-                [
-                    "az",
-                    "deployment",
-                    "sub",
-                    "show",
-                    "--name",
-                    shared_dep,
-                    "--query",
-                    PROV_STATE_QUERY,
-                    "-o",
-                    "tsv",
-                ],
-                capture_output=True,
-                text=True,
+            r = run_capture(
+                "az",
+                "deployment",
+                "sub",
+                "show",
+                "--name",
+                shared_dep,
+                "--query",
+                PROV_STATE_QUERY,
+                "-o",
+                "tsv",
+                report_failure=False,
             )
             state = (r.stdout or "").strip()
             if state == "Succeeded":
@@ -306,20 +297,17 @@ def provision_foundation(action: str) -> int:
     _run_az_account_set()
 
     step(f"Checking resource group {RG_NAME} state...")
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "group",
-            "show",
-            "--name",
-            RG_NAME,
-            "--query",
-            PROV_STATE_QUERY,
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "group",
+        "show",
+        "--name",
+        RG_NAME,
+        "--query",
+        PROV_STATE_QUERY,
+        "-o",
+        "tsv",
+        report_failure=False,
     )
     if r.returncode == 0:
         rg_state = (r.stdout or "").strip()

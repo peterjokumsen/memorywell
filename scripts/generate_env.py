@@ -14,14 +14,13 @@ import os
 import re
 import secrets
 import string
-import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _log import error, info, step, success, warn
+from _log import error, info, run_capture, step, success, warn
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / ".env.example"
@@ -55,9 +54,7 @@ def _validate_example() -> bool:
 
 def _resolve_subscription() -> str | None:
     step("Resolving subscription...")
-    r = subprocess.run(
-        ["az", "account", "show", "--query", "id", "-o", "tsv"], capture_output=True, text=True
-    )
+    r = run_capture("az", "account", "show", "--query", "id", "-o", "tsv", report_failure=False)
     subscription_id = (r.stdout or "").strip()
     if r.returncode != 0 or not subscription_id:
         error("Could not read the current subscription. Run 'az login' first.")
@@ -68,10 +65,16 @@ def _resolve_subscription() -> str | None:
 
 def _resolve_developer_oid() -> str:
     step("Resolving signed-in user for Cosmos data-plane access...")
-    r = subprocess.run(
-        ["az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "ad",
+        "signed-in-user",
+        "show",
+        "--query",
+        "id",
+        "-o",
+        "tsv",
+        report_failure=False,
     )
     developer_oid = (r.stdout or "").strip() if r.returncode == 0 else ""
     if developer_oid:
@@ -158,7 +161,7 @@ def main(argv: list | None = None) -> int:
         error("--location is required (no default in .env.example)")
         return 1
 
-    if subprocess.run(["which", "az"], capture_output=True).returncode != 0:
+    if run_capture("which", "az", report_failure=False).returncode != 0:
         error("az CLI not found. Install it and run 'az login' first.")
         return 1
 

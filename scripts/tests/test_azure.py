@@ -64,7 +64,7 @@ def test_wait_for_shared_deployment_non_tty_keeps_periodic_line(monkeypatch, cap
     import provision
 
     states = iter(["Running", "Running", "Succeeded"])
-    monkeypatch.setattr(provision.subprocess, "run", lambda *a, **k: _completed(next(states)))
+    monkeypatch.setattr(provision, "run_capture", lambda *a, **k: _completed(next(states)))
     monkeypatch.setattr(provision.time, "sleep", lambda s: None)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
     rc = provision._wait_for_shared_deployment("dep")
@@ -79,7 +79,7 @@ def test_wait_for_shared_deployment_tty_suppresses_poll_lines(monkeypatch, capsy
     import provision
 
     states = iter(["Running", "Running", "Succeeded"])
-    monkeypatch.setattr(provision.subprocess, "run", lambda *a, **k: _completed(next(states)))
+    monkeypatch.setattr(provision, "run_capture", lambda *a, **k: _completed(next(states)))
     monkeypatch.setattr(provision.time, "sleep", lambda s: None)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
     monkeypatch.setattr(provision, "CI", False)

@@ -460,6 +460,7 @@ def run_quiet(*args, **kwargs) -> int:
 
 
 def run_capture(*args, **kwargs) -> subprocess.CompletedProcess:
+    report_failure = kwargs.pop("report_failure", True)
     log_cmd(*args)
     cmd = list(args)
     result = subprocess.run(cmd, capture_output=True, text=True, **kwargs)
@@ -467,7 +468,7 @@ def run_capture(*args, **kwargs) -> subprocess.CompletedProcess:
         _append_run_log("stdout", result.stdout)
     if result.stderr:
         _append_run_log("stderr", result.stderr)
-    if result.returncode != 0:
+    if result.returncode != 0 and report_failure:
         failure_excerpt(result.stderr or result.stdout or "")
         next_step(_NEXT_STEP_VERBOSE)
     return result

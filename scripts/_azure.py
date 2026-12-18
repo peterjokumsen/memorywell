@@ -153,21 +153,18 @@ def _prepare_tempfiles():
 
 
 def _poll_deployment_state(deployment_name: str) -> str:
-    st = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "deployment",
-            "sub",
-            "show",
-            "--name",
-            deployment_name,
-            "--query",
-            "properties.provisioningState",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    st = run_capture(
+        "az",
+        "deployment",
+        "sub",
+        "show",
+        "--name",
+        deployment_name,
+        "--query",
+        "properties.provisioningState",
+        "-o",
+        "tsv",
+        report_failure=False,
     )
     return (st.stdout or "").strip() or "unknown"
 

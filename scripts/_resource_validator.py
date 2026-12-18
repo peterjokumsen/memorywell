@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 try:
     from ._common import BASE_NAME, RG_NAME, ROOT, SHARED_ACR_NAME, SUBSCRIPTION_ID
-    from ._log import error, info, init_command_log, run, step, success
+    from ._log import error, info, init_command_log, run, run_capture, step, success
     from ._validate_probes import (
         AcrProbe,
         ApiProbe,
@@ -93,18 +92,15 @@ class ResourceValidator:
         run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
 
         # provisioning state
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "group",
-                "list",
-                "--query",
-                f"[?starts_with(name, 'rg-{BASE_NAME}-')].name",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+        r = run_capture(
+            "az",
+            "group",
+            "list",
+            "--query",
+            f"[?starts_with(name, 'rg-{BASE_NAME}-')].name",
+            "-o",
+            "tsv",
+            report_failure=False,
         )
         groups = [g for g in (r.stdout or "").splitlines() if g.strip()]
         if not groups:
@@ -112,9 +108,7 @@ class ResourceValidator:
         else:
             check_bin = str(Path(__file__).resolve().parent / "check")
             for g in groups:
-                rr = subprocess.run(
-                    [check_bin, "--rg", g], capture_output=True, text=True
-                )  # NOSONAR
+                rr = run_capture(check_bin, "--rg", g, report_failure=False)
                 rc = rr.returncode
                 if rc == 0:
                     info(f"Resource group {g}: absent.")

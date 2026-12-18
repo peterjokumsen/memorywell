@@ -11,14 +11,13 @@ from __future__ import annotations
 import abc
 import json
 import re
-import subprocess
 import urllib.request
 from urllib.parse import urlparse
 
 try:
-    from ._log import error, info, success, warn
+    from ._log import error, info, run_capture, success, warn
 except ImportError:
-    from _log import error, info, success, warn
+    from _log import error, info, run_capture, success, warn
 
 _SAFE_HOST_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$")
 
@@ -73,42 +72,36 @@ class FunctionAppProbe(Probe):
         if not self.app:
             info("Function App: skipped (not provisioned yet).")
             return 0, 1
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "functionapp",
-                "show",
-                "--name",
-                self.app,
-                "--resource-group",
-                self.rg_name,
-                "--query",
-                "name",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+        r = run_capture(
+            "az",
+            "functionapp",
+            "show",
+            "--name",
+            self.app,
+            "--resource-group",
+            self.rg_name,
+            "--query",
+            "name",
+            "-o",
+            "tsv",
+            report_failure=False,
         )
         if r.returncode != 0:
             info(f"Function App {self.app}: skipped (not provisioned yet).")
             return 0, 1
-        r2 = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "functionapp",
-                "show",
-                "--name",
-                self.app,
-                "--resource-group",
-                self.rg_name,
-                "--query",
-                "properties.state",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+        r2 = run_capture(
+            "az",
+            "functionapp",
+            "show",
+            "--name",
+            self.app,
+            "--resource-group",
+            self.rg_name,
+            "--query",
+            "properties.state",
+            "-o",
+            "tsv",
+            report_failure=False,
         )
         state = (r2.stdout or "").strip()
         if state == "Running":
@@ -129,22 +122,19 @@ class ContainerAppProbe(Probe):
         if not self.app:
             info("Container App: skipped (not provisioned yet).")
             return 0, 1
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "containerapp",
-                "show",
-                "--name",
-                self.app,
-                "--resource-group",
-                self.rg_name,
-                "--query",
-                "properties.runningStatus",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+        r = run_capture(
+            "az",
+            "containerapp",
+            "show",
+            "--name",
+            self.app,
+            "--resource-group",
+            self.rg_name,
+            "--query",
+            "properties.runningStatus",
+            "-o",
+            "tsv",
+            report_failure=False,
         )
         status = (r.stdout or "").strip()
         if status in ("Running", "Ready"):
@@ -161,26 +151,30 @@ class AcrProbe(Probe):
         self.shared_acr_name = shared_acr_name
 
     def run(self) -> tuple[int, int]:
-        r = subprocess.run(  # NOSONAR
-            ["az", "acr", "show", "--name", self.shared_acr_name, "--query", "name", "-o", "tsv"],
-            capture_output=True,
-            text=True,
+        r = run_capture(
+            "az",
+            "acr",
+            "show",
+            "--name",
+            self.shared_acr_name,
+            "--query",
+            "name",
+            "-o",
+            "tsv",
+            report_failure=False,
         )
         if r.returncode != 0:
             info(f"ACR {self.shared_acr_name}: skipped (not provisioned yet).")
             return 0, 1
-        rr = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "acr",
-                "check-health",
-                "--name",
-                self.shared_acr_name,
-                "--yes",
-                "--ignore-errors",
-            ],
-            capture_output=True,
-            text=True,
+        rr = run_capture(
+            "az",
+            "acr",
+            "check-health",
+            "--name",
+            self.shared_acr_name,
+            "--yes",
+            "--ignore-errors",
+            report_failure=False,
         )
         if rr.returncode == 0:
             success(f"ACR {self.shared_acr_name}: healthy.")

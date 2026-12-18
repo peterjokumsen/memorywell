@@ -19,7 +19,6 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -44,6 +43,7 @@ from _log import (
     init_command_log,
     log_vars,
     run,
+    run_capture,
     step,
     success,
     warn,
@@ -229,7 +229,7 @@ def _collect_containers(only: list[str]) -> tuple | None:
 
 def _print_container_list(dirs, images, dockerfiles, app_roles, health_paths, bruno_vars) -> None:
     for i, d in enumerate(dirs):
-        print(
+        info(
             f"  {d:12s} {images[i]:22s} {dockerfiles[i]:18s} "
             f"{_app_name_for_role(app_roles[i]) or '<none>':22s} "
             f"{health_paths[i] or '<none>':14s} "
@@ -239,7 +239,7 @@ def _print_container_list(dirs, images, dockerfiles, app_roles, health_paths, br
 
 def _dry_run_containers(dirs, contexts, dockerfiles, images, tag, image_tag) -> None:
     for i in range(len(dirs)):
-        print(
+        info(
             f"  (cd {contexts[i]} && az acr build -r {SHARED_ACR_NAME} "
             f"--file {dockerfiles[i]} -t {images[i]}:{tag} "
             f"-t {images[i]}:{image_tag} .)"
@@ -308,20 +308,16 @@ def _fetch_deployment_info() -> tuple[str, str] | None:
 
 
 def _update_container_apps(dirs, images, app_roles, health_paths, bruno_vars, image_tag) -> None:
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "group",
-            "show",
-            "--name",
-            RG_NAME,
-            "--query",
-            "properties.provisioningState",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "group",
+        "show",
+        "--name",
+        RG_NAME,
+        "--query",
+        "properties.provisioningState",
+        "-o",
+        "tsv",
     )
     if r.returncode != 0:
         error(f"Resource group {RG_NAME} does not exist. Run provision-env first.")
@@ -373,22 +369,18 @@ def _update_one_app(
     if app_role == "-":
         return False
     app_name = _app_name_for_role(app_role)
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "containerapp",
-            "show",
-            "--name",
-            app_name,
-            "--resource-group",
-            RG_NAME,
-            "--query",
-            "properties.configuration.ingress.fqdn",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "containerapp",
+        "show",
+        "--name",
+        app_name,
+        "--resource-group",
+        RG_NAME,
+        "--query",
+        "properties.configuration.ingress.fqdn",
+        "-o",
+        "tsv",
     )
     app_fqdn = (r.stdout or "").strip()
     if r.returncode != 0 or not app_fqdn:
@@ -456,24 +448,23 @@ def publish_containers(
 
     for i in range(len(dirs)):
         step(f"Building and pushing {images[i]} image to ACR...")
-        subprocess.run(  # NOSONAR
-            [
-                "az",
-                "acr",
-                "build",
-                "-r",
-                SHARED_ACR_NAME,
-                "--file",
-                dockerfiles[i],
-                "-t",
-                f"{images[i]}:{tag}",
-                "-t",
-                f"{images[i]}:{image_tag}",
-                ".",
-            ],
+        rc = run(
+            "az",
+            "acr",
+            "build",
+            "-r",
+            SHARED_ACR_NAME,
+            "--file",
+            dockerfiles[i],
+            "-t",
+            f"{images[i]}:{tag}",
+            "-t",
+            f"{images[i]}:{image_tag}",
+            ".",
             cwd=str(contexts[i]),
-            check=True,
         )
+        if rc != 0:
+            return rc
 
     if not update_apps:
         success(f"Container images built and pushed with tags: {tag}, {image_tag}")
@@ -514,7 +505,7 @@ def _ensure_dotnet_runtime(project_dir: Path) -> None:
 def publish_functions() -> int:
     init_command_log("publish-functions")
     _ensure_dotnet_runtime(ROOT / "backends" / "functions")
-    if subprocess.run(["which", "func"], capture_output=True).returncode != 0:  # NOSONAR
+    if run_capture("which", "func").returncode != 0:
         error("Azure Functions Core Tools (func) not found.")
         error("Install it with: npm install -g azure-functions-core-tools@4 --unsafe-perm")
         return 1
@@ -522,20 +513,16 @@ def publish_functions() -> int:
     run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
 
     step(f"Checking resource group {RG_NAME}...")
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "group",
-            "show",
-            "--name",
-            RG_NAME,
-            "--query",
-            "properties.provisioningState",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "group",
+        "show",
+        "--name",
+        RG_NAME,
+        "--query",
+        "properties.provisioningState",
+        "-o",
+        "tsv",
     )
     if r.returncode != 0:
         error(f"Resource group {RG_NAME} does not exist. Run provision first.")
@@ -545,22 +532,18 @@ def publish_functions() -> int:
         return 1
 
     step(f"Checking Function App {FUNCTION_APP_NAME}...")
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "functionapp",
-            "show",
-            "--name",
-            FUNCTION_APP_NAME,
-            "--resource-group",
-            RG_NAME,
-            "--query",
-            "properties.state",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "functionapp",
+        "show",
+        "--name",
+        FUNCTION_APP_NAME,
+        "--resource-group",
+        RG_NAME,
+        "--query",
+        "properties.state",
+        "-o",
+        "tsv",
     )
     app_state = (r.stdout or "").strip()
     if r.returncode != 0 or not app_state:
@@ -575,29 +558,32 @@ def publish_functions() -> int:
         return 1
 
     step(f"Publishing .NET isolated Functions to {FUNCTION_APP_NAME}...")
-    subprocess.run(  # NOSONAR
-        ["func", "azure", "functionapp", "publish", FUNCTION_APP_NAME, "--dotnet-version", "10.0"],
+    rc = run(
+        "func",
+        "azure",
+        "functionapp",
+        "publish",
+        FUNCTION_APP_NAME,
+        "--dotnet-version",
+        "10.0",
         cwd=str(ROOT / "backends" / "functions"),
-        check=True,
     )
+    if rc != 0:
+        return rc
 
     step("Reading the deployed hostname...")
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "functionapp",
-            "show",
-            "--name",
-            FUNCTION_APP_NAME,
-            "--resource-group",
-            RG_NAME,
-            "--query",
-            "defaultHostName",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "functionapp",
+        "show",
+        "--name",
+        FUNCTION_APP_NAME,
+        "--resource-group",
+        RG_NAME,
+        "--query",
+        "defaultHostName",
+        "-o",
+        "tsv",
     )
     hostname = (r.stdout or "").strip()
     if not hostname:
@@ -641,51 +627,61 @@ def publish_bff(outputs_path: str | None = None) -> int:
     if not bff_app_name:
         error("BFF function app name must be provided via outputs or BFF_FUNCTION_APP_NAME")
         return 1
-    if subprocess.run(["which", "func"], capture_output=True).returncode != 0:  # NOSONAR
+    if run_capture("which", "func").returncode != 0:
         error("Azure Functions Core Tools (func) not found.")
         return 1
     step(f"Publishing .NET isolated BFF to {bff_app_name}...")
-    subprocess.run(  # NOSONAR
-        ["func", "azure", "functionapp", "publish", bff_app_name, "--dotnet-version", "10.0"],
+    rc = run(
+        "func",
+        "azure",
+        "functionapp",
+        "publish",
+        bff_app_name,
+        "--dotnet-version",
+        "10.0",
         cwd=str(ROOT / "bffs" / "web-bff"),
-        check=True,
     )
-    print("Published .NET isolated BFF")
+    if rc != 0:
+        return rc
+    success("Published .NET isolated BFF")
     return 0
 
 
-def _deploy_remote(app: str, storage_account: str, root: Path) -> None:
+def _deploy_remote(app: str, storage_account: str, root: Path) -> int:
     if not storage_account:
         info(f"Skipping remote {app} upload: storage not set")
-        return
+        return 0
     step(f"Building remote {app}...")
-    subprocess.run(  # NOSONAR
-        ["pnpm", "exec", "nx", "build", app],
+    rc = run(
+        "pnpm",
+        "exec",
+        "nx",
+        "build",
+        app,
         cwd=str(root),
-        check=True,
         env={**os.environ, "CI": "true"},
     )
+    if rc != 0:
+        return rc
     step(f"Uploading remote {app} to $web/remotes/{app}...")
-    subprocess.run(  # NOSONAR
-        [
-            "az",
-            "storage",
-            "blob",
-            "upload-batch",
-            "--account-name",
-            storage_account,
-            "--auth-mode",
-            "login",
-            "--destination",
-            "$web",
-            "--destination-path",
-            f"remotes/{app}",
-            "--source",
-            str(root / "dist" / "apps" / app / "browser"),
-            "--overwrite",
-        ],
-        check=True,
+    rc = run(
+        "az",
+        "storage",
+        "blob",
+        "upload-batch",
+        "--account-name",
+        storage_account,
+        "--auth-mode",
+        "login",
+        "--destination",
+        "$web",
+        "--destination-path",
+        f"remotes/{app}",
+        "--source",
+        str(root / "dist" / "apps" / app / "browser"),
+        "--overwrite",
     )
+    return rc
 
 
 def publish_web(outputs_path: str | None = None) -> int:
@@ -721,91 +717,88 @@ def publish_web(outputs_path: str | None = None) -> int:
     ]
 
     if storage_account and not remotes_base_url:
-        subprocess.run(  # NOSONAR
-            [
-                "az",
-                "storage",
-                "blob",
-                "service-properties",
-                "update",
-                "--account-name",
-                storage_account,
-                "--auth-mode",
-                "login",
-                "--static-website",
-                "--index-document",
-                "index.html",
-            ],
-            check=False,
-            stdout=subprocess.DEVNULL,
+        run(
+            "az",
+            "storage",
+            "blob",
+            "service-properties",
+            "update",
+            "--account-name",
+            storage_account,
+            "--auth-mode",
+            "login",
+            "--static-website",
+            "--index-document",
+            "index.html",
         )
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "storage",
-                "account",
-                "show",
-                "--name",
-                storage_account,
-                "--resource-group",
-                RG_NAME,
-                "--query",
-                "primaryEndpoints.web",
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
+        r = run_capture(
+            "az",
+            "storage",
+            "account",
+            "show",
+            "--name",
+            storage_account,
+            "--resource-group",
+            RG_NAME,
+            "--query",
+            "primaryEndpoints.web",
+            "-o",
+            "tsv",
         )
         web_endpoint = (r.stdout or "").strip()
         if web_endpoint:
             remotes_base_url = web_endpoint.rstrip("/") + "/remotes"
 
     if apps_to_deploy == "all" or "web-shell" in apps_to_deploy:
-        _deploy_web_shell(
+        rc = _deploy_web_shell(
             base_name=BASE_NAME,
             rg_name=RG_NAME,
             remotes_base_url=remotes_base_url,
             data=data,
             root=ROOT,
         )
+        if rc != 0:
+            return rc
 
     for remote in remotes:
         if apps_to_deploy == "all" or remote in apps_to_deploy:
-            _deploy_remote(remote, storage_account, ROOT)
+            rc = _deploy_remote(remote, storage_account, ROOT)
+            if rc != 0:
+                return rc
 
-    print("Published web micro-frontends")
+    success("Published web micro-frontends")
     return 0
 
 
-def _deploy_web_shell(base_name, rg_name, remotes_base_url, data, root) -> None:
+def _deploy_web_shell(base_name, rg_name, remotes_base_url, data, root) -> int:
     step("Acquiring SWA token...")
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "staticwebapp",
-            "secrets",
-            "list",
-            "--name",
-            f"web-{base_name}",
-            "--resource-group",
-            rg_name,
-            "--query",
-            "properties.apiKey",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "staticwebapp",
+        "secrets",
+        "list",
+        "--name",
+        f"web-{base_name}",
+        "--resource-group",
+        rg_name,
+        "--query",
+        "properties.apiKey",
+        "-o",
+        "tsv",
     )
     token = (r.stdout or "").strip()
     step("Building web-shell...")
-    subprocess.run(  # NOSONAR
-        ["pnpm", "exec", "nx", "build", "web-shell"],
+    rc = run(
+        "pnpm",
+        "exec",
+        "nx",
+        "build",
+        "web-shell",
         cwd=str(root),
-        check=True,
         env={**os.environ, "CI": "true"},
     )
+    if rc != 0:
+        return rc
     shell_dist = root / "dist" / "apps" / "web-shell" / "browser"
     manifest = shell_dist / "federation.manifest.prod.json"
     if remotes_base_url and manifest.is_file():
@@ -813,72 +806,64 @@ def _deploy_web_shell(base_name, rg_name, remotes_base_url, data, root) -> None:
         content = content.replace("__REMOTES_BASE_URL__", remotes_base_url)
         (shell_dist / "federation.manifest.json").write_text(content)
     step("Deploying web-shell to Azure Static Web Apps...")
-    subprocess.run(  # NOSONAR
-        [
-            "npx",
-            "-y",
-            "@azure/static-web-apps-cli",
-            "deploy",
-            str(shell_dist),
-            "--deployment-token",
-            token,
-            "--env",
-            "production",
-        ],
-        check=True,
+    rc = run(
+        "npx",
+        "-y",
+        "@azure/static-web-apps-cli",
+        "deploy",
+        str(shell_dist),
+        "--deployment-token",
+        token,
+        "--env",
+        "production",
     )
+    if rc != 0:
+        return rc
     bff_app_name = data.get("bff", {}).get("functionAppName", "")
     if bff_app_name:
-        _link_bff(base_name, rg_name, bff_app_name)
+        rc = _link_bff(base_name, rg_name, bff_app_name)
+        if rc != 0:
+            return rc
+    return 0
 
 
-def _link_bff(base_name, rg_name, bff_app_name) -> None:
+def _link_bff(base_name, rg_name, bff_app_name) -> int:
     step("Linking BFF as bring-your-own API...")
-    r1 = subprocess.run(  # NOSONAR
-        ["az", "account", "show", "--query", "id", "-o", "tsv"],
-        capture_output=True,
-        text=True,
-    )
+    r1 = run_capture("az", "account", "show", "--query", "id", "-o", "tsv")
     sub_id = (r1.stdout or "").strip()
     bff_resource_id = (
         f"/subscriptions/{sub_id}/resourceGroups/{rg_name}"
         f"/providers/Microsoft.Web/sites/{bff_app_name}"
     )
-    r2 = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "staticwebapp",
-            "show",
-            "--name",
-            f"web-{base_name}",
-            "--resource-group",
-            rg_name,
-            "--query",
-            "location",
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
+    r2 = run_capture(
+        "az",
+        "staticwebapp",
+        "show",
+        "--name",
+        f"web-{base_name}",
+        "--resource-group",
+        rg_name,
+        "--query",
+        "location",
+        "-o",
+        "tsv",
     )
     region = (r2.stdout or "").strip()
-    subprocess.run(  # NOSONAR
-        [
-            "az",
-            "staticwebapp",
-            "backends",
-            "link",
-            "--name",
-            f"web-{base_name}",
-            "--resource-group",
-            rg_name,
-            "--backend-resource-id",
-            bff_resource_id,
-            "--backend-region",
-            region,
-        ],
-        check=True,
+    rc = run(
+        "az",
+        "staticwebapp",
+        "backends",
+        "link",
+        "--name",
+        f"web-{base_name}",
+        "--resource-group",
+        rg_name,
+        "--backend-resource-id",
+        bff_resource_id,
+        "--backend-region",
+        region,
     )
+    return rc
 
 
 def publish_all() -> int:
@@ -922,7 +907,7 @@ def _interactive_menu() -> list[str]:
     ).ask()
     if target is None:
         sys.exit(0)
-    print("Equivalent command:", "publish.py", target)
+    info("Equivalent command: publish.py " + target)
     return [target]
 
 
