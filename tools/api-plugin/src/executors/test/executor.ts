@@ -12,5 +12,5 @@ export default async function testExecutor(options: { configuration?: string }, 
   if (options?.configuration) {
     args.push('--configuration', options.configuration);
   }
-  return runDotnetCommand('test', args, projectRoot);
+  return await runDotnetCommand('test', args, projectRoot);
 }
