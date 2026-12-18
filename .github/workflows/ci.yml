@@ -622,14 +622,22 @@ jobs:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
         run: |
           set -euo pipefail
+          CS_PATHS=$(grep '^sonar.cs.cobertura.reportsPaths=' sonar-project.properties | cut -d= -f2-)
+          JS_PATHS=$(grep '^sonar.javascript.lcov.reportPaths=' sonar-project.properties | cut -d= -f2-)
+          PY_PATHS=$(grep '^sonar.python.coverage.reportPaths=' sonar-project.properties | cut -d= -f2-)
+          TEST_INCL=$(grep '^sonar.test.inclusions=' sonar-project.properties | cut -d= -f2-)
+          echo "Using coverage paths from sonar-project.properties:"
+          echo "  cs: $CS_PATHS"
+          echo "  js: $JS_PATHS"
+          echo "  py: $PY_PATHS"
           dotnet sonarscanner begin \
             /k:"${{ steps.auth.outputs.project-key }}" \
             /o:"${{ steps.auth.outputs.organization }}" \
             /d:sonar.host.url="https://sonarcloud.io" \
-            /d:sonar.cs.cobertura.reportsPaths="backends/*/tests/TestResults/**/coverage.cobertura.xml,bffs/*/tests/TestResults/**/coverage.cobertura.xml" \
-            /d:sonar.javascript.lcov.reportPaths="apps/*/coverage/**/lcov.info,libs/*/coverage/**/lcov.info,ts-lib-*/coverage/**/lcov.info" \
-            /d:sonar.python.coverage.reportPaths="coverage.xml" \
-            /d:sonar.test.inclusions="**/*.spec.ts,**/tests/**/*.cs,**/test_*.py"
+            /d:sonar.cs.cobertura.reportsPaths="$CS_PATHS" \
+            /d:sonar.javascript.lcov.reportPaths="$JS_PATHS" \
+            /d:sonar.python.coverage.reportPaths="$PY_PATHS" \
+            /d:sonar.test.inclusions="$TEST_INCL"
 
       - name: Build .NET solution
         run: dotnet build MemoryWell.slnx --no-restore
