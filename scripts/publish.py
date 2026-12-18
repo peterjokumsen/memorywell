@@ -38,6 +38,7 @@ from _common import (
     login_server,
 )
 from _log import (
+    debug,
     error,
     info,
     init_command_log,
@@ -512,7 +513,7 @@ def publish_functions() -> int:
 
     run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
 
-    step(f"Checking resource group {RG_NAME}...")
+    debug(f"Checking resource group {RG_NAME}...")
     r = run_capture(
         "az",
         "group",
@@ -531,7 +532,7 @@ def publish_functions() -> int:
         error("Resource group is still deleting.")
         return 1
 
-    step(f"Checking Function App {FUNCTION_APP_NAME}...")
+    debug(f"Checking Function App {FUNCTION_APP_NAME}...")
     r = run_capture(
         "az",
         "functionapp",

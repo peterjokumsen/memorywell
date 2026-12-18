@@ -176,7 +176,9 @@ def _should_skip_provision(unit: str, fingerprint: str, ignore_cache: bool) -> b
         return False
     if entry.get("fingerprint") != fingerprint:
         return False
-    info(f"Skipping {unit}: previous provision succeeded (use --ignore-cache to force).")
+    success(
+        f"Skipping {unit}: previous provision succeeded [cache-hit] (use --ignore-cache to force)."
+    )
     return True
 
 
@@ -840,7 +842,6 @@ def _step_databases(action, deployment_mode, only, completed, bicep_only, ignore
 
 def _invoke_publish(label: str, producer) -> int:
     """Run a publish step, reporting failures and returning its exit code."""
-    step(label)
     try:
         return producer()
     except Exception as exc:  # noqa: BLE001
