@@ -628,7 +628,8 @@ jobs:
             /d:sonar.host.url="https://sonarcloud.io" \
             /d:sonar.cs.cobertura.reportsPaths="backends/*/tests/TestResults/**/coverage.cobertura.xml,bffs/*/tests/TestResults/**/coverage.cobertura.xml" \
             /d:sonar.javascript.lcov.reportPaths="apps/*/coverage/**/lcov.info,libs/*/coverage/**/lcov.info,ts-lib-*/coverage/**/lcov.info" \
-            /d:sonar.python.coverage.reportPaths="coverage.xml"
+            /d:sonar.python.coverage.reportPaths="coverage.xml" \
+            /d:sonar.test.inclusions="**/*.spec.ts,**/tests/**/*.cs,**/test_*.py"
 
       - name: Build .NET solution
         run: dotnet build MemoryWell.slnx --no-restore
