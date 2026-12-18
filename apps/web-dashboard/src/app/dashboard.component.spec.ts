@@ -1,13 +1,67 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { defaultBffClient } from '@memorywell/ts-lib-api-client';
-import type { ChildChronicle, Household, Memory } from '@memorywell/ts-lib-domain';
+import type { ChildChronicle, Household, Memory, ReviewFlag } from '@memorywell/ts-lib-domain';
+import { AuthService } from '@memorywell/web-lib-auth';
 import { vi } from 'vitest';
 import { DashboardComponent } from './dashboard.component';
 
 describe('DashboardComponent', () => {
   let fixture: ComponentFixture<DashboardComponent>;
   let component: DashboardComponent;
+
+  const household = { id: 'h1', name: 'Home' } as Household;
+  const chronicle = {
+    id: 'c1',
+    name: 'Child',
+    age: '5',
+    avatar: '',
+    memoryCount: 1,
+    lastActivity: 'today',
+  } as ChildChronicle;
+  const memory = {
+    id: 'm1',
+    chronicleId: 'c1',
+    authorName: 'A',
+    authorAlias: 'Nana',
+    authorRelation: 'x',
+    date: '2026-01-02',
+    text: 'First steps',
+  } as Memory;
+  const pendingFlag = {
+    id: 'f1',
+    type: 'memory',
+    reason: 'r',
+    score: 1,
+    authorAlias: 'a',
+    contentPreview: 'p',
+    status: 'pending',
+    timestamp: 't',
+  } as ReviewFlag;
+
+  function mockClient(
+    overrides: Partial<{
+      households: Household[];
+      chronicles: ChildChronicle[];
+      flags: ReviewFlag[];
+      memories: Memory[];
+    }> = {},
+  ): void {
+    vi.spyOn(defaultBffClient, 'listHouseholds').mockResolvedValue(
+      overrides.households ?? [household],
+    );
+    vi.spyOn(defaultBffClient, 'listChronicles').mockResolvedValue(
+      overrides.chronicles ?? [chronicle],
+    );
+    vi.spyOn(defaultBffClient, 'listFlags').mockResolvedValue(overrides.flags ?? []);
+    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue(overrides.memories ?? [memory]);
+  }
+
+  async function render(): Promise<void> {
+    fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve));
+    fixture.detectChanges();
+  }
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -18,108 +72,122 @@ describe('DashboardComponent', () => {
     component = fixture.componentInstance;
   });
 
-  it('creates the dashboard component', () => {
-    expect(component).toBeTruthy();
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-  it('slices and sorts recent memories according to visibleCount', () => {
-    component.allMemories.set([
-      {
-        id: '1',
-        chronicleId: 'c1',
-        authorName: 'A',
-        authorAlias: 'A',
-        authorRelation: 'x',
-        date: '2026-01-02',
-        text: 'm2',
-      },
-      {
-        id: '2',
-        chronicleId: 'c1',
-        authorName: 'B',
-        authorAlias: 'B',
-        authorRelation: 'y',
-        date: '2026-01-01',
-        text: 'm1',
-      },
-    ] as Memory[]);
-    component.visibleCount.set(1);
-    expect(component.recentMemories().length).toBe(1);
-    expect(component.recentMemories()[0].id).toBe('1');
-    expect(component.hasMore()).toBe(true);
+  describe('component', () => {
+    it('creates the dashboard component', () => {
+      expect(component).toBeTruthy();
+    });
   });
 
-  it('showMore increases visibleCount by page size', () => {
-    component.visibleCount.set(5);
-    component.showMore();
-    expect(component.visibleCount()).toBe(10);
+  describe('recent activity logic', () => {
+    it('slices and sorts recent memories according to visibleCount', () => {
+      component.allMemories.set([
+        { ...memory, id: '1', date: '2026-01-02' },
+        { ...memory, id: '2', date: '2026-01-01' },
+      ]);
+      component.visibleCount.set(1);
+      expect(component.recentMemories().length).toBe(1);
+      expect(component.recentMemories()[0].id).toBe('1');
+      expect(component.hasMore()).toBe(true);
+    });
+
+    it('showMore increases visibleCount by page size', () => {
+      component.visibleCount.set(5);
+      component.showMore();
+      expect(component.visibleCount()).toBe(10);
+    });
+
+    it('hasMore is false when all memories are visible', () => {
+      component.allMemories.set([memory]);
+      component.visibleCount.set(5);
+      expect(component.hasMore()).toBe(false);
+    });
   });
 
-  it('hasMore is false when all memories visible', () => {
-    component.allMemories.set([
-      {
-        id: '1',
-        chronicleId: 'c1',
-        authorName: 'A',
-        authorAlias: 'A',
-        authorRelation: 'x',
-        date: '2026-01-02',
-        text: 'm',
-      },
-    ] as Memory[]);
-    component.visibleCount.set(5);
-    expect(component.hasMore()).toBe(false);
+  describe('household loading', () => {
+    it('loads households on init', async () => {
+      mockClient();
+      await component.ngOnInit();
+      expect(defaultBffClient.listHouseholds).toHaveBeenCalled();
+      expect(component.loading()).toBe(false);
+    });
+
+    it('loads chronicles and counts only pending reviews', async () => {
+      mockClient({
+        flags: [pendingFlag, { ...pendingFlag, id: 'f2', status: 'approved' }],
+      });
+      await component.loadHousehold('h1');
+      expect(component.pendingReviews()).toBe(1);
+      expect(component.session.chronicles().length).toBe(1);
+    });
+
+    it('does not count pending reviews for non-owners', async () => {
+      TestBed.inject(AuthService).setCurrentRole('Full Contributor');
+      mockClient({ flags: [pendingFlag] });
+      await component.loadHousehold('h1');
+      expect(component.pendingReviews()).toBe(0);
+    });
+
+    it('onHouseholdChange selects the household and reloads', async () => {
+      mockClient();
+      await component.onHouseholdChange('h2');
+      expect(component.session.activeHouseholdId()).toBe('h2');
+    });
   });
 
-  it('loads households on init', async () => {
-    const households = [{ id: 'h1', name: 'Home' }] as Household[];
-    vi.spyOn(defaultBffClient, 'listHouseholds').mockResolvedValue(households);
-    vi.spyOn(defaultBffClient, 'listChronicles').mockResolvedValue([]);
-    vi.spyOn(defaultBffClient, 'listFlags').mockResolvedValue([]);
-    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([]);
-    await component.ngOnInit();
-    expect(defaultBffClient.listHouseholds).toHaveBeenCalled();
-    expect(component.loading()).toBe(false);
-  });
+  describe('template', () => {
+    it('hides the household selector when in a single household', async () => {
+      mockClient();
+      await render();
+      expect(fixture.nativeElement.querySelector('mat-select')).toBeNull();
+    });
 
-  it('loads chronicles and pending reviews for a household', async () => {
-    const chronicles = [
-      { id: 'c1', name: 'Child', age: '5', avatar: '', memoryCount: 1, lastActivity: 'today' },
-    ] as ChildChronicle[];
-    vi.spyOn(defaultBffClient, 'listChronicles').mockResolvedValue(chronicles);
-    vi.spyOn(defaultBffClient, 'listFlags').mockResolvedValue([
-      {
-        id: 'f1',
-        type: 'memory',
-        reason: 'r',
-        score: 1,
-        authorAlias: 'a',
-        contentPreview: 'p',
-        status: 'pending',
-        timestamp: 't',
-      },
-      {
-        id: 'f2',
-        type: 'memory',
-        reason: 'r',
-        score: 1,
-        authorAlias: 'a',
-        contentPreview: 'p',
-        status: 'approved',
-        timestamp: 't',
-      },
-    ] as any);
-    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([]);
-    await component.loadHousehold('h1');
-    expect(component.pendingReviews()).toBe(1);
-    expect(component.session.chronicles().length).toBe(1);
-  });
+    it('shows the household selector when in multiple households', async () => {
+      mockClient({ households: [household, { id: 'h2', name: 'Other' }] });
+      await render();
+      expect(fixture.nativeElement.querySelector('mat-select')).not.toBeNull();
+    });
 
-  it('onHouseholdChange selects household and reloads', async () => {
-    vi.spyOn(defaultBffClient, 'listChronicles').mockResolvedValue([]);
-    vi.spyOn(defaultBffClient, 'listFlags').mockResolvedValue([]);
-    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([]);
-    await component.onHouseholdChange('h2');
-    expect(component.session.activeHouseholdId()).toBe('h2');
+    it('shows the pending reviews link for owners with pending flags', async () => {
+      mockClient({ flags: [pendingFlag] });
+      await render();
+      expect(fixture.nativeElement.textContent).toContain('Pending reviews (1)');
+    });
+
+    it('hides the pending reviews link for non-owners', async () => {
+      TestBed.inject(AuthService).setCurrentRole('Observer');
+      mockClient({ flags: [pendingFlag] });
+      await render();
+      expect(fixture.nativeElement.textContent).not.toContain('Pending reviews');
+    });
+
+    it('renders the no-households empty state', async () => {
+      mockClient({ households: [] });
+      await render();
+      expect(fixture.nativeElement.textContent).toContain('No households yet');
+    });
+
+    it('renders a chronicle card per chronicle', async () => {
+      mockClient();
+      await render();
+      expect(fixture.nativeElement.querySelectorAll('mw-chronicle-card').length).toBe(1);
+      expect(fixture.nativeElement.textContent).toContain('Child');
+    });
+
+    it('renders recent activity memories', async () => {
+      mockClient();
+      await render();
+      expect(fixture.nativeElement.textContent).toContain('Nana');
+      expect(fixture.nativeElement.textContent).toContain('First steps');
+    });
+
+    it('renders the error banner when loading fails', async () => {
+      vi.spyOn(defaultBffClient, 'listHouseholds').mockRejectedValue(new Error('boom'));
+      await render();
+      expect(fixture.nativeElement.textContent).toContain('boom');
+    });
   });
 });
