@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findBrokenSymlinks, formatBrokenSymlinksMessage } from './broken-symlinks.js';
 
-const tempDirs = [];
+const tempDirs: string[] = [];
 
 function makeTempDir() {
   const dir = mkdtempSync(join(tmpdir(), 'web-plugin-'));

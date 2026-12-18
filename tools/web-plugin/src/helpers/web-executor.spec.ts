@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkWorkspaceAppSymlinks, resolveProjectRoot, runWebCommand } from './web-executor.js';
 
-const tempDirs = [];
+const tempDirs: string[] = [];
 
 function makeTempDir() {
   const dir = mkdtempSync(join(tmpdir(), 'web-plugin-'));
