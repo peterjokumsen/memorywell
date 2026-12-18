@@ -146,3 +146,46 @@ def test_ensure_storage_access_skips_without_scope(monkeypatch):
     monkeypatch.setattr(publish, "ENVIRONMENT", "dev")
     monkeypatch.setattr(publish, "run_capture", lambda *a, **k: _R(1))
     publish._ensure_storage_access("stacct")
+
+
+def test_wait_for_storage_access_immediate(monkeypatch):
+    import publish
+
+    monkeypatch.setattr(publish, "ENVIRONMENT", "dev")
+    monkeypatch.setattr(publish, "_storage_data_access_ok", lambda acct: True)
+    assert publish._wait_for_storage_access("stacct") is True
+
+
+def test_wait_for_storage_access_retries_then_succeeds(monkeypatch):
+    import publish
+
+    monkeypatch.setattr(publish, "ENVIRONMENT", "dev")
+    results = iter([False, False, True])
+    monkeypatch.setattr(publish, "_storage_data_access_ok", lambda acct: next(results))
+    slept = []
+    monkeypatch.setattr(publish.time, "sleep", lambda s: slept.append(s))
+    assert publish._wait_for_storage_access("stacct", timeout=300, interval=15) is True
+    assert slept == [15, 15]
+
+
+def test_wait_for_storage_access_times_out(monkeypatch):
+    import publish
+
+    monkeypatch.setattr(publish, "ENVIRONMENT", "dev")
+    monkeypatch.setattr(publish, "_storage_data_access_ok", lambda acct: False)
+    slept = []
+    monkeypatch.setattr(publish.time, "sleep", lambda s: slept.append(s))
+    assert publish._wait_for_storage_access("stacct", timeout=30, interval=15) is False
+    assert slept == [15, 15]
+
+
+def test_wait_for_storage_access_skips_outside_dev(monkeypatch):
+    import publish
+
+    monkeypatch.setattr(publish, "ENVIRONMENT", "prod")
+    monkeypatch.setattr(
+        publish,
+        "_storage_data_access_ok",
+        lambda acct: (_ for _ in ()).throw(AssertionError("must not poll")),
+    )
+    assert publish._wait_for_storage_access("stacct") is True

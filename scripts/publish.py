@@ -844,6 +844,47 @@ def _ensure_storage_access(storage_account: str) -> None:
         warn("No signed-in user found; skipping the interactive storage grant.")
 
 
+def _storage_data_access_ok(storage_account: str) -> bool:
+    r = run_capture(
+        "az",
+        "storage",
+        "container",
+        "list",
+        "--account-name",
+        storage_account,
+        "--auth-mode",
+        "login",
+        "--query",
+        "length(@)",
+        "-o",
+        "tsv",
+        report_failure=False,
+    )
+    return r.returncode == 0
+
+
+def _wait_for_storage_access(
+    storage_account: str,
+    timeout: int = 300,
+    interval: int = 15,
+) -> bool:
+    """Poll until the granted blob role has propagated (dev only, 5m max)."""
+    if ENVIRONMENT != "dev" or not storage_account:
+        return True
+    waited = 0
+    while True:
+        if _storage_data_access_ok(storage_account):
+            if waited:
+                success(f"Storage data access available after ~{waited}s.")
+            return True
+        if waited >= timeout:
+            warn(f"Storage data access not available after {timeout}s; uploads may fail.")
+            return False
+        warn(f"Waiting for storage role assignment to propagate ({waited}s/{timeout}s)...")
+        time.sleep(interval)
+        waited += interval
+
+
 def publish_web(outputs_path: str | None = None) -> int:
     init_command_log("publish-web")
     if outputs_path:
@@ -869,6 +910,7 @@ def publish_web(outputs_path: str | None = None) -> int:
     apps_to_deploy = os.environ.get("PUBLISH_APPS", "all")
 
     _ensure_storage_access(storage_account)
+    _wait_for_storage_access(storage_account)
 
     remotes = [
         "web-dashboard",
