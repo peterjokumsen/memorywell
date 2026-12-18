@@ -28,6 +28,8 @@ from typing import Any
 # Ensure sibling modules importable.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _azure  # noqa: E402
+
 from _azure import (  # noqa: E402
     fetch_deployment_outputs,
     run_deployment,
@@ -121,6 +123,9 @@ def _publish_fn(name: str):
 
 
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
+
+# Non-interactive override for destructive-change confirmations.
+YES = False
 
 PROVISION_CACHE_FILE = Path(
     os.environ.get(
@@ -506,6 +511,10 @@ def provision_shared(
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         success("What-if analysis completed. No changes were made.")
         return 0
 
@@ -654,6 +663,10 @@ def provision_foundation(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Foundation what-if completed.")
         return 0
 
@@ -748,6 +761,10 @@ def provision_databases(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Databases what-if completed.")
         return 0
 
@@ -842,6 +859,10 @@ def provision_functions(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Functions what-if completed.")
         return 0
 
@@ -928,6 +949,10 @@ def provision_eventgrid(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Event Grid what-if completed.")
         return 0
 
@@ -1012,6 +1037,10 @@ def provision_containerapp(action: str, ignore_cache: bool = False) -> int:
         return rc
 
     if action == "what-if":
+        if not prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=YES
+        ):
+            return 1
         info("Container app what-if completed.")
         return 0
 
@@ -1367,6 +1396,7 @@ def main(argv: list[str] | None = None) -> int:
                 pass
 
     skip_verify = getattr(args, "skip_verify", False)
+    globals()["YES"] = getattr(args, "yes", False)
 
     # Preflight checks before mutating resources (unless skipped or under test).
     if not getattr(args, "skip_preflight", False) and not os.environ.get("PYTEST_CURRENT_TEST"):

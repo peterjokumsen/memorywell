@@ -40,6 +40,8 @@ except ImportError:
 
 SUBSCRIPTION_NAME_FILE = CACHE_DIR / f"memorywell-subscription-name-{SUBSCRIPTION_ID}"
 
+LAST_DEPLOYMENT_OUTPUT = ""
+
 
 def subscription_name(refresh: bool = False) -> str:
     env_name = os.environ.get("SUBSCRIPTION_NAME")
@@ -325,6 +327,15 @@ def run_deployment(
         raise
 
     _flush_output(out_file, err_file)
+
+    try:
+        _combined = ""
+        for p in (out_file, err_file):
+            _combined += _read_file_safe(p) + "\\n"
+        global LAST_DEPLOYMENT_OUTPUT
+        LAST_DEPLOYMENT_OUTPUT = _combined
+    except Exception:
+        pass
 
     for p in (out_file, err_file):
         try:
