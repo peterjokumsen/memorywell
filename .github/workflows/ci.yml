@@ -567,10 +567,10 @@ jobs:
           props = pathlib.Path("sonar-project.properties")
           expected = []
           for line in props.read_text().splitlines():
-              if "=" in line and (line.startswith("sonar.cs.cobertura.reportsPaths=")
-                      or line.startswith("sonar.javascript.lcov.reportPaths=")
-                      or line.startswith("sonar.python.coverage.reportPaths=")):
-                  expected.extend(p.strip() for p in line.split("=", 1)[1].split(","))
+              if "=" in line:
+                  key, value = line.split("=", 1)
+                  if key.strip().endswith("reportsPaths") or key.strip().endswith("reportPaths"):
+                      expected.extend(p.strip() for p in value.split(","))
           missing = [p for p in expected if not glob.glob(p, recursive=True)]
           if missing:
               print('Missing coverage reports:')
@@ -622,24 +622,15 @@ jobs:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
         run: |
           set -euo pipefail
-          CS_PATHS=$(grep '^sonar.cs.cobertura.reportsPaths=' sonar-project.properties | cut -d= -f2-)
-          JS_PATHS=$(grep '^sonar.javascript.lcov.reportPaths=' sonar-project.properties | cut -d= -f2-)
-          PY_PATHS=$(grep '^sonar.python.coverage.reportPaths=' sonar-project.properties | cut -d= -f2-)
-          TEST_INCL=$(grep '^sonar.test.inclusions=' sonar-project.properties | cut -d= -f2-)
-          EXCL=$(grep '^sonar.exclusions=' sonar-project.properties | cut -d= -f2-)
-          echo "Using settings from sonar-project.properties:"
-          echo "  cs: $CS_PATHS"
-          echo "  js: $JS_PATHS"
-          echo "  py: $PY_PATHS"
-          dotnet sonarscanner begin \
-            /k:"${{ steps.auth.outputs.project-key }}" \
-            /o:"${{ steps.auth.outputs.organization }}" \
-            /d:sonar.host.url="https://sonarcloud.io" \
-            /d:sonar.cs.cobertura.reportsPaths="$CS_PATHS" \
-            /d:sonar.javascript.lcov.reportPaths="$JS_PATHS" \
-            /d:sonar.python.coverage.reportPaths="$PY_PATHS" \
-            /d:sonar.test.inclusions="$TEST_INCL" \
-            /d:sonar.exclusions="$EXCL"
+          BEGIN_ARGS=(dotnet sonarscanner begin /k:"${{ steps.auth.outputs.project-key }}" /o:"${{ steps.auth.outputs.organization }}" /d:sonar.host.url="https://sonarcloud.io")
+          while IFS='=' read -r key value; do
+            [ -z "$key" ] && continue
+            case "$key" in \#*) continue ;; esac
+            [ -z "$value" ] && continue
+            BEGIN_ARGS+=(/d:"$key=$value")
+          done < sonar-project.properties
+          echo "Running: ${BEGIN_ARGS[*]}"
+          "${BEGIN_ARGS[@]}"
 
       - name: Build .NET solution
         run: dotnet build MemoryWell.slnx --no-restore
