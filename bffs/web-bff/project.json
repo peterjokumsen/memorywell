@@ -3,12 +3,12 @@
   "name": "MemoryWell.WebBff",
   "tags": ["platform:dotnet"],
   "targets": {
+    "build": {
+      "executor": "@memorywell/api-plugin:build",
+      "dependsOn": ["^build"]
+    },
     "lint": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "dotnet format --verify-no-changes",
-        "cwd": "{projectRoot}"
-      }
+      "executor": "@memorywell/api-plugin:lint"
     }
   }
 }

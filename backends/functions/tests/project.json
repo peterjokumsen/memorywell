@@ -3,12 +3,16 @@
   "name": "MemoryWell.Functions.Tests",
   "tags": ["platform:dotnet"],
   "targets": {
+    "build": {
+      "executor": "@memorywell/api-plugin:build",
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "executor": "@memorywell/api-plugin:test",
+      "dependsOn": ["build", "^build"]
+    },
     "lint": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "dotnet format --verify-no-changes",
-        "cwd": "{projectRoot}"
-      }
+      "executor": "@memorywell/api-plugin:lint"
     }
   }
 }

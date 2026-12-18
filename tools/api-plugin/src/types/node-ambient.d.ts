@@ -16,4 +16,8 @@ declare module 'node:os' {
   export function tmpdir(): string;
 }
 
+declare module 'node:child_process' {
+  export function spawn(...args: any[]): any;
+}
+
 declare const process: any;
