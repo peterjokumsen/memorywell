@@ -37,39 +37,54 @@ def _truncate_cmd(cmd: list) -> str:
     return f"running: {text}"
 
 
+_SUCCEEDED = "Succeeded\n"
+
+
+def _dry_run_group_stdout(cmd: list, text: str) -> str:
+    # Resource group name from --name, when present.
+    name = ""
+    for i, c in enumerate(cmd):
+        if c == "--name" and i + 1 < len(cmd):
+            name = cmd[i + 1]
+    if "provisioningState" in text:
+        return _SUCCEEDED
+    if "--query" in cmd and "name" in text:
+        return f"{name}\n" if name else "rg-mock\n"
+    return _SUCCEEDED
+
+
+def _dry_run_functionapp_stdout(text: str) -> str:
+    if "state" in text:
+        return "Running\n"
+    if "defaultHostName" in text:
+        return "func-mock.azurewebsites.net\n"
+    return "Running\n"
+
+
+def _dry_run_deployment_stdout(text: str) -> str:
+    if "registryName" in text or "loginServer" in text:
+        return "acrmemwell\tacrmemwell.azurecr.io\n"
+    if "outputs" in text:
+        # Match expected field count when possible; default 2.
+        return "mock\tmock\n"
+    if "provisioningState" in text or "properties.provisioningState" in text:
+        return _SUCCEEDED
+    if "properties.error" in text:
+        return "{}\n"
+    return _SUCCEEDED
+
+
 def _dry_run_stdout(cmd: list) -> str:
-    text = " ".join(str(c) for c in cmd)
     # Plausible mock outputs so dry runs exercise more of the flow.
+    text = " ".join(str(c) for c in cmd)
     if "which" in cmd:
         return "/usr/bin/func\n"
     if "group" in cmd and "show" in cmd:
-        # resource group name from --name
-        name = ""
-        for i, c in enumerate(cmd):
-            if c == "--name" and i + 1 < len(cmd):
-                name = cmd[i + 1]
-        if "provisioningState" in text:
-            return "Succeeded\n"
-        if "--query" in cmd and "name" in text:
-            return f"{name}\n" if name else "rg-mock\n"
-        return "Succeeded\n"
+        return _dry_run_group_stdout(cmd, text)
     if "functionapp" in cmd and "show" in cmd:
-        if "state" in text:
-            return "Running\n"
-        if "defaultHostName" in text:
-            return "func-mock.azurewebsites.net\n"
-        return "Running\n"
+        return _dry_run_functionapp_stdout(text)
     if "deployment" in cmd and "show" in cmd:
-        if "registryName" in text or "loginServer" in text:
-            return "acrmemwell\tacrmemwell.azurecr.io\n"
-        if "outputs" in text:
-            # Match expected field count when possible; default 2.
-            return "mock\tmock\n"
-        if "provisioningState" in text or "properties.provisioningState" in text:
-            return "Succeeded\n"
-        if "properties.error" in text:
-            return "{}\n"
-        return "Succeeded\n"
+        return _dry_run_deployment_stdout(text)
     if "ad" in cmd and "signed-in-user" in cmd:
         return "00000000-0000-0000-0000-000000000000\n"
     return ""

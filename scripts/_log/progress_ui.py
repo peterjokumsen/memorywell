@@ -77,19 +77,24 @@ class _ProgressHandle:
 
 
 class _NullProgressHandle:
+    """No-op handle used when no Rich progress bar is active."""
+
     def __init__(self) -> None:
         self._description = ""
 
     def set_description(self, text: str) -> None:
         self._description = text
 
-    def advance(self, n: int = 1) -> None:
+    def advance(self, *_args) -> None:
+        # No Rich task exists, so there is nothing to advance.
         pass
 
-    def add_task(self, description: str, total=None):
+    def add_task(self, *_args, **_kwargs):
+        # No Rich task exists, so there is nothing to create.
         return None
 
-    def remove_task(self, task_id) -> None:
+    def remove_task(self, *_args) -> None:
+        # No Rich task exists, so there is nothing to remove.
         pass
 
 
@@ -99,8 +104,10 @@ def progress_wait(msg: str):
     if active is not None and not isinstance(active, _NullProgressHandle):
         prev = active._description
         active.set_description(msg)
-        yield active
-        active.set_description(prev)
+        try:
+            yield active
+        finally:
+            active.set_description(prev)
         return
     if _progress_tty():
         progress = Progress(
