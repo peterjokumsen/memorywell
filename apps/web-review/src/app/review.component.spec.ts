@@ -192,6 +192,15 @@ describe('ReviewComponent', () => {
       await component.editReason(component.flags()[0]);
       expect(patch).not.toHaveBeenCalled();
     });
+
+    it('shows an error when the reason patch fails', async () => {
+      component.flags.set([memoryFlag]);
+      mockDialogResult('New reason');
+      vi.spyOn(defaultBffClient, 'patch').mockRejectedValue(new Error('patch failed'));
+      await component.editReason(component.flags()[0]);
+      expect(component.error()).toContain('Failed to update flag reason');
+      expect(component.flags()[0].reason).toBe('Possible sensitive detail');
+    });
   });
 
   describe('alias actions', () => {
@@ -283,6 +292,52 @@ describe('ReviewComponent', () => {
       await component.rejectAlias(component.flags()[0]);
       expect(update).not.toHaveBeenCalled();
     });
+
+    it('does nothing when an alias request lacks apply details', async () => {
+      component.flags.set([{ ...aliasFlag, contributorId: undefined }]);
+      const patch = vi.spyOn(defaultBffClient, 'patch').mockResolvedValue({});
+      await component.applyAlias(component.flags()[0]);
+      expect(patch).not.toHaveBeenCalled();
+    });
+
+    it('rolls the status back and shows an error when rejecting fails', async () => {
+      component.flags.set([aliasFlag]);
+      mockDialogResult(true);
+      vi.spyOn(defaultBffClient, 'updateFlagStatus').mockRejectedValue(new Error('nope'));
+      await component.rejectAlias(component.flags()[0]);
+      expect(component.flags()[0].status).toBe('pending');
+      expect(component.error()).toContain('Failed to reject alias request');
+    });
+
+    it('reports a partial rollback failure', async () => {
+      component.flags.set([aliasFlag]);
+      vi.spyOn(defaultBffClient, 'listContributors').mockResolvedValue([
+        { id: 'contrib-1', displayAlias: 'Auntie' } as Contributor,
+      ]);
+      vi.spyOn(defaultBffClient, 'patch').mockResolvedValue({});
+      vi.spyOn(defaultBffClient, 'create').mockResolvedValue({ id: 'history-1' });
+      vi.spyOn(defaultBffClient, 'delete').mockRejectedValue(new Error('rollback failed'));
+      vi.spyOn(defaultBffClient, 'updateFlagStatus').mockRejectedValue(new Error('write failed'));
+      await component.applyAlias(component.flags()[0]);
+      expect(component.error()).toContain('Some changes could not be rolled back');
+    });
+  });
+
+  describe('status labels', () => {
+    it('labels each status for memory and alias flags', () => {
+      expect(component.statusLabel({ ...memoryFlag, status: 'approved' })).toBe('Approved');
+      expect(component.statusLabel({ ...aliasFlag, status: 'approved' })).toBe('Applied');
+      expect(component.statusLabel({ ...memoryFlag, status: 'dismissed' })).toBe('Dismissed');
+      expect(component.statusLabel({ ...aliasFlag, status: 'dismissed' })).toBe('Rejected');
+      expect(component.statusLabel({ ...memoryFlag, status: 'hidden' })).toBe('Hidden');
+      expect(component.statusLabel(memoryFlag)).toBe('Pending');
+    });
+
+    it('tracks busy flags', () => {
+      expect(component.isBusy(memoryFlag)).toBe(false);
+      component.busyIds.set(new Set([memoryFlag.id]));
+      expect(component.isBusy(memoryFlag)).toBe(true);
+    });
   });
 
   describe('template', () => {
@@ -345,6 +400,83 @@ describe('ReviewComponent', () => {
       await component.resolveMemory(component.flags()[0], 'approved');
       fixture.detectChanges();
       expect(fixture.nativeElement.textContent).toContain('write failed');
+    });
+
+    it('approves from the template action', async () => {
+      mockLoad([memoryFlag]);
+      await render();
+      const update = mockFlagUpdate();
+      const approve = fixture.nativeElement.querySelector(
+        '[aria-label="Approve memory flag from Gaga"]',
+      ) as HTMLButtonElement;
+      approve.click();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(update).toHaveBeenCalledWith('f1', 'approved');
+    });
+
+    it('wires the edit, dismiss and hide actions from the template', async () => {
+      mockLoad([memoryFlag]);
+      await render();
+      const update = vi
+        .spyOn(defaultBffClient, 'updateFlagStatus')
+        .mockRejectedValue(new Error('nope'));
+      vi.spyOn(defaultBffClient, 'patch').mockResolvedValue({});
+      const open = vi
+        .spyOn(dialog, 'open')
+        .mockReturnValueOnce({
+          afterClosed: () => of('Better reason'),
+        } as unknown as ReturnType<MatDialog['open']>)
+        .mockReturnValue({
+          afterClosed: () => of(true),
+        } as unknown as ReturnType<MatDialog['open']>);
+      const click = (label: string): void => {
+        (
+          fixture.nativeElement.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement
+        ).click();
+      };
+
+      click('Edit reason for memory flag from Gaga');
+      await new Promise((resolve) => setTimeout(resolve));
+      click('Dismiss memory flag from Gaga');
+      await new Promise((resolve) => setTimeout(resolve));
+      click('Hide memory flag from Gaga');
+      await new Promise((resolve) => setTimeout(resolve));
+
+      expect(open).toHaveBeenCalledTimes(3);
+      expect(update).toHaveBeenCalledWith('f1', 'dismissed');
+      expect(update).toHaveBeenCalledWith('f1', 'hidden');
+    });
+
+    it('asks for confirmation when rejecting from the template', async () => {
+      mockLoad([aliasFlag]);
+      await render();
+      mockDialogResult(false);
+      const reject = fixture.nativeElement.querySelector(
+        '[aria-label="Reject alias request from Auntie"]',
+      ) as HTMLButtonElement;
+      reject.click();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(dialog.open).toHaveBeenCalled();
+    });
+
+    it('applies an alias from the template action', async () => {
+      mockLoad([aliasFlag]);
+      await render();
+      vi.spyOn(defaultBffClient, 'listContributors').mockResolvedValue([
+        { id: 'contrib-1', displayAlias: 'Auntie' } as Contributor,
+      ]);
+      const patch = vi.spyOn(defaultBffClient, 'patch').mockResolvedValue({});
+      vi.spyOn(defaultBffClient, 'create').mockResolvedValue({ id: 'history-1' });
+      const update = vi
+        .spyOn(defaultBffClient, 'updateFlagStatus')
+        .mockResolvedValue({ ...aliasFlag, status: 'approved' });
+      const apply = fixture.nativeElement.querySelector(
+        '[aria-label="Apply alias Aunt for Auntie"]',
+      ) as HTMLButtonElement;
+      apply.click();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(patch).toHaveBeenCalledWith('contributors', 'contrib-1', { displayAlias: 'Aunt' });
+      expect(update).toHaveBeenCalledWith('f2', 'approved');
     });
   });
 });
