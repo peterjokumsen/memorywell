@@ -793,8 +793,10 @@ def publish_web(outputs_path: str | None = None) -> int:
             data = json.loads(outputs.read_text())
         except json.JSONDecodeError:
             data = {}
-    storage_account = os.environ.get("MFE_STORAGE_ACCOUNT") or data.get("storage", {}).get(
-        "storageAccountName", ""
+    storage_account = (
+        os.environ.get("MFE_STORAGE_ACCOUNT")
+        or data.get("storage", {}).get("storageAccountName", "")
+        or data.get("foundation", {}).get("storageAccountName", "")
     )
     remotes_base_url = os.environ.get("REMOTES_BASE_URL", "")
     apps_to_deploy = os.environ.get("PUBLISH_APPS", "all")
