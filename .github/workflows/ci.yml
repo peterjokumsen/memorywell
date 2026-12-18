@@ -563,14 +563,14 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import glob, sys
-          expected = [
-              'backends/*/tests/TestResults/**/coverage.cobertura.xml',
-              'bffs/*/tests/TestResults/**/coverage.cobertura.xml',
-              'apps/*/coverage/**/lcov.info',
-              'libs/*/coverage/**/lcov.info',
-              'ts-lib-*/coverage/**/lcov.info',
-              'coverage.xml',
-          ]
+          import configparser, pathlib
+          props = pathlib.Path("sonar-project.properties")
+          expected = []
+          for line in props.read_text().splitlines():
+              if "=" in line and (line.startswith("sonar.cs.cobertura.reportsPaths=")
+                      or line.startswith("sonar.javascript.lcov.reportPaths=")
+                      or line.startswith("sonar.python.coverage.reportPaths=")):
+                  expected.extend(p.strip() for p in line.split("=", 1)[1].split(","))
           missing = [p for p in expected if not glob.glob(p, recursive=True)]
           if missing:
               print('Missing coverage reports:')
