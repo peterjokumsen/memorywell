@@ -1,4 +1,5 @@
 {
-  "name": "@memorywell/web-shell",
+  "name": "web-shell",
+  "version": "0.0.0",
   "private": true
 }

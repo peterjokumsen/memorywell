@@ -1,4 +1,5 @@
 {
-  "name": "@memorywell/web-dashboard",
+  "name": "web-dashboard",
+  "version": "0.0.0",
   "private": true
 }

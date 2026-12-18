@@ -1,4 +1,5 @@
 {
-  "name": "@memorywell/web-admin",
+  "name": "web-admin",
+  "version": "0.0.0",
   "private": true
 }
