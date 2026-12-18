@@ -59,9 +59,13 @@ corresponding Bicep modules; `scripts/publish functions` and
 ## Validation and teardown
 
 - Validate all Bicep and parameter files with `./scripts/validate bicep`.
+- Run read-only resource validation with `./scripts/validate resources`.
+- Provisioning runs preflight checks by default; use `--skip-preflight` to bypass.
+- Post-deploy smoke validation runs automatically; use `--skip-verify` to opt out.
 - `./scripts/teardown` deletes the environment resource group; the shared
   group is retained unless explicitly requested. Key Vault purge behavior is
   documented in the script and [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
+- Use `./scripts/cost` for month-to-date cost visibility.
 - The scheduled GitHub teardown workflow and its OIDC setup are documented in
   [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
 
