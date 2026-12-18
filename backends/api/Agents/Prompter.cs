@@ -67,7 +67,7 @@ public static class Prompter
                 return firstAlias;
         }
 
-        return contributor is IDictionary<string, object?> ? "Contributor" : contributor?.ToString() ?? "";
+        return contributor is IDictionary<string, object?> ? "Contributor" : contributor.ToString()!;
     }
 
     public static bool IsDue(string cadence, DateTimeOffset? lastAt, DateTimeOffset? now = null)
