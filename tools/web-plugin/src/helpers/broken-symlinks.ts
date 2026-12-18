@@ -12,7 +12,15 @@ export function findBrokenSymlinks(directory) {
   }
 
   scan(directory, broken);
-  return broken.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  return broken.sort((left, right) => {
+    if (left < right) {
+      return -1;
+    }
+    if (left > right) {
+      return 1;
+    }
+    return 0;
+  });
 }
 
 function scan(directory, broken) {
