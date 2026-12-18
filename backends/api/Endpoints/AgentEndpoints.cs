@@ -30,7 +30,7 @@ public sealed record PromptRequest
 
 public sealed record PromptResponse(string Question);
 
-public sealed class AgentEndpoints
+public static class AgentEndpoints
 {
     public static void Map(WebApplication app)
     {

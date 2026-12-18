@@ -26,9 +26,9 @@ public sealed class ServiceBusGuardianFunction(ILogger<ServiceBusGuardianFunctio
                 : null;
             logger.LogInformation("guardian scored memory {MemoryId}", memoryId);
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            logger.LogWarning("invalid guardian payload");
+            logger.LogWarning(ex, "invalid guardian payload");
         }
     }
 }

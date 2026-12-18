@@ -20,9 +20,9 @@ public sealed class ServiceBusTranscriptionFunction(ILogger<ServiceBusTranscript
         {
             payload = JsonDocument.Parse(body);
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            logger.LogWarning("invalid transcription payload");
+            logger.LogWarning(ex, "invalid transcription payload");
             return;
         }
 

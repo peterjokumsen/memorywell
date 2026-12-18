@@ -18,6 +18,7 @@ public sealed class UpstreamProxy(
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration) : IUpstreamProxy
 {
+    private const string ApplicationJson = "application/json";
     public async Task<IResult> ForwardAsync(
         string destination,
         string path,
@@ -26,23 +27,25 @@ public sealed class UpstreamProxy(
         CancellationToken cancellationToken,
         QueryString? queryOverride = null)
     {
+#pragma warning disable S1075
         var baseUrl = destination switch
         {
             "services" => configuration["SERVICES_BASE_URL"] ?? "http://localhost:8000",
             "functions" => configuration["FUNCTIONS_BASE_URL"] ?? "http://localhost:7071",
             _ => throw new ArgumentOutOfRangeException(nameof(destination)),
         };
+#pragma warning restore S1075
         var uri = $"{baseUrl.TrimEnd('/')}{path}{queryOverride ?? request.QueryString}";
         using var outbound = new HttpRequestMessage(method, uri);
 
         if (method != HttpMethod.Get
             && method != HttpMethod.Delete
             && method != HttpMethod.Options
-            && request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true)
+            && request.ContentType?.StartsWith(ApplicationJson, StringComparison.OrdinalIgnoreCase) == true)
         {
             using var reader = new StreamReader(request.Body, Encoding.UTF8, leaveOpen: true);
             var body = await reader.ReadToEndAsync(cancellationToken);
-            outbound.Content = new StringContent(body, Encoding.UTF8, "application/json");
+            outbound.Content = new StringContent(body, Encoding.UTF8, ApplicationJson);
         }
 
         using var response = await httpClientFactory.CreateClient(destination)
@@ -52,18 +55,18 @@ public sealed class UpstreamProxy(
 
         var content = await response.Content.ReadAsStringAsync(cancellationToken);
         if (string.IsNullOrEmpty(content))
-            return Results.Content("", "application/json", statusCode: (int)response.StatusCode);
+            return Results.Content("", ApplicationJson, statusCode: (int)response.StatusCode);
 
         try
         {
             using var _ = JsonDocument.Parse(content);
-            return Results.Content(content, "application/json", statusCode: (int)response.StatusCode);
+            return Results.Content(content, ApplicationJson, statusCode: (int)response.StatusCode);
         }
         catch (JsonException)
         {
             return Results.Content(
                 JsonSerializer.Serialize(content),
-                "application/json",
+                ApplicationJson,
                 statusCode: (int)response.StatusCode);
         }
     }
