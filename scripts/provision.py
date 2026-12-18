@@ -579,9 +579,12 @@ def provision_foundation(action: str, ignore_cache: bool = False) -> int:
     if rg_state == "absent":
         run("az", "group", "create", "--name", RG_NAME, "--location", LOCATION)
 
-    info(f"Granting Key Vault write access in {RG_NAME}...")
-    rg_scope = f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RG_NAME}"
-    _grant_kv_write_access(rg_scope)
+    if ENVIRONMENT == "dev":
+        info(f"Granting Key Vault write access in {RG_NAME}...")
+        rg_scope = f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RG_NAME}"
+        _grant_kv_write_access(rg_scope)
+    else:
+        info("Skipping interactive developer Key Vault grant (non-dev environment).")
 
     rc = run_deployment(
         RG_NAME,
