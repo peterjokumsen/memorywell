@@ -63,12 +63,12 @@ def test_main_defaults_to_all_non_tty(monkeypatch):
 
     calls = {}
 
-    def fake_shared(action, bicep_only):
-        calls["shared"] = (action, bicep_only)
+    def fake_shared(action, bicep_only, ignore_cache=False):
+        calls["shared"] = (action, bicep_only, ignore_cache)
         return 0
 
-    def fake_env(action, bicep_only, deployment_mode, only):
-        calls["env"] = (action, bicep_only, deployment_mode, only)
+    def fake_env(action, bicep_only, deployment_mode, only, ignore_cache=False):
+        calls["env"] = (action, bicep_only, deployment_mode, only, ignore_cache)
         return 0
 
     monkeypatch.setattr(provision, "provision_shared", fake_shared)
@@ -99,7 +99,7 @@ def test_interactive_menu_prints_equivalent(monkeypatch, capsys):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     calls = {}
 
-    def fake_shared(action, bicep_only):
+    def fake_shared(action, bicep_only, ignore_cache=False):
         calls["shared"] = True
         return 0
 
