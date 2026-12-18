@@ -240,3 +240,194 @@ def test_foundation_grants_kv_in_dev(monkeypatch):
     rc = p.provision_foundation("create", ignore_cache=True)
     assert rc == 0
     assert calls["grant"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Preflight
+# ---------------------------------------------------------------------------
+
+
+class _R:
+    def __init__(self, returncode=0, stdout=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = ""
+
+
+def test_preflight_ok(monkeypatch):
+    import provision
+
+    monkeypatch.setattr(provision.shutil, "which", lambda tool: "/usr/bin/az")
+    monkeypatch.setattr(provision, "run_capture", lambda *a, **k: _R(0, "sub-id\n"))
+    monkeypatch.setattr(provision, "run", lambda *a, **k: None)
+    assert provision.preflight() == 0
+
+
+def test_preflight_skip():
+    import provision
+
+    assert provision.preflight(skip=True) == 0
+
+
+def test_preflight_missing_base_name(monkeypatch):
+    import provision
+
+    monkeypatch.setattr(provision, "BASE_NAME", "")
+    assert provision.preflight() == 1
+
+
+def test_preflight_missing_subscription(monkeypatch):
+    import provision
+
+    monkeypatch.setattr(provision, "SUBSCRIPTION_ID", "")
+    assert provision.preflight() == 1
+
+
+def test_preflight_missing_tool(monkeypatch):
+    import provision
+
+    monkeypatch.setattr(provision.shutil, "which", lambda tool: None)
+    assert provision.preflight() == 1
+
+
+def test_preflight_not_logged_in(monkeypatch):
+    import provision
+
+    monkeypatch.setattr(provision.shutil, "which", lambda tool: "/usr/bin/az")
+    monkeypatch.setattr(provision, "run_capture", lambda *a, **k: _R(1))
+    assert provision.preflight() == 1
+
+
+# ---------------------------------------------------------------------------
+# Destructive-change confirmation
+# ---------------------------------------------------------------------------
+
+
+def test_confirm_destructive_yes_flag():
+    import provision
+
+    assert provision.confirm_destructive(yes=True) is True
+
+
+def test_confirm_destructive_ci(monkeypatch):
+    import provision
+
+    monkeypatch.setenv("CI", "true")
+    assert provision.confirm_destructive() is True
+
+
+def test_confirm_destructive_non_tty(monkeypatch):
+    import provision
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: False)
+    assert provision.confirm_destructive() is True
+
+
+def test_confirm_destructive_tty_accepts(monkeypatch):
+    import provision
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda *a: "y")
+    assert provision.confirm_destructive() is True
+
+
+def test_confirm_destructive_tty_declines(monkeypatch):
+    import provision
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda *a: "n")
+    assert provision.confirm_destructive() is False
+
+
+def test_confirm_destructive_eof(monkeypatch):
+    import provision
+
+    def boom(*a):
+        raise EOFError
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", boom)
+    assert provision.confirm_destructive() is False
+
+
+def test_analyze_what_if_output_variants():
+    import provision
+
+    assert provision.analyze_what_if_output("") is False
+    assert provision.analyze_what_if_output("+ create rg-x") is False
+    assert provision.analyze_what_if_output("~ modify rg-x") is False
+    assert provision.analyze_what_if_output("- rg-x") is True
+    assert provision.analyze_what_if_output("resource will be DELETE") is True
+
+
+def test_summarize_what_if_drift_filters():
+    import provision
+
+    text = "+ create a\n- delete b\n~ modify c"
+    out = provision.summarize_what_if_drift(text)
+    assert len(out) == 1
+    assert "delete b" in out[0]
+
+
+def test_prompt_destructive_confirmation_no_drift(monkeypatch):
+    import provision
+
+    def boom(*a):
+        raise AssertionError("must not prompt without destructive changes")
+
+    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", boom)
+    assert provision.prompt_destructive_confirmation("+ create only") is True
+
+
+def test_prompt_destructive_confirmation_declines(monkeypatch):
+    import provision
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda *a: "n")
+    assert provision.prompt_destructive_confirmation("- delete rg-x") is False
+
+
+# ---------------------------------------------------------------------------
+# Safe output access / what-if guards
+# ---------------------------------------------------------------------------
+
+
+def test_jq_missing_keys_are_empty():
+    import provision
+
+    assert provision._jq({}, "foundation", "identityId") == ""
+    assert provision._jq({"a": {"b": None}}, "a", "b") == ""
+    assert provision._jq({"a": {"b": "v"}}, "a", "b") == "v"
+
+
+def test_missing_what_if_outputs():
+    import provision
+
+    data = {"foundation": {"identityId": "x"}}
+    assert provision._missing_what_if_outputs(
+        data, ["foundation.identityId", "databases.keyVaultUri"]
+    ) == ["databases.keyVaultUri"]
+
+
+def test_what_if_databases_reports_missing_outputs(monkeypatch):
+    import provision
+
+    monkeypatch.setattr(provision, "deployment_name", lambda: "mw-d-test")
+    monkeypatch.setattr(provision, "_load_outputs", lambda: {})
+    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
+    assert provision.provision_databases("what-if") == 1
+
+
+def test_what_if_containerapp_reports_missing_outputs(monkeypatch):
+    import provision
+
+    monkeypatch.setattr(provision, "deployment_name", lambda: "mw-d-test")
+    monkeypatch.setattr(provision, "_load_outputs", lambda: {})
+    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
+    assert provision.provision_containerapp("what-if") == 1

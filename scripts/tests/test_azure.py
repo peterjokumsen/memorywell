@@ -88,3 +88,42 @@ def test_wait_for_shared_deployment_tty_suppresses_poll_lines(monkeypatch, capsy
     err = capsys.readouterr().err
     assert "Attempt 1/60" not in err
     assert "Attempt 2/60" not in err
+
+
+def test_run_deployment_captures_combined_output(monkeypatch, tmp_path):
+    import _azure
+
+    out = tmp_path / "out"
+    err = tmp_path / "err"
+
+    class FakeProc:
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+    def fake_popen(cmd, stdout=None, stderr=None):
+        # run_deployment opens the temp files itself; write through those handles
+        # the way az would.
+        stdout.write("~ modify rg-x\n- delete rg-y\n")
+        stdout.flush()
+        stderr.write("warning text\n")
+        stderr.flush()
+        return FakeProc()
+
+    monkeypatch.setattr(_azure, "_prepare_tempfiles", lambda: (str(out), str(err)))
+    monkeypatch.setattr(_azure.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(_azure, "LAST_DEPLOYMENT_OUTPUT", "")
+
+    rc = _azure.run_deployment("rg-test", "dep-test", "what-if", "--location", "westeurope")
+    assert rc == 0
+    assert "- delete rg-y" in _azure.LAST_DEPLOYMENT_OUTPUT
+    assert "warning text" in _azure.LAST_DEPLOYMENT_OUTPUT
+
+
+def test_run_deployment_rejects_non_rg_name(capsys):
+    import _azure
+
+    rc = _azure.run_deployment("not-a-rg", "dep")
+    assert rc == 64
+    assert "Expected a resource group name" in capsys.readouterr().err
