@@ -20,7 +20,7 @@
 - Resource definitions: `infra/foundation.bicep`,
   `infra/modules/monitor.bicep`, and `infra/modules/appinsights.bicep`
 - Event and dead-letter behavior: [`EVENTS.md`](EVENTS.md)
-- Logging conventions: `scripts/_log.py` and
+- Logging conventions: `scripts/_log/` and
   `scripts/check logging` (self-check)
 
 Use the active phase brief for observability work that is still planned.

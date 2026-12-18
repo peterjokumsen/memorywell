@@ -165,7 +165,7 @@ jobs:
           VAULT_SOFT_DELETE_WAIT_MINUTES: '10'
         run: |
           set -euo pipefail
-          # `summary` mirrors scripts/_log.py's summary(): append markdown to
+          # `summary` mirrors scripts/_log/console.py's summary(): append markdown to
           # $GITHUB_STEP_SUMMARY (when present) and echo it to stderr.
           summary() {
             if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

@@ -142,10 +142,10 @@ def fetch_deployment_outputs(
     deployment_name: str, query: str, expected_fields: int, max_attempts: int = 10, delay: int = 10
 ) -> str:
     try:
-        from ._log import DRY_RUN as _DRY
+        from ._log import is_dry_run
     except ImportError:
-        from _log import DRY_RUN as _DRY
-    if _DRY:
+        from _log import is_dry_run
+    if is_dry_run():
         if "registryName" in query or "loginServer" in query:
             return "acrmemwell\tacrmemwell.azurecr.io"
         return "\t".join(["mock"] * expected_fields)
@@ -273,10 +273,10 @@ def run_deployment(
         if ctx is not None:
             ctx.__enter__()
         try:
-            from ._log import DRY_RUN as _DRY
+            from ._log import is_dry_run
         except ImportError:
-            from _log import DRY_RUN as _DRY
-        if _DRY:
+            from _log import is_dry_run
+        if is_dry_run():
             try:
                 time.sleep(DRY_RUN_DELAY)
             finally:
