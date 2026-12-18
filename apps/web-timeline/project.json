@@ -9,14 +9,14 @@
       "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/dist/apps/web-timeline"],
       "options": {
-        "command": "npx ng build",
+        "command": "python3 ../../scripts/check_web_deps.py && npx ng build",
         "cwd": "apps/web-timeline"
       }
     },
     "serve": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "npx ng serve --port 4202",
+        "command": "python3 ../../scripts/check_web_deps.py && npx ng serve --port 4202",
         "cwd": "apps/web-timeline"
       }
     },

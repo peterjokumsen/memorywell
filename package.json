@@ -14,6 +14,7 @@
     "dev:all": "concurrently -n cosmos,azurite,bff,web \"pnpm dev:cosmos\" \"pnpm dev:azurite\" \"pnpm dev:bff\" \"pnpm dev:web\"",
     "build:web": "pnpm exec nx run-many -t build -p web-shell,web-dashboard,web-timeline,web-capture,web-chat,web-review,web-admin,web-admin-invite-claim",
     "test:web": "pnpm exec nx run-many -t test -p ts-lib-domain,ts-lib-api-client,web-lib-auth,web-lib-ui,web-shell,web-dashboard,web-timeline,web-capture,web-chat,web-review,web-admin,web-admin-invite-claim",
+    "check:web-deps": "python3 scripts/check_web_deps.py",
     "docs:dup": "jscpd docs --min-lines 10 --min-tokens 50"
   },
   "dependencies": {

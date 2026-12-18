@@ -33,3 +33,24 @@ has build, test, and lint targets.
 
 Package manager and Nx target defaults are configured in the root
 `package.json`, `pnpm-workspace.yaml`, and `nx.json`.
+
+## Web build preflight and stale legacy directories
+
+Angular apps use Native Federation, which scans directories under `apps/` for
+barrel files during `build` and `serve`. Broken symlinks under `apps/` (often
+leftover `node_modules` from the pre-Native-Federation `apps/web` or
+`apps/web-angular` directories) make that scan fail with an error such as:
+
+```text
+FsPath: .../apps/web/node_modules/@testing-library/jest-dom does not exist
+```
+
+Each web project's `build` and `serve` targets run
+`scripts/check_web_deps.py` before Angular starts. Run it directly with
+`pnpm check:web-deps`.
+
+If it reports broken symlinks:
+
+- For stale legacy directories, move any files you still need (for example
+  `.env`) out, then remove the stale directory (`apps/web`, `apps/web-angular`).
+- Otherwise run `pnpm install` to refresh workspace links.
