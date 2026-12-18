@@ -29,7 +29,6 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _azure  # noqa: E402
-
 from _azure import (  # noqa: E402
     fetch_deployment_outputs,
     run_deployment,
