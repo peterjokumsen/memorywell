@@ -8,17 +8,19 @@ public sealed record EntityDefinition(
 
 public static class BffEntities
 {
+    private const string HouseholdIdField = "householdId";
+    private const string ChronicleIdField = "chronicleId";
     public static readonly IReadOnlyList<EntityDefinition> All =
     [
         new("households", "id", ["name"], new Dictionary<string, object?>()),
-        new("chronicles", "householdId", ["name", "householdId"], new Dictionary<string, object?>()),
-        new("contributors", "householdId", ["name", "householdId"], new Dictionary<string, object?>()),
-        new("invites", "householdId", ["householdId"], new Dictionary<string, object?>()),
-        new("prompts", "chronicleId", ["chronicleId"], new Dictionary<string, object?>()),
-        new("memories", "chronicleId", ["chronicleId"], new Dictionary<string, object?>()),
-        new("transcripts", "chronicleId", ["chronicleId"], new Dictionary<string, object?>()),
-        new("flags", "chronicleId", ["chronicleId"], new Dictionary<string, object?>()),
-        new("aliasHistory", "chronicleId", ["chronicleId"], new Dictionary<string, object?>()),
+        new("chronicles", HouseholdIdField, ["name", HouseholdIdField], new Dictionary<string, object?>()),
+        new("contributors", HouseholdIdField, ["name", HouseholdIdField], new Dictionary<string, object?>()),
+        new("invites", HouseholdIdField, [HouseholdIdField], new Dictionary<string, object?>()),
+        new("prompts", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
+        new("memories", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
+        new("transcripts", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
+        new("flags", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
+        new("aliasHistory", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
     ];
 
     public static EntityDefinition Get(string name) =>

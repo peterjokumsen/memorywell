@@ -8,6 +8,7 @@ namespace MemoryWell.WebBff.Services;
 
 public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
 {
+    private const string ChronicleIdPath = "/chronicleId";
     private static readonly IReadOnlyDictionary<string, string> PartitionKeyPaths =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -15,11 +16,11 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
             ["chronicles"] = "/householdId",
             ["contributors"] = "/householdId",
             ["invites"] = "/householdId",
-            ["prompts"] = "/chronicleId",
-            ["memories"] = "/chronicleId",
-            ["transcripts"] = "/chronicleId",
-            ["flags"] = "/chronicleId",
-            ["aliasHistory"] = "/chronicleId",
+            ["prompts"] = ChronicleIdPath,
+            ["memories"] = ChronicleIdPath,
+            ["transcripts"] = ChronicleIdPath,
+            ["flags"] = ChronicleIdPath,
+            ["aliasHistory"] = ChronicleIdPath,
         };
 
     private readonly CosmosClient? _client;
@@ -42,10 +43,12 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
             // The Linux Cosmos emulator's direct TCP endpoints fail TLS negotiation;
             // Gateway mode keeps local emulator calls on the trusted HTTPS endpoint.
             options.ConnectionMode = ConnectionMode.Gateway;
+#pragma warning disable S4830
             options.HttpClientFactory = () => new HttpClient(new HttpClientHandler
             {
                 ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
             });
+#pragma warning restore S4830
         }
 
         var key = configuration["COSMOS_KEY"];

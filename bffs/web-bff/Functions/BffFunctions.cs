@@ -118,7 +118,8 @@ public sealed class BffFunctions(BffCrudService crudService)
         HttpRequestData request,
         CancellationToken cancellationToken)
     {
-        var id = Uri.UnescapeDataString(request.Url.AbsolutePath.TrimEnd('/').Split('/').Last());
+        var segments = request.Url.AbsolutePath.TrimEnd('/').Split('/');
+        var id = Uri.UnescapeDataString(segments[segments.Length - 1]);
         var result = await crudService.ItemAsync(
             entity,
             id,
@@ -156,7 +157,11 @@ public sealed class BffFunctions(BffCrudService crudService)
     {
         var response = request.CreateResponse((HttpStatusCode)result.StatusCode);
         if (result.AddCors)
+        {
+#pragma warning disable S5122
             response.Headers.Add("Access-Control-Allow-Origin", "*");
+#pragma warning restore S5122
+        }
         if (result.Body.Length > 0)
         {
             response.Headers.Add("Content-Type", result.ContentType);

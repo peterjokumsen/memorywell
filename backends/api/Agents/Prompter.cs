@@ -23,6 +23,10 @@ public static class Prompter
 
     public static IReadOnlyList<ChatMessage> BuildPrompt(PromptContext context)
     {
+        var memoriesText = context.Memories is { Count: > 0 }
+            ? string.Join("\n", context.Memories.Select(memory => $"- {memory}"))
+            : "(none)";
+
         var user = context.Mode == "followup" && context.NewMemory is not null
             ? $"Contributor alias: {context.Alias}\n"
                 + $"Chronicle: {context.ChronicleId}\n"
@@ -31,9 +35,7 @@ public static class Prompter
             : $"Contributor alias: {context.Alias}\n"
                 + $"Chronicle: {context.ChronicleId}\n"
                 + "Relevant memories:\n"
-                + (context.Memories is { Count: > 0 }
-                    ? string.Join("\n", context.Memories.Select(memory => $"- {memory}"))
-                    : "(none)")
+                + memoriesText
                 + "\nAsk one short question that invites a new memory.";
 
         return [new ChatMessage("system", Persona.Get(context.Persona)), new ChatMessage("user", user)];
@@ -43,24 +45,26 @@ public static class Prompter
 
     public static string GetAlias(object? contributor, string chronicleId)
     {
-        if (contributor is IReadOnlyDictionary<string, object?> dictionary
-            && dictionary.TryGetValue("displayAlias", out var aliases))
+        if (contributor is not IReadOnlyDictionary<string, object?> dictionary
+            || !dictionary.TryGetValue("displayAlias", out var aliases))
         {
-            if (aliases is IReadOnlyDictionary<string, string> readOnlyAliases)
-            {
-                if (readOnlyAliases.TryGetValue(chronicleId, out var exactAlias))
-                    return exactAlias;
-                if (readOnlyAliases.Values.FirstOrDefault() is { } firstAlias)
-                    return firstAlias;
-            }
+            return contributor is IDictionary<string, object?> ? "Contributor" : contributor?.ToString() ?? "";
+        }
 
-            if (aliases is IDictionary<string, string> mutableAliases)
-            {
-                if (mutableAliases.TryGetValue(chronicleId, out var exactAlias))
-                    return exactAlias;
-                if (mutableAliases.Values.FirstOrDefault() is { } firstAlias)
-                    return firstAlias;
-            }
+        if (aliases is IReadOnlyDictionary<string, string> readOnlyAliases)
+        {
+            if (readOnlyAliases.TryGetValue(chronicleId, out var exactAlias))
+                return exactAlias;
+            if (readOnlyAliases.Values.FirstOrDefault() is { } firstAlias)
+                return firstAlias;
+        }
+
+        if (aliases is IDictionary<string, string> mutableAliases)
+        {
+            if (mutableAliases.TryGetValue(chronicleId, out var exactAlias))
+                return exactAlias;
+            if (mutableAliases.Values.FirstOrDefault() is { } firstAlias)
+                return firstAlias;
         }
 
         return contributor is IDictionary<string, object?> ? "Contributor" : contributor?.ToString() ?? "";

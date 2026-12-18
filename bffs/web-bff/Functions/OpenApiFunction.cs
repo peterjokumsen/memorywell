@@ -21,17 +21,20 @@ public sealed class OpenApiFunction
 
 public static class OpenApiContract
 {
+    private const string HouseholdIdField = "householdId";
+    private const string ChronicleIdField = "chronicleId";
+    private const string StringType = "string";
     private static readonly IReadOnlyList<(string Name, string[] Required)> Entities =
     [
         ("households", ["name"]),
-        ("chronicles", ["name", "householdId"]),
-        ("contributors", ["name", "householdId"]),
-        ("invites", ["householdId"]),
-        ("prompts", ["chronicleId"]),
-        ("memories", ["chronicleId"]),
-        ("transcripts", ["chronicleId"]),
-        ("flags", ["chronicleId"]),
-        ("aliasHistory", ["chronicleId"]),
+        ("chronicles", ["name", HouseholdIdField]),
+        ("contributors", ["name", HouseholdIdField]),
+        ("invites", [HouseholdIdField]),
+        ("prompts", [ChronicleIdField]),
+        ("memories", [ChronicleIdField]),
+        ("transcripts", [ChronicleIdField]),
+        ("flags", [ChronicleIdField]),
+        ("aliasHistory", [ChronicleIdField]),
     ];
 
     public static string Build()
@@ -44,14 +47,14 @@ public static class OpenApiContract
             var routeName = ToKebabCase(name);
             var properties = new Dictionary<string, object>
             {
-                ["id"] = new { type = "string" },
-                ["createdAt"] = new { type = "string", format = "date-time" },
-                ["updatedAt"] = new { type = "string", format = "date-time" },
+                ["id"] = new { type = StringType },
+                ["createdAt"] = new { type = StringType, format = "date-time" },
+                ["updatedAt"] = new { type = StringType, format = "date-time" },
                 ["isDeleted"] = new { type = "boolean" },
-                ["deletedAt"] = new { type = "string", format = "date-time", nullable = true },
+                ["deletedAt"] = new { type = StringType, format = "date-time", nullable = true },
             };
             foreach (var field in required)
-                properties.TryAdd(field, new { type = "string" });
+                properties.TryAdd(field, new { type = StringType });
 
             schemas[schemaName] = new
             {
@@ -98,7 +101,7 @@ public static class OpenApiContract
                     name = "id",
                     @in = "path",
                     required = true,
-                    schema = new { type = "string" },
+                    schema = new { type = StringType },
                 },
             };
             paths[itemPath] = new Dictionary<string, object>
@@ -153,14 +156,14 @@ public static class OpenApiContract
 
     private static object[] ListParameters() =>
     [
-        QueryParameter("householdId"),
-        QueryParameter("chronicleId"),
+        QueryParameter(HouseholdIdField),
+        QueryParameter(ChronicleIdField),
         QueryParameter("contributorId"),
         QueryParameter("includeDeleted"),
     ];
 
     private static object QueryParameter(string name) =>
-        new { name, @in = "query", schema = new { type = "string" } };
+        new { name, @in = "query", schema = new { type = StringType } };
 
     private static object ItemRequestBody(string schemaName) =>
         new
