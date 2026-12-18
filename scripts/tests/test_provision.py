@@ -182,8 +182,6 @@ def test_skip_verify_propagates_and_skips_validation(monkeypatch):
 
 
 def test_foundation_skips_kv_grant_in_prod(monkeypatch):
-    import provision
-
     monkeypatch.setenv("ENVIRONMENT", "prod")
     # reload module constants
     for m in ("_common", "provision"):
@@ -214,8 +212,6 @@ def test_foundation_skips_kv_grant_in_prod(monkeypatch):
 
 
 def test_foundation_grants_kv_in_dev(monkeypatch):
-    import provision
-
     monkeypatch.setenv("ENVIRONMENT", "dev")
     for m in ("_common", "provision"):
         sys.modules.pop(m, None)
