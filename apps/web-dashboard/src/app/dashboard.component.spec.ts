@@ -89,7 +89,7 @@ describe('DashboardComponent', () => {
         { ...memory, id: '2', date: '2026-01-01' },
       ]);
       component.visibleCount.set(1);
-      expect(component.recentMemories().length).toBe(1);
+      expect(component.recentMemories()).toHaveLength(1);
       expect(component.recentMemories()[0].id).toBe('1');
       expect(component.hasMore()).toBe(true);
     });
@@ -121,7 +121,7 @@ describe('DashboardComponent', () => {
       });
       await component.loadHousehold('h1');
       expect(component.pendingReviews()).toBe(1);
-      expect(component.session.chronicles().length).toBe(1);
+      expect(component.session.chronicles()).toHaveLength(1);
     });
 
     it('does not count pending reviews for non-owners', async () => {
@@ -173,7 +173,7 @@ describe('DashboardComponent', () => {
     it('renders a chronicle card per chronicle', async () => {
       mockClient();
       await render();
-      expect(fixture.nativeElement.querySelectorAll('mw-chronicle-card').length).toBe(1);
+      expect(fixture.nativeElement.querySelectorAll('mw-chronicle-card')).toHaveLength(1);
       expect(fixture.nativeElement.textContent).toContain('Child');
     });
 
