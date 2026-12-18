@@ -1,0 +1,76 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import type { Memory } from '@memorywell/ts-lib-domain';
+import { RecentActivityFeedComponent } from './recent-activity-feed.component';
+
+describe('RecentActivityFeedComponent', () => {
+  let fixture: ComponentFixture<RecentActivityFeedComponent>;
+  let component: RecentActivityFeedComponent;
+
+  const memory = {
+    id: 'm1',
+    chronicleId: 'c1',
+    authorName: 'A',
+    authorAlias: 'Nana',
+    authorRelation: 'x',
+    date: '2026-01-01',
+    text: 'First steps',
+    milestoneChapter: 'Toddler years',
+  } as Memory;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [RecentActivityFeedComponent],
+    }).compileComponents();
+    fixture = TestBed.createComponent(RecentActivityFeedComponent);
+    component = fixture.componentInstance;
+  });
+
+  describe('component', () => {
+    it('creates the component', () => {
+      expect(component).toBeTruthy();
+    });
+  });
+
+  describe('template', () => {
+    it('shows a loading message while loading', () => {
+      fixture.componentRef.setInput('loading', true);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('Loading activity');
+    });
+
+    it('renders the empty state when there are no memories', () => {
+      fixture.componentRef.setInput('memories', []);
+      fixture.componentRef.setInput('loading', false);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('No memories yet');
+    });
+
+    it('renders memory alias, date, text, and milestone', () => {
+      fixture.componentRef.setInput('memories', [memory]);
+      fixture.detectChanges();
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('Nana');
+      expect(text).toContain('2026-01-01');
+      expect(text).toContain('First steps');
+      expect(text).toContain('Toddler years');
+    });
+
+    it('hides the show more button when there is nothing more', () => {
+      fixture.componentRef.setInput('memories', [memory]);
+      fixture.componentRef.setInput('hasMore', false);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain('Show more');
+    });
+
+    it('emits showMore when the Show more button is clicked', () => {
+      fixture.componentRef.setInput('memories', [memory]);
+      fixture.componentRef.setInput('hasMore', true);
+      fixture.detectChanges();
+      let emitted = 0;
+      component.showMore.subscribe(() => emitted++);
+      const button: HTMLButtonElement = fixture.nativeElement.querySelector('.show-more');
+      button.click();
+      expect(emitted).toBe(1);
+    });
+  });
+});
