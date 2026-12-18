@@ -73,6 +73,7 @@ jobs:
             if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
               pnpm exec nx format:check --all
             else
+              echo "Running: pnpm exec nx format:check --base=... --head=..."
               pnpm exec nx format:check --base="$BASE" --head="${{ github.event.pull_request.head.sha }}"
             fi
           else
@@ -117,6 +118,7 @@ jobs:
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             BASE="HEAD~1"
           fi
+          echo "Running: pnpm exec nx affected -t lint build ..."
           pnpm exec nx affected -t lint build \
             --base="$BASE" --head=HEAD \
             --exclude='*,!tag:platform:dotnet' \
@@ -130,6 +132,7 @@ jobs:
             if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
               BASE="HEAD~1"
             fi
+            echo "Running: pnpm exec nx affected -t test ..."
             pnpm exec nx affected -t test \
               --base="$BASE" --head=HEAD \
               --exclude='*,!tag:platform:dotnet' \
@@ -236,6 +239,7 @@ jobs:
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             BASE="HEAD~1"
           fi
+          echo "Running: pnpm exec nx affected -t lint build ..."
           pnpm exec nx affected -t lint build \
             --base="$BASE" --head=HEAD \
             --exclude='*,!tag:platform:angular'
@@ -248,6 +252,7 @@ jobs:
             if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
               BASE="HEAD~1"
             fi
+            echo "Running: pnpm exec nx affected -t test:coverage ..."
             pnpm exec nx affected -t test:coverage \
               --base="$BASE" --head=HEAD \
               --exclude='*,!tag:platform:angular'
@@ -305,6 +310,7 @@ jobs:
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             BASE="HEAD~1"
           fi
+          echo "Running: pnpm exec nx affected -t lint build ..."
           pnpm exec nx affected -t lint build \
             --base="$BASE" --head=HEAD \
             --exclude='*,!tag:platform:agnostic'
@@ -317,6 +323,7 @@ jobs:
             if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
               BASE="HEAD~1"
             fi
+            echo "Running: pnpm exec nx affected -t test:coverage ..."
             pnpm exec nx affected -t test:coverage \
               --base="$BASE" --head=HEAD \
               --exclude='*,!tag:platform:agnostic'
