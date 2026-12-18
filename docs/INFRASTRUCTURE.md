@@ -34,6 +34,14 @@ it as an existing group.
 4. `scripts/provision env` writes deployment outputs to the ignored
    `.provision-outputs.json`; subsequent publish scripts consume those outputs.
 
+Provisioning caches successful step results under
+`~/.cache/memorywell/memorywell-<base>-<env>-provision-cache.json` (override
+with `PROVISION_CACHE_FILE`). Re-runs skip steps whose templates are unchanged
+and whose resource group still exists, printing `[cache-hit]`. Use
+`--ignore-cache` (aliases `--no-cache`, `--skip-cache`, `--force`) or set
+`IGNORE_PROVISION_CACHE=1` to force a full re-run. Caching is bypassed for
+`--action what-if` and `--bicep-only`.
+
 `scripts/provision env` provisions the foundation, databases, Functions/BFF,
 Event Grid, and Container Apps/SWA layers, and publishes the containers,
 Functions, BFF, and web projects on a normal create run. `scripts/provision` first provisions
