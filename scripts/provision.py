@@ -308,6 +308,51 @@ confirm_destructive_changes = confirm_destructive
 require_confirmation = confirm_destructive
 
 
+def analyze_what_if_output(text: str) -> bool:
+    """Return True if the what-if output contains destructive changes."""
+    if not text:
+        return False
+    lowered = text.lower()
+    if "delete" in lowered:
+        return True
+    # Azure what-if uses '-' for delete and '~' for modify; '+' for create.
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("-") and "delete" not in stripped.lower():
+            # A leading '-' resource line indicates a removal in what-if output.
+            return True
+    return False
+
+
+def has_destructive_changes(text: str) -> bool:
+    return analyze_what_if_output(text)
+
+
+def summarize_what_if_drift(text: str) -> list[str]:
+    """Return the subset of what-if lines describing destructive changes."""
+    out = []
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if "delete" in s.lower() or s.startswith("-"):
+            out.append(s)
+    return out
+
+
+def prompt_destructive_confirmation(text: str, yes: bool = False) -> bool:
+    """Prompt on TTY unless --yes/CI/non-interactive."""
+    if yes or os.environ.get("CI") == "true" or not sys.stdin.isatty():
+        return True
+    summary = summarize_what_if_drift(text)
+    if not summary:
+        return True
+    info("Destructive changes detected:")
+    for line in summary:
+        warn(f"  {line}")
+    return confirm_destructive(yes=yes)
+
+
 def _run_az_account_set() -> None:
     run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
 

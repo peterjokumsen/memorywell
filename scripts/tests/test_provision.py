@@ -107,3 +107,30 @@ def test_interactive_menu_prints_equivalent(monkeypatch, capsys):
     rc = provision.main([])
     assert rc == 0
     assert "shared" in calls
+
+
+# ---------------------------------------------------------------------------
+# Destructive-change detection
+# ---------------------------------------------------------------------------
+
+
+def test_analyze_what_if_output_delete():
+    import provision
+
+    assert provision.analyze_what_if_output("Resource will be Delete") is True
+    assert provision.has_destructive_changes("nothing here") is False
+
+
+def test_summarize_what_if_drift():
+    import provision
+
+    text = "+ create foo\n- delete bar\n~ modify baz"
+    out = provision.summarize_what_if_drift(text)
+    assert any("delete bar" in x.lower() for x in out)
+
+
+def test_prompt_destructive_confirmation_ci(monkeypatch):
+    import provision
+
+    monkeypatch.setenv("CI", "true")
+    assert provision.prompt_destructive_confirmation("delete x", yes=False) is True
