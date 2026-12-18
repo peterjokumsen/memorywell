@@ -211,6 +211,29 @@ def test_seed_cosmos_memory_is_multi_turn_ready(seeded):
         assert field in memory, f"memory missing {field} (schema is multi-turn-ready)"
 
 
+def test_seed_cosmos_writes_pending_flags(seeded):
+    """The review queue needs one pending memory flag and one pending alias
+    request, both carrying the household/chronicle the BFF filters on."""
+    flags = seeded.docs_in("flags")
+    assert len(flags) == 2
+    assert {doc["type"] for doc in flags} == {"memory", "alias"}
+    assert {doc["status"] for doc in flags} == {"pending"}
+    for doc in flags:
+        assert doc["householdId"] == seed.HOUSEHOLD_ID
+        assert doc["chronicleId"] in seed.CHRONICLE_IDS
+        assert doc.get("contributorId")
+    alias_flag = next(doc for doc in flags if doc["type"] == "alias")
+    assert alias_flag.get("requestedAlias")
+
+
+def test_seed_cosmos_writes_alias_history(seeded):
+    history = seeded.docs_in("aliasHistory")
+    assert len(history) == 1
+    assert history[0]["householdId"] == seed.HOUSEHOLD_ID
+    assert history[0].get("previousAlias")
+    assert history[0].get("newAlias")
+
+
 def test_every_seeded_document_is_json_serializable(seeded):
     """No datetime (or any other non-JSON type) may reach an item body.
 
@@ -241,7 +264,7 @@ def test_created_at_is_an_iso_utc_string(seeded):
 
 def test_seed_cosmos_is_idempotent():
     """Running twice leaves identical counts — the read-only verify check."""
-    names = ("households", "chronicles", "contributors", "memories")
+    names = ("households", "chronicles", "contributors", "memories", "flags", "aliasHistory")
     first = FakeCosmosDb(container_names=names)
     seed.seed_cosmos(first)
     counts_first = {name: first.count_in(name) for name in names}
