@@ -176,6 +176,26 @@ def _should_skip_provision(unit: str, fingerprint: str, ignore_cache: bool) -> b
         return False
     if entry.get("fingerprint") != fingerprint:
         return False
+    # Sanity check: ensure the resource group still exists before trusting cache.
+    rg_name = SHARED_RG_NAME if unit == "shared" else RG_NAME
+    check = run_capture(
+        "az",
+        "group",
+        "show",
+        "--name",
+        rg_name,
+        "--query",
+        "name",
+        "-o",
+        "tsv",
+        report_failure=False,
+    )
+    if check.returncode != 0:
+        warn(f"Cache hit for {unit} but resource group {rg_name} is missing; ignoring cache.")
+        cache = _load_provision_cache()
+        cache.pop(unit, None)
+        _save_provision_cache(cache)
+        return False
     success(
         f"Skipping {unit}: previous provision succeeded [cache-hit] (use --ignore-cache to force)."
     )
