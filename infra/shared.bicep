@@ -8,6 +8,7 @@ param baseName string
 param sharedResourceGroupName string
 param budgetAmount int = 50
 param budgetContactEmails array = []
+param deployAcr bool = true
 
 var tags = {
   BaseName: baseName
@@ -22,7 +23,7 @@ resource sharedRg 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   tags: tags
 }
 
-module acr './modules/acr.bicep' = {
+module acr './modules/acr.bicep' = if (deployAcr) {
   name: '${deployment().name}-acr'
   scope: sharedRg
   params: {
@@ -41,5 +42,5 @@ module budget './modules/budget.bicep' = {
   }
 }
 
-output registryName string = acr.outputs.registryName
-output loginServer string = acr.outputs.loginServer
+output registryName string = deployAcr ? (acr.?outputs.registryName ?? '') : ''
+output loginServer string = deployAcr ? (acr.?outputs.loginServer ?? '') : ''
