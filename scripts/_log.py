@@ -388,10 +388,7 @@ def action(msg: str):
             _log_stderr(loading_line)
             yield act
     except BaseException:
-        if tty:
-            _log_stderr(f"{_RED}{_BOLD}{_status_marker('error')}{_RESET} {msg}")
-        else:
-            _log_stderr(f"{_RED}{_BOLD}{_status_marker('error')}{_RESET} {msg}")
+        _log_stderr(f"{_RED}{_BOLD}{_status_marker('error')}{_RESET} {msg}")
         _append_run_log("error", f"{_status_marker('error')} {msg}")
         raise
     finally:

@@ -375,6 +375,47 @@ def provision_shared(action: str, bicep_only: bool, ignore_cache: bool = False) 
 # ---------------------------------------------------------------------------
 # foundation
 # ---------------------------------------------------------------------------
+def _grant_kv_write_access(rg_scope: str) -> None:
+    kv_writer = "Key Vault Secrets Officer"
+    sp_oid = os.environ.get("DEPLOYMENT_SP_OBJECT_ID")
+    if sp_oid:
+        run(
+            "az",
+            "role",
+            "assignment",
+            "create",
+            "--role",
+            kv_writer,
+            "--assignee-object-id",
+            sp_oid,
+            "--assignee-principal-type",
+            "ServicePrincipal",
+            "--scope",
+            rg_scope,
+        )
+    else:
+        debug("DEPLOYMENT_SP_OBJECT_ID not set; skipping the pipeline principal grant.")
+    r2c = run_capture("az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv")
+    human_oid = (r2c.stdout or "").strip() if r2c.returncode == 0 else ""
+    if human_oid:
+        run(
+            "az",
+            "role",
+            "assignment",
+            "create",
+            "--role",
+            kv_writer,
+            "--assignee-object-id",
+            human_oid,
+            "--assignee-principal-type",
+            "User",
+            "--scope",
+            rg_scope,
+        )
+    else:
+        warn("  No signed-in user found; skipping the interactive principal grant.")
+
+
 def provision_foundation(action: str, ignore_cache: bool = False) -> int:
     init_command_log("provision-foundation")
     _foundation_fp = _file_fingerprint([ROOT / "infra" / "foundation.bicep"])
@@ -417,45 +458,8 @@ def provision_foundation(action: str, ignore_cache: bool = False) -> int:
         run("az", "group", "create", "--name", RG_NAME, "--location", LOCATION)
 
     info(f"Granting Key Vault write access in {RG_NAME}...")
-    kv_writer = "Key Vault Secrets Officer"
     rg_scope = f"/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RG_NAME}"
-    sp_oid = os.environ.get("DEPLOYMENT_SP_OBJECT_ID")
-    if sp_oid:
-        run(
-            "az",
-            "role",
-            "assignment",
-            "create",
-            "--role",
-            kv_writer,
-            "--assignee-object-id",
-            sp_oid,
-            "--assignee-principal-type",
-            "ServicePrincipal",
-            "--scope",
-            rg_scope,
-        )
-    else:
-        debug("DEPLOYMENT_SP_OBJECT_ID not set; skipping the pipeline principal grant.")
-    r2c = run_capture("az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv")
-    human_oid = (r2c.stdout or "").strip() if r2c.returncode == 0 else ""
-    if human_oid:
-        run(
-            "az",
-            "role",
-            "assignment",
-            "create",
-            "--role",
-            kv_writer,
-            "--assignee-object-id",
-            human_oid,
-            "--assignee-principal-type",
-            "User",
-            "--scope",
-            rg_scope,
-        )
-    else:
-        warn("  No signed-in user found; skipping the interactive principal grant.")
+    _grant_kv_write_access(rg_scope)
 
     rc = run_deployment(
         RG_NAME,
