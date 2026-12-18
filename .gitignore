@@ -238,6 +238,8 @@ build/bicep/
 # Script command logs (local run history, never commit)
 logs/
 .provision-outputs.json
+.provision-cache.json
+.publish-cache.json
 
 
 .angular

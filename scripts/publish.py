@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -38,11 +39,13 @@ from _common import (
     login_server,
 )
 from _log import (
+    action,
     debug,
     error,
     info,
     init_command_log,
     log_vars,
+    progress_wait,
     run,
     run_capture,
     step,
@@ -51,6 +54,87 @@ from _log import (
 )
 
 OUTPUTS_FILE = ROOT / ".provision-outputs.json"
+PUBLISH_CACHE_FILE = ROOT / ".publish-cache.json"
+
+
+def _dir_fingerprint(path: Path) -> str:
+    h = hashlib.sha256()
+    skip_dirs = {".git", "bin", "obj", "node_modules", "__pycache__", "dist", "out"}
+    if path.is_dir():
+        for p in sorted(path.rglob("*")):
+            if p.is_file() and not any(part in skip_dirs for part in p.relative_to(path).parts):
+                # Only fingerprint source/config files, not build artifacts.
+                src_suffixes = {
+                    ".cs",
+                    ".csproj",
+                    ".json",
+                    ".config",
+                    ".xml",
+                    ".props",
+                    ".targets",
+                    ".razor",
+                    ".html",
+                    ".ts",
+                    ".js",
+                }
+                if p.suffix.lower() in src_suffixes or p.name in {"Dockerfile", ".env"}:
+                    try:
+                        h.update(str(p.relative_to(path)).encode())
+                        h.update(p.read_bytes())
+                    except OSError:
+                        h.update(b"<unreadable>")
+    elif path.is_file():
+        try:
+            h.update(path.read_bytes())
+        except OSError:
+            h.update(b"<unreadable>")
+    return h.hexdigest()
+
+
+def _load_publish_cache() -> dict[str, Any]:
+    if PUBLISH_CACHE_FILE.is_file():
+        try:
+            return json.loads(PUBLISH_CACHE_FILE.read_text())
+        except (json.JSONDecodeError, OSError):
+            return {}
+    return {}
+
+
+def _save_publish_cache(data: dict[str, Any]) -> None:
+    try:
+        PUBLISH_CACHE_FILE.write_text(json.dumps(data, indent=2) + "\n")
+    except OSError:
+        pass
+
+
+def _should_skip_publish(unit: str, fingerprint: str, ignore_cache: bool = False) -> bool:
+    if ignore_cache:
+        return False
+    try:
+        from _log import DRY_RUN as _DRY
+    except ImportError:
+        from ._log import DRY_RUN as _DRY
+    if _DRY:
+        return False
+    cache = _load_publish_cache()
+    entry = cache.get(unit)
+    if not isinstance(entry, dict) or not entry.get("success"):
+        return False
+    if entry.get("fingerprint") != fingerprint:
+        return False
+    return True
+
+
+def _record_publish_success(unit: str, fingerprint: str) -> None:
+    try:
+        from _log import DRY_RUN as _DRY
+    except ImportError:
+        from ._log import DRY_RUN as _DRY
+    if _DRY:
+        return
+    cache = _load_publish_cache()
+    cache[unit] = {"success": True, "fingerprint": fingerprint}
+    _save_publish_cache(cache)
 
 
 def _load_outputs() -> dict[str, Any]:
@@ -284,14 +368,14 @@ def _fetch_deployment_info() -> tuple[str, str] | None:
     out = None
     try:
         out = fetch_deployment_outputs(
-            deployment_name_val,
+            f"{deployment_name_val}-shared",
             "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
             2,
         )
     except Exception:
         try:
             out = fetch_deployment_outputs(
-                f"{deployment_name_val}-1",
+                deployment_name_val,
                 "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
                 2,
             )
@@ -503,8 +587,12 @@ def _ensure_dotnet_runtime(project_dir: Path) -> None:
     settings_path.write_text(json.dumps(data, indent=2) + "\n")
 
 
-def publish_functions() -> int:
+def publish_functions(ignore_cache: bool = False) -> int:
     init_command_log("publish-functions")
+    _fp = _dir_fingerprint(ROOT / "backends" / "functions")
+    if _should_skip_publish("publish:functions", _fp, ignore_cache):
+        success("Skipping publish-functions: code unchanged [cache-hit].")
+        return 0
     _ensure_dotnet_runtime(ROOT / "backends" / "functions")
     if run_capture("which", "func").returncode != 0:
         error("Azure Functions Core Tools (func) not found.")
@@ -513,62 +601,64 @@ def publish_functions() -> int:
 
     run("az", "account", "set", "--subscription", SUBSCRIPTION_ID)
 
-    debug(f"Checking resource group {RG_NAME}...")
-    r = run_capture(
-        "az",
-        "group",
-        "show",
-        "--name",
-        RG_NAME,
-        "--query",
-        "properties.provisioningState",
-        "-o",
-        "tsv",
-    )
-    if r.returncode != 0:
-        error(f"Resource group {RG_NAME} does not exist. Run provision first.")
-        return 1
-    if (r.stdout or "").strip() == "Deleting":
-        error("Resource group is still deleting.")
-        return 1
+    with action(f"Checking {FUNCTION_APP_NAME} prerequisites..."):
+        debug(f"Checking resource group {RG_NAME}...")
+        r = run_capture(
+            "az",
+            "group",
+            "show",
+            "--name",
+            RG_NAME,
+            "--query",
+            "properties.provisioningState",
+            "-o",
+            "tsv",
+        )
+        if r.returncode != 0:
+            error(f"Resource group {RG_NAME} does not exist. Run provision first.")
+            return 1
+        if (r.stdout or "").strip() == "Deleting":
+            error("Resource group is still deleting.")
+            return 1
 
-    debug(f"Checking Function App {FUNCTION_APP_NAME}...")
-    r = run_capture(
-        "az",
-        "functionapp",
-        "show",
-        "--name",
-        FUNCTION_APP_NAME,
-        "--resource-group",
-        RG_NAME,
-        "--query",
-        "properties.state",
-        "-o",
-        "tsv",
-    )
-    app_state = (r.stdout or "").strip()
-    if r.returncode != 0 or not app_state:
-        error(f"Function App {FUNCTION_APP_NAME} not found in {RG_NAME}.")
-        error("Deploy the infrastructure first: provision.py env --bicep-only")
-        return 1
-    success(f"  Function App state: {app_state}")
+        debug(f"Checking Function App {FUNCTION_APP_NAME}...")
+        r = run_capture(
+            "az",
+            "functionapp",
+            "show",
+            "--name",
+            FUNCTION_APP_NAME,
+            "--resource-group",
+            RG_NAME,
+            "--query",
+            "properties.state",
+            "-o",
+            "tsv",
+        )
+        app_state = (r.stdout or "").strip()
+        if r.returncode != 0 or not app_state:
+            error(f"Function App {FUNCTION_APP_NAME} not found in {RG_NAME}.")
+            error("Deploy the infrastructure first: provision.py env --bicep-only")
+            return 1
+        success(f"Function App state: {app_state}")
 
     csproj = ROOT / "backends" / "functions" / "MemoryWell.Functions.csproj"
     if not csproj.is_file():
         error(f"Missing {csproj}")
         return 1
 
-    step(f"Publishing .NET isolated Functions to {FUNCTION_APP_NAME}...")
-    rc = run(
-        "func",
-        "azure",
-        "functionapp",
-        "publish",
-        FUNCTION_APP_NAME,
-        "--dotnet-version",
-        "10.0",
-        cwd=str(ROOT / "backends" / "functions"),
-    )
+    with action(f"Publishing .NET isolated Functions to {FUNCTION_APP_NAME}..."):
+        with progress_wait(f"publishing {FUNCTION_APP_NAME}"):
+            rc = run(
+                "func",
+                "azure",
+                "functionapp",
+                "publish",
+                FUNCTION_APP_NAME,
+                "--dotnet-version",
+                "10.0",
+                cwd=str(ROOT / "backends" / "functions"),
+            )
     if rc != 0:
         return rc
 
@@ -582,7 +672,7 @@ def publish_functions() -> int:
         "--resource-group",
         RG_NAME,
         "--query",
-        "defaultHostName",
+        "properties.defaultHostName",
         "-o",
         "tsv",
     )
@@ -604,11 +694,16 @@ def publish_functions() -> int:
         else:
             warn("  Bruno dev environment not found")
     success(f"Function App code published: {FUNCTION_APP_NAME}")
+    _record_publish_success("publish:functions", _fp)
     return 0
 
 
-def publish_bff(outputs_path: str | None = None) -> int:
+def publish_bff(outputs_path: str | None = None, ignore_cache: bool = False) -> int:
     init_command_log("publish-bff")
+    _fp = _dir_fingerprint(ROOT / "bffs" / "web-bff")
+    if _should_skip_publish("publish:bff", _fp, ignore_cache):
+        success("Skipping publish-bff: code unchanged [cache-hit].")
+        return 0
     _ensure_dotnet_runtime(ROOT / "bffs" / "web-bff")
     if outputs_path:
         candidate = Path(outputs_path).resolve()
@@ -631,20 +726,22 @@ def publish_bff(outputs_path: str | None = None) -> int:
     if run_capture("which", "func").returncode != 0:
         error("Azure Functions Core Tools (func) not found.")
         return 1
-    step(f"Publishing .NET isolated BFF to {bff_app_name}...")
-    rc = run(
-        "func",
-        "azure",
-        "functionapp",
-        "publish",
-        bff_app_name,
-        "--dotnet-version",
-        "10.0",
-        cwd=str(ROOT / "bffs" / "web-bff"),
-    )
+    with action(f"Publishing .NET isolated BFF to {bff_app_name}..."):
+        with progress_wait(f"publishing {bff_app_name}"):
+            rc = run(
+                "func",
+                "azure",
+                "functionapp",
+                "publish",
+                bff_app_name,
+                "--dotnet-version",
+                "10.0",
+                cwd=str(ROOT / "bffs" / "web-bff"),
+            )
     if rc != 0:
         return rc
     success("Published .NET isolated BFF")
+    _record_publish_success("publish:bff", _fp)
     return 0
 
 
@@ -923,6 +1020,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--list", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--outputs", default=None)
+    p.add_argument(
+        "--ignore-cache",
+        "--no-cache",
+        action="store_true",
+        help="Ignore cached publish results and re-run.",
+    )
+    p.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="Delete publish cache file before running.",
+    )
     return p
 
 
@@ -934,6 +1042,12 @@ def main(argv: list[str] | None = None) -> int:
         argv = ["all"]
     args = build_parser().parse_args(argv)
 
+    if getattr(args, "clear_cache", False):
+        try:
+            (ROOT / ".publish-cache.json").unlink(missing_ok=True)
+        except OSError:
+            pass
+
     if args.target == "containers":
         return publish_containers(
             tag=args.tag,
@@ -943,9 +1057,9 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
         )
     if args.target == "functions":
-        return publish_functions()
+        return publish_functions(ignore_cache=args.ignore_cache)
     if args.target == "bff":
-        return publish_bff(args.outputs)
+        return publish_bff(args.outputs, ignore_cache=args.ignore_cache)
     if args.target == "web":
         return publish_web(args.outputs)
     return publish_all()

@@ -15,10 +15,28 @@ from pathlib import Path
 
 try:
     from ._common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
-    from ._log import endgroup, error, group, info, run_capture, spinner, warn
+    from ._log import (
+        DRY_RUN_DELAY,
+        endgroup,
+        error,
+        group,
+        info,
+        progress_wait,
+        run_capture,
+        warn,
+    )
 except ImportError:
     from _common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
-    from _log import endgroup, error, group, info, run_capture, spinner, warn
+    from _log import (
+        DRY_RUN_DELAY,
+        endgroup,
+        error,
+        group,
+        info,
+        progress_wait,
+        run_capture,
+        warn,
+    )
 
 SUBSCRIPTION_NAME_FILE = CACHE_DIR / f"memorywell-subscription-name-{SUBSCRIPTION_ID}"
 
@@ -121,6 +139,14 @@ def _report_missing_outputs(deployment_name: str) -> None:
 def fetch_deployment_outputs(
     deployment_name: str, query: str, expected_fields: int, max_attempts: int = 10, delay: int = 10
 ) -> str:
+    try:
+        from ._log import DRY_RUN as _DRY
+    except ImportError:
+        from _log import DRY_RUN as _DRY
+    if _DRY:
+        if "registryName" in query or "loginServer" in query:
+            return "acrmemwell\tacrmemwell.azurecr.io"
+        return "\t".join(["mock"] * expected_fields)
     attempt = 1
     while True:
         out = _fetch_outputs_once(deployment_name, query)
@@ -239,11 +265,27 @@ def run_deployment(
         _tty_wait = bool(_TTY) and os.environ.get("GITHUB_ACTIONS") != "true"
         if _tty_wait:
             # Prefer a transient loading symbol over polling lines on TTYs.
-            ctx = spinner("Deployment submitted; waiting for completion...")
+            ctx = progress_wait("Deployment submitted; waiting for completion...")
         else:
             ctx = None
         if ctx is not None:
             ctx.__enter__()
+        try:
+            from ._log import DRY_RUN as _DRY
+        except ImportError:
+            from _log import DRY_RUN as _DRY
+        if _DRY:
+            try:
+                time.sleep(DRY_RUN_DELAY)
+            finally:
+                if ctx is not None:
+                    ctx.__exit__(None, None, None)
+            for p in (out_file, err_file):
+                try:
+                    Path(p).unlink(missing_ok=True)
+                except Exception:
+                    pass
+            return 0
         try:
             while proc.poll() is None:
                 time.sleep(poll_seconds)

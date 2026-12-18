@@ -56,9 +56,10 @@ from _log import (  # noqa: E402
     info,
     init_command_log,
     log_vars,
+    progress_steps,
+    progress_wait,
     run,
     run_capture,
-    spinner,
     step,
     success,
     warn,
@@ -123,7 +124,20 @@ def _load_outputs() -> dict[str, Any]:
     return {}
 
 
+def _is_dry_run() -> bool:
+    try:
+        from _log import DRY_RUN as _DRY
+    except ImportError:
+        try:
+            from ._log import DRY_RUN as _DRY
+        except ImportError:
+            _DRY = False
+    return bool(_DRY)
+
+
 def _save_outputs(data: dict[str, Any]) -> None:
+    if _is_dry_run():
+        return
     OUTPUTS_FILE.write_text(json.dumps(data, indent=2) + "\n")
 
 
@@ -137,6 +151,8 @@ def _load_provision_cache() -> dict[str, Any]:
 
 
 def _save_provision_cache(data: dict[str, Any]) -> None:
+    if _is_dry_run():
+        return
     try:
         PROVISION_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         PROVISION_CACHE_FILE.write_text(json.dumps(data, indent=2) + "\n")
@@ -203,6 +219,8 @@ def _should_skip_provision(unit: str, fingerprint: str, ignore_cache: bool) -> b
 
 
 def _record_provision_success(unit: str, fingerprint: str) -> None:
+    if _is_dry_run():
+        return
     cache = _load_provision_cache()
     cache[unit] = {
         "success": True,
@@ -262,9 +280,15 @@ def _shared_rg_state() -> str:
 
 
 def _wait_for_shared_deployment(shared_dep: str, max_attempts: int = 60) -> int:
+    try:
+        from _log import DRY_RUN as _DRY
+    except ImportError:
+        from _log import DRY_RUN as _DRY
+    if _DRY:
+        return 0
     interactive = bool(getattr(sys.stderr, "isatty", lambda: False)()) and not CI
     attempt = 1
-    with spinner(f"Waiting for shared deployment {shared_dep} to succeed..."):
+    with progress_wait(f"Waiting for shared deployment {shared_dep} to succeed..."):
         while True:
             r = run_capture(
                 "az",
@@ -381,12 +405,11 @@ def provision_shared(action: str, bicep_only: bool, ignore_cache: bool = False) 
         2,
     )
     parts = out.split("\t")
-    registry = parts[0]
     login = parts[1]
     if login_server() != login:
         error(f"Login server mismatch (expected {login_server()})")
         return 1
-    success(f"Shared resources deployed; registry {registry} ({login}) is ready.")
+    success("Shared resources deployed.")
     if action == "create" and not bicep_only:
         _record_provision_success("shared", _shared_fp)
     return 0
@@ -882,11 +905,17 @@ def _step_functions(action, deployment_mode, only, completed, bicep_only, ignore
         _report_failure(rc, completed, "provision-functions")
         return rc
     if action == "create" and not bicep_only:
-        rc = _invoke_publish("publish-functions", _publish_fn("publish_functions"))
+        rc = _invoke_publish(
+            "publish-functions",
+            lambda: _publish_fn("publish_functions")(ignore_cache=ignore_cache),
+        )
         if rc != 0:
             _report_failure(rc, completed, "publish-functions")
             return rc
-        rc = _invoke_publish("publish-bff", _publish_fn("publish_bff"))
+        rc = _invoke_publish(
+            "publish-bff",
+            lambda: _publish_fn("publish_bff")(ignore_cache=ignore_cache),
+        )
         if rc != 0:
             _report_failure(rc, completed, "publish-bff")
             return rc
@@ -945,17 +974,19 @@ def provision_env(
 
     _run_az_account_set()
 
-    with log_action("provision-foundation"):
+    with progress_steps(5, "Provisioning environment") as _p:
         rc = provision_foundation(action, ignore_cache=ignore_cache)
-    if rc != 0:
-        return rc
+        if rc != 0:
+            return rc
+        _p.advance()
 
-    completed: list[str] = ["provision-foundation"]
+        completed: list[str] = ["provision-foundation"]
 
-    for step_fn in (_step_databases, _step_functions, _step_eventgrid, _step_containerapp):
-        r = step_fn(action, deployment_mode, only, completed, bicep_only, ignore_cache)
-        if r is not None and r != 0:
-            return r
+        for step_fn in (_step_databases, _step_functions, _step_eventgrid, _step_containerapp):
+            r = step_fn(action, deployment_mode, only, completed, bicep_only, ignore_cache)
+            if r is not None and r != 0:
+                return r
+            _p.advance()
 
     success(f"Provisioning complete. Outputs: {OUTPUTS_FILE}")
     return 0
@@ -983,17 +1014,20 @@ def provision_all(
 ) -> int:
     init_command_log("provision-all")
 
-    # shared
-    with log_action("Provisioning shared resources..."):
-        rc = provision_shared(action, bicep_only, ignore_cache=ignore_cache)
-    if rc != 0:
-        error("Shared deployment failed; aborting before environment deployment.")
-        return rc
+    with progress_steps(2, "Provisioning all") as _p:
+        # shared
+        with log_action("Provisioning shared resources...", group=True):
+            rc = provision_shared(action, bicep_only, ignore_cache=ignore_cache)
+        if rc != 0:
+            error("Shared deployment failed; aborting before environment deployment.")
+            return rc
+        _p.advance()
 
-    with log_action("Provisioning environment resources..."):
-        rc = provision_env(action, bicep_only, deployment_mode, None, ignore_cache=ignore_cache)
-    if rc != 0:
-        return rc
+        with log_action("Provisioning environment resources...", group=True):
+            rc = provision_env(action, bicep_only, deployment_mode, None, ignore_cache=ignore_cache)
+        if rc != 0:
+            return rc
+        _p.advance()
 
     success("All deployments completed successfully.")
     return 0
@@ -1071,6 +1105,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Ignore cached successful provision results and re-run.",
     )
+    p.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="Delete provision (and publish) cache files before running.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Mock shell commands (sleep instead of running) for testing progress UI.",
+    )
     return p
 
 
@@ -1088,6 +1132,19 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if getattr(args, "dry_run", False):
+        import _log as _log_mod
+
+        _log_mod.DRY_RUN = True
+        os.environ["DRY_RUN"] = "1"
+
+    if getattr(args, "clear_cache", False):
+        for _cf in (PROVISION_CACHE_FILE, ROOT / ".publish-cache.json"):
+            try:
+                _cf.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     if args.target == "shared":
         return provision_shared(args.action, args.bicep_only, ignore_cache=args.ignore_cache)

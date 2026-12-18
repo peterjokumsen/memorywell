@@ -119,6 +119,22 @@ def test_spinner_context_manager(capsys):
     assert "working" in err
 
 
+def test_progress_wait_context_manager(capsys):
+    log = import_log()
+    with log.progress_wait("waiting"):
+        pass
+    err = capsys.readouterr().err
+    assert "waiting" in err
+
+
+def test_progress_steps_context_manager(capsys):
+    log = import_log()
+    with log.progress_steps(3, "stepping"):
+        pass
+    err = capsys.readouterr().err
+    assert "stepping" in err
+
+
 def test_progress_line(capsys):
     log = import_log()
     log.progress("step 1")
