@@ -32,3 +32,11 @@ environment. `scripts/publish web` deploys the frontend to Static Web Apps;
   `INFRASTRUCTURE.md` for its behavior and Key Vault purge options.
 - Keep secrets out of the repository. Use ignored local environment files and
   the configured Azure secret-management path for deployed resources.
+- ACR is optional (`deployAcr` param, default `true`) and teardownable via
+  `teardown --shared`; idle cost target is $0 when removed.
+- Budget notifications are wired via `infra/modules/budget.bicep` with
+  configurable `budgetAmount` and `budgetContactEmails`.
+- Key Vault and Storage now deny public network access by default (Azure
+  services bypass), restricting public ingress.
+- Interactive developer Key Vault grants apply only in dev environments.
+- Use `scripts/cost.py` for month-to-date cost visibility.

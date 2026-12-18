@@ -59,12 +59,36 @@ corresponding Bicep modules; `scripts/publish functions` and
 ## Validation and teardown
 
 - Validate all Bicep and parameter files with `./scripts/validate bicep`.
+- Run read-only resource validation with `./scripts/validate resources`.
+- Provisioning runs preflight checks by default; use `--skip-preflight` to bypass.
+- Post-deploy smoke validation runs automatically; use `--skip-verify` to opt out.
 - `./scripts/teardown` deletes the environment resource group; the shared
   group is retained unless explicitly requested. Key Vault purge behavior is
   documented in the script and [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
+- Use `./scripts/cost` for month-to-date cost visibility.
 - The scheduled GitHub teardown workflow and its OIDC setup are documented in
   [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
 
 Do not treat a Bicep resource definition as proof that it is deployed in every
 environment. See [`HOSTING.md`](HOSTING.md) and live Azure state for deployment
 status.
+
+## Cost guardrails and idle cost
+
+- The shared ACR (`acr<base>`, Basic SKU) carries a flat ~$5/month fee even
+  with no environment deployed. It is now **optional** (`deployAcr` param on
+  `shared.bicep`, default `true`) and teardownable via `teardown --shared`,
+  so an idle (no-environment) state can incur zero ACR cost.
+- Postgres Flexible Server (B1ms) and Service Bus (Standard, topics) are
+  retained at current tiers because Service Bus topics/subscriptions require
+  Standard; Postgres is kept at B1ms for the built-in pooler. Storage is kept
+  at 32 GB.
+- SWA stays on the Standard SKU because bringing your own Functions requires
+  Standard.
+- Expected idle cost when no environment is deployed: **$0** (with ACR
+  removed/teardown and no always-on resources); with ACR retained, ~$5/month.
+- Budget notifications are wired via `infra/modules/budget.bicep` with
+  configurable `budgetAmount` and `budgetContactEmails` parameters on the
+  shared deployment.
+- Log Analytics daily cap and scale-to-zero settings are defined in the
+  monitoring module; verify with `./scripts/validate resources`.
