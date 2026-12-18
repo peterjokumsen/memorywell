@@ -19,6 +19,8 @@ resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
     // data-plane role below. Without this the account key still works and
     // nothing actually forces clients off keys.
     disableLocalAuth: true
+    publicNetworkAccess: 'Enabled'
+    networkAclBypass: 'AzureServices'
     locations: [{ locationName: inputs.global.location, failoverPriority: 0 }]
   }
 }
