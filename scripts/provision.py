@@ -535,6 +535,11 @@ def provision_shared(
     if login_server() != login:
         error(f"Login server mismatch (expected {login_server()})")
         return 1
+    # Persist so later runs (which may skip this deployment via cache) can
+    # still resolve the registry without a deployment lookup.
+    data = _load_outputs()
+    data["shared"] = {"registryName": parts[0], "loginServer": login}
+    _save_outputs(data)
     success("Shared resources deployed.")
     if action == "create" and not bicep_only:
         _record_provision_success("shared", _shared_fp)

@@ -31,7 +31,6 @@ from _common import (
     BASE_NAME,
     ENVIRONMENT,
     FUNCTION_APP_NAME,
-    LAST_DEPLOYMENT_FILE,
     RG_NAME,
     ROOT,
     SHARED_ACR_NAME,
@@ -360,33 +359,32 @@ def _wait_for_health(url: str, max_attempts: int = 12) -> bool:
 
 
 def _fetch_deployment_info() -> tuple[str, str] | None:
-    if not LAST_DEPLOYMENT_FILE.is_file():
-        error(f"No recorded deployment ({LAST_DEPLOYMENT_FILE}). Run provision-env first.")
-        return None
-    deployment_name_val = LAST_DEPLOYMENT_FILE.read_text().strip()
-    step("Fetching Bicep deployment outputs...")
-    out = None
-    try:
-        out = fetch_deployment_outputs(
-            f"{deployment_name_val}-shared",
-            "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
-            2,
+    # Prefer registry info recorded during provisioning. A cache-hit provision
+    # run skips the shared deployment entirely, so its outputs cannot be
+    # fetched afterwards by deployment name.
+    shared = _load_outputs().get("shared") or {}
+    registry = shared.get("registryName") or SHARED_ACR_NAME
+    login_srv = shared.get("loginServer") or ""
+    if not login_srv:
+        r = run_capture(
+            "az",
+            "acr",
+            "show",
+            "--name",
+            registry,
+            "--query",
+            "loginServer",
+            "-o",
+            "tsv",
+            report_failure=False,
         )
-    except Exception:
-        try:
-            out = fetch_deployment_outputs(
-                deployment_name_val,
-                "[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
-                2,
-            )
-        except Exception:
-            error("Failed to fetch deployment outputs.")
-            return None
-    parts = out.split("\t")
-    registry = parts[0]
-    login_srv = parts[1] if len(parts) > 1 else ""
+        if r.returncode == 0:
+            login_srv = (r.stdout or "").strip()
+    if not login_srv:
+        error(f"Could not resolve the ACR login server for {registry}.")
+        return None
     log_vars(f"REGISTRY={registry}", f"LOGIN_SERVER={login_srv}")
-    if login_server() != login_srv and login_srv:
+    if login_server() != login_srv:
         error("Login server mismatch")
         return None
     return registry, login_srv
@@ -558,9 +556,6 @@ def publish_containers(
 
     _update_container_apps(dirs, images, app_roles, health_paths, bruno_vars, image_tag)
     return 0
-
-
-from _azure import fetch_deployment_outputs  # noqa: E402
 
 
 def _ensure_dotnet_runtime(project_dir: Path) -> None:
