@@ -19,6 +19,7 @@ export function runDotnetCommand(
 ): Promise<{ success: boolean }> {
   return new Promise((resolve) => {
     const child = spawn('dotnet', [command, ...args], {
+      // NOSONAR
       cwd,
       stdio: 'inherit',
     });

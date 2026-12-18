@@ -23,7 +23,9 @@ export default async function testExecutor(
       continue;
     }
     args.push(`--${key}`);
-    if (value !== true && value !== undefined && value !== null && value !== '') {
+    if (typeof value === 'string' && value !== '') {
+      args.push(value);
+    } else if (typeof value === 'number' || typeof value === 'boolean') {
       args.push(String(value));
     }
   }
