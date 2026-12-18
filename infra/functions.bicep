@@ -57,6 +57,15 @@ module functions './modules/functions.bicep' = {
   }
 }
 
+module dlqAlert './modules/dlqalert.bicep' = {
+  name: '${deployment().name}-dlqalert'
+  scope: rg
+  params: {
+    inputs: inputs
+    serviceBusNamespace: serviceBus.outputs.namespaceName
+  }
+}
+
 module bffFunction './modules/bff-function.bicep' = {
   name: '${deployment().name}-bff'
   scope: rg

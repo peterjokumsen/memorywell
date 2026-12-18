@@ -66,6 +66,12 @@ module appInsights './modules/appinsights.bicep' = {
   params: { inputs: inputs, workspaceId: monitoring.outputs.workspaceId }
 }
 
+module workbook './modules/workbook.bicep' = {
+  name: '${deployment().name}-workbook'
+  scope: rg
+  params: { inputs: inputs, appInsightsId: appInsights.outputs.id }
+}
+
 output identityId string = identity.outputs.id
 output identityClientId string = identity.outputs.clientId
 output identityPrincipalId string = identity.outputs.principalId

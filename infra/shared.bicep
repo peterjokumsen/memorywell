@@ -6,6 +6,8 @@ targetScope = 'subscription'
 param location string
 param baseName string
 param sharedResourceGroupName string
+param budgetAmount int = 50
+param budgetContactEmails array = []
 
 var tags = {
   BaseName: baseName
@@ -27,6 +29,15 @@ module acr './modules/acr.bicep' = {
     location: location
     registryName: registryName
     tags: tags
+  }
+}
+
+module budget './modules/budget.bicep' = {
+  name: '${deployment().name}-budget'
+  params: {
+    name: 'budget-${baseName}-shared'
+    amount: budgetAmount
+    contactEmails: budgetContactEmails
   }
 }
 
