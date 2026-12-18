@@ -122,18 +122,24 @@ jobs:
             --exclude='*,!tag:platform:dotnet' \
             --parallel=3
 
-      - name: Run affected .NET tests with coverage
+      - name: Run .NET tests with coverage
         run: |
           set -euo pipefail
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="HEAD~1"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+              BASE="HEAD~1"
+            fi
+            pnpm exec nx affected -t test \
+              --base="$BASE" --head=HEAD \
+              --exclude='*,!tag:platform:dotnet' \
+              --parallel=3 \
+              --configuration=coverage
+          else
+            pnpm exec nx run-many -t test -p "MemoryWell.*" \
+              --parallel=3 \
+              --configuration=coverage
           fi
-          pnpm exec nx affected -t test \
-            --base="$BASE" --head=HEAD \
-            --exclude='*,!tag:platform:dotnet' \
-            --parallel=3 \
-            --configuration=coverage
 
       - name: Upload .NET coverage artifacts
         if: always()
@@ -234,16 +240,21 @@ jobs:
             --base="$BASE" --head=HEAD \
             --exclude='*,!tag:platform:angular'
 
-      - name: Run affected web tests with coverage
+      - name: Run web tests with coverage
         run: |
           set -euo pipefail
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="HEAD~1"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+              BASE="HEAD~1"
+            fi
+            pnpm exec nx affected -t test:coverage \
+              --base="$BASE" --head=HEAD \
+              --exclude='*,!tag:platform:angular'
+          else
+            pnpm exec nx run-many -t test:coverage \
+              --exclude='*,!tag:platform:angular'
           fi
-          pnpm exec nx affected -t test:coverage \
-            --base="$BASE" --head=HEAD \
-            --exclude='*,!tag:platform:angular'
 
       - name: Upload web coverage artifacts
         if: always()
@@ -298,16 +309,21 @@ jobs:
             --base="$BASE" --head=HEAD \
             --exclude='*,!tag:platform:agnostic'
 
-      - name: Run affected agnostic tests with coverage
+      - name: Run agnostic tests with coverage
         run: |
           set -euo pipefail
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="HEAD~1"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+              BASE="HEAD~1"
+            fi
+            pnpm exec nx affected -t test:coverage \
+              --base="$BASE" --head=HEAD \
+              --exclude='*,!tag:platform:agnostic'
+          else
+            pnpm exec nx run-many -t test:coverage \
+              --exclude='*,!tag:platform:agnostic'
           fi
-          pnpm exec nx affected -t test:coverage \
-            --base="$BASE" --head=HEAD \
-            --exclude='*,!tag:platform:agnostic'
 
       - name: Upload agnostic coverage artifacts
         if: always()
@@ -555,6 +571,28 @@ jobs:
         with:
           path: .
           merge-multiple: true
+
+      - name: Verify coverage reports present (main)
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, sys
+          expected = [
+              'backends/*/tests/TestResults/**/coverage.cobertura.xml',
+              'bffs/*/tests/TestResults/**/coverage.cobertura.xml',
+              'apps/*/coverage/**/lcov.info',
+              'libs/*/coverage/**/lcov.info',
+              'scripts/coverage.xml',
+          ]
+          missing = [p for p in expected if not glob.glob(p, recursive=True)]
+          if missing:
+              print('Missing coverage reports:')
+              for p in missing:
+                  print('  ' + p)
+              sys.exit(1)
+          print('All expected coverage reports present.')
+          PY
 
       - name: Set up JDK 21
         uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
