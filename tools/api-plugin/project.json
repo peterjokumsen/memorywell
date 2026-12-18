@@ -1,0 +1,18 @@
+{
+  "name": "@memorywell/api-plugin",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "tools/api-plugin/src",
+  "projectType": "library",
+  "tags": ["scope:shared", "platform:agnostic"],
+  "targets": {
+    "check-api-routes": {
+      "executor": "@memorywell/api-plugin:check-api-routes"
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx vitest run --root tools/api-plugin"
+      }
+    }
+  }
+}

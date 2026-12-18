@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "executors": {
+    "build": {
+      "implementation": "./src/executors/dotnet-build/executor",
+      "schema": "./src/executors/dotnet-build/schema.json",
+      "description": "Build a .NET API project."
+    },
+    "test": {
+      "implementation": "./src/executors/test/executor",
+      "schema": "./src/executors/test/schema.json",
+      "description": "Test a .NET API project."
+    },
+    "lint": {
+      "implementation": "./src/executors/lint/executor",
+      "schema": "./src/executors/lint/schema.json",
+      "description": "Lint a .NET API project and validate API route conventions."
+    },
+    "check-api-routes": {
+      "implementation": "./src/executors/check-api-routes/executor",
+      "schema": "./src/executors/check-api-routes/schema.json",
+      "description": "Fail when API/BFF route paths are not plural kebab-case."
+    }
+  }
+}

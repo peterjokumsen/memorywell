@@ -175,7 +175,7 @@ public sealed class BffCrudParityTests
         var spec = JObject.Parse(OpenApiContract.Build());
 
         Assert.Equal("3.0.0", spec["openapi"]?.Value<string>());
-        Assert.NotNull(spec["paths"]?["/api/aliasHistory"]?["get"]);
+        Assert.NotNull(spec["paths"]?["/api/alias-history"]?["get"]);
         Assert.NotNull(spec["paths"]?["/api/households/{id}"]?["patch"]);
         Assert.Equal(
             "#/components/schemas/Households",

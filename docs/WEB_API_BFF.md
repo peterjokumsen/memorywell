@@ -9,7 +9,7 @@ routes, Cosmos document shape, and OpenAPI contract.
 The BFF registers collection and item routes for:
 
 `households`, `chronicles`, `contributors`, `invites`, `prompts`, `memories`,
-`transcripts`, `flags`, and `aliasHistory`.
+`transcripts`, `flags`, and `alias-history`.
 
 With the default Functions `/api` route prefix, each entity supports:
 

@@ -3,12 +3,21 @@
   "name": "MemoryWell.Api.Tests",
   "tags": ["platform:dotnet"],
   "targets": {
-    "lint": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "dotnet format --verify-no-changes",
-        "cwd": "{projectRoot}"
+    "build": {
+      "executor": "@memorywell/api-plugin:build",
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "executor": "@memorywell/api-plugin:test",
+      "dependsOn": ["build", "^build"],
+      "configurations": {
+        "coverage": {
+          "collect": "XPlat Code Coverage"
+        }
       }
+    },
+    "lint": {
+      "executor": "@memorywell/api-plugin:lint"
     }
   }
 }
