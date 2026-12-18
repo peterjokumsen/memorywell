@@ -625,7 +625,10 @@ jobs:
           dotnet sonarscanner begin \
             /k:"${{ steps.auth.outputs.project-key }}" \
             /o:"${{ steps.auth.outputs.organization }}" \
-            /d:sonar.host.url="https://sonarcloud.io"
+            /d:sonar.host.url="https://sonarcloud.io" \
+            /d:sonar.cs.cobertura.reportsPaths="backends/*/tests/TestResults/**/coverage.cobertura.xml,bffs/*/tests/TestResults/**/coverage.cobertura.xml" \
+            /d:sonar.javascript.lcov.reportPaths="apps/*/coverage/**/lcov.info,libs/*/coverage/**/lcov.info,ts-lib-*/coverage/**/lcov.info" \
+            /d:sonar.python.coverage.reportPaths="coverage.xml"
 
       - name: Build .NET solution
         run: dotnet build MemoryWell.slnx --no-restore
