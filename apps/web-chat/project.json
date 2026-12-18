@@ -6,18 +6,13 @@
   "tags": ["scope:web", "type:remote", "platform:angular"],
   "targets": {
     "build": {
-      "executor": "nx:run-commands",
-      "outputs": ["{workspaceRoot}/dist/apps/web-chat"],
-      "options": {
-        "command": "npx ng build",
-        "cwd": "apps/web-chat"
-      }
+      "executor": "@memorywell/web-plugin:build",
+      "outputs": ["{workspaceRoot}/dist/apps/web-chat"]
     },
     "serve": {
-      "executor": "nx:run-commands",
+      "executor": "@memorywell/web-plugin:serve",
       "options": {
-        "command": "npx ng serve --port 4204",
-        "cwd": "apps/web-chat"
+        "port": 4204
       }
     },
     "test": {

@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "version": 2,
+  "title": "Web build executor",
+  "description": "Validate apps/ symlinks and run the Angular Native Federation build.",
+  "cli": "nx",
+  "type": "object",
+  "properties": {
+    "configuration": {
+      "type": "string",
+      "description": "Angular build configuration to use."
+    }
+  },
+  "additionalProperties": false
+}

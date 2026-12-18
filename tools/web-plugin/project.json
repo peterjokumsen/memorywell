@@ -1,0 +1,25 @@
+{
+  "name": "@memorywell/web-plugin",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "tools/web-plugin/src",
+  "projectType": "library",
+  "tags": ["scope:shared", "platform:agnostic"],
+  "targets": {
+    "check-web-deps": {
+      "executor": "@memorywell/web-plugin:check-web-deps"
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx vitest run --root tools/web-plugin"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "outputs": ["{projectRoot}/coverage"],
+      "options": {
+        "command": "npx vitest run --root tools/web-plugin --coverage --coverage.reporter=lcov --coverage.reporter=json-summary"
+      }
+    }
+  }
+}

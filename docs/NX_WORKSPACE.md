@@ -14,6 +14,7 @@ The current project list is:
 - `MemoryWell.Api` / `MemoryWell.Api.Tests` — ASP.NET Core API and tests
 - `MemoryWell.WebBff` / `MemoryWell.WebBff.Tests` — isolated Functions BFF and tests
 - `MemoryWell.Functions` / `MemoryWell.Functions.Tests` — background Functions and tests
+- `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, and `check-web-deps` executors
 
 The official `@nx/dotnet` plugin discovers `.csproj` files, infers .NET targets,
 and maps MSBuild project references into the Nx graph. Use `pnpm nx show
@@ -33,3 +34,24 @@ has build, test, and lint targets.
 
 Package manager and Nx target defaults are configured in the root
 `package.json`, `pnpm-workspace.yaml`, and `nx.json`.
+
+## Web build preflight and stale legacy directories
+
+Angular apps use Native Federation, which scans directories under `apps/` for
+barrel files during `build` and `serve`. Broken symlinks under `apps/` (often
+leftover `node_modules` from the pre-Native-Federation `apps/web` or
+`apps/web-angular` directories) make that scan fail with an error such as:
+
+```text
+FsPath: .../apps/web/node_modules/@testing-library/jest-dom does not exist
+```
+
+Each web project's `build` and `serve` targets use the local
+`@memorywell/web-plugin` executors (`tools/web-plugin`), which run that check
+before launching Angular. Run the check directly with `pnpm check:web-deps`.
+
+If it reports broken symlinks:
+
+- For stale legacy directories, move any files you still need (for example
+  `.env`) out, then remove the stale directory (`apps/web`, `apps/web-angular`).
+- Otherwise run `pnpm install` to refresh workspace links.

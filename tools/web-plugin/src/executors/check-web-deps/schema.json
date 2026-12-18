@@ -1,0 +1,10 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "version": 2,
+  "title": "Check web dependencies",
+  "description": "Fail if apps/ contains broken symlinks.",
+  "cli": "nx",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

@@ -18,19 +18,19 @@ for children to revisit later.
 ## Local development
 
 - Install JavaScript dependencies: `pnpm install`
-- Start the local stack: `pnpm dev:all`
-- Run the primary web app build/tests/lint: `cd apps/web && npm run build`,
-  `npm test`, and `npm run lint`
-- Run the Angular transition app: `cd apps/web-angular && npm test` or
-  `npm run build`
+- Start the local stack: `pnpm dev:all` (or run the host and remotes separately
+  with `pnpm dev:shell` and `pnpm dev:remotes`)
+- Build all Angular apps: `pnpm build:web`
+- Test the web workspace: `pnpm test:web`
+- Check for stale broken symlinks under `apps/` using the local Nx plugin:
+  `pnpm check:web-deps`
 - Python service tests and infrastructure checks are listed in `AGENTS.md`
 
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs pre-commit, API/BFF/Functions/web/scripts tests,
 the web build and lint, Bicep validation/formatting, shell checks, and
-documentation duplication checks. The Angular transition app currently has
-local test/build commands but no dedicated CI job.
+documentation duplication checks.
 
 `.github/workflows/teardown.yml` manages scheduled Azure teardown; see
 [`docs/CI_TEARDOWN.md`](docs/CI_TEARDOWN.md) for setup and operation.
