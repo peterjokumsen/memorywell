@@ -3,6 +3,13 @@ targetScope = 'subscription'
 param name string
 param amount int = 50
 param contactEmails array = []
+param contactRoles array = []
+// Azure rejects a monthly budget whose start date is before the current month.
+param startDate string = utcNow('yyyy-MM-01T00:00:00Z')
+
+// A notification needs at least one recipient (email, role or group);
+// Azure rejects the whole budget deployment otherwise.
+var hasRecipients = !empty(contactEmails) || !empty(contactRoles)
 
 resource budget 'Microsoft.Consumption/budgets@2023-05-01' = {
   name: name
@@ -11,21 +18,25 @@ resource budget 'Microsoft.Consumption/budgets@2023-05-01' = {
     amount: amount
     timeGrain: 'Monthly'
     timePeriod: {
-      startDate: '2026-01-01T00:00:00Z'
+      startDate: startDate
     }
-    notifications: {
-      Actual_GreaterThan_80: {
-        enabled: true
-        operator: 'GreaterThan'
-        threshold: 80
-        contactEmails: contactEmails
-      }
-      Actual_GreaterThan_100: {
-        enabled: true
-        operator: 'GreaterThan'
-        threshold: 100
-        contactEmails: contactEmails
-      }
-    }
+    notifications: hasRecipients
+      ? {
+          Actual_GreaterThan_80: {
+            enabled: true
+            operator: 'GreaterThan'
+            threshold: 80
+            contactEmails: contactEmails
+            contactRoles: contactRoles
+          }
+          Actual_GreaterThan_100: {
+            enabled: true
+            operator: 'GreaterThan'
+            threshold: 100
+            contactEmails: contactEmails
+            contactRoles: contactRoles
+          }
+        }
+      : {}
   }
 }
