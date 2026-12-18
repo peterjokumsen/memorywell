@@ -134,3 +134,113 @@ def test_prompt_destructive_confirmation_ci(monkeypatch):
 
     monkeypatch.setenv("CI", "true")
     assert provision.prompt_destructive_confirmation("delete x", yes=False) is True
+
+
+# ---------------------------------------------------------------------------
+# End-to-end --skip-verify wiring
+# ---------------------------------------------------------------------------
+
+
+def test_skip_verify_propagates_and_skips_validation(monkeypatch):
+    import provision
+
+    calls = {"validate": 0}
+
+    def fake_validate():
+        calls["validate"] += 1
+        return 0
+
+    monkeypatch.setattr(provision, "_validate_fn", lambda: fake_validate)
+    # Also patch module-level alias used by some callers.
+    monkeypatch.setattr(provision, "validate_resources", fake_validate)
+
+    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
+    monkeypatch.setattr(provision, "provision_foundation", lambda *a, **k: 0)
+    monkeypatch.setattr(provision, "_step_databases", lambda *a, **k: None)
+    monkeypatch.setattr(provision, "_step_functions", lambda *a, **k: None)
+    monkeypatch.setattr(provision, "_step_eventgrid", lambda *a, **k: None)
+    monkeypatch.setattr(provision, "_step_containerapp", lambda *a, **k: None)
+    monkeypatch.setattr(provision, "_load_outputs", lambda: {})
+    monkeypatch.setattr(provision, "_save_outputs", lambda d: None)
+    monkeypatch.setattr(provision, "_record_provision_success", lambda *a, **k: None)
+
+    # Without skip_verify -> validate should be invoked.
+    rc = provision.provision_env("create", False, "all", None, ignore_cache=True, skip_verify=False)
+    assert rc == 0
+    assert calls["validate"] == 1
+
+    # With skip_verify -> validate should not be invoked.
+    calls["validate"] = 0
+    rc = provision.provision_env("create", False, "all", None, ignore_cache=True, skip_verify=True)
+    assert rc == 0
+    assert calls["validate"] == 0
+
+
+# ---------------------------------------------------------------------------
+# RBAC: interactive grants only in dev
+# ---------------------------------------------------------------------------
+
+
+def test_foundation_skips_kv_grant_in_prod(monkeypatch):
+    import provision
+
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    # reload module constants
+    for m in ("_common", "provision"):
+        sys.modules.pop(m, None)
+    import provision as p
+
+    calls = {"grant": 0}
+
+    def fake_grant(scope):
+        calls["grant"] += 1
+
+    monkeypatch.setattr(p, "_grant_kv_write_access", fake_grant)
+    monkeypatch.setattr(p, "_run_az_account_set", lambda: None)
+    monkeypatch.setattr(p, "run", lambda *a, **k: None)
+    monkeypatch.setattr(
+        p, "run_capture", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": ""})()
+    )
+    monkeypatch.setattr(p, "run_deployment", lambda *a, **k: 0)
+    monkeypatch.setattr(p, "fetch_deployment_outputs", lambda *a, **k: "\t".join(["x"] * 12))
+    monkeypatch.setattr(p, "_load_outputs", lambda: {})
+    monkeypatch.setattr(p, "_save_outputs", lambda d: None)
+    monkeypatch.setattr(p, "_record_provision_success", lambda *a, **k: None)
+    monkeypatch.setattr(p, "_file_fingerprint", lambda paths: "fp")
+
+    rc = p.provision_foundation("create", ignore_cache=True)
+    assert rc == 0
+    assert calls["grant"] == 0
+
+
+def test_foundation_grants_kv_in_dev(monkeypatch):
+    import provision
+
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    for m in ("_common", "provision"):
+        sys.modules.pop(m, None)
+    import provision as p
+
+    calls = {"grant": 0}
+
+    def fake_grant(scope):
+        calls["grant"] += 1
+
+    monkeypatch.setattr(p, "_grant_kv_write_access", fake_grant)
+    monkeypatch.setattr(p, "_run_az_account_set", lambda: None)
+    monkeypatch.setattr(p, "run", lambda *a, **k: None)
+    monkeypatch.setattr(
+        p, "run_capture", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": ""})()
+    )
+    monkeypatch.setattr(p, "run_deployment", lambda *a, **k: 0)
+    monkeypatch.setattr(p, "fetch_deployment_outputs", lambda *a, **k: "\t".join(["x"] * 12))
+    monkeypatch.setattr(p, "_load_outputs", lambda: {})
+    monkeypatch.setattr(p, "_save_outputs", lambda d: None)
+    monkeypatch.setattr(p, "_record_provision_success", lambda *a, **k: None)
+    monkeypatch.setattr(p, "_file_fingerprint", lambda paths: "fp")
+    # Skip cache check
+    monkeypatch.setattr(p, "_should_skip_provision", lambda *a, **k: False)
+
+    rc = p.provision_foundation("create", ignore_cache=True)
+    assert rc == 0
+    assert calls["grant"] == 1
