@@ -50,13 +50,15 @@ from _common import (  # noqa: E402
     registry_name,
 )
 from _log import (  # noqa: E402
+    CI,
     debug,
     error,
     info,
     init_command_log,
     log_vars,
     run,
-    run_hide_stderr,
+    run_capture,
+    spinner,
     step,
     success,
     warn,
@@ -170,49 +172,54 @@ def _shared_rg_state() -> str:
 
 
 def _wait_for_shared_deployment(shared_dep: str, max_attempts: int = 60) -> int:
+    interactive = bool(getattr(sys.stderr, "isatty", lambda: False)()) and not CI
     attempt = 1
-    while True:
-        r = subprocess.run(  # NOSONAR
-            [
-                "az",
-                "deployment",
-                "sub",
-                "show",
-                "--name",
-                shared_dep,
-                "--query",
-                PROV_STATE_QUERY,
-                "-o",
-                "tsv",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        state = (r.stdout or "").strip()
-        if state == "Succeeded":
-            success(f"Shared deployment {shared_dep} succeeded.")
-            return 0
-        if state in ("Failed", "Canceled"):
-            error(f"Shared deployment {shared_dep} ended with state: {state}.")
-            run_hide_stderr(
-                "az",
-                "deployment",
-                "sub",
-                "show",
-                "--name",
-                shared_dep,
-                "--query",
-                "properties.error",
-                "-o",
-                "json",
+    with spinner(f"Waiting for shared deployment {shared_dep} to succeed..."):
+        while True:
+            r = subprocess.run(  # NOSONAR
+                [
+                    "az",
+                    "deployment",
+                    "sub",
+                    "show",
+                    "--name",
+                    shared_dep,
+                    "--query",
+                    PROV_STATE_QUERY,
+                    "-o",
+                    "tsv",
+                ],
+                capture_output=True,
+                text=True,
             )
-            return 1
-        if attempt >= max_attempts:
-            error("Shared deployment not Succeeded after checks: " + str(max_attempts))
-            return 1
-        warn(f"Attempt {attempt}/{max_attempts}: state is {state or 'unknown'}, retrying in 60s...")
-        time.sleep(15)
-        attempt += 1
+            state = (r.stdout or "").strip()
+            if state == "Succeeded":
+                return 0
+            if state in ("Failed", "Canceled"):
+                error(f"Shared deployment {shared_dep} ended with state: {state}.")
+                run_capture(
+                    "az",
+                    "deployment",
+                    "sub",
+                    "show",
+                    "--name",
+                    shared_dep,
+                    "--query",
+                    "properties.error",
+                    "-o",
+                    "json",
+                )
+                return 1
+            if attempt >= max_attempts:
+                error("Shared deployment not Succeeded after checks: " + str(max_attempts))
+                return 1
+            if not interactive:
+                warn(
+                    f"Attempt {attempt}/{max_attempts}: state is {state or 'unknown'}, "
+                    "retrying in 15s..."
+                )
+            time.sleep(15)
+            attempt += 1
 
 
 def provision_shared(action: str, bicep_only: bool) -> int:
@@ -222,20 +229,6 @@ def provision_shared(action: str, bicep_only: bool) -> int:
     _run_az_account_set()
 
     step(f"Checking shared resource group {SHARED_RG_NAME} state...")
-    try:
-        run_hide_stderr(
-            "az",
-            "group",
-            "show",
-            "--name",
-            SHARED_RG_NAME,
-            "--query",
-            PROV_STATE_QUERY,
-            "-o",
-            "tsv",
-        )
-    except Exception:
-        pass
     shared_state = _shared_rg_state()
     if shared_state != "absent":
         success(f"Resource group {SHARED_RG_NAME} exists (provisioningState: {shared_state}).")
@@ -282,7 +275,6 @@ def provision_shared(action: str, bicep_only: bool) -> int:
         success("Bicep deployment submitted. Stopping due to --bicep-only flag.")
         return 0
 
-    step(f"Waiting for shared deployment {shared_dep} to succeed...")
     rc = _wait_for_shared_deployment(shared_dep)
     if rc != 0:
         return rc
@@ -295,11 +287,10 @@ def provision_shared(action: str, bicep_only: bool) -> int:
     parts = out.split("\t")
     registry = parts[0]
     login = parts[1]
-    log_vars(f"REGISTRY={registry}", f"LOGIN_SERVER={login}")
     if login_server() != login:
         error(f"Login server mismatch (expected {login_server()})")
         return 1
-    success(f"Shared resources deployed; registry {registry} is ready.")
+    success(f"Shared resources deployed; registry {registry} ({login}) is ready.")
     return 0
 
 
@@ -366,13 +357,7 @@ def provision_foundation(action: str) -> int:
         )
     else:
         debug("DEPLOYMENT_SP_OBJECT_ID not set; skipping the pipeline principal grant.")
-    run_hide_stderr("az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv")
-    # capture
-    r2c = subprocess.run(  # NOSONAR
-        ["az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"],
-        capture_output=True,
-        text=True,
-    )
+    r2c = run_capture("az", "ad", "signed-in-user", "show", "--query", "id", "-o", "tsv")
     human_oid = (r2c.stdout or "").strip() if r2c.returncode == 0 else ""
     if human_oid:
         run(

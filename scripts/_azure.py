@@ -15,10 +15,10 @@ from pathlib import Path
 
 try:
     from ._common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
-    from ._log import endgroup, error, group, info, run, run_capture, run_hide_stderr, spinner, warn
+    from ._log import endgroup, error, group, info, run_capture, spinner, warn
 except ImportError:
     from _common import CACHE_DIR, SUBSCRIPTION_ID, VAULT_NAME
-    from _log import endgroup, error, group, info, run, run_capture, run_hide_stderr, spinner, warn
+    from _log import endgroup, error, group, info, run_capture, spinner, warn
 
 SUBSCRIPTION_NAME_FILE = CACHE_DIR / f"memorywell-subscription-name-{SUBSCRIPTION_ID}"
 
@@ -48,12 +48,7 @@ def subscription_name(refresh: bool = False) -> str:
 
 def group_exists(rg: str) -> str:
     """Return 'true'/'false'. Raise RuntimeError on az failure/unexpected output."""
-    run("az", "group", "exists", "--name", rg, "-o", "tsv")
-    result = subprocess.run(  # NOSONAR
-        ["az", "group", "exists", "--name", rg, "-o", "tsv"],
-        capture_output=True,
-        text=True,
-    )
+    result = run_capture("az", "group", "exists", "--name", rg, "-o", "tsv")
     out = (result.stdout or "").strip()
     if result.returncode != 0:
         error(f"Could not check whether resource group {rg} exists (see above).")
@@ -65,13 +60,14 @@ def group_exists(rg: str) -> str:
 
 
 def vault_is_soft_deleted() -> bool:
-    run_hide_stderr(
-        "az", "keyvault", "list-deleted", "--query", f"[?name=='{VAULT_NAME}'].name", "-o", "tsv"
-    )
-    r = subprocess.run(  # NOSONAR
-        ["az", "keyvault", "list-deleted", "--query", f"[?name=='{VAULT_NAME}'].name", "-o", "tsv"],
-        capture_output=True,
-        text=True,
+    r = run_capture(
+        "az",
+        "keyvault",
+        "list-deleted",
+        "--query",
+        f"[?name=='{VAULT_NAME}'].name",
+        "-o",
+        "tsv",
     )
     out = (r.stdout or "").strip()
     return VAULT_NAME in out
@@ -91,7 +87,7 @@ def _outputs_ready(out: str, expected_fields: int) -> bool:
 
 
 def _fetch_outputs_once(deployment_name: str, query: str) -> str:
-    run_hide_stderr(
+    r = run_capture(
         "az",
         "deployment",
         "sub",
@@ -103,28 +99,12 @@ def _fetch_outputs_once(deployment_name: str, query: str) -> str:
         "-o",
         "tsv",
     )
-    r = subprocess.run(  # NOSONAR
-        [
-            "az",
-            "deployment",
-            "sub",
-            "show",
-            "--name",
-            deployment_name,
-            "--query",
-            query,
-            "-o",
-            "tsv",
-        ],
-        capture_output=True,
-        text=True,
-    )
     return (r.stdout or "").replace("\r", "").rstrip("\n").replace("\n", "\t")
 
 
 def _report_missing_outputs(deployment_name: str) -> None:
     error("Deployment missing expected outputs: " + deployment_name)
-    run_hide_stderr(
+    run_capture(
         "az",
         "deployment",
         "sub",
@@ -295,7 +275,7 @@ def run_deployment(
                         run_state_check(rg_name, summary=False)
                     except Exception:
                         check_bin = str(Path(__file__).resolve().parent / "check")
-                        subprocess.run([check_bin, "--rg", rg_name], check=False)  # NOSONAR
+                        run_capture(check_bin, "--rg", rg_name)
                     endgroup()
         finally:
             if ctx is not None:

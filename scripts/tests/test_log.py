@@ -131,3 +131,15 @@ def test_summary_writes_step_summary(tmp_path, monkeypatch, capsys):
     log.summary("hello summary")
     assert "hello summary" in (tmp_path / "sum.md").read_text()
     assert "hello summary" in capsys.readouterr().err
+
+
+def test_run_capture_logs_output_only_to_combined_log(tmp_path, monkeypatch, capsys):
+    log = import_log()
+    monkeypatch.chdir(tmp_path)
+    log.init_command_log("capture")
+    result = log.run_capture(sys.executable, "-c", "print('InstrumentationKey=secret')")
+    assert result.returncode == 0
+    captured = capsys.readouterr()
+    assert "secret" not in captured.out
+    assert "secret" not in captured.err
+    assert "InstrumentationKey=secret" in Path(log.RUN_LOG).read_text()
