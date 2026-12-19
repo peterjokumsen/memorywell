@@ -594,6 +594,17 @@ jobs:
           path: .
           merge-multiple: true
 
+      # merge-multiple flattens single-file artifacts, so the Go profile
+      # (uploaded as tools/memwell-cli/coverage.out) lands at the workspace
+      # root. Restore the path Sonar reads.
+      - name: Place Go coverage report
+        run: |
+          set -euo pipefail
+          if [[ -f coverage.out && ! -f tools/memwell-cli/coverage.out ]]; then
+            mkdir -p tools/memwell-cli
+            mv coverage.out tools/memwell-cli/coverage.out
+          fi
+
       - name: Verify coverage reports present (main)
         if: github.event_name != 'pull_request'
         run: |
