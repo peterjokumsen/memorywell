@@ -75,11 +75,39 @@ authoritative document rather than duplicating rules here.
 
 ## Sub-Agent Delegation (OpenCode)
 
+Sub-agent definitions live in `.opencode/agents/<name>.md`. Any agent defined there is available
+to new sessions and agents: invoke it as `@<name>` or through the `subagent` tool. Each file's
+frontmatter `description` explains its specialty. When adding or removing an agent in
+`.opencode/agents/`, update this catalog.
+
 - Keep code edits (.NET, Angular, Python, Bicep) in the primary `build` agent.
-- Use `@nx-explorer` only when tracing cross-project dependencies or DTO contracts across multiple apps/libs.
+- Use `@nx-explorer` only when tracing cross-project dependencies or DTO contracts across
+  multiple apps/libs.
 - Use `@nx-verifier` after multi-file changes to run `nx affected` checks.
 - Use `@bicep-checker` whenever `.bicep` or `.bicepparam` files are added or modified.
-- Use `@reviewer` only when explicitly requested before a commit/PR.
+
+### Available Sub-Agents
+
+Repo-specific agents:
+
+- `@nx-explorer`, `@nx-verifier`, `@bicep-checker`, `@reviewer`, `@ci-monitor-subagent`
+  (CI helper for `/monitor-ci`).
+
+General specialists:
+
+- **Architecture & planning:** `@agent-organizer`, `@api-designer`, `@architect-reviewer`,
+  `@cloud-architect`, `@microservices-architect`, `@product-manager`, `@ux-researcher`
+- **Backend & data:** `@backend-developer`, `@csharp-developer`, `@golang-pro`,
+  `@postgres-pro`, `@python-pro`, `@database-administrator`, `@security-engineer`
+- **Frontend & mobile:** `@angular-architect`, `@frontend-developer`, `@javascript-pro`,
+  `@mobile-developer`, `@react-specialist`, `@typescript-pro`, `@websocket-engineer`
+- **Infrastructure & operations:** `@azure-infra-engineer`, `@build-engineer`,
+  `@chaos-engineer`, `@devops-engineer`, `@docker-expert`, `@dx-optimizer`,
+  `@git-workflow-manager`, `@tooling-engineer`
+- **Quality, testing & docs:** `@code-reviewer`, `@docs-writer`, `@error-detective`,
+  `@test-automator`, `@test-writer`
+- **Full-stack & coordination:** `@cli-developer`, `@fullstack-developer`,
+  `@multi-agent-coordinator`
 
 <!-- nx configuration start-->
 <!-- Leave the start & end comments to automatically receive updates. -->
