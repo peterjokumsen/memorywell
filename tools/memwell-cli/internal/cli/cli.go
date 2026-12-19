@@ -3,12 +3,18 @@ package cli
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/check"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/clearcache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cost"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/generateenv"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
@@ -61,6 +67,12 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return 0
 	case "check":
 		return checkCommand(ctx, rc, rest)
+	case "cost":
+		return costCommand(ctx, rc, rest)
+	case "clear-cache":
+		return clearCacheCommand(rc, rest)
+	case "generate-env":
+		return generateEnvCommand(ctx, rc, rest)
 	default:
 		rc.Logger.Error("Unknown command: " + command)
 		usage(rc.Stderr)
@@ -68,28 +80,58 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 	}
 }
 
-func checkCommand(_ context.Context, rc *RunContext, args []string) int {
-	target := "state"
-	if len(args) > 0 && (args[0] == "state" || args[0] == "logging") {
-		target, args = args[0], args[1:]
-	}
-	if target == "logging" {
-		return checkLogging(rc)
-	}
-	rc.Logger.Error("check state is not part of this migration slice yet.")
-	rc.Logger.Info("Use ./scripts/check state until the Go command lands.")
-	return 64
+func checkCommand(ctx context.Context, rc *RunContext, args []string) int {
+	return check.Run(ctx, check.Options{
+		Config: rc.Config,
+		Log:    rc.Logger,
+		Az:     rc.Az,
+		Sub:    deploy.New(rc.Az, rc.Logger),
+	}, args)
 }
 
-func checkLogging(rc *RunContext) int {
-	rc.Logger.Step("check-logging: validating logging backends")
-	rc.Logger.Info("info line")
-	rc.Logger.Success("success line")
-	rc.Logger.Warn("warn line")
-	rc.Logger.Error("error line")
-	rc.Logger.Debug("debug line")
-	rc.Logger.Success("Logging self-check passed.")
-	return 0
+func costCommand(ctx context.Context, rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("cost", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	days := fs.Int("days", 30, "number of days to query")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	return cost.Run(ctx, cost.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az, Days: *days})
+}
+
+func clearCacheCommand(rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("clear-cache", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	target := "all"
+	if fs.NArg() > 0 {
+		target = fs.Arg(0)
+	}
+	return clearcache.Run(clearcache.Options{Config: rc.Config, Out: rc.Stdout, Err: rc.Stderr}, target)
+}
+
+func generateEnvCommand(ctx context.Context, rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("generate-env", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	baseName := fs.String("base-name", "", "base resource name")
+	environment := fs.String("environment", "", "dev, test or prod")
+	location := fs.String("location", "", "Azure region")
+	force := fs.Bool("force", false, "replace an existing .env")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	return generateenv.Run(ctx, generateenv.Options{
+		Config: rc.Config,
+		Log:    rc.Logger,
+		Az:     rc.Az,
+	}, generateenv.Params{
+		BaseName:    *baseName,
+		Environment: *environment,
+		Location:    *location,
+		Force:       *force,
+	})
 }
 
 func usage(w io.Writer) {
@@ -100,7 +142,10 @@ Usage:
 
 Commands:
   check logging   Validate the logging backends
-  check state     Report Azure resource provisioning state (not migrated yet)
+  check state     Report Azure resource provisioning state
+  cost            Report month-to-date Azure cost (--days N)
+  clear-cache     Remove provision/publish caches (all|provision|publish)
+  generate-env    Generate .env from .env.example
   version         Print the version
   help            Show this help
 `)

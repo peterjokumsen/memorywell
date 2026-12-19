@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/check"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
@@ -41,14 +42,16 @@ func TestCheckLogging(t *testing.T) {
 	}
 }
 
-func TestCheckStateNotMigrated(t *testing.T) {
-	rc, _, stderr := newRunContext(t)
-	code := Run(context.Background(), rc, []string{"check", "state", "--rg", "rg-x"})
-	if code != 64 {
+func TestCheckStateRuns(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if cmd.Args[0] == "group" && cmd.Args[1] == "show" {
+			return az.Result{Stdout: "Succeeded\n"}
+		}
+		return az.Result{}
+	}}
+	if code := Run(context.Background(), rc, []string{"check", "state", "--rg", "rg-mw-dev"}); code != check.ExitAllSucceeded {
 		t.Fatalf("code = %d", code)
-	}
-	if !strings.Contains(stderr.String(), "not part of this migration slice") {
-		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
