@@ -64,8 +64,14 @@ authoritative document rather than duplicating rules here.
   `fix/<n>-<slug>` from the base branch and open one PR (`Closes #<n>`) for
   human validation and merge. Never merge PRs yourself.
 - **Commits:** Conventional Commits, imperative, max 72 chars.
-- **Do not edit/commit:** `pnpm-lock.yaml`, `package-lock.json`, generated
-  types, `__pycache__`, build artifacts, or `.env` / secrets.
+- **Dependencies:** Install packages with the package manager (`pnpm add`,
+  `pnpm add -D`, `nx add <plugin>`) and commit `package.json` with the resulting
+  `pnpm-lock.yaml` change in the same PR. Never hand-edit lockfiles. If a task
+  seems to need a new dependency or tool, install it properly or stop and ask -
+  never silently work around it (e.g. replacing a plugin executor with
+  `nx:run-commands`).
+- **Do not edit/commit:** generated types, `__pycache__`, build artifacts,
+  `.env` / secrets, or lockfile changes unrelated to a dependency change.
 
 ## Sub-Agent Delegation (OpenCode)
 
