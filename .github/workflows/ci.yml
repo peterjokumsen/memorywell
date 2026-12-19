@@ -341,41 +341,66 @@ jobs:
           ./memwell summarize-coverage --label "Agnostic libs" \
             'libs/*/coverage/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
 
-  go:
-    name: Tests (Go CLI)
+  tools:
+    name: Tests (tools)
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Enable pnpm (corepack)
+        run: corepack enable
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: tools/memwell-cli/go.mod
           cache-dependency-path: tools/memwell-cli/go.sum
 
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Check formatting
         working-directory: tools/memwell-cli
         run: test -z "$(gofmt -l .)"
 
-      - name: Vet
-        working-directory: tools/memwell-cli
-        run: go vet ./...
+      - name: Run affected tools lint
+        uses: ./.github/actions/nx-affected
+        with:
+          target: lint
+          platform: tools
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
 
-      - name: Run tests with coverage
-        working-directory: tools/memwell-cli
-        run: go test ./... -covermode=atomic -coverprofile=coverage.out
+      - name: Run affected tools tests with coverage
+        uses: ./.github/actions/nx-affected
+        with:
+          target: test:coverage
+          platform: tools
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
 
       - name: Report coverage
         working-directory: tools/memwell-cli
-        run: go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [[ -f coverage.out ]]; then
+            go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No Go coverage was produced (project not affected)."
+          fi
 
-      - name: Upload Go coverage artifact
+      - name: Upload tools coverage artifact
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: coverage-go
+          name: coverage-tools
           if-no-files-found: ignore
           path: tools/memwell-cli/coverage.out
 
@@ -539,7 +564,7 @@ jobs:
     name: SonarCloud analysis
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [dotnet, web, agnostic, scripts, go]
+    needs: [dotnet, web, agnostic, tools]
     if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       id-token: write
