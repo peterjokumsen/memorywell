@@ -28,6 +28,50 @@ type Deployment struct {
 	Sleep          func(time.Duration)
 	OutputAttempts int
 	OutputDelay    time.Duration
+	// LastOutput is the combined stdout/stderr of the most recent
+	// deployment, used for what-if drift analysis.
+	LastOutput string
+	// Start launches the deployment process; tests inject a fake.
+	Start StartProcess
+}
+
+// Process is a running deployment command.
+type Process interface {
+	Wait() error
+	Output() (stdout, stderr string)
+}
+
+// StartProcess launches a command and returns its process handle.
+type StartProcess func(ctx context.Context, cmd az.Command) (Process, error)
+
+type osProcess struct {
+	cmd    *exec.Cmd
+	stdout bytes.Buffer
+	stderr bytes.Buffer
+}
+
+func (p *osProcess) Wait() error { return p.cmd.Wait() }
+
+func (p *osProcess) Output() (string, string) { return p.stdout.String(), p.stderr.String() }
+
+func startOSProcess(ctx context.Context, cmd az.Command) (Process, error) {
+	process := exec.CommandContext(ctx, cmd.Name, cmd.Args...)
+	process.Dir = cmd.Dir
+	process.Env = append(os.Environ(), cmd.Env...)
+	handle := &osProcess{cmd: process}
+	process.Stdout = &handle.stdout
+	process.Stderr = &handle.stderr
+	if err := process.Start(); err != nil {
+		return nil, err
+	}
+	return handle, nil
+}
+
+func (d *Deployment) start(ctx context.Context, cmd az.Command) (Process, error) {
+	if d.Start != nil {
+		return d.Start(ctx, cmd)
+	}
+	return startOSProcess(ctx, cmd)
 }
 
 // New builds a Deployment with production defaults.
@@ -63,11 +107,8 @@ func (d *Deployment) Run(ctx context.Context, rgName, deploymentName string, azA
 	}
 
 	d.Log.TraceCommand(cmd.Name, cmd.Args)
-	process := exec.CommandContext(ctx, cmd.Name, cmd.Args...)
-	var stdout, stderr bytes.Buffer
-	process.Stdout = &stdout
-	process.Stderr = &stderr
-	if err := process.Start(); err != nil {
+	process, err := d.start(ctx, cmd)
+	if err != nil {
 		d.Log.Error("Could not start " + cmd.String() + ": " + err.Error())
 		return 127
 	}
@@ -86,16 +127,18 @@ func (d *Deployment) Run(ctx context.Context, rgName, deploymentName string, azA
 	for {
 		select {
 		case err := <-done:
-			if stdout.Len() > 0 {
-				d.Log.AppendRunLog("deployment stdout", stdout.String())
+			stdout, stderr := process.Output()
+			d.LastOutput = stdout + "\n" + stderr
+			if stdout != "" {
+				d.Log.AppendRunLog("deployment stdout", stdout)
 				if d.Log.Verbose() {
-					fmt.Fprint(d.Log.Data(), stdout.String())
+					fmt.Fprint(d.Log.Data(), stdout)
 				}
 			}
-			if stderr.Len() > 0 {
-				d.Log.AppendRunLog("deployment stderr", stderr.String())
+			if stderr != "" {
+				d.Log.AppendRunLog("deployment stderr", stderr)
 				if d.Log.Verbose() {
-					fmt.Fprint(d.Log.Out(), stderr.String())
+					fmt.Fprint(d.Log.Out(), stderr)
 				}
 			}
 			code := exitCode(err)
@@ -112,7 +155,6 @@ func (d *Deployment) Run(ctx context.Context, rgName, deploymentName string, azA
 			state := d.deploymentState(ctx, deploymentName)
 			d.Log.Info(fmt.Sprintf("  still running after ~%s (deployment state: %s).", elapsedLabel(elapsed), state))
 		case <-ctx.Done():
-			_ = process.Process.Kill()
 			return 130
 		}
 	}

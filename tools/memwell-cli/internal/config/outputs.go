@@ -17,6 +17,7 @@ type Outputs struct {
 	BFF          map[string]any `json:"bff,omitempty"`
 	ContainerApp map[string]any `json:"containerapp,omitempty"`
 	Shared       map[string]any `json:"shared,omitempty"`
+	Storage      map[string]any `json:"storage,omitempty"`
 }
 
 // LoadOutputs reads path. A missing file yields empty outputs; malformed JSON
@@ -61,6 +62,8 @@ func (o *Outputs) Unit(name string) map[string]any {
 		return o.ContainerApp
 	case "shared":
 		return o.Shared
+	case "storage":
+		return o.Storage
 	default:
 		return nil
 	}
@@ -81,6 +84,8 @@ func (o *Outputs) SetUnit(name string, values map[string]any) {
 		o.ContainerApp = values
 	case "shared":
 		o.Shared = values
+	case "storage":
+		o.Storage = values
 	}
 }
 
@@ -119,6 +124,7 @@ func (o *Outputs) unitDocument() map[string]any {
 		{"bff", o.BFF},
 		{"containerapp", o.ContainerApp},
 		{"shared", o.Shared},
+		{"storage", o.Storage},
 	}
 	for _, unit := range units {
 		if unit.values != nil {

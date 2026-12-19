@@ -1,0 +1,321 @@
+// Package provision deploys MemoryWell's shared and environment Azure
+// infrastructure, reusing the publish and validate flows where the Python
+// scripts did.
+package provision
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
+)
+
+// Publisher is implemented by the publish command.
+type Publisher interface {
+	Containers(ctx context.Context, tag string, updateApps bool) int
+	Functions(ctx context.Context, ignoreCache bool) int
+	BFF(ctx context.Context, ignoreCache bool) int
+	Web(ctx context.Context) int
+}
+
+// Validator is implemented by the validate command.
+type Validator interface {
+	Resources(ctx context.Context) int
+}
+
+// Sub-step names accepted by --only.
+var EnvSubSteps = []string{"foundation", "databases", "functions", "eventgrid", "containerapp"}
+
+const (
+	// Skipped marks a sub-step excluded by --only/--deployment-mode.
+	Skipped = -1
+	// ExitUsage is the usage exit code.
+	ExitUsage = 64
+)
+
+type deploymentState struct{ name string }
+
+// Options are the dependencies and flags for one provision invocation.
+type Options struct {
+	Config    config.Config
+	Log       *log.Logger
+	Az        az.Runner
+	Sub       *deploy.Deployment
+	Publisher Publisher
+	Validator Validator
+	Stdin     io.Reader
+
+	Yes            bool
+	Action         string
+	BicepOnly      bool
+	DeploymentMode string
+	Only           string
+	IgnoreCache    bool
+	SkipVerify     bool
+	SkipPreflight  bool
+
+	Sleep    func(time.Duration)
+	Now      func() time.Time
+	LookPath func(string) bool
+	Lookup   func(string) string
+
+	deployment *deploymentState
+}
+
+func (o *Options) setDefaults() {
+	if o.Action == "" {
+		o.Action = "create"
+	}
+	if o.DeploymentMode == "" {
+		o.DeploymentMode = "all"
+	}
+	if o.Sleep == nil {
+		o.Sleep = time.Sleep
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.LookPath == nil {
+		o.LookPath = az.Which
+	}
+	if o.Lookup == nil {
+		o.Lookup = os.Getenv
+	}
+	if o.Stdin == nil {
+		o.Stdin = os.Stdin
+	}
+	if o.deployment == nil {
+		o.deployment = &deploymentState{}
+	}
+}
+
+// Run dispatches a provision target.
+func Run(ctx context.Context, opts Options, target string) int {
+	opts.setDefaults()
+	switch target {
+	case "shared", "env", "all", "":
+	default:
+		opts.Log.Error("Unknown provision target: " + target)
+		return 2
+	}
+	if !opts.SkipPreflight {
+		if rc := Preflight(ctx, &opts, target); rc != 0 {
+			return rc
+		}
+	}
+	switch target {
+	case "shared":
+		return ProvisionShared(ctx, opts)
+	case "env":
+		return ProvisionEnv(ctx, opts)
+	default:
+		return ProvisionAll(ctx, opts)
+	}
+}
+
+// Preflight checks the toolchain and configuration before mutating resources.
+func Preflight(ctx context.Context, opts *Options, _ string) int {
+	opts.setDefaults()
+	cfg := opts.Config
+	if cfg.BaseName == "" {
+		opts.Log.Error("BASE_NAME is not set. Copy .env.example to .env and fill it in.")
+		return 1
+	}
+	if cfg.SubscriptionID == "" {
+		opts.Log.Error("SUBSCRIPTION_ID is not set.")
+		return 1
+	}
+	if cfg.Location == "" {
+		opts.Log.Warn("LOCATION is not set; some deployments may fail.")
+	}
+	if !opts.LookPath("az") {
+		opts.Log.Error("Required tool not found on PATH: az")
+		return 1
+	}
+	result := opts.Az.Capture(ctx, az.AZ("account", "show", "--query", "id", "-o", "tsv"), false)
+	if result.ExitCode != 0 {
+		opts.Log.Error("Azure CLI is not logged in. Run `az login` and retry.")
+		return 1
+	}
+	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", cfg.SubscriptionID))
+	return 0
+}
+
+func (o *Options) runAzAccountSet(ctx context.Context) {
+	o.Az.Run(ctx, az.AZ("account", "set", "--subscription", o.Config.SubscriptionID))
+}
+
+// deploymentName mints or reuses the subscription deployment name.
+func (o *Options) deploymentName(ctx context.Context) string {
+	state := o.deployment
+	if state == nil {
+		state = &deploymentState{}
+		o.deployment = state
+	}
+	if state.name != "" {
+		return state.name
+	}
+	cachePath := o.Config.DeploymentCachePath()
+	if o.Lookup("REUSE_DEPLOYMENT") != "" && fileExists(cachePath) {
+		if data, err := os.ReadFile(cachePath); err == nil {
+			state.name = strings.TrimSpace(string(data))
+		}
+	}
+	if state.name == "" {
+		result := o.Az.Capture(ctx, az.Cmd("openssl", "rand", "-hex", "3"), true)
+		random := strings.TrimSpace(result.Stdout)
+		state.name = "mw-d-" + random
+		_ = os.MkdirAll(filepath.Dir(cachePath), 0o700)
+		_ = os.WriteFile(cachePath, []byte(state.name), 0o644)
+	}
+	_ = os.Setenv("DEPLOYMENT_NAME", state.name)
+	return state.name
+}
+
+func (o *Options) sharedDeploymentName() string {
+	cachePath := o.Config.SharedDeploymentCachePath()
+	if o.Lookup("REUSE_DEPLOYMENT") != "" && fileExists(cachePath) {
+		if data, err := os.ReadFile(cachePath); err == nil {
+			return strings.TrimSpace(string(data))
+		}
+	}
+	name := fmt.Sprintf("%s-shared-%s", o.Config.BaseName, o.Now().UTC().Format("20060102-150405"))
+	_ = os.MkdirAll(filepath.Dir(cachePath), 0o700)
+	_ = os.WriteFile(cachePath, []byte(name), 0o644)
+	return name
+}
+
+func (o *Options) loadOutputs() *config.Outputs {
+	outputs, err := config.LoadOutputs(o.Config.OutputsPath())
+	if err != nil {
+		return &config.Outputs{}
+	}
+	return outputs
+}
+
+func (o *Options) saveOutputs(outputs *config.Outputs) {
+	if o.Log.DryRun() {
+		return
+	}
+	if err := outputs.Save(o.Config.OutputsPath()); err != nil {
+		o.Log.Warn("Could not save outputs: " + err.Error())
+	}
+}
+
+// shouldSkip reports a cache hit after confirming the resource group still
+// exists.
+func (o *Options) shouldSkip(ctx context.Context, unit, fingerprint string) bool {
+	if cache.Ignored(o.IgnoreCache) {
+		return false
+	}
+	path := o.Config.ProvisionCachePath()
+	entries := cache.Load(path)
+	if !cache.Skip(entries, unit, fingerprint, false) {
+		return false
+	}
+	rg := o.Config.RGName
+	if unit == "shared" {
+		rg = o.Config.SharedRGName
+	}
+	result := o.Az.Capture(ctx, az.AZ("group", "show", "--name", rg, "--query", "name", "-o", "tsv"), false)
+	if result.ExitCode != 0 {
+		o.Log.Warn("Cache hit for " + unit + " but resource group " + rg + " is missing; ignoring cache.")
+		delete(entries, unit)
+		_ = cache.Save(path, entries)
+		return false
+	}
+	o.Log.Success(fmt.Sprintf("Skipping %s: previous provision succeeded [cache-hit] (use --ignore-cache to force).", unit))
+	return true
+}
+
+func (o *Options) recordSuccess(unit, fingerprint string) {
+	if o.Log.DryRun() {
+		return
+	}
+	path := o.Config.ProvisionCachePath()
+	entries := cache.Load(path)
+	cache.Record(entries, unit, fingerprint, o.Now().UTC().Format("2006-01-02T15:04:05Z"))
+	if err := cache.Save(path, entries); err != nil {
+		o.Log.Warn("Could not save provision cache: " + err.Error())
+	}
+}
+
+func (o *Options) missingWhatIfOutputs(outputs *config.Outputs, required []string) []string {
+	var missing []string
+	for _, path := range required {
+		value := outputs.Get(path)
+		if value == nil || value == "" {
+			missing = append(missing, path)
+		}
+	}
+	return missing
+}
+
+func (o *Options) reportMissingDependencies(missing []string) int {
+	o.Log.Error("Missing dependent outputs for what-if: " + strings.Join(missing, ", "))
+	o.Log.Error("Run a create deployment first or supply .provision-outputs.json.")
+	return 1
+}
+
+func (o *Options) promptWhatIf() bool {
+	return deploy.PromptDestructiveConfirmation(o.Log, o.Stdin, o.Sub.LastOutput, o.Yes)
+}
+
+func (o *Options) curlClientIP(ctx context.Context) string {
+	if ip := o.Lookup("CLIENT_IP"); ip != "" {
+		return ip
+	}
+	result := o.Az.Capture(ctx, az.Cmd("curl", "-s", "https://ifconfig.me"), false)
+	return strings.TrimSpace(result.Stdout)
+}
+
+func (o *Options) grantKVWriteAccess(ctx context.Context, rgScope string) {
+	const kvWriter = "Key Vault Secrets Officer"
+	if spOID := o.Lookup("DEPLOYMENT_SP_OBJECT_ID"); spOID != "" {
+		o.Az.Run(ctx, az.AZ(
+			"role", "assignment", "create", "--role", kvWriter,
+			"--assignee-object-id", spOID, "--assignee-principal-type", "ServicePrincipal",
+			"--scope", rgScope,
+		))
+	} else {
+		o.Log.Debug("DEPLOYMENT_SP_OBJECT_ID not set; skipping the pipeline principal grant.")
+	}
+	signedIn := o.Az.Capture(ctx, az.AZ("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"), true)
+	humanOID := ""
+	if signedIn.ExitCode == 0 {
+		humanOID = strings.TrimSpace(signedIn.Stdout)
+	}
+	if humanOID != "" {
+		o.Az.Run(ctx, az.AZ(
+			"role", "assignment", "create", "--role", kvWriter,
+			"--assignee-object-id", humanOID, "--assignee-principal-type", "User",
+			"--scope", rgScope,
+		))
+	} else {
+		o.Log.Warn("  No signed-in user found; skipping the interactive principal grant.")
+	}
+}
+
+func (o *Options) invokePublish(label string, producer func() int) int {
+	rc := producer()
+	if rc != 0 {
+		o.Log.Error(fmt.Sprintf("%s failed: exit %d", label, rc))
+	}
+	return rc
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func trim(value string) string { return strings.TrimSpace(value) }

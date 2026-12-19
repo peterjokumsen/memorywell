@@ -2,10 +2,13 @@
 package cli
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
@@ -16,6 +19,10 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/generateenv"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/provision"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/teardown"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
 )
 
 // RunContext is the explicitly constructed dependency set for one invocation.
@@ -73,6 +80,14 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return clearCacheCommand(rc, rest)
 	case "generate-env":
 		return generateEnvCommand(ctx, rc, rest)
+	case "validate":
+		return validateCommand(ctx, rc, rest)
+	case "teardown":
+		return teardownCommand(ctx, rc, rest)
+	case "publish":
+		return publishCommand(ctx, rc, rest)
+	case "provision":
+		return provisionCommand(ctx, rc, rest)
 	default:
 		rc.Logger.Error("Unknown command: " + command)
 		usage(rc.Stderr)
@@ -87,6 +102,153 @@ func checkCommand(ctx context.Context, rc *RunContext, args []string) int {
 		Az:     rc.Az,
 		Sub:    deploy.New(rc.Az, rc.Logger),
 	}, args)
+}
+
+func validateCommand(ctx context.Context, rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	outDir := fs.String("outdir", "build/bicep", "compiled output directory")
+	skipParams := fs.Bool("skip-params", false, "skip .bicepparam files")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	target := "bicep"
+	if fs.NArg() > 0 {
+		target = fs.Arg(0)
+	}
+	checkOpts := check.Options{
+		Config: rc.Config,
+		Log:    rc.Logger,
+		Az:     rc.Az,
+		Sub:    deploy.New(rc.Az, rc.Logger),
+	}
+	opts := validate.Options{
+		Config:     rc.Config,
+		Log:        rc.Logger,
+		Az:         rc.Az,
+		OutDir:     *outDir,
+		SkipParams: *skipParams,
+		Checker:    groupChecker{opts: checkOpts},
+	}
+	switch target {
+	case "bicep":
+		return validate.RunBicep(ctx, opts)
+	case "resources":
+		return validate.RunResources(ctx, opts)
+	default:
+		rc.Logger.Error("Unknown validate target: " + target)
+		return 2
+	}
+}
+
+type groupChecker struct{ opts check.Options }
+
+func (g groupChecker) CheckGroup(ctx context.Context, rg string, summary bool) int {
+	return check.RunSingleGroup(ctx, g.opts, rg, summary)
+}
+
+func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("teardown", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	purgeVault := fs.Bool("purge-vault", false, "purge the soft-deleted Key Vault")
+	shared := fs.Bool("shared", false, "also delete the shared resource group")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	return teardown.Run(ctx, teardown.Options{
+		Config:     rc.Config,
+		Log:        rc.Logger,
+		Az:         rc.Az,
+		Sub:        deploy.New(rc.Az, rc.Logger),
+		PurgeVault: *purgeVault,
+		Shared:     *shared,
+	})
+}
+
+// parseFlags returns -1 when parsing succeeded, or an exit code.
+func parseFlags(fs *flag.FlagSet, args []string) int {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	return -1
+}
+
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+func (s *stringList) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
+func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
+	if len(args) == 0 && deploy.IsTTY(rc.Stdin) {
+		args = publishMenu(rc)
+	}
+	fs := flag.NewFlagSet("publish", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	tag := fs.String("tag", "latest", "image tag")
+	updateApps := fs.Bool("update-apps", false, "update Container Apps after pushing images")
+	var only stringList
+	fs.Var(&only, "only", "limit to a container name or image (repeatable)")
+	listOnly := fs.Bool("list", false, "list discovered containers")
+	outputs := fs.String("outputs", "", "alternate outputs file")
+	ignoreCache := fs.Bool("ignore-cache", false, "ignore cached publish results")
+	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached publish results")
+	clearCache := fs.Bool("clear-cache", false, "delete the publish cache first")
+	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	target := "all"
+	if fs.NArg() > 0 {
+		target = fs.Arg(0)
+	}
+	if *clearCache {
+		_ = os.Remove(rc.Config.PublishCachePath())
+	}
+	if *dryRun {
+		rc.Logger.SetDryRun(true)
+	}
+	return publish.Run(ctx, publish.Options{
+		Config:      rc.Config,
+		Log:         rc.Logger,
+		Az:          rc.Az,
+		Stdin:       rc.Stdin,
+		Tag:         *tag,
+		UpdateApps:  *updateApps,
+		Only:        only,
+		ListOnly:    *listOnly,
+		OutputsPath: *outputs,
+		IgnoreCache: *ignoreCache,
+	}, target)
+}
+
+func publishMenu(rc *RunContext) []string {
+	fmt.Fprintln(rc.Stderr, "What would you like to publish?")
+	fmt.Fprintln(rc.Stderr, "  1) all - containers, functions, bff, web")
+	fmt.Fprintln(rc.Stderr, "  2) containers")
+	fmt.Fprintln(rc.Stderr, "  3) functions")
+	fmt.Fprintln(rc.Stderr, "  4) bff")
+	fmt.Fprintln(rc.Stderr, "  5) web")
+	fmt.Fprint(rc.Stderr, "Choice [1]: ")
+	line, _ := bufio.NewReader(rc.Stdin).ReadString('\n')
+	switch strings.TrimSpace(line) {
+	case "2", "containers":
+		return []string{"containers"}
+	case "3", "functions":
+		return []string{"functions"}
+	case "4", "bff":
+		return []string{"bff"}
+	case "5", "web":
+		return []string{"web"}
+	default:
+		return []string{"all"}
+	}
 }
 
 func costCommand(ctx context.Context, rc *RunContext, args []string) int {
@@ -146,7 +308,125 @@ Commands:
   cost            Report month-to-date Azure cost (--days N)
   clear-cache     Remove provision/publish caches (all|provision|publish)
   generate-env    Generate .env from .env.example
+  validate        Compile Bicep or probe resources (bicep|resources)
+  teardown        Delete the environment resource group (--purge-vault, --shared)
+  publish         Publish artifacts (all|containers|functions|bff|web)
   version         Print the version
   help            Show this help
 `)
+}
+
+type publishAdapter struct{ opts publish.Options }
+
+func (p publishAdapter) Containers(ctx context.Context, tag string, updateApps bool) int {
+	opts := p.opts
+	opts.Tag = tag
+	opts.UpdateApps = updateApps
+	return publish.PublishContainers(ctx, opts)
+}
+
+func (p publishAdapter) Functions(ctx context.Context, ignoreCache bool) int {
+	opts := p.opts
+	opts.IgnoreCache = ignoreCache
+	return publish.PublishFunctions(ctx, opts)
+}
+
+func (p publishAdapter) BFF(ctx context.Context, ignoreCache bool) int {
+	opts := p.opts
+	opts.IgnoreCache = ignoreCache
+	return publish.PublishBFF(ctx, opts)
+}
+
+func (p publishAdapter) Web(ctx context.Context) int { return publish.PublishWeb(ctx, p.opts) }
+
+type validateAdapter struct{ opts validate.Options }
+
+func (v validateAdapter) Resources(ctx context.Context) int {
+	return validate.RunResources(ctx, v.opts)
+}
+
+func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
+	if len(args) == 0 && deploy.IsTTY(rc.Stdin) {
+		args = provisionMenu(rc)
+	}
+	fs := flag.NewFlagSet("provision", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	action := fs.String("action", "create", "create or what-if")
+	bicepOnly := fs.Bool("bicep-only", false, "submit Bicep only")
+	deploymentMode := fs.String("deployment-mode", "all", "all, container-apps or databases")
+	only := fs.String("only", "", "foundation, databases, functions, eventgrid or containerapp")
+	ignoreCache := fs.Bool("ignore-cache", false, "ignore cached provision results")
+	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached provision results")
+	fs.BoolVar(ignoreCache, "skip-cache", false, "ignore cached provision results")
+	fs.BoolVar(ignoreCache, "force", false, "ignore cached provision results")
+	skipVerify := fs.Bool("skip-verify", false, "skip post-deploy validation")
+	skipPreflight := fs.Bool("skip-preflight", false, "skip prerequisite checks")
+	yes := fs.Bool("yes", false, "skip destructive-change confirmations")
+	fs.BoolVar(yes, "y", false, "skip destructive-change confirmations")
+	fs.BoolVar(yes, "non-interactive", false, "skip destructive-change confirmations")
+	fs.BoolVar(yes, "ci", false, "skip destructive-change confirmations")
+	clearCache := fs.Bool("clear-cache", false, "delete provision and publish caches first")
+	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	target := "all"
+	if fs.NArg() > 0 {
+		target = fs.Arg(0)
+	}
+	if *clearCache {
+		_ = os.Remove(rc.Config.ProvisionCachePath())
+		_ = os.Remove(rc.Config.PublishCachePath())
+	}
+	if *dryRun {
+		rc.Logger.SetDryRun(true)
+	}
+	if *yes {
+		rc.Yes = true
+	}
+
+	sub := deploy.New(rc.Az, rc.Logger)
+	publishOpts := publish.Options{
+		Config: rc.Config, Log: rc.Logger, Az: rc.Az, Stdin: rc.Stdin,
+		IgnoreCache: *ignoreCache,
+	}
+	checkOpts := check.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az, Sub: sub}
+	validateOpts := validate.Options{
+		Config: rc.Config, Log: rc.Logger, Az: rc.Az,
+		Checker: groupChecker{opts: checkOpts},
+	}
+	return provision.Run(ctx, provision.Options{
+		Config:         rc.Config,
+		Log:            rc.Logger,
+		Az:             rc.Az,
+		Sub:            sub,
+		Publisher:      publishAdapter{opts: publishOpts},
+		Validator:      validateAdapter{opts: validateOpts},
+		Stdin:          rc.Stdin,
+		Yes:            rc.Yes,
+		Action:         *action,
+		BicepOnly:      *bicepOnly,
+		DeploymentMode: *deploymentMode,
+		Only:           *only,
+		IgnoreCache:    *ignoreCache,
+		SkipVerify:     *skipVerify,
+		SkipPreflight:  *skipPreflight,
+	}, target)
+}
+
+func provisionMenu(rc *RunContext) []string {
+	fmt.Fprintln(rc.Stderr, "What would you like to provision?")
+	fmt.Fprintln(rc.Stderr, "  1) all - shared + environment (default)")
+	fmt.Fprintln(rc.Stderr, "  2) shared - shared resource group + ACR")
+	fmt.Fprintln(rc.Stderr, "  3) env - environment resource group")
+	fmt.Fprint(rc.Stderr, "Choice [1]: ")
+	line, _ := bufio.NewReader(rc.Stdin).ReadString('\n')
+	switch strings.TrimSpace(line) {
+	case "2", "shared":
+		return []string{"shared"}
+	case "3", "env":
+		return []string{"env"}
+	default:
+		return []string{"all"}
+	}
 }

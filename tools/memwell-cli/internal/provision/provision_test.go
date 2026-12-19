@@ -1,0 +1,458 @@
+package provision
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
+)
+
+type fakeProcess struct {
+	exitCode int
+	stdout   string
+	stderr   string
+}
+
+func (p *fakeProcess) Wait() error {
+	if p.exitCode != 0 {
+		return fmt.Errorf("exit %d", p.exitCode)
+	}
+	return nil
+}
+
+func (p *fakeProcess) Output() (string, string) { return p.stdout, p.stderr }
+
+type recorder struct{ deployments []az.Command }
+
+func fixedNow() time.Time { return time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC) }
+
+func provisioningHandler(cmd az.Command) az.Result {
+	joined := strings.Join(cmd.Args, " ")
+	switch {
+	case cmd.Name == "openssl":
+		return az.Result{Stdout: "abc123\n"}
+	case cmd.Name == "curl":
+		return az.Result{Stdout: "1.2.3.4\n"}
+	case strings.Contains(joined, "account show"):
+		return az.Result{Stdout: "sub-id\n"}
+	case strings.Contains(joined, "account set"):
+		return az.Result{}
+	case strings.Contains(joined, "group show"):
+		return az.Result{Stdout: "Succeeded\n"}
+	case strings.Contains(joined, "group create"):
+		return az.Result{}
+	case strings.Contains(joined, "ad signed-in-user"):
+		return az.Result{Stdout: "user-oid\n"}
+	case strings.Contains(joined, "role assignment"):
+		return az.Result{}
+	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "registryName"):
+		return az.Result{Stdout: "acrmw\tacrmw.azurecr.io\n"}
+	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "properties.provisioningState"):
+		return az.Result{Stdout: "Succeeded\n"}
+	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "--query"):
+		query := flagValue(cmd.Args, "--query")
+		count := strings.Count(query, "properties.outputs.")
+		fields := make([]string, count)
+		for i := range fields {
+			fields[i] = fmt.Sprintf("out-%d", i)
+		}
+		return az.Result{Stdout: strings.Join(fields, "\t") + "\n"}
+	case strings.Contains(joined, "deployment sub show"):
+		return az.Result{Stdout: "Succeeded\n"}
+	}
+	return az.Result{}
+}
+
+func flagValue(args []string, flag string) string {
+	for i, arg := range args {
+		if arg == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+func newProvisionOptions(t *testing.T) (Options, *bytes.Buffer, *recorder) {
+	t.Helper()
+	buf := &bytes.Buffer{}
+	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
+	cfg := config.FromEnv(t.TempDir(), map[string]string{
+		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "LOCATION": "westeurope", "SUBSCRIPTION_ID": "sub",
+	})
+	cfg.CacheDir = t.TempDir()
+	rec := &recorder{}
+	fake := &az.Fake{Handler: provisioningHandler}
+	sub := deploy.New(fake, logger)
+	sub.Sleep = func(time.Duration) {}
+	sub.OutputAttempts = 2
+	sub.OutputDelay = 0
+	sub.PollEvery = time.Millisecond
+	sub.Start = func(_ context.Context, cmd az.Command) (deploy.Process, error) {
+		rec.deployments = append(rec.deployments, cmd)
+		result := provisioningHandler(cmd)
+		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
+	}
+	opts := Options{
+		Config: cfg,
+		Log:    logger,
+		Az:     fake,
+		Sub:    sub,
+		Sleep:  func(time.Duration) {},
+		Now:    fixedNow,
+		Lookup: func(string) string { return "" },
+	}
+	opts.SkipPreflight = true
+	return opts, buf, rec
+}
+
+func TestPreflight(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*Options)
+		want    int
+		wantMsg string
+	}{
+		{name: "missing base", mutate: func(o *Options) { o.Config.BaseName = "" }, want: 1, wantMsg: "BASE_NAME is not set"},
+		{name: "missing subscription", mutate: func(o *Options) { o.Config.SubscriptionID = "" }, want: 1, wantMsg: "SUBSCRIPTION_ID is not set"},
+		{name: "missing az", mutate: func(o *Options) { o.LookPath = func(string) bool { return false } }, want: 1, wantMsg: "Required tool not found"},
+		{
+			name: "not logged in",
+			mutate: func(o *Options) {
+				o.Az = &az.Fake{Handler: func(az.Command) az.Result { return az.Result{ExitCode: 1} }}
+			},
+			want: 1, wantMsg: "not logged in",
+		},
+		{name: "ok", mutate: func(*Options) {}, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, buf, _ := newProvisionOptions(t)
+			tt.mutate(&opts)
+			if code := Preflight(context.Background(), &opts, "all"); code != tt.want {
+				t.Fatalf("code = %d, want %d", code, tt.want)
+			}
+			if tt.wantMsg != "" && !strings.Contains(buf.String(), tt.wantMsg) {
+				t.Fatalf("output = %q, want %q", buf.String(), tt.wantMsg)
+			}
+		})
+	}
+}
+
+func TestDeploymentNameMintsAndCaches(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	opts.setDefaults()
+	name := opts.deploymentName(context.Background())
+	if name != "mw-d-abc123" {
+		t.Fatalf("name = %q", name)
+	}
+	data, err := os.ReadFile(opts.Config.DeploymentCachePath())
+	if err != nil || string(data) != name {
+		t.Fatalf("cache = %q, err = %v", data, err)
+	}
+	if again := opts.deploymentName(context.Background()); again != name {
+		t.Fatalf("second call = %q", again)
+	}
+	if captures := opts.Az.(*az.Fake).Captured(); len(captures) != 1 {
+		t.Fatalf("captures = %d, want one openssl call", len(captures))
+	}
+}
+
+func TestDeploymentNameReusesCache(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	opts.setDefaults()
+	opts.Lookup = func(name string) string {
+		if name == "REUSE_DEPLOYMENT" {
+			return "1"
+		}
+		return ""
+	}
+	if err := os.MkdirAll(opts.Config.CacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(opts.Config.DeploymentCachePath(), []byte("cached-name"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if name := opts.deploymentName(context.Background()); name != "cached-name" {
+		t.Fatalf("name = %q", name)
+	}
+	if captures := opts.Az.(*az.Fake).Captured(); len(captures) != 0 {
+		t.Fatalf("captures = %d, want none", len(captures))
+	}
+}
+
+func TestSharedDeploymentName(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	opts.setDefaults()
+	if name := opts.sharedDeploymentName(); name != "mw-shared-20261219-103000" {
+		t.Fatalf("name = %q", name)
+	}
+	opts.Lookup = func(name string) string {
+		if name == "REUSE_DEPLOYMENT" {
+			return "1"
+		}
+		return ""
+	}
+	if err := os.WriteFile(opts.Config.SharedDeploymentCachePath(), []byte("shared-cached"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if name := opts.sharedDeploymentName(); name != "shared-cached" {
+		t.Fatalf("reused name = %q", name)
+	}
+}
+
+func TestProvisionShared(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	if code := ProvisionShared(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d", len(rec.deployments))
+	}
+	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outputs.GetString("shared.loginServer") != "acrmw.azurecr.io" {
+		t.Fatalf("shared outputs = %+v", outputs.Shared)
+	}
+	if entries := cache.Load(opts.Config.ProvisionCachePath()); !entries["shared"].Success {
+		t.Fatalf("cache = %+v", entries)
+	}
+}
+
+func TestProvisionSharedCacheHit(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	fingerprint := cache.FileFingerprint(
+		filepath.Join(opts.Config.Root, "infra", "shared.bicep"),
+		filepath.Join(opts.Config.Root, "infra", "shared.bicepparam"),
+	)
+	entries := map[string]cache.Entry{}
+	cache.Record(entries, "shared", fingerprint, "")
+	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	if code := ProvisionShared(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want none", len(rec.deployments))
+	}
+	if !strings.Contains(buf.String(), "cache-hit") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestShouldSkipDropsStaleEntry(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+			return az.Result{ExitCode: 1}
+		}
+		return az.Result{}
+	}}
+	entries := map[string]cache.Entry{}
+	cache.Record(entries, "unit", "fp", "")
+	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	if opts.shouldSkip(context.Background(), "unit", "fp") {
+		t.Fatal("should not skip when the resource group is missing")
+	}
+	if _, ok := cache.Load(opts.Config.ProvisionCachePath())["unit"]; ok {
+		t.Fatal("stale entry not removed")
+	}
+	if !strings.Contains(buf.String(), "ignoring cache") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionDatabasesWhatIfMissingOutputs(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	opts.Action = "what-if"
+	if code := ProvisionDatabases(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(buf.String(), "Missing dependent outputs for what-if") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionEnvOnlyDatabases(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.DeploymentMode = "databases"
+	opts.Only = "databases"
+	opts.SkipVerify = true
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 2 {
+		t.Fatalf("deployments = %d, want foundation + databases", len(rec.deployments))
+	}
+	for _, cmd := range rec.deployments {
+		if !strings.Contains(cmd.String(), "deployment sub create") {
+			t.Fatalf("unexpected command: %s", cmd.String())
+		}
+	}
+	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outputs.GetString("foundation.identityId") != "out-0" {
+		t.Fatalf("foundation = %+v", outputs.Foundation)
+	}
+	if outputs.GetString("databases.postgresServerName") != "out-3" {
+		t.Fatalf("databases = %+v", outputs.Databases)
+	}
+}
+
+type stubPublisher struct{ calls []string }
+
+func (s *stubPublisher) Containers(_ context.Context, tag string, updateApps bool) int {
+	s.calls = append(s.calls, fmt.Sprintf("containers:%s:%t", tag, updateApps))
+	return 0
+}
+
+func (s *stubPublisher) Functions(_ context.Context, ignoreCache bool) int {
+	s.calls = append(s.calls, fmt.Sprintf("functions:%t", ignoreCache))
+	return 0
+}
+
+func (s *stubPublisher) BFF(_ context.Context, ignoreCache bool) int {
+	s.calls = append(s.calls, fmt.Sprintf("bff:%t", ignoreCache))
+	return 0
+}
+
+func (s *stubPublisher) Web(context.Context) int {
+	s.calls = append(s.calls, "web")
+	return 0
+}
+
+type stubValidator struct{ calls int }
+
+func (s *stubValidator) Resources(context.Context) int {
+	s.calls++
+	return 0
+}
+
+func TestProvisionEnvFullFlowPublishes(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	publisher := &stubPublisher{}
+	validator := &stubValidator{}
+	opts.Publisher = publisher
+	opts.Validator = validator
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 5 {
+		t.Fatalf("deployments = %d, want 5\n%s", len(rec.deployments), buf.String())
+	}
+	want := []string{"functions:false", "bff:false", "containers:latest:true", "web"}
+	if strings.Join(publisher.calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("publisher calls = %v, want %v", publisher.calls, want)
+	}
+	if validator.calls != 1 {
+		t.Fatalf("validator calls = %d", validator.calls)
+	}
+	outputs, _ := config.LoadOutputs(opts.Config.OutputsPath())
+	if outputs.GetString("bff.functionAppFqdn") != "out-5" {
+		t.Fatalf("bff outputs = %+v", outputs.BFF)
+	}
+	if outputs.GetString("containerapp.managedEnvironmentId") != "out-3" {
+		t.Fatalf("containerapp outputs = %+v", outputs.ContainerApp)
+	}
+}
+
+func TestProvisionEnvBicepOnlySkipsPublish(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	publisher := &stubPublisher{}
+	opts.Publisher = publisher
+	opts.BicepOnly = true
+	opts.SkipVerify = true
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(publisher.calls) != 0 {
+		t.Fatalf("publisher calls = %v", publisher.calls)
+	}
+}
+
+func TestValidateEnvArgs(t *testing.T) {
+	tests := []struct {
+		name           string
+		action         string
+		deploymentMode string
+		only           string
+		bicepOnly      bool
+		want           int
+	}{
+		{"valid", "create", "all", "", false, 0},
+		{"invalid action", "destroy", "all", "", false, 1},
+		{"invalid mode", "create", "nope", "", false, 1},
+		{"invalid only", "create", "all", "nope", false, 1},
+		{"what-if with bicep-only", "what-if", "all", "", true, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, _, _ := newProvisionOptions(t)
+			opts.Action = tt.action
+			opts.DeploymentMode = tt.deploymentMode
+			opts.Only = tt.only
+			opts.BicepOnly = tt.bicepOnly
+			if code := validateEnvArgs(opts); code != tt.want {
+				t.Fatalf("code = %d, want %d", code, tt.want)
+			}
+		})
+	}
+}
+
+func TestProvisionAllAbortsWhenSharedFails(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Sub.Start = func(_ context.Context, cmd az.Command) (deploy.Process, error) {
+		rec.deployments = append(rec.deployments, cmd)
+		return &fakeProcess{exitCode: 1, stderr: "failed"}, nil
+	}
+	if code := ProvisionAll(context.Background(), opts); code == 0 {
+		t.Fatal("expected failure")
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d, want only shared", len(rec.deployments))
+	}
+	if !strings.Contains(buf.String(), "aborting before environment deployment") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionEnvRunsWithDryRun(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	opts.Log.SetDryRun(true)
+	opts.BicepOnly = true
+	opts.SkipVerify = true
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestReportFailure(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	reportFailure(opts, 7, []string{"step-a"}, "step-b")
+	out := buf.String()
+	for _, want := range []string{"exit 7", "Failed step: step-b", "step-a"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	reportFailure(opts, 1, nil, "step")
+	if !strings.Contains(buf.String(), "No steps completed successfully") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
