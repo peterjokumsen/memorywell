@@ -5,8 +5,8 @@
   "files.eol": "\n",
   "files.insertFinalNewline": true,
   "json.format.keepLines": true,
-  "[python]": {
-    "editor.defaultFormatter": "charliermarsh.ruff"
+  "[go]": {
+    "editor.defaultFormatter": "golang.go"
   },
   "[typescript]": {
     "editor.defaultFormatter": "esbenp.prettier-vscode"
@@ -32,9 +32,6 @@
   "[bicep]": {
     "editor.defaultFormatter": "ms-azuretools.vscode-bicep"
   },
-  "python.testing.pytestArgs": ["scripts"],
-  "python.testing.unittestEnabled": false,
-  "python.testing.pytestEnabled": true,
   "workbench.colorCustomizations": {
     "activityBar.activeBackground": "#65c89b",
     "activityBar.activeBorder": "#15202b",

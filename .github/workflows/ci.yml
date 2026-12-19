@@ -2,7 +2,7 @@ name: ci
 
 # Gate for merging into main and phase branches: everything here must pass on
 # the PR head. Mirrors .pre-commit-config.yaml plus the real test/lint/build
-# steps that pre-commit cannot run (service pytest suites and Bicep compilation).
+# steps that pre-commit cannot run (Go CLI tests and Bicep compilation).
 # Deploys are separate — see teardown.yml and
 # docs/CI_TEARDOWN.md.
 on:
@@ -54,12 +54,12 @@ jobs:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
 
-      # Fast, all-file hygiene hooks only. Heavy hooks (prettier, ruff, ruff-format,
+      # Fast, all-file hygiene hooks only. Heavy hooks (prettier,
       # bicep-format) are skipped here and run via nx/pre-commit hooks or the
       # platform jobs below.
       - name: Run fast pre-commit hooks
         env:
-          SKIP: prettier,ruff,ruff-format,bicep-format
+          SKIP: prettier,bicep-format
         run: |
           python -m pip install --only-binary :all: 'pre-commit==4.7.0'
           pre-commit run --show-diff-on-failure --color=always --all-files
@@ -90,6 +90,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/memwell-cli/go.mod
+          cache-dependency-path: tools/memwell-cli/go.sum
 
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
@@ -149,7 +154,7 @@ jobs:
       - name: Summarize .NET coverage
         if: always()
         run: |
-          python3 scripts/summarize_coverage.py --label ".NET" \
+          ./memwell summarize-coverage --label ".NET" \
             'backends/*/tests/TestResults/**/coverage.cobertura.xml' \
             'bffs/*/tests/TestResults/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY"
 
@@ -212,6 +217,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/memwell-cli/go.mod
+          cache-dependency-path: tools/memwell-cli/go.sum
+
       - name: Enable pnpm (corepack)
         run: corepack enable
 
@@ -261,7 +271,7 @@ jobs:
       - name: Summarize web coverage
         if: always()
         run: |
-          python3 scripts/summarize_coverage.py --label "Web" \
+          ./memwell summarize-coverage --label "Web" \
             'apps/*/coverage/**/coverage-summary.json' \
             'libs/*/coverage/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
 
@@ -275,6 +285,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/memwell-cli/go.mod
+          cache-dependency-path: tools/memwell-cli/go.sum
 
       - name: Enable pnpm (corepack)
         run: corepack enable
@@ -323,69 +338,8 @@ jobs:
       - name: Summarize agnostic coverage
         if: always()
         run: |
-          python3 scripts/summarize_coverage.py --label "Agnostic libs" \
+          ./memwell summarize-coverage --label "Agnostic libs" \
             'libs/*/coverage/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
-
-  scripts:
-    name: Tests (scripts)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      # pytest is listed in seed-requirements.txt rather than a separate dev
-      # requirements file: the repo has no dev-requirements convention, and one
-      # dependency does not justify inventing one.
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.11'
-          cache: pip
-          cache-dependency-path: scripts/seed-requirements.lock
-
-      - name: Install dependencies
-        working-directory: scripts
-        run: |
-          set -euo pipefail
-          python -m pip install --upgrade --only-binary :all: pip
-          pip install --require-hashes --only-binary :all: -r seed-requirements.lock
-
-      # Python lint/format via pre-commit (ruff hooks), instead of a manual
-      # ruff download, so the pinned hook version stays the single source.
-      - name: Cache pre-commit environments
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/.cache/pre-commit
-          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
-
-      - name: Check Python lint and formatting (ruff)
-        env:
-          SKIP: trailing-whitespace,end-of-file-fixer,check-merge-conflict,check-yaml,mixed-line-ending,prettier,bicep-format
-        run: |
-          python -m pip install --only-binary :all: 'pre-commit==4.7.0'
-          pre-commit run --show-diff-on-failure --color=always --all-files
-
-      # Pure unit tests only — they import seed but never call Azure. Checks
-      # against live Cosmos/PostgreSQL resources require credentials and stay
-      # outside CI.
-      - name: Run pytest with coverage
-        working-directory: scripts
-        run: pytest -q --cov=. --cov-report=xml:coverage.xml --cov-report=term-missing
-
-      - name: Upload scripts coverage artifact
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: coverage-scripts
-          if-no-files-found: ignore
-          path: scripts/coverage.xml
-
-      - name: Summarize scripts coverage
-        if: always()
-        run: |
-          python3 scripts/summarize_coverage.py --label "Scripts" \
-            scripts/coverage.xml >> "$GITHUB_STEP_SUMMARY"
 
   go:
     name: Tests (Go CLI)
@@ -437,6 +391,11 @@ jobs:
       # Installs the standalone bicep binary, not `az bicep`: the azure/CLI
       # action requires an inlineScript input and runs in a container,
       # which is the wrong shape for a build-only check.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/memwell-cli/go.mod
+          cache-dependency-path: tools/memwell-cli/go.sum
+
       - name: Cache Bicep CLI
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
@@ -462,13 +421,13 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           bicep --version
 
-      # The build itself lives in scripts/validate.py (bicep), so local and CI
-      # validate identically: it compiles every infra/**/*.bicep (and
-      # *.bicepparam, which CI previously did not cover) with `--stdout`, so no
-      # .json lands next to the sources, and fails with one annotation per bad
-      # file.
+      # The build itself lives in the Go `validate` command
+      # (tools/memwell-cli), so local and CI validate identically: it compiles
+      # every infra/**/*.bicep (and *.bicepparam, which CI previously did not
+      # cover) with `--stdout`, so no .json lands next to the sources, and
+      # fails with one annotation per bad file.
       #
-      # BICEP_MODE=bicep is deliberate: the script prefers `az bicep`, and
+      # BICEP_MODE=bicep is deliberate: the command prefers `az bicep`, and
       # GitHub-hosted runners do have `az` — but its bundled Bicep version moves
       # under us, while the version pinned above is what the local
       # bicep-format hook is kept in step with. Pin it here; the format check
@@ -484,7 +443,7 @@ jobs:
         if: steps.bicep-build-cache.outputs.cache-hit != 'true'
         env:
           BICEP_MODE: bicep
-        run: ./scripts/validate bicep
+        run: ./validate bicep
 
       - name: Check bicep formatting
         if: steps.bicep-build-cache.outputs.cache-hit != 'true'
@@ -511,12 +470,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Syntax errors in a script only surface at run time, so fail on those.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/memwell-cli/go.mod
+          cache-dependency-path: tools/memwell-cli/go.sum
       - name: bash -n
         run: |
           set -euo pipefail
-          # Remaining bash: the cosmos emulator launcher and the extensionless
-          # shims that exec the Python entry points.
-          for file in scripts/run-cosmos-emulator.sh scripts/provision scripts/publish scripts/validate scripts/check scripts/teardown scripts/generate_env; do
+          # Remaining bash: the cosmos emulator launcher and the
+          # extensionless shims that exec the Go CLI.
+          for file in scripts/run-cosmos-emulator.sh memwell provision publish validate check teardown generate_env; do
             echo "::group::bash -n $file"
             bash -n "$file"
             echo "::endgroup::"
@@ -526,11 +489,11 @@ jobs:
       - name: shellcheck
         run: |
           set -euo pipefail
-          shellcheck --severity=warning scripts/run-cosmos-emulator.sh scripts/provision scripts/publish scripts/validate scripts/check scripts/teardown scripts/generate_env
+          shellcheck --severity=warning scripts/run-cosmos-emulator.sh memwell provision publish validate check teardown generate_env
 
-      # Python logging self-check (replaces the old bash backend check).
+      # Logging self-check (Go CLI).
       - name: Logging self-check
-        run: ./scripts/check logging
+        run: ./check logging
 
   conformance:
     name: Conformance (boundaries & tags)

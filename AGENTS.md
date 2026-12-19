@@ -34,9 +34,9 @@ authoritative document rather than duplicating rules here.
 - **Stack:** Nx 24 monorepo (`pnpm` 12.21, Node 24, `@nx/dotnet`), Angular 22
   Native Federation MFEs, .NET 10 ASP.NET Core API (`backends/api`), .NET 10
   isolated Azure Functions (`bffs/web-bff`, `backends/functions`), Bicep
-  (`infra/`), Python 3.11 scripts (`scripts/`).
+  (`infra/`), Go 1.27 automation CLI (`tools/memwell-cli`).
 - **Layout:** `apps/web-shell`, `apps/web-*`, `libs/*`, `bffs/web-bff`,
-  `backends/*`, `infra/`, `scripts/`, `bruno/`. See `docs/ARCHITECTURE.md` for
+  `backends/*`, `tools/*`, `infra/`, `scripts/`, `bruno/`. See `docs/ARCHITECTURE.md` for
   details.
 
 ## Commands
@@ -46,10 +46,11 @@ authoritative document rather than duplicating rules here.
 - **Web:** `pnpm build:web` / `pnpm test:web` /
   `CI=true pnpm exec nx test <project>`
 - **API Types:** `cd libs/ts-lib-api-types && npm run generate` (BFF on `:7071`)
-- **Python (`scripts/`):** `ruff check scripts`, `ruff format --check scripts`,
-  `cd scripts && pytest -q`
-- **Infra, Shell & Docs:** `./scripts/validate bicep`, `./scripts/check logging`,
-  `./scripts/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
+- **Go CLI (`tools/memwell-cli`):** `pnpm exec nx build memwell-cli`,
+  `pnpm exec nx test memwell-cli`, `pnpm exec nx lint memwell-cli`,
+  `pnpm exec nx run memwell-cli:test:coverage`
+- **Infra, Shell & Docs:** `./validate bicep`, `./check logging`,
+  `./cost`, `pnpm docs:dup`, `pre-commit run --all-files`
 - **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`, `dev:api`,
   `dev:web`)
 

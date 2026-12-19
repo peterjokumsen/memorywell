@@ -54,6 +54,10 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/memwell-cli/go.mod
+          cache-dependency-path: tools/memwell-cli/go.sum
       - name: Resolve config
         id: config
         env:
@@ -68,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          # scripts/_common.py derives rg-<base>-<env> and the vault name from
+          # The Go CLI derives rg-<base>-<env> and the vault name from
           # BASE_NAME / ENVIRONMENT and then runs `az account set --subscription
           # $SUBSCRIPTION_ID`; it reads .env, which is git-ignored, so the values
           # are injected into the environment instead.
@@ -134,7 +138,7 @@ jobs:
           if [[ "$DELETE_SHARED" == "1" ]]; then
             flags+=(--shared)
           fi
-          ./scripts/teardown "${flags[@]}"
+          ./teardown "${flags[@]}"
 
       - name: Show what would be deleted (dry run)
         if: steps.config.outputs.dry_run == '1'
@@ -165,7 +169,7 @@ jobs:
           VAULT_SOFT_DELETE_WAIT_MINUTES: '10'
         run: |
           set -euo pipefail
-          # `summary` mirrors scripts/_log/console.py's summary(): append markdown to
+          # `summary` mirrors the Go CLI's Summary(): append markdown to
           # $GITHUB_STEP_SUMMARY (when present) and echo it to stderr.
           summary() {
             if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
@@ -191,7 +195,7 @@ jobs:
           report_state() {
             local rc=0
             echo "--- state of $rg_name ---"
-            ./scripts/check state --rg "$rg_name" --summary || rc=$?
+            ./check state --rg "$rg_name" --summary || rc=$?
             case "$rc" in
               0) echo "--- $rg_name is gone ---" ;;
               1) echo "--- still draining: some resources are not Succeeded ---" ;;

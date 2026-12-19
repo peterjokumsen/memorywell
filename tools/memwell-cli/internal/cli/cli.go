@@ -307,8 +307,8 @@ func costCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("cost", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
 	days := fs.Int("days", 30, "number of days to query")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
 	}
 	return cost.Run(ctx, cost.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az, Days: *days})
 }
@@ -334,8 +334,8 @@ func generateEnvCommand(ctx context.Context, rc *RunContext, args []string) int 
 	environment := fs.String("environment", "", "dev, test or prod")
 	location := fs.String("location", "", "Azure region")
 	force := fs.Bool("force", false, "replace an existing .env")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
 	}
 	return generateenv.Run(ctx, generateenv.Options{
 		Config:   rc.Config,
