@@ -29,15 +29,12 @@ func TestLocalBackend(t *testing.T) {
 	logger.Success("success")
 	logger.Warn("warn")
 	logger.Error("error")
-	logger.Debug("hidden")
+	logger.Debug("debug")
 	out := buf.String()
-	for _, want := range []string{"==> step", "info", "OK: success", "WARN: warn", "ERROR: error"} {
+	for _, want := range []string{"==> step", "info", "OK: success", "WARN: warn", "ERROR: error", "DEBUG: debug"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
-	}
-	if strings.Contains(out, "hidden") {
-		t.Errorf("debug line shown without verbose:\n%s", out)
 	}
 }
 

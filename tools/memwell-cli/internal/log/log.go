@@ -492,10 +492,7 @@ func (localBackend) Emit(l *Logger, level Level, msg string) {
 	case LevelError:
 		fmt.Fprintf(l.opts.Out, "%s%s%s%s %s%s\n", indent, l.red, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelDebug:
-		if !l.opts.Verbose {
-			return
-		}
-		fmt.Fprintf(l.opts.Out, "%s%s%s%s %s\n", indent, l.dim, marker(l.opts.Unicode, level), msg, l.reset)
+		fmt.Fprintf(l.opts.Out, "%s%s%s %s%s\n", indent, l.dim, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelInfo:
 		if l.opts.Unicode {
 			fmt.Fprintf(l.opts.Out, "%s%s%s%s %s\n", indent, l.blue, marker(true, level), l.reset, msg)
