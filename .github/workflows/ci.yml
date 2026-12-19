@@ -387,6 +387,44 @@ jobs:
           python3 scripts/summarize_coverage.py --label "Scripts" \
             scripts/coverage.xml >> "$GITHUB_STEP_SUMMARY"
 
+  go:
+    name: Tests (Go CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/memwell-cli/go.mod
+          cache-dependency-path: tools/memwell-cli/go.sum
+
+      - name: Check formatting
+        working-directory: tools/memwell-cli
+        run: test -z "$(gofmt -l .)"
+
+      - name: Vet
+        working-directory: tools/memwell-cli
+        run: go vet ./...
+
+      - name: Run tests with coverage
+        working-directory: tools/memwell-cli
+        run: go test ./... -covermode=atomic -coverprofile=coverage.out
+
+      - name: Report coverage
+        working-directory: tools/memwell-cli
+        run: go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Go coverage artifact
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: coverage-go
+          if-no-files-found: ignore
+          path: tools/memwell-cli/coverage.out
+
   infra:
     name: IaC build (bicep)
     runs-on: ubuntu-latest
@@ -538,7 +576,7 @@ jobs:
     name: SonarCloud analysis
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [dotnet, web, agnostic, scripts]
+    needs: [dotnet, web, agnostic, scripts, go]
     if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       id-token: write
@@ -549,6 +587,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+
+      # The Go analyzer needs a Go toolchain, and the coverage artifact uses
+      # the module's go.sum for the dependency cache.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/memwell-cli/go.mod
+          cache-dependency-path: tools/memwell-cli/go.sum
+
+      - name: Download Go modules
+        working-directory: tools/memwell-cli
+        run: go mod download
 
       - name: Download coverage artifacts
         continue-on-error: true
@@ -584,7 +633,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "Coverage reports found:"
-          find . -type f \( -name 'coverage.cobertura.xml' -o -name 'lcov.info' -o -name 'coverage.xml' \) -print | sort
+          find . -type f \( -name 'coverage.cobertura.xml' -o -name 'lcov.info' -o -name 'coverage.xml' -o -name 'coverage.out' \) -print | sort
 
       - name: Set up JDK 21
         uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0

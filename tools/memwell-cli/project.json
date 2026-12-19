@@ -16,6 +16,14 @@
     "test": {
       "executor": "@nx-go/nx-go:test"
     },
+    "test:coverage": {
+      "executor": "@nx-go/nx-go:test",
+      "outputs": ["{projectRoot}/coverage.out"],
+      "options": {
+        "cover": true,
+        "coverProfile": "coverage.out"
+      }
+    },
     "lint": {
       "executor": "@nx-go/nx-go:lint",
       "options": {
