@@ -1,6 +1,7 @@
 ---
 description: Runs targeted Nx affected builds, tests, and linters across .NET, Angular, and Python
 mode: subagent
+model: opencode-go/claude-haiku-5-5
 steps: 8
 permission:
   edit: deny

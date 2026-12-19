@@ -1,6 +1,7 @@
 ---
 description: Read-only Nx monorepo explorer for tracing .NET, Angular, and Python dependencies and API contracts
 mode: subagent
+model: opencode-go/claude-haiku-5-5
 steps: 10
 permission:
   edit: deny
