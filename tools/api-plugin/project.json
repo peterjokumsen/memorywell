@@ -3,7 +3,7 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "tools/api-plugin/src",
   "projectType": "library",
-  "tags": ["scope:shared", "platform:agnostic"],
+  "tags": ["scope:shared", "platform:tools"],
   "targets": {
     "check-api-routes": {
       "executor": "@memorywell/api-plugin:check-api-routes"
@@ -12,6 +12,14 @@
       "executor": "nx:run-commands",
       "options": {
         "command": "npx vitest run --root tools/api-plugin"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "outputs": ["{workspaceRoot}/coverage/tools/api-plugin"],
+      "options": {
+        "command": "npx vitest run --root tools/api-plugin --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/tools/api-plugin"
       }
     }
   }

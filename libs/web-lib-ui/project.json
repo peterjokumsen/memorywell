@@ -13,9 +13,10 @@
     },
     "test:coverage": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/coverage"],
+      "cache": true,
+      "outputs": ["{workspaceRoot}/coverage/libs/web-lib-ui"],
       "options": {
-        "command": "npx vitest run --root libs/web-lib-ui --coverage --coverage.reporter=lcov --coverage.reporter=json-summary"
+        "command": "npx vitest run --root libs/web-lib-ui --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/libs/web-lib-ui"
       }
     }
   }

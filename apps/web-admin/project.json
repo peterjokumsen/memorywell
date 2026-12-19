@@ -24,9 +24,11 @@
     },
     "test:coverage": {
       "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/coverage"],
+      "cache": true,
+      "inputs": ["default", "{workspaceRoot}/vitest.apps.config.ts"],
+      "outputs": ["{workspaceRoot}/coverage/apps/web-admin"],
       "options": {
-        "command": "npx ng test --watch=false --coverage --coverage-reporters=lcov --coverage-reporters=json-summary",
+        "command": "npx ng test --watch=false --coverage --coverage-reporters=lcov --coverage-reporters=json-summary --runner-config=../../vitest.apps.config.ts",
         "cwd": "apps/web-admin"
       }
     }

@@ -15,7 +15,13 @@ export default createConformanceRule({
       if (!hasPlatformTag) {
         violations.push({
           sourceProject: projectName,
-          message: `Project "${projectName}" is missing a platform:* tag (e.g. platform:angular, platform:dotnet, platform:agnostic).`,
+          message: `Project "${projectName}" is missing a platform:* tag (e.g. platform:angular, platform:dotnet, platform:agnostic, platform:tools).`,
+        });
+      }
+      if ((node.data?.root ?? '').startsWith('tools/') && !tags.includes('platform:tools')) {
+        violations.push({
+          sourceProject: projectName,
+          message: `Project "${projectName}" is under tools/ and must use the platform:tools tag.`,
         });
       }
     }
