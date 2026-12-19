@@ -12,6 +12,8 @@ import (
 
 func newTestLogger(t *testing.T, format Format) (*Logger, *bytes.Buffer) {
 	t.Helper()
+	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("LOG_FORMAT", "")
 	buf := &bytes.Buffer{}
 	return New(Options{
 		Root:    t.TempDir(),
