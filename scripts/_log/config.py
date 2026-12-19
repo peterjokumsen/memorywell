@@ -79,3 +79,8 @@ if RICH_AVAILABLE:
 
 def is_github() -> bool:
     return LOG_FORMAT == "github"
+
+
+def rich_active() -> bool:
+    """True when Rich can render colored output to an interactive stderr."""
+    return bool(RICH_AVAILABLE and RICH_CONSOLE is not None and not CI and IS_TTY and COLOR)

@@ -2,12 +2,34 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Protocol, runtime_checkable
 
 from . import config
 from .config import CI
 from .console import info
 from .state import get_active_progress, pop_progress, push_progress
+
+
+@runtime_checkable
+class ProgressHandle(Protocol):
+    """Minimal progress-task surface shared by Rich and null handles.
+
+    Both :class:`_ProgressHandle` and :class:`_NullProgressHandle` satisfy it,
+    so callers can treat them interchangeably (LSP).
+    """
+
+    _description: str
+
+    def set_description(self, text: str) -> None: ...
+
+    def advance(self, n: int = 1) -> None: ...
+
+    def add_task(self, description: str, total=None): ...
+
+    def remove_task(self, task_id) -> None: ...
+
 
 try:
     from rich.progress import (
@@ -96,7 +118,7 @@ class _NullProgressHandle:
 
 
 @contextmanager
-def progress_wait(msg: str):
+def progress_wait(msg: str) -> Iterator[ProgressHandle]:
     active = get_active_progress()
     if active is not None and not isinstance(active, _NullProgressHandle):
         prev = active._description
@@ -138,7 +160,7 @@ def progress_wait(msg: str):
 
 
 @contextmanager
-def progress_steps(total: int, description: str):
+def progress_steps(total: int, description: str) -> Iterator[ProgressHandle]:
     active = get_active_progress()
     if active is not None and not isinstance(active, _NullProgressHandle):
         task_id = active.add_task(description, total=total)

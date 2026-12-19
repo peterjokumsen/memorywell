@@ -8,6 +8,9 @@ This package splits into focused modules:
 
 - :mod:`_log.config` - env-derived immutable settings
 - :mod:`_log.state` - mutable runtime state, exposed only through accessors
+- :mod:`_log.backends` - presentation strategies (Rich, stdlib, GitHub Actions)
+- :mod:`_log.sinks` - record destinations (console, run log, step summary)
+- :mod:`_log.mocks` - dry-run mock response registry
 - :mod:`_log.console` - printers, grouping, run-log append, command-log init
 - :mod:`_log.progress_ui` - progress handles and context managers
 - :mod:`_log.commands` - command logging/execution and dry-run behavior
@@ -52,6 +55,7 @@ from .console import (
     info,
     init_command_log,
     log_vars,
+    section,
     spinner,
     step,
     success,
@@ -97,6 +101,7 @@ __all__ = [
     "run_hide_stderr",
     "run_log_path",
     "run_quiet",
+    "section",
     "set_dry_run",
     "spinner",
     "step",

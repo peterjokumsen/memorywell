@@ -145,6 +145,12 @@ def test_summary_writes_step_summary(tmp_path, monkeypatch, capsys):
     assert "hello summary" in capsys.readouterr().err
 
 
+def test_section_is_available_from_the_facade(capsys):
+    log = import_log()
+    log.section("Heading")
+    assert "Heading" in capsys.readouterr().err
+
+
 def test_run_capture_logs_output_only_to_combined_log(tmp_path, monkeypatch, capsys):
     log = import_log()
     monkeypatch.setattr("_log.console.ROOT", tmp_path)
@@ -233,7 +239,7 @@ def test_debug_inside_action_and_verbose(monkeypatch, capsys):
 def test_status_markers_with_unicode(monkeypatch, capsys):
     import _log.console as console
 
-    monkeypatch.setattr(console, "UNICODE", True)
+    monkeypatch.setattr("_log.config.UNICODE", True)
     console.step("u step")
     console.info("u info")
     err = capsys.readouterr().err

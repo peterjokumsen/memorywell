@@ -24,9 +24,9 @@ import sys
 import uuid
 
 try:
-    from ._log import info
+    from ._log import info, section
 except ImportError:
-    from _log import info
+    from _log import info, section
 
 import psycopg
 import seed
@@ -68,10 +68,6 @@ def check(description: str, condition: bool, detail: str = "") -> None:
         ok(description)
     else:
         bad(f"{description}{f' — {detail}' if detail else ''}")
-
-
-def section(title: str) -> None:
-    info(f"\n{title}")
 
 
 def fetch_one(db, container_name: str, doc_id: str, partition_key: str) -> dict:

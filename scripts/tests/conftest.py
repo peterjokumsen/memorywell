@@ -68,10 +68,16 @@ def fresh_log(monkeypatch):
     state = sys.modules.get("_log.state")
     if state is not None:
         state.reset()
+    mocks = sys.modules.get("_log.mocks")
+    if mocks is not None:
+        mocks.reset_mocks()
     yield
     state = sys.modules.get("_log.state")
     if state is not None:
         state.reset()
+    mocks = sys.modules.get("_log.mocks")
+    if mocks is not None:
+        mocks.reset_mocks()
 
 
 @pytest.fixture
