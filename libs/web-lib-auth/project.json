@@ -7,15 +7,14 @@
   "targets": {
     "test": {
       "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/coverage/libs/web-lib-auth"],
       "options": {
         "command": "npx vitest run --root libs/web-lib-auth"
-      }
-    },
-    "test:coverage": {
-      "executor": "nx:run-commands",
-      "outputs": ["{projectRoot}/coverage"],
-      "options": {
-        "command": "npx vitest run --root libs/web-lib-auth --coverage --coverage.reporter=lcov --coverage.reporter=json-summary"
+      },
+      "configurations": {
+        "coverage": {
+          "command": "npx vitest run --root libs/web-lib-auth --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/libs/web-lib-auth"
+        }
       }
     }
   }

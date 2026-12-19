@@ -30,23 +30,11 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Pinned literally, not via .python-version: that file is git-ignored,
-      # so it does not exist on the runner.
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      # Python is pinned literally, not via .python-version: that file is
+      # git-ignored, so it does not exist on the runner.
+      - uses: ./.github/actions/setup-workspace
         with:
-          python-version: '3.11'
-
-      - name: Enable pnpm (corepack)
-        run: corepack enable
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+          python: true
 
       - name: Cache pre-commit environments
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -91,28 +79,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-workspace
         with:
-          go-version-file: tools/memwell-cli/go.mod
-          cache-dependency-path: tools/memwell-cli/go.sum
-
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: '10.0.x'
-          cache: true
-          cache-dependency-path: '**/*.csproj'
-
-      - name: Enable pnpm (corepack)
-        run: corepack enable
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+          dotnet: true
 
       - name: Restore .NET solution
         run: dotnet restore MemoryWell.slnx
@@ -147,16 +116,14 @@ jobs:
         with:
           name: coverage-dotnet
           if-no-files-found: ignore
-          path: |
-            backends/*/tests/TestResults/**/coverage.cobertura.xml
-            bffs/*/tests/TestResults/**/coverage.cobertura.xml
+          path: coverage
 
       - name: Summarize .NET coverage
         if: always()
         run: |
           ./tools/shims/memwell summarize-coverage --label ".NET" \
-            'backends/*/tests/TestResults/**/coverage.cobertura.xml' \
-            'bffs/*/tests/TestResults/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY"
+            'coverage/backends/*/tests/**/coverage.cobertura.xml' \
+            'coverage/bffs/*/tests/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY"
 
   dotnet-format:
     name: .NET formatting
@@ -182,11 +149,10 @@ jobs:
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
 
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+      - uses: ./.github/actions/setup-workspace
         with:
-          dotnet-version: '10.0.x'
-          cache: true
-          cache-dependency-path: '**/*.csproj'
+          dotnet: true
+          node: false
 
       - name: Restore .NET solution
         run: dotnet restore MemoryWell.slnx
@@ -217,22 +183,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: tools/memwell-cli/go.mod
-          cache-dependency-path: tools/memwell-cli/go.sum
-
-      - name: Enable pnpm (corepack)
-        run: corepack enable
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup-workspace
 
       - name: Run affected web lint and build
         uses: ./.github/actions/nx-affected
@@ -245,16 +196,17 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: ./.github/actions/nx-affected
         with:
-          target: test:coverage
+          target: test
           platform: angular
           base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
+          configuration: coverage
 
       - name: Run all web tests with coverage
         if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          pnpm exec nx run-many -t test:coverage \
-            --projects=tag:platform:angular
+          pnpm exec nx run-many -t test --projects=tag:platform:angular \
+            --configuration=coverage
 
       - name: Upload web coverage artifacts
         if: always()
@@ -262,18 +214,14 @@ jobs:
         with:
           name: coverage-web
           if-no-files-found: ignore
-          path: |
-            apps/*/coverage/**/coverage-summary.json
-            apps/*/coverage/**/lcov.info
-            libs/*/coverage/**/coverage-summary.json
-            libs/*/coverage/**/lcov.info
+          path: coverage
 
       - name: Summarize web coverage
         if: always()
         run: |
           ./tools/shims/memwell summarize-coverage --label "Web" \
-            'apps/*/coverage/**/coverage-summary.json' \
-            'libs/*/coverage/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
+            'coverage/apps/**/coverage-summary.json' \
+            'coverage/libs/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
 
   agnostic:
     name: Tests (agnostic libs)
@@ -286,22 +234,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: tools/memwell-cli/go.mod
-          cache-dependency-path: tools/memwell-cli/go.sum
-
-      - name: Enable pnpm (corepack)
-        run: corepack enable
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup-workspace
 
       - name: Run affected agnostic lint and build
         uses: ./.github/actions/nx-affected
@@ -331,15 +264,13 @@ jobs:
         with:
           name: coverage-agnostic
           if-no-files-found: ignore
-          path: |
-            libs/*/coverage/**/coverage-summary.json
-            libs/*/coverage/**/lcov.info
+          path: coverage
 
       - name: Summarize agnostic coverage
         if: always()
         run: |
           ./tools/shims/memwell summarize-coverage --label "Agnostic libs" \
-            'libs/*/coverage/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
+            'coverage/libs/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
 
   tools:
     name: Tests (tools)
@@ -352,22 +283,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Enable pnpm (corepack)
-        run: corepack enable
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: ./.github/actions/setup-workspace
         with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: tools/memwell-cli/go.mod
-          cache-dependency-path: tools/memwell-cli/go.sum
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+          go: true
 
       - name: Check formatting
         working-directory: tools/memwell-cli
@@ -401,7 +319,7 @@ jobs:
         with:
           name: coverage-tools
           if-no-files-found: ignore
-          path: coverage/tools/memwell-cli/coverage.out
+          path: coverage
 
   infra:
     name: IaC build (bicep)
@@ -412,38 +330,11 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Installs the standalone bicep binary, not `az bicep`: the azure/CLI
-      # action requires an inlineScript input and runs in a container,
-      # which is the wrong shape for a build-only check.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-workspace
         with:
-          go-version-file: tools/memwell-cli/go.mod
-          cache-dependency-path: tools/memwell-cli/go.sum
-
-      - name: Cache Bicep CLI
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/.local/bin/bicep
-          key: bicep-v0.48.1-linux-x64
-
-      - name: Install Bicep CLI
-        env:
-          # Bump deliberately; keep in step with the bicep version installed by
-          # the local `az bicep` used in the bicep-format pre-commit hook.
-          BICEP_VERSION: v0.48.1
-        run: |
-          set -euo pipefail
-          echo "Using bicep $BICEP_VERSION"
-          # Into ~/.local/bin, not /usr/local/bin: the runner user cannot
-          # write there.
-          mkdir -p ~/.local/bin
-          if [ ! -x ~/.local/bin/bicep ]; then
-            curl --proto '=https' --tlsv1.2 -fsSL -o ~/.local/bin/bicep \
-              "https://github.com/Azure/bicep/releases/download/$BICEP_VERSION/bicep-linux-x64"
-          fi
-          chmod +x ~/.local/bin/bicep
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          bicep --version
+          go: true
+          bicep: true
+          node: false
 
       # The build itself lives in the Go `validate` command
       # (tools/memwell-cli), so local and CI validate identically: it compiles
@@ -453,9 +344,9 @@ jobs:
       #
       # BICEP_MODE=bicep is deliberate: the command prefers `az bicep`, and
       # GitHub-hosted runners do have `az` — but its bundled Bicep version moves
-      # under us, while the version pinned above is what the local
-      # bicep-format hook is kept in step with. Pin it here; the format check
-      # below uses the same binary.
+      # under us, while the version pinned by setup-workspace is what the local
+      # bicep-format hook is kept in step with. The format check below uses the
+      # same binary.
       - name: Restore bicep build cache
         id: bicep-build-cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -493,11 +384,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Syntax errors in a script only surface at run time, so fail on those.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-workspace
         with:
-          go-version-file: tools/memwell-cli/go.mod
-          cache-dependency-path: tools/memwell-cli/go.sum
+          go: true
+          node: false
+
+      # Syntax errors in a script only surface at run time, so fail on those.
       - name: bash -n
         run: |
           set -euo pipefail
@@ -528,17 +420,7 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Enable pnpm (corepack)
-        run: corepack enable
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup-workspace
 
       - name: Run conformance checks
         run: pnpm exec nx conformance:check
@@ -549,13 +431,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: ./.github/actions/setup-workspace
         with:
-          node-version: '24'
-      - name: Enable pnpm
-        run: corepack enable
-      - name: Install dependencies
-        run: pnpm install --ignore-scripts
+          install-args: --ignore-scripts
       - name: Check documentation duplication
         run: pnpm run docs:dup
 
@@ -575,12 +453,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The Go analyzer needs a Go toolchain, and the coverage artifact uses
-      # the module's go.sum for the dependency cache.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # The Go analyzer needs a Go toolchain, and the Sonar scanner needs .NET.
+      - uses: ./.github/actions/setup-workspace
         with:
-          go-version-file: tools/memwell-cli/go.mod
-          cache-dependency-path: tools/memwell-cli/go.sum
+          go: true
+          dotnet: true
+          node: false
 
       - name: Download Go modules
         working-directory: tools/memwell-cli
@@ -590,19 +468,24 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
-          path: .
-          merge-multiple: true
+          path: artifacts
 
-      # merge-multiple flattens single-file artifacts, so the Go profile
-      # (uploaded as coverage/tools/memwell-cli/coverage.out) lands at the
-      # workspace root. Restore the path Sonar reads.
-      - name: Place Go coverage report
+      # Each artifact uploads the contents of its job's coverage directory.
+      # Merge those trees back under coverage/ so Sonar reads the same paths
+      # locally and in CI.
+      - name: Restore coverage reports
         run: |
           set -euo pipefail
-          if [[ -f coverage.out && ! -f coverage/tools/memwell-cli/coverage.out ]]; then
-            mkdir -p coverage/tools/memwell-cli
-            mv coverage.out coverage/tools/memwell-cli/coverage.out
+          if [[ ! -d artifacts ]]; then
+            echo "No coverage artifacts were downloaded."
+            exit 0
           fi
+          mkdir -p coverage
+          for artifact in artifacts/*; do
+            if [[ -d "$artifact" ]]; then
+              cp -R "$artifact"/. coverage/
+            fi
+          done
 
       - name: Verify coverage reports present (main)
         if: github.event_name != 'pull_request'
@@ -645,12 +528,6 @@ jobs:
           path: ~/.sonar/cache
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
-
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: '10.0.x'
-          cache: true
-          cache-dependency-path: '**/*.csproj'
 
       - name: Restore .NET solution
         run: dotnet restore MemoryWell.slnx

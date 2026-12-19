@@ -10,6 +10,15 @@ export function buildAngularArgs(command, options) {
   if (command === 'serve' && options.port !== undefined) {
     args.push('--port', String(options.port));
   }
+  if (command === 'test') {
+    args.push(`--watch=${options.watch === true}`);
+    if (options.coverage) {
+      args.push('--coverage', '--coverage-reporters=lcov', '--coverage-reporters=json-summary');
+    }
+    if (options.runnerConfig) {
+      args.push(`--runner-config=${options.runnerConfig}`);
+    }
+  }
   return args;
 }
 

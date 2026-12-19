@@ -11,9 +11,11 @@
     "test": {
       "executor": "@memorywell/api-plugin:test",
       "dependsOn": ["build", "^build"],
+      "outputs": ["{workspaceRoot}/coverage/backends/functions/tests"],
       "configurations": {
         "coverage": {
-          "collect": "XPlat Code Coverage"
+          "collect": "XPlat Code Coverage",
+          "results-directory": "../../../coverage/backends/functions/tests"
         }
       },
       "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
