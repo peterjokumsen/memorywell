@@ -18,10 +18,13 @@ from _common import (
 from _log import step
 
 from .. import azure_helpers, runner, state
+from ..context import RunContext
+from ..state import ProvisionOutputs
 
 
-def _parameters(data: dict) -> list[str]:
-    fid = state._jq(data, "foundation", "identityPrincipalId")
+def _parameters(data: ProvisionOutputs) -> list[str]:
+    foundation = data.get("foundation") or {}
+    fid = foundation.get("identityPrincipalId", "")
     client_ip = os.environ.get("CLIENT_IP") or azure_helpers._curl_client_ip()
     return [
         f"location={LOCATION}",
@@ -39,20 +42,22 @@ def _parameters(data: dict) -> list[str]:
     ]
 
 
-def _store_outputs(parts: list[str]) -> int | None:
+def _output_mapping(parts: list[str]) -> dict:
     kv, ce, cd, ps = parts[:4]
-    data = state._load_outputs()
-    data["databases"] = {
-        "keyVaultUri": kv,
-        "cosmosAccountEndpoint": ce,
-        "cosmosDatabaseName": cd,
-        "postgresServerName": ps,
+    return {
+        "databases": {
+            "keyVaultUri": kv,
+            "cosmosAccountEndpoint": ce,
+            "cosmosDatabaseName": cd,
+            "postgresServerName": ps,
+        }
     }
-    state._save_outputs(data)
-    return None
 
 
-def provision_databases(action: str, ignore_cache: bool = False) -> int:
+def provision_databases(
+    action: str, ignore_cache: bool = False, *, ctx: RunContext | None = None
+) -> int:
+    ctx = state._context(ctx, ignore_cache=ignore_cache)
     spec = runner.DeploymentStep(
         unit="env:databases",
         command="provision-databases",
@@ -70,7 +75,7 @@ def provision_databases(action: str, ignore_cache: bool = False) -> int:
         ),
         expected_fields=4,
         required_outputs=("foundation.identityPrincipalId",),
-        store_outputs=_store_outputs,
+        output_mapping=_output_mapping,
         announce=lambda: step("Provisioning databases..."),
     )
-    return runner.run_step(spec, action, ignore_cache=ignore_cache)
+    return runner.run_step(spec, action, ctx=ctx)

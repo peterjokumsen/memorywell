@@ -1,4 +1,4 @@
-"""Environment orchestration, publish/validate resolution and step gating."""
+"""Environment orchestration, step gating and provisioning flows."""
 
 from __future__ import annotations
 
@@ -7,64 +7,14 @@ import functools
 from _log import action as log_action
 from _log import error, init_command_log, progress_steps, success, warn
 
-from . import azure_helpers, state
+from . import azure_helpers, integrations, state
+from .context import RunContext
 from .steps.containerapp import provision_containerapp
 from .steps.databases import provision_databases
 from .steps.eventgrid import provision_eventgrid
 from .steps.foundation import provision_foundation
 from .steps.functions import provision_functions
 from .steps.shared import provision_shared
-
-# Optional publish module (reused for inline publication during provisioning).
-try:
-    import publish as _publish_module
-except Exception:  # pragma: no cover - import guard
-    _publish_module = None
-
-publish = _publish_module
-
-_ORIGINAL_PUBLISH_FNS = {}
-if _publish_module is not None:
-    for _name in ("publish_containers", "publish_functions", "publish_bff", "publish_web"):
-        _ORIGINAL_PUBLISH_FNS[_name] = getattr(_publish_module, _name, None)
-
-# Module-level aliases so callers/tests can patch either orchestrate.<fn> or
-# orchestrate.publish.<fn>.
-publish_containers = getattr(_publish_module, "publish_containers", None)
-publish_functions = getattr(_publish_module, "publish_functions", None)
-publish_bff = getattr(_publish_module, "publish_bff", None)
-publish_web = getattr(_publish_module, "publish_web", None)
-
-# Optional validate module (reused for post-deploy smoke validation).
-try:
-    import validate as _validate_module
-except Exception:  # pragma: no cover - import guard
-    _validate_module = None
-
-validate_resources = getattr(_validate_module, "validate_resources", None)
-
-
-def _validate_fn():
-    local = globals().get("validate_resources")
-    mod = globals().get("_validate_module")
-    mod_fn = getattr(mod, "validate_resources", None) if mod is not None else None
-    if local is not None and (mod_fn is None or local is not mod_fn):
-        return local
-    return local if local is not None else mod_fn
-
-
-def _publish_fn(name: str):
-    """Resolve a publish helper, honouring monkeypatches on either module."""
-    local = globals().get(name)
-    mod = globals().get("publish")
-    mod_fn = getattr(mod, name, None) if mod is not None else None
-    orig = _ORIGINAL_PUBLISH_FNS.get(name)
-    if local is not None and local is not orig:
-        return local
-    if mod_fn is not None and mod_fn is not orig:
-        return mod_fn
-    return local if local is not None else mod_fn
-
 
 ENV_SUBSTEPS = ("foundation", "databases", "functions", "eventgrid", "containerapp")
 
@@ -105,11 +55,13 @@ def _validate_env_args(action: str, deployment_mode: str, bicep_only: bool) -> i
     return None
 
 
-def _step_databases(action, deployment_mode, only, completed, bicep_only, ignore_cache=False):
+def _step_databases(
+    action, deployment_mode, only, completed, bicep_only, ignore_cache, ctx: RunContext
+):
     if deployment_mode not in ("all", "databases") or (only and "databases" not in only):
         return None
     with log_action("provision-databases"):
-        rc = provision_databases(action, ignore_cache=ignore_cache)
+        rc = provision_databases(action, ignore_cache=ignore_cache, ctx=ctx)
     if rc != 0:
         _report_failure(rc, completed, "provision-databases")
         return rc
@@ -126,25 +78,27 @@ def _invoke_publish(label: str, producer) -> int:
         return getattr(exc, "returncode", None) or 1
 
 
-def _step_functions(action, deployment_mode, only, completed, bicep_only, ignore_cache=False):
+def _step_functions(
+    action, deployment_mode, only, completed, bicep_only, ignore_cache, ctx: RunContext
+):
     if deployment_mode not in ("all", "container-apps") or (only and "functions" not in only):
         return None
     with log_action("provision-functions"):
-        rc = provision_functions(action, ignore_cache=ignore_cache)
+        rc = provision_functions(action, ignore_cache=ignore_cache, ctx=ctx)
     if rc != 0:
         _report_failure(rc, completed, "provision-functions")
         return rc
     if action == "create" and not bicep_only:
         rc = _invoke_publish(
             "publish-functions",
-            lambda: _publish_fn("publish_functions")(ignore_cache=ignore_cache),
+            lambda: integrations._publish_fn("publish_functions")(ignore_cache=ignore_cache),
         )
         if rc != 0:
             _report_failure(rc, completed, "publish-functions")
             return rc
         rc = _invoke_publish(
             "publish-bff",
-            lambda: _publish_fn("publish_bff")(ignore_cache=ignore_cache),
+            lambda: integrations._publish_fn("publish_bff")(ignore_cache=ignore_cache),
         )
         if rc != 0:
             _report_failure(rc, completed, "publish-bff")
@@ -153,11 +107,13 @@ def _step_functions(action, deployment_mode, only, completed, bicep_only, ignore
     return 0
 
 
-def _step_eventgrid(action, deployment_mode, only, completed, bicep_only, ignore_cache=False):
+def _step_eventgrid(
+    action, deployment_mode, only, completed, bicep_only, ignore_cache, ctx: RunContext
+):
     if deployment_mode not in ("all", "container-apps") or (only and "eventgrid" not in only):
         return None
     with log_action("provision-eventgrid"):
-        rc = provision_eventgrid(action, ignore_cache=ignore_cache)
+        rc = provision_eventgrid(action, ignore_cache=ignore_cache, ctx=ctx)
     if rc != 0:
         _report_failure(rc, completed, "provision-eventgrid")
         return rc
@@ -165,23 +121,27 @@ def _step_eventgrid(action, deployment_mode, only, completed, bicep_only, ignore
     return 0
 
 
-def _step_containerapp(action, deployment_mode, only, completed, bicep_only, ignore_cache=False):
+def _step_containerapp(
+    action, deployment_mode, only, completed, bicep_only, ignore_cache, ctx: RunContext
+):
     if deployment_mode not in ("all", "container-apps") or (only and "containerapp" not in only):
         return None
     with log_action("provision-containerapp"):
-        rc = provision_containerapp(action, ignore_cache=ignore_cache)
+        rc = provision_containerapp(action, ignore_cache=ignore_cache, ctx=ctx)
     if rc != 0:
         _report_failure(rc, completed, "provision-containerapp")
         return rc
     if action == "create" and not bicep_only:
         rc = _invoke_publish(
             "publish-containers",
-            functools.partial(_publish_fn("publish_containers"), tag="latest", update_apps=True),
+            functools.partial(
+                integrations._publish_fn("publish_containers"), tag="latest", update_apps=True
+            ),
         )
         if rc != 0:
             _report_failure(rc, completed, "publish-containers")
             return rc
-        rc = _invoke_publish("publish-web", _publish_fn("publish_web"))
+        rc = _invoke_publish("publish-web", integrations._publish_fn("publish_web"))
         if rc != 0:
             _report_failure(rc, completed, "publish-web")
             return rc
@@ -207,8 +167,11 @@ def provision_env(
     only: str | list[str] | None,
     ignore_cache: bool = False,
     skip_verify: bool = False,
+    *,
+    ctx: RunContext | None = None,
 ) -> int:
     init_command_log("provision-env")
+    ctx = state._context(ctx, ignore_cache=ignore_cache)
 
     rc = _validate_env_args(action, deployment_mode, bicep_only)
     if rc is not None:
@@ -226,7 +189,7 @@ def provision_env(
         completed: list[str] = []
         # --only narrows the steps; it never widens them.
         if not selected or "foundation" in selected:
-            rc = provision_foundation(action, ignore_cache=ignore_cache)
+            rc = provision_foundation(action, ctx=ctx)
             if rc != 0:
                 return rc
             completed.append("provision-foundation")
@@ -234,13 +197,15 @@ def provision_env(
         _p.advance()
 
         for step_fn in (_step_databases, _step_functions, _step_eventgrid, _step_containerapp):
-            r = step_fn(action, deployment_mode, selected, completed, bicep_only, ignore_cache)
+            r = step_fn(
+                action, deployment_mode, selected, completed, bicep_only, ctx.ignore_cache, ctx
+            )
             if r is not None and r != 0:
                 return r
             _p.advance()
 
-    if action == "create" and not bicep_only and not skip_verify and not state._is_dry_run():
-        validate = _validate_fn()
+    if action == "create" and not bicep_only and not skip_verify and not state._is_dry_run(ctx):
+        validate = integrations._validate_fn()
         if validate is not None:
             rc = validate()
             if rc != 0:
@@ -255,15 +220,16 @@ def provision_all(
     deployment_mode: str,
     ignore_cache: bool = False,
     skip_verify: bool = False,
+    *,
+    ctx: RunContext | None = None,
 ) -> int:
     init_command_log("provision-all")
+    ctx = state._context(ctx, ignore_cache=ignore_cache)
 
     with progress_steps(2, "Provisioning all") as _p:
         # shared
         with log_action("Provisioning shared resources...", group=True):
-            rc = provision_shared(
-                action, bicep_only, ignore_cache=ignore_cache, skip_verify=skip_verify
-            )
+            rc = provision_shared(action, bicep_only, ctx=ctx, skip_verify=skip_verify)
         if rc != 0:
             error("Shared deployment failed; aborting before environment deployment.")
             return rc
@@ -275,8 +241,8 @@ def provision_all(
                 bicep_only,
                 deployment_mode,
                 None,
-                ignore_cache=ignore_cache,
                 skip_verify=skip_verify,
+                ctx=ctx,
             )
         if rc != 0:
             return rc

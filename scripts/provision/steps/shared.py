@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from typing import Any
 
 from _azure import subscription_name
 from _common import (
@@ -16,9 +17,10 @@ from _common import (
     SUBSCRIPTION_ID,
     login_server,
 )
-from _log import CI, error, info, log_vars, progress_wait, run_capture, step, success, warn
+from _log import CI, error, info, log_vars, progress_wait, step, success, warn
 
-from .. import runner, state
+from .. import azure_helpers, integrations, runner, state
+from ..context import RunContext
 
 
 def _shared_deployment_name() -> str:
@@ -30,58 +32,24 @@ def _shared_deployment_name() -> str:
 
 
 def _shared_rg_state() -> str:
-    r = run_capture(
-        "az",
-        "group",
-        "show",
-        "--name",
-        SHARED_RG_NAME,
-        "--query",
-        state.PROV_STATE_QUERY,
-        "-o",
-        "tsv",
-        report_failure=False,
-    )
-    return (r.stdout or "").strip() if r.returncode == 0 else "absent"
+    return azure_helpers.resource_group_state(SHARED_RG_NAME)
 
 
-def _wait_for_shared_deployment(shared_dep: str, max_attempts: int = 60) -> int:
-    if state._is_dry_run():
+def _wait_for_shared_deployment(
+    shared_dep: str, max_attempts: int = 60, *, ctx: RunContext | None = None
+) -> int:
+    if state._is_dry_run(ctx):
         return 0
     interactive = bool(getattr(sys.stderr, "isatty", lambda: False)()) and not CI
     attempt = 1
     with progress_wait(f"Waiting for shared deployment {shared_dep} to succeed..."):
         while True:
-            r = run_capture(
-                "az",
-                "deployment",
-                "sub",
-                "show",
-                "--name",
-                shared_dep,
-                "--query",
-                state.PROV_STATE_QUERY,
-                "-o",
-                "tsv",
-                report_failure=False,
-            )
-            deployment_state = (r.stdout or "").strip()
+            deployment_state = azure_helpers.deployment_state(shared_dep)
             if deployment_state == "Succeeded":
                 return 0
             if deployment_state in ("Failed", "Canceled"):
                 error(f"Shared deployment {shared_dep} ended with state: {deployment_state}.")
-                run_capture(
-                    "az",
-                    "deployment",
-                    "sub",
-                    "show",
-                    "--name",
-                    shared_dep,
-                    "--query",
-                    "properties.error",
-                    "-o",
-                    "json",
-                )
+                azure_helpers.deployment_error(shared_dep)
                 return 1
             if attempt >= max_attempts:
                 error("Shared deployment not Succeeded after checks: " + str(max_attempts))
@@ -121,32 +89,32 @@ def _before_deploy(dep_name: str, action: str) -> int | None:
     return None
 
 
-def _store_outputs(parts: list[str]) -> int | None:
+def _output_mapping(parts: list[str]) -> dict[str, Any]:
+    return {
+        "shared": {
+            "registryName": parts[0],
+            "loginServer": parts[1],
+        }
+    }
+
+
+def _validate_outputs(parts: list[str]) -> int | None:
     login = parts[1]
     if login_server() != login:
         error(f"Login server mismatch (expected {login_server()})")
         return 1
-    # Persist so later runs (which may skip this deployment via cache) can
-    # still resolve the registry without a deployment lookup.
-    data = state._load_outputs()
-    data["shared"] = {"registryName": parts[0], "loginServer": login}
-    state._save_outputs(data)
     return None
 
 
-def _after_deploy(dep_name: str, action: str, bicep_only: bool) -> int | None:
-    rc = _wait_for_shared_deployment(dep_name)
+def _after_deploy(dep_name: str, action: str, bicep_only: bool, ctx: RunContext) -> int | None:
+    rc = _wait_for_shared_deployment(dep_name, ctx=ctx)
     return rc if rc else None
 
 
-def _after_record(action: str, bicep_only: bool, skip_verify: bool) -> int | None:
-    if action != "create" or bicep_only or skip_verify or state._is_dry_run():
+def _after_record(action: str, bicep_only: bool, skip_verify: bool, ctx: RunContext) -> int | None:
+    if action != "create" or bicep_only or skip_verify or state._is_dry_run(ctx):
         return None
-    # Deferred import: orchestrate owns the publish/validate resolution and
-    # imports this module, so it cannot be imported at module load time.
-    from ..orchestrate import _validate_fn
-
-    validate = _validate_fn()
+    validate = integrations._validate_fn()
     if validate is not None:
         rc = validate()
         if rc != 0:
@@ -155,8 +123,14 @@ def _after_record(action: str, bicep_only: bool, skip_verify: bool) -> int | Non
 
 
 def provision_shared(
-    action: str, bicep_only: bool, ignore_cache: bool = False, skip_verify: bool = False
+    action: str,
+    bicep_only: bool,
+    ignore_cache: bool = False,
+    skip_verify: bool = False,
+    *,
+    ctx: RunContext | None = None,
 ) -> int:
+    ctx = state._context(ctx, ignore_cache=ignore_cache)
     spec = runner.DeploymentStep(
         unit="shared",
         command="provision-shared",
@@ -169,7 +143,8 @@ def provision_shared(
         what_if_success=True,
         query="[properties.outputs.registryName.value, properties.outputs.loginServer.value]",
         expected_fields=2,
-        store_outputs=_store_outputs,
+        output_mapping=_output_mapping,
+        validate_outputs=_validate_outputs,
         rg_name=SHARED_RG_NAME,
         before_deploy=_before_deploy,
         after_deploy=_after_deploy,
@@ -180,7 +155,7 @@ def provision_shared(
     return runner.run_step(
         spec,
         action,
-        ignore_cache=ignore_cache,
+        ctx=ctx,
         bicep_only=bicep_only,
         skip_verify=skip_verify,
     )

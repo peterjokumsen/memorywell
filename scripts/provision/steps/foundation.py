@@ -15,27 +15,17 @@ from _common import (
     deployment_name,
     registry_name,
 )
-from _log import error, info, run, run_capture, success
+from _log import error, info, success
 
 from .. import azure_helpers, runner, state
+from ..context import RunContext
+from ..state import ProvisionOutputs
 
 
 def _prepare_resource_group() -> int | None:
     info(f"Checking resource group {RG_NAME} state...")
-    r = run_capture(
-        "az",
-        "group",
-        "show",
-        "--name",
-        RG_NAME,
-        "--query",
-        state.PROV_STATE_QUERY,
-        "-o",
-        "tsv",
-        report_failure=False,
-    )
-    if r.returncode == 0:
-        rg_state = (r.stdout or "").strip()
+    rg_state = azure_helpers.resource_group_state(RG_NAME)
+    if rg_state != "absent":
         success(f"Resource group {RG_NAME} exists (provisioningState: {rg_state}).")
         if rg_state == "Deleting":
             error(f"RG {RG_NAME} still deleting (managed env teardown slow).")
@@ -43,11 +33,10 @@ def _prepare_resource_group() -> int | None:
             return 1
     else:
         info(f"Resource group {RG_NAME} does not exist (expected on first deploy).")
-        rg_state = "absent"
 
     info(f"Ensuring resource group {RG_NAME} exists...")
     if rg_state == "absent":
-        run("az", "group", "create", "--name", RG_NAME, "--location", LOCATION)
+        azure_helpers.ensure_resource_group(RG_NAME, LOCATION)
 
     if ENVIRONMENT == "dev":
         info(f"Granting Key Vault write access in {RG_NAME}...")
@@ -58,7 +47,7 @@ def _prepare_resource_group() -> int | None:
     return None
 
 
-def _parameters(_data: dict) -> list[str]:
+def _parameters(_data: ProvisionOutputs) -> list[str]:
     return [
         f"location={LOCATION}",
         f"baseName={BASE_NAME}",
@@ -101,14 +90,14 @@ _OUTPUT_KEYS = (
 )
 
 
-def _store_outputs(parts: list[str]) -> int | None:
-    data = state._load_outputs()
-    data["foundation"] = dict(zip(_OUTPUT_KEYS, parts[:12], strict=False))
-    state._save_outputs(data)
-    return None
+def _output_mapping(parts: list[str]) -> dict:
+    return {"foundation": dict(zip(_OUTPUT_KEYS, parts[:12], strict=False))}
 
 
-def provision_foundation(action: str, ignore_cache: bool = False) -> int:
+def provision_foundation(
+    action: str, ignore_cache: bool = False, *, ctx: RunContext | None = None
+) -> int:
+    ctx = state._context(ctx, ignore_cache=ignore_cache)
     spec = runner.DeploymentStep(
         unit="env:foundation",
         command="provision-foundation",
@@ -120,7 +109,7 @@ def provision_foundation(action: str, ignore_cache: bool = False) -> int:
         what_if_message="Foundation what-if completed.",
         query=_OUTPUT_QUERY,
         expected_fields=12,
-        store_outputs=_store_outputs,
+        output_mapping=_output_mapping,
         before_deploy=lambda _dep, _action: _prepare_resource_group(),
     )
-    return runner.run_step(spec, action, ignore_cache=ignore_cache)
+    return runner.run_step(spec, action, ctx=ctx)

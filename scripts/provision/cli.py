@@ -155,7 +155,11 @@ def main(argv: list[str] | None = None) -> int:
                 pass
 
     skip_verify = getattr(args, "skip_verify", False)
-    azure_helpers.YES = getattr(args, "yes", False)
+    ctx = state.RunContext(
+        yes=getattr(args, "yes", False),
+        dry_run=getattr(args, "dry_run", False),
+        ignore_cache=getattr(args, "ignore_cache", False),
+    )
 
     # Preflight checks before mutating resources (unless skipped or under test).
     if not getattr(args, "skip_preflight", False) and not os.environ.get("PYTEST_CURRENT_TEST"):
@@ -165,7 +169,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.target == "shared":
         return provision_shared(
-            args.action, args.bicep_only, ignore_cache=args.ignore_cache, skip_verify=skip_verify
+            args.action,
+            args.bicep_only,
+            ignore_cache=args.ignore_cache,
+            skip_verify=skip_verify,
+            ctx=ctx,
         )
     if args.target == "env":
         return provision_env(
@@ -175,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
             args.only,
             ignore_cache=args.ignore_cache,
             skip_verify=skip_verify,
+            ctx=ctx,
         )
     # all
     return provision_all(
@@ -183,4 +192,5 @@ def main(argv: list[str] | None = None) -> int:
         args.deployment_mode,
         ignore_cache=args.ignore_cache,
         skip_verify=skip_verify,
+        ctx=ctx,
     )

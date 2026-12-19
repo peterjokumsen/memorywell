@@ -13,6 +13,8 @@ from _common import LOCATION, RG_NAME
 from _log import error, info, init_command_log, success
 
 from . import azure_helpers, state
+from .context import RunContext
+from .state import ProvisionOutputs
 
 
 @dataclass
@@ -24,19 +26,20 @@ class DeploymentStep:
     bicep_file: Path
     fingerprint_files: tuple[Path, ...]
     dep_name: Callable[[], str]
-    parameters: Callable[[dict[str, Any]], list[str]]
+    parameters: Callable[[ProvisionOutputs], list[str]]
     success_message: str
     what_if_message: str
     what_if_success: bool = False
     query: str | None = None
     expected_fields: int = 0
     required_outputs: tuple[str, ...] = ()
-    store_outputs: Callable[[list[str]], int | None] | None = None
+    output_mapping: Callable[[list[str]], dict[str, Any]] | None = None
+    validate_outputs: Callable[[list[str]], int | None] | None = None
     rg_name: str = RG_NAME
     announce: Callable[[], None] | None = None
     before_deploy: Callable[[str, str], int | None] | None = None
-    after_deploy: Callable[[str, str, bool], int | None] | None = None
-    after_record: Callable[[str, bool, bool], int | None] | None = None
+    after_deploy: Callable[[str, str, bool, RunContext], int | None] | None = None
+    after_record: Callable[[str, bool, bool, RunContext], int | None] | None = None
     stop_after_deploy: bool = False
     bicep_only_message: str = ""
 
@@ -45,27 +48,27 @@ def run_step(
     spec: DeploymentStep,
     action: str,
     *,
-    ignore_cache: bool = False,
+    ctx: RunContext,
     bicep_only: bool = False,
     skip_verify: bool = False,
 ) -> int:
     """Run one deployment step: cache check, deploy, outputs and cache record."""
     init_command_log(spec.command)
-    fingerprint = state._file_fingerprint(list(spec.fingerprint_files))
-    if action == "create" and state._should_skip_provision(spec.unit, fingerprint, ignore_cache):
+    data = state._load_outputs()
+    upstream = {path: state._jq(data, *path.split(".")) for path in spec.required_outputs}
+    fingerprint = state._file_fingerprint(list(spec.fingerprint_files), upstream)
+    if action == "create" and state._should_skip_provision(spec.unit, fingerprint, ctx):
         return 0
 
     if spec.announce is not None:
         spec.announce()
 
     dep_name = spec.dep_name()
-    data = state._load_outputs()
-    if action == "what-if":
-        missing = state._missing_what_if_outputs(data, list(spec.required_outputs))
-        if missing:
-            error("Missing dependent outputs for what-if: " + ", ".join(missing))
-            error("Run a create deployment first or supply .provision-outputs.json.")
-            return 1
+    missing = [path for path, value in upstream.items() if not value]
+    if missing:
+        error(f"Missing required upstream outputs for {spec.unit}: " + ", ".join(missing))
+        error("Run the upstream step first or supply .provision-outputs.json.")
+        return 1
 
     azure_helpers._run_az_account_set()
     if spec.before_deploy is not None:
@@ -91,7 +94,7 @@ def run_step(
 
     if action == "what-if":
         if not azure_helpers.prompt_destructive_confirmation(
-            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=azure_helpers.YES
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), ctx=ctx
         ):
             return 1
         if spec.what_if_success:
@@ -105,22 +108,30 @@ def run_step(
         return 0
 
     if spec.after_deploy is not None:
-        rc = spec.after_deploy(dep_name, action, bicep_only)
+        rc = spec.after_deploy(dep_name, action, bicep_only, ctx)
         if rc is not None:
             return rc
 
-    if spec.query is not None and spec.store_outputs is not None:
+    if spec.query is not None and spec.output_mapping is not None:
         out = fetch_deployment_outputs(dep_name, spec.query, spec.expected_fields)
-        rc = spec.store_outputs(out.split("\t"))
-        if rc:
-            return rc
+        parts = out.split("\t")
+        if spec.validate_outputs is not None:
+            rc = spec.validate_outputs(parts)
+            if rc:
+                return rc
+        update = spec.output_mapping(parts)
+        # Reload right before writing: deployments can take minutes, and a
+        # successful step must persist its section immediately and atomically.
+        data = state._load_outputs()
+        data.update(update)  # type: ignore[typeddict-item]
+        state._save_outputs(data, ctx)
 
     success(spec.success_message)
     if action == "create":
-        state._record_provision_success(spec.unit, fingerprint)
+        state._record_provision_success(spec.unit, fingerprint, ctx)
 
     if spec.after_record is not None:
-        rc = spec.after_record(action, bicep_only, skip_verify)
+        rc = spec.after_record(action, bicep_only, skip_verify, ctx)
         if rc is not None:
             return rc
     return 0

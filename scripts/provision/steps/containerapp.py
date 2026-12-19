@@ -16,17 +16,13 @@ from _common import (
 from _log import step
 
 from .. import runner, state
+from ..context import RunContext
+from ..state import ProvisionOutputs
 
 
-def _parameters(data: dict) -> list[str]:
-    fid = state._jq(data, "foundation", "identityId")
-    mc = state._jq(data, "foundation", "monitorCustomerId")
-    mw = state._jq(data, "foundation", "monitorWorkspaceId")
-    ma = state._jq(data, "foundation", "monitorApiVersion")
-    aics = state._jq(data, "foundation", "appInsightsConnectionString")
-    kv = state._jq(data, "databases", "keyVaultUri")
-    ce = state._jq(data, "databases", "cosmosAccountEndpoint")
-    cdb = state._jq(data, "databases", "cosmosDatabaseName")
+def _parameters(data: ProvisionOutputs) -> list[str]:
+    foundation = data.get("foundation") or {}
+    databases = data.get("databases") or {}
     image = os.environ.get("IMAGE", "mcr.microsoft.com/azuredocs/containerapps-helloworld:latest")
     return [
         f"location={LOCATION}",
@@ -34,33 +30,35 @@ def _parameters(data: dict) -> list[str]:
         f"environment={ENVIRONMENT}",
         f"resourceGroupName={RG_NAME}",
         f"acrLoginServer={login_server()}",
-        f"identityId={fid}",
-        f"monitorCustomerId={mc}",
-        f"monitorWorkspaceId={mw}",
-        f"monitorApiVersion={ma}",
-        f"appInsightsConnectionString={aics}",
-        f"cosmosDatabase={cdb}",
-        f"cosmosEndpoint={ce}",
-        f"keyVaultUri={kv}",
+        f"identityId={foundation.get('identityId', '')}",
+        f"monitorCustomerId={foundation.get('monitorCustomerId', '')}",
+        f"monitorWorkspaceId={foundation.get('monitorWorkspaceId', '')}",
+        f"monitorApiVersion={foundation.get('monitorApiVersion', '')}",
+        f"appInsightsConnectionString={foundation.get('appInsightsConnectionString', '')}",
+        f"cosmosDatabase={databases.get('cosmosDatabaseName', '')}",
+        f"cosmosEndpoint={databases.get('cosmosAccountEndpoint', '')}",
+        f"keyVaultUri={databases.get('keyVaultUri', '')}",
         f"postgresConnKey={os.environ.get('POSTGRES_KEY_NAME', 'postgres')}",
         f"containerImage={image}",
     ]
 
 
-def _store_outputs(parts: list[str]) -> int | None:
+def _output_mapping(parts: list[str]) -> dict:
     app, fqdn, web, me = parts[:4]
-    data = state._load_outputs()
-    data["containerapp"] = {
-        "appName": app,
-        "fqdn": fqdn,
-        "webAppUrl": web,
-        "managedEnvironmentId": me,
+    return {
+        "containerapp": {
+            "appName": app,
+            "fqdn": fqdn,
+            "webAppUrl": web,
+            "managedEnvironmentId": me,
+        }
     }
-    state._save_outputs(data)
-    return None
 
 
-def provision_containerapp(action: str, ignore_cache: bool = False) -> int:
+def provision_containerapp(
+    action: str, ignore_cache: bool = False, *, ctx: RunContext | None = None
+) -> int:
+    ctx = state._context(ctx, ignore_cache=ignore_cache)
     spec = runner.DeploymentStep(
         unit="env:containerapp",
         command="provision-containerapp",
@@ -87,7 +85,7 @@ def provision_containerapp(action: str, ignore_cache: bool = False) -> int:
             "databases.cosmosAccountEndpoint",
             "databases.cosmosDatabaseName",
         ),
-        store_outputs=_store_outputs,
+        output_mapping=_output_mapping,
         announce=lambda: step("Provisioning containerapp..."),
     )
-    return runner.run_step(spec, action, ignore_cache=ignore_cache)
+    return runner.run_step(spec, action, ctx=ctx)

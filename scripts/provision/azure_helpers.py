@@ -1,4 +1,10 @@
-"""Azure CLI helpers and destructive-change guards for provisioning."""
+"""Azure CLI helpers and destructive-change guards for provisioning.
+
+Pure parsing helpers (:func:`analyze_what_if_output`,
+:func:`summarize_what_if_drift`) do no I/O. Everything that shells out to
+``az`` or prompts the user lives in an explicit boundary function so the rest of
+the package stays testable without subprocesses.
+"""
 
 from __future__ import annotations
 
@@ -9,9 +15,20 @@ import sys
 from _common import BASE_NAME, LOCATION, SUBSCRIPTION_ID
 from _log import debug, error, info, run, run_capture, warn
 
-# Non-interactive override for destructive-change confirmations. ``cli.main``
-# sets this once from ``--yes``; every prompt reads it from this module.
-YES = False
+from .context import RunContext
+from .state import PROV_STATE_QUERY
+
+
+def _yes_flag(yes: bool | None, ctx: RunContext | None) -> bool:
+    """Resolve the non-interactive flag: an explicit context wins over ``yes``."""
+    if ctx is not None:
+        return ctx.yes
+    return bool(yes)
+
+
+# ---------------------------------------------------------------------------
+# Boundary: Azure CLI
+# ---------------------------------------------------------------------------
 
 
 def preflight(target: str = "all", skip: bool = False) -> int:
@@ -97,6 +114,66 @@ def _grant_kv_write_access(rg_scope: str) -> None:
         warn("  No signed-in user found; skipping the interactive principal grant.")
 
 
+def resource_group_state(rg_name: str) -> str:
+    """Return the resource group's provisioning state, or ``"absent"``."""
+    r = run_capture(
+        "az",
+        "group",
+        "show",
+        "--name",
+        rg_name,
+        "--query",
+        PROV_STATE_QUERY,
+        "-o",
+        "tsv",
+        report_failure=False,
+    )
+    return (r.stdout or "").strip() if r.returncode == 0 else "absent"
+
+
+def ensure_resource_group(rg_name: str, location: str) -> None:
+    run("az", "group", "create", "--name", rg_name, "--location", location)
+
+
+def deployment_state(dep_name: str) -> str:
+    """Return a subscription deployment's provisioning state."""
+    r = run_capture(
+        "az",
+        "deployment",
+        "sub",
+        "show",
+        "--name",
+        dep_name,
+        "--query",
+        PROV_STATE_QUERY,
+        "-o",
+        "tsv",
+        report_failure=False,
+    )
+    return (r.stdout or "").strip()
+
+
+def deployment_error(dep_name: str) -> None:
+    """Print a failed deployment's error payload."""
+    run_capture(
+        "az",
+        "deployment",
+        "sub",
+        "show",
+        "--name",
+        dep_name,
+        "--query",
+        "properties.error",
+        "-o",
+        "json",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Pure what-if analysis (no subprocess, file I/O or prompting)
+# ---------------------------------------------------------------------------
+
+
 def analyze_what_if_output(text: str) -> bool:
     """Return True if the what-if output contains destructive changes."""
     if not text:
@@ -125,11 +202,26 @@ def summarize_what_if_drift(text: str) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Boundary: interactive prompts
+# ---------------------------------------------------------------------------
+
+
 def confirm_destructive(
-    changes=None, yes: bool = False, non_interactive: bool = False, **kwargs
+    changes=None,
+    yes: bool | None = None,
+    non_interactive: bool = False,
+    *,
+    ctx: RunContext | None = None,
+    **kwargs,
 ) -> bool:
     """Return True if destructive changes may proceed."""
-    if yes or non_interactive or os.environ.get("CI") == "true" or not sys.stdin.isatty():
+    if (
+        _yes_flag(yes, ctx)
+        or non_interactive
+        or os.environ.get("CI") == "true"
+        or not sys.stdin.isatty()
+    ):
         return True
     try:
         answer = input("Proceed with destructive changes? [y/N] ")
@@ -138,9 +230,12 @@ def confirm_destructive(
     return answer.strip().lower() in ("y", "yes")
 
 
-def prompt_destructive_confirmation(text: str, yes: bool = False) -> bool:
+def prompt_destructive_confirmation(
+    text: str, yes: bool | None = None, *, ctx: RunContext | None = None
+) -> bool:
     """Prompt on TTY unless --yes/CI/non-interactive."""
-    if yes or os.environ.get("CI") == "true" or not sys.stdin.isatty():
+    yes_flag = _yes_flag(yes, ctx)
+    if yes_flag or os.environ.get("CI") == "true" or not sys.stdin.isatty():
         return True
     summary = summarize_what_if_drift(text)
     if not summary:
@@ -148,7 +243,7 @@ def prompt_destructive_confirmation(text: str, yes: bool = False) -> bool:
     info("Destructive changes detected:")
     for line in summary:
         warn(f"  {line}")
-    return confirm_destructive(yes=yes)
+    return confirm_destructive(yes=yes_flag)
 
 
 # Aliases kept for existing callers/tests.

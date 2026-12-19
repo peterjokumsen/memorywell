@@ -13,51 +13,49 @@ from _common import (
 from _log import step
 
 from .. import runner, state
+from ..context import RunContext
+from ..state import ProvisionOutputs
 
 
-def _parameters(data: dict) -> list[str]:
-    fid = state._jq(data, "foundation", "identityId")
-    fcl = state._jq(data, "foundation", "identityClientId")
-    stor = state._jq(data, "foundation", "storageAccountName")
-    depc = state._jq(data, "foundation", "deploymentContainerName")
-    bffdep = state._jq(data, "foundation", "bffDeploymentContainerName")
-    aics = state._jq(data, "foundation", "appInsightsConnectionString")
-    ce = state._jq(data, "databases", "cosmosAccountEndpoint")
-    cdb = state._jq(data, "databases", "cosmosDatabaseName")
+def _parameters(data: ProvisionOutputs) -> list[str]:
+    foundation = data.get("foundation") or {}
+    databases = data.get("databases") or {}
     return [
         f"location={LOCATION}",
         f"baseName={BASE_NAME}",
         f"environment={ENVIRONMENT}",
         f"resourceGroupName={RG_NAME}",
-        f"storageAccountName={stor}",
-        f"deploymentContainerName={depc}",
-        f"bffDeploymentContainerName={bffdep}",
-        f"cosmosAccountEndpoint={ce}",
-        f"cosmosDatabase={cdb}",
-        f"identityId={fid}",
-        f"identityClientId={fcl}",
-        f"appInsightsConnectionString={aics}",
+        f"storageAccountName={foundation.get('storageAccountName', '')}",
+        f"deploymentContainerName={foundation.get('deploymentContainerName', '')}",
+        f"bffDeploymentContainerName={foundation.get('bffDeploymentContainerName', '')}",
+        f"cosmosAccountEndpoint={databases.get('cosmosAccountEndpoint', '')}",
+        f"cosmosDatabase={databases.get('cosmosDatabaseName', '')}",
+        f"identityId={foundation.get('identityId', '')}",
+        f"identityClientId={foundation.get('identityClientId', '')}",
+        f"appInsightsConnectionString={foundation.get('appInsightsConnectionString', '')}",
     ]
 
 
-def _store_outputs(parts: list[str]) -> int | None:
+def _output_mapping(parts: list[str]) -> dict:
     fan, faf, flu, sbn, bfan, bfaf = parts[:6]
-    data = state._load_outputs()
-    data["functions"] = {
-        "functionAppName": fan,
-        "functionAppFqdn": faf,
-        "functionLogUrl": flu,
-        "serviceBusNamespaceName": sbn,
+    return {
+        "functions": {
+            "functionAppName": fan,
+            "functionAppFqdn": faf,
+            "functionLogUrl": flu,
+            "serviceBusNamespaceName": sbn,
+        },
+        "bff": {
+            "functionAppName": bfan,
+            "functionAppFqdn": bfaf,
+        },
     }
-    data["bff"] = {
-        "functionAppName": bfan,
-        "functionAppFqdn": bfaf,
-    }
-    state._save_outputs(data)
-    return None
 
 
-def provision_functions(action: str, ignore_cache: bool = False) -> int:
+def provision_functions(
+    action: str, ignore_cache: bool = False, *, ctx: RunContext | None = None
+) -> int:
+    ctx = state._context(ctx, ignore_cache=ignore_cache)
     spec = runner.DeploymentStep(
         unit="env:functions",
         command="provision-functions",
@@ -86,7 +84,7 @@ def provision_functions(action: str, ignore_cache: bool = False) -> int:
             "databases.cosmosAccountEndpoint",
             "databases.cosmosDatabaseName",
         ),
-        store_outputs=_store_outputs,
+        output_mapping=_output_mapping,
         announce=lambda: step("Provisioning functions..."),
     )
-    return runner.run_step(spec, action, ignore_cache=ignore_cache)
+    return runner.run_step(spec, action, ctx=ctx)

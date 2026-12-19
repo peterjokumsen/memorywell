@@ -27,9 +27,7 @@ from .azure_helpers import (
     summarize_what_if_drift,
 )
 from .cli import build_parser, main
-from .orchestrate import (
-    provision_all,
-    provision_env,
+from .integrations import (
     publish,
     publish_bff,
     publish_containers,
@@ -37,6 +35,7 @@ from .orchestrate import (
     publish_web,
     validate_resources,
 )
+from .orchestrate import provision_all, provision_env
 from .steps.containerapp import provision_containerapp
 from .steps.databases import provision_databases
 from .steps.eventgrid import provision_eventgrid

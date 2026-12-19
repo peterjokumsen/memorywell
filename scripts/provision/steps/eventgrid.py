@@ -6,25 +6,29 @@ from _common import BASE_NAME, ENVIRONMENT, LOCATION, RG_NAME, ROOT, deployment_
 from _log import step
 
 from .. import runner, state
+from ..context import RunContext
+from ..state import ProvisionOutputs
 
 
-def _parameters(data: dict) -> list[str]:
-    storid = state._jq(data, "foundation", "storageAccountId")
-    dlq = state._jq(data, "foundation", "dlqContainerName")
-    flu = state._jq(data, "functions", "functionLogUrl")
+def _parameters(data: ProvisionOutputs) -> list[str]:
+    foundation = data.get("foundation") or {}
+    functions = data.get("functions") or {}
     return [
         f"location={LOCATION}",
         f"baseName={BASE_NAME}",
         f"environment={ENVIRONMENT}",
         f"resourceGroupName={RG_NAME}",
-        f"storageAccountId={storid}",
-        f"dlqContainerName={dlq}",
-        f"functionLogUrl={flu}",
+        f"storageAccountId={foundation.get('storageAccountId', '')}",
+        f"dlqContainerName={foundation.get('dlqContainerName', '')}",
+        f"functionLogUrl={functions.get('functionLogUrl', '')}",
         "deployEventSubscriptions=true",
     ]
 
 
-def provision_eventgrid(action: str, ignore_cache: bool = False) -> int:
+def provision_eventgrid(
+    action: str, ignore_cache: bool = False, *, ctx: RunContext | None = None
+) -> int:
+    ctx = state._context(ctx, ignore_cache=ignore_cache)
     spec = runner.DeploymentStep(
         unit="env:eventgrid",
         command="provision-eventgrid",
@@ -41,4 +45,4 @@ def provision_eventgrid(action: str, ignore_cache: bool = False) -> int:
         ),
         announce=lambda: step("Provisioning eventgrid..."),
     )
-    return runner.run_step(spec, action, ignore_cache=ignore_cache)
+    return runner.run_step(spec, action, ctx=ctx)
