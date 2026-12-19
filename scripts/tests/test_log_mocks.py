@@ -1,7 +1,6 @@
 """Focused tests for the _log.mocks dry-run registry."""
 
 import pytest
-from _log import mocks
 
 pytestmark = pytest.mark.usefixtures("fresh_log")
 
@@ -9,6 +8,8 @@ _DEFAULT_NAMES = ["which", "group-show", "functionapp-show", "deployment-show", 
 
 
 def test_default_rule_order():
+    from _log import mocks
+
     assert [rule.name for rule in mocks.rules()] == _DEFAULT_NAMES
 
 
@@ -34,10 +35,14 @@ def test_default_rule_order():
     ],
 )
 def test_resolve_default_rules(cmd, expected):
+    from _log import mocks
+
     assert mocks.resolve_mock_stdout(cmd) == expected
 
 
 def test_first_matching_rule_wins():
+    from _log import mocks
+
     assert mocks.resolve_mock_stdout(["which", "func"]) == "/usr/bin/func\n"
     mocks.register_mock(
         mocks.MockRule("override", lambda cmd: "which" in cmd, lambda cmd: "override\n"),
@@ -47,6 +52,8 @@ def test_first_matching_rule_wins():
 
 
 def test_register_mock_appends_by_default():
+    from _log import mocks
+
     mocks.register_mock(
         mocks.MockRule("custom", lambda cmd: "custom" in cmd, lambda cmd: "custom output\n")
     )
@@ -54,6 +61,8 @@ def test_register_mock_appends_by_default():
 
 
 def test_reset_mocks_restores_defaults():
+    from _log import mocks
+
     mocks.register_mock(mocks.MockRule("custom", lambda cmd: True, lambda cmd: "x\n"))
     mocks.reset_mocks()
     assert [rule.name for rule in mocks.rules()] == _DEFAULT_NAMES

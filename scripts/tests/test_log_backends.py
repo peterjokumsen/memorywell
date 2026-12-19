@@ -1,16 +1,19 @@
 """Isolated tests for _log.backends presentation strategies."""
 
 import pytest
-from _log import backends, config
 
 pytestmark = pytest.mark.usefixtures("fresh_log")
 
 
 def emit(backend, kind, message, **kwargs):
-    backend.emit(backends.Record(kind, message, **kwargs))
+    from _log.backends import Record
+
+    backend.emit(Record(kind, message, **kwargs))
 
 
 def test_stdlib_backend_ascii_markers(monkeypatch, capsys):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "UNICODE", False)
     backend = backends.StdlibBackend()
     for kind in ("step", "success", "warn", "error", "debug"):
@@ -27,6 +30,8 @@ def test_stdlib_backend_ascii_markers(monkeypatch, capsys):
 
 
 def test_stdlib_backend_unicode_markers(monkeypatch, capsys):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "UNICODE", True)
     backend = backends.StdlibBackend()
     emit(backend, "step", "working")
@@ -37,6 +42,8 @@ def test_stdlib_backend_unicode_markers(monkeypatch, capsys):
 
 
 def test_stdlib_backend_group_indentation(monkeypatch, capsys):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "UNICODE", False)
     backend = backends.StdlibBackend()
     emit(backend, "group", "section")
@@ -49,6 +56,8 @@ def test_stdlib_backend_group_indentation(monkeypatch, capsys):
 
 
 def test_stdlib_backend_action_indentation(monkeypatch, capsys):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "UNICODE", False)
     backend = backends.StdlibBackend()
     emit(backend, "action", "outer")
@@ -65,6 +74,8 @@ def test_stdlib_backend_action_indentation(monkeypatch, capsys):
 
 
 def test_stdlib_backend_summary_and_raw(monkeypatch, capsys):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "UNICODE", False)
     backend = backends.StdlibBackend()
     emit(backend, "summary", "the summary")
@@ -75,6 +86,8 @@ def test_stdlib_backend_summary_and_raw(monkeypatch, capsys):
 
 
 def test_github_backend_annotations(capsys):
+    from _log import backends
+
     backend = backends.GitHubActionsBackend()
     emit(backend, "step", "heading")
     emit(backend, "group", "grouped")
@@ -98,6 +111,8 @@ def test_github_backend_annotations(capsys):
 
 
 def test_github_backend_ignores_group_indent(capsys):
+    from _log import backends
+
     backend = backends.GitHubActionsBackend()
     emit(backend, "info", "nested", group_depth=3)
     assert capsys.readouterr().err.strip() == "nested"
@@ -112,6 +127,8 @@ class _FakeConsole:
 
 
 def test_rich_backend_delegates_to_console(monkeypatch):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "UNICODE", False)
     fake = _FakeConsole()
     backends.RichBackend(fake).emit(backends.Record("info", "hello"))
@@ -119,6 +136,8 @@ def test_rich_backend_delegates_to_console(monkeypatch):
 
 
 def test_rich_backend_falls_back_when_console_fails(monkeypatch, capsys):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "UNICODE", False)
 
     class Broken:
@@ -130,11 +149,15 @@ def test_rich_backend_falls_back_when_console_fails(monkeypatch, capsys):
 
 
 def test_select_backend_prefers_github(monkeypatch):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "LOG_FORMAT", "github")
     assert isinstance(backends.select_backend(), backends.GitHubActionsBackend)
 
 
 def test_select_backend_uses_rich_when_active(monkeypatch):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "LOG_FORMAT", "local")
     monkeypatch.setattr(config, "rich_active", lambda: True)
     monkeypatch.setattr(config, "RICH_CONSOLE", _FakeConsole())
@@ -142,12 +165,16 @@ def test_select_backend_uses_rich_when_active(monkeypatch):
 
 
 def test_select_backend_defaults_to_stdlib(monkeypatch):
+    from _log import backends, config
+
     monkeypatch.setattr(config, "LOG_FORMAT", "local")
     monkeypatch.setattr(config, "rich_active", lambda: False)
     assert isinstance(backends.select_backend(), backends.StdlibBackend)
 
 
 def test_backends_satisfy_output_backend_protocol():
+    from _log import backends
+
     assert isinstance(backends.StdlibBackend(), backends.OutputBackend)
     assert isinstance(backends.GitHubActionsBackend(), backends.OutputBackend)
     assert isinstance(backends.RichBackend(_FakeConsole()), backends.OutputBackend)

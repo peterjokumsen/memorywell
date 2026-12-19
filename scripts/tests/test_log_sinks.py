@@ -3,8 +3,6 @@
 from datetime import UTC, datetime
 
 import pytest
-from _log import config, sinks
-from _log.backends import Record
 
 pytestmark = pytest.mark.usefixtures("fresh_log")
 
@@ -14,6 +12,9 @@ def _clock() -> datetime:
 
 
 def test_run_log_sink_appends_timestamped_sections(tmp_path, monkeypatch):
+    from _log import config, sinks
+    from _log.backends import Record
+
     monkeypatch.setattr(config, "UNICODE", False)
     path = tmp_path / "run.log"
     sink = sinks.RunLogFileSink(lambda: str(path), _clock)
@@ -26,10 +27,16 @@ def test_run_log_sink_appends_timestamped_sections(tmp_path, monkeypatch):
 
 
 def test_run_log_sink_without_path_is_noop():
+    from _log import sinks
+    from _log.backends import Record
+
     sinks.RunLogFileSink(lambda: "", _clock).emit(Record("info", "ignored"))
 
 
 def test_run_log_sink_skips_empty_payloads(tmp_path):
+    from _log import sinks
+    from _log.backends import Record
+
     path = tmp_path / "run.log"
     sink = sinks.RunLogFileSink(lambda: str(path), _clock)
     sink.emit(Record("endgroup", ""))
@@ -38,6 +45,9 @@ def test_run_log_sink_skips_empty_payloads(tmp_path):
 
 
 def test_run_log_sink_debug_honors_verbose(tmp_path, monkeypatch):
+    from _log import config, sinks
+    from _log.backends import Record
+
     path = tmp_path / "run.log"
     sink = sinks.RunLogFileSink(lambda: str(path), _clock)
     monkeypatch.setattr(config, "VERBOSE", False)
@@ -49,6 +59,9 @@ def test_run_log_sink_debug_honors_verbose(tmp_path, monkeypatch):
 
 
 def test_github_summary_sink_writes_only_when_configured(tmp_path):
+    from _log import sinks
+    from _log.backends import Record
+
     env: dict[str, str] = {}
     sink = sinks.GitHubSummarySink(env)
     sink.emit(Record("summary", "ignored"))
@@ -62,6 +75,9 @@ def test_github_summary_sink_writes_only_when_configured(tmp_path):
 
 
 def test_console_sink_delegates_to_backend():
+    from _log import sinks
+    from _log.backends import Record
+
     class RecordingBackend:
         def __init__(self):
             self.records = []
@@ -77,22 +93,23 @@ def test_console_sink_delegates_to_backend():
 
 
 def test_default_sinks_composition(tmp_path):
-    from _log import sinks as active_sinks
-    from _log import state
+    from _log import sinks, state
 
-    assert [type(s) for s in active_sinks.default_sinks()] == [
-        active_sinks.ConsoleSink,
-        active_sinks.GitHubSummarySink,
+    assert [type(s) for s in sinks.default_sinks()] == [
+        sinks.ConsoleSink,
+        sinks.GitHubSummarySink,
     ]
     state.set_log_paths(str(tmp_path / "run.log"))
-    assert [type(s) for s in active_sinks.default_sinks()] == [
-        active_sinks.ConsoleSink,
-        active_sinks.RunLogFileSink,
-        active_sinks.GitHubSummarySink,
+    assert [type(s) for s in sinks.default_sinks()] == [
+        sinks.ConsoleSink,
+        sinks.RunLogFileSink,
+        sinks.GitHubSummarySink,
     ]
 
 
 def test_sinks_satisfy_sink_protocol():
+    from _log import sinks
+
     class FakeBackend:
         def emit(self, record):
             pass
