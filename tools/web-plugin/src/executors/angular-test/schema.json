@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "version": 2,
+  "title": "Web test executor",
+  "description": "Validate apps/ symlinks and run Angular unit tests.",
+  "cli": "nx",
+  "type": "object",
+  "properties": {
+    "configuration": {
+      "type": "string",
+      "description": "Angular build configuration to use."
+    },
+    "watch": {
+      "type": "boolean",
+      "description": "Watch for file changes and re-run tests.",
+      "default": false
+    },
+    "coverage": {
+      "type": "boolean",
+      "description": "Collect coverage reports under the workspace coverage directory.",
+      "default": false
+    }
+  },
+  "additionalProperties": false
+}

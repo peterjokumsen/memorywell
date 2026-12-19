@@ -11,6 +11,11 @@
       "schema": "./src/executors/angular-serve/schema.json",
       "description": "Validate apps/ symlinks and serve an Angular Native Federation app."
     },
+    "test": {
+      "implementation": "./src/executors/angular-test/executor",
+      "schema": "./src/executors/angular-test/schema.json",
+      "description": "Validate apps/ symlinks and run Angular unit tests."
+    },
     "check-web-deps": {
       "implementation": "./src/executors/check-web-deps/executor",
       "schema": "./src/executors/check-web-deps/schema.json",

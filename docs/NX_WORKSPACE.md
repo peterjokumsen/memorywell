@@ -15,7 +15,7 @@ The current project list is:
 - `MemoryWell.WebBff` / `MemoryWell.WebBff.Tests` — isolated Functions BFF and tests
 - `MemoryWell.Functions` / `MemoryWell.Functions.Tests` — background Functions and tests
 - `memwell-cli` — Go automation CLI in `tools/memwell-cli` with `build`, `test`, `test:coverage`, `lint`, `serve`, and `tidy` targets
-- `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, and `check-web-deps` executors
+- `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, `test`, and `check-web-deps` executors
 
 The official `@nx/dotnet` plugin discovers `.csproj` files, infers .NET targets,
 and maps MSBuild project references into the Nx graph. Use `pnpm nx show

@@ -27,4 +27,25 @@ describe('buildAngularArgs', () => {
   it('does not pass the serve port to build', () => {
     expect(buildAngularArgs('build', { port: 4200 })).toEqual(['build']);
   });
+
+  it('runs tests without watch by default', () => {
+    expect(buildAngularArgs('test', {})).toEqual(['test', '--watch=false']);
+  });
+
+  it('passes the watch and coverage options to test', () => {
+    expect(
+      buildAngularArgs('test', {
+        watch: true,
+        coverage: true,
+        runnerConfig: '../../vitest.apps.config.ts',
+      }),
+    ).toEqual([
+      'test',
+      '--watch=true',
+      '--coverage',
+      '--coverage-reporters=lcov',
+      '--coverage-reporters=json-summary',
+      '--runner-config=../../vitest.apps.config.ts',
+    ]);
+  });
 });

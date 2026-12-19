@@ -16,20 +16,13 @@
       }
     },
     "test": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "npx ng test --watch=false",
-        "cwd": "apps/web-review"
-      }
-    },
-    "test:coverage": {
-      "executor": "nx:run-commands",
-      "cache": true,
+      "executor": "@memorywell/web-plugin:test",
       "inputs": ["default", "{workspaceRoot}/vitest.apps.config.ts"],
       "outputs": ["{workspaceRoot}/coverage/apps/web-review"],
-      "options": {
-        "command": "npx ng test --watch=false --coverage --coverage-reporters=lcov --coverage-reporters=json-summary --runner-config=../../vitest.apps.config.ts",
-        "cwd": "apps/web-review"
+      "configurations": {
+        "coverage": {
+          "coverage": true
+        }
       }
     }
   }

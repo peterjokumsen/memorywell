@@ -196,16 +196,17 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: ./.github/actions/nx-affected
         with:
-          target: test:coverage
+          target: test
           platform: angular
           base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
+          configuration: coverage
 
       - name: Run all web tests with coverage
         if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          pnpm exec nx run-many -t test:coverage \
-            --projects=tag:platform:angular
+          pnpm exec nx run-many -t test --projects=tag:platform:angular \
+            --configuration=coverage
 
       - name: Upload web coverage artifacts
         if: always()
