@@ -1,0 +1,20 @@
+name: SonarQube OIDC authentication
+description: Pinned wrapper for SonarSource/sonarqube-auth-action.
+
+outputs:
+  sonar-token:
+    description: Short-lived SonarQube token
+    value: ${{ steps.auth.outputs.sonar-token }}
+  project-key:
+    description: SonarQube Cloud project key
+    value: ${{ steps.auth.outputs.project-key }}
+  organization:
+    description: SonarQube Cloud organization key
+    value: ${{ steps.auth.outputs.organization }}
+
+runs:
+  using: composite
+  steps:
+    - name: Authenticate to SonarCloud
+      id: auth
+      uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0

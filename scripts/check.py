@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Check MemoryWell provisioning state and logging backends.
+"""Check MemoryWell provisioning state, logging backends, and Actions pins.
 
 Single entry point for the former check-*.sh scripts. Targets:
   state     (default) resource provisioning state (check-state)
   logging   validate logging backends (check-logging)
+  actions   validate GitHub Action pin centralization
 
 Usage:
   check.py [target] [flags]
@@ -18,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _actions_check import check_actions  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE_NAME = RG_NAME = SHARED_RG_NAME = SUBSCRIPTION_ID = ""
@@ -411,12 +414,14 @@ def check_logging() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] in ("state", "logging"):
+    if argv and argv[0] in ("state", "logging", "actions"):
         target = argv.pop(0)
     else:
         target = "state"
     if target == "logging":
         return check_logging()
+    if target == "actions":
+        return check_actions()
     return check_state(argv)
 
 

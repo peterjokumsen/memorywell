@@ -1,0 +1,30 @@
+name: Upload artifact
+description: Pinned wrapper for actions/upload-artifact.
+
+inputs:
+  name:
+    description: Artifact name
+    required: false
+    default: artifact
+  path:
+    description: File, directory, or wildcard pattern to upload
+    required: true
+  if-no-files-found:
+    description: Behavior when no files match the path (warn, error, ignore)
+    required: false
+    default: warn
+  retention-days:
+    description: Days before the artifact expires (0 uses the repository default)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Upload artifact
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: ${{ inputs.if-no-files-found }}
+        retention-days: ${{ inputs.retention-days }}

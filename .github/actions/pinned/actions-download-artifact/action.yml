@@ -1,0 +1,21 @@
+name: Download artifact
+description: Pinned wrapper for actions/download-artifact.
+
+inputs:
+  path:
+    description: Destination path (defaults to $GITHUB_WORKSPACE)
+    required: false
+    default: ''
+  merge-multiple:
+    description: Extract matching artifacts into the same directory
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Download artifact
+      uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+      with:
+        path: ${{ inputs.path }}
+        merge-multiple: ${{ inputs.merge-multiple }}

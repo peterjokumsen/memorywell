@@ -1,0 +1,23 @@
+name: Azure login
+description: Pinned wrapper for azure/login.
+
+inputs:
+  client-id:
+    description: Client ID of the Azure service principal
+    required: true
+  tenant-id:
+    description: Tenant ID of the Azure service principal
+    required: true
+  subscription-id:
+    description: Azure subscription ID
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Azure login
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+      with:
+        client-id: ${{ inputs.client-id }}
+        tenant-id: ${{ inputs.tenant-id }}
+        subscription-id: ${{ inputs.subscription-id }}

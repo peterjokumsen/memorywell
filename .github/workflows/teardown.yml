@@ -52,7 +52,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: ./.github/actions/pinned/actions-checkout
 
       - name: Resolve config
         id: config
@@ -113,7 +113,7 @@ jobs:
           fi
 
       - name: Log in to Azure (OIDC)
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        uses: ./.github/actions/pinned/azure-login
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -359,7 +359,7 @@ jobs:
       # something to keep.
       - name: Upload script logs
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: ./.github/actions/pinned/actions-upload-artifact
         with:
           name: script-logs-${{ inputs.environment || 'dev' }}
           path: logs/

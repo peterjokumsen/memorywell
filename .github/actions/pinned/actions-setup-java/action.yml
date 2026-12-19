@@ -1,0 +1,19 @@
+name: Setup Java
+description: Pinned wrapper for actions/setup-java.
+
+inputs:
+  java-version:
+    description: Java version
+    required: true
+  distribution:
+    description: Java distribution
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Java
+      uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
+      with:
+        java-version: ${{ inputs.java-version }}
+        distribution: ${{ inputs.distribution }}

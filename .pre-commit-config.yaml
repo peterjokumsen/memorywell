@@ -34,3 +34,9 @@ repos:
         language: system
         types: [file]
         files: \.bicep(param)?$
+      - id: github-actions-pins
+        name: GitHub Actions pin check
+        entry: ./scripts/check actions
+        language: system
+        pass_filenames: false
+        files: ^\.github/(workflows|actions)/.*\.ya?ml$
