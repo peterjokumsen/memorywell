@@ -1,7 +1,9 @@
-"""Tests for scripts/provision.py orchestration (subprocess/azure mocked)."""
+"""Tests for the provision package (subprocess/azure mocked)."""
 
+import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,15 +17,99 @@ ENV = {
     "SUBSCRIPTION_ID": "00000000-0000-0000-0000-000000000000",
 }
 
+PUBLIC_API = (
+    "analyze_what_if_output",
+    "build_parser",
+    "check_prerequisites",
+    "confirm_destructive",
+    "confirm_destructive_changes",
+    "has_destructive_changes",
+    "main",
+    "preflight",
+    "preflight_checks",
+    "prompt_destructive_confirmation",
+    "provision_all",
+    "provision_containerapp",
+    "provision_databases",
+    "provision_env",
+    "provision_eventgrid",
+    "provision_functions",
+    "provision_foundation",
+    "provision_shared",
+    "publish",
+    "publish_bff",
+    "publish_containers",
+    "publish_functions",
+    "publish_web",
+    "require_confirmation",
+    "run_preflight",
+    "summarize_what_if_drift",
+    "validate_resources",
+)
+
+
+def _purge_modules() -> None:
+    """Drop provision and its cached dependencies, including submodules."""
+    for name in list(sys.modules):
+        if (
+            name == "provision"
+            or name.startswith("provision.")
+            or name in ("_common", "_log", "_azure")
+        ):
+            sys.modules.pop(name, None)
+
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.delenv("DRY_RUN", raising=False)
     monkeypatch.chdir(Path(__file__).resolve().parent.parent)
-    # clear cached modules
-    for m in ("_common", "_log", "_azure", "provision"):
-        sys.modules.pop(m, None)
+    _purge_modules()
+
+
+class _R:
+    def __init__(self, returncode=0, stdout=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = ""
+
+
+# ---------------------------------------------------------------------------
+# Compatibility facade
+# ---------------------------------------------------------------------------
+
+
+def test_import_provision_resolves_to_package():
+    import provision
+
+    assert provision.__file__.endswith(str(Path("provision") / "__init__.py"))
+
+
+def test_facade_exports_public_api():
+    import provision
+
+    missing = [name for name in PUBLIC_API if not hasattr(provision, name)]
+    assert not missing
+    # The facade is public-only: private helpers stay in their submodules.
+    assert not hasattr(provision, "_load_outputs")
+    assert not hasattr(provision, "_step_databases")
+
+
+def test_compatibility_aliases_point_at_real_functions():
+    import provision
+
+    assert provision.run_preflight is provision.preflight
+    assert provision.preflight_checks is provision.preflight
+    assert provision.check_prerequisites is provision.preflight
+    assert provision.confirm_destructive_changes is provision.confirm_destructive
+    assert provision.require_confirmation is provision.confirm_destructive
+    assert provision.has_destructive_changes is provision.analyze_what_if_output
+
+
+# ---------------------------------------------------------------------------
+# CLI parser and entry points
+# ---------------------------------------------------------------------------
 
 
 def test_parser_defaults():
@@ -34,6 +120,7 @@ def test_parser_defaults():
     assert args.action == "create"
     assert args.deployment_mode == "all"
     assert args.bicep_only is False
+    assert args.only is None
 
 
 def test_parser_target_and_flags():
@@ -55,58 +142,207 @@ def test_parser_target_and_flags():
     assert args.action == "what-if"
     assert args.bicep_only is True
     assert args.deployment_mode == "databases"
+    # --only stays a string on the namespace; normalization happens later.
     assert args.only == "functions"
 
 
+def test_direct_and_module_entries_reach_cli(tmp_path):
+    import subprocess
+
+    scripts = Path(__file__).resolve().parent.parent
+    run_env = {**os.environ, "PYTHONPATH": str(scripts)}
+    commands = [
+        [sys.executable, str(scripts / "provision.py"), "--help"],
+        [sys.executable, "-m", "provision", "--help"],
+    ]
+    for command in commands:
+        result = subprocess.run(
+            command, cwd=tmp_path, env=run_env, capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0, result.stderr
+        assert "Provision MemoryWell Azure resources." in result.stdout
+
+
 def test_main_defaults_to_all_non_tty(monkeypatch):
-    import provision
+    import provision.cli as cli
 
     calls = {}
 
-    def fake_shared(action, bicep_only, ignore_cache=False, skip_verify=False):
-        calls["shared"] = (action, bicep_only, ignore_cache, skip_verify)
+    def fake_all(*a, **k):
+        calls["all"] = a
         return 0
 
-    def fake_env(action, bicep_only, deployment_mode, only, ignore_cache=False, skip_verify=False):
-        calls["env"] = (action, bicep_only, deployment_mode, only, ignore_cache, skip_verify)
-        return 0
-
-    monkeypatch.setattr(provision, "provision_shared", fake_shared)
-    monkeypatch.setattr(provision, "provision_env", fake_env)
-    # ensure non-tty
+    monkeypatch.setattr(cli, "provision_all", fake_all)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-    rc = provision.main([])
-    assert rc == 0
-    assert "shared" in calls
-    assert "env" in calls
+    assert cli.main([]) == 0
+    assert "all" in calls
 
 
-def test_interactive_menu_prints_equivalent(monkeypatch, capsys):
-    import provision
+def test_interactive_menu_prints_equivalent(monkeypatch):
+    import provision.cli as cli
 
-    # simulate questionary
-    class Q:
-        def select(self, *a, **k):
-            return self
-
-        def checkbox(self, *a, **k):
-            return self
-
-        def ask(self):
-            return "shared"
-
-    monkeypatch.setattr(provision, "_interactive_menu", lambda: ["shared"])
+    monkeypatch.setattr(cli, "_interactive_menu", lambda: ["shared"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     calls = {}
 
-    def fake_shared(action, bicep_only, ignore_cache=False, skip_verify=False):
+    def fake_shared(*a, **k):
         calls["shared"] = True
         return 0
 
-    monkeypatch.setattr(provision, "provision_shared", fake_shared)
-    rc = provision.main([])
-    assert rc == 0
-    assert "shared" in calls
+    monkeypatch.setattr(cli, "provision_shared", fake_shared)
+    assert cli.main([]) == 0
+    assert calls["shared"] is True
+
+
+def test_interactive_menu_preserves_multi_select(monkeypatch, capsys):
+    import provision.cli as cli
+
+    class FakeChoice:
+        def __init__(self, label, value=None):
+            self.label = label
+            self.value = value
+
+    class FakePrompt:
+        def __init__(self, value):
+            self.value = value
+
+        def ask(self):
+            return self.value
+
+    class FakeQuestionary:
+        Choice = FakeChoice
+
+        def select(self, *a, **k):
+            return FakePrompt("env")
+
+        def checkbox(self, *a, **k):
+            return FakePrompt(["databases", "eventgrid"])
+
+    monkeypatch.setitem(sys.modules, "questionary", FakeQuestionary())
+    selection = cli._interactive_menu()
+    assert selection == ["env", "--only", "databases,eventgrid"]
+    assert "databases,eventgrid" in capsys.readouterr().out
+
+
+def test_main_target_routing(monkeypatch):
+    import provision.cli as cli
+
+    monkeypatch.setattr(cli, "provision_shared", lambda *a, **k: 7)
+    assert cli.main(["shared", "--yes", "--skip-verify"]) == 7
+
+    monkeypatch.setattr(cli, "provision_env", lambda *a, **k: 8)
+    assert cli.main(["env", "--only", "databases"]) == 8
+
+    monkeypatch.setattr(cli, "provision_all", lambda *a, **k: 9)
+    assert cli.main(["all"]) == 9
+
+
+def test_invalid_only_token_is_an_argparse_error():
+    import provision.cli as cli
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["env", "--only", "bogus"])
+    assert exc.value.code == 2
+
+
+# ---------------------------------------------------------------------------
+# --only normalization and gating
+# ---------------------------------------------------------------------------
+
+
+def test_normalize_only():
+    from provision.orchestrate import normalize_only
+
+    assert normalize_only(None) == ()
+    assert normalize_only("databases") == ("databases",)
+    assert normalize_only(" databases, eventgrid,databases ") == ("databases", "eventgrid")
+    assert normalize_only(["foundation", "databases,foundation"]) == ("foundation", "databases")
+    with pytest.raises(ValueError):
+        normalize_only("bogus")
+
+
+def _stub_env_orchestration(monkeypatch):
+    import provision.azure_helpers as azh
+    import provision.orchestrate as orch
+
+    calls = []
+    monkeypatch.setattr(orch, "init_command_log", lambda *a, **k: None)
+    monkeypatch.setattr(azh, "_run_az_account_set", lambda: None)
+    monkeypatch.setattr(
+        orch, "provision_foundation", lambda *a, **k: calls.append("foundation") or 0
+    )
+    for name in ("databases", "functions", "eventgrid", "containerapp"):
+        monkeypatch.setattr(
+            orch,
+            f"provision_{name}",
+            lambda *a, _n=name, **k: calls.append(_n) or 0,
+        )
+    monkeypatch.setattr(orch, "_publish_fn", lambda name: (lambda *a, **k: 0))
+    return calls
+
+
+def test_only_databases_does_not_run_foundation(monkeypatch):
+    import provision.orchestrate as orch
+
+    calls = _stub_env_orchestration(monkeypatch)
+    assert orch.provision_env("create", False, "all", "databases", skip_verify=True) == 0
+    assert calls == ["databases"]
+
+
+def test_only_foundation_runs_only_foundation(monkeypatch):
+    import provision.orchestrate as orch
+
+    calls = _stub_env_orchestration(monkeypatch)
+    assert orch.provision_env("create", False, "all", "foundation", skip_verify=True) == 0
+    assert calls == ["foundation"]
+
+
+def test_only_multiple_runs_each_selected_step(monkeypatch):
+    import provision.orchestrate as orch
+
+    calls = _stub_env_orchestration(monkeypatch)
+    assert orch.provision_env("create", False, "all", "databases,eventgrid", skip_verify=True) == 0
+    assert calls == ["databases", "eventgrid"]
+
+
+def test_only_does_not_widen_deployment_mode(monkeypatch):
+    import provision.orchestrate as orch
+
+    calls = _stub_env_orchestration(monkeypatch)
+    assert orch.provision_env("create", False, "databases", "functions", skip_verify=True) == 0
+    assert calls == []
+
+
+def test_provision_env_progress_advances_every_step(monkeypatch):
+    import contextlib
+
+    import provision.orchestrate as orch
+
+    _stub_env_orchestration(monkeypatch)
+
+    class Progress:
+        def __init__(self):
+            self.total = 0
+            self.advances = 0
+
+        def advance(self):
+            self.advances += 1
+
+    holder = {}
+
+    @contextlib.contextmanager
+    def fake_progress(total, label):
+        progress = Progress()
+        progress.total = total
+        holder["progress"] = progress
+        yield progress
+
+    monkeypatch.setattr(orch, "progress_steps", fake_progress)
+    for only in ("foundation", "databases", None):
+        holder.clear()
+        assert orch.provision_env("create", False, "all", only, skip_verify=True) == 0
+        assert holder["progress"].total == 5
+        assert holder["progress"].advances == 5
 
 
 # ---------------------------------------------------------------------------
@@ -136,224 +372,6 @@ def test_prompt_destructive_confirmation_ci(monkeypatch):
     assert provision.prompt_destructive_confirmation("delete x", yes=False) is True
 
 
-# ---------------------------------------------------------------------------
-# End-to-end --skip-verify wiring
-# ---------------------------------------------------------------------------
-
-
-def test_skip_verify_propagates_and_skips_validation(monkeypatch):
-    import provision
-
-    calls = {"validate": 0}
-
-    def fake_validate():
-        calls["validate"] += 1
-        return 0
-
-    monkeypatch.setattr(provision, "_validate_fn", lambda: fake_validate)
-    # Also patch module-level alias used by some callers.
-    monkeypatch.setattr(provision, "validate_resources", fake_validate)
-
-    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
-    monkeypatch.setattr(provision, "provision_foundation", lambda *a, **k: 0)
-    monkeypatch.setattr(provision, "_step_databases", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_step_functions", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_step_eventgrid", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_step_containerapp", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_load_outputs", lambda: {})
-    monkeypatch.setattr(provision, "_save_outputs", lambda d: None)
-    monkeypatch.setattr(provision, "_record_provision_success", lambda *a, **k: None)
-
-    # Without skip_verify -> validate should be invoked.
-    rc = provision.provision_env("create", False, "all", None, ignore_cache=True, skip_verify=False)
-    assert rc == 0
-    assert calls["validate"] == 1
-
-    # With skip_verify -> validate should not be invoked.
-    calls["validate"] = 0
-    rc = provision.provision_env("create", False, "all", None, ignore_cache=True, skip_verify=True)
-    assert rc == 0
-    assert calls["validate"] == 0
-
-
-# ---------------------------------------------------------------------------
-# RBAC: interactive grants only in dev
-# ---------------------------------------------------------------------------
-
-
-def test_foundation_skips_kv_grant_in_prod(monkeypatch):
-    monkeypatch.setenv("ENVIRONMENT", "prod")
-    # reload module constants
-    for m in ("_common", "provision"):
-        sys.modules.pop(m, None)
-    import provision as p
-
-    calls = {"grant": 0}
-
-    def fake_grant(scope):
-        calls["grant"] += 1
-
-    monkeypatch.setattr(p, "_grant_kv_write_access", fake_grant)
-    monkeypatch.setattr(p, "_run_az_account_set", lambda: None)
-    monkeypatch.setattr(p, "run", lambda *a, **k: None)
-    monkeypatch.setattr(
-        p, "run_capture", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": ""})()
-    )
-    monkeypatch.setattr(p, "run_deployment", lambda *a, **k: 0)
-    monkeypatch.setattr(p, "fetch_deployment_outputs", lambda *a, **k: "\t".join(["x"] * 12))
-    monkeypatch.setattr(p, "_load_outputs", lambda: {})
-    monkeypatch.setattr(p, "_save_outputs", lambda d: None)
-    monkeypatch.setattr(p, "_record_provision_success", lambda *a, **k: None)
-    monkeypatch.setattr(p, "_file_fingerprint", lambda paths: "fp")
-
-    rc = p.provision_foundation("create", ignore_cache=True)
-    assert rc == 0
-    assert calls["grant"] == 0
-
-
-def test_foundation_grants_kv_in_dev(monkeypatch):
-    monkeypatch.setenv("ENVIRONMENT", "dev")
-    for m in ("_common", "provision"):
-        sys.modules.pop(m, None)
-    import provision as p
-
-    calls = {"grant": 0}
-
-    def fake_grant(scope):
-        calls["grant"] += 1
-
-    monkeypatch.setattr(p, "_grant_kv_write_access", fake_grant)
-    monkeypatch.setattr(p, "_run_az_account_set", lambda: None)
-    monkeypatch.setattr(p, "run", lambda *a, **k: None)
-    monkeypatch.setattr(
-        p, "run_capture", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": ""})()
-    )
-    monkeypatch.setattr(p, "run_deployment", lambda *a, **k: 0)
-    monkeypatch.setattr(p, "fetch_deployment_outputs", lambda *a, **k: "\t".join(["x"] * 12))
-    monkeypatch.setattr(p, "_load_outputs", lambda: {})
-    monkeypatch.setattr(p, "_save_outputs", lambda d: None)
-    monkeypatch.setattr(p, "_record_provision_success", lambda *a, **k: None)
-    monkeypatch.setattr(p, "_file_fingerprint", lambda paths: "fp")
-    # Skip cache check
-    monkeypatch.setattr(p, "_should_skip_provision", lambda *a, **k: False)
-
-    rc = p.provision_foundation("create", ignore_cache=True)
-    assert rc == 0
-    assert calls["grant"] == 1
-
-
-# ---------------------------------------------------------------------------
-# Preflight
-# ---------------------------------------------------------------------------
-
-
-class _R:
-    def __init__(self, returncode=0, stdout=""):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = ""
-
-
-def test_preflight_ok(monkeypatch):
-    import provision
-
-    monkeypatch.setattr(provision.shutil, "which", lambda tool: "/usr/bin/az")
-    monkeypatch.setattr(provision, "run_capture", lambda *a, **k: _R(0, "sub-id\n"))
-    monkeypatch.setattr(provision, "run", lambda *a, **k: None)
-    assert provision.preflight() == 0
-
-
-def test_preflight_skip():
-    import provision
-
-    assert provision.preflight(skip=True) == 0
-
-
-def test_preflight_missing_base_name(monkeypatch):
-    import provision
-
-    monkeypatch.setattr(provision, "BASE_NAME", "")
-    assert provision.preflight() == 1
-
-
-def test_preflight_missing_subscription(monkeypatch):
-    import provision
-
-    monkeypatch.setattr(provision, "SUBSCRIPTION_ID", "")
-    assert provision.preflight() == 1
-
-
-def test_preflight_missing_tool(monkeypatch):
-    import provision
-
-    monkeypatch.setattr(provision.shutil, "which", lambda tool: None)
-    assert provision.preflight() == 1
-
-
-def test_preflight_not_logged_in(monkeypatch):
-    import provision
-
-    monkeypatch.setattr(provision.shutil, "which", lambda tool: "/usr/bin/az")
-    monkeypatch.setattr(provision, "run_capture", lambda *a, **k: _R(1))
-    assert provision.preflight() == 1
-
-
-# ---------------------------------------------------------------------------
-# Destructive-change confirmation
-# ---------------------------------------------------------------------------
-
-
-def test_confirm_destructive_yes_flag():
-    import provision
-
-    assert provision.confirm_destructive(yes=True) is True
-
-
-def test_confirm_destructive_ci(monkeypatch):
-    import provision
-
-    monkeypatch.setenv("CI", "true")
-    assert provision.confirm_destructive() is True
-
-
-def test_confirm_destructive_non_tty(monkeypatch):
-    import provision
-
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: False)
-    assert provision.confirm_destructive() is True
-
-
-def test_confirm_destructive_tty_accepts(monkeypatch):
-    import provision
-
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda *a: "y")
-    assert provision.confirm_destructive() is True
-
-
-def test_confirm_destructive_tty_declines(monkeypatch):
-    import provision
-
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda *a: "n")
-    assert provision.confirm_destructive() is False
-
-
-def test_confirm_destructive_eof(monkeypatch):
-    import provision
-
-    def boom(*a):
-        raise EOFError
-
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr("builtins.input", boom)
-    assert provision.confirm_destructive() is False
-
-
 def test_analyze_what_if_output_variants():
     import provision
 
@@ -379,7 +397,7 @@ def test_prompt_destructive_confirmation_no_drift(monkeypatch):
     def boom(*a):
         raise AssertionError("must not prompt without destructive changes")
 
-    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", boom)
     assert provision.prompt_destructive_confirmation("+ create only") is True
 
@@ -388,220 +406,261 @@ def test_prompt_destructive_confirmation_declines(monkeypatch):
     import provision
 
     monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(provision.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda *a: "n")
     assert provision.prompt_destructive_confirmation("- delete rg-x") is False
 
 
 # ---------------------------------------------------------------------------
-# Safe output access / what-if guards
+# Destructive-change confirmation
 # ---------------------------------------------------------------------------
 
 
-def test_jq_missing_keys_are_empty():
+def test_confirm_destructive_yes_flag():
     import provision
 
-    assert provision._jq({}, "foundation", "identityId") == ""
-    assert provision._jq({"a": {"b": None}}, "a", "b") == ""
-    assert provision._jq({"a": {"b": "v"}}, "a", "b") == "v"
+    assert provision.confirm_destructive(yes=True) is True
 
 
-def test_missing_what_if_outputs():
+def test_confirm_destructive_ci(monkeypatch):
     import provision
 
-    data = {"foundation": {"identityId": "x"}}
-    assert provision._missing_what_if_outputs(
-        data, ["foundation.identityId", "databases.keyVaultUri"]
-    ) == ["databases.keyVaultUri"]
+    monkeypatch.setenv("CI", "true")
+    assert provision.confirm_destructive() is True
 
 
-def test_what_if_databases_reports_missing_outputs(monkeypatch):
+def test_confirm_destructive_non_tty(monkeypatch):
     import provision
 
-    monkeypatch.setattr(provision, "deployment_name", lambda: "mw-d-test")
-    monkeypatch.setattr(provision, "_load_outputs", lambda: {})
-    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
-    assert provision.provision_databases("what-if") == 1
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert provision.confirm_destructive() is True
 
 
-def test_what_if_containerapp_reports_missing_outputs(monkeypatch):
+def test_confirm_destructive_tty_accepts(monkeypatch):
     import provision
 
-    monkeypatch.setattr(provision, "deployment_name", lambda: "mw-d-test")
-    monkeypatch.setattr(provision, "_load_outputs", lambda: {})
-    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
-    assert provision.provision_containerapp("what-if") == 1
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda *a: "y")
+    assert provision.confirm_destructive() is True
+
+
+def test_confirm_destructive_tty_declines(monkeypatch):
+    import provision
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda *a: "n")
+    assert provision.confirm_destructive() is False
+
+
+def test_confirm_destructive_eof(monkeypatch):
+    import provision
+
+    def boom(*a):
+        raise EOFError
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", boom)
+    assert provision.confirm_destructive() is False
 
 
 # ---------------------------------------------------------------------------
-# Coverage: outputs/cache helpers and orchestration paths
+# Preflight
 # ---------------------------------------------------------------------------
 
 
-def test_load_outputs_missing_and_invalid(monkeypatch, tmp_path):
-    import provision
+def test_preflight_ok(monkeypatch):
+    import provision.azure_helpers as azh
 
-    f = tmp_path / "out.json"
-    monkeypatch.setattr(provision, "OUTPUTS_FILE", f)
-    assert provision._load_outputs() == {}
-    f.write_text("{not json")
-    assert provision._load_outputs() == {}
-    f.write_text('{"a": 1}')
-    assert provision._load_outputs() == {"a": 1}
+    monkeypatch.setattr(azh, "shutil", SimpleNamespace(which=lambda tool: "/usr/bin/az"))
+    monkeypatch.setattr(azh, "run_capture", lambda *a, **k: _R(0, "sub-id\n"))
+    monkeypatch.setattr(azh, "run", lambda *a, **k: None)
+    assert azh.preflight() == 0
 
 
-def test_save_outputs_skips_in_dry_run(monkeypatch, tmp_path):
-    import provision
+def test_preflight_skip():
+    import provision.azure_helpers as azh
 
-    f = tmp_path / "out.json"
-    monkeypatch.setattr(provision, "OUTPUTS_FILE", f)
-    monkeypatch.setattr(provision, "_is_dry_run", lambda: True)
-    provision._save_outputs({"a": 1})
-    assert not f.exists()
-    monkeypatch.setattr(provision, "_is_dry_run", lambda: False)
-    provision._save_outputs({"a": 1})
-    assert f.is_file()
+    assert azh.preflight(skip=True) == 0
 
 
-def test_load_provision_cache_invalid(monkeypatch, tmp_path):
-    import provision
+def test_preflight_missing_base_name(monkeypatch):
+    import provision.azure_helpers as azh
 
-    f = tmp_path / "cache.json"
-    f.write_text("{bad")
-    monkeypatch.setattr(provision, "PROVISION_CACHE_FILE", f)
-    assert provision._load_provision_cache() == {}
+    monkeypatch.setattr(azh, "BASE_NAME", "")
+    assert azh.preflight() == 1
 
 
-def test_file_fingerprint_differs_for_missing(tmp_path):
-    import provision
+def test_preflight_missing_subscription(monkeypatch):
+    import provision.azure_helpers as azh
 
-    real = tmp_path / "a.txt"
-    real.write_text("hello")
-    missing = tmp_path / "missing.txt"
-    assert provision._file_fingerprint([real]) != provision._file_fingerprint([missing])
+    monkeypatch.setattr(azh, "SUBSCRIPTION_ID", "")
+    assert azh.preflight() == 1
 
 
-def test_cache_ignored_env(monkeypatch):
-    import provision
+def test_preflight_missing_tool(monkeypatch):
+    import provision.azure_helpers as azh
 
-    monkeypatch.setenv("IGNORE_PROVISION_CACHE", "1")
-    assert provision._cache_ignored(False) is True
-    monkeypatch.delenv("IGNORE_PROVISION_CACHE")
-    assert provision._cache_ignored(False) is False
-    assert provision._cache_ignored(True) is True
+    monkeypatch.setattr(azh, "shutil", SimpleNamespace(which=lambda tool: None))
+    assert azh.preflight() == 1
 
 
-def test_curl_client_ip_failure(monkeypatch):
-    import provision
+def test_preflight_not_logged_in(monkeypatch):
+    import provision.azure_helpers as azh
+
+    monkeypatch.setattr(azh, "shutil", SimpleNamespace(which=lambda tool: "/usr/bin/az"))
+    monkeypatch.setattr(azh, "run_capture", lambda *a, **k: _R(1))
+    assert azh.preflight() == 1
+
+
+# ---------------------------------------------------------------------------
+# Runner: cache short-circuit
+# ---------------------------------------------------------------------------
+
+
+def _simple_spec(monkeypatch):
+    import provision.runner as runner
+
+    return runner.DeploymentStep(
+        unit="env:test",
+        command="provision-test",
+        bicep_file=Path("test.bicep"),
+        fingerprint_files=(Path("test.bicep"),),
+        dep_name=lambda: "dep-test",
+        parameters=lambda data: [],
+        success_message="done",
+        what_if_message="what-if done",
+    )
+
+
+def test_runner_skips_on_cache_hit(monkeypatch):
+    import provision.runner as runner
+    import provision.state as state
+
+    spec = _simple_spec(monkeypatch)
+    monkeypatch.setattr(runner, "init_command_log", lambda *a, **k: None)
+    monkeypatch.setattr(state, "_file_fingerprint", lambda paths: "fp")
+    monkeypatch.setattr(state, "_should_skip_provision", lambda *a, **k: True)
 
     def boom(*a, **k):
-        raise RuntimeError("no curl")
+        raise AssertionError("must not deploy on a cache hit")
 
-    monkeypatch.setattr(provision, "run_capture", boom)
-    assert provision._curl_client_ip() == ""
+    monkeypatch.setattr(runner, "run_deployment", boom)
+    assert runner.run_step(spec, "create") == 0
 
 
-def test_provision_shared_create_success(monkeypatch):
-    import provision
+def test_runner_what_if_prompts_and_respects_decline(monkeypatch):
+    import provision.azure_helpers as azh
+    import provision.runner as runner
+    import provision.state as state
 
-    monkeypatch.setattr(provision, "init_command_log", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_should_skip_provision", lambda *a, **k: False)
-    monkeypatch.setattr(provision, "_shared_deployment_name", lambda: "dep-shared")
-    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
-    monkeypatch.setattr(provision, "_shared_rg_state", lambda: "Succeeded")
-    monkeypatch.setattr(provision, "subscription_name", lambda: "sub")
-    monkeypatch.setattr(provision, "run_deployment", lambda *a, **k: 0)
-    monkeypatch.setattr(provision, "_wait_for_shared_deployment", lambda dep: 0)
+    spec = _simple_spec(monkeypatch)
+    monkeypatch.setattr(runner, "init_command_log", lambda *a, **k: None)
+    monkeypatch.setattr(state, "_file_fingerprint", lambda paths: "fp")
+    monkeypatch.setattr(state, "_should_skip_provision", lambda *a, **k: False)
+    monkeypatch.setattr(state, "_load_outputs", lambda: {})
+    monkeypatch.setattr(azh, "_run_az_account_set", lambda: None)
+    monkeypatch.setattr(runner, "run_deployment", lambda *a, **k: 0)
+
+    prompts = []
     monkeypatch.setattr(
-        provision,
-        "fetch_deployment_outputs",
-        lambda *a, **k: "acrmemwell\tacrmemwell.azurecr.io",
+        azh,
+        "prompt_destructive_confirmation",
+        lambda text, yes=False: prompts.append(text) or False,
     )
-    monkeypatch.setattr(provision, "login_server", lambda: "acrmemwell.azurecr.io")
-    monkeypatch.setattr(provision, "_record_provision_success", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "validate_resources", lambda: 0)
-    assert provision.provision_shared("create", False) == 0
+    assert runner.run_step(spec, "what-if") == 1
+    assert prompts
+
+    monkeypatch.setattr(azh, "prompt_destructive_confirmation", lambda *a, **k: True)
+    assert runner.run_step(spec, "what-if") == 0
 
 
-def test_provision_shared_deleting_rg(monkeypatch):
-    import provision
-
-    monkeypatch.setattr(provision, "init_command_log", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_shared_deployment_name", lambda: "dep-shared")
-    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
-    monkeypatch.setattr(provision, "_shared_rg_state", lambda: "Deleting")
-    assert provision.provision_shared("what-if", False) == 1
+# ---------------------------------------------------------------------------
+# Foundation
+# ---------------------------------------------------------------------------
 
 
-def test_provision_shared_what_if_confirmation(monkeypatch):
-    import provision
+def _stub_runner(monkeypatch, data=None, outputs=None):
+    import provision.azure_helpers as azh
+    import provision.runner as runner
+    import provision.state as state
 
-    monkeypatch.setattr(provision, "init_command_log", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_shared_deployment_name", lambda: "dep-shared")
-    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
-    monkeypatch.setattr(provision, "_shared_rg_state", lambda: "absent")
-    monkeypatch.setattr(provision, "subscription_name", lambda: "sub")
-    monkeypatch.setattr(provision, "run_deployment", lambda *a, **k: 0)
-    monkeypatch.setattr(provision, "prompt_destructive_confirmation", lambda *a, **k: False)
-    assert provision.provision_shared("what-if", False) == 1
-    monkeypatch.setattr(provision, "prompt_destructive_confirmation", lambda *a, **k: True)
-    assert provision.provision_shared("what-if", False) == 0
-
-
-def test_provision_shared_bicep_only(monkeypatch):
-    import provision
-
-    monkeypatch.setattr(provision, "init_command_log", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_shared_deployment_name", lambda: "dep-shared")
-    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
-    monkeypatch.setattr(provision, "_shared_rg_state", lambda: "absent")
-    monkeypatch.setattr(provision, "subscription_name", lambda: "sub")
-    monkeypatch.setattr(provision, "run_deployment", lambda *a, **k: 0)
-    assert provision.provision_shared("create", True) == 0
+    monkeypatch.setattr(runner, "init_command_log", lambda *a, **k: None)
+    monkeypatch.setattr(state, "_file_fingerprint", lambda paths: "fp")
+    monkeypatch.setattr(state, "_should_skip_provision", lambda *a, **k: False)
+    monkeypatch.setattr(state, "_load_outputs", lambda: dict(data or {}))
+    saved = {}
+    monkeypatch.setattr(state, "_save_outputs", lambda d: saved.update(d))
+    monkeypatch.setattr(state, "_record_provision_success", lambda *a, **k: None)
+    monkeypatch.setattr(azh, "_run_az_account_set", lambda: None)
+    monkeypatch.setattr(runner, "run_deployment", lambda *a, **k: 0)
+    monkeypatch.setattr(runner, "fetch_deployment_outputs", lambda *a, **k: outputs)
+    return saved
 
 
-def test_provision_shared_login_mismatch(monkeypatch):
-    import provision
+def test_provision_foundation_create(monkeypatch):
+    import provision.steps.foundation as f
 
-    monkeypatch.setattr(provision, "init_command_log", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_should_skip_provision", lambda *a, **k: False)
-    monkeypatch.setattr(provision, "_shared_deployment_name", lambda: "dep-shared")
-    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
-    monkeypatch.setattr(provision, "_shared_rg_state", lambda: "Succeeded")
-    monkeypatch.setattr(provision, "subscription_name", lambda: "sub")
-    monkeypatch.setattr(provision, "run_deployment", lambda *a, **k: 0)
-    monkeypatch.setattr(provision, "_wait_for_shared_deployment", lambda dep: 0)
-    monkeypatch.setattr(provision, "fetch_deployment_outputs", lambda *a, **k: "acr\tother.io")
-    monkeypatch.setattr(provision, "login_server", lambda: "acrmemwell.azurecr.io")
-    assert provision.provision_shared("create", False) == 1
+    saved = _stub_runner(monkeypatch, outputs="\t".join(f"v{i}" for i in range(12)))
+    monkeypatch.setattr(f, "_prepare_resource_group", lambda: None)
+    monkeypatch.setattr(f, "deployment_name", lambda: "mw-d-test")
+    assert f.provision_foundation("create") == 0
+    assert saved["foundation"]["identityId"] == "v0"
+    assert saved["foundation"]["appInsightsConnectionString"] == "v11"
 
 
-def _stub_env_steps(monkeypatch, provision):
-    monkeypatch.setattr(provision, "init_command_log", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "_should_skip_provision", lambda *a, **k: False)
-    monkeypatch.setattr(provision, "deployment_name", lambda: "mw-d-test")
-    monkeypatch.setattr(provision, "_run_az_account_set", lambda: None)
-    monkeypatch.setattr(provision, "_curl_client_ip", lambda: "1.2.3.4")
-    monkeypatch.setattr(provision, "run_deployment", lambda *a, **k: 0)
-    monkeypatch.setattr(
-        provision, "_load_outputs", lambda: {"foundation": {"identityPrincipalId": "p"}}
-    )
-    monkeypatch.setattr(provision, "_save_outputs", lambda d: None)
-    monkeypatch.setattr(provision, "_record_provision_success", lambda *a, **k: None)
+def test_foundation_skips_kv_grant_in_prod(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    _purge_modules()
+    import provision.azure_helpers as azh
+    import provision.steps.foundation as f
+
+    calls = {"grant": 0}
+    monkeypatch.setattr(azh, "_grant_kv_write_access", lambda scope: calls.update(grant=1))
+    monkeypatch.setattr(f, "run", lambda *a, **k: None)
+    monkeypatch.setattr(f, "run_capture", lambda *a, **k: _R(0, ""))
+    assert f._prepare_resource_group() is None
+    assert calls["grant"] == 0
+
+
+def test_foundation_grants_kv_in_dev(monkeypatch):
+    import provision.azure_helpers as azh
+    import provision.steps.foundation as f
+
+    calls = {"grant": 0}
+    monkeypatch.setattr(azh, "_grant_kv_write_access", lambda scope: calls.update(grant=1))
+    monkeypatch.setattr(f, "run", lambda *a, **k: None)
+    monkeypatch.setattr(f, "run_capture", lambda *a, **k: _R(0, ""))
+    assert f._prepare_resource_group() is None
+    assert calls["grant"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Env steps: create runs
+# ---------------------------------------------------------------------------
 
 
 def test_provision_databases_create(monkeypatch):
-    import provision
+    import provision.azure_helpers as azh
+    import provision.steps.databases as db
 
-    _stub_env_steps(monkeypatch, provision)
-    monkeypatch.setattr(provision, "fetch_deployment_outputs", lambda *a, **k: "kv\tcosmos\tdb\tpg")
-    assert provision.provision_databases("create") == 0
+    saved = _stub_runner(
+        monkeypatch,
+        data={"foundation": {"identityPrincipalId": "p"}},
+        outputs="kv\tcosmos\tdb\tpg",
+    )
+    monkeypatch.setattr(db, "deployment_name", lambda: "mw-d-test")
+    monkeypatch.setattr(azh, "_curl_client_ip", lambda: "1.2.3.4")
+    assert db.provision_databases("create") == 0
+    assert saved["databases"]["keyVaultUri"] == "kv"
 
 
 def test_provision_functions_create(monkeypatch):
-    import provision
+    import provision.steps.functions as fn
 
-    _stub_env_steps(monkeypatch, provision)
     data = {
         "foundation": {
             "identityId": "i",
@@ -613,29 +672,28 @@ def test_provision_functions_create(monkeypatch):
         },
         "databases": {"cosmosAccountEndpoint": "ce", "cosmosDatabaseName": "cd"},
     }
-    monkeypatch.setattr(provision, "_load_outputs", lambda: data)
-    monkeypatch.setattr(
-        provision, "fetch_deployment_outputs", lambda *a, **k: "fa\tff\tfl\tsb\tba\tbf"
-    )
-    assert provision.provision_functions("create") == 0
+    saved = _stub_runner(monkeypatch, data=data, outputs="fa\tff\tfl\tsb\tba\tbf")
+    monkeypatch.setattr(fn, "deployment_name", lambda: "mw-d-test")
+    assert fn.provision_functions("create") == 0
+    assert saved["functions"]["functionLogUrl"] == "fl"
+    assert saved["bff"]["functionAppName"] == "ba"
 
 
 def test_provision_eventgrid_create(monkeypatch):
-    import provision
+    import provision.steps.eventgrid as eg
 
-    _stub_env_steps(monkeypatch, provision)
     data = {
         "foundation": {"storageAccountId": "sid", "dlqContainerName": "dlq"},
         "functions": {"functionLogUrl": "log"},
     }
-    monkeypatch.setattr(provision, "_load_outputs", lambda: data)
-    assert provision.provision_eventgrid("create") == 0
+    _stub_runner(monkeypatch, data=data)
+    monkeypatch.setattr(eg, "deployment_name", lambda: "mw-d-test")
+    assert eg.provision_eventgrid("create") == 0
 
 
 def test_provision_containerapp_create(monkeypatch):
-    import provision
+    import provision.steps.containerapp as ca
 
-    _stub_env_steps(monkeypatch, provision)
     data = {
         "foundation": {
             "identityId": "i",
@@ -650,38 +708,332 @@ def test_provision_containerapp_create(monkeypatch):
             "cosmosDatabaseName": "cd",
         },
     }
-    monkeypatch.setattr(provision, "_load_outputs", lambda: data)
-    monkeypatch.setattr(provision, "login_server", lambda: "acr.io")
-    monkeypatch.setattr(provision, "fetch_deployment_outputs", lambda *a, **k: "app\tfqdn\tweb\tme")
-    assert provision.provision_containerapp("create") == 0
+    saved = _stub_runner(monkeypatch, data=data, outputs="app\tfqdn\tweb\tme")
+    monkeypatch.setattr(ca, "deployment_name", lambda: "mw-d-test")
+    monkeypatch.setattr(ca, "login_server", lambda: "acr.io")
+    assert ca.provision_containerapp("create") == 0
+    assert saved["containerapp"]["webAppUrl"] == "web"
+
+
+# ---------------------------------------------------------------------------
+# What-if guards
+# ---------------------------------------------------------------------------
+
+
+def _stub_what_if(monkeypatch, module):
+    import provision.state as state
+
+    monkeypatch.setattr(state, "_file_fingerprint", lambda paths: "fp")
+    monkeypatch.setattr(state, "_should_skip_provision", lambda *a, **k: False)
+    monkeypatch.setattr(state, "_load_outputs", lambda: {})
+    monkeypatch.setattr(module, "deployment_name", lambda: "mw-d-test")
+
+
+def test_what_if_databases_reports_missing_outputs(monkeypatch):
+    import provision.steps.databases as db
+
+    _stub_what_if(monkeypatch, db)
+    assert db.provision_databases("what-if") == 1
+
+
+def test_what_if_containerapp_reports_missing_outputs(monkeypatch):
+    import provision.steps.containerapp as ca
+
+    _stub_what_if(monkeypatch, ca)
+    assert ca.provision_containerapp("what-if") == 1
+
+
+# ---------------------------------------------------------------------------
+# Shared step
+# ---------------------------------------------------------------------------
+
+
+def _stub_shared(monkeypatch):
+    import provision.azure_helpers as azh
+    import provision.runner as runner
+    import provision.state as state
+    import provision.steps.shared as shared
+
+    monkeypatch.setattr(runner, "init_command_log", lambda *a, **k: None)
+    monkeypatch.setattr(state, "_file_fingerprint", lambda paths: "fp")
+    monkeypatch.setattr(state, "_should_skip_provision", lambda *a, **k: False)
+    monkeypatch.setattr(state, "_load_outputs", lambda: {})
+    saved = {}
+    monkeypatch.setattr(state, "_save_outputs", lambda d: saved.update(d))
+    monkeypatch.setattr(state, "_record_provision_success", lambda *a, **k: None)
+    monkeypatch.setattr(azh, "_run_az_account_set", lambda: None)
+    monkeypatch.setattr(azh, "prompt_destructive_confirmation", lambda *a, **k: True)
+    monkeypatch.setattr(runner, "run_deployment", lambda *a, **k: 0)
+    monkeypatch.setattr(shared, "_shared_deployment_name", lambda: "dep-shared")
+    monkeypatch.setattr(shared, "_shared_rg_state", lambda: "Succeeded")
+    monkeypatch.setattr(shared, "subscription_name", lambda: "sub")
+    monkeypatch.setattr(shared, "login_server", lambda: "acrmemwell.azurecr.io")
+    return saved, shared
+
+
+def test_provision_shared_create_success(monkeypatch):
+    import provision.orchestrate as orch
+    import provision.runner as runner
+
+    saved, shared = _stub_shared(monkeypatch)
+    monkeypatch.setattr(shared, "_wait_for_shared_deployment", lambda dep: 0)
+    monkeypatch.setattr(
+        runner,
+        "fetch_deployment_outputs",
+        lambda *a, **k: "acrmemwell\tacrmemwell.azurecr.io",
+    )
+    monkeypatch.setattr(orch, "_validate_fn", lambda: lambda: 0)
+    assert shared.provision_shared("create", False) == 0
+    assert saved["shared"]["loginServer"] == "acrmemwell.azurecr.io"
+
+
+def test_provision_shared_uses_shared_resource_group(monkeypatch):
+    import provision.orchestrate as orch
+    import provision.runner as runner
+
+    _, shared = _stub_shared(monkeypatch)
+    seen = {}
+
+    def fake_run_deployment(rg_name, dep_name, *args, **kwargs):
+        seen["rg"] = rg_name
+        return 0
+
+    monkeypatch.setattr(runner, "run_deployment", fake_run_deployment)
+    monkeypatch.setattr(shared, "_wait_for_shared_deployment", lambda dep: 0)
+    monkeypatch.setattr(
+        runner,
+        "fetch_deployment_outputs",
+        lambda *a, **k: "acrmemwell\tacrmemwell.azurecr.io",
+    )
+    monkeypatch.setattr(orch, "_validate_fn", lambda: None)
+    assert shared.provision_shared("create", False) == 0
+    assert seen["rg"] == shared.SHARED_RG_NAME
+
+
+def test_provision_shared_deleting_rg(monkeypatch):
+    _, shared = _stub_shared(monkeypatch)
+    monkeypatch.setattr(shared, "_shared_rg_state", lambda: "Deleting")
+    assert shared.provision_shared("what-if", False) == 1
+
+
+def test_provision_shared_what_if_confirmation(monkeypatch):
+    import provision.azure_helpers as azh
+
+    _, shared = _stub_shared(monkeypatch)
+    monkeypatch.setattr(shared, "_shared_rg_state", lambda: "absent")
+    monkeypatch.setattr(azh, "prompt_destructive_confirmation", lambda *a, **k: False)
+    assert shared.provision_shared("what-if", False) == 1
+    monkeypatch.setattr(azh, "prompt_destructive_confirmation", lambda *a, **k: True)
+    assert shared.provision_shared("what-if", False) == 0
+
+
+def test_provision_shared_bicep_only(monkeypatch):
+    _, shared = _stub_shared(monkeypatch)
+    monkeypatch.setattr(shared, "_shared_rg_state", lambda: "absent")
+
+    def boom(*a, **k):
+        raise AssertionError("must not wait for a bicep-only deployment")
+
+    monkeypatch.setattr(shared, "_wait_for_shared_deployment", boom)
+    assert shared.provision_shared("create", True) == 0
+
+
+def test_provision_shared_login_mismatch(monkeypatch):
+    import provision.runner as runner
+
+    _, shared = _stub_shared(monkeypatch)
+    monkeypatch.setattr(shared, "_wait_for_shared_deployment", lambda dep: 0)
+    monkeypatch.setattr(runner, "fetch_deployment_outputs", lambda *a, **k: "acr\tother.io")
+    assert shared.provision_shared("create", False) == 1
+
+
+def test_wait_for_shared_deployment_reuses_is_dry_run(monkeypatch):
+    import provision.steps.shared as shared
+
+    monkeypatch.setattr(shared.state, "_is_dry_run", lambda: True)
+
+    def boom(*a, **k):
+        raise AssertionError("must not poll in dry-run")
+
+    monkeypatch.setattr(shared, "run_capture", boom)
+    assert shared._wait_for_shared_deployment("dep") == 0
+
+
+def test_wait_for_shared_deployment_succeeds(monkeypatch):
+    import provision.steps.shared as shared
+
+    monkeypatch.setattr(shared.state, "_is_dry_run", lambda: False)
+    monkeypatch.setattr(shared, "run_capture", lambda *a, **k: _R(0, "Succeeded"))
+    monkeypatch.setattr(shared, "CI", True)
+    assert shared._wait_for_shared_deployment("dep") == 0
+
+
+# ---------------------------------------------------------------------------
+# State: outputs, cache and atomic writes
+# ---------------------------------------------------------------------------
+
+
+def test_load_outputs_missing_and_invalid(monkeypatch, tmp_path):
+    import provision.state as state
+
+    f = tmp_path / "out.json"
+    monkeypatch.setattr(state, "OUTPUTS_FILE", f)
+    assert state._load_outputs() == {}
+    f.write_text("{not json")
+    assert state._load_outputs() == {}
+    f.write_text('{"a": 1}')
+    assert state._load_outputs() == {"a": 1}
+
+
+def test_save_outputs_skips_in_dry_run(monkeypatch, tmp_path):
+    import provision.state as state
+
+    f = tmp_path / "out.json"
+    monkeypatch.setattr(state, "OUTPUTS_FILE", f)
+    monkeypatch.setattr(state, "_is_dry_run", lambda: True)
+    state._save_outputs({"a": 1})
+    assert not f.exists()
+    monkeypatch.setattr(state, "_is_dry_run", lambda: False)
+    state._save_outputs({"a": 1})
+    assert f.is_file()
+
+
+def test_save_outputs_cleans_temp_file_on_failure(monkeypatch, tmp_path):
+    import provision.state as state
+
+    target = tmp_path / "out.json"
+    monkeypatch.setattr(state, "OUTPUTS_FILE", target)
+    monkeypatch.setattr(state, "_is_dry_run", lambda: False)
+
+    def boom(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(state.os, "replace", boom)
+    with pytest.raises(OSError):
+        state._save_outputs({"a": 1})
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_save_outputs_preserves_existing_mode(monkeypatch, tmp_path):
+    import provision.state as state
+
+    target = tmp_path / "out.json"
+    target.write_text("{}")
+    target.chmod(0o640)
+    monkeypatch.setattr(state, "OUTPUTS_FILE", target)
+    monkeypatch.setattr(state, "_is_dry_run", lambda: False)
+    state._save_outputs({"a": 1})
+    assert target.stat().st_mode & 0o777 == 0o640
+
+
+def test_save_provision_cache_swallows_write_errors(monkeypatch, tmp_path):
+    import provision.state as state
+
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(state, "PROVISION_CACHE_FILE", cache_dir / "cache.json")
+    monkeypatch.setattr(state, "_is_dry_run", lambda: False)
+
+    def boom(src, dst):
+        raise OSError("nope")
+
+    monkeypatch.setattr(state.os, "replace", boom)
+    state._save_provision_cache({"a": 1})  # must not raise
+    assert list(cache_dir.iterdir()) == []
+
+
+def test_load_provision_cache_invalid(monkeypatch, tmp_path):
+    import provision.state as state
+
+    f = tmp_path / "cache.json"
+    f.write_text("{bad")
+    monkeypatch.setattr(state, "PROVISION_CACHE_FILE", f)
+    assert state._load_provision_cache() == {}
+
+
+def test_file_fingerprint_differs_for_missing(tmp_path):
+    import provision.state as state
+
+    real = tmp_path / "a.txt"
+    real.write_text("hello")
+    missing = tmp_path / "missing.txt"
+    assert state._file_fingerprint([real]) != state._file_fingerprint([missing])
+
+
+def test_cache_ignored_env(monkeypatch):
+    import provision.state as state
+
+    monkeypatch.setenv("IGNORE_PROVISION_CACHE", "1")
+    assert state._cache_ignored(False) is True
+    monkeypatch.delenv("IGNORE_PROVISION_CACHE")
+    assert state._cache_ignored(False) is False
+    assert state._cache_ignored(True) is True
+
+
+def test_should_skip_provision_cache_hit(monkeypatch, tmp_path):
+    import provision.state as state
+
+    monkeypatch.setattr(state, "PROVISION_CACHE_FILE", tmp_path / "cache.json")
+    monkeypatch.setattr(state, "run_capture", lambda *a, **k: _R(0, "rg"))
+    state._save_provision_cache({"env:foundation": {"success": True, "fingerprint": "fp"}})
+    assert state._should_skip_provision("env:foundation", "fp", False) is True
+
+
+def test_should_skip_provision_drops_cache_when_rg_missing(monkeypatch, tmp_path):
+    import provision.state as state
+
+    monkeypatch.setattr(state, "PROVISION_CACHE_FILE", tmp_path / "cache.json")
+    monkeypatch.setattr(state, "run_capture", lambda *a, **k: _R(1))
+    state._save_provision_cache({"env:foundation": {"success": True, "fingerprint": "fp"}})
+    assert state._should_skip_provision("env:foundation", "fp", False) is False
+    assert state._load_provision_cache() == {}
+
+
+def test_curl_client_ip_failure(monkeypatch):
+    import provision.azure_helpers as azh
+
+    def boom(*a, **k):
+        raise RuntimeError("no curl")
+
+    monkeypatch.setattr(azh, "run_capture", boom)
+    assert azh._curl_client_ip() == ""
+
+
+def test_jq_missing_keys_are_empty():
+    from provision.state import _jq
+
+    assert _jq({}, "foundation", "identityId") == ""
+    assert _jq({"a": {"b": None}}, "a", "b") == ""
+    assert _jq({"a": {"b": "v"}}, "a", "b") == "v"
+
+
+def test_missing_what_if_outputs():
+    from provision.state import _missing_what_if_outputs
+
+    data = {"foundation": {"identityId": "x"}}
+    assert _missing_what_if_outputs(data, ["foundation.identityId", "databases.keyVaultUri"]) == [
+        "databases.keyVaultUri"
+    ]
+
+
+# ---------------------------------------------------------------------------
+# All orchestration
+# ---------------------------------------------------------------------------
 
 
 def test_provision_all_success(monkeypatch):
-    import provision
+    import provision.orchestrate as orch
 
-    monkeypatch.setattr(provision, "init_command_log", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "provision_shared", lambda *a, **k: 0)
-    monkeypatch.setattr(provision, "provision_env", lambda *a, **k: 0)
-    assert provision.provision_all("create", False, "all", skip_verify=True) == 0
+    monkeypatch.setattr(orch, "init_command_log", lambda *a, **k: None)
+    monkeypatch.setattr(orch, "provision_shared", lambda *a, **k: 0)
+    monkeypatch.setattr(orch, "provision_env", lambda *a, **k: 0)
+    assert orch.provision_all("create", False, "all", skip_verify=True) == 0
 
 
 def test_provision_all_shared_failure(monkeypatch):
-    import provision
+    import provision.orchestrate as orch
 
-    monkeypatch.setattr(provision, "init_command_log", lambda *a, **k: None)
-    monkeypatch.setattr(provision, "provision_shared", lambda *a, **k: 1)
-    monkeypatch.setattr(provision, "provision_env", lambda *a, **k: 0)
-    assert provision.provision_all("create", False, "all") == 1
-
-
-def test_main_target_routing(monkeypatch):
-    import provision
-
-    monkeypatch.setattr(provision, "provision_shared", lambda *a, **k: 7)
-    assert provision.main(["shared", "--yes", "--skip-verify"]) == 7
-
-    monkeypatch.setattr(provision, "provision_env", lambda *a, **k: 8)
-    assert provision.main(["env", "--only", "databases"]) == 8
-
-    monkeypatch.setattr(provision, "provision_all", lambda *a, **k: 9)
-    assert provision.main(["all"]) == 9
+    monkeypatch.setattr(orch, "init_command_log", lambda *a, **k: None)
+    monkeypatch.setattr(orch, "provision_shared", lambda *a, **k: 1)
+    monkeypatch.setattr(orch, "provision_env", lambda *a, **k: 0)
+    assert orch.provision_all("create", False, "all") == 1

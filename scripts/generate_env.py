@@ -192,7 +192,7 @@ def main(argv: list | None = None) -> int:
     info(f"  SUBSCRIPTION_ID={subscription_id}")
     info("  POSTGRES_ADMIN_PASSWORD=<generated>")
     info(f"  DEVELOPER_OBJECT_ID={developer_oid or '<empty>'}")
-    info("Next: ./scripts/provision (or provision.py)")
+    info("Next: ./scripts/provision.sh (or provision.py)")
     return 0
 
 

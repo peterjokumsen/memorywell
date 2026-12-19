@@ -18,4 +18,7 @@ if ! "$PYTHON" -c "import dotenv" >/dev/null 2>&1; then
     echo "Install them with: cd $SCRIPT_DIR && python3 -m pip install -r seed-requirements.txt" >&2
 fi
 
-exec "$PYTHON" "$SCRIPT_DIR/provision.py" "$@"
+# Make the scripts directory importable without changing the caller's cwd.
+export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
+
+exec "$PYTHON" -m provision "$@"

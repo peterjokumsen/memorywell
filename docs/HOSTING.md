@@ -18,7 +18,7 @@ may scale to zero.
 
 The templates describe configuration, not the live state of every Azure
 environment. `scripts/publish web` deploys the frontend to Static Web Apps;
-`scripts/provision env` applies the environment Bicep templates.
+`scripts/provision.sh env` applies the environment Bicep templates.
 
 ## Cost and safety guardrails
 

@@ -10,7 +10,6 @@ SCRIPTS = Path(__file__).resolve().parent.parent
 MAX_LINES = 500
 EXCLUDED_DIRS = {"tests", ".venv", "__pycache__"}
 ALLOWLIST = {
-    "provision.py": 142,
     "publish.py": 144,
 }
 

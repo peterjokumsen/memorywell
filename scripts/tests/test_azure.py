@@ -61,13 +61,14 @@ def test_group_exists_does_not_leak(monkeypatch, capsys):
 
 
 def test_wait_for_shared_deployment_non_tty_keeps_periodic_line(monkeypatch, capsys):
-    import provision
+    import provision.steps.shared as shared
 
     states = iter(["Running", "Running", "Succeeded"])
-    monkeypatch.setattr(provision, "run_capture", lambda *a, **k: _completed(next(states)))
-    monkeypatch.setattr(provision.time, "sleep", lambda s: None)
+    monkeypatch.setattr(shared, "run_capture", lambda *a, **k: _completed(next(states)))
+    monkeypatch.setattr(shared.time, "sleep", lambda s: None)
+    monkeypatch.setattr(shared.state, "_is_dry_run", lambda: False)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
-    rc = provision._wait_for_shared_deployment("dep")
+    rc = shared._wait_for_shared_deployment("dep")
     assert rc == 0
     err = capsys.readouterr().err
     assert "Waiting for shared deployment dep to succeed..." in err
@@ -76,14 +77,15 @@ def test_wait_for_shared_deployment_non_tty_keeps_periodic_line(monkeypatch, cap
 
 
 def test_wait_for_shared_deployment_tty_suppresses_poll_lines(monkeypatch, capsys):
-    import provision
+    import provision.steps.shared as shared
 
     states = iter(["Running", "Running", "Succeeded"])
-    monkeypatch.setattr(provision, "run_capture", lambda *a, **k: _completed(next(states)))
-    monkeypatch.setattr(provision.time, "sleep", lambda s: None)
+    monkeypatch.setattr(shared, "run_capture", lambda *a, **k: _completed(next(states)))
+    monkeypatch.setattr(shared.time, "sleep", lambda s: None)
+    monkeypatch.setattr(shared.state, "_is_dry_run", lambda: False)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
-    monkeypatch.setattr(provision, "CI", False)
-    rc = provision._wait_for_shared_deployment("dep")
+    monkeypatch.setattr(shared, "CI", False)
+    rc = shared._wait_for_shared_deployment("dep")
     assert rc == 0
     err = capsys.readouterr().err
     assert "Attempt 1/60" not in err

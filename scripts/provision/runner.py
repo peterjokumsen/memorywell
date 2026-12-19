@@ -1,0 +1,126 @@
+"""The shared Bicep deployment flow reused by every provisioning step."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import _azure
+from _azure import fetch_deployment_outputs, run_deployment
+from _common import LOCATION, RG_NAME
+from _log import error, info, init_command_log, success
+
+from . import azure_helpers, state
+
+
+@dataclass
+class DeploymentStep:
+    """Declarative description of one Bicep deployment step."""
+
+    unit: str
+    command: str
+    bicep_file: Path
+    fingerprint_files: tuple[Path, ...]
+    dep_name: Callable[[], str]
+    parameters: Callable[[dict[str, Any]], list[str]]
+    success_message: str
+    what_if_message: str
+    what_if_success: bool = False
+    query: str | None = None
+    expected_fields: int = 0
+    required_outputs: tuple[str, ...] = ()
+    store_outputs: Callable[[list[str]], int | None] | None = None
+    rg_name: str = RG_NAME
+    announce: Callable[[], None] | None = None
+    before_deploy: Callable[[str, str], int | None] | None = None
+    after_deploy: Callable[[str, str, bool], int | None] | None = None
+    after_record: Callable[[str, bool, bool], int | None] | None = None
+    stop_after_deploy: bool = False
+    bicep_only_message: str = ""
+
+
+def run_step(
+    spec: DeploymentStep,
+    action: str,
+    *,
+    ignore_cache: bool = False,
+    bicep_only: bool = False,
+    skip_verify: bool = False,
+) -> int:
+    """Run one deployment step: cache check, deploy, outputs and cache record."""
+    init_command_log(spec.command)
+    fingerprint = state._file_fingerprint(list(spec.fingerprint_files))
+    if action == "create" and state._should_skip_provision(spec.unit, fingerprint, ignore_cache):
+        return 0
+
+    if spec.announce is not None:
+        spec.announce()
+
+    dep_name = spec.dep_name()
+    data = state._load_outputs()
+    if action == "what-if":
+        missing = state._missing_what_if_outputs(data, list(spec.required_outputs))
+        if missing:
+            error("Missing dependent outputs for what-if: " + ", ".join(missing))
+            error("Run a create deployment first or supply .provision-outputs.json.")
+            return 1
+
+    azure_helpers._run_az_account_set()
+    if spec.before_deploy is not None:
+        rc = spec.before_deploy(dep_name, action)
+        if rc is not None:
+            return rc
+
+    rc = run_deployment(
+        spec.rg_name,
+        dep_name,
+        action,
+        "--location",
+        LOCATION,
+        "--name",
+        dep_name,
+        "--template-file",
+        str(spec.bicep_file),
+        "--parameters",
+        *spec.parameters(data),
+    )
+    if rc != 0:
+        return rc
+
+    if action == "what-if":
+        if not azure_helpers.prompt_destructive_confirmation(
+            getattr(_azure, "LAST_DEPLOYMENT_OUTPUT", ""), yes=azure_helpers.YES
+        ):
+            return 1
+        if spec.what_if_success:
+            success(spec.what_if_message)
+        else:
+            info(spec.what_if_message)
+        return 0
+
+    if spec.stop_after_deploy and bicep_only:
+        success(spec.bicep_only_message)
+        return 0
+
+    if spec.after_deploy is not None:
+        rc = spec.after_deploy(dep_name, action, bicep_only)
+        if rc is not None:
+            return rc
+
+    if spec.query is not None and spec.store_outputs is not None:
+        out = fetch_deployment_outputs(dep_name, spec.query, spec.expected_fields)
+        rc = spec.store_outputs(out.split("\t"))
+        if rc:
+            return rc
+
+    success(spec.success_message)
+    if action == "create":
+        state._record_provision_success(spec.unit, fingerprint)
+
+    if spec.after_record is not None:
+        rc = spec.after_record(action, bicep_only, skip_verify)
+        if rc is not None:
+            return rc
+    return 0

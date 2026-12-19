@@ -23,15 +23,15 @@ it as an existing group.
 1. Copy `.env.example` to the ignored `.env` and fill in the required
    subscription, environment, and location values. `scripts/_common.py` owns
    resource naming and loads this file.
-2. Run `./scripts/provision all` for the shared and environment resources.
-   The environment-only entry point is `./scripts/provision env` when the
+2. Run `./scripts/provision.sh all` for the shared and environment resources.
+   The environment-only entry point is `./scripts/provision.sh env` when the
    shared ACR already exists.
 3. Use `--action what-if` to preview Bicep deployments without publishing code
    or container images. Dependent environment templates use
    `.provision-outputs.json`, so a full what-if cascade requires outputs from a
    previous successful foundation deployment. `--bicep-only` applies Bicep but
    skips code/image publication.
-4. `scripts/provision env` writes deployment outputs to the ignored
+4. `scripts/provision.sh env` writes deployment outputs to the ignored
    `.provision-outputs.json`; subsequent publish scripts consume those outputs.
 
 Provisioning caches successful step results under
@@ -42,9 +42,9 @@ and whose resource group still exists, printing `[cache-hit]`. Use
 `IGNORE_PROVISION_CACHE=1` to force a full re-run. Caching is bypassed for
 `--action what-if` and `--bicep-only`.
 
-`scripts/provision env` provisions the foundation, databases, Functions/BFF,
+`scripts/provision.sh env` provisions the foundation, databases, Functions/BFF,
 Event Grid, and Container Apps/SWA layers, and publishes the containers,
-Functions, BFF, and web projects on a normal create run. `scripts/provision` first provisions
+Functions, BFF, and web projects on a normal create run. `scripts/provision.sh` first provisions
 the shared ACR, builds the manifest-declared API image with a unique tag, and
 passes that image to the environment deployment. When running `provision env`
 directly, set `IMAGE` to a previously published image to avoid the template's

@@ -174,10 +174,10 @@ Add **variables** (Settings → Secrets and variables → Actions → Variables 
 The workflow defaults `SHARED_LOCK` to `true`, preserving the shared ACR during
 nightly environment teardown. Set it to another value only when the shared
 resource group should also be deleted; it can be recreated with
-`./scripts/provision shared`.
+`./scripts/provision.sh shared`.
 
 Note that `az login`/RBAC aside, the ACR deletion is what makes the next deploy
-slow — recreate it with `./scripts/provision shared`.
+slow — recreate it with `./scripts/provision.sh shared`.
 
 ---
 
@@ -205,14 +205,14 @@ slow — recreate it with `./scripts/provision shared`.
    deploy needs the name free.
 5. Confirm in the portal that `rg-memwell-dev` is gone and
    `rg-memwell-shared` still exists.
-6. Confirm the next `./scripts/provision env` succeeds — that is the real proof the
+6. Confirm the next `./scripts/provision.sh env` succeeds — that is the real proof the
    vault was purged (an un-purged vault blocks the same name).
 
 ## 4. Pausing / operating
 
 - **Pause the nightlies:** GitHub → repo → Actions → `scheduled-teardown` →
   **Disable workflow**. Re-enable before your next study session.
-- **Rebuild:** `./scripts/provision env` (plus `./scripts/provision shared` if the
+- **Rebuild:** `./scripts/provision.sh env` (plus `./scripts/provision.sh shared` if the
   shared RG is gone).
 - **Long inactivity:** GitHub disables scheduled workflows on repos with no
   activity for 60 days, so the nightly simply stops running. Check the Actions

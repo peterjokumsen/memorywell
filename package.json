@@ -12,7 +12,7 @@
     "dev:remotes": "pnpm exec nx run-many -t serve -p web-dashboard,web-timeline,web-capture,web-chat,web-review,web-admin,web-admin-invite-claim --parallel=7",
     "dev:web": "wait-on http://localhost:7071/api/households && concurrently -n shell,remotes \"pnpm dev:shell\" \"pnpm dev:remotes\"",
     "dev:all": "concurrently -n cosmos,azurite,bff,web \"pnpm dev:cosmos\" \"pnpm dev:azurite\" \"pnpm dev:bff\" \"pnpm dev:web\"",
-    "provision:all": "./scripts/provision all",
+    "provision:all": "./scripts/provision.sh all",
     "build:web": "pnpm exec nx run-many -t build -p web-shell,web-dashboard,web-timeline,web-capture,web-chat,web-review,web-admin,web-admin-invite-claim",
     "test:web": "pnpm exec nx run-many -t test -p ts-lib-domain,ts-lib-api-client,web-lib-auth,web-lib-ui,web-shell,web-dashboard,web-timeline,web-capture,web-chat,web-review,web-admin,web-admin-invite-claim",
     "check:web-deps": "pnpm exec nx run @memorywell/web-plugin:check-web-deps",
