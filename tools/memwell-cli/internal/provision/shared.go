@@ -19,7 +19,8 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 		filepath.Join(cfg.Root, "infra", "shared.bicep"),
 		filepath.Join(cfg.Root, "infra", "shared.bicepparam"),
 	)
-	if opts.Action == "create" && !opts.BicepOnly && opts.shouldSkip(ctx, "shared", fingerprint) {
+	if opts.Action == "create" && !opts.BicepOnly && opts.shouldSkip(ctx, "shared", fingerprint) &&
+		opts.refreshCachedOutputs(ctx, "shared", opts.saveSharedOutputs) {
 		return 0
 	}
 	sharedDeployment := opts.sharedDeploymentName()
@@ -90,20 +91,9 @@ func (o *Options) finalizeShared(ctx context.Context, sharedDeployment, fingerpr
 	if rc := waitForSharedDeployment(ctx, *o, sharedDeployment); rc != 0 {
 		return rc
 	}
-	out, err := o.Sub.FetchOutputs(ctx, sharedDeployment,
-		"[properties.outputs.registryName.value, properties.outputs.loginServer.value]", 2)
-	if err != nil {
-		return 1
+	if rc := o.saveSharedOutputs(ctx, sharedDeployment, false); rc != 0 {
+		return rc
 	}
-	parts := splitFields(out, 2)
-	expectedLogin := o.Config.SharedACRName + ".azurecr.io"
-	if parts[1] != expectedLogin {
-		o.Log.Error("Login server mismatch (expected " + expectedLogin + ")")
-		return 1
-	}
-	outputs := o.loadOutputs()
-	outputs.SetUnit("shared", map[string]any{"registryName": parts[0], "loginServer": parts[1]})
-	o.saveOutputs(outputs)
 	o.Log.Success("Shared resources deployed.")
 	if o.Action != "create" {
 		return 0

@@ -59,6 +59,14 @@ func provisioningHandler(cmd az.Command) az.Result {
 		return az.Result{Stdout: "acrmw\tacrmw.azurecr.io\n"}
 	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "properties.provisioningState"):
 		return az.Result{Stdout: "Succeeded\n"}
+	case strings.Contains(joined, "deployment sub list"):
+		return az.Result{Stdout: `[
+			{"name":"mw-shared-20261219-103000","base":"mw","env":""},
+			{"name":"mw-d-latest-foundation","base":"mw","env":"dev"},
+			{"name":"mw-d-latest-databases","base":"mw","env":"dev"},
+			{"name":"mw-d-latest-functions","base":"mw","env":"dev"},
+			{"name":"mw-d-latest-containerapp","base":"mw","env":"dev"}
+		]`}
 	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "--query"):
 		query := flagValue(cmd.Args, "--query")
 		count := strings.Count(query, "properties.outputs.")
@@ -250,6 +258,13 @@ func TestProvisionSharedCacheHit(t *testing.T) {
 	if !strings.Contains(buf.String(), "cache-hit") {
 		t.Fatalf("output = %q", buf.String())
 	}
+	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outputs.GetString("shared.loginServer") != "acrmw.azurecr.io" {
+		t.Fatalf("shared outputs = %+v", outputs.Shared)
+	}
 }
 
 func TestShouldSkipDropsStaleEntry(t *testing.T) {
@@ -369,6 +384,93 @@ func TestProvisionEnvFullFlowPublishes(t *testing.T) {
 	}
 	if outputs.GetString("containerapp.managedEnvironmentId") != "out-3" {
 		t.Fatalf("containerapp outputs = %+v", outputs.ContainerApp)
+	}
+}
+
+func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	stale := &config.Outputs{
+		Foundation:   map[string]any{"identityId": "stale-id"},
+		ContainerApp: map[string]any{"fqdn": "stale-fqdn", "webAppUrl": "https://stale.example"},
+	}
+	if err := stale.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]cache.Entry{}
+	for _, unit := range []struct{ name, file string }{
+		{"env:foundation", "foundation.bicep"},
+		{"env:databases", "databases.bicep"},
+		{"env:functions", "functions.bicep"},
+		{"env:eventgrid", "eventgrid.bicep"},
+		{"env:containerapp", "containerapp.bicep"},
+	} {
+		fp := cache.FileFingerprint(filepath.Join(opts.Config.Root, "infra", unit.file))
+		cache.Record(entries, unit.name, fp, "")
+	}
+	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	opts.BicepOnly = true
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want none", len(rec.deployments))
+	}
+	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outputs.GetString("foundation.identityId") != "out-0" {
+		t.Fatalf("foundation = %+v", outputs.Foundation)
+	}
+	if outputs.GetString("containerapp.fqdn") != "out-1" {
+		t.Fatalf("containerapp = %+v", outputs.ContainerApp)
+	}
+	if outputs.GetString("containerapp.webAppUrl") != "out-2" {
+		t.Fatalf("containerapp = %+v", outputs.ContainerApp)
+	}
+}
+
+func TestProvisionContainerAppCacheHitWithoutMatchingDeploymentRedeploys(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "deployment sub list") {
+			return az.Result{}
+		}
+		return provisioningHandler(cmd)
+	}}
+	opts.Sub = deploy.New(opts.Az, opts.Log)
+	opts.Sub.Sleep = func(time.Duration) {}
+	opts.Sub.OutputAttempts = 2
+	opts.Sub.OutputDelay = 0
+	opts.Sub.PollEvery = time.Millisecond
+	opts.Sub.Start = func(_ context.Context, cmd az.Command) (deploy.Process, error) {
+		rec.deployments = append(rec.deployments, cmd)
+		result := provisioningHandler(cmd)
+		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
+	}
+	fp := cache.FileFingerprint(filepath.Join(opts.Config.Root, "infra", "containerapp.bicep"))
+	entries := map[string]cache.Entry{}
+	cache.Record(entries, "env:containerapp", fp, "")
+	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	if code := ProvisionContainerApp(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d, want one fallback deployment", len(rec.deployments))
+	}
+	if !strings.Contains(buf.String(), "no matching deployment") {
+		t.Fatalf("output = %q", buf.String())
+	}
+	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outputs.GetString("containerapp.fqdn") != "out-1" {
+		t.Fatalf("containerapp = %+v", outputs.ContainerApp)
 	}
 }
 
