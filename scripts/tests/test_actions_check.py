@@ -59,7 +59,7 @@ def test_workflow_checkout_exception_requires_valid_pin(tmp_path):
 def test_local_composite_cannot_use_direct_checkout(tmp_path):
     _write(
         tmp_path,
-        ".github/actions/setup/node/action.yml",
+        ".github/actions/nx-affected/action.yml",
         _wrapper(f"uses: actions/checkout@{SHA} # v7\n"),
     )
 
@@ -72,14 +72,37 @@ def test_local_composite_cannot_use_direct_checkout(tmp_path):
 def test_local_composite_must_use_local_actions(tmp_path):
     _write(
         tmp_path,
-        ".github/actions/setup/node/action.yml",
+        ".github/actions/nx-affected/action.yml",
         _wrapper(f"uses: actions/setup-node@{SHA} # v6\n"),
     )
 
     violations = find_violations(tmp_path)
 
     assert len(violations) == 1
-    assert violations[0].path == ".github/actions/setup/node/action.yml"
+    assert violations[0].path == ".github/actions/nx-affected/action.yml"
+
+
+def test_setup_composite_may_pin_external_action(tmp_path):
+    _write(
+        tmp_path,
+        ".github/actions/setup/node-pnpm/action.yml",
+        _wrapper(_pin("actions/setup-node", comment="# v6")),
+    )
+
+    assert find_violations(tmp_path) == []
+
+
+def test_setup_composite_rejects_unpinned_external_action(tmp_path):
+    _write(
+        tmp_path,
+        ".github/actions/setup/node-pnpm/action.yml",
+        _wrapper("uses: actions/setup-node@v6 # v6\n"),
+    )
+
+    violations = find_violations(tmp_path)
+
+    assert len(violations) == 1
+    assert "must be <owner>/<repo>@<40-hex> # vX" in violations[0].message
 
 
 def test_pinned_wrapper_allows_external_action(tmp_path):
@@ -141,17 +164,17 @@ def test_pinned_wrapper_requires_exactly_one_external_uses(tmp_path):
 def test_upstream_action_must_pin_in_one_wrapper(tmp_path):
     _write(
         tmp_path,
-        ".github/actions/pinned/actions-checkout/action.yml",
-        _wrapper(_pin("actions/checkout")),
+        ".github/actions/pinned/actions-cache/action.yml",
+        _wrapper(_pin("actions/cache")),
     )
     _write(
         tmp_path,
-        ".github/actions/pinned/checkout-again/action.yml",
-        _wrapper(_pin("actions/checkout")),
+        ".github/actions/setup/cache-again/action.yml",
+        _wrapper(_pin("actions/cache")),
     )
 
     violations = find_violations(tmp_path)
 
     assert len(violations) == 1
-    assert "must be pinned in exactly one wrapper file" in violations[0].message
-    assert "actions/checkout" in violations[0].message
+    assert "must be pinned in exactly one local action file" in violations[0].message
+    assert "actions/cache" in violations[0].message

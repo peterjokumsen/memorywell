@@ -1,10 +1,12 @@
-"""Validate that GitHub Actions pins stay centralized in local wrappers.
+"""Validate that GitHub Actions pins stay centralized in local actions.
 
 Workflows and local composites may only reference local actions. External
-actions live exclusively in .github/actions/pinned/ as thin SHA-pinned
-wrappers: one upstream action per wrapper, and each upstream action pinned
-exactly once. actions/checkout is the one exception: it must run before the
-repository exists, so workflows may pin it directly.
+actions are pinned either in .github/actions/pinned/ as thin SHA-pinned
+wrappers or directly inside a grouped composite under .github/actions/setup/
+(to avoid nesting two composites around actions with post steps). Each pinned
+wrapper holds one upstream action, and each upstream action is pinned exactly
+once. actions/checkout is the one exception: it must run before the repository
+exists, so workflows may pin it directly.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS_DIR = Path(".github/workflows")
 ACTIONS_DIR = Path(".github/actions")
 PINNED_PREFIX = ".github/actions/pinned/"
+SETUP_PREFIX = ".github/actions/setup/"
 YAML_SUFFIXES = {".yml", ".yaml"}
 
 USES_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*(?P<value>.*?)\s*$")
@@ -102,6 +105,23 @@ def find_violations(root: Path | None = None) -> list[Violation]:
                 pins.append((match.group("action"), rel, lineno))
             continue
 
+        if rel.startswith(SETUP_PREFIX):
+            for lineno, value in entries:
+                if value.startswith("./"):
+                    continue
+                match = EXTERNAL_PIN_RE.match(value)
+                if not match:
+                    violations.append(
+                        Violation(
+                            rel,
+                            lineno,
+                            f"external uses: must be <owner>/<repo>@<40-hex> # vX, got {value!r}",
+                        )
+                    )
+                    continue
+                pins.append((match.group("action"), rel, lineno))
+            continue
+
         for lineno, value in entries:
             if value.startswith("./") or _is_allowed_direct_checkout(rel, value):
                 continue
@@ -125,8 +145,8 @@ def find_violations(root: Path | None = None) -> list[Violation]:
                 Violation(
                     locations[1][0],
                     locations[1][1],
-                    f"upstream action {action} must be pinned in exactly one wrapper "
-                    f"file, found at {where}",
+                    f"upstream action {action} must be pinned in exactly one local "
+                    f"action file, found at {where}",
                 )
             )
 
