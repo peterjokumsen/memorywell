@@ -109,7 +109,7 @@ func newProvisionOptions(t *testing.T) (Options, *bytes.Buffer, *recorder) {
 		Sub:    sub,
 		Sleep:  func(time.Duration) {},
 		Now:    fixedNow,
-		Lookup: func(string) string { return "" },
+		Lookup: os.Getenv,
 	}
 	opts.SkipPreflight = true
 	return opts, buf, rec
@@ -454,5 +454,152 @@ func TestReportFailure(t *testing.T) {
 	reportFailure(opts, 1, nil, "step")
 	if !strings.Contains(buf.String(), "No steps completed successfully") {
 		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionSharedWhatIf(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	opts.Action = "what-if"
+	if code := ProvisionShared(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(buf.String(), "What-if analysis completed") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionSharedBicepOnly(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	opts.BicepOnly = true
+	if code := ProvisionShared(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(buf.String(), "Stopping due to --bicep-only") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionEnvWhatIf(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.Action = "what-if"
+	outputs := &config.Outputs{}
+	outputs.SetUnit("foundation", map[string]any{
+		"identityPrincipalId": "p", "identityId": "i", "identityClientId": "c",
+		"storageAccountName": "s", "deploymentContainerName": "d",
+		"bffDeploymentContainerName": "bd", "appInsightsConnectionString": "a",
+		"storageAccountId": "sid", "dlqContainerName": "dlq",
+		"monitorCustomerId": "mc", "monitorWorkspaceId": "mw", "monitorApiVersion": "ma",
+	})
+	outputs.SetUnit("databases", map[string]any{
+		"cosmosAccountEndpoint": "e", "cosmosDatabaseName": "db",
+		"keyVaultUri": "kv", "postgresServerName": "pg",
+	})
+	outputs.SetUnit("functions", map[string]any{"functionLogUrl": "u"})
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 5 {
+		t.Fatalf("deployments = %d, want 5", len(rec.deployments))
+	}
+	for _, cmd := range rec.deployments {
+		if !strings.Contains(cmd.String(), "what-if") {
+			t.Fatalf("expected a what-if deployment: %s", cmd.String())
+		}
+	}
+}
+
+func TestProvisionAllSucceeds(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.Publisher = &stubPublisher{}
+	opts.SkipVerify = true
+	if code := ProvisionAll(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 6 {
+		t.Fatalf("deployments = %d, want shared + 5 env", len(rec.deployments))
+	}
+}
+
+func TestShouldSkipHonoursIgnoreEnv(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	entries := map[string]cache.Entry{}
+	cache.Record(entries, "unit", "fp", "")
+	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IGNORE_PROVISION_CACHE", "true")
+	if opts.shouldSkip(context.Background(), "unit", "fp") {
+		t.Fatal("IGNORE_PROVISION_CACHE should bypass the cache")
+	}
+}
+
+func TestRecordSuccessDryRun(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	opts.Log.SetDryRun(true)
+	opts.recordSuccess("unit", "fp")
+	if len(cache.Load(opts.Config.ProvisionCachePath())) != 0 {
+		t.Fatal("dry run should not write the cache")
+	}
+}
+
+func TestPostgresKeyName(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	if got := opts.postgresKeyName(); got != "postgres" {
+		t.Fatalf("default = %q", got)
+	}
+	opts.Lookup = func(name string) string {
+		if name == "POSTGRES_KEY_NAME" {
+			return "custom"
+		}
+		return ""
+	}
+	if got := opts.postgresKeyName(); got != "custom" {
+		t.Fatalf("override = %q", got)
+	}
+}
+
+func TestGrantKVWriteAccess(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	opts.Lookup = func(name string) string {
+		if name == "DEPLOYMENT_SP_OBJECT_ID" {
+			return "sp-oid"
+		}
+		return ""
+	}
+	opts.grantKVWriteAccess(context.Background(), "/subscriptions/s/resourceGroups/rg")
+	creates := 0
+	var sp, user bool
+	for _, cmd := range opts.Az.(*az.Fake).Ran() {
+		if len(cmd.Args) > 1 && cmd.Args[0] == "role" && cmd.Args[1] == "assignment" {
+			creates++
+			joined := strings.Join(cmd.Args, " ")
+			sp = sp || strings.Contains(joined, "sp-oid")
+			user = user || strings.Contains(joined, "user-oid")
+		}
+	}
+	if creates != 2 || !sp || !user {
+		t.Fatalf("creates=%d sp=%t user=%t", creates, sp, user)
+	}
+}
+
+func TestCurlClientIP(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	t.Setenv("CLIENT_IP", "9.9.9.9")
+	if got := opts.curlClientIP(context.Background()); got != "9.9.9.9" {
+		t.Fatalf("got = %q", got)
+	}
+	t.Setenv("CLIENT_IP", "")
+	if got := opts.curlClientIP(context.Background()); got != "1.2.3.4" {
+		t.Fatalf("got = %q", got)
+	}
+}
+
+func TestSplitFieldsPadsMissing(t *testing.T) {
+	fields := splitFields("a\tb", 4)
+	if len(fields) != 4 || fields[0] != "a" || fields[1] != "b" || fields[2] != "" {
+		t.Fatalf("fields = %v", fields)
 	}
 }

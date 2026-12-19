@@ -2,10 +2,12 @@ package log
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newTestLogger(t *testing.T, format Format) (*Logger, *bytes.Buffer) {
@@ -177,5 +179,130 @@ func TestTraceCommandSetsLastCmd(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "+ az group show") {
 		t.Fatalf("command echoed without verbose: %q", buf.String())
+	}
+}
+
+func TestNewFromEnv(t *testing.T) {
+	t.Setenv("LOG_FORMAT", "github")
+	t.Setenv("GITHUB_ACTIONS", "true")
+	t.Setenv("DRY_RUN_DELAY", "0.5")
+	t.Setenv("VERBOSE", "1")
+	t.Setenv("TRACE_COMMANDS", "0")
+	t.Setenv("GITHUB_STEP_SUMMARY", filepath.Join(t.TempDir(), "summary.md"))
+	buf := &bytes.Buffer{}
+	logger := NewFromEnv("/repo", buf, &bytes.Buffer{})
+	if logger.Format() != FormatGitHub || !logger.CI() || !logger.Verbose() || logger.TraceCommands() {
+		t.Fatalf("unexpected config: format=%s ci=%t verbose=%t trace=%t",
+			logger.Format(), logger.CI(), logger.Verbose(), logger.TraceCommands())
+	}
+	if logger.DryRunDelay() != 500*time.Millisecond {
+		t.Fatalf("delay = %s", logger.DryRunDelay())
+	}
+	logger.Step("deploy")
+	if !strings.Contains(buf.String(), "##[group]deploy") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestAccessors(t *testing.T) {
+	logger, buf := newTestLogger(t, FormatLocal)
+	if logger.Out() == nil || logger.Data() == nil || logger.Mocks() == nil {
+		t.Fatal("accessors returned nil")
+	}
+	if logger.TTY() {
+		t.Fatal("buffer should not be a TTY")
+	}
+	if logger.ActionDepth() != 0 || logger.GroupDepth() != 0 {
+		t.Fatal("depths should start at zero")
+	}
+	logger.SetRunLogPath("/tmp/run.log")
+	if logger.RunLogPath() != "/tmp/run.log" {
+		t.Fatalf("RunLogPath = %q", logger.RunLogPath())
+	}
+	_ = buf
+}
+
+func TestAction(t *testing.T) {
+	logger, buf := newTestLogger(t, FormatLocal)
+	if err := logger.Action("works", func() error { return nil }); err != nil {
+		t.Fatalf("Action: %v", err)
+	}
+	if logger.ActionDepth() != 0 {
+		t.Fatal("action depth should be restored")
+	}
+	wantErr := errors.New("boom")
+	if err := logger.Action("fails", func() error { return wantErr }); err != wantErr {
+		t.Fatalf("Action error = %v", err)
+	}
+	if !strings.Contains(buf.String(), "fails") || !strings.Contains(buf.String(), "▼") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProgress(t *testing.T) {
+	logger, buf := newTestLogger(t, FormatLocal)
+	logger.ProgressSteps(2, "working", func(progress *Progress) {
+		progress.Advance()
+		progress.Advance()
+	})
+	logger.ProgressWait("waiting", func() {})
+	out := buf.String()
+	if !strings.Contains(out, "working") || !strings.Contains(out, "waiting") {
+		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestFailureExcerptAndNextStep(t *testing.T) {
+	logger, buf := newTestLogger(t, FormatLocal)
+	logger.FailureExcerpt("one\ntwo\nthree", 2)
+	logger.FailureExcerpt("", 2)
+	logger.NextStep("fix it")
+	out := buf.String()
+	for _, want := range []string{"Relevant stderr (last 2 lines):", "two", "three", "Next step: fix it"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "one") {
+		t.Errorf("excerpt not truncated:\n%s", out)
+	}
+}
+
+func TestLogVars(t *testing.T) {
+	logger, buf := newTestLogger(t, FormatLocal)
+	logger.LogVars("A=1", "Longer=2")
+	out := buf.String()
+	if !strings.Contains(out, "A:") || !strings.Contains(out, "Longer:") {
+		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestGitHubInfoAndDebug(t *testing.T) {
+	logger, buf := newTestLogger(t, FormatGitHub)
+	logger.Info("plain info")
+	logger.Debug("verbose debug")
+	out := buf.String()
+	if !strings.Contains(out, "plain info") || !strings.Contains(out, "::debug::verbose debug") {
+		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestVerboseTraceCommand(t *testing.T) {
+	buf := &bytes.Buffer{}
+	logger := New(Options{Out: buf, Format: FormatLocal, Verbose: true, TraceCommands: true})
+	logger.TraceCommand("az", []string{"group", "show"})
+	if !strings.Contains(buf.String(), "+ az group show") {
+		t.Fatalf("output = %q", buf.String())
+	}
+	if logger.LastCmd() != "az group show" {
+		t.Fatalf("LastCmd = %q", logger.LastCmd())
+	}
+}
+
+func TestInitCommandLogUnwritableRoot(t *testing.T) {
+	logger := New(Options{Root: "/proc/memorywell-unwritable", Out: &bytes.Buffer{}, Format: FormatLocal})
+	logger.InitCommandLog("unit")
+	if logger.RunLogPath() != "" {
+		t.Fatalf("run log path = %q", logger.RunLogPath())
 	}
 }

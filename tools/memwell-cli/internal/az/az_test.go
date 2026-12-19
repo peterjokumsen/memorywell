@@ -127,3 +127,52 @@ func TestFakeRecordsCalls(t *testing.T) {
 		t.Fatalf("handler not used: %+v", result)
 	}
 }
+
+func TestExecReal(t *testing.T) {
+	logger := log.New(log.Options{Out: &bytes.Buffer{}, Format: log.FormatLocal})
+	runner := NewCLI(logger)
+
+	result := runner.Run(context.Background(), Command{Name: "sh", Args: []string{"-c", "printf hello"}})
+	if result.ExitCode != 0 || result.Stdout != "hello" {
+		t.Fatalf("result = %+v", result)
+	}
+
+	failing := runner.Capture(context.Background(), Command{Name: "sh", Args: []string{"-c", "echo oops >&2; exit 4"}}, false)
+	if failing.ExitCode != 4 || !strings.Contains(failing.Stderr, "oops") {
+		t.Fatalf("result = %+v", failing)
+	}
+
+	missing := runner.Run(context.Background(), Command{Name: "definitely-not-a-real-binary-xyz"})
+	if missing.ExitCode != 127 {
+		t.Fatalf("exit = %d, want 127", missing.ExitCode)
+	}
+}
+
+func TestWhich(t *testing.T) {
+	if !Which("sh") {
+		t.Fatal("sh should be on PATH")
+	}
+	if Which("definitely-not-a-real-binary-xyz") {
+		t.Fatal("unexpected binary on PATH")
+	}
+}
+
+func TestContainsAndFlagValue(t *testing.T) {
+	argv := []string{"az", "group", "show", "--name", "rg-x", "--query", "properties"}
+	if !contains(argv, "group") || contains(argv, "missing") {
+		t.Fatalf("contains misbehaved for %v", argv)
+	}
+	if got := flagValue(argv, "--name"); got != "rg-x" {
+		t.Fatalf("flagValue = %q", got)
+	}
+	if got := flagValue(argv, "--absent"); got != "" {
+		t.Fatalf("flagValue = %q", got)
+	}
+}
+
+func TestCmd(t *testing.T) {
+	cmd := Cmd("tool", "a", "b")
+	if cmd.Name != "tool" || len(cmd.Args) != 2 || cmd.Args[1] != "b" {
+		t.Fatalf("cmd = %+v", cmd)
+	}
+}

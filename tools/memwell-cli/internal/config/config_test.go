@@ -179,3 +179,133 @@ func TestReadDotEnvFile(t *testing.T) {
 		t.Fatalf("got %v", values)
 	}
 }
+
+func TestLoadReadsDotEnvWithProcessOverride(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("BASE_NAME=fromfile\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MEMWELL_ROOT", root)
+	t.Setenv("BASE_NAME", "fromenv")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.BaseName != "fromenv" {
+		t.Fatalf("BaseName = %q, want the process environment to win", cfg.BaseName)
+	}
+	if cfg.Root != root {
+		t.Fatalf("Root = %q", cfg.Root)
+	}
+}
+
+func TestResolveRoot(t *testing.T) {
+	t.Run("env override", func(t *testing.T) {
+		t.Setenv("MEMWELL_ROOT", "/custom/root")
+		if got := ResolveRoot(); got != "/custom/root" {
+			t.Fatalf("ResolveRoot = %q", got)
+		}
+	})
+	t.Run("walks up to repository root", func(t *testing.T) {
+		t.Setenv("MEMWELL_ROOT", "")
+		root := t.TempDir()
+		nested := filepath.Join(root, "a", "b")
+		if err := os.MkdirAll(nested, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chdir(wd)
+		if err := os.Chdir(nested); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveRoot(); got != root {
+			t.Fatalf("ResolveRoot = %q, want %q", got, root)
+		}
+	})
+	t.Run("falls back to working directory", func(t *testing.T) {
+		t.Setenv("MEMWELL_ROOT", "")
+		empty := t.TempDir()
+		wd, _ := os.Getwd()
+		defer os.Chdir(wd)
+		if err := os.Chdir(empty); err != nil {
+			t.Fatal(err)
+		}
+		got := ResolveRoot()
+		resolvedEmpty, _ := filepath.EvalSymlinks(empty)
+		resolvedGot, _ := filepath.EvalSymlinks(got)
+		if resolvedGot != resolvedEmpty {
+			t.Fatalf("ResolveRoot = %q, want %q", got, empty)
+		}
+	})
+}
+
+func TestEnsureCacheDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "cache")
+	cfg := Config{CacheDir: dir}
+	if err := cfg.EnsureCacheDir(); err != nil {
+		t.Fatalf("EnsureCacheDir: %v", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("mode = %o", info.Mode().Perm())
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Config{CacheDir: file}).EnsureCacheDir(); err == nil {
+		t.Fatal("expected an error for a non-directory cache path")
+	}
+}
+
+func TestPathHelpers(t *testing.T) {
+	t.Setenv("PROVISION_CACHE_FILE", "")
+	cfg := Config{
+		Root: "/repo", CacheDir: "/cache", BaseName: "mw", Environment: "dev", SubscriptionID: "sub",
+	}
+	tests := map[string]string{
+		"provision":  "/cache/memorywell-mw-dev-provision-cache.json",
+		"deployment": "/cache/memorywell-mw-dev.deployment",
+		"shared":     "/cache/memorywell-mw-shared.deployment",
+		"subname":    "/cache/memorywell-subscription-name-sub",
+		"outputs":    "/repo/.provision-outputs.json",
+		"publish":    "/repo/.publish-cache.json",
+	}
+	got := map[string]string{
+		"provision":  cfg.ProvisionCachePath(),
+		"deployment": cfg.DeploymentCachePath(),
+		"shared":     cfg.SharedDeploymentCachePath(),
+		"subname":    cfg.SubscriptionNameCachePath(),
+		"outputs":    cfg.OutputsPath(),
+		"publish":    cfg.PublishCachePath(),
+	}
+	for name, want := range tests {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+}
+
+func TestOutputsUnitAccessors(t *testing.T) {
+	outputs := &Outputs{}
+	units := []string{"foundation", "databases", "functions", "bff", "containerapp", "shared", "storage"}
+	for _, unit := range units {
+		outputs.SetUnit(unit, map[string]any{"name": unit})
+		if got := outputs.Unit(unit)["name"]; got != unit {
+			t.Errorf("Unit(%s) = %v", unit, got)
+		}
+	}
+	if outputs.Unit("unknown") != nil {
+		t.Fatal("unknown unit should be nil")
+	}
+	outputs.SetUnit("unknown", map[string]any{"a": 1})
+}

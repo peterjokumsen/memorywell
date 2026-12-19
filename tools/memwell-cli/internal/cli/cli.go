@@ -16,13 +16,16 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/clearcache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cost"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/coverage"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/generateenv"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/provision"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/seed"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/teardown"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/verifyseed"
 )
 
 // RunContext is the explicitly constructed dependency set for one invocation.
@@ -36,10 +39,19 @@ type RunContext struct {
 	DryRun  bool
 	Yes     bool
 	Version string
+	// LookPath checks executable availability; nil defaults to az.Which.
+	LookPath func(string) bool
 }
 
 // NewAzureRunner builds the production az Runner.
 func NewAzureRunner(logger *log.Logger) az.Runner { return az.NewCLI(logger) }
+
+func lookPath(rc *RunContext) func(string) bool {
+	if rc.LookPath != nil {
+		return rc.LookPath
+	}
+	return az.Which
+}
 
 // Run dispatches args and returns the process exit code.
 func Run(ctx context.Context, rc *RunContext, args []string) int {
@@ -88,6 +100,12 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return publishCommand(ctx, rc, rest)
 	case "provision":
 		return provisionCommand(ctx, rc, rest)
+	case "seed":
+		return seedCommand(ctx, rc)
+	case "verify-seed":
+		return verifySeedCommand(ctx, rc)
+	case "summarize-coverage":
+		return coverageCommand(rc, rest)
 	default:
 		rc.Logger.Error("Unknown command: " + command)
 		usage(rc.Stderr)
@@ -109,12 +127,13 @@ func validateCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.SetOutput(rc.Stderr)
 	outDir := fs.String("outdir", "build/bicep", "compiled output directory")
 	skipParams := fs.Bool("skip-params", false, "skip .bicepparam files")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	positional, code := parseInterspersed(fs, args)
+	if code >= 0 {
+		return code
 	}
 	target := "bicep"
-	if fs.NArg() > 0 {
-		target = fs.Arg(0)
+	if len(positional) > 0 {
+		target = positional[0]
 	}
 	checkOpts := check.Options{
 		Config: rc.Config,
@@ -129,6 +148,7 @@ func validateCommand(ctx context.Context, rc *RunContext, args []string) int {
 		OutDir:     *outDir,
 		SkipParams: *skipParams,
 		Checker:    groupChecker{opts: checkOpts},
+		LookPath:   lookPath(rc),
 	}
 	switch target {
 	case "bicep":
@@ -176,6 +196,29 @@ func parseFlags(fs *flag.FlagSet, args []string) int {
 	return -1
 }
 
+// parseInterspersed parses flags that appear before or after positional
+// arguments, mirroring argparse. It returns the positional arguments and -1
+// on success, or an exit code.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, int) {
+	var positional []string
+	rest := args
+	for len(rest) > 0 {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, 0
+			}
+			return nil, 2
+		}
+		rest = fs.Args()
+		if len(rest) == 0 {
+			break
+		}
+		positional = append(positional, rest[0])
+		rest = rest[1:]
+	}
+	return positional, -1
+}
+
 type stringList []string
 
 func (s *stringList) String() string { return strings.Join(*s, ",") }
@@ -201,12 +244,13 @@ func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached publish results")
 	clearCache := fs.Bool("clear-cache", false, "delete the publish cache first")
 	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
-	if code := parseFlags(fs, args); code >= 0 {
+	positional, code := parseInterspersed(fs, args)
+	if code >= 0 {
 		return code
 	}
 	target := "all"
-	if fs.NArg() > 0 {
-		target = fs.Arg(0)
+	if len(positional) > 0 {
+		target = positional[0]
 	}
 	if *clearCache {
 		_ = os.Remove(rc.Config.PublishCachePath())
@@ -264,12 +308,13 @@ func costCommand(ctx context.Context, rc *RunContext, args []string) int {
 func clearCacheCommand(rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("clear-cache", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
-	if err := fs.Parse(args); err != nil {
-		return 2
+	positional, code := parseInterspersed(fs, args)
+	if code >= 0 {
+		return code
 	}
 	target := "all"
-	if fs.NArg() > 0 {
-		target = fs.Arg(0)
+	if len(positional) > 0 {
+		target = positional[0]
 	}
 	return clearcache.Run(clearcache.Options{Config: rc.Config, Out: rc.Stdout, Err: rc.Stderr}, target)
 }
@@ -285,9 +330,10 @@ func generateEnvCommand(ctx context.Context, rc *RunContext, args []string) int 
 		return 2
 	}
 	return generateenv.Run(ctx, generateenv.Options{
-		Config: rc.Config,
-		Log:    rc.Logger,
-		Az:     rc.Az,
+		Config:   rc.Config,
+		Log:      rc.Logger,
+		Az:       rc.Az,
+		LookPath: lookPath(rc),
 	}, generateenv.Params{
 		BaseName:    *baseName,
 		Environment: *environment,
@@ -311,6 +357,9 @@ Commands:
   validate        Compile Bicep or probe resources (bicep|resources)
   teardown        Delete the environment resource group (--purge-vault, --shared)
   publish         Publish artifacts (all|containers|functions|bff|web)
+  seed            Seed Cosmos DB and PostgreSQL with sample data
+  verify-seed     Verify the seeded data (read-only)
+  summarize-coverage  Render coverage reports as a Markdown table
   version         Print the version
   help            Show this help
 `)
@@ -367,12 +416,13 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.BoolVar(yes, "ci", false, "skip destructive-change confirmations")
 	clearCache := fs.Bool("clear-cache", false, "delete provision and publish caches first")
 	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
-	if code := parseFlags(fs, args); code >= 0 {
+	positional, code := parseInterspersed(fs, args)
+	if code >= 0 {
 		return code
 	}
 	target := "all"
-	if fs.NArg() > 0 {
-		target = fs.Arg(0)
+	if len(positional) > 0 {
+		target = positional[0]
 	}
 	if *clearCache {
 		_ = os.Remove(rc.Config.ProvisionCachePath())
@@ -429,4 +479,79 @@ func provisionMenu(rc *RunContext) []string {
 	default:
 		return []string{"all"}
 	}
+}
+
+func seedCommand(ctx context.Context, rc *RunContext) int {
+	cfg := rc.Config
+	cosmos, err := seed.NewCosmosStore(cfg.CosmosEndpoint, cfg.CosmosDatabase)
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	defer cosmos.Close()
+	vault, err := seed.NewKeyVaultStore(cfg.VaultName)
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	dsn, err := vault.Secret(ctx, seed.SecretPostgres)
+	if err != nil {
+		rc.Logger.Error("Could not resolve " + seed.SecretPostgres + ": " + err.Error())
+		return 1
+	}
+	pg, err := seed.NewPostgresConnection(ctx, dsn)
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	defer pg.Close(ctx)
+	return seed.Run(ctx, seed.Options{
+		Config: cfg, Log: rc.Logger, Secrets: vault, Cosmos: cosmos, Postgres: pg,
+	})
+}
+
+func verifySeedCommand(ctx context.Context, rc *RunContext) int {
+	cfg := rc.Config
+	cosmos, err := seed.NewCosmosStore(cfg.CosmosEndpoint, cfg.CosmosDatabase)
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	defer cosmos.Close()
+	vault, err := seed.NewKeyVaultStore(cfg.VaultName)
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	dsn, err := vault.Secret(ctx, seed.SecretPostgres)
+	if err != nil {
+		rc.Logger.Error("Could not resolve " + seed.SecretPostgres + ": " + err.Error())
+		return 1
+	}
+	pg, err := seed.NewPostgresConnection(ctx, dsn)
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	defer pg.Close(ctx)
+	return verifyseed.Run(ctx, verifyseed.Options{
+		Log:           rc.Logger,
+		Cosmos:        cosmos,
+		Postgres:      pg,
+		MemoryID:      seed.MemoryID,
+		HouseholdID:   seed.HouseholdID,
+		ChronicleIDs:  seed.ChronicleIDs,
+		EmbeddingDims: seed.EmbeddingDims,
+	})
+}
+
+func coverageCommand(rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("summarize-coverage", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	label := fs.String("label", "Test", "label shown in the summary heading")
+	paths, code := parseInterspersed(fs, args)
+	if code >= 0 {
+		return code
+	}
+	return coverage.Run(*label, paths, rc.Stdout)
 }

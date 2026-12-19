@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cli"
@@ -14,17 +16,17 @@ import (
 var version = "dev"
 
 func main() {
-	os.Exit(run(os.Args[1:]))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.Stdin))
 }
 
-func run(args []string) int {
+func run(args []string, stdout, stderr io.Writer, stdin io.Reader) int {
 	cfg, err := config.Load()
 	if err != nil {
-		os.Stderr.WriteString("error: " + err.Error() + "\n")
+		fmt.Fprintln(stderr, "error: "+err.Error())
 		return 1
 	}
 
-	logger := log.NewFromEnv(cfg.Root, os.Stderr, os.Stdout)
+	logger := log.NewFromEnv(cfg.Root, stderr, stdout)
 	dryRun := hasFlag(args, "--dry-run")
 	logger.SetDryRun(dryRun)
 
@@ -32,9 +34,9 @@ func run(args []string) int {
 		Config:  cfg,
 		Logger:  logger,
 		Az:      cli.NewAzureRunner(logger),
-		Stdout:  os.Stdout,
-		Stderr:  os.Stderr,
-		Stdin:   os.Stdin,
+		Stdout:  stdout,
+		Stderr:  stderr,
+		Stdin:   stdin,
 		DryRun:  dryRun,
 		Yes:     hasFlag(args, "-y", "--yes", "--non-interactive", "--ci"),
 		Version: version,

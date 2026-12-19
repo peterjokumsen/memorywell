@@ -3,6 +3,7 @@ package deploy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -253,5 +254,131 @@ func TestElapsedLabel(t *testing.T) {
 		if got := elapsedLabel(seconds); got != want {
 			t.Errorf("elapsedLabel(%d) = %q, want %q", seconds, got, want)
 		}
+	}
+}
+
+type fakeProcess struct {
+	wait   func() error
+	stdout string
+	stderr string
+}
+
+func (p *fakeProcess) Wait() error {
+	if p.wait != nil {
+		return p.wait()
+	}
+	return nil
+}
+
+func (p *fakeProcess) Output() (string, string) { return p.stdout, p.stderr }
+
+func TestRunWithProcess(t *testing.T) {
+	logger, buf := newLogger()
+	fake := &az.Fake{Handler: func(az.Command) az.Result { return az.Result{Stdout: "Succeeded\n"} }}
+	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, Sleep: noSleep}
+	release := make(chan struct{})
+	dep.Start = func(context.Context, az.Command) (Process, error) {
+		return &fakeProcess{
+			wait:   func() error { <-release; return nil },
+			stdout: "out", stderr: "err",
+		}, nil
+	}
+	go func() {
+		time.Sleep(5 * time.Millisecond)
+		close(release)
+	}()
+	if code := dep.Run(context.Background(), "rg-x", "dep", "create"); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if dep.LastOutput != "out\nerr" {
+		t.Fatalf("LastOutput = %q", dep.LastOutput)
+	}
+	if !strings.Contains(buf.String(), "still running after") {
+		t.Fatalf("heartbeat missing: %q", buf.String())
+	}
+}
+
+func TestRunProcessFailure(t *testing.T) {
+	logger, buf := newLogger()
+	fake := &az.Fake{}
+	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, Sleep: noSleep}
+	dep.Start = func(context.Context, az.Command) (Process, error) {
+		return &fakeProcess{wait: func() error { return errors.New("boom") }, stderr: "bad"}, nil
+	}
+	if code := dep.Run(context.Background(), "rg-x", "dep", "create"); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(buf.String(), "exited") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestRunStartError(t *testing.T) {
+	logger, buf := newLogger()
+	dep := &Deployment{Az: &az.Fake{}, Log: logger, PollEvery: time.Millisecond}
+	dep.Start = func(context.Context, az.Command) (Process, error) { return nil, errors.New("no exec") }
+	if code := dep.Run(context.Background(), "rg-x", "dep", "create"); code != 127 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(buf.String(), "Could not start") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestRunWhatIfHeartbeat(t *testing.T) {
+	logger, buf := newLogger()
+	fake := &az.Fake{}
+	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, Sleep: noSleep}
+	release := make(chan struct{})
+	dep.Start = func(context.Context, az.Command) (Process, error) {
+		return &fakeProcess{wait: func() error { <-release; return nil }}, nil
+	}
+	go func() {
+		time.Sleep(5 * time.Millisecond)
+		close(release)
+	}()
+	if code := dep.Run(context.Background(), "rg-x", "dep", "what-if"); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(buf.String(), "still running after") || !strings.Contains(buf.String(), "What-if submitted") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestPromptDestructiveConfirmation(t *testing.T) {
+	logger, _ := newLogger()
+	if !PromptDestructiveConfirmation(logger, strings.NewReader(""), "- delete rg", true) {
+		t.Fatal("yes should confirm")
+	}
+	t.Setenv("CI", "true")
+	if !PromptDestructiveConfirmation(logger, strings.NewReader(""), "- delete rg", false) {
+		t.Fatal("CI should confirm")
+	}
+	t.Setenv("CI", "")
+	if !PromptDestructiveConfirmation(logger, strings.NewReader(""), "- delete rg", false) {
+		t.Fatal("non-TTY should confirm")
+	}
+	if !PromptDestructiveConfirmation(logger, strings.NewReader(""), "", false) {
+		t.Fatal("no drift should confirm")
+	}
+}
+
+func TestSubscriptionNameRefresh(t *testing.T) {
+	logger, _ := newLogger()
+	calls := 0
+	fake := &az.Fake{Handler: func(az.Command) az.Result {
+		calls++
+		return az.Result{Stdout: "Name\n"}
+	}}
+	cfg := config.Config{SubscriptionID: "sub", CacheDir: t.TempDir()}
+	dep := &Deployment{Az: fake, Log: logger}
+	dep.SubscriptionName(context.Background(), cfg, false)
+	dep.SubscriptionName(context.Background(), cfg, false)
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+	dep.SubscriptionName(context.Background(), cfg, true)
+	if calls != 2 {
+		t.Fatalf("calls = %d, want refresh", calls)
 	}
 }

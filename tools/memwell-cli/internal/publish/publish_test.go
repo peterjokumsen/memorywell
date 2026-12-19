@@ -490,3 +490,258 @@ func TestRunDispatch(t *testing.T) {
 		t.Fatalf("code = %d", code)
 	}
 }
+
+func TestPublishAllFlow(t *testing.T) {
+	opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
+	root := opts.Config.Root
+	writeContainer(t, root, "api", `{}`)
+	writeFile(t, filepath.Join(root, "backends", "functions", "MemoryWell.Functions.csproj"), "<Project />")
+	writeFile(t, filepath.Join(root, "bffs", "web-bff", "local.settings.json"), "{}")
+	outputs := &config.Outputs{BFF: map[string]any{"functionAppName": "bff-mw-dev"}}
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]cache.Entry{}
+	cache.Record(entries, "publish:functions", cache.DirFingerprint(filepath.Join(root, "backends", "functions")), "")
+	cache.Record(entries, "publish:bff", cache.DirFingerprint(filepath.Join(root, "bffs", "web-bff")), "")
+	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PUBLISH_APPS", "web-shell")
+	if code := PublishAll(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestPublishFunctionsPrerequisiteFailures(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler func(az.Command) az.Result
+	}{
+		{"group missing", func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+				return az.Result{ExitCode: 1}
+			}
+			return az.Result{}
+		}},
+		{"group deleting", func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+				return az.Result{Stdout: "Deleting\n"}
+			}
+			return az.Result{}
+		}},
+		{"function app missing", func(cmd az.Command) az.Result {
+			joined := strings.Join(cmd.Args, " ")
+			if strings.Contains(joined, "group show") {
+				return az.Result{Stdout: "Succeeded\n"}
+			}
+			if strings.Contains(joined, "functionapp show") {
+				return az.Result{ExitCode: 1}
+			}
+			return az.Result{}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, _ := newPublishOptions(t, tt.handler)
+			root := opts.Config.Root
+			writeFile(t, filepath.Join(root, "backends", "functions", "MemoryWell.Functions.csproj"), "<Project />")
+			writeFile(t, filepath.Join(root, "backends", "functions", "local.settings.json"), "{}")
+			if code := PublishFunctions(context.Background(), opts); code != 1 {
+				t.Fatalf("code = %d", code)
+			}
+		})
+	}
+}
+
+func TestPublishFunctionsMissingCsproj(t *testing.T) {
+	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		if strings.Contains(joined, "group show") {
+			return az.Result{Stdout: "Succeeded\n"}
+		}
+		if strings.Contains(joined, "properties.state") {
+			return az.Result{Stdout: "Running\n"}
+		}
+		return az.Result{}
+	})
+	writeFile(t, filepath.Join(opts.Config.Root, "backends", "functions", "local.settings.json"), "{}")
+	if code := PublishFunctions(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestPublishBFFFuncMissing(t *testing.T) {
+	opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
+	opts.LookPath = func(string) bool { return false }
+	outputs := &config.Outputs{BFF: map[string]any{"functionAppName": "bff"}}
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(opts.Config.Root, "bffs", "web-bff", "local.settings.json"), "{}")
+	if code := PublishBFF(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestPublishWebWithStorage(t *testing.T) {
+	t.Setenv("MFE_STORAGE_ACCOUNT", "stmock")
+	t.Setenv("PUBLISH_APPS", "web-shell")
+	opts, buf := newPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		switch {
+		case strings.Contains(joined, "primaryEndpoints.web"):
+			return az.Result{Stdout: "https://web.example.com/\n"}
+		case strings.Contains(joined, "staticwebapp secrets"):
+			return az.Result{Stdout: "token-123\n"}
+		case strings.Contains(joined, "staticwebapp show"):
+			return az.Result{Stdout: "westeurope\n"}
+		case strings.Contains(joined, "account show"):
+			return az.Result{Stdout: "sub-id\n"}
+		}
+		return az.Result{}
+	})
+	opts.Config.Environment = "test"
+	shellDist := filepath.Join(opts.Config.Root, "dist", "apps", "web-shell", "browser")
+	writeFile(t, filepath.Join(shellDist, "federation.manifest.prod.json"), `{"mfe1":"__REMOTES_BASE_URL__/mfe1"}`)
+	outputs := &config.Outputs{BFF: map[string]any{"functionAppName": "bff-mw-dev"}}
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if code := PublishWeb(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	manifest, err := os.ReadFile(filepath.Join(shellDist, "federation.manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(manifest), "https://web.example.com/remotes/mfe1") {
+		t.Fatalf("manifest = %s", manifest)
+	}
+	var linked bool
+	for _, cmd := range opts.Az.(*az.Fake).Ran() {
+		if len(cmd.Args) > 2 && cmd.Args[0] == "staticwebapp" && cmd.Args[1] == "backends" {
+			linked = true
+			if !strings.Contains(strings.Join(cmd.Args, " "), "bff-mw-dev") {
+				t.Fatalf("args = %v", cmd.Args)
+			}
+		}
+	}
+	if !linked {
+		t.Fatal("BFF backend was not linked")
+	}
+}
+
+func TestWaitForStorageAccess(t *testing.T) {
+	t.Run("eventually available", func(t *testing.T) {
+		calls := 0
+		opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "container list") {
+				calls++
+				if calls >= 2 {
+					return az.Result{}
+				}
+				return az.Result{ExitCode: 1}
+			}
+			return az.Result{}
+		})
+		if !waitForStorageAccess(context.Background(), opts, "st", time.Second, time.Millisecond) {
+			t.Fatal("expected access after retries")
+		}
+		if calls < 2 {
+			t.Fatalf("calls = %d", calls)
+		}
+	})
+	t.Run("times out", func(t *testing.T) {
+		opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{ExitCode: 1} })
+		if waitForStorageAccess(context.Background(), opts, "st", 0, time.Millisecond) {
+			t.Fatal("expected timeout")
+		}
+	})
+	t.Run("skips outside dev", func(t *testing.T) {
+		opts, _ := newPublishOptions(t, nil)
+		opts.Config.Environment = "test"
+		if !waitForStorageAccess(context.Background(), opts, "st", 0, time.Millisecond) {
+			t.Fatal("should skip outside dev")
+		}
+	})
+	t.Run("skips without storage", func(t *testing.T) {
+		opts, _ := newPublishOptions(t, nil)
+		if !waitForStorageAccess(context.Background(), opts, "", 0, time.Millisecond) {
+			t.Fatal("should skip without storage")
+		}
+	})
+}
+
+func TestEnsureStorageAccess(t *testing.T) {
+	t.Setenv("DEPLOYMENT_SP_OBJECT_ID", "sp-oid")
+	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		switch {
+		case strings.Contains(joined, "storage account show"):
+			return az.Result{Stdout: "/scope\n"}
+		case strings.Contains(joined, "ad signed-in-user"):
+			return az.Result{Stdout: "user-oid\n"}
+		}
+		return az.Result{}
+	})
+	ensureStorageAccess(context.Background(), opts, "st")
+	grants := 0
+	for _, cmd := range opts.Az.(*az.Fake).Ran() {
+		if len(cmd.Args) > 1 && cmd.Args[0] == "role" && cmd.Args[1] == "assignment" {
+			grants++
+		}
+	}
+	if grants != 2 {
+		t.Fatalf("grants = %d", grants)
+	}
+}
+
+func TestFetchDeploymentInfo(t *testing.T) {
+	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+		if cmd.Args[0] == "acr" {
+			return az.Result{Stdout: "acrmw.azurecr.io\n"}
+		}
+		return az.Result{}
+	})
+	if _, ok := fetchDeploymentInfo(context.Background(), opts); !ok {
+		t.Fatal("expected deployment info")
+	}
+	opts.Config.SharedACRName = "other"
+	if _, ok := fetchDeploymentInfo(context.Background(), opts); ok {
+		t.Fatal("mismatched login server should fail")
+	}
+}
+
+func TestUpdateOneAppBrunoMissing(t *testing.T) {
+	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "containerapp show") {
+			return az.Result{Stdout: "app.example.com\n"}
+		}
+		return az.Result{}
+	})
+	brunoPath := filepath.Join(opts.Config.Root, "missing.yml")
+	entry := containerEntry{Image: "api", AppRole: "api", BrunoVar: "api_url"}
+	if updateOneApp(context.Background(), opts, entry, "tag", "acrmw.azurecr.io", brunoPath) {
+		t.Fatal("missing bruno file should not report an update")
+	}
+}
+
+func TestPublishContainersAppRoleDash(t *testing.T) {
+	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+			return az.Result{Stdout: "Succeeded\n"}
+		}
+		return az.Result{}
+	})
+	writeContainer(t, opts.Config.Root, "api", `{"appRole":"-"}`)
+	opts.UpdateApps = true
+	if code := PublishContainers(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	for _, cmd := range opts.Az.(*az.Fake).Ran() {
+		if len(cmd.Args) > 1 && cmd.Args[0] == "containerapp" && cmd.Args[1] == "update" {
+			t.Fatal("appRole '-' should not update a Container App")
+		}
+	}
+}
