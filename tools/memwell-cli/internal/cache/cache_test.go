@@ -115,3 +115,16 @@ func TestIgnored(t *testing.T) {
 		t.Fatal("0 should not ignore")
 	}
 }
+
+func TestLoadNullCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "null.json")
+	writeFile(t, path, "null")
+	entries := Load(path)
+	if entries == nil {
+		t.Fatal("Load returned a nil map for a null cache")
+	}
+	Record(entries, "unit", "fp", "")
+	if !Skip(entries, "unit", "fp", false) {
+		t.Fatal("record after null cache failed")
+	}
+}

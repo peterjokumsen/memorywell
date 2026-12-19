@@ -181,6 +181,7 @@ func (c *CLI) execReal(ctx context.Context, cmd Command) Result {
 		result.ExitCode = exitErr.ExitCode()
 	case errors.Is(err, exec.ErrNotFound):
 		result.ExitCode = 127
+		result.Stderr = err.Error()
 	default:
 		result.ExitCode = 1
 		result.Stderr = err.Error()

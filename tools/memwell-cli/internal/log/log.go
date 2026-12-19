@@ -177,6 +177,13 @@ func (l *Logger) TTY() bool { return isTerminal(l.opts.Out) }
 // Verbose reports verbose mode.
 func (l *Logger) Verbose() bool { return l.opts.Verbose }
 
+// SetVerbose toggles verbose mode (used by the --verbose global flag).
+func (l *Logger) SetVerbose(value bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.opts.Verbose = value
+}
+
 // TraceCommands reports whether commands are echoed in verbose mode.
 func (l *Logger) TraceCommands() bool { return l.opts.TraceCommands }
 
@@ -406,13 +413,42 @@ func (l *Logger) FailureExcerpt(text string, lines int) {
 // NextStep points at the diagnostic next step.
 func (l *Logger) NextStep(msg string) { l.Warn("Next step: " + msg) }
 
-// FormatCommand renders argv the way shlex.quote would for display.
+// FormatCommand renders argv the way shlex.quote would for display, with
+// secret values redacted so they never reach logs.
 func FormatCommand(argv []string) string {
-	quoted := make([]string, len(argv))
-	for i, arg := range argv {
+	redacted := redactSecrets(argv)
+	quoted := make([]string, len(redacted))
+	for i, arg := range redacted {
 		quoted[i] = shellQuote(arg)
 	}
 	return strings.Join(quoted, " ")
+}
+
+func redactSecrets(argv []string) []string {
+	out := make([]string, len(argv))
+	redactNext := false
+	for i, arg := range argv {
+		if redactNext {
+			out[i] = "***"
+			redactNext = false
+			continue
+		}
+		switch strings.ToLower(arg) {
+		case "--deployment-token", "--token", "--password", "--client-secret", "--secret":
+			out[i] = arg
+			redactNext = true
+			continue
+		}
+		if idx := strings.Index(arg, "="); idx >= 0 {
+			key := strings.ToLower(arg[:idx])
+			if strings.Contains(key, "password") || strings.Contains(key, "secret") || strings.HasSuffix(key, "token") {
+				out[i] = arg[:idx+1] + "***"
+				continue
+			}
+		}
+		out[i] = arg
+	}
+	return out
 }
 
 func shellQuote(arg string) string {
@@ -509,20 +545,24 @@ func (localBackend) Emit(l *Logger, level Level, msg string) {
 // githubBackend emits GitHub Actions workflow commands.
 type githubBackend struct{}
 
+func escapeWorkflowCommand(msg string) string {
+	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(msg)
+}
+
 func (githubBackend) Emit(l *Logger, level Level, msg string) {
 	switch level {
 	case LevelStep, LevelGroup:
-		fmt.Fprintf(l.opts.Out, "##[group]%s\n", msg)
+		fmt.Fprintf(l.opts.Out, "##[group]%s\n", escapeWorkflowCommand(msg))
 	case LevelEndGroup:
 		fmt.Fprintln(l.opts.Out, "::endgroup::")
 	case LevelSuccess:
-		fmt.Fprintf(l.opts.Out, "::notice::%s\n", msg)
+		fmt.Fprintf(l.opts.Out, "::notice::%s\n", escapeWorkflowCommand(msg))
 	case LevelWarn:
-		fmt.Fprintf(l.opts.Out, "::warning::%s\n", msg)
+		fmt.Fprintf(l.opts.Out, "::warning::%s\n", escapeWorkflowCommand(msg))
 	case LevelError:
-		fmt.Fprintf(l.opts.Out, "::error::%s\n", msg)
+		fmt.Fprintf(l.opts.Out, "::error::%s\n", escapeWorkflowCommand(msg))
 	case LevelDebug:
-		fmt.Fprintf(l.opts.Out, "::debug::%s\n", msg)
+		fmt.Fprintf(l.opts.Out, "::debug::%s\n", escapeWorkflowCommand(msg))
 	default:
 		fmt.Fprintln(l.opts.Out, msg)
 	}
@@ -579,7 +619,7 @@ func (s *RunLogSink) Write(section, data string) {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
 		return
 	}
-	file, err := os.OpenFile(s.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	file, err := os.OpenFile(s.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}

@@ -131,9 +131,11 @@ func TestRunValidationFailures(t *testing.T) {
 	}{
 		{name: "invalid base name", params: Params{BaseName: "Bad_Name"}, want: "Invalid --base-name"},
 		{name: "invalid environment", params: Params{Environment: "staging"}, want: "Invalid --environment"},
+		{name: "invalid location", params: Params{Location: "bad region!"}, want: "Invalid --location"},
 		{name: "missing location", example: strings.Replace(exampleEnv, "LOCATION=westeurope", "LOCATION=", 1), want: "--location is required"},
 		{name: "missing az", mutate: func(o *Options) { o.LookPath = func(string) bool { return false } }, want: "az CLI not found"},
 		{name: "missing required key", example: strings.Replace(exampleEnv, "DEVELOPER_OBJECT_ID=\n", "", 1), want: "is missing DEVELOPER_OBJECT_ID"},
+		{name: "prefix is not a key match", example: strings.Replace(exampleEnv, "BASE_NAME=memwell", "XBASE_NAME=memwell", 1), want: "is missing BASE_NAME"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

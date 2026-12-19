@@ -24,6 +24,7 @@ var RequiredKeys = []string{
 }
 
 var baseNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+var locationPattern = regexp.MustCompile(`^[a-z0-9]+$`)
 
 const passwordAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -88,6 +89,10 @@ func Run(ctx context.Context, opts Options, params Params) int {
 	}
 	if location == "" {
 		opts.Log.Error("--location is required (no default in .env.example)")
+		return 1
+	}
+	if !locationPattern.MatchString(location) {
+		opts.Log.Error(fmt.Sprintf("Invalid --location '%s' (lowercase letters and digits only)", location))
 		return 1
 	}
 	if !opts.LookPath("az") {
@@ -165,7 +170,14 @@ func Run(ctx context.Context, opts Options, params Params) int {
 func missingKeys(example string) []string {
 	var missing []string
 	for _, key := range RequiredKeys {
-		if !strings.Contains(example, key+"=") {
+		found := false
+		for _, line := range strings.Split(example, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), key+"=") {
+				found = true
+				break
+			}
+		}
+		if !found {
 			missing = append(missing, key)
 		}
 	}

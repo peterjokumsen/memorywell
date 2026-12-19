@@ -150,7 +150,8 @@ func (o Options) appNameForRole(role string) string {
 	}
 }
 
-// brunoSetVar rewrites `value:` under `name: <var>` in a Bruno environment.
+// brunoSetVar rewrites `value:` under the exact `name: <var>` entry in a Bruno
+// environment.
 func brunoSetVar(path, name, value string) bool {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -159,18 +160,23 @@ func brunoSetVar(path, name, value string) bool {
 	lines := strings.SplitAfter(string(data), "\n")
 	found := false
 	for i, line := range lines {
-		if strings.Contains(line, "name: "+name) {
-			j := i + 1
-			for j < len(lines) && !strings.Contains(lines[j], "value:") {
-				j++
-			}
-			if j < len(lines) {
-				indent := lines[j][:len(lines[j])-len(strings.TrimLeft(lines[j], " \t"))]
-				lines[j] = indent + "value: " + value + "\n"
-				found = true
-			}
-			break
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "name: "+name && trimmed != "- name: "+name {
+			continue
 		}
+		j := i + 1
+		for j < len(lines) && !strings.Contains(lines[j], "value:") {
+			if strings.HasPrefix(strings.TrimSpace(lines[j]), "- name:") {
+				break
+			}
+			j++
+		}
+		if j < len(lines) && strings.Contains(lines[j], "value:") {
+			indent := lines[j][:len(lines[j])-len(strings.TrimLeft(lines[j], " \t"))]
+			lines[j] = indent + "value: " + value + "\n"
+			found = true
+		}
+		break
 	}
 	if found {
 		if err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o644); err != nil {

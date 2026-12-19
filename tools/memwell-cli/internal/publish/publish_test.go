@@ -745,3 +745,50 @@ func TestPublishContainersAppRoleDash(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishFunctionsDryRunDoesNotWrite(t *testing.T) {
+	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		switch {
+		case strings.Contains(joined, "group show"):
+			return az.Result{Stdout: "Succeeded\n"}
+		case strings.Contains(joined, "properties.state"):
+			return az.Result{Stdout: "Running\n"}
+		case strings.Contains(joined, "defaultHostName"):
+			return az.Result{Stdout: "func-mock.azurewebsites.net\n"}
+		}
+		return az.Result{}
+	})
+	root := opts.Config.Root
+	writeFile(t, filepath.Join(root, "backends", "functions", "MemoryWell.Functions.csproj"), "<Project />")
+	settings := `{"IsEncrypted":false,"Values":{"FUNCTIONS_WORKER_RUNTIME":"dotnet-isolated"}}`
+	writeFile(t, filepath.Join(root, "backends", "functions", "local.settings.json"), settings)
+	bruno := "vars:\n  - name: fns_url\n    value: original\n"
+	writeFile(t, filepath.Join(root, "bruno", "environments", "dev.yml"), bruno)
+
+	opts.Log.SetDryRun(true)
+	if code := PublishFunctions(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "backends", "functions", "local.settings.json")); string(data) != settings {
+		t.Fatalf("local.settings.json was modified in dry-run: %s", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "bruno", "environments", "dev.yml")); string(data) != bruno {
+		t.Fatalf("bruno dev.yml was modified in dry-run: %s", data)
+	}
+}
+
+func TestBrunoSetVarExactName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dev.yml")
+	writeFile(t, path, "vars:\n  - name: fns_url_x\n    value: keep\n  - name: fns_url\n    value: old\n")
+	if !brunoSetVar(path, "fns_url", "new") {
+		t.Fatal("variable not updated")
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "name: fns_url_x\n    value: keep") {
+		t.Fatalf("prefix entry was modified: %s", data)
+	}
+	if !strings.Contains(string(data), "name: fns_url\n    value: new") {
+		t.Fatalf("exact entry was not updated: %s", data)
+	}
+}

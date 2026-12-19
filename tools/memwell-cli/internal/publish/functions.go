@@ -98,13 +98,16 @@ func PublishFunctions(ctx context.Context, opts Options) int {
 			"LogUrl=https://"+hostname+"/api/log",
 		)
 		brunoDevEnv := filepath.Join(opts.Config.Root, "bruno", "environments", "dev.yml")
-		if fileExists(brunoDevEnv) {
+		switch {
+		case opts.Log.DryRun():
+			opts.Log.Info("  (dry-run) Bruno fns_url -> https://" + hostname)
+		case fileExists(brunoDevEnv):
 			if brunoSetVar(brunoDevEnv, "fns_url", "https://"+hostname) {
 				opts.Log.Success("  Bruno fns_url -> https://" + hostname)
 			} else {
 				opts.Log.Warn("  Bruno variable 'fns_url' not found")
 			}
-		} else {
+		default:
 			opts.Log.Warn("  Bruno dev environment not found")
 		}
 	}
@@ -114,10 +117,16 @@ func PublishFunctions(ctx context.Context, opts Options) int {
 }
 
 func ensureDotnetRuntime(opts Options, projectDir string) {
+	if opts.Log.DryRun() {
+		return
+	}
 	settingsPath := filepath.Join(projectDir, "local.settings.json")
 	data := map[string]any{}
 	if raw, err := os.ReadFile(settingsPath); err == nil {
-		_ = json.Unmarshal(raw, &data)
+		if err := json.Unmarshal(raw, &data); err != nil {
+			opts.Log.Warn("Could not parse " + settingsPath + ": " + err.Error())
+			return
+		}
 	}
 	if _, ok := data["IsEncrypted"]; !ok {
 		data["IsEncrypted"] = false
@@ -132,7 +141,7 @@ func ensureDotnetRuntime(opts Options, projectDir string) {
 	if err != nil {
 		return
 	}
-	if err := os.WriteFile(settingsPath, append(encoded, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(settingsPath, append(encoded, '\n'), 0o600); err != nil {
 		opts.Log.Warn("Could not update " + settingsPath + ": " + err.Error())
 	}
 }

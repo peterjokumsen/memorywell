@@ -175,6 +175,10 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
 	}
+	if err := rc.Config.Validate(); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
 	return teardown.Run(ctx, teardown.Options{
 		Config:     rc.Config,
 		Log:        rc.Logger,
@@ -252,11 +256,15 @@ func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if len(positional) > 0 {
 		target = positional[0]
 	}
-	if *clearCache {
-		_ = os.Remove(rc.Config.PublishCachePath())
-	}
 	if *dryRun {
 		rc.Logger.SetDryRun(true)
+	}
+	if err := rc.Config.Validate(); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	if *clearCache && !rc.Logger.DryRun() {
+		_ = os.Remove(rc.Config.PublishCachePath())
 	}
 	return publish.Run(ctx, publish.Options{
 		Config:      rc.Config,
@@ -424,15 +432,15 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if len(positional) > 0 {
 		target = positional[0]
 	}
-	if *clearCache {
-		_ = os.Remove(rc.Config.ProvisionCachePath())
-		_ = os.Remove(rc.Config.PublishCachePath())
-	}
 	if *dryRun {
 		rc.Logger.SetDryRun(true)
 	}
 	if *yes {
 		rc.Yes = true
+	}
+	if *clearCache && !rc.Logger.DryRun() {
+		_ = os.Remove(rc.Config.ProvisionCachePath())
+		_ = os.Remove(rc.Config.PublishCachePath())
 	}
 
 	sub := deploy.New(rc.Az, rc.Logger)
@@ -481,63 +489,78 @@ func provisionMenu(rc *RunContext) []string {
 	}
 }
 
-func seedCommand(ctx context.Context, rc *RunContext) int {
-	cfg := rc.Config
-	cosmos, err := seed.NewCosmosStore(cfg.CosmosEndpoint, cfg.CosmosDatabase)
+type seedStores struct {
+	cosmos   *seed.CosmosClientStore
+	secrets  seed.SecretStore
+	postgres *seed.PostgresConnection
+}
+
+func (s *seedStores) close(ctx context.Context) {
+	_ = s.postgres.Close(ctx)
+	s.cosmos.Close()
+}
+
+func openSeedStores(ctx context.Context, rc *RunContext) (*seedStores, int) {
+	cosmos, err := seed.NewCosmosStore(rc.Config.CosmosEndpoint, rc.Config.CosmosDatabase)
 	if err != nil {
 		rc.Logger.Error(err.Error())
-		return 1
+		return nil, 1
 	}
-	defer cosmos.Close()
-	vault, err := seed.NewKeyVaultStore(cfg.VaultName)
+	vault, err := seed.NewKeyVaultStore(rc.Config.VaultName)
 	if err != nil {
+		cosmos.Close()
 		rc.Logger.Error(err.Error())
-		return 1
+		return nil, 1
 	}
 	dsn, err := vault.Secret(ctx, seed.SecretPostgres)
 	if err != nil {
+		cosmos.Close()
 		rc.Logger.Error("Could not resolve " + seed.SecretPostgres + ": " + err.Error())
-		return 1
+		return nil, 1
 	}
 	pg, err := seed.NewPostgresConnection(ctx, dsn)
 	if err != nil {
+		cosmos.Close()
+		rc.Logger.Error(err.Error())
+		return nil, 1
+	}
+	return &seedStores{cosmos: cosmos, secrets: vault, postgres: pg}, 0
+}
+
+func seedCommand(ctx context.Context, rc *RunContext) int {
+	if rc.Logger.DryRun() {
+		rc.Logger.Error("seed does not support --dry-run: it writes to Cosmos DB and PostgreSQL.")
+		return 2
+	}
+	if err := rc.Config.ValidateBaseName(); err != nil {
 		rc.Logger.Error(err.Error())
 		return 1
 	}
-	defer pg.Close(ctx)
+	stores, code := openSeedStores(ctx, rc)
+	if stores == nil {
+		return code
+	}
+	defer stores.close(ctx)
 	return seed.Run(ctx, seed.Options{
-		Config: cfg, Log: rc.Logger, Secrets: vault, Cosmos: cosmos, Postgres: pg,
+		Config: rc.Config, Log: rc.Logger, Secrets: stores.secrets,
+		Cosmos: stores.cosmos, Postgres: stores.postgres,
 	})
 }
 
 func verifySeedCommand(ctx context.Context, rc *RunContext) int {
-	cfg := rc.Config
-	cosmos, err := seed.NewCosmosStore(cfg.CosmosEndpoint, cfg.CosmosDatabase)
-	if err != nil {
+	if err := rc.Config.ValidateBaseName(); err != nil {
 		rc.Logger.Error(err.Error())
 		return 1
 	}
-	defer cosmos.Close()
-	vault, err := seed.NewKeyVaultStore(cfg.VaultName)
-	if err != nil {
-		rc.Logger.Error(err.Error())
-		return 1
+	stores, code := openSeedStores(ctx, rc)
+	if stores == nil {
+		return code
 	}
-	dsn, err := vault.Secret(ctx, seed.SecretPostgres)
-	if err != nil {
-		rc.Logger.Error("Could not resolve " + seed.SecretPostgres + ": " + err.Error())
-		return 1
-	}
-	pg, err := seed.NewPostgresConnection(ctx, dsn)
-	if err != nil {
-		rc.Logger.Error(err.Error())
-		return 1
-	}
-	defer pg.Close(ctx)
+	defer stores.close(ctx)
 	return verifyseed.Run(ctx, verifyseed.Options{
 		Log:           rc.Logger,
-		Cosmos:        cosmos,
-		Postgres:      pg,
+		Cosmos:        stores.cosmos,
+		Postgres:      stores.postgres,
 		MemoryID:      seed.MemoryID,
 		HouseholdID:   seed.HouseholdID,
 		ChronicleIDs:  seed.ChronicleIDs,

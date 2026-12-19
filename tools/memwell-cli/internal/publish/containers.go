@@ -138,6 +138,10 @@ func updateOneApp(ctx context.Context, opts Options, entry containerEntry, image
 	if entry.BrunoVar == "" {
 		return false
 	}
+	if opts.Log.DryRun() {
+		opts.Log.Info("  (dry-run) Bruno " + entry.BrunoVar + " -> https://" + fqdn)
+		return false
+	}
 	if !fileExists(brunoDevEnv) {
 		opts.Log.Warn("  Bruno dev environment not found")
 		return false

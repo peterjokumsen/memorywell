@@ -31,7 +31,7 @@ func Load(path string) map[string]Entry {
 	if err != nil {
 		return entries
 	}
-	if err := json.Unmarshal(data, &entries); err != nil {
+	if err := json.Unmarshal(data, &entries); err != nil || entries == nil {
 		return map[string]Entry{}
 	}
 	return entries

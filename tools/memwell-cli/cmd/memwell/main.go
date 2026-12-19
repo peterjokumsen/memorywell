@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cli"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
@@ -27,6 +28,7 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader) int {
 	}
 
 	logger := log.NewFromEnv(cfg.Root, stderr, stdout)
+	logger.SetVerbose(hasFlag(args, "--verbose"))
 	dryRun := hasFlag(args, "--dry-run")
 	logger.SetDryRun(dryRun)
 
@@ -41,7 +43,9 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader) int {
 		Yes:     hasFlag(args, "-y", "--yes", "--non-interactive", "--ci"),
 		Version: version,
 	}
-	return cli.Run(context.Background(), rc, args)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return cli.Run(ctx, rc, args)
 }
 
 func hasFlag(args []string, names ...string) bool {

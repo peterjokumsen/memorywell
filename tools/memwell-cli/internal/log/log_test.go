@@ -303,3 +303,36 @@ func TestInitCommandLogUnwritableRoot(t *testing.T) {
 		t.Fatalf("run log path = %q", logger.RunLogPath())
 	}
 }
+
+func TestFormatCommandRedactsSecrets(t *testing.T) {
+	got := FormatCommand([]string{
+		"az", "deployment", "sub", "create",
+		"postgresAdministratorPassword=hunter2",
+		"--deployment-token", "swa-token",
+		"--client-secret=abc",
+		"postgresConnKey=postgres",
+	})
+	for _, secret := range []string{"hunter2", "swa-token", "abc"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("secret %q leaked in %q", secret, got)
+		}
+	}
+	if !strings.Contains(got, "postgresConnKey=postgres") {
+		t.Errorf("non-secret value was redacted: %q", got)
+	}
+	if strings.Count(got, "***") != 3 {
+		t.Errorf("expected 3 redactions: %q", got)
+	}
+}
+
+func TestGitHubEscapesWorkflowCommands(t *testing.T) {
+	logger, buf := newTestLogger(t, FormatGitHub)
+	logger.Error("line one\n::warning::injected%0A")
+	out := buf.String()
+	if strings.Contains(out, "\n::warning::") {
+		t.Fatalf("newline not escaped: %q", out)
+	}
+	if !strings.Contains(out, "line one%0A::warning::injected%250A") {
+		t.Fatalf("output = %q", out)
+	}
+}

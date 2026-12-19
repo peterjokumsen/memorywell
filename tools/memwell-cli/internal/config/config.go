@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -95,6 +96,21 @@ func FromEnv(root string, env map[string]string) Config {
 	}
 }
 
+// baseNamePattern is the Azure-safe naming rule also enforced by
+// `generate-env`.
+var baseNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+// ValidateBaseName checks the name used to build resource names and URLs.
+func (c Config) ValidateBaseName() error {
+	if c.BaseName == "" {
+		return fmt.Errorf("BASE_NAME is not set (copy .env.example to .env and fill it in)")
+	}
+	if !baseNamePattern.MatchString(c.BaseName) {
+		return fmt.Errorf("invalid BASE_NAME %q (lowercase letters, digits and '-' only)", c.BaseName)
+	}
+	return nil
+}
+
 // Validate reports the configuration a mutating command cannot run without.
 func (c Config) Validate() error {
 	var missing []string
@@ -110,7 +126,7 @@ func (c Config) Validate() error {
 			strings.Join(missing, ", "),
 		)
 	}
-	return nil
+	return c.ValidateBaseName()
 }
 
 // DerivedEnv returns the exported variables the bash scripts relied on, for

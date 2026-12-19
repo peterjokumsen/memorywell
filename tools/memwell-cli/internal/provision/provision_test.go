@@ -152,7 +152,7 @@ func TestDeploymentNameMintsAndCaches(t *testing.T) {
 	opts, _, _ := newProvisionOptions(t)
 	opts.setDefaults()
 	name := opts.deploymentName(context.Background())
-	if name != "mw-d-abc123" {
+	if !strings.HasPrefix(name, "mw-d-") || len(name) != 11 {
 		t.Fatalf("name = %q", name)
 	}
 	data, err := os.ReadFile(opts.Config.DeploymentCachePath())
@@ -162,8 +162,8 @@ func TestDeploymentNameMintsAndCaches(t *testing.T) {
 	if again := opts.deploymentName(context.Background()); again != name {
 		t.Fatalf("second call = %q", again)
 	}
-	if captures := opts.Az.(*az.Fake).Captured(); len(captures) != 1 {
-		t.Fatalf("captures = %d, want one openssl call", len(captures))
+	if captures := opts.Az.(*az.Fake).Captured(); len(captures) != 0 {
+		t.Fatalf("captures = %d, want none", len(captures))
 	}
 }
 
@@ -601,5 +601,36 @@ func TestSplitFieldsPadsMissing(t *testing.T) {
 	fields := splitFields("a\tb", 4)
 	if len(fields) != 4 || fields[0] != "a" || fields[1] != "b" || fields[2] != "" {
 		t.Fatalf("fields = %v", fields)
+	}
+}
+
+func TestCurlClientIPRejectsInvalid(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	t.Setenv("CLIENT_IP", "")
+	opts.Az = &az.Fake{Handler: func(az.Command) az.Result { return az.Result{Stdout: "<html>error</html>\n"} }}
+	if got := opts.curlClientIP(context.Background()); got != "" {
+		t.Fatalf("got = %q", got)
+	}
+	if !strings.Contains(buf.String(), "valid client IP") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestLoadOutputsPreservesCorruptFile(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	path := opts.Config.OutputsPath()
+	if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outputs := opts.loadOutputs()
+	if len(outputs.Foundation) != 0 {
+		t.Fatalf("outputs = %+v", outputs)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("the corrupt file should have been moved aside")
+	}
+	matches, _ := filepath.Glob(path + ".corrupt-*")
+	if len(matches) != 1 {
+		t.Fatalf("backup files = %v", matches)
 	}
 }

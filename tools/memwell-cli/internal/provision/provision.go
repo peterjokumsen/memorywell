@@ -5,8 +5,11 @@ package provision
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,11 +174,16 @@ func (o *Options) deploymentName(ctx context.Context) string {
 		}
 	}
 	if state.name == "" {
-		result := o.Az.Capture(ctx, az.Cmd("openssl", "rand", "-hex", "3"), true)
-		random := strings.TrimSpace(result.Stdout)
-		state.name = "mw-d-" + random
-		_ = os.MkdirAll(filepath.Dir(cachePath), 0o700)
-		_ = os.WriteFile(cachePath, []byte(state.name), 0o644)
+		var random [3]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			o.Log.Error("Could not generate a deployment name: " + err.Error())
+			return ""
+		}
+		state.name = "mw-d-" + hex.EncodeToString(random[:])
+		if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+			o.Log.Warn("Could not create the deployment cache directory: " + err.Error())
+		}
+		_ = os.WriteFile(cachePath, []byte(state.name), 0o600)
 	}
 	_ = os.Setenv("DEPLOYMENT_NAME", state.name)
 	return state.name
@@ -195,8 +203,16 @@ func (o *Options) sharedDeploymentName() string {
 }
 
 func (o *Options) loadOutputs() *config.Outputs {
-	outputs, err := config.LoadOutputs(o.Config.OutputsPath())
+	path := o.Config.OutputsPath()
+	outputs, err := config.LoadOutputs(path)
 	if err != nil {
+		o.Log.Error("Malformed outputs file " + path + ": " + err.Error())
+		if !o.Log.DryRun() {
+			corrupt := fmt.Sprintf("%s.corrupt-%s", path, o.Now().UTC().Format("20060102-150405"))
+			if renameErr := os.Rename(path, corrupt); renameErr == nil {
+				o.Log.Warn("Moved the unreadable file to " + corrupt + "; starting with empty outputs.")
+			}
+		}
 		return &config.Outputs{}
 	}
 	return outputs
@@ -274,8 +290,15 @@ func (o *Options) curlClientIP(ctx context.Context) string {
 	if ip := o.Lookup("CLIENT_IP"); ip != "" {
 		return ip
 	}
-	result := o.Az.Capture(ctx, az.Cmd("curl", "-s", "https://ifconfig.me"), false)
-	return strings.TrimSpace(result.Stdout)
+	requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	result := o.Az.Capture(requestCtx, az.Cmd("curl", "-s", "https://ifconfig.me"), false)
+	ip := strings.TrimSpace(result.Stdout)
+	if net.ParseIP(ip) == nil {
+		o.Log.Warn("Could not determine a valid client IP; the Postgres firewall rule will be empty.")
+		return ""
+	}
+	return ip
 }
 
 func (o *Options) grantKVWriteAccess(ctx context.Context, rgScope string) {
