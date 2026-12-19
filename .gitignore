@@ -261,3 +261,4 @@ logs/
 .github/skills
 .github/agents
 .github/prompts
+!tools/memwell-cli/internal/coverage/
