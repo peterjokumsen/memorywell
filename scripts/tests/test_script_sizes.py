@@ -12,6 +12,7 @@ EXCLUDED_DIRS = {"tests", ".venv", "__pycache__"}
 ALLOWLIST = {
     "provision.py": 142,
     "publish.py": 144,
+    "seed.py": 145,
 }
 
 

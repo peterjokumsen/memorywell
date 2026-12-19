@@ -1,9 +1,12 @@
-"""Console printers, grouping, run-log append and command-log initialization."""
+"""High-level logging: records in, configured sinks out.
+
+This module owns the public printers and the orchestration around them. How a
+record is rendered lives in :mod:`_log.backends`; where it goes lives in
+:mod:`_log.sinks`. Mutable runtime state stays in :mod:`_log.state`.
+"""
 
 from __future__ import annotations
 
-import os
-import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,86 +16,20 @@ try:  # Imported as part of the ``scripts`` namespace package.
 except ImportError:  # Imported with ``scripts/`` on sys.path.
     from _common import ROOT
 
-from .config import (
-    _BLUE,
-    _BOLD,
-    _CYAN,
-    _DIM,
-    _GREEN,
-    _RED,
-    _RESET,
-    _YELLOW,
-    CI,
-    COLOR,
-    IS_TTY,
-    LOG_FORMAT,
-    RICH_AVAILABLE,
-    RICH_CONSOLE,
-    UNICODE,
-    VERBOSE,
-    is_github,
-)
+from . import config
+from .backends import Record, select_backend
+from .config import CI, LOG_FORMAT, VERBOSE
+from .sinks import RunLogFileSink, default_sinks
 from .state import (
     action_depth,
-    action_detail_started,
-    action_is_group,
     group_depth,
     pop_action,
     pop_group,
     push_action,
     push_group,
     run_log_path,
-    set_action_detail_started,
-    set_action_is_group,
     set_log_paths,
 )
-
-
-def _now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _status_marker(kind: str) -> str:
-    if UNICODE:
-        markers = {
-            "step": "▶",
-            "success": "✓",
-            "warn": "⚠",
-            "error": "✗",
-            "info": "ℹ",
-            "debug": "·",
-        }
-        return markers.get(kind, "•")
-    markers = {
-        "step": "==>",
-        "success": "OK:",
-        "warn": "WARN:",
-        "error": "ERROR:",
-        "info": "INFO:",
-        "debug": "DEBUG:",
-    }
-    return markers.get(kind, "-")
-
-
-def _loading_marker() -> str:
-    if UNICODE:
-        return "⠋"
-    return "..."
-
-
-def _action_indent() -> str:
-    return "  " * action_depth()
-
-
-class _Action:
-    def __init__(self) -> None:
-        self.failed = False
-
-    def fail(self) -> None:
-        self.failed = True
-
-    def succeed(self) -> None:
-        self.failed = False
 
 
 def _ensure_parent(path: str) -> None:
@@ -101,15 +38,8 @@ def _ensure_parent(path: str) -> None:
 
 
 def _append_run_log(section: str, data: str) -> None:
-    path = run_log_path()
-    if not path or not data:
-        return
-    _ensure_parent(path)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(f"\n[{_now()}] --- {section} ---\n")
-        if not data.endswith("\n"):
-            data = data + "\n"
-        f.write(data)
+    """Append a raw section to the run log (kept for existing call sites)."""
+    RunLogFileSink().append(section, data)
 
 
 def init_command_log(name: str) -> None:
@@ -124,160 +54,77 @@ def init_command_log(name: str) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
     path = str(log_dir / f"{stamp}-{name}.log")
     set_log_paths(path)
-    os.environ["RUN_LOG"] = path
-    os.environ["COMMAND_LOG"] = path
-    os.environ["STDOUT_LOG"] = path
-    os.environ["STDERR_LOG"] = path
     _ensure_parent(path)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(f"=== MemoryWell run log: {name} ===\n")
-        f.write(f"started: {_now()}\n")
-        f.write(f"LOG_FORMAT: {LOG_FORMAT}\n")
-        f.write(f"CI: {CI}\n")
-        f.write(f"VERBOSE: {VERBOSE}\n")
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(f"=== MemoryWell run log: {name} ===\n")
+        handle.write(f"started: {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}\n")
+        handle.write(f"LOG_FORMAT: {LOG_FORMAT}\n")
+        handle.write(f"CI: {CI}\n")
+        handle.write(f"VERBOSE: {VERBOSE}\n")
     if VERBOSE:
         info(f"Logs: {path}")
 
 
-def _write_console(msg: str, *, stream=None) -> None:
-    if stream is None:
-        stream = sys.stderr
-    if RICH_AVAILABLE and RICH_CONSOLE is not None and not CI and IS_TTY and COLOR:
-        try:
-            RICH_CONSOLE.print(msg)
-            return
-        except Exception:
-            pass
-    print(msg, file=stream)
+def _emit(record: Record) -> None:
+    for sink in default_sinks():
+        sink.emit(record)
+
+
+def _record(kind: str, message: str) -> Record:
+    return Record(kind, message, group_depth(), action_depth())
 
 
 def _log_stderr(msg: str) -> None:
-    depth = group_depth()
-    if (not CI) and depth > 0:
-        msg = ("  " * depth) + msg
-    _write_console(msg, stream=sys.stderr)
+    """Write a raw line to stderr, preserving group indentation locally."""
+    select_backend().emit(Record("raw", msg, group_depth()))
+
+
+def _action_indent() -> str:
+    return "  " * action_depth()
 
 
 def step(msg: str) -> None:
-    if is_github():
-        line = f"##[group]{msg}"
-        print(line, file=sys.stderr)
-        _append_run_log("step", line)
-    else:
-        marker = _status_marker("step")
-        if action_depth() > 0:
-            _log_stderr(f"{_action_indent()}{_DIM}│{_RESET} {_CYAN}{_BOLD}{marker}{_RESET} {msg}")
-        else:
-            _log_stderr(f"{_CYAN}{_BOLD}{marker}{_RESET} {msg}")
-        _append_run_log("step", f"{marker} {msg}")
+    _emit(_record("step", msg))
 
 
 def info(msg: str) -> None:
-    if is_github():
-        print(msg, file=sys.stderr)
-        _append_run_log("info", msg)
-        return
-    if action_depth() > 0:
-        _log_stderr(f"{_action_indent()}{_DIM}│{_RESET} {msg}")
-        _append_run_log("info", msg)
-        return
-    marker = _status_marker("info")
-    if UNICODE:
-        _log_stderr(f"{_BLUE}{marker}{_RESET} {msg}")
-    else:
-        _log_stderr(msg)
-    _append_run_log("info", msg)
+    _emit(_record("info", msg))
 
 
 def success(msg: str) -> None:
-    if is_github():
-        line = f"::notice::{msg}"
-        print(line, file=sys.stderr)
-        _append_run_log("success", line)
-    else:
-        marker = _status_marker("success")
-        if action_depth() > 0:
-            _log_stderr(f"{_action_indent()}{_DIM}│{_RESET} {_GREEN}{_BOLD}{marker}{_RESET} {msg}")
-        else:
-            _log_stderr(f"{_GREEN}{_BOLD}{marker}{_RESET} {msg}")
-        _append_run_log("success", f"{marker} {msg}")
+    _emit(_record("success", msg))
 
 
 def warn(msg: str) -> None:
-    if is_github():
-        line = f"::warning::{msg}"
-        print(line, file=sys.stderr)
-        _append_run_log("warn", msg)
-        return
-    if action_depth() > 0:
-        _log_stderr(f"{_action_indent()}{_YELLOW}│{_RESET} {msg}")
-        _append_run_log("warn", msg)
-        return
-    marker = _status_marker("warn")
-    _log_stderr(f"{_YELLOW}{_BOLD}{marker}{_RESET} {msg}")
-    _append_run_log("warn", msg)
+    _emit(_record("warn", msg))
 
 
 def error(msg: str) -> None:
-    if is_github():
-        line = f"::error::{msg}"
-        print(line, file=sys.stderr)
-    else:
-        marker = _status_marker("error")
-        if action_depth() > 0:
-            _log_stderr(f"{_action_indent()}{_DIM}│{_RESET} {_RED}{_BOLD}{marker}{_RESET} {msg}")
-        else:
-            _log_stderr(f"{_RED}{_BOLD}{marker}{_RESET} {msg}")
-    _append_run_log("error", msg)
+    _emit(_record("error", msg))
 
 
 def debug(msg: str) -> None:
-    if is_github():
-        line = f"::debug::{msg}"
-        print(line, file=sys.stderr)
-        if VERBOSE:
-            _append_run_log("debug", msg)
-        return
-    if action_depth() > 0:
-        _log_stderr(f"{_action_indent()}{_DIM}│{_RESET} {msg}")
-        if VERBOSE:
-            _append_run_log("debug", msg)
-        return
-    marker = _status_marker("debug")
-    _log_stderr(f"{_DIM}{marker}{_RESET} {msg}")
-    if VERBOSE:
-        _append_run_log("debug", msg)
+    _emit(_record("debug", msg))
 
 
 def group(msg: str) -> None:
-    if is_github():
-        line = f"##[group]{msg}"
-        print(line, file=sys.stderr)
-        _append_run_log("group", line)
-    else:
-        _log_stderr(f"--- {msg} ---")
+    _emit(_record("group", msg))
+    if not config.is_github():
         push_group()
-        _append_run_log("group", msg)
 
 
 def endgroup() -> None:
-    if is_github():
-        print("::endgroup::", file=sys.stderr)
-        _append_run_log("endgroup", "")
-    else:
+    if not config.is_github():
         pop_group()
-        _log_stderr("---")
-        _append_run_log("endgroup", "")
+    _emit(_record("endgroup", ""))
 
 
 def summary(msg: str) -> None:
-    gh = os.environ.get("GITHUB_STEP_SUMMARY")
-    if gh:
-        Path(gh).parent.mkdir(parents=True, exist_ok=True)
-        with open(gh, "a", encoding="utf-8") as f:
-            f.write(msg + "\n")
-    _log_stderr(msg)
-    _append_run_log("summary", msg)
+    _emit(_record("summary", msg))
+
+
+def section(title: str) -> None:
+    info(f"\n{title}")
 
 
 def log_vars(*pairs: str) -> None:
@@ -293,42 +140,33 @@ def log_vars(*pairs: str) -> None:
         info(line)
 
 
-def progress(msg: str) -> None:
-    info(msg)
-
-
 @contextmanager
 def spinner(msg: str):
-    if RICH_AVAILABLE and RICH_CONSOLE is not None and not CI and IS_TTY and COLOR:
+    status = None
+    if config.rich_active():
         try:
-            with RICH_CONSOLE.status(msg, spinner="dots"):
-                yield
-            return
+            status = config.RICH_CONSOLE.status(msg, spinner="dots")
         except Exception:
-            pass
+            status = None
+    if status is not None:
+        with status:
+            yield
+        return
     info(msg)
     yield
 
 
 @contextmanager
 def action(msg: str, group: bool = True):
-    """Show a loading line that resolves to a result icon on completion."""
-    prev_detail = action_detail_started()
-    prev_group = action_is_group()
-    header_indent = _action_indent()
+    """Show a header line that resolves to an error marker on failure."""
+    # ``group`` is kept for call-site compatibility; grouping is the caller's job.
+    del group
+    _emit(_record("action", msg))
     push_action()
-    set_action_detail_started(False)
-    set_action_is_group(True)
-    act = _Action()
-    header = f"{header_indent}{_DIM}▼{_RESET} {msg}"
     try:
-        _log_stderr(header)
-        yield act
+        yield
     except BaseException:
-        _log_stderr(f"{_action_indent()}{_RED}{_BOLD}{_status_marker('error')}{_RESET} {msg}")
-        _append_run_log("error", f"{_status_marker('error')} {msg}")
+        _emit(_record("action_error", msg))
         raise
     finally:
         pop_action()
-        set_action_detail_started(prev_detail)
-        set_action_is_group(prev_group)

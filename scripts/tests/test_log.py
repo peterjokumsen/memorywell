@@ -32,6 +32,7 @@ def test_all_human_messages_go_to_stderr(capsys):
     assert "e" in captured.err
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_no_color_disables_color(monkeypatch):
     monkeypatch.setenv("NO_COLOR", "1")
     log = import_log()
@@ -40,6 +41,7 @@ def test_no_color_disables_color(monkeypatch):
     assert log._GREEN == ""
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_ci_mode_uses_annotations(capsys, monkeypatch):
     monkeypatch.setenv("LOG_FORMAT", "github")
     log = import_log()
@@ -61,12 +63,6 @@ def test_init_command_log_creates_single_file(tmp_path, monkeypatch):
     log.init_command_log("testrun")
     path = log.run_log_path()
     assert path
-    assert log.log_paths() == {
-        "run_log": path,
-        "command_log": path,
-        "stdout_log": path,
-        "stderr_log": path,
-    }
     from pathlib import Path as _P
 
     assert _P(path).is_file()
@@ -118,6 +114,13 @@ def test_spinner_context_manager(capsys):
     assert "working" in err
 
 
+def test_spinner_propagates_body_exception():
+    log = import_log()
+    with pytest.raises(RuntimeError, match="boom"):
+        with log.spinner("working"):
+            raise RuntimeError("boom")
+
+
 def test_progress_wait_context_manager(capsys):
     log = import_log()
     with log.progress_wait("waiting"):
@@ -134,18 +137,18 @@ def test_progress_steps_context_manager(capsys):
     assert "stepping" in err
 
 
-def test_progress_line(capsys):
-    log = import_log()
-    log.progress("step 1")
-    assert "step 1" in capsys.readouterr().err
-
-
 def test_summary_writes_step_summary(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "sum.md"))
     log = import_log()
     log.summary("hello summary")
     assert "hello summary" in (tmp_path / "sum.md").read_text()
     assert "hello summary" in capsys.readouterr().err
+
+
+def test_section_is_available_from_the_facade(capsys):
+    log = import_log()
+    log.section("Heading")
+    assert "Heading" in capsys.readouterr().err
 
 
 def test_run_capture_logs_output_only_to_combined_log(tmp_path, monkeypatch, capsys):
@@ -160,6 +163,7 @@ def test_run_capture_logs_output_only_to_combined_log(tmp_path, monkeypatch, cap
     assert "InstrumentationKey=secret" in Path(log.run_log_path()).read_text()
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_unknown_log_format_exits(monkeypatch, capsys):
     monkeypatch.setenv("LOG_FORMAT", "bogus")
     with pytest.raises(SystemExit) as excinfo:
@@ -179,6 +183,7 @@ def test_group_endgroup_indents_and_resets(capsys):
     assert "  nested" in err
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_group_endgroup_github(capsys, monkeypatch):
     monkeypatch.setenv("LOG_FORMAT", "github")
     log = import_log()
@@ -191,11 +196,10 @@ def test_group_endgroup_github(capsys, monkeypatch):
 
 def test_action_success_and_failure(capsys):
     log = import_log()
-    with log.action("ok action") as act:
-        act.succeed()
+    with log.action("ok action"):
+        pass
     with pytest.raises(RuntimeError):
-        with log.action("bad action") as act:
-            act.fail()
+        with log.action("bad action"):
             raise RuntimeError("boom")
     err = capsys.readouterr().err
     assert "ok action" in err
@@ -215,6 +219,7 @@ def test_printers_inside_action(capsys):
         assert text in err
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_debug_github_mode(capsys, monkeypatch):
     monkeypatch.setenv("LOG_FORMAT", "github")
     log = import_log()
@@ -222,6 +227,7 @@ def test_debug_github_mode(capsys, monkeypatch):
     assert "::debug::dbg" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("reimport_log")
 def test_debug_inside_action_and_verbose(monkeypatch, capsys):
     monkeypatch.setenv("VERBOSE", "1")
     log = import_log()
@@ -233,7 +239,7 @@ def test_debug_inside_action_and_verbose(monkeypatch, capsys):
 def test_status_markers_with_unicode(monkeypatch, capsys):
     import _log.console as console
 
-    monkeypatch.setattr(console, "UNICODE", True)
+    monkeypatch.setattr("_log.config.UNICODE", True)
     console.step("u step")
     console.info("u info")
     err = capsys.readouterr().err
@@ -251,11 +257,11 @@ def test_write_console_prefers_rich(monkeypatch):
         def print(self, msg):
             printed.append(msg)
 
-    monkeypatch.setattr(console, "RICH_AVAILABLE", True)
-    monkeypatch.setattr(console, "RICH_CONSOLE", FakeConsole())
+    monkeypatch.setattr("_log.config.RICH_AVAILABLE", True)
+    monkeypatch.setattr("_log.config.RICH_CONSOLE", FakeConsole())
     monkeypatch.setattr(console, "CI", False)
-    monkeypatch.setattr(console, "IS_TTY", True)
-    monkeypatch.setattr(console, "COLOR", True)
+    monkeypatch.setattr("_log.config.IS_TTY", True)
+    monkeypatch.setattr("_log.config.COLOR", True)
     log.info("rich message")
     assert printed == ["rich message"]
 
@@ -268,11 +274,11 @@ def test_write_console_falls_back_when_rich_fails(monkeypatch, capsys):
         def print(self, msg):
             raise RuntimeError("no tty")
 
-    monkeypatch.setattr(console, "RICH_AVAILABLE", True)
-    monkeypatch.setattr(console, "RICH_CONSOLE", BrokenConsole())
+    monkeypatch.setattr("_log.config.RICH_AVAILABLE", True)
+    monkeypatch.setattr("_log.config.RICH_CONSOLE", BrokenConsole())
     monkeypatch.setattr(console, "CI", False)
-    monkeypatch.setattr(console, "IS_TTY", True)
-    monkeypatch.setattr(console, "COLOR", True)
+    monkeypatch.setattr("_log.config.IS_TTY", True)
+    monkeypatch.setattr("_log.config.COLOR", True)
     log.info("fallback message")
     assert "fallback message" in capsys.readouterr().err
 
@@ -287,11 +293,11 @@ def test_spinner_rich_path(monkeypatch):
         def status(self, msg, spinner=None):
             return nullcontext()
 
-    monkeypatch.setattr(console, "RICH_AVAILABLE", True)
-    monkeypatch.setattr(console, "RICH_CONSOLE", FakeConsole())
+    monkeypatch.setattr("_log.config.RICH_AVAILABLE", True)
+    monkeypatch.setattr("_log.config.RICH_CONSOLE", FakeConsole())
     monkeypatch.setattr(console, "CI", False)
-    monkeypatch.setattr(console, "IS_TTY", True)
-    monkeypatch.setattr(console, "COLOR", True)
+    monkeypatch.setattr("_log.config.IS_TTY", True)
+    monkeypatch.setattr("_log.config.COLOR", True)
     with log.spinner("spin"):
         pass
 
@@ -304,11 +310,11 @@ def test_spinner_falls_back_when_rich_fails(monkeypatch, capsys):
         def status(self, msg, spinner=None):
             raise RuntimeError("no tty")
 
-    monkeypatch.setattr(console, "RICH_AVAILABLE", True)
-    monkeypatch.setattr(console, "RICH_CONSOLE", BrokenConsole())
+    monkeypatch.setattr("_log.config.RICH_AVAILABLE", True)
+    monkeypatch.setattr("_log.config.RICH_CONSOLE", BrokenConsole())
     monkeypatch.setattr(console, "CI", False)
-    monkeypatch.setattr(console, "IS_TTY", True)
-    monkeypatch.setattr(console, "COLOR", True)
+    monkeypatch.setattr("_log.config.IS_TTY", True)
+    monkeypatch.setattr("_log.config.COLOR", True)
     with log.spinner("fallback spin"):
         pass
     assert "fallback spin" in capsys.readouterr().err

@@ -8,12 +8,15 @@ This package splits into focused modules:
 
 - :mod:`_log.config` - env-derived immutable settings
 - :mod:`_log.state` - mutable runtime state, exposed only through accessors
+- :mod:`_log.backends` - presentation strategies (Rich, stdlib, GitHub Actions)
+- :mod:`_log.sinks` - record destinations (console, run log, step summary)
+- :mod:`_log.mocks` - dry-run mock response registry
 - :mod:`_log.console` - printers, grouping, run-log append, command-log init
 - :mod:`_log.progress_ui` - progress handles and context managers
 - :mod:`_log.commands` - command logging/execution and dry-run behavior
 
 This facade re-exports the stable API so existing ``from _log import ...``
-imports keep working. Mutable values (dry-run, run-log paths) are exposed only
+imports keep working. Mutable values (dry-run, run-log path) are exposed only
 through the accessors from :mod:`_log.state`.
 """
 
@@ -41,10 +44,6 @@ from .config import (
     COLOR,
     DRY_RUN_DELAY,
     IS_TTY,
-    LOG_FORMAT,
-    NO_COLOR,
-    RICH_AVAILABLE,
-    UNICODE,
 )
 from .console import (
     _append_run_log,
@@ -56,7 +55,7 @@ from .console import (
     info,
     init_command_log,
     log_vars,
-    progress,
+    section,
     spinner,
     step,
     success,
@@ -64,23 +63,13 @@ from .console import (
     warn,
 )
 from .progress_ui import progress_steps, progress_wait
-from .state import (
-    get_active_progress,
-    is_dry_run,
-    log_paths,
-    run_log_path,
-    set_dry_run,
-)
+from .state import get_active_progress, is_dry_run, run_log_path, set_dry_run
 
 __all__ = [
     "CI",
     "COLOR",
     "DRY_RUN_DELAY",
     "IS_TTY",
-    "LOG_FORMAT",
-    "NO_COLOR",
-    "RICH_AVAILABLE",
-    "UNICODE",
     # Private color codes kept importable for existing call sites (check.py).
     "_BLUE",
     "_BOLD",
@@ -103,10 +92,8 @@ __all__ = [
     "init_command_log",
     "is_dry_run",
     "log_cmd",
-    "log_paths",
     "log_vars",
     "next_step",
-    "progress",
     "progress_steps",
     "progress_wait",
     "run",
@@ -114,6 +101,7 @@ __all__ = [
     "run_hide_stderr",
     "run_log_path",
     "run_quiet",
+    "section",
     "set_dry_run",
     "spinner",
     "step",

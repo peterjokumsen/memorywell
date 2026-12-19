@@ -114,6 +114,13 @@ def test_null_progress_handle_is_inert():
     handle.remove_task(1)
 
 
+def test_progress_handles_are_substitutable():
+    from _log.progress_ui import ProgressHandle, _NullProgressHandle, _ProgressHandle
+
+    assert isinstance(_NullProgressHandle(), ProgressHandle)
+    assert isinstance(_ProgressHandle(_FakeProgress(), 1), ProgressHandle)
+
+
 def test_progress_wait_reuses_active_rich_handle():
     from _log import progress_ui, state
 
