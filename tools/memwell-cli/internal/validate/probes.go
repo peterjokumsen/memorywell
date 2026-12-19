@@ -253,13 +253,17 @@ func (p BFFProbe) Run() (int, int) {
 	code, body := 0, ""
 	for attempt := 1; attempt <= p.opts.attempts(); attempt++ {
 		code, body = p.opts.get("https://" + p.fqdn + "/api/openapi.json")
-		if code == 200 {
+		if code == 200 || code == http.StatusUnauthorized {
 			break
 		}
 		if attempt < p.opts.attempts() {
 			p.opts.Log.Warn(fmt.Sprintf("BFF: attempt %d/%d failed (HTTP %d); retrying...", attempt, p.opts.attempts(), code))
 			p.opts.sleep()
 		}
+	}
+	if code == http.StatusUnauthorized {
+		p.opts.Log.Success("BFF /api/openapi.json: HTTP 401 (auth-protected).")
+		return 0, 0
 	}
 	if code != 200 {
 		p.opts.Log.Error(fmt.Sprintf("BFF /api/openapi.json: HTTP %d after %d attempt(s).", code, p.opts.attempts()))
