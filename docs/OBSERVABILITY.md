@@ -12,7 +12,7 @@
   Application Insights resource. Other workbook and alert modules exist in
   `infra/modules/`; verify their wiring in the selected deployment template
   before assuming those resources are deployed.
-- `./memwell check logging` validates the shared logging backends and
+- `./tools/shims/memwell check logging` validates the shared logging backends and
   command-log behavior; it is not an application telemetry test.
 
 ## References
@@ -21,6 +21,6 @@
   `infra/modules/monitor.bicep`, and `infra/modules/appinsights.bicep`
 - Event and dead-letter behavior: [`EVENTS.md`](EVENTS.md)
 - Logging conventions: `tools/memwell-cli/internal/log/` and
-  `./memwell check logging` (self-check)
+  `./tools/shims/memwell check logging` (self-check)
 
 Use the active phase brief for observability work that is still planned.

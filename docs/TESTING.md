@@ -22,7 +22,7 @@ Coverage runs publish GitHub Actions artifacts (`coverage-*`) and write a
 Markdown summary to the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is
 collected for affected projects only and does not enforce minimum thresholds.
 
-Live Azure integration checks, including `./memwell verify-seed`, require
+Live Azure integration checks, including `./tools/shims/memwell verify-seed`, require
 credentials/resources and are not run in CI.
 
 ## Agent behavior

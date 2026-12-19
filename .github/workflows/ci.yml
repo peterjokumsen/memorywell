@@ -154,7 +154,7 @@ jobs:
       - name: Summarize .NET coverage
         if: always()
         run: |
-          ./memwell summarize-coverage --label ".NET" \
+          ./tools/shims/memwell summarize-coverage --label ".NET" \
             'backends/*/tests/TestResults/**/coverage.cobertura.xml' \
             'bffs/*/tests/TestResults/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY"
 
@@ -271,7 +271,7 @@ jobs:
       - name: Summarize web coverage
         if: always()
         run: |
-          ./memwell summarize-coverage --label "Web" \
+          ./tools/shims/memwell summarize-coverage --label "Web" \
             'apps/*/coverage/**/coverage-summary.json' \
             'libs/*/coverage/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
 
@@ -338,7 +338,7 @@ jobs:
       - name: Summarize agnostic coverage
         if: always()
         run: |
-          ./memwell summarize-coverage --label "Agnostic libs" \
+          ./tools/shims/memwell summarize-coverage --label "Agnostic libs" \
             'libs/*/coverage/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
 
   tools:
@@ -468,7 +468,7 @@ jobs:
         if: steps.bicep-build-cache.outputs.cache-hit != 'true'
         env:
           BICEP_MODE: bicep
-        run: ./validate bicep
+        run: ./tools/shims/validate bicep
 
       - name: Check bicep formatting
         if: steps.bicep-build-cache.outputs.cache-hit != 'true'
@@ -504,7 +504,7 @@ jobs:
           set -euo pipefail
           # Remaining bash: the cosmos emulator launcher and the
           # extensionless shims that exec the Go CLI.
-          for file in scripts/run-cosmos-emulator.sh memwell provision publish validate check teardown generate_env; do
+          for file in scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env; do
             echo "::group::bash -n $file"
             bash -n "$file"
             echo "::endgroup::"
@@ -514,11 +514,11 @@ jobs:
       - name: shellcheck
         run: |
           set -euo pipefail
-          shellcheck --severity=warning scripts/run-cosmos-emulator.sh memwell provision publish validate check teardown generate_env
+          shellcheck --severity=warning scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env
 
       # Logging self-check (Go CLI).
       - name: Logging self-check
-        run: ./check logging
+        run: ./tools/shims/check logging
 
   conformance:
     name: Conformance (boundaries & tags)

@@ -42,6 +42,6 @@ Mobile will use **React Native** in a later phase, consuming `@memorywell/ts-lib
 
 ## Deployment
 
-`./memwell publish web` deploys `web-shell` to Azure Static Web Apps (preserving
+`./tools/shims/memwell publish web` deploys `web-shell` to Azure Static Web Apps (preserving
 Easy Auth and `/api/*` BFF linking) and uploads each remote independently to
 Azure Blob Storage (`$web/remotes/<app>`). Set `PUBLISH_APPS` to deploy a subset.

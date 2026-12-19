@@ -17,8 +17,8 @@ may scale to zero.
   point invokes them before assuming an alert is deployed.
 
 The templates describe configuration, not the live state of every Azure
-environment. `./memwell publish web` deploys the frontend to Static Web Apps;
-`./memwell provision env` applies the environment Bicep templates.
+environment. `./tools/shims/memwell publish web` deploys the frontend to Static Web Apps;
+`./tools/shims/memwell provision env` applies the environment Bicep templates.
 
 ## Cost and safety guardrails
 
@@ -28,7 +28,7 @@ environment. `./memwell publish web` deploys the frontend to Static Web Apps;
 - The earlier **~$50–90/month while running** figure is a planning estimate,
   not measured or guaranteed current spend. Use Azure cost data and the budget
   alert for current estimates.
-- `./memwell teardown` is the teardown path between study sessions; follow
+- `./tools/shims/memwell teardown` is the teardown path between study sessions; follow
   `INFRASTRUCTURE.md` for its behavior and Key Vault purge options.
 - Keep secrets out of the repository. Use ignored local environment files and
   the configured Azure secret-management path for deployed resources.
@@ -39,4 +39,4 @@ environment. `./memwell publish web` deploys the frontend to Static Web Apps;
 - Key Vault and Storage now deny public network access by default (Azure
   services bypass), restricting public ingress.
 - Interactive developer Key Vault grants apply only in dev environments.
-- Use `./memwell cost` for month-to-date cost visibility.
+- Use `./tools/shims/memwell cost` for month-to-date cost visibility.

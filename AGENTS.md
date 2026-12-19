@@ -49,8 +49,8 @@ authoritative document rather than duplicating rules here.
 - **Go CLI (`tools/memwell-cli`):** `pnpm exec nx build memwell-cli`,
   `pnpm exec nx test memwell-cli`, `pnpm exec nx lint memwell-cli`,
   `pnpm exec nx run memwell-cli:test:coverage`
-- **Infra, Shell & Docs:** `./validate bicep`, `./check logging`,
-  `./cost`, `pnpm docs:dup`, `pre-commit run --all-files`
+- **Infra, Shell & Docs:** `./tools/shims/validate bicep`, `./tools/shims/check logging`,
+  `./tools/shims/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
 - **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`, `dev:api`,
   `dev:web`)
 

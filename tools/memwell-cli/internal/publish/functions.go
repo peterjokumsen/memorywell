@@ -82,7 +82,7 @@ func checkFunctionApp(ctx context.Context, opts Options) int {
 	state := trim(app.Stdout)
 	if app.ExitCode != 0 || state == "" {
 		opts.Log.Error("Function App " + opts.Config.FunctionAppName + " not found in " + opts.Config.RGName + ".")
-		opts.Log.Error("Deploy the infrastructure first: memwell provision env --bicep-only")
+		opts.Log.Error("Deploy the infrastructure first: ./tools/shims/memwell provision env --bicep-only")
 		return 1
 	}
 	opts.Log.Success("Function App state: " + state)

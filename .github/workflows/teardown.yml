@@ -138,7 +138,7 @@ jobs:
           if [[ "$DELETE_SHARED" == "1" ]]; then
             flags+=(--shared)
           fi
-          ./teardown "${flags[@]}"
+          ./tools/shims/teardown "${flags[@]}"
 
       - name: Show what would be deleted (dry run)
         if: steps.config.outputs.dry_run == '1'
@@ -195,7 +195,7 @@ jobs:
           report_state() {
             local rc=0
             echo "--- state of $rg_name ---"
-            ./check state --rg "$rg_name" --summary || rc=$?
+            ./tools/shims/check state --rg "$rg_name" --summary || rc=$?
             case "$rc" in
               0) echo "--- $rg_name is gone ---" ;;
               1) echo "--- still draining: some resources are not Succeeded ---" ;;

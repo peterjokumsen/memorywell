@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # MemoryWell automation CLI. Builds tools/memwell-cli on first use.
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$BIN_DIR/../.." && pwd)"
 BIN="$ROOT/tools/memwell-cli/dist/memwell"
 if [[ ! -x "$BIN" ]]; then
     if ! command -v go >/dev/null 2>&1; then

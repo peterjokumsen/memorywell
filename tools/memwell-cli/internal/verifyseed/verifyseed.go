@@ -122,7 +122,7 @@ func (v *verifier) verifyMemory(ctx context.Context) bool {
 		v.bad("could not read memory: " + err.Error())
 		return false
 	}
-	v.check(fmt.Sprintf("memory %s exists", v.opts.MemoryID), len(memory) > 0, "run memwell seed first")
+	v.check(fmt.Sprintf("memory %s exists", v.opts.MemoryID), len(memory) > 0, "run ./tools/shims/memwell seed first")
 	alias, _ := memory["aliasAtWriteTime"].(string)
 	v.check("memory snapshots aliasAtWriteTime", alias != "", fmt.Sprintf("aliasAtWriteTime=%q", alias))
 

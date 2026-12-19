@@ -222,7 +222,7 @@ func reportCreated(opts Options, values resolvedValues) {
 	} else {
 		opts.Log.Info("  DEVELOPER_OBJECT_ID=" + values.developerOID)
 	}
-	opts.Log.Info("Next: memwell provision")
+	opts.Log.Info("Next: ./tools/shims/memwell provision")
 }
 
 func missingKeys(example string) []string {
