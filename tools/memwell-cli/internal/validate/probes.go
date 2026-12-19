@@ -193,34 +193,45 @@ func (p APIProbe) Run() (int, int) {
 	}
 	failures := 0
 	for _, path := range []string{"/health", "/ready"} {
-		code, body := 0, ""
-		for attempt := 1; attempt <= p.opts.attempts(); attempt++ {
-			code, body = p.opts.get("https://" + p.fqdn + path)
-			if code == 200 {
-				break
-			}
-			if attempt < p.opts.attempts() {
-				p.opts.Log.Warn(fmt.Sprintf("API %s: attempt %d/%d failed (HTTP %d); retrying...", path, attempt, p.opts.attempts(), code))
-				p.opts.sleep()
-			}
-		}
-		if code != 200 {
-			p.opts.Log.Error(fmt.Sprintf("API %s: HTTP %d after %d attempt(s).", path, code, p.opts.attempts()))
-			failures++
-			continue
-		}
-		var payload struct {
-			Status string `json:"status"`
-		}
-		_ = json.Unmarshal([]byte(body), &payload)
-		if payload.Status == "ok" {
-			p.opts.Log.Success("API " + path + ": HTTP 200 (status=ok).")
-		} else {
-			p.opts.Log.Error("API " + path + ": HTTP 200 but status=" + orMissing(payload.Status) + ".")
+		if !p.checkEndpoint(path) {
 			failures++
 		}
 	}
 	return failures, 0
+}
+
+// checkEndpoint requests one API path and validates its status payload.
+func (p APIProbe) checkEndpoint(path string) bool {
+	code, body := p.requestWithRetries(path)
+	if code != 200 {
+		p.opts.Log.Error(fmt.Sprintf("API %s: HTTP %d after %d attempt(s).", path, code, p.opts.attempts()))
+		return false
+	}
+	var payload struct {
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal([]byte(body), &payload)
+	if payload.Status == "ok" {
+		p.opts.Log.Success("API " + path + ": HTTP 200 (status=ok).")
+		return true
+	}
+	p.opts.Log.Error("API " + path + ": HTTP 200 but status=" + orMissing(payload.Status) + ".")
+	return false
+}
+
+func (p APIProbe) requestWithRetries(path string) (int, string) {
+	code, body := 0, ""
+	for attempt := 1; attempt <= p.opts.attempts(); attempt++ {
+		code, body = p.opts.get("https://" + p.fqdn + path)
+		if code == 200 {
+			break
+		}
+		if attempt < p.opts.attempts() {
+			p.opts.Log.Warn(fmt.Sprintf("API %s: attempt %d/%d failed (HTTP %d); retrying...", path, attempt, p.opts.attempts(), code))
+			p.opts.sleep()
+		}
+	}
+	return code, body
 }
 
 // BFFProbe validates the BFF OpenAPI document.

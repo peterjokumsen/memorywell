@@ -162,38 +162,13 @@ func collectContainers(opts Options, only []string) (*containerSet, bool) {
 	seen := map[string]bool{}
 	set := &containerSet{}
 	for _, manifest := range manifests {
-		containerDir := filepath.Dir(manifest)
-		name := filepath.Base(containerDir)
-		data, err := os.ReadFile(manifest)
-		if err != nil {
-			opts.Log.Error("could not read " + manifest)
-			return nil, false
-		}
-		var fields manifestFields
-		if err := json.Unmarshal(data, &fields); err != nil {
-			rel, _ := filepath.Rel(opts.Config.Root, manifest)
-			opts.Log.Error("Invalid container manifest: " + rel)
-			return nil, false
-		}
-		image, context, dockerfile, appRole, healthPath, brunoVar := normalizeManifest(fields, name)
-		if seen[image] {
-			opts.Log.Error("Duplicate image '" + image + "'")
-			return nil, false
-		}
-		entry := containerEntry{Name: name, Image: image, Dockerfile: dockerfile, AppRole: appRole, HealthPath: healthPath, BrunoVar: brunoVar}
-		if !validateManifestFields(opts, entry, manifest) {
-			return nil, false
-		}
-		seen[image] = true
-		contextPath, ok := resolveContext(opts, containerDir, context, dockerfile)
+		entry, keep, ok := processManifest(opts, manifest, only, seen)
 		if !ok {
 			return nil, false
 		}
-		entry.Context = contextPath
-		if len(only) > 0 && !contains(only, name) && !contains(only, image) {
-			continue
+		if keep {
+			set.Entries = append(set.Entries, entry)
 		}
-		set.Entries = append(set.Entries, entry)
 	}
 	if len(only) > 0 && len(set.Entries) == 0 {
 		opts.Log.Error("No container matched: " + strings.Join(only, " "))
@@ -204,6 +179,43 @@ func collectContainers(opts Options, only []string) (*containerSet, bool) {
 		return nil, false
 	}
 	return set, true
+}
+
+// processManifest validates one manifest. keep reports whether it survives the
+// --only filter; ok is false on validation errors.
+func processManifest(opts Options, manifest string, only []string, seen map[string]bool) (entry containerEntry, keep, ok bool) {
+	containerDir := filepath.Dir(manifest)
+	name := filepath.Base(containerDir)
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		opts.Log.Error("could not read " + manifest)
+		return containerEntry{}, false, false
+	}
+	var fields manifestFields
+	if err := json.Unmarshal(data, &fields); err != nil {
+		rel, _ := filepath.Rel(opts.Config.Root, manifest)
+		opts.Log.Error("Invalid container manifest: " + rel)
+		return containerEntry{}, false, false
+	}
+	image, context, dockerfile, appRole, healthPath, brunoVar := normalizeManifest(fields, name)
+	if seen[image] {
+		opts.Log.Error("Duplicate image '" + image + "'")
+		return containerEntry{}, false, false
+	}
+	entry = containerEntry{Name: name, Image: image, Dockerfile: dockerfile, AppRole: appRole, HealthPath: healthPath, BrunoVar: brunoVar}
+	if !validateManifestFields(opts, entry, manifest) {
+		return containerEntry{}, false, false
+	}
+	seen[image] = true
+	contextPath, resolved := resolveContext(opts, containerDir, context, dockerfile)
+	if !resolved {
+		return containerEntry{}, false, false
+	}
+	entry.Context = contextPath
+	if len(only) > 0 && !contains(only, name) && !contains(only, image) {
+		return entry, false, true
+	}
+	return entry, true, true
 }
 
 func contains(values []string, want string) bool {

@@ -113,6 +113,18 @@ func DirFingerprint(root string) string {
 		hashFile(hash, root)
 		return hex.EncodeToString(hash.Sum(nil))
 	}
+	files := fingerprintFiles(root)
+	sort.Strings(files)
+	for _, rel := range files {
+		hash.Write([]byte(rel))
+		hashFile(hash, filepath.Join(root, rel))
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// fingerprintFiles walks root and returns relative paths of files that belong
+// in the fingerprint.
+func fingerprintFiles(root string) []string {
 	var files []string
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -122,28 +134,34 @@ func DirFingerprint(root string) string {
 		if relErr != nil {
 			return nil
 		}
-		for _, part := range strings.Split(rel, string(filepath.Separator)) {
-			if publishSkipDirs[part] {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
+		if isSkippedPath(rel) {
+			if entry.IsDir() {
+				return filepath.SkipDir
 			}
+			return nil
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		if publishSourceSuffixes[strings.ToLower(filepath.Ext(path))] || entry.Name() == "Dockerfile" || entry.Name() == ".env" {
+		if isFingerprintSource(path, entry.Name()) {
 			files = append(files, rel)
 		}
 		return nil
 	})
-	sort.Strings(files)
-	for _, rel := range files {
-		hash.Write([]byte(rel))
-		hashFile(hash, filepath.Join(root, rel))
+	return files
+}
+
+func isSkippedPath(rel string) bool {
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if publishSkipDirs[part] {
+			return true
+		}
 	}
-	return hex.EncodeToString(hash.Sum(nil))
+	return false
+}
+
+func isFingerprintSource(path, name string) bool {
+	return publishSourceSuffixes[strings.ToLower(filepath.Ext(path))] || name == "Dockerfile" || name == ".env"
 }
 
 func hashFile(hash io.Writer, path string) {

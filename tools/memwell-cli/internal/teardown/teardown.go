@@ -30,17 +30,7 @@ type Options struct {
 // Run tears down the environment resource group, optionally purging the
 // vault and deleting the shared resource group.
 func Run(ctx context.Context, opts Options) int {
-	if opts.Sleep == nil {
-		opts.Sleep = time.Sleep
-	}
-	if opts.WaitMinutes <= 0 {
-		opts.WaitMinutes = 10
-		if raw := os.Getenv("VAULT_PURGE_WAIT_MINUTES"); raw != "" {
-			if minutes, err := strconv.Atoi(raw); err == nil {
-				opts.WaitMinutes = minutes
-			}
-		}
-	}
+	opts.prepare()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("teardown")
 	opts.Log.LogVars(
@@ -54,36 +44,60 @@ func Run(ctx context.Context, opts Options) int {
 	opts.Log.Step("Groups in subscription:")
 	opts.Az.Run(ctx, az.AZ("group", "list", "--query", "[].name", "-o", "tsv"))
 
-	opts.Log.Step("Deleting resource group " + cfg.RGName + "...")
-	exists, err := opts.Sub.GroupExists(ctx, cfg.RGName)
-	if err != nil {
-		return 1
+	envExisted, code := deleteEnvironmentGroup(ctx, &opts)
+	if code != 0 {
+		return code
 	}
-	envExisted := exists == "true"
-	if envExisted {
-		opts.Az.Run(ctx, az.AZ("group", "delete", "--name", cfg.RGName, "--yes", "--no-wait"))
-	} else {
-		opts.Log.Info("Resource group " + cfg.RGName + " not found; skipping delete.")
-	}
-
-	vaultWasLive := false
 	if opts.PurgeVault {
-		live := opts.Az.Capture(ctx, az.AZ("keyvault", "show", "--name", cfg.VaultName), false)
-		if live.ExitCode == 0 {
-			vaultWasLive = true
-			opts.Log.Info("Key Vault " + cfg.VaultName + " live; waiting for soft-deleted.")
-		} else {
-			opts.Log.Info("Key Vault " + cfg.VaultName + " not live before delete.")
-		}
-		purgeVault(ctx, opts, envExisted, vaultWasLive)
+		opts.purgeRequestedVault(ctx, envExisted)
 	}
-
 	if opts.Shared {
 		deleteShared(ctx, opts)
 	} else {
 		opts.Log.Info("Shared resource group " + cfg.SharedRGName + " kept (pass --shared to delete it too).")
 	}
 	return 0
+}
+
+func (o *Options) prepare() {
+	if o.Sleep == nil {
+		o.Sleep = time.Sleep
+	}
+	if o.WaitMinutes > 0 {
+		return
+	}
+	o.WaitMinutes = 10
+	if raw := os.Getenv("VAULT_PURGE_WAIT_MINUTES"); raw != "" {
+		if minutes, err := strconv.Atoi(raw); err == nil {
+			o.WaitMinutes = minutes
+		}
+	}
+}
+
+func deleteEnvironmentGroup(ctx context.Context, opts *Options) (bool, int) {
+	opts.Log.Step("Deleting resource group " + opts.Config.RGName + "...")
+	exists, err := opts.Sub.GroupExists(ctx, opts.Config.RGName)
+	if err != nil {
+		return false, 1
+	}
+	if exists != "true" {
+		opts.Log.Info("Resource group " + opts.Config.RGName + " not found; skipping delete.")
+		return false, 0
+	}
+	opts.Az.Run(ctx, az.AZ("group", "delete", "--name", opts.Config.RGName, "--yes", "--no-wait"))
+	return true, 0
+}
+
+func (o *Options) purgeRequestedVault(ctx context.Context, envExisted bool) {
+	vaultWasLive := false
+	live := o.Az.Capture(ctx, az.AZ("keyvault", "show", "--name", o.Config.VaultName), false)
+	if live.ExitCode == 0 {
+		vaultWasLive = true
+		o.Log.Info("Key Vault " + o.Config.VaultName + " live; waiting for soft-deleted.")
+	} else {
+		o.Log.Info("Key Vault " + o.Config.VaultName + " not live before delete.")
+	}
+	purgeVault(ctx, *o, envExisted, vaultWasLive)
 }
 
 func purgeVault(ctx context.Context, opts Options, envExisted, vaultWasLive bool) {

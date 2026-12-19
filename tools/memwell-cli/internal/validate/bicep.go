@@ -42,6 +42,26 @@ type bicepValidator struct {
 
 // RunBicep compiles every .bicep and .bicepparam file under infra/.
 func RunBicep(ctx context.Context, opts Options) int {
+	mode, code := selectCompiler(opts)
+	if code != 0 {
+		return code
+	}
+	outDir := resolveOutDir(opts)
+	validator := &bicepValidator{opts: opts, mode: mode, outDir: outDir}
+	opts.Log.InitCommandLog("validate-bicep")
+	opts.Log.Info("Compiler: " + mode)
+	opts.Log.Info("Output: " + outDir)
+
+	bicepFiles, paramFiles := collectBicepFiles(filepath.Join(opts.Config.Root, "infra"))
+	validator.compileBicepFiles(ctx, bicepFiles)
+	if !opts.SkipParams {
+		validator.compileParamFiles(ctx, paramFiles)
+	}
+	return validator.summary(mode, outDir)
+}
+
+// selectCompiler resolves BICEP_MODE (auto by default) to az or bicep.
+func selectCompiler(opts Options) (string, int) {
 	lookPath := opts.LookPath
 	if lookPath == nil {
 		lookPath = az.Which
@@ -58,14 +78,17 @@ func RunBicep(ctx context.Context, opts Options) int {
 			mode = "bicep"
 		default:
 			opts.Log.Error("Neither 'az' nor 'bicep' is on PATH.")
-			return 1
+			return "", 1
 		}
 	}
 	if mode != "az" && mode != "bicep" {
 		opts.Log.Error("Unknown BICEP_MODE: " + mode)
-		return 1
+		return "", 1
 	}
+	return mode, 0
+}
 
+func resolveOutDir(opts Options) string {
 	outDir := opts.OutDir
 	if outDir == "" {
 		outDir = filepath.Join("build", "bicep")
@@ -73,14 +96,10 @@ func RunBicep(ctx context.Context, opts Options) int {
 	if !filepath.IsAbs(outDir) {
 		outDir = filepath.Join(opts.Config.Root, outDir)
 	}
+	return outDir
+}
 
-	validator := &bicepValidator{opts: opts, mode: mode, outDir: outDir}
-	opts.Log.InitCommandLog("validate-bicep")
-	opts.Log.Info("Compiler: " + mode)
-	opts.Log.Info("Output: " + outDir)
-
-	infra := filepath.Join(opts.Config.Root, "infra")
-	var bicepFiles, paramFiles []string
+func collectBicepFiles(infra string) (bicepFiles, paramFiles []string) {
 	_ = filepath.WalkDir(infra, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return nil
@@ -95,34 +114,40 @@ func RunBicep(ctx context.Context, opts Options) int {
 	})
 	sort.Strings(bicepFiles)
 	sort.Strings(paramFiles)
+	return bicepFiles, paramFiles
+}
 
-	for _, file := range bicepFiles {
-		validator.count++
-		if !validator.buildBicep(ctx, file) {
-			validator.failures++
+func (v *bicepValidator) compileBicepFiles(ctx context.Context, files []string) {
+	for _, file := range files {
+		v.count++
+		if !v.buildBicep(ctx, file) {
+			v.failures++
 		}
 	}
-	if !opts.SkipParams {
-		for _, file := range paramFiles {
-			validator.count++
-			if !validator.buildParam(ctx, file) {
-				validator.failures++
-			}
+}
+
+func (v *bicepValidator) compileParamFiles(ctx context.Context, files []string) {
+	for _, file := range files {
+		v.count++
+		if !v.buildParam(ctx, file) {
+			v.failures++
 		}
 	}
+}
 
-	opts.Log.Step("Summary")
-	opts.Log.LogVars(
+func (v *bicepValidator) summary(mode, outDir string) int {
+	v.opts.Log.Step("Summary")
+	v.opts.Log.LogVars(
 		"Compiler="+mode,
-		fmt.Sprintf("Files=%d", validator.count),
-		fmt.Sprintf("Failed=%d", validator.failures),
+		fmt.Sprintf("Files=%d", v.count),
+		fmt.Sprintf("Failed=%d", v.failures),
 		"Output="+outDir,
 	)
-	if validator.failures > 0 {
-		opts.Log.Error(fmt.Sprintf("%d of %d file(s) failed to build.", validator.failures, validator.count))
+	if v.failures > 0 {
+		v.opts.Log.Error(fmt.Sprintf("%d of %d file(s) failed to build.", v.failures, v.count))
 		return 1
 	}
-	opts.Log.Success(fmt.Sprintf("All %d file(s) compiled cleanly.", validator.count))
+	v.opts.Log.Success(fmt.Sprintf("All %d file(s) compiled cleanly.", v.count))
 	return 0
 }
 

@@ -45,6 +45,16 @@ type Params struct {
 	Force       bool
 }
 
+// resolvedValues are the inputs written into .env.
+type resolvedValues struct {
+	baseName       string
+	environment    string
+	location       string
+	subscriptionID string
+	password       string
+	developerOID   string
+}
+
 // Run generates .env and returns an exit code.
 func Run(ctx context.Context, opts Options, params Params) int {
 	if opts.LookPath == nil {
@@ -57,80 +67,127 @@ func Run(ctx context.Context, opts Options, params Params) int {
 	examplePath := filepath.Join(root, ".env.example")
 	targetPath := filepath.Join(root, ".env")
 
-	example, err := os.ReadFile(examplePath)
-	if err != nil {
-		opts.Log.Error("Missing " + examplePath)
+	example, ok := readExample(opts, examplePath)
+	if !ok {
 		return 1
 	}
-	if missing := missingKeys(string(example)); len(missing) > 0 {
-		opts.Log.Error(fmt.Sprintf("%s is missing %s=; update the template first.", examplePath, missing[0]))
-		return 1
+	if code := checkTarget(opts, targetPath, params.Force); code != 0 {
+		return code
 	}
-	if _, err := os.Stat(targetPath); err == nil && !params.Force {
-		opts.Log.Error(targetPath + " already exists. Re-run with --force to replace it.")
-		return 1
-	}
-
-	baseName := firstNonEmpty(params.BaseName, exampleValue(example, "BASE_NAME"))
-	environment := firstNonEmpty(params.Environment, exampleValue(example, "ENVIRONMENT"))
-	location := firstNonEmpty(params.Location, exampleValue(example, "LOCATION"))
-
-	if baseName == "" {
-		opts.Log.Error("--base-name is required (no default in .env.example)")
-		return 1
-	}
-	if !baseNamePattern.MatchString(baseName) {
-		opts.Log.Error(fmt.Sprintf("Invalid --base-name '%s' (lowercase letters, digits and '-' only)", baseName))
-		return 1
-	}
-	if environment != "dev" && environment != "test" && environment != "prod" {
-		opts.Log.Error(fmt.Sprintf("Invalid --environment '%s' (expected dev, test or prod)", environment))
-		return 1
-	}
-	if location == "" {
-		opts.Log.Error("--location is required (no default in .env.example)")
-		return 1
-	}
-	if !locationPattern.MatchString(location) {
-		opts.Log.Error(fmt.Sprintf("Invalid --location '%s' (lowercase letters and digits only)", location))
+	values, ok := resolveValues(opts, example, params)
+	if !ok {
 		return 1
 	}
 	if !opts.LookPath("az") {
 		opts.Log.Error("az CLI not found. Install it and run 'az login' first.")
 		return 1
 	}
-
-	opts.Log.Step("Resolving subscription...")
-	subResult := opts.Az.Capture(ctx, az.AZ("account", "show", "--query", "id", "-o", "tsv"), false)
-	subscriptionID := strings.TrimSpace(subResult.Stdout)
-	if subResult.ExitCode != 0 || subscriptionID == "" {
-		opts.Log.Error("Could not read the current subscription. Run 'az login' first.")
+	subscriptionID, ok := resolveSubscription(ctx, opts)
+	if !ok {
 		return 1
 	}
-	opts.Log.Success("  Subscription: " + subscriptionID)
+	values.subscriptionID = subscriptionID
+	password, ok := generateLoggedPassword(opts)
+	if !ok {
+		return 1
+	}
+	values.password = password
+	values.developerOID = resolveDeveloperOID(ctx, opts)
+	if code := writeDotEnv(opts, root, targetPath, example, values); code != 0 {
+		return code
+	}
+	reportCreated(opts, values)
+	return 0
+}
 
+func readExample(opts Options, path string) (string, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		opts.Log.Error("Missing " + path)
+		return "", false
+	}
+	if missing := missingKeys(string(data)); len(missing) > 0 {
+		opts.Log.Error(fmt.Sprintf("%s is missing %s=; update the template first.", path, missing[0]))
+		return "", false
+	}
+	return string(data), true
+}
+
+func checkTarget(opts Options, target string, force bool) int {
+	if _, err := os.Stat(target); err == nil && !force {
+		opts.Log.Error(target + " already exists. Re-run with --force to replace it.")
+		return 1
+	}
+	return 0
+}
+
+func resolveValues(opts Options, example string, params Params) (resolvedValues, bool) {
+	values := resolvedValues{
+		baseName:    firstNonEmpty(params.BaseName, exampleValue(example, "BASE_NAME")),
+		environment: firstNonEmpty(params.Environment, exampleValue(example, "ENVIRONMENT")),
+		location:    firstNonEmpty(params.Location, exampleValue(example, "LOCATION")),
+	}
+	switch {
+	case values.baseName == "":
+		opts.Log.Error("--base-name is required (no default in .env.example)")
+		return values, false
+	case !baseNamePattern.MatchString(values.baseName):
+		opts.Log.Error(fmt.Sprintf("Invalid --base-name '%s' (lowercase letters, digits and '-' only)", values.baseName))
+		return values, false
+	case values.environment != "dev" && values.environment != "test" && values.environment != "prod":
+		opts.Log.Error(fmt.Sprintf("Invalid --environment '%s' (expected dev, test or prod)", values.environment))
+		return values, false
+	case values.location == "":
+		opts.Log.Error("--location is required (no default in .env.example)")
+		return values, false
+	case !locationPattern.MatchString(values.location):
+		opts.Log.Error(fmt.Sprintf("Invalid --location '%s' (lowercase letters and digits only)", values.location))
+		return values, false
+	}
+	return values, true
+}
+
+func resolveSubscription(ctx context.Context, opts Options) (string, bool) {
+	opts.Log.Step("Resolving subscription...")
+	result := opts.Az.Capture(ctx, az.AZ("account", "show", "--query", "id", "-o", "tsv"), false)
+	subscriptionID := strings.TrimSpace(result.Stdout)
+	if result.ExitCode != 0 || subscriptionID == "" {
+		opts.Log.Error("Could not read the current subscription. Run 'az login' first.")
+		return "", false
+	}
+	opts.Log.Success("  Subscription: " + subscriptionID)
+	return subscriptionID, true
+}
+
+func generateLoggedPassword(opts Options) (string, bool) {
 	opts.Log.Step("Generating Postgres admin password...")
 	password, err := generatePassword(32)
 	if err != nil {
 		opts.Log.Error("Password generation failed: " + err.Error())
-		return 1
+		return "", false
 	}
 	opts.Log.Success("  Generated 32-character password (not shown).")
+	return password, true
+}
 
+func resolveDeveloperOID(ctx context.Context, opts Options) string {
 	opts.Log.Step("Resolving signed-in user for Cosmos data-plane access...")
-	developerOID := ""
-	userResult := opts.Az.Capture(ctx, az.AZ("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"), false)
-	if userResult.ExitCode == 0 {
-		developerOID = strings.TrimSpace(userResult.Stdout)
+	oid := ""
+	result := opts.Az.Capture(ctx, az.AZ("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"), false)
+	if result.ExitCode == 0 {
+		oid = strings.TrimSpace(result.Stdout)
 	}
-	if developerOID != "" {
-		opts.Log.Success("  Cosmos principal: " + developerOID)
-	} else {
+	if oid == "" {
 		opts.Log.Warn("  No signed-in user (service principal?); DEVELOPER_OBJECT_ID left empty.")
+		return ""
 	}
+	opts.Log.Success("  Cosmos principal: " + oid)
+	return oid
+}
 
+func writeDotEnv(opts Options, root, target, example string, values resolvedValues) int {
 	opts.Log.Step("Writing .env...")
-	backup, err := backupExisting(root, targetPath, opts.Now)
+	backup, err := backupExisting(root, target, opts.Now)
 	if err != nil {
 		opts.Log.Error("Could not back up .env: " + err.Error())
 		return 1
@@ -138,33 +195,34 @@ func Run(ctx context.Context, opts Options, params Params) int {
 	if backup != "" {
 		opts.Log.Warn("  Backed up existing .env to " + backup)
 	}
-
-	lines := buildLines(string(example), map[string]string{
-		"BASE_NAME":               baseName,
-		"ENVIRONMENT":             environment,
-		"LOCATION":                location,
-		"SUBSCRIPTION_ID":         subscriptionID,
-		"POSTGRES_ADMIN_PASSWORD": password,
-		"DEVELOPER_OBJECT_ID":     developerOID,
+	lines := buildLines(example, map[string]string{
+		"BASE_NAME":               values.baseName,
+		"ENVIRONMENT":             values.environment,
+		"LOCATION":                values.location,
+		"SUBSCRIPTION_ID":         values.subscriptionID,
+		"POSTGRES_ADMIN_PASSWORD": values.password,
+		"DEVELOPER_OBJECT_ID":     values.developerOID,
 	})
-	if err := config.WriteFileAtomic(targetPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+	if err := config.WriteFileAtomic(target, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		opts.Log.Error("Could not write .env: " + err.Error())
 		return 1
 	}
-
 	opts.Log.Success("Created .env (mode 600).")
-	opts.Log.Info("  BASE_NAME=" + baseName)
-	opts.Log.Info("  ENVIRONMENT=" + environment)
-	opts.Log.Info("  LOCATION=" + location)
-	opts.Log.Info("  SUBSCRIPTION_ID=" + subscriptionID)
+	return 0
+}
+
+func reportCreated(opts Options, values resolvedValues) {
+	opts.Log.Info("  BASE_NAME=" + values.baseName)
+	opts.Log.Info("  ENVIRONMENT=" + values.environment)
+	opts.Log.Info("  LOCATION=" + values.location)
+	opts.Log.Info("  SUBSCRIPTION_ID=" + values.subscriptionID)
 	opts.Log.Info("  POSTGRES_ADMIN_PASSWORD=<generated>")
-	if developerOID == "" {
+	if values.developerOID == "" {
 		opts.Log.Info("  DEVELOPER_OBJECT_ID=<empty>")
 	} else {
-		opts.Log.Info("  DEVELOPER_OBJECT_ID=" + developerOID)
+		opts.Log.Info("  DEVELOPER_OBJECT_ID=" + values.developerOID)
 	}
 	opts.Log.Info("Next: memwell provision")
-	return 0
 }
 
 func missingKeys(example string) []string {
@@ -184,8 +242,8 @@ func missingKeys(example string) []string {
 	return missing
 }
 
-func exampleValue(example []byte, key string) string {
-	for _, line := range strings.Split(string(example), "\n") {
+func exampleValue(example, key string) string {
+	for _, line := range strings.Split(example, "\n") {
 		if strings.HasPrefix(line, key+"=") {
 			return strings.TrimPrefix(line, key+"=")
 		}

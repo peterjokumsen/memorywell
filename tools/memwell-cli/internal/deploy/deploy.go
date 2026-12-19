@@ -94,12 +94,7 @@ func (d *Deployment) Run(ctx context.Context, rgName, deploymentName string, azA
 		d.Log.Error("The deployment name is the second argument: " + deploymentName)
 		return 64
 	}
-	isWhatIf := false
-	for _, arg := range azArgs {
-		if arg == "what-if" || strings.HasSuffix(arg, ":what-if") {
-			isWhatIf = true
-		}
-	}
+	isWhatIf := containsWhatIf(azArgs)
 	cmd := az.AZ(append([]string{"deployment", "sub"}, azArgs...)...)
 
 	if d.Log.DryRun() {
@@ -112,50 +107,79 @@ func (d *Deployment) Run(ctx context.Context, rgName, deploymentName string, azA
 		d.Log.Error("Could not start " + cmd.String() + ": " + err.Error())
 		return 127
 	}
-	if isWhatIf {
-		d.Log.Info("What-if submitted; no resources are created, so reporting elapsed time only.")
-	} else {
-		d.Log.Info(fmt.Sprintf("Deployment %s submitted; polling %s every %s.", deploymentName, rgName, d.PollEvery))
-	}
+	d.logDeploymentStart(isWhatIf, deploymentName, rgName)
 
 	done := make(chan error, 1)
 	go func() { done <- process.Wait() }()
+	return d.poll(ctx, process, done, deploymentName, isWhatIf)
+}
 
+func containsWhatIf(args []string) bool {
+	for _, arg := range args {
+		if arg == "what-if" || strings.HasSuffix(arg, ":what-if") {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Deployment) logDeploymentStart(isWhatIf bool, deploymentName, rgName string) {
+	if isWhatIf {
+		d.Log.Info("What-if submitted; no resources are created, so reporting elapsed time only.")
+		return
+	}
+	d.Log.Info(fmt.Sprintf("Deployment %s submitted; polling %s every %s.", deploymentName, rgName, d.PollEvery))
+}
+
+// poll waits for the deployment while emitting heartbeats.
+func (d *Deployment) poll(ctx context.Context, process Process, done <-chan error, deploymentName string, isWhatIf bool) int {
 	ticker := time.NewTicker(d.PollEvery)
 	defer ticker.Stop()
 	elapsed := 0
 	for {
 		select {
 		case err := <-done:
-			stdout, stderr := process.Output()
-			d.LastOutput = stdout + "\n" + stderr
-			if stdout != "" {
-				d.Log.AppendRunLog("deployment stdout", stdout)
-				if d.Log.Verbose() {
-					fmt.Fprint(d.Log.Data(), stdout)
-				}
-			}
-			if stderr != "" {
-				d.Log.AppendRunLog("deployment stderr", stderr)
-				if d.Log.Verbose() {
-					fmt.Fprint(d.Log.Out(), stderr)
-				}
-			}
-			code := exitCode(err)
-			if code != 0 {
-				d.Log.Error(fmt.Sprintf("az deployment sub %s exited %d; see its output above.", deploymentName, code))
-			}
-			return code
+			return d.finish(process, err, deploymentName)
 		case <-ticker.C:
 			elapsed += int(d.PollEvery.Seconds())
-			if isWhatIf {
-				d.Log.Info(fmt.Sprintf("  still running after ~%s...", elapsedLabel(elapsed)))
-				continue
-			}
-			state := d.deploymentState(ctx, deploymentName)
-			d.Log.Info(fmt.Sprintf("  still running after ~%s (deployment state: %s).", elapsedLabel(elapsed), state))
+			d.heartbeat(ctx, elapsed, isWhatIf, deploymentName)
 		case <-ctx.Done():
 			return 130
+		}
+	}
+}
+
+func (d *Deployment) heartbeat(ctx context.Context, elapsed int, isWhatIf bool, deploymentName string) {
+	if isWhatIf {
+		d.Log.Info(fmt.Sprintf("  still running after ~%s...", elapsedLabel(elapsed)))
+		return
+	}
+	state := d.deploymentState(ctx, deploymentName)
+	d.Log.Info(fmt.Sprintf("  still running after ~%s (deployment state: %s).", elapsedLabel(elapsed), state))
+}
+
+func (d *Deployment) finish(process Process, err error, deploymentName string) int {
+	stdout, stderr := process.Output()
+	d.LastOutput = stdout + "\n" + stderr
+	d.flushOutput(stdout, stderr)
+	code := exitCode(err)
+	if code != 0 {
+		d.Log.Error(fmt.Sprintf("az deployment sub %s exited %d; see its output above.", deploymentName, code))
+	}
+	return code
+}
+
+func (d *Deployment) flushOutput(stdout, stderr string) {
+	if stdout != "" {
+		d.Log.AppendRunLog("deployment stdout", stdout)
+		if d.Log.Verbose() {
+			fmt.Fprint(d.Log.Data(), stdout)
+		}
+	}
+	if stderr != "" {
+		d.Log.AppendRunLog("deployment stderr", stderr)
+		if d.Log.Verbose() {
+			fmt.Fprint(d.Log.Out(), stderr)
 		}
 	}
 }

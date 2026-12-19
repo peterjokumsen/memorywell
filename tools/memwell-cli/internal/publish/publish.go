@@ -158,32 +158,41 @@ func brunoSetVar(path, name, value string) bool {
 		return false
 	}
 	lines := strings.SplitAfter(string(data), "\n")
-	found := false
+	index := findValueLine(lines, name)
+	if index < 0 {
+		return false
+	}
+	indent := lines[index][:len(lines[index])-len(strings.TrimLeft(lines[index], " \t"))]
+	lines[index] = indent + "value: " + value + "\n"
+	return os.WriteFile(path, []byte(strings.Join(lines, "")), 0o644) == nil
+}
+
+// findValueLine locates the `value:` line belonging to the exact entry name.
+func findValueLine(lines []string, name string) int {
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "name: "+name && trimmed != "- name: "+name {
+		if !isNameLine(line, name) {
 			continue
 		}
-		j := i + 1
-		for j < len(lines) && !strings.Contains(lines[j], "value:") {
-			if strings.HasPrefix(strings.TrimSpace(lines[j]), "- name:") {
-				break
+		for j := i + 1; j < len(lines); j++ {
+			if strings.Contains(lines[j], "value:") {
+				return j
 			}
-			j++
+			if isEntryStart(lines[j]) {
+				return -1
+			}
 		}
-		if j < len(lines) && strings.Contains(lines[j], "value:") {
-			indent := lines[j][:len(lines[j])-len(strings.TrimLeft(lines[j], " \t"))]
-			lines[j] = indent + "value: " + value + "\n"
-			found = true
-		}
-		break
+		return -1
 	}
-	if found {
-		if err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o644); err != nil {
-			return false
-		}
-	}
-	return found
+	return -1
+}
+
+func isNameLine(line, name string) bool {
+	trimmed := strings.TrimSpace(line)
+	return trimmed == "name: "+name || trimmed == "- name: "+name
+}
+
+func isEntryStart(line string) bool {
+	return strings.HasPrefix(strings.TrimSpace(line), "- name:")
 }
 
 func (o Options) shouldSkip(unit, fingerprint string) bool {

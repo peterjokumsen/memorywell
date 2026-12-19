@@ -27,43 +27,7 @@ func PublishFunctions(ctx context.Context, opts Options) int {
 	}
 
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
-
-	var rc int
-	err := opts.Log.Action("Checking "+opts.Config.FunctionAppName+" prerequisites...", func() error {
-		opts.Log.Debug("Checking resource group " + opts.Config.RGName + "...")
-		group := opts.Az.Capture(ctx, az.AZ(
-			"group", "show", "--name", opts.Config.RGName,
-			"--query", "properties.provisioningState", "-o", "tsv",
-		), true)
-		if group.ExitCode != 0 {
-			opts.Log.Error("Resource group " + opts.Config.RGName + " does not exist. Run provision first.")
-			rc = 1
-			return nil
-		}
-		if trim(group.Stdout) == "Deleting" {
-			opts.Log.Error("Resource group is still deleting.")
-			rc = 1
-			return nil
-		}
-		opts.Log.Debug("Checking Function App " + opts.Config.FunctionAppName + "...")
-		app := opts.Az.Capture(ctx, az.AZ(
-			"functionapp", "show", "--name", opts.Config.FunctionAppName, "--resource-group", opts.Config.RGName,
-			"--query", "properties.state", "-o", "tsv",
-		), true)
-		state := trim(app.Stdout)
-		if app.ExitCode != 0 || state == "" {
-			opts.Log.Error("Function App " + opts.Config.FunctionAppName + " not found in " + opts.Config.RGName + ".")
-			opts.Log.Error("Deploy the infrastructure first: memwell provision env --bicep-only")
-			rc = 1
-			return nil
-		}
-		opts.Log.Success("Function App state: " + state)
-		return nil
-	})
-	if err != nil {
-		return 1
-	}
-	if rc != 0 {
+	if rc := checkFunctionsPrerequisites(ctx, opts); rc != 0 {
 		return rc
 	}
 
@@ -72,17 +36,71 @@ func PublishFunctions(ctx context.Context, opts Options) int {
 		opts.Log.Error("Missing " + csproj)
 		return 1
 	}
+	if rc := publishFunctionCode(ctx, opts); rc != 0 {
+		return rc
+	}
+	updateFunctionHost(ctx, opts)
+	opts.Log.Success("Function App code published: " + opts.Config.FunctionAppName)
+	opts.recordSuccess("publish:functions", fingerprint)
+	return 0
+}
 
+func checkFunctionsPrerequisites(ctx context.Context, opts Options) int {
+	rc := 0
+	_ = opts.Log.Action("Checking "+opts.Config.FunctionAppName+" prerequisites...", func() error {
+		if rc = checkFunctionsGroup(ctx, opts); rc == 0 {
+			rc = checkFunctionApp(ctx, opts)
+		}
+		return nil
+	})
+	return rc
+}
+
+func checkFunctionsGroup(ctx context.Context, opts Options) int {
+	opts.Log.Debug("Checking resource group " + opts.Config.RGName + "...")
+	group := opts.Az.Capture(ctx, az.AZ(
+		"group", "show", "--name", opts.Config.RGName,
+		"--query", "properties.provisioningState", "-o", "tsv",
+	), true)
+	if group.ExitCode != 0 {
+		opts.Log.Error("Resource group " + opts.Config.RGName + " does not exist. Run provision first.")
+		return 1
+	}
+	if trim(group.Stdout) == "Deleting" {
+		opts.Log.Error("Resource group is still deleting.")
+		return 1
+	}
+	return 0
+}
+
+func checkFunctionApp(ctx context.Context, opts Options) int {
+	opts.Log.Debug("Checking Function App " + opts.Config.FunctionAppName + "...")
+	app := opts.Az.Capture(ctx, az.AZ(
+		"functionapp", "show", "--name", opts.Config.FunctionAppName, "--resource-group", opts.Config.RGName,
+		"--query", "properties.state", "-o", "tsv",
+	), true)
+	state := trim(app.Stdout)
+	if app.ExitCode != 0 || state == "" {
+		opts.Log.Error("Function App " + opts.Config.FunctionAppName + " not found in " + opts.Config.RGName + ".")
+		opts.Log.Error("Deploy the infrastructure first: memwell provision env --bicep-only")
+		return 1
+	}
+	opts.Log.Success("Function App state: " + state)
+	return 0
+}
+
+func publishFunctionCode(ctx context.Context, opts Options) int {
+	rc := 0
 	_ = opts.Log.Action("Publishing .NET isolated Functions to "+opts.Config.FunctionAppName+"...", func() error {
 		rc = opts.Az.Run(ctx, az.Cmd(
 			"func", "azure", "functionapp", "publish", opts.Config.FunctionAppName, "--dotnet-version", "10.0",
 		).WithDir(filepath.Join(opts.Config.Root, "backends", "functions"))).ExitCode
 		return nil
 	})
-	if rc != 0 {
-		return rc
-	}
+	return rc
+}
 
+func updateFunctionHost(ctx context.Context, opts Options) {
 	opts.Log.Step("Reading the deployed hostname...")
 	host := opts.Az.Capture(ctx, az.AZ(
 		"functionapp", "show", "--name", opts.Config.FunctionAppName, "--resource-group", opts.Config.RGName,
@@ -91,29 +109,30 @@ func PublishFunctions(ctx context.Context, opts Options) int {
 	hostname := trim(host.Stdout)
 	if hostname == "" {
 		opts.Log.Warn("Could not read defaultHostName for " + opts.Config.FunctionAppName + ".")
-	} else {
-		opts.Log.LogVars(
-			"FunctionApp="+opts.Config.FunctionAppName,
-			"Hostname="+hostname,
-			"LogUrl=https://"+hostname+"/api/log",
-		)
-		brunoDevEnv := filepath.Join(opts.Config.Root, "bruno", "environments", "dev.yml")
-		switch {
-		case opts.Log.DryRun():
-			opts.Log.Info("  (dry-run) Bruno fns_url -> https://" + hostname)
-		case fileExists(brunoDevEnv):
-			if brunoSetVar(brunoDevEnv, "fns_url", "https://"+hostname) {
-				opts.Log.Success("  Bruno fns_url -> https://" + hostname)
-			} else {
-				opts.Log.Warn("  Bruno variable 'fns_url' not found")
-			}
-		default:
-			opts.Log.Warn("  Bruno dev environment not found")
-		}
+		return
 	}
-	opts.Log.Success("Function App code published: " + opts.Config.FunctionAppName)
-	opts.recordSuccess("publish:functions", fingerprint)
-	return 0
+	opts.Log.LogVars(
+		"FunctionApp="+opts.Config.FunctionAppName,
+		"Hostname="+hostname,
+		"LogUrl=https://"+hostname+"/api/log",
+	)
+	updateFunctionsBruno(opts, hostname)
+}
+
+func updateFunctionsBruno(opts Options, hostname string) {
+	brunoDevEnv := filepath.Join(opts.Config.Root, "bruno", "environments", "dev.yml")
+	switch {
+	case opts.Log.DryRun():
+		opts.Log.Info("  (dry-run) Bruno fns_url -> https://" + hostname)
+	case fileExists(brunoDevEnv):
+		if brunoSetVar(brunoDevEnv, "fns_url", "https://"+hostname) {
+			opts.Log.Success("  Bruno fns_url -> https://" + hostname)
+		} else {
+			opts.Log.Warn("  Bruno variable 'fns_url' not found")
+		}
+	default:
+		opts.Log.Warn("  Bruno dev environment not found")
+	}
 }
 
 func ensureDotnetRuntime(opts Options, projectDir string) {

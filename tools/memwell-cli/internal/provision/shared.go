@@ -25,19 +25,10 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 	sharedDeployment := opts.sharedDeploymentName()
 	opts.runAzAccountSet(ctx)
 
-	opts.Log.Info("Checking shared resource group " + cfg.SharedRGName + " state...")
-	sharedState := opts.Sub.GroupProvisioningState(ctx, cfg.SharedRGName)
-	if sharedState != "absent" {
-		opts.Log.Success(fmt.Sprintf("Resource group %s exists (provisioningState: %s).", cfg.SharedRGName, sharedState))
-		if sharedState == "Deleting" {
-			opts.Log.Error("Shared RG " + cfg.SharedRGName + " still deleting (ACR purge can take minutes).")
-			opts.Log.Error("Wait until it is gone, then retry.")
-			return 1
-		}
-	} else {
-		opts.Log.Info("Resource group " + cfg.SharedRGName + " does not exist (expected on first run).")
+	sharedState, code := opts.sharedGroupState(ctx)
+	if code != 0 {
+		return code
 	}
-
 	opts.Log.Step(fmt.Sprintf("Starting %s for %s", opts.Action, cfg.SharedRGName))
 	opts.Log.LogVars(
 		"Action="+opts.Action,
@@ -60,44 +51,72 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 		return rc
 	}
 	if opts.Action == "what-if" {
-		if !opts.promptWhatIf() {
-			return 1
-		}
-		opts.Log.Success("What-if analysis completed. No changes were made.")
-		return 0
+		return opts.finishWhatIf("What-if analysis completed. No changes were made.")
 	}
 	if opts.BicepOnly {
 		opts.Log.Success("Bicep deployment submitted. Stopping due to --bicep-only flag.")
 		return 0
 	}
+	return opts.finalizeShared(ctx, sharedDeployment, fingerprint)
+}
 
-	if rc := waitForSharedDeployment(ctx, opts, sharedDeployment); rc != 0 {
+// sharedGroupState reports the shared resource group provisioning state.
+func (o *Options) sharedGroupState(ctx context.Context) (string, int) {
+	o.Log.Info("Checking shared resource group " + o.Config.SharedRGName + " state...")
+	state := o.Sub.GroupProvisioningState(ctx, o.Config.SharedRGName)
+	if state == "absent" {
+		o.Log.Info("Resource group " + o.Config.SharedRGName + " does not exist (expected on first run).")
+		return state, 0
+	}
+	o.Log.Success(fmt.Sprintf("Resource group %s exists (provisioningState: %s).", o.Config.SharedRGName, state))
+	if state == "Deleting" {
+		o.Log.Error("Shared RG " + o.Config.SharedRGName + " still deleting (ACR purge can take minutes).")
+		o.Log.Error("Wait until it is gone, then retry.")
+		return state, 1
+	}
+	return state, 0
+}
+
+// finishWhatIf prompts on destructive drift and reports the outcome.
+func (o *Options) finishWhatIf(successMessage string) int {
+	if !o.promptWhatIf() {
+		return 1
+	}
+	o.Log.Success(successMessage)
+	return 0
+}
+
+func (o *Options) finalizeShared(ctx context.Context, sharedDeployment, fingerprint string) int {
+	if rc := waitForSharedDeployment(ctx, *o, sharedDeployment); rc != 0 {
 		return rc
 	}
-
-	out, err := opts.Sub.FetchOutputs(ctx, sharedDeployment,
+	out, err := o.Sub.FetchOutputs(ctx, sharedDeployment,
 		"[properties.outputs.registryName.value, properties.outputs.loginServer.value]", 2)
 	if err != nil {
 		return 1
 	}
 	parts := splitFields(out, 2)
-	if parts[1] != cfg.SharedACRName+".azurecr.io" {
-		opts.Log.Error("Login server mismatch (expected " + cfg.SharedACRName + ".azurecr.io)")
+	expectedLogin := o.Config.SharedACRName + ".azurecr.io"
+	if parts[1] != expectedLogin {
+		o.Log.Error("Login server mismatch (expected " + expectedLogin + ")")
 		return 1
 	}
-	outputs := opts.loadOutputs()
+	outputs := o.loadOutputs()
 	outputs.SetUnit("shared", map[string]any{"registryName": parts[0], "loginServer": parts[1]})
-	opts.saveOutputs(outputs)
-	opts.Log.Success("Shared resources deployed.")
-	if opts.Action == "create" {
-		opts.recordSuccess("shared", fingerprint)
-		if !opts.SkipVerify && !opts.Log.DryRun() && opts.Validator != nil {
-			if rc := opts.Validator.Resources(ctx); rc != 0 {
-				return rc
-			}
-		}
+	o.saveOutputs(outputs)
+	o.Log.Success("Shared resources deployed.")
+	if o.Action != "create" {
+		return 0
 	}
-	return 0
+	o.recordSuccess("shared", fingerprint)
+	return o.verifyShared(ctx)
+}
+
+func (o *Options) verifyShared(ctx context.Context) int {
+	if o.SkipVerify || o.Log.DryRun() || o.Validator == nil {
+		return 0
+	}
+	return o.Validator.Resources(ctx)
 }
 
 func waitForSharedDeployment(ctx context.Context, opts Options, sharedDeployment string) int {

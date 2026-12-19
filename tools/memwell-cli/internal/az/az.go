@@ -216,52 +216,77 @@ func flagValue(argv []string, flag string) string {
 func argText(argv []string) string { return strings.Join(argv, " ") }
 
 func registerDefaultMocks(registry *log.MockRegistry) {
+	registerWhichMock(registry)
+	registerGroupMock(registry)
+	registerFunctionAppMock(registry)
+	registerDeploymentMock(registry)
+	registerSignedInUserMock(registry)
+}
+
+func registerWhichMock(registry *log.MockRegistry) {
 	registry.Register(
 		func(argv []string) bool { return contains(argv, "which") },
 		func([]string) string { return "/usr/bin/func\n" },
 	)
+}
+
+func registerGroupMock(registry *log.MockRegistry) {
 	registry.Register(
 		func(argv []string) bool { return contains(argv, "group") && contains(argv, "show") },
-		func(argv []string) string {
-			text := argText(argv)
-			if strings.Contains(text, "provisioningState") {
-				return "Succeeded\n"
-			}
-			if contains(argv, "--query") && strings.Contains(text, "name") {
-				if name := flagValue(argv, "--name"); name != "" {
-					return name + "\n"
-				}
-				return "rg-mock\n"
-			}
-			return "Succeeded\n"
-		},
+		mockGroupShow,
 	)
+}
+
+func mockGroupShow(argv []string) string {
+	text := argText(argv)
+	if strings.Contains(text, "provisioningState") {
+		return "Succeeded\n"
+	}
+	if contains(argv, "--query") && strings.Contains(text, "name") {
+		if name := flagValue(argv, "--name"); name != "" {
+			return name + "\n"
+		}
+		return "rg-mock\n"
+	}
+	return "Succeeded\n"
+}
+
+func registerFunctionAppMock(registry *log.MockRegistry) {
 	registry.Register(
 		func(argv []string) bool { return contains(argv, "functionapp") && contains(argv, "show") },
-		func(argv []string) string {
-			text := argText(argv)
-			if strings.Contains(text, "defaultHostName") {
-				return "func-mock.azurewebsites.net\n"
-			}
-			return "Running\n"
-		},
+		mockFunctionAppShow,
 	)
+}
+
+func mockFunctionAppShow(argv []string) string {
+	if strings.Contains(argText(argv), "defaultHostName") {
+		return "func-mock.azurewebsites.net\n"
+	}
+	return "Running\n"
+}
+
+func registerDeploymentMock(registry *log.MockRegistry) {
 	registry.Register(
 		func(argv []string) bool { return contains(argv, "deployment") && contains(argv, "show") },
-		func(argv []string) string {
-			text := argText(argv)
-			switch {
-			case strings.Contains(text, "registryName") || strings.Contains(text, "loginServer"):
-				return "acrmemwell\tacrmemwell.azurecr.io\n"
-			case strings.Contains(text, "outputs"):
-				return "mock\tmock\n"
-			case strings.Contains(text, "properties.error"):
-				return "{}\n"
-			default:
-				return "Succeeded\n"
-			}
-		},
+		mockDeploymentShow,
 	)
+}
+
+func mockDeploymentShow(argv []string) string {
+	text := argText(argv)
+	switch {
+	case strings.Contains(text, "registryName") || strings.Contains(text, "loginServer"):
+		return "acrmemwell\tacrmemwell.azurecr.io\n"
+	case strings.Contains(text, "outputs"):
+		return "mock\tmock\n"
+	case strings.Contains(text, "properties.error"):
+		return "{}\n"
+	default:
+		return "Succeeded\n"
+	}
+}
+
+func registerSignedInUserMock(registry *log.MockRegistry) {
 	registry.Register(
 		func(argv []string) bool { return contains(argv, "ad") && contains(argv, "signed-in-user") },
 		func([]string) string { return "00000000-0000-0000-0000-000000000000\n" },

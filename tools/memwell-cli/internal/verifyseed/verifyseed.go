@@ -106,10 +106,21 @@ func (v *verifier) verifyCosmos(ctx context.Context) {
 		v.bad("no chronicle IDs configured")
 		return
 	}
+	if !v.verifyMemory(ctx) {
+		return
+	}
+	if !v.verifyContributor(ctx) {
+		return
+	}
+	v.verifyCadences(ctx)
+	v.verifyCounts(ctx)
+}
+
+func (v *verifier) verifyMemory(ctx context.Context) bool {
 	memory, err := v.opts.Cosmos.FetchOne(ctx, "memories", v.opts.MemoryID, v.opts.ChronicleIDs[0])
 	if err != nil {
 		v.bad("could not read memory: " + err.Error())
-		return
+		return false
 	}
 	v.check(fmt.Sprintf("memory %s exists", v.opts.MemoryID), len(memory) > 0, "run memwell seed first")
 	alias, _ := memory["aliasAtWriteTime"].(string)
@@ -122,13 +133,16 @@ func (v *verifier) verifyCosmos(ctx context.Context) {
 		}
 	}
 	v.check("memory is multi-turn-ready (AGENTS.md)", len(missing) == 0, fmt.Sprintf("missing %v", missing))
+	return true
+}
 
+func (v *verifier) verifyContributor(ctx context.Context) bool {
 	contributor, err := v.opts.Cosmos.FetchOne(ctx, "contributors", "contrib-seed-1", v.opts.HouseholdID)
 	if err != nil {
 		v.bad("could not read contributor: " + err.Error())
-		return
+		return false
 	}
-	missing = nil
+	var missing []string
 	for _, field := range ownerManagedFields {
 		if _, ok := contributor[field]; !ok {
 			missing = append(missing, field)
@@ -139,29 +153,34 @@ func (v *verifier) verifyCosmos(ctx context.Context) {
 		values, _ := contributor[field].(map[string]any)
 		v.check("contributor carries the "+field+" map", len(values) > 0, "")
 	}
+	return true
+}
 
+func (v *verifier) verifyCadences(ctx context.Context) {
 	docs, err := v.opts.Cosmos.ReadAll(ctx, "contributors")
 	if err != nil {
 		v.bad("could not read contributors: " + err.Error())
-	} else {
-		bad := map[string]bool{}
-		for _, doc := range docs {
-			cadences, _ := doc["promptCadence"].(map[string]any)
-			for _, cadence := range cadences {
-				value, _ := cadence.(string)
-				if !validCadences[value] {
-					bad[value] = true
-				}
+		return
+	}
+	bad := map[string]bool{}
+	for _, doc := range docs {
+		cadences, _ := doc["promptCadence"].(map[string]any)
+		for _, cadence := range cadences {
+			value, _ := cadence.(string)
+			if !validCadences[value] {
+				bad[value] = true
 			}
 		}
-		var unexpected []string
-		for value := range bad {
-			unexpected = append(unexpected, value)
-		}
-		sort.Strings(unexpected)
-		v.check("every promptCadence is a documented cadence value", len(unexpected) == 0, fmt.Sprintf("unexpected %v", unexpected))
 	}
+	var unexpected []string
+	for value := range bad {
+		unexpected = append(unexpected, value)
+	}
+	sort.Strings(unexpected)
+	v.check("every promptCadence is a documented cadence value", len(unexpected) == 0, fmt.Sprintf("unexpected %v", unexpected))
+}
 
+func (v *verifier) verifyCounts(ctx context.Context) {
 	counts := map[string]int{}
 	for _, name := range []string{"households", "chronicles", "contributors", "memories", "flags", "aliasHistory"} {
 		count, err := v.opts.Cosmos.Count(ctx, name)

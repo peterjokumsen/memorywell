@@ -81,7 +81,6 @@ func RunState(ctx context.Context, opts Options, args []string) int {
 	if done {
 		return code
 	}
-
 	if parsed.rgOnly != "" {
 		opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
 		return RunSingleGroup(ctx, opts, parsed.rgOnly, parsed.summary)
@@ -92,34 +91,10 @@ func RunState(ctx context.Context, opts Options, args []string) int {
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
 
 	overall := 0
-	var groups []string
-	if parsed.auto {
-		result := opts.Az.Capture(ctx, az.AZ(
-			"group", "list", "--query",
-			fmt.Sprintf("[?starts_with(name, 'rg-%s-')].name", opts.Config.BaseName),
-			"-o", "tsv",
-		), false)
-		for _, line := range strings.Split(result.Stdout, "\n") {
-			if strings.TrimSpace(line) != "" {
-				groups = append(groups, strings.TrimSpace(line))
-			}
-		}
-		if len(groups) == 0 {
-			opts.Log.Info("No resource groups found matching rg-" + opts.Config.BaseName + "-*")
-			opts.Log.Success("Check complete: nothing deployed yet.")
-			return 0
-		}
-		opts.Log.Info(fmt.Sprintf("Found %d group(s): %s", len(groups), strings.Join(groups, " ")))
-	} else {
-		if !parsed.sharedOnly {
-			groups = append(groups, opts.Config.RGName)
-		}
-		if !parsed.envOnly {
-			groups = append(groups, opts.Config.SharedRGName)
-		}
-		groups = dedupe(groups)
+	groups, done := resolveGroups(ctx, opts, parsed)
+	if done {
+		return 0
 	}
-
 	collected := map[string]groupReport{}
 	for _, rg := range groups {
 		collected[rg] = collectGroup(ctx, opts, rg, &overall)
@@ -136,6 +111,37 @@ func RunState(ctx context.Context, opts Options, args []string) int {
 	return overall
 }
 
+// resolveGroups returns the groups to inspect, or done=true when there is
+// nothing deployed.
+func resolveGroups(ctx context.Context, opts Options, parsed *stateOptions) (groups []string, done bool) {
+	if !parsed.auto {
+		if !parsed.sharedOnly {
+			groups = append(groups, opts.Config.RGName)
+		}
+		if !parsed.envOnly {
+			groups = append(groups, opts.Config.SharedRGName)
+		}
+		return dedupe(groups), false
+	}
+	result := opts.Az.Capture(ctx, az.AZ(
+		"group", "list", "--query",
+		fmt.Sprintf("[?starts_with(name, 'rg-%s-')].name", opts.Config.BaseName),
+		"-o", "tsv",
+	), false)
+	for _, line := range strings.Split(result.Stdout, "\n") {
+		if strings.TrimSpace(line) != "" {
+			groups = append(groups, strings.TrimSpace(line))
+		}
+	}
+	if len(groups) == 0 {
+		opts.Log.Info("No resource groups found matching rg-" + opts.Config.BaseName + "-*")
+		opts.Log.Success("Check complete: nothing deployed yet.")
+		return nil, true
+	}
+	opts.Log.Info(fmt.Sprintf("Found %d group(s): %s", len(groups), strings.Join(groups, " ")))
+	return groups, false
+}
+
 // RunSingleGroup is the quiet `--rg` report used by teardown verification.
 func RunSingleGroup(ctx context.Context, opts Options, rg string, summary bool) int {
 	overall := 0
@@ -148,38 +154,48 @@ func RunSingleGroup(ctx context.Context, opts Options, rg string, summary bool) 
 		}
 		return ExitAbsent
 	}
+	printGroupReport(opts, report)
+	if summary {
+		opts.Log.Summary(groupSummary(rg, report))
+	}
+	return groupExitCode(report.state, overall)
+}
+
+func printGroupReport(opts Options, report groupReport) {
 	width := nameWidth(report.resources)
 	printStateLine(opts, provisioningState, report.state, width)
 	opts.Log.Info("  Resources:")
 	for _, resource := range report.resources {
 		printStateLine(opts, resource.name, resource.state, width)
 	}
-	if summary {
-		var block strings.Builder
-		fmt.Fprintf(&block, "### %s at %s UTC\n\n| Resource | State |\n| --- | --- |\n| _resource group_ | %s |",
-			rg, time.Now().UTC().Format("15:04:05"), report.state)
-		for _, resource := range report.resources {
-			state := resource.state
-			if state == "" {
-				state = "unknown"
-			}
-			fmt.Fprintf(&block, "\n| %s | %s |", resource.name, state)
+}
+
+func groupSummary(rg string, report groupReport) string {
+	var block strings.Builder
+	fmt.Fprintf(&block, "### %s at %s UTC\n\n| Resource | State |\n| --- | --- |\n| _resource group_ | %s |",
+		rg, time.Now().UTC().Format("15:04:05"), report.state)
+	for _, resource := range report.resources {
+		state := resource.state
+		if state == "" {
+			state = "unknown"
 		}
-		opts.Log.Summary(block.String())
+		fmt.Fprintf(&block, "\n| %s | %s |", resource.name, state)
 	}
-	if overall == 0 && report.state != "Succeeded" && report.state != "n/a" {
+	return block.String()
+}
+
+func groupExitCode(state string, overall int) int {
+	if overall == 0 && state != "Succeeded" && state != "n/a" {
 		overall = 1
 	}
-	if overall == 0 && report.state == "Succeeded" {
+	switch {
+	case overall == 0 && state == "Succeeded":
+		return ExitAllSucceeded
+	case state != "Succeeded", overall == 1:
+		return ExitNotSucceeded
+	default:
 		return ExitAllSucceeded
 	}
-	if report.state != "Succeeded" {
-		return ExitNotSucceeded
-	}
-	if overall == 1 {
-		return ExitNotSucceeded
-	}
-	return ExitAllSucceeded
 }
 
 func parseStateArgs(opts Options, args []string) (*stateOptions, int, bool) {
@@ -301,32 +317,49 @@ func renderReport(opts Options, parsed *stateOptions, groups []string, collected
 	opts.Log.Step("Report")
 	opts.Log.Group("Report")
 	if parsed.auto {
-		opts.Log.LogVars("Subscription="+subscriptionName(opts), "Scope=auto-discovered")
-		for _, rg := range groups {
-			renderGroup(opts, rg, collected[rg], "")
-		}
+		renderAuto(opts, groups, collected)
 	} else {
-		scope := "environment + shared"
-		switch {
-		case parsed.envOnly && parsed.sharedOnly:
-		case parsed.envOnly:
-			scope = "environment only"
-		case parsed.sharedOnly:
-			scope = "shared only"
-		}
-		opts.Log.LogVars("Subscription="+subscriptionName(opts), "Scope="+scope)
-		if !parsed.sharedOnly {
-			if report, ok := collected[opts.Config.RGName]; ok {
-				renderGroup(opts, opts.Config.RGName, report, " (environment)")
-			}
-		}
-		if !parsed.envOnly {
-			if report, ok := collected[opts.Config.SharedRGName]; ok {
-				renderGroup(opts, opts.Config.SharedRGName, report, " (shared)")
-			}
-		}
+		renderExplicit(opts, parsed, collected)
 	}
 	opts.Log.EndGroup()
+}
+
+func renderAuto(opts Options, groups []string, collected map[string]groupReport) {
+	opts.Log.LogVars("Subscription="+subscriptionName(opts), "Scope=auto-discovered")
+	for _, rg := range groups {
+		renderGroup(opts, rg, collected[rg], "")
+	}
+}
+
+func renderExplicit(opts Options, parsed *stateOptions, collected map[string]groupReport) {
+	opts.Log.LogVars("Subscription="+subscriptionName(opts), "Scope="+scopeLabel(parsed))
+	if !parsed.sharedOnly {
+		renderCollected(opts, opts.Config.RGName, collected, " (environment)")
+	}
+	if !parsed.envOnly {
+		renderCollected(opts, opts.Config.SharedRGName, collected, " (shared)")
+	}
+}
+
+func scopeLabel(parsed *stateOptions) string {
+	switch {
+	case parsed.envOnly && parsed.sharedOnly:
+		return "environment + shared"
+	case parsed.envOnly:
+		return "environment only"
+	case parsed.sharedOnly:
+		return "shared only"
+	default:
+		return "environment + shared"
+	}
+}
+
+func renderCollected(opts Options, rg string, collected map[string]groupReport, suffix string) {
+	report, ok := collected[rg]
+	if !ok {
+		return
+	}
+	renderGroup(opts, rg, report, suffix)
 }
 
 func renderGroup(opts Options, rg string, report groupReport, suffix string) {

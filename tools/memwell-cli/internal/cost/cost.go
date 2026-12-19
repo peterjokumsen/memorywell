@@ -26,9 +26,9 @@ type Options struct {
 
 // Run queries Azure Cost Management and prints the total.
 func Run(ctx context.Context, opts Options) int {
-	now := time.Now
-	if opts.Now != nil {
-		now = opts.Now
+	now := opts.Now
+	if now == nil {
+		now = time.Now
 	}
 	days := opts.Days
 	if days <= 0 {
@@ -49,36 +49,50 @@ func Run(ctx context.Context, opts Options) int {
 		opts.Log.Error("Cost query failed (requires Cost Management Reader).")
 		return 1
 	}
-
-	var items []map[string]any
-	decoder := json.NewDecoder(strings.NewReader(result.Stdout))
-	decoder.UseNumber()
-	if err := decoder.Decode(&items); err != nil && strings.TrimSpace(result.Stdout) != "" {
+	total, ok := parseTotal(result.Stdout)
+	if !ok {
 		opts.Log.Error("Could not parse cost response.")
 		return 1
-	}
-
-	total := 0.0
-	for _, item := range items {
-		raw, ok := item["pretaxCost"]
-		if !ok || raw == nil {
-			continue
-		}
-		switch value := raw.(type) {
-		case json.Number:
-			if number, err := value.Float64(); err == nil {
-				total += number
-			}
-		case string:
-			if number, err := strconv.ParseFloat(value, 64); err == nil {
-				total += number
-			}
-		case float64:
-			total += value
-		}
 	}
 
 	opts.Log.Success(fmt.Sprintf("Month-to-date cost (last %d days): $%.2f", days, total))
 	opts.Log.Info("Expected idle cost with no environment deployed: $0 (ACR removed/teardownable).")
 	return 0
+}
+
+// parseTotal sums pretaxCost across the usage rows. An empty response is a
+// valid zero; malformed JSON is not.
+func parseTotal(stdout string) (float64, bool) {
+	var items []map[string]any
+	decoder := json.NewDecoder(strings.NewReader(stdout))
+	decoder.UseNumber()
+	if err := decoder.Decode(&items); err != nil && strings.TrimSpace(stdout) != "" {
+		return 0, false
+	}
+	total := 0.0
+	for _, item := range items {
+		total += costValue(item["pretaxCost"])
+	}
+	return total, true
+}
+
+func costValue(raw any) float64 {
+	switch value := raw.(type) {
+	case json.Number:
+		number, err := value.Float64()
+		if err != nil {
+			return 0
+		}
+		return number
+	case string:
+		number, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return 0
+		}
+		return number
+	case float64:
+		return value
+	default:
+		return 0
+	}
 }
