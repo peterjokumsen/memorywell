@@ -34,3 +34,35 @@ def fresh_log(monkeypatch):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
     yield
     _purge_log_modules()
+
+
+PROVISION_ENV = {
+    "BASE_NAME": "memwell",
+    "ENVIRONMENT": "dev",
+    "LOCATION": "westeurope",
+    "SUBSCRIPTION_ID": "00000000-0000-0000-0000-000000000000",
+}
+
+
+def _purge_provision_modules() -> None:
+    """Drop provision and its cached dependencies, including all submodules."""
+    for name in list(sys.modules):
+        if (
+            name == "provision"
+            or name.startswith("provision.")
+            or name == "_log"
+            or name.startswith("_log.")
+            or name in ("_common", "_azure")
+        ):
+            sys.modules.pop(name, None)
+
+
+@pytest.fixture
+def provision_env(monkeypatch):
+    """Clean provision import state with deterministic environment variables."""
+    for key, value in PROVISION_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("DRY_RUN", raising=False)
+    monkeypatch.chdir(Path(__file__).resolve().parent.parent)
+    _purge_provision_modules()
+    yield
