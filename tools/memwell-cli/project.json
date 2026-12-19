@@ -1,0 +1,52 @@
+{
+  "name": "memwell-cli",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "tools/memwell-cli",
+  "tags": ["scope:shared", "platform:tools", "type:tool"],
+  "targets": {
+    "build": {
+      "executor": "@nx-go/nx-go:build",
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "main": "./cmd/memwell",
+        "outputPath": "dist/memwell"
+      }
+    },
+    "test": {
+      "executor": "@nx-go/nx-go:test"
+    },
+    "test:coverage": {
+      "executor": "@nx-go/nx-go:test",
+      "cache": true,
+      "dependsOn": ["ensure-coverage-dir"],
+      "outputs": ["{workspaceRoot}/coverage/tools/memwell-cli"],
+      "options": {
+        "cover": true,
+        "coverProfile": "../../coverage/tools/memwell-cli/coverage.out"
+      }
+    },
+    "ensure-coverage-dir": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "mkdir -p coverage/tools/memwell-cli"
+      }
+    },
+    "lint": {
+      "executor": "@nx-go/nx-go:lint",
+      "options": {
+        "linter": "go",
+        "args": ["vet"]
+      }
+    },
+    "serve": {
+      "executor": "@nx-go/nx-go:serve",
+      "options": {
+        "main": "./cmd/memwell"
+      }
+    },
+    "tidy": {
+      "executor": "@nx-go/nx-go:tidy"
+    }
+  }
+}

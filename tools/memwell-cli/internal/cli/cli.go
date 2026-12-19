@@ -1,0 +1,580 @@
+// Package cli dispatches memwell subcommands.
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/check"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/clearcache"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cost"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/coverage"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/generateenv"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/provision"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/seed"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/teardown"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/verifyseed"
+)
+
+// RunContext is the explicitly constructed dependency set for one invocation.
+type RunContext struct {
+	Config  config.Config
+	Logger  *log.Logger
+	Az      az.Runner
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Stdin   io.Reader
+	DryRun  bool
+	Yes     bool
+	Version string
+	// LookPath checks executable availability; nil defaults to az.Which.
+	LookPath func(string) bool
+}
+
+// NewAzureRunner builds the production az Runner.
+func NewAzureRunner(logger *log.Logger) az.Runner { return az.NewCLI(logger) }
+
+func lookPath(rc *RunContext) func(string) bool {
+	if rc.LookPath != nil {
+		return rc.LookPath
+	}
+	return az.Which
+}
+
+// Run dispatches args and returns the process exit code.
+func Run(ctx context.Context, rc *RunContext, args []string) int {
+	rest := args
+	for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+		switch rest[0] {
+		case "--dry-run", "-y", "--yes", "--non-interactive", "--ci", "--verbose":
+			rest = rest[1:]
+		case "-h", "--help":
+			usage(rc.Stdout)
+			return 0
+		case "--version":
+			fmt.Fprintln(rc.Stdout, rc.Version)
+			return 0
+		default:
+			rc.Logger.Error("Unknown option: " + rest[0])
+			usage(rc.Stderr)
+			return 2
+		}
+	}
+	if len(rest) == 0 {
+		usage(rc.Stdout)
+		return 0
+	}
+	command, rest := rest[0], rest[1:]
+	switch command {
+	case "help":
+		usage(rc.Stdout)
+		return 0
+	case "version":
+		fmt.Fprintln(rc.Stdout, rc.Version)
+		return 0
+	case "check":
+		return checkCommand(ctx, rc, rest)
+	case "cost":
+		return costCommand(ctx, rc, rest)
+	case "clear-cache":
+		return clearCacheCommand(rc, rest)
+	case "generate-env":
+		return generateEnvCommand(ctx, rc, rest)
+	case "validate":
+		return validateCommand(ctx, rc, rest)
+	case "teardown":
+		return teardownCommand(ctx, rc, rest)
+	case "publish":
+		return publishCommand(ctx, rc, rest)
+	case "provision":
+		return provisionCommand(ctx, rc, rest)
+	case "seed":
+		return seedCommand(ctx, rc)
+	case "verify-seed":
+		return verifySeedCommand(ctx, rc)
+	case "summarize-coverage":
+		return coverageCommand(rc, rest)
+	default:
+		rc.Logger.Error("Unknown command: " + command)
+		usage(rc.Stderr)
+		return 2
+	}
+}
+
+func checkCommand(ctx context.Context, rc *RunContext, args []string) int {
+	return check.Run(ctx, check.Options{
+		Config: rc.Config,
+		Log:    rc.Logger,
+		Az:     rc.Az,
+		Sub:    deploy.New(rc.Az, rc.Logger),
+	}, args)
+}
+
+func validateCommand(ctx context.Context, rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	outDir := fs.String("outdir", "build/bicep", "compiled output directory")
+	skipParams := fs.Bool("skip-params", false, "skip .bicepparam files")
+	positional, code := parseInterspersed(fs, args)
+	if code >= 0 {
+		return code
+	}
+	target := "bicep"
+	if len(positional) > 0 {
+		target = positional[0]
+	}
+	checkOpts := check.Options{
+		Config: rc.Config,
+		Log:    rc.Logger,
+		Az:     rc.Az,
+		Sub:    deploy.New(rc.Az, rc.Logger),
+	}
+	opts := validate.Options{
+		Config:     rc.Config,
+		Log:        rc.Logger,
+		Az:         rc.Az,
+		OutDir:     *outDir,
+		SkipParams: *skipParams,
+		Checker:    groupChecker{opts: checkOpts},
+		LookPath:   lookPath(rc),
+	}
+	switch target {
+	case "bicep":
+		return validate.RunBicep(ctx, opts)
+	case "resources":
+		return validate.RunResources(ctx, opts)
+	default:
+		rc.Logger.Error("Unknown validate target: " + target)
+		return 2
+	}
+}
+
+type groupChecker struct{ opts check.Options }
+
+func (g groupChecker) CheckGroup(ctx context.Context, rg string, summary bool) int {
+	return check.RunSingleGroup(ctx, g.opts, rg, summary)
+}
+
+func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("teardown", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	purgeVault := fs.Bool("purge-vault", false, "purge the soft-deleted Key Vault")
+	shared := fs.Bool("shared", false, "also delete the shared resource group")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if err := rc.Config.Validate(); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	return teardown.Run(ctx, teardown.Options{
+		Config:     rc.Config,
+		Log:        rc.Logger,
+		Az:         rc.Az,
+		Sub:        deploy.New(rc.Az, rc.Logger),
+		PurgeVault: *purgeVault,
+		Shared:     *shared,
+	})
+}
+
+// parseFlags returns -1 when parsing succeeded, or an exit code.
+func parseFlags(fs *flag.FlagSet, args []string) int {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	return -1
+}
+
+// parseInterspersed parses flags that appear before or after positional
+// arguments, mirroring argparse. It returns the positional arguments and -1
+// on success, or an exit code.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, int) {
+	var positional []string
+	rest := args
+	for len(rest) > 0 {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, 0
+			}
+			return nil, 2
+		}
+		rest = fs.Args()
+		if len(rest) == 0 {
+			break
+		}
+		positional = append(positional, rest[0])
+		rest = rest[1:]
+	}
+	return positional, -1
+}
+
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+func (s *stringList) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
+func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
+	if len(args) == 0 && deploy.IsTTY(rc.Stdin) {
+		args = publishMenu(rc)
+	}
+	fs := flag.NewFlagSet("publish", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	tag := fs.String("tag", "latest", "image tag")
+	updateApps := fs.Bool("update-apps", false, "update Container Apps after pushing images")
+	var only stringList
+	fs.Var(&only, "only", "limit to a container name or image (repeatable)")
+	listOnly := fs.Bool("list", false, "list discovered containers")
+	outputs := fs.String("outputs", "", "alternate outputs file")
+	ignoreCache := fs.Bool("ignore-cache", false, "ignore cached publish results")
+	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached publish results")
+	clearCache := fs.Bool("clear-cache", false, "delete the publish cache first")
+	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
+	positional, code := parseInterspersed(fs, args)
+	if code >= 0 {
+		return code
+	}
+	target := "all"
+	if len(positional) > 0 {
+		target = positional[0]
+	}
+	if *dryRun {
+		rc.Logger.SetDryRun(true)
+	}
+	if err := rc.Config.Validate(); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	if *clearCache && !rc.Logger.DryRun() {
+		_ = os.Remove(rc.Config.PublishCachePath())
+	}
+	return publish.Run(ctx, publish.Options{
+		Config:      rc.Config,
+		Log:         rc.Logger,
+		Az:          rc.Az,
+		Stdin:       rc.Stdin,
+		Tag:         *tag,
+		UpdateApps:  *updateApps,
+		Only:        only,
+		ListOnly:    *listOnly,
+		OutputsPath: *outputs,
+		IgnoreCache: *ignoreCache,
+	}, target)
+}
+
+func publishMenu(rc *RunContext) []string {
+	fmt.Fprintln(rc.Stderr, "What would you like to publish?")
+	fmt.Fprintln(rc.Stderr, "  1) all - containers, functions, bff, web")
+	fmt.Fprintln(rc.Stderr, "  2) containers")
+	fmt.Fprintln(rc.Stderr, "  3) functions")
+	fmt.Fprintln(rc.Stderr, "  4) bff")
+	fmt.Fprintln(rc.Stderr, "  5) web")
+	fmt.Fprint(rc.Stderr, "Choice [1]: ")
+	line, _ := bufio.NewReader(rc.Stdin).ReadString('\n')
+	switch strings.TrimSpace(line) {
+	case "2", "containers":
+		return []string{"containers"}
+	case "3", "functions":
+		return []string{"functions"}
+	case "4", "bff":
+		return []string{"bff"}
+	case "5", "web":
+		return []string{"web"}
+	default:
+		return []string{"all"}
+	}
+}
+
+func costCommand(ctx context.Context, rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("cost", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	days := fs.Int("days", 30, "number of days to query")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	return cost.Run(ctx, cost.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az, Days: *days})
+}
+
+func clearCacheCommand(rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("clear-cache", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	positional, code := parseInterspersed(fs, args)
+	if code >= 0 {
+		return code
+	}
+	target := "all"
+	if len(positional) > 0 {
+		target = positional[0]
+	}
+	return clearcache.Run(clearcache.Options{Config: rc.Config, Out: rc.Stdout, Err: rc.Stderr}, target)
+}
+
+func generateEnvCommand(ctx context.Context, rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("generate-env", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	baseName := fs.String("base-name", "", "base resource name")
+	environment := fs.String("environment", "", "dev, test or prod")
+	location := fs.String("location", "", "Azure region")
+	force := fs.Bool("force", false, "replace an existing .env")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	return generateenv.Run(ctx, generateenv.Options{
+		Config:   rc.Config,
+		Log:      rc.Logger,
+		Az:       rc.Az,
+		LookPath: lookPath(rc),
+	}, generateenv.Params{
+		BaseName:    *baseName,
+		Environment: *environment,
+		Location:    *location,
+		Force:       *force,
+	})
+}
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, `memwell - MemoryWell automation CLI
+
+Usage:
+  memwell <command> [options]
+
+Commands:
+  check logging   Validate the logging backends
+  check state     Report Azure resource provisioning state
+  cost            Report month-to-date Azure cost (--days N)
+  clear-cache     Remove provision/publish caches (all|provision|publish)
+  generate-env    Generate .env from .env.example
+  validate        Compile Bicep or probe resources (bicep|resources)
+  teardown        Delete the environment resource group (--purge-vault, --shared)
+  publish         Publish artifacts (all|containers|functions|bff|web)
+  seed            Seed Cosmos DB and PostgreSQL with sample data
+  verify-seed     Verify the seeded data (read-only)
+  summarize-coverage  Render coverage reports as a Markdown table
+  version         Print the version
+  help            Show this help
+`)
+}
+
+type publishAdapter struct{ opts publish.Options }
+
+func (p publishAdapter) Containers(ctx context.Context, tag string, updateApps bool) int {
+	opts := p.opts
+	opts.Tag = tag
+	opts.UpdateApps = updateApps
+	return publish.PublishContainers(ctx, opts)
+}
+
+func (p publishAdapter) Functions(ctx context.Context, ignoreCache bool) int {
+	opts := p.opts
+	opts.IgnoreCache = ignoreCache
+	return publish.PublishFunctions(ctx, opts)
+}
+
+func (p publishAdapter) BFF(ctx context.Context, ignoreCache bool) int {
+	opts := p.opts
+	opts.IgnoreCache = ignoreCache
+	return publish.PublishBFF(ctx, opts)
+}
+
+func (p publishAdapter) Web(ctx context.Context) int { return publish.PublishWeb(ctx, p.opts) }
+
+type validateAdapter struct{ opts validate.Options }
+
+func (v validateAdapter) Resources(ctx context.Context) int {
+	return validate.RunResources(ctx, v.opts)
+}
+
+func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
+	if len(args) == 0 && deploy.IsTTY(rc.Stdin) {
+		args = provisionMenu(rc)
+	}
+	fs := flag.NewFlagSet("provision", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	action := fs.String("action", "create", "create or what-if")
+	bicepOnly := fs.Bool("bicep-only", false, "submit Bicep only")
+	deploymentMode := fs.String("deployment-mode", "all", "all, container-apps or databases")
+	only := fs.String("only", "", "foundation, databases, functions, eventgrid or containerapp")
+	ignoreCache := fs.Bool("ignore-cache", false, "ignore cached provision results")
+	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached provision results")
+	fs.BoolVar(ignoreCache, "skip-cache", false, "ignore cached provision results")
+	fs.BoolVar(ignoreCache, "force", false, "ignore cached provision results")
+	skipVerify := fs.Bool("skip-verify", false, "skip post-deploy validation")
+	skipPreflight := fs.Bool("skip-preflight", false, "skip prerequisite checks")
+	yes := fs.Bool("yes", false, "skip destructive-change confirmations")
+	fs.BoolVar(yes, "y", false, "skip destructive-change confirmations")
+	fs.BoolVar(yes, "non-interactive", false, "skip destructive-change confirmations")
+	fs.BoolVar(yes, "ci", false, "skip destructive-change confirmations")
+	clearCache := fs.Bool("clear-cache", false, "delete provision and publish caches first")
+	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
+	positional, code := parseInterspersed(fs, args)
+	if code >= 0 {
+		return code
+	}
+	target := "all"
+	if len(positional) > 0 {
+		target = positional[0]
+	}
+	if *dryRun {
+		rc.Logger.SetDryRun(true)
+	}
+	if *yes {
+		rc.Yes = true
+	}
+	if *clearCache && !rc.Logger.DryRun() {
+		_ = os.Remove(rc.Config.ProvisionCachePath())
+		_ = os.Remove(rc.Config.PublishCachePath())
+	}
+
+	sub := deploy.New(rc.Az, rc.Logger)
+	publishOpts := publish.Options{
+		Config: rc.Config, Log: rc.Logger, Az: rc.Az, Stdin: rc.Stdin,
+		IgnoreCache: *ignoreCache,
+	}
+	checkOpts := check.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az, Sub: sub}
+	validateOpts := validate.Options{
+		Config: rc.Config, Log: rc.Logger, Az: rc.Az,
+		Checker: groupChecker{opts: checkOpts},
+	}
+	return provision.Run(ctx, provision.Options{
+		Config:         rc.Config,
+		Log:            rc.Logger,
+		Az:             rc.Az,
+		Sub:            sub,
+		Publisher:      publishAdapter{opts: publishOpts},
+		Validator:      validateAdapter{opts: validateOpts},
+		Stdin:          rc.Stdin,
+		Yes:            rc.Yes,
+		Action:         *action,
+		BicepOnly:      *bicepOnly,
+		DeploymentMode: *deploymentMode,
+		Only:           *only,
+		IgnoreCache:    *ignoreCache,
+		SkipVerify:     *skipVerify,
+		SkipPreflight:  *skipPreflight,
+	}, target)
+}
+
+func provisionMenu(rc *RunContext) []string {
+	fmt.Fprintln(rc.Stderr, "What would you like to provision?")
+	fmt.Fprintln(rc.Stderr, "  1) all - shared + environment (default)")
+	fmt.Fprintln(rc.Stderr, "  2) shared - shared resource group + ACR")
+	fmt.Fprintln(rc.Stderr, "  3) env - environment resource group")
+	fmt.Fprint(rc.Stderr, "Choice [1]: ")
+	line, _ := bufio.NewReader(rc.Stdin).ReadString('\n')
+	switch strings.TrimSpace(line) {
+	case "2", "shared":
+		return []string{"shared"}
+	case "3", "env":
+		return []string{"env"}
+	default:
+		return []string{"all"}
+	}
+}
+
+type seedStores struct {
+	cosmos   *seed.CosmosClientStore
+	secrets  seed.SecretStore
+	postgres *seed.PostgresConnection
+}
+
+func (s *seedStores) close(ctx context.Context) {
+	_ = s.postgres.Close(ctx)
+	s.cosmos.Close()
+}
+
+func openSeedStores(ctx context.Context, rc *RunContext) (*seedStores, int) {
+	cosmos, err := seed.NewCosmosStore(rc.Config.CosmosEndpoint, rc.Config.CosmosDatabase)
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return nil, 1
+	}
+	vault, err := seed.NewKeyVaultStore(rc.Config.VaultName)
+	if err != nil {
+		cosmos.Close()
+		rc.Logger.Error(err.Error())
+		return nil, 1
+	}
+	dsn, err := vault.Secret(ctx, seed.SecretPostgres)
+	if err != nil {
+		cosmos.Close()
+		rc.Logger.Error("Could not resolve " + seed.SecretPostgres + ": " + err.Error())
+		return nil, 1
+	}
+	pg, err := seed.NewPostgresConnection(ctx, dsn)
+	if err != nil {
+		cosmos.Close()
+		rc.Logger.Error(err.Error())
+		return nil, 1
+	}
+	return &seedStores{cosmos: cosmos, secrets: vault, postgres: pg}, 0
+}
+
+func seedCommand(ctx context.Context, rc *RunContext) int {
+	if rc.Logger.DryRun() {
+		rc.Logger.Error("seed does not support --dry-run: it writes to Cosmos DB and PostgreSQL.")
+		return 2
+	}
+	if err := rc.Config.ValidateBaseName(); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	stores, code := openSeedStores(ctx, rc)
+	if stores == nil {
+		return code
+	}
+	defer stores.close(ctx)
+	return seed.Run(ctx, seed.Options{
+		Config: rc.Config, Log: rc.Logger, Secrets: stores.secrets,
+		Cosmos: stores.cosmos, Postgres: stores.postgres,
+	})
+}
+
+func verifySeedCommand(ctx context.Context, rc *RunContext) int {
+	if err := rc.Config.ValidateBaseName(); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	stores, code := openSeedStores(ctx, rc)
+	if stores == nil {
+		return code
+	}
+	defer stores.close(ctx)
+	return verifyseed.Run(ctx, verifyseed.Options{
+		Log:           rc.Logger,
+		Cosmos:        stores.cosmos,
+		Postgres:      stores.postgres,
+		MemoryID:      seed.MemoryID,
+		HouseholdID:   seed.HouseholdID,
+		ChronicleIDs:  seed.ChronicleIDs,
+		EmbeddingDims: seed.EmbeddingDims,
+	})
+}
+
+func coverageCommand(rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("summarize-coverage", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	label := fs.String("label", "Test", "label shown in the summary heading")
+	paths, code := parseInterspersed(fs, args)
+	if code >= 0 {
+		return code
+	}
+	return coverage.Run(*label, paths, rc.Stdout)
+}

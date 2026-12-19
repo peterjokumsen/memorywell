@@ -1,6 +1,6 @@
 {
   "recommendations": [
-    "charliermarsh.ruff",
+    "golang.go",
     "esbenp.prettier-vscode",
     "ms-azuretools.vscode-bicep",
     "editorconfig.editorconfig",

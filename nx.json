@@ -46,6 +46,10 @@
               "onlyDependOnProjectsWithTags": ["platform:agnostic"]
             },
             {
+              "sourceTag": "platform:tools",
+              "onlyDependOnProjectsWithTags": ["platform:tools", "platform:agnostic"]
+            },
+            {
               "sourceTag": "platform:dotnet",
               "onlyDependOnProjectsWithTags": ["platform:dotnet"]
             }

@@ -1,6 +1,6 @@
 # CI scheduled teardown
 
-`scripts/teardown` is meant to run between study sessions. This workflow runs
+`./tools/shims/memwell teardown` is meant to run between study sessions. This workflow runs
 it for you: **nightly at 02:00 UTC** it deletes the environment resource group
 (`rg-<base>-<env>`, e.g. `rg-memwell-dev`) and purges the soft-deleted Key Vault
 so the next `provision env` can recreate it under the same name.
@@ -174,10 +174,10 @@ Add **variables** (Settings → Secrets and variables → Actions → Variables 
 The workflow defaults `SHARED_LOCK` to `true`, preserving the shared ACR during
 nightly environment teardown. Set it to another value only when the shared
 resource group should also be deleted; it can be recreated with
-`./scripts/provision shared`.
+`./tools/shims/provision shared`.
 
 Note that `az login`/RBAC aside, the ACR deletion is what makes the next deploy
-slow — recreate it with `./scripts/provision shared`.
+slow — recreate it with `./tools/shims/provision shared`.
 
 ---
 
@@ -205,14 +205,14 @@ slow — recreate it with `./scripts/provision shared`.
    deploy needs the name free.
 5. Confirm in the portal that `rg-memwell-dev` is gone and
    `rg-memwell-shared` still exists.
-6. Confirm the next `./scripts/provision env` succeeds — that is the real proof the
+6. Confirm the next `./tools/shims/provision env` succeeds — that is the real proof the
    vault was purged (an un-purged vault blocks the same name).
 
 ## 4. Pausing / operating
 
 - **Pause the nightlies:** GitHub → repo → Actions → `scheduled-teardown` →
   **Disable workflow**. Re-enable before your next study session.
-- **Rebuild:** `./scripts/provision env` (plus `./scripts/provision shared` if the
+- **Rebuild:** `./tools/shims/provision env` (plus `./tools/shims/provision shared` if the
   shared RG is gone).
 - **Long inactivity:** GitHub disables scheduled workflows on repos with no
   activity for 60 days, so the nightly simply stops running. Check the Actions
@@ -229,14 +229,14 @@ slow — recreate it with `./scripts/provision shared`.
 | `Forbidden` on `az keyvault purge`                   | Add **Owner** at subscription scope (see 1.2)                                                                                                          |
 | Verify step: `still soft-deleted`                    | Now auto-purged; a leftover usually means the purge was refused. Check the step output, then purge manually: `az keyvault purge --name kv-memwell-dev` |
 | Job silently did nothing                             | Nightly schedule disabled (60-day inactivity) or workflow disabled in the Actions tab                                                                  |
-| `set: LOCATION: parameter null` style script errors  | `scripts/_common.py` requires `BASE_NAME`/`LOCATION`/`SUBSCRIPTION_ID`; confirm the GitHub variables exist                                             |
+| `set: LOCATION: parameter null` style script errors  | `tools/memwell-cli/internal/config` requires `BASE_NAME`/`LOCATION`/`SUBSCRIPTION_ID`; confirm the GitHub variables exist                              |
 
 ## 6. Related
 
-- `scripts/teardown` — the script this workflow calls (flags: `--purge-vault`, `--shared`)
-- `scripts/_common.py` — naming rules (`rg-<base>-<env>`, `kv-<base>-<env>`, `rg-<base>-shared`); these are the single source of truth for names passed into the Bicep deployment scripts.
-- `scripts/_log/` — the script logger (local and GitHub backends selected via `LOG_FORMAT`). Under Actions (`GITHUB_ACTIONS=true`) the GitHub backend is picked automatically and every level is written to the step's text log and, where applicable, to the workflow run summary (`$GITHUB_STEP_SUMMARY`). `step` becomes a `##` heading, `warn`/`error` are summary bullets _and_ annotations, `success` is a summary bullet, `info` stays log-only. The Verify step adds a per-poll state table and a closing outcome table to the same summary. Output goes to stderr, so nothing lands in the `$(...)` captures the scripts rely on. Force one locally with `LOG_FORMAT=github ./scripts/teardown` to preview CI output (with `GITHUB_STEP_SUMMARY=/tmp/sum.md` to see the summary), or `LOG_FORMAT=local` to override the automatic pick.
-- `scripts/_azure.py` — shared `az` helpers (`subscription_name`, `group_exists`, `fetch_deployment_outputs`, vault probes)
-- `scripts/check state --rg <name>` — single-group report used by the **Verify** step for progress: the group's provisioning state and its resources' states, no command traces, no log files. Exit code carries the verdict (0 gone, 1 not Succeeded, 2 all Succeeded, 64 usage error). Useful on its own after a partial deploy: `./scripts/check state --rg rg-memwell-dev`; add `--summary` to have it contribute a markdown table to the run summary
-- `logs/<date>/<time>-<script>.log` — written by `init_command_log`: one combined per-run log with timestamped `[command]`, `[stdout]`, `[stderr]`, and section headers. Probes whose console output is hidden are still recorded, and command output captured by `$(...)` lands here rather than on the console. The run uploads them as the `script-logs-<env>` artifact (`if: always()`, 7-day retention), so a failed run stays diagnosable after the runner is gone
+- `./tools/shims/memwell teardown` — the script this workflow calls (flags: `--purge-vault`, `--shared`)
+- `tools/memwell-cli/internal/config` — naming rules (`rg-<base>-<env>`, `kv-<base>-<env>`, `rg-<base>-shared`); these are the single source of truth for names passed into the Bicep deployment commands.
+- `tools/memwell-cli/internal/log/` — the CLI logger (local and GitHub backends selected via `LOG_FORMAT`). Under Actions (`GITHUB_ACTIONS=true`) the GitHub backend is picked automatically and every level is written to the step's text log and, where applicable, to the workflow run summary (`$GITHUB_STEP_SUMMARY`). `step` becomes a `##` heading, `warn`/`error` are summary bullets _and_ annotations, `success` is a summary bullet, `info` stays log-only. The Verify step adds a per-poll state table and a closing outcome table to the same summary. Output goes to stderr, so nothing lands in the `$(...)` captures the commands rely on. Force one locally with `LOG_FORMAT=github ./tools/shims/teardown` to preview CI output (with `GITHUB_STEP_SUMMARY=/tmp/sum.md` to see the summary), or `LOG_FORMAT=local` to override the automatic pick.
+- `tools/memwell-cli/internal/deploy` — shared `az` helpers (`subscription_name`, `group_exists`, `fetch_deployment_outputs`, vault probes)
+- `./tools/shims/memwell check state --rg <name>` — single-group report used by the **Verify** step for progress: the group's provisioning state and its resources' states, no command traces, no log files. Exit code carries the verdict (0 gone, 1 not Succeeded, 2 all Succeeded, 64 usage error). Useful on its own after a partial deploy: `./tools/shims/check state --rg rg-memwell-dev`; add `--summary` to have it contribute a markdown table to the run summary
+- `logs/<date>/<time>-<script>.log` — written by `InitCommandLog`: one combined per-run log with timestamped `[command]`, `[stdout]`, `[stderr]`, and section headers. Probes whose console output is hidden are still recorded, and command output captured by `$(...)` lands here rather than on the console. The run uploads them as the `script-logs-<env>` artifact (`if: always()`, 7-day retention), so a failed run stays diagnosable after the runner is gone
 - `docs/HOSTING.md` — hosting and cost guardrails this workflow supports

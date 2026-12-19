@@ -14,7 +14,7 @@ commands are listed in the repository's `AGENTS.md`.
 - Nx-discovered .NET 10 lint, build, and affected tests with Coverlet coverage
 - affected Angular/web lint, build, and tests with Vitest coverage
 - affected agnostic TS library tests with Vitest coverage
-- pytest for the Python utility scripts with coverage
+- Go tests for the automation CLI with coverage
 - Bicep build and formatting checks
 - Bash syntax, ShellCheck, shell logging self-checks, and docs duplication
 
@@ -22,7 +22,7 @@ Coverage runs publish GitHub Actions artifacts (`coverage-*`) and write a
 Markdown summary to the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is
 collected for affected projects only and does not enforce minimum thresholds.
 
-Live Azure integration checks, including `scripts/verify_seed.py` (or `scripts/verify-seed` shim), require
+Live Azure integration checks, including `./tools/shims/memwell verify-seed`, require
 credentials/resources and are not run in CI.
 
 ## Agent behavior

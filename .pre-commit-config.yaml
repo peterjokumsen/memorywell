@@ -11,17 +11,13 @@ repos:
       - id: mixed-line-ending
         args: [--fix=lf]
 
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.12.3
-    hooks:
-      - id: ruff
-        args: [--fix]
-        files: \.py$
-      - id: ruff-format
-        files: \.py$
-
   - repo: local
     hooks:
+      - id: gofmt
+        name: gofmt
+        entry: gofmt -w
+        language: system
+        files: \.go$
       - id: prettier
         name: prettier
         entry: pnpm exec prettier --write --ignore-unknown

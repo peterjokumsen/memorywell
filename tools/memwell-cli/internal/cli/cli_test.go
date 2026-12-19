@@ -1,0 +1,340 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/check"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
+)
+
+func newRunContext(t *testing.T) (*RunContext, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	stdout := &bytes.Buffer{}
+	stderr := &bytes.Buffer{}
+	logger := log.New(log.Options{Out: stderr, Data: stdout, Format: log.FormatLocal})
+	cfg := config.FromEnv(t.TempDir(), map[string]string{"BASE_NAME": "mw", "SUBSCRIPTION_ID": "sub"})
+	cfg.CacheDir = t.TempDir()
+	return &RunContext{
+		Config:   cfg,
+		Logger:   logger,
+		Az:       &az.Fake{},
+		Stdout:   stdout,
+		Stderr:   stderr,
+		Stdin:    strings.NewReader(""),
+		Version:  "1.2.3",
+		LookPath: func(string) bool { return true },
+	}, stdout, stderr
+}
+
+func TestCheckLogging(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	code := Run(context.Background(), rc, []string{"check", "logging"})
+	if code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	out := stderr.String()
+	for _, want := range []string{"check-logging", "success line", "Logging self-check passed."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCheckStateRuns(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if cmd.Args[0] == "group" && cmd.Args[1] == "show" {
+			return az.Result{Stdout: "Succeeded\n"}
+		}
+		return az.Result{}
+	}}
+	if code := Run(context.Background(), rc, []string{"check", "state", "--rg", "rg-mw-dev"}); code != check.ExitAllSucceeded {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestHelp(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"help"}, {}} {
+		rc, stdout, _ := newRunContext(t)
+		if code := Run(context.Background(), rc, args); code != 0 {
+			t.Fatalf("args %v: code = %d", args, code)
+		}
+		if !strings.Contains(stdout.String(), "memwell - MemoryWell automation CLI") {
+			t.Fatalf("args %v: stdout = %q", args, stdout.String())
+		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	rc, stdout, _ := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"version"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if strings.TrimSpace(stdout.String()) != "1.2.3" {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestUnknownCommand(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"nope"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "Unknown command: nope") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestUnknownOption(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"--nope"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestCostCommand(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if cmd.Args[0] == "consumption" {
+			return az.Result{Stdout: `[{"pretaxCost": 2.5}]`}
+		}
+		return az.Result{}
+	}}
+	if code := Run(context.Background(), rc, []string{"cost", "--days", "2"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "$2.50") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestClearCacheCommand(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	provision := filepath.Join(t.TempDir(), "provision.json")
+	t.Setenv("PROVISION_CACHE_FILE", provision)
+	if err := os.WriteFile(provision, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	publishPath := filepath.Join(rc.Config.Root, ".publish-cache.json")
+	if err := os.WriteFile(publishPath, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run(context.Background(), rc, []string{"clear-cache", "publish"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if _, err := os.Stat(publishPath); !os.IsNotExist(err) {
+		t.Fatal("publish cache should be removed")
+	}
+	if _, err := os.Stat(provision); err != nil {
+		t.Fatal("provision cache should remain")
+	}
+	if code := Run(context.Background(), rc, []string{"clear-cache", "bogus"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestGenerateEnvCommand(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	example := "BASE_NAME=memwell\nENVIRONMENT=dev\nLOCATION=westeurope\n" +
+		"SUBSCRIPTION_ID=\nPOSTGRES_ADMIN_PASSWORD=\nDEVELOPER_OBJECT_ID=\n"
+	if err := os.WriteFile(filepath.Join(rc.Config.Root, ".env.example"), []byte(example), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		switch cmd.Args[0] {
+		case "account":
+			return az.Result{Stdout: "sub-1\n"}
+		case "ad":
+			return az.Result{Stdout: "oid-1\n"}
+		}
+		return az.Result{}
+	}}
+	if code := Run(context.Background(), rc, []string{"generate-env", "--force"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	data, err := os.ReadFile(filepath.Join(rc.Config.Root, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "SUBSCRIPTION_ID=sub-1") {
+		t.Fatalf(".env = %s", data)
+	}
+}
+
+func TestValidateBicepCommand(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	infra := filepath.Join(rc.Config.Root, "infra")
+	if err := os.MkdirAll(infra, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(infra, "main.bicep"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc.Az = &az.Fake{Handler: func(az.Command) az.Result { return az.Result{Stdout: "{}"} }}
+	out := t.TempDir()
+	if code := Run(context.Background(), rc, []string{"validate", "bicep", "--outdir", out, "--skip-params"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if code := Run(context.Background(), rc, []string{"validate", "bogus"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestTeardownCommand(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		switch {
+		case strings.Contains(joined, "group exists"):
+			return az.Result{Stdout: "false\n"}
+		case strings.Contains(joined, "keyvault show"):
+			return az.Result{ExitCode: 1}
+		}
+		return az.Result{}
+	}}
+	if code := Run(context.Background(), rc, []string{"teardown"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if code := Run(context.Background(), rc, []string{"teardown", "--purge-vault"}); code != 0 {
+		t.Fatalf("purge code = %d", code)
+	}
+	if code := Run(context.Background(), rc, []string{"teardown", "--help"}); code != 0 {
+		t.Fatalf("help code = %d", code)
+	}
+}
+
+func writeContainer(t *testing.T, root, name, manifest string) {
+	t.Helper()
+	dir := filepath.Join(root, "services", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "container.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublishCommandList(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	writeContainer(t, rc.Config.Root, "api", `{"appRole":"api"}`)
+	if code := Run(context.Background(), rc, []string{"publish", "containers", "--list"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "Discovered 1 container(s): api") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+	if code := Run(context.Background(), rc, []string{"publish", "--help"}); code != 0 {
+		t.Fatalf("help code = %d", code)
+	}
+}
+
+func TestPublishCommandDryRun(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	writeContainer(t, rc.Config.Root, "api", `{}`)
+	if code := Run(context.Background(), rc, []string{"publish", "containers", "--dry-run"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "az acr build -r acrmw") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestProvisionCommandDryRun(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	code := Run(context.Background(), rc, []string{
+		"provision", "env", "--only", "databases", "--skip-preflight", "--skip-verify", "--dry-run",
+	})
+	if code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if code := Run(context.Background(), rc, []string{"provision", "--help"}); code != 0 {
+		t.Fatalf("help code = %d", code)
+	}
+}
+
+func TestPublishMenu(t *testing.T) {
+	tests := map[string]string{
+		"1\n": "all", "2\n": "containers", "3\n": "functions", "4\n": "bff", "5\n": "web",
+		"\n": "all", "containers\n": "containers", "bogus\n": "all",
+	}
+	for input, want := range tests {
+		rc, _, _ := newRunContext(t)
+		rc.Stdin = strings.NewReader(input)
+		if got := publishMenu(rc); len(got) != 1 || got[0] != want {
+			t.Errorf("input %q: got %v, want %s", input, got, want)
+		}
+	}
+}
+
+func TestProvisionMenu(t *testing.T) {
+	tests := map[string]string{"1\n": "all", "2\n": "shared", "3\n": "env", "\n": "all", "shared\n": "shared"}
+	for input, want := range tests {
+		rc, _, _ := newRunContext(t)
+		rc.Stdin = strings.NewReader(input)
+		if got := provisionMenu(rc); len(got) != 1 || got[0] != want {
+			t.Errorf("input %q: got %v, want %s", input, got, want)
+		}
+	}
+}
+
+func TestStringList(t *testing.T) {
+	var list stringList
+	_ = list.Set("a")
+	_ = list.Set("b")
+	if list.String() != "a,b" {
+		t.Fatalf("list = %q", list.String())
+	}
+}
+
+func TestGroupChecker(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	checker := groupChecker{opts: check.Options{
+		Config: rc.Config, Log: rc.Logger, Az: rc.Az, Sub: deploy.New(rc.Az, rc.Logger),
+	}}
+	if code := checker.CheckGroup(context.Background(), "rg-x", false); code != check.ExitNotSucceeded {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestAdapters(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	t.Setenv("PUBLISH_APPS", "web-shell")
+	pub := publishAdapter{opts: publish.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az}}
+	if code := pub.Web(context.Background()); code != 0 {
+		t.Fatalf("web code = %d", code)
+	}
+	val := validateAdapter{opts: validate.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az}}
+	if code := val.Resources(context.Background()); code != 0 {
+		t.Fatalf("resources code = %d", code)
+	}
+}
+
+func TestNewAzureRunner(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	if NewAzureRunner(rc.Logger) == nil {
+		t.Fatal("runner is nil")
+	}
+}
+
+func TestRunWithGlobalFlags(t *testing.T) {
+	rc, stdout, _ := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"--dry-run", "--verbose", "version"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if strings.TrimSpace(stdout.String()) != "1.2.3" {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}

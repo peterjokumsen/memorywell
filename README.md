@@ -24,11 +24,11 @@ for children to revisit later.
 - Test the web workspace: `pnpm test:web`
 - Check for stale broken symlinks under `apps/` using the local Nx plugin:
   `pnpm check:web-deps`
-- Python service tests and infrastructure checks are listed in `AGENTS.md`
+- Go CLI tests and infrastructure checks are listed in `AGENTS.md`
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs pre-commit, API/BFF/Functions/web/scripts tests,
+`.github/workflows/ci.yml` runs pre-commit, API/BFF/Functions/web/tools tests,
 the web build and lint, Bicep validation/formatting, shell checks, and
 documentation duplication checks.
 

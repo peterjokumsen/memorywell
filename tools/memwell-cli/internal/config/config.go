@@ -1,0 +1,302 @@
+// Package config owns MemoryWell's environment-derived configuration:
+// .env loading, Azure resource names and cache locations.
+package config
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+const (
+	// DefaultEnvironment is used when ENVIRONMENT is unset.
+	DefaultEnvironment = "dev"
+	// DefaultCosmosDatabase is the Cosmos database name used by every service.
+	DefaultCosmosDatabase = "memorywell"
+	// PostgresConnectionStringKey is the Key Vault secret holding the DSN.
+	PostgresConnectionStringKey = "postgres-connection-string"
+)
+
+// Config is an immutable view of the script environment. Derived resource
+// names are computed by FromEnv so they can never drift from BaseName or
+// Environment.
+type Config struct {
+	Root string
+
+	BaseName              string
+	Environment           string
+	Location              string
+	SubscriptionID        string
+	PostgresAdminPassword string
+	DeveloperObjectID     string
+
+	RGName                      string
+	SharedRGName                string
+	SharedACRName               string
+	VaultName                   string
+	CosmosAccountName           string
+	FunctionAppName             string
+	CosmosEndpoint              string
+	CosmosDatabase              string
+	PostgresConnectionStringKey string
+	CacheDir                    string
+}
+
+// Load resolves the repository root, reads .env and merges the process
+// environment over it (process values win, mirroring python-dotenv's
+// override=False).
+func Load() (Config, error) {
+	root := ResolveRoot()
+	env := map[string]string{}
+	dotEnv, err := ReadDotEnv(filepath.Join(root, ".env"))
+	if err != nil {
+		return Config{}, err
+	}
+	for key, value := range dotEnv {
+		env[key] = value
+	}
+	for _, entry := range os.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		env[key] = value
+	}
+	return FromEnv(root, env), nil
+}
+
+// FromEnv builds a Config from an environment mapping. Missing values become
+// empty strings, matching the Python scripts.
+func FromEnv(root string, env map[string]string) Config {
+	base := env["BASE_NAME"]
+	environment := env["ENVIRONMENT"]
+	if environment == "" {
+		environment = DefaultEnvironment
+	}
+	cacheDir := filepath.Join(userCacheHome(), "memorywell")
+	return Config{
+		Root:                        root,
+		BaseName:                    base,
+		Environment:                 environment,
+		Location:                    env["LOCATION"],
+		SubscriptionID:              env["SUBSCRIPTION_ID"],
+		PostgresAdminPassword:       env["POSTGRES_ADMIN_PASSWORD"],
+		DeveloperObjectID:           env["DEVELOPER_OBJECT_ID"],
+		RGName:                      fmt.Sprintf("rg-%s-%s", base, environment),
+		SharedRGName:                fmt.Sprintf("rg-%s-shared", base),
+		SharedACRName:               strings.ReplaceAll(strings.ToLower("acr"+base), "-", ""),
+		VaultName:                   fmt.Sprintf("kv-%s-%s", base, environment),
+		CosmosAccountName:           fmt.Sprintf("cosmos-%s-%s", base, environment),
+		FunctionAppName:             fmt.Sprintf("func-%s-%s", base, environment),
+		CosmosEndpoint:              fmt.Sprintf("https://cosmos-%s-%s.documents.azure.com:443/", base, environment),
+		CosmosDatabase:              DefaultCosmosDatabase,
+		PostgresConnectionStringKey: PostgresConnectionStringKey,
+		CacheDir:                    cacheDir,
+	}
+}
+
+// baseNamePattern is the Azure-safe naming rule also enforced by
+// `generate-env`.
+var baseNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+// ValidateBaseName checks the name used to build resource names and URLs.
+func (c Config) ValidateBaseName() error {
+	if c.BaseName == "" {
+		return fmt.Errorf("BASE_NAME is not set (copy .env.example to .env and fill it in)")
+	}
+	if !baseNamePattern.MatchString(c.BaseName) {
+		return fmt.Errorf("invalid BASE_NAME %q (lowercase letters, digits and '-' only)", c.BaseName)
+	}
+	return nil
+}
+
+// Validate reports the configuration a mutating command cannot run without.
+func (c Config) Validate() error {
+	var missing []string
+	if c.BaseName == "" {
+		missing = append(missing, "BASE_NAME")
+	}
+	if c.SubscriptionID == "" {
+		missing = append(missing, "SUBSCRIPTION_ID")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf(
+			"missing required configuration: %s (copy .env.example to .env and fill it in)",
+			strings.Join(missing, ", "),
+		)
+	}
+	return c.ValidateBaseName()
+}
+
+// DerivedEnv returns the exported variables the bash scripts relied on, for
+// child processes and Bicep parameter files that use readEnvironmentVariable.
+func (c Config) DerivedEnv() []string {
+	pairs := []struct{ name, value string }{
+		{"BASE_NAME", c.BaseName},
+		{"ENVIRONMENT", c.Environment},
+		{"LOCATION", c.Location},
+		{"SUBSCRIPTION_ID", c.SubscriptionID},
+		{"RG_NAME", c.RGName},
+		{"SHARED_RG_NAME", c.SharedRGName},
+		{"SHARED_ACR_NAME", c.SharedACRName},
+		{"VAULT_NAME", c.VaultName},
+		{"COSMOS_ACCOUNT_NAME", c.CosmosAccountName},
+		{"COSMOS_DATABASE", c.CosmosDatabase},
+		{"COSMOS_ENDPOINT", c.CosmosEndpoint},
+		{"FUNCTION_APP_NAME", c.FunctionAppName},
+		{"POSTGRES_CONNECTION_STRING_KEY", c.PostgresConnectionStringKey},
+	}
+	env := make([]string, 0, len(pairs))
+	for _, pair := range pairs {
+		env = append(env, pair.name+"="+pair.value)
+	}
+	return env
+}
+
+// EnsureCacheDir creates the per-user cache directory with owner-only
+// permissions.
+func (c Config) EnsureCacheDir() error {
+	if err := os.MkdirAll(c.CacheDir, 0o700); err != nil {
+		return fmt.Errorf("create cache directory %s: %w", c.CacheDir, err)
+	}
+	if err := os.Chmod(c.CacheDir, 0o700); err != nil {
+		return fmt.Errorf("chmod cache directory %s: %w", c.CacheDir, err)
+	}
+	return nil
+}
+
+// ProvisionCachePath honours PROVISION_CACHE_FILE like the Python scripts.
+func (c Config) ProvisionCachePath() string {
+	if override := os.Getenv("PROVISION_CACHE_FILE"); override != "" {
+		return override
+	}
+	return filepath.Join(
+		c.CacheDir,
+		fmt.Sprintf("memorywell-%s-%s-provision-cache.json", c.BaseName, c.Environment),
+	)
+}
+
+// DeploymentCachePath is where the last subscription deployment name is kept.
+func (c Config) DeploymentCachePath() string {
+	return filepath.Join(
+		c.CacheDir,
+		fmt.Sprintf("memorywell-%s-%s.deployment", c.BaseName, c.Environment),
+	)
+}
+
+// SharedDeploymentCachePath is the shared-scope equivalent.
+func (c Config) SharedDeploymentCachePath() string {
+	return filepath.Join(c.CacheDir, fmt.Sprintf("memorywell-%s-shared.deployment", c.BaseName))
+}
+
+// SubscriptionNameCachePath caches `az account show` per subscription.
+func (c Config) SubscriptionNameCachePath() string {
+	return filepath.Join(c.CacheDir, "memorywell-subscription-name-"+c.SubscriptionID)
+}
+
+// OutputsPath is the typed provisioning outputs file at the repository root.
+func (c Config) OutputsPath() string {
+	return filepath.Join(c.Root, ".provision-outputs.json")
+}
+
+// PublishCachePath is the publish cache at the repository root.
+func (c Config) PublishCachePath() string {
+	return filepath.Join(c.Root, ".publish-cache.json")
+}
+
+// ReadDotEnv parses a .env file. A missing file is not an error.
+func ReadDotEnv(path string) (map[string]string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return map[string]string{}, nil
+		}
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	defer file.Close()
+	values, err := ParseDotEnv(file)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	return values, nil
+}
+
+// ParseDotEnv parses KEY=VALUE lines, ignoring blanks and comments. An
+// optional `export ` prefix and matching single/double quotes are supported.
+func ParseDotEnv(r io.Reader) (map[string]string, error) {
+	values := map[string]string{}
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		if key, value, ok := parseDotEnvLine(scanner.Text()); ok {
+			values[key] = value
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+func parseDotEnvLine(raw string) (key, value string, ok bool) {
+	line := strings.TrimSpace(raw)
+	if line == "" || strings.HasPrefix(line, "#") {
+		return "", "", false
+	}
+	line = strings.TrimPrefix(line, "export ")
+	key, value, found := strings.Cut(line, "=")
+	if !found {
+		return "", "", false
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "", "", false
+	}
+	return key, unquote(strings.TrimSpace(value)), true
+}
+
+func unquote(value string) string {
+	if len(value) < 2 {
+		return value
+	}
+	first, last := value[0], value[len(value)-1]
+	if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+		return value[1 : len(value)-1]
+	}
+	return value
+}
+
+// ResolveRoot finds the repository root from MEMWELL_ROOT, else by walking up
+// from the working directory looking for .env, .git or nx.json.
+func ResolveRoot() string {
+	if root := os.Getenv("MEMWELL_ROOT"); root != "" {
+		return root
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	start := dir
+	for {
+		for _, marker := range []string{".env", ".git", "nx.json"} {
+			if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+				return dir
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return start
+		}
+		dir = parent
+	}
+}
+
+func userCacheHome() string {
+	if dir, err := os.UserCacheDir(); err == nil {
+		return dir
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".cache")
+	}
+	return ".cache"
+}

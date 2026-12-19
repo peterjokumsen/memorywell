@@ -1,7 +1,7 @@
 # Current data stores
 
 This is the provisioned data shape described by `infra/modules/cosmos.bicep`,
-`infra/modules/postgres.bicep`, and `scripts/seed.py`. The seed script and Bicep
+`infra/modules/postgres.bicep`, and the Go seed command (`./tools/shims/memwell seed`). The seed command and Bicep
 templates are the implementation sources of truth.
 
 ## Cosmos DB
@@ -28,7 +28,7 @@ includes the single-shot/multi-turn fields used by the current data shape.
 
 ## PostgreSQL
 
-The `memorywell` database allows the `vector` extension; `scripts/seed.py`
+The `memorywell` database allows the `vector` extension; `./tools/shims/memwell seed`
 installs it and creates the `documents` table if absent:
 
 ```sql

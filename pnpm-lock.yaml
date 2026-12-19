@@ -224,6 +224,9 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.17.0(supports-color@8.1.1))
+      '@nx-go/nx-go':
+        specifier: 24.0.0
+        version: 24.0.0(nx@24.1.1(typescript@6.0.3))
       '@nx/angular':
         specifier: 24.1.1
         version: 24.1.1(9c1517ec197c65107398e056867491ce)
@@ -2018,6 +2021,9 @@ packages:
   '@nodelib/fs.walk@1.2.8':
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
+
+  '@nx-go/nx-go@24.0.0':
+    resolution: {integrity: sha512-mZsrQp4tUwnxTc+L1Tva3DxlG9wtVkz8lsBrSSLDL8dtCPWL3jnWYSdya12CVKlqH1QGzqzkvdIrUbbyNP+ZzA==}
 
   '@nx/angular@24.1.1':
     resolution: {integrity: sha512-hT7L8upQr3gYma5/lqqpk5v90mBnEaJTlKs6gKP3ywkRAXLXw880J5JDKx79ACbuC4hcZlrnwGETiPKetc9oCw==}
@@ -7543,6 +7549,13 @@ snapshots:
     dependencies:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.3
+
+  '@nx-go/nx-go@24.0.0(nx@24.1.1(typescript@6.0.3))':
+    dependencies:
+      '@nx/devkit': 24.1.1(nx@24.1.1(typescript@6.0.3))
+      tslib: 2.9.1
+    transitivePeerDependencies:
+      - nx
 
   '@nx/angular@24.1.1(9c1517ec197c65107398e056867491ce)':
     dependencies:

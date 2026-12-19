@@ -1,8 +1,8 @@
 # Infrastructure and provisioning
 
 Azure resource definitions live in the subscription-scoped Bicep files under
-`infra/`. Provisioning behavior is implemented by the scripts in `scripts/`;
-check those files for current parameters and ordering.
+`infra/`. Provisioning behavior is implemented by the Go CLI in
+`tools/memwell-cli`; check those files for current parameters and ordering.
 
 ## Bicep entry points
 
@@ -14,25 +14,25 @@ check those files for current parameters and ordering.
 - `infra/eventgrid.bicep` — Event Grid domain and event subscriptions
 - `infra/containerapp.bicep` — Container Apps environment/API and Static Web App
 
-Reusable resource definitions are in `infra/modules/`. The deployment scripts
+Reusable resource definitions are in `infra/modules/`. The deployment commands
 create the environment resource group before deploying templates that declare
 it as an existing group.
 
 ## Provisioning flow
 
 1. Copy `.env.example` to the ignored `.env` and fill in the required
-   subscription, environment, and location values. `scripts/_common.py` owns
+   subscription, environment, and location values. `tools/memwell-cli/internal/config` owns
    resource naming and loads this file.
-2. Run `./scripts/provision all` for the shared and environment resources.
-   The environment-only entry point is `./scripts/provision env` when the
+2. Run `./tools/shims/provision all` for the shared and environment resources.
+   The environment-only entry point is `./tools/shims/provision env` when the
    shared ACR already exists.
 3. Use `--action what-if` to preview Bicep deployments without publishing code
    or container images. Dependent environment templates use
    `.provision-outputs.json`, so a full what-if cascade requires outputs from a
    previous successful foundation deployment. `--bicep-only` applies Bicep but
    skips code/image publication.
-4. `scripts/provision env` writes deployment outputs to the ignored
-   `.provision-outputs.json`; subsequent publish scripts consume those outputs.
+4. `./tools/shims/memwell provision env` writes deployment outputs to the ignored
+   `.provision-outputs.json`; subsequent publish commands consume those outputs.
 
 Provisioning caches successful step results under
 `~/.cache/memorywell/memorywell-<base>-<env>-provision-cache.json` (override
@@ -42,9 +42,9 @@ and whose resource group still exists, printing `[cache-hit]`. Use
 `IGNORE_PROVISION_CACHE=1` to force a full re-run. Caching is bypassed for
 `--action what-if` and `--bicep-only`.
 
-`scripts/provision env` provisions the foundation, databases, Functions/BFF,
+`./tools/shims/memwell provision env` provisions the foundation, databases, Functions/BFF,
 Event Grid, and Container Apps/SWA layers, and publishes the containers,
-Functions, BFF, and web projects on a normal create run. `scripts/provision` first provisions
+Functions, BFF, and web projects on a normal create run. `./tools/shims/memwell provision` first provisions
 the shared ACR, builds the manifest-declared API image with a unique tag, and
 passes that image to the environment deployment. When running `provision env`
 directly, set `IMAGE` to a previously published image to avoid the template's
@@ -53,19 +53,19 @@ sample-image default. Deployment modes are `all`, `container-apps`, and
 
 The background Functions app and BFF run on the .NET 10 isolated worker.
 Their Flex Consumption runtime is declared as `dotnet-isolated` in the
-corresponding Bicep modules; `scripts/publish functions` and
-`scripts/publish bff` publish the matching .NET projects.
+corresponding Bicep modules; `./tools/shims/memwell publish functions` and
+`./tools/shims/memwell publish bff` publish the matching .NET projects.
 
 ## Validation and teardown
 
-- Validate all Bicep and parameter files with `./scripts/validate bicep`.
-- Run read-only resource validation with `./scripts/validate resources`.
+- Validate all Bicep and parameter files with `./tools/shims/validate bicep`.
+- Run read-only resource validation with `./tools/shims/validate resources`.
 - Provisioning runs preflight checks by default; use `--skip-preflight` to bypass.
 - Post-deploy smoke validation runs automatically; use `--skip-verify` to opt out.
-- `./scripts/teardown` deletes the environment resource group; the shared
+- `./tools/shims/teardown` deletes the environment resource group; the shared
   group is retained unless explicitly requested. Key Vault purge behavior is
-  documented in the script and [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
-- Use `./scripts/cost` for month-to-date cost visibility.
+  documented in the CLI and [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
+- Use `./tools/shims/cost` for month-to-date cost visibility.
 - The scheduled GitHub teardown workflow and its OIDC setup are documented in
   [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
 
@@ -91,4 +91,4 @@ status.
   configurable `budgetAmount` and `budgetContactEmails` parameters on the
   shared deployment.
 - Log Analytics daily cap and scale-to-zero settings are defined in the
-  monitoring module; verify with `./scripts/validate resources`.
+  monitoring module; verify with `./tools/shims/validate resources`.

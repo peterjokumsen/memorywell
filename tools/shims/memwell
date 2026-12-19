@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# MemoryWell automation CLI. Builds tools/memwell-cli on first use.
+set -euo pipefail
+BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$BIN_DIR/../.." && pwd)"
+BIN="$ROOT/tools/memwell-cli/dist/memwell"
+if [[ ! -x "$BIN" ]]; then
+    if ! command -v go >/dev/null 2>&1; then
+        echo "memwell is not built and Go is not installed." >&2
+        echo "Install Go or run: pnpm exec nx build memwell-cli" >&2
+        exit 1
+    fi
+    (cd "$ROOT/tools/memwell-cli" && go build -o dist/memwell ./cmd/memwell)
+fi
+exec "$BIN" "$@"
