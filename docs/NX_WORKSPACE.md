@@ -1,8 +1,8 @@
 # Nx workspace
 
 The repository is a pnpm/Nx workspace. Nx discovers the JavaScript/TypeScript
-projects and .NET services; Python utility scripts and infrastructure templates
-remain alongside them but are not Nx projects.
+projects, .NET services and the Go CLI; infrastructure templates and the Cosmos
+emulator launcher remain alongside them but are not Nx projects.
 
 ## Nx projects
 
@@ -14,6 +14,7 @@ The current project list is:
 - `MemoryWell.Api` / `MemoryWell.Api.Tests` — ASP.NET Core API and tests
 - `MemoryWell.WebBff` / `MemoryWell.WebBff.Tests` — isolated Functions BFF and tests
 - `MemoryWell.Functions` / `MemoryWell.Functions.Tests` — background Functions and tests
+- `memwell-cli` — Go automation CLI in `tools/memwell-cli` with `build`, `test`, `test:coverage`, `lint`, `serve`, and `tidy` targets
 - `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, and `check-web-deps` executors
 
 The official `@nx/dotnet` plugin discovers `.csproj` files, infers .NET targets,
@@ -29,7 +30,8 @@ has build, test, and lint targets.
 
 - `bffs/` — .NET isolated Azure Functions backend-for-frontend
 - `backends/` — ASP.NET Core API and .NET isolated Azure Functions
-- `scripts/` — Python utilities and Azure provisioning scripts
+- `scripts/` — Cosmos emulator launcher
+- `tools/` — Go automation CLI and workspace-local Nx plugins
 - `infra/` — Bicep templates
 
 Package manager and Nx target defaults are configured in the root

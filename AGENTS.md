@@ -36,8 +36,8 @@ authoritative document rather than duplicating rules here.
   isolated Azure Functions (`bffs/web-bff`, `backends/functions`), Bicep
   (`infra/`), Go 1.27 automation CLI (`tools/memwell-cli`).
 - **Layout:** `apps/web-shell`, `apps/web-*`, `libs/*`, `bffs/web-bff`,
-  `backends/*`, `tools/*`, `infra/`, `scripts/`, `bruno/`. See `docs/ARCHITECTURE.md` for
-  details.
+  `backends/*`, `tools/*`, `infra/`, `scripts/` (Cosmos emulator launcher),
+  `bruno/`. See `docs/ARCHITECTURE.md` for details.
 
 ## Commands
 
@@ -59,8 +59,8 @@ authoritative document rather than duplicating rules here.
 - **Generated types:** Never hand-edit `libs/ts-lib-api-types/src/generated.ts`
   or `apps/web/src/api/types.generated.ts`; regenerate from BFF
   `/api/openapi.json`.
-- **Formatting:** Python uses Ruff (100 cols, double quotes);
-  TS/JS/Markdown/JSON use Prettier (100 cols, 2-space indent, LF).
+- **Formatting:** Go uses gofmt; TS/JS/Markdown/JSON use Prettier (100 cols,
+  2-space indent, LF).
 - **Branching & PRs:** Never commit to `main`. Create `feat/<n>-<slug>` or
   `fix/<n>-<slug>` from the base branch and open one PR (`Closes #<n>`) for
   human validation and merge. Never merge PRs yourself.
@@ -81,7 +81,7 @@ to new sessions and agents: invoke it as `@<name>` or through the `subagent` too
 frontmatter `description` explains its specialty. When adding or removing an agent in
 `.opencode/agents/`, update this catalog.
 
-- Keep code edits (.NET, Angular, Python, Bicep) in the primary `build` agent.
+- Keep code edits (.NET, Angular, Go, Bicep) in the primary `build` agent.
 - Use `@nx-explorer` only when tracing cross-project dependencies or DTO contracts across
   multiple apps/libs.
 - Use `@nx-verifier` after multi-file changes to run `nx affected` checks.

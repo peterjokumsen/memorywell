@@ -1,8 +1,8 @@
 # Infrastructure and provisioning
 
 Azure resource definitions live in the subscription-scoped Bicep files under
-`infra/`. Provisioning behavior is implemented by the scripts in `scripts/`;
-check those files for current parameters and ordering.
+`infra/`. Provisioning behavior is implemented by the Go CLI in
+`tools/memwell-cli`; check those files for current parameters and ordering.
 
 ## Bicep entry points
 
@@ -14,7 +14,7 @@ check those files for current parameters and ordering.
 - `infra/eventgrid.bicep` — Event Grid domain and event subscriptions
 - `infra/containerapp.bicep` — Container Apps environment/API and Static Web App
 
-Reusable resource definitions are in `infra/modules/`. The deployment scripts
+Reusable resource definitions are in `infra/modules/`. The deployment commands
 create the environment resource group before deploying templates that declare
 it as an existing group.
 
