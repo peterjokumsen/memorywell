@@ -18,10 +18,18 @@
     },
     "test:coverage": {
       "executor": "@nx-go/nx-go:test",
-      "outputs": ["{projectRoot}/coverage.out"],
+      "cache": true,
+      "dependsOn": ["ensure-coverage-dir"],
+      "outputs": ["{workspaceRoot}/coverage/tools/memwell-cli"],
       "options": {
         "cover": true,
-        "coverProfile": "coverage.out"
+        "coverProfile": "../../coverage/tools/memwell-cli/coverage.out"
+      }
+    },
+    "ensure-coverage-dir": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "mkdir -p coverage/tools/memwell-cli"
       }
     },
     "lint": {

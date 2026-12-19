@@ -388,10 +388,9 @@ jobs:
           base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
 
       - name: Report coverage
-        working-directory: tools/memwell-cli
         run: |
-          if [[ -f coverage.out ]]; then
-            go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -f coverage/tools/memwell-cli/coverage.out ]]; then
+            go tool cover -func=coverage/tools/memwell-cli/coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "No Go coverage was produced (project not affected)."
           fi
@@ -402,7 +401,7 @@ jobs:
         with:
           name: coverage-tools
           if-no-files-found: ignore
-          path: tools/memwell-cli/coverage.out
+          path: coverage/tools/memwell-cli/coverage.out
 
   infra:
     name: IaC build (bicep)
@@ -595,14 +594,14 @@ jobs:
           merge-multiple: true
 
       # merge-multiple flattens single-file artifacts, so the Go profile
-      # (uploaded as tools/memwell-cli/coverage.out) lands at the workspace
-      # root. Restore the path Sonar reads.
+      # (uploaded as coverage/tools/memwell-cli/coverage.out) lands at the
+      # workspace root. Restore the path Sonar reads.
       - name: Place Go coverage report
         run: |
           set -euo pipefail
-          if [[ -f coverage.out && ! -f tools/memwell-cli/coverage.out ]]; then
-            mkdir -p tools/memwell-cli
-            mv coverage.out tools/memwell-cli/coverage.out
+          if [[ -f coverage.out && ! -f coverage/tools/memwell-cli/coverage.out ]]; then
+            mkdir -p coverage/tools/memwell-cli
+            mv coverage.out coverage/tools/memwell-cli/coverage.out
           fi
 
       - name: Verify coverage reports present (main)
