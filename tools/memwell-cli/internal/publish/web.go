@@ -25,51 +25,76 @@ func PublishWeb(ctx context.Context, opts Options) int {
 		return 1
 	}
 	data := loadOutputs(opts, outputsPath)
+	storageAccount, remotesBaseURL, appsToDeploy := webSettings(data)
 
-	storageAccount := os.Getenv("MFE_STORAGE_ACCOUNT")
+	ensureStorageAccess(ctx, opts, storageAccount)
+	waitForStorageAccess(ctx, opts, storageAccount, 300*time.Second, 15*time.Second)
+	remotesBaseURL = resolveRemotesBaseURL(ctx, opts, storageAccount, remotesBaseURL)
+
+	if shouldDeploy(appsToDeploy, "web-shell") {
+		if rc := deployWebShell(ctx, opts, remotesBaseURL, data); rc != 0 {
+			return rc
+		}
+	}
+	if rc := deployRemotes(ctx, opts, appsToDeploy, storageAccount); rc != 0 {
+		return rc
+	}
+	opts.Log.Success("Published web micro-frontends")
+	return 0
+}
+
+// webSettings resolves the storage account, remotes base URL and app filter
+// from the environment and provisioning outputs.
+func webSettings(data *config.Outputs) (storageAccount, remotesBaseURL, appsToDeploy string) {
+	storageAccount = os.Getenv("MFE_STORAGE_ACCOUNT")
 	if storageAccount == "" {
 		storageAccount = data.GetString("storage.storageAccountName")
 	}
 	if storageAccount == "" {
 		storageAccount = data.GetString("foundation.storageAccountName")
 	}
-	remotesBaseURL := os.Getenv("REMOTES_BASE_URL")
-	appsToDeploy := os.Getenv("PUBLISH_APPS")
+	remotesBaseURL = os.Getenv("REMOTES_BASE_URL")
+	appsToDeploy = os.Getenv("PUBLISH_APPS")
 	if appsToDeploy == "" {
 		appsToDeploy = "all"
 	}
+	return storageAccount, remotesBaseURL, appsToDeploy
+}
 
-	ensureStorageAccess(ctx, opts, storageAccount)
-	waitForStorageAccess(ctx, opts, storageAccount, 300*time.Second, 15*time.Second)
-
-	if storageAccount != "" && remotesBaseURL == "" {
-		opts.Az.Run(ctx, az.AZ(
-			"storage", "blob", "service-properties", "update",
-			"--account-name", storageAccount, "--auth-mode", "login",
-			"--static-website", "--index-document", "index.html",
-		))
-		result := opts.Az.Capture(ctx, az.AZ(
-			"storage", "account", "show", "--name", storageAccount, "--resource-group", opts.Config.RGName,
-			"--query", "primaryEndpoints.web", "-o", "tsv",
-		), true)
-		if endpoint := trim(result.Stdout); endpoint != "" {
-			remotesBaseURL = strings.TrimSuffix(endpoint, "/") + "/remotes"
-		}
+// resolveRemotesBaseURL derives the remotes origin from the static website
+// endpoint when it was not supplied.
+func resolveRemotesBaseURL(ctx context.Context, opts Options, storageAccount, remotesBaseURL string) string {
+	if storageAccount == "" || remotesBaseURL != "" {
+		return remotesBaseURL
 	}
+	opts.Az.Run(ctx, az.AZ(
+		"storage", "blob", "service-properties", "update",
+		"--account-name", storageAccount, "--auth-mode", "login",
+		"--static-website", "--index-document", "index.html",
+	))
+	result := opts.Az.Capture(ctx, az.AZ(
+		"storage", "account", "show", "--name", storageAccount, "--resource-group", opts.Config.RGName,
+		"--query", "primaryEndpoints.web", "-o", "tsv",
+	), true)
+	if endpoint := trim(result.Stdout); endpoint != "" {
+		return strings.TrimSuffix(endpoint, "/") + "/remotes"
+	}
+	return remotesBaseURL
+}
 
-	if appsToDeploy == "all" || strings.Contains(appsToDeploy, "web-shell") {
-		if rc := deployWebShell(ctx, opts, remotesBaseURL, data); rc != 0 {
+func shouldDeploy(appsToDeploy, app string) bool {
+	return appsToDeploy == "all" || strings.Contains(appsToDeploy, app)
+}
+
+func deployRemotes(ctx context.Context, opts Options, appsToDeploy, storageAccount string) int {
+	for _, remote := range webRemotes {
+		if !shouldDeploy(appsToDeploy, remote) {
+			continue
+		}
+		if rc := deployRemote(ctx, opts, remote, storageAccount); rc != 0 {
 			return rc
 		}
 	}
-	for _, remote := range webRemotes {
-		if appsToDeploy == "all" || strings.Contains(appsToDeploy, remote) {
-			if rc := deployRemote(ctx, opts, remote, storageAccount); rc != 0 {
-				return rc
-			}
-		}
-	}
-	opts.Log.Success("Published web micro-frontends")
 	return 0
 }
 
