@@ -32,12 +32,40 @@ def test_repo_pins_are_centralized():
 
 
 def test_workflow_must_use_local_actions(tmp_path):
-    _write(tmp_path, ".github/workflows/ci.yml", _workflow(f"uses: actions/checkout@{SHA} # v7"))
+    _write(tmp_path, ".github/workflows/ci.yml", _workflow(f"uses: actions/setup-node@{SHA} # v6"))
 
     violations = find_violations(tmp_path)
 
     assert len(violations) == 1
     assert violations[0].path == ".github/workflows/ci.yml"
+    assert "may only use local actions" in violations[0].message
+
+
+def test_workflow_allows_directly_pinned_checkout(tmp_path):
+    _write(tmp_path, ".github/workflows/ci.yml", _workflow(f"uses: actions/checkout@{SHA} # v7"))
+
+    assert find_violations(tmp_path) == []
+
+
+def test_workflow_checkout_exception_requires_valid_pin(tmp_path):
+    _write(tmp_path, ".github/workflows/ci.yml", _workflow("uses: actions/checkout@v7 # v7"))
+
+    violations = find_violations(tmp_path)
+
+    assert len(violations) == 1
+    assert "may only use local actions" in violations[0].message
+
+
+def test_local_composite_cannot_use_direct_checkout(tmp_path):
+    _write(
+        tmp_path,
+        ".github/actions/setup/node/action.yml",
+        _wrapper(f"uses: actions/checkout@{SHA} # v7\n"),
+    )
+
+    violations = find_violations(tmp_path)
+
+    assert len(violations) == 1
     assert "may only use local actions" in violations[0].message
 
 
@@ -57,8 +85,8 @@ def test_local_composite_must_use_local_actions(tmp_path):
 def test_pinned_wrapper_allows_external_action(tmp_path):
     _write(
         tmp_path,
-        ".github/actions/pinned/actions-checkout/action.yml",
-        _wrapper(_pin("actions/checkout", comment="# v7")),
+        ".github/actions/pinned/actions-cache/action.yml",
+        _wrapper(_pin("actions/cache", comment="# v5")),
     )
 
     assert find_violations(tmp_path) == []
@@ -66,16 +94,16 @@ def test_pinned_wrapper_allows_external_action(tmp_path):
 
 def test_pinned_wrapper_rejects_mutable_or_malformed_refs(tmp_path):
     cases = [
-        "uses: actions/checkout@v7 # v7\n",
-        f"uses: actions/checkout@{SHA}\n",
-        f"uses: actions/checkout@{SHA.upper()} # v7\n",
-        f"uses: actions/checkout@{SHA} # latest\n",
+        "uses: actions/cache@v5 # v5\n",
+        f"uses: actions/cache@{SHA}\n",
+        f"uses: actions/cache@{SHA.upper()} # v5\n",
+        f"uses: actions/cache@{SHA} # latest\n",
     ]
     for index, line in enumerate(cases):
         root = tmp_path / str(index)
         _write(
             root,
-            ".github/actions/pinned/actions-checkout/action.yml",
+            ".github/actions/pinned/actions-cache/action.yml",
             _wrapper(line),
         )
 

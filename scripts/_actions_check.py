@@ -3,7 +3,8 @@
 Workflows and local composites may only reference local actions. External
 actions live exclusively in .github/actions/pinned/ as thin SHA-pinned
 wrappers: one upstream action per wrapper, and each upstream action pinned
-exactly once.
+exactly once. actions/checkout is the one exception: it must run before the
+repository exists, so workflows may pin it directly.
 """
 
 from __future__ import annotations
@@ -59,6 +60,14 @@ def _relative(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
+def _is_allowed_direct_checkout(rel: str, value: str) -> bool:
+    """actions/checkout must run before local actions can be loaded."""
+    if not rel.startswith(".github/workflows/"):
+        return False
+    match = EXTERNAL_PIN_RE.match(value)
+    return bool(match and match.group("action") == "actions/checkout")
+
+
 def find_violations(root: Path | None = None) -> list[Violation]:
     base = Path(root) if root is not None else ROOT
     files = _yaml_files(base / WORKFLOWS_DIR) + _yaml_files(base / ACTIONS_DIR)
@@ -94,15 +103,17 @@ def find_violations(root: Path | None = None) -> list[Violation]:
             continue
 
         for lineno, value in entries:
-            if not value.startswith("./"):
-                violations.append(
-                    Violation(
-                        rel,
-                        lineno,
-                        "workflows and local composites may only use local actions "
-                        f"(./...), got {value!r}",
-                    )
+            if value.startswith("./") or _is_allowed_direct_checkout(rel, value):
+                continue
+            violations.append(
+                Violation(
+                    rel,
+                    lineno,
+                    "workflows and local composites may only use local actions "
+                    "(./...), except workflows may pin actions/checkout directly; "
+                    f"got {value!r}",
                 )
+            )
 
     by_action: dict[str, list[tuple[str, int]]] = {}
     for action, rel, lineno in pins:

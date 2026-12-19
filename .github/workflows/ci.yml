@@ -28,7 +28,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: ./.github/actions/pinned/actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Pinned literally, not via .python-version: that file is git-ignored,
       # so it does not exist on the runner.
@@ -78,7 +78,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: ./.github/actions/pinned/actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -136,7 +136,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: ./.github/actions/pinned/actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -178,7 +178,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: ./.github/actions/pinned/actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -233,7 +233,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: ./.github/actions/pinned/actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -285,7 +285,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: ./.github/actions/pinned/actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # pytest is listed in seed-requirements.txt rather than a separate dev
       # requirements file: the repo has no dev-requirements convention, and one
@@ -346,7 +346,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: ./.github/actions/pinned/actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Installs the standalone bicep binary, not `az bicep`: the azure/CLI
       # action requires an inlineScript input and runs in a container,
@@ -422,7 +422,7 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: ./.github/actions/pinned/actions-checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Syntax errors in a script only surface at run time, so fail on those.
       - name: bash -n
@@ -456,7 +456,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: ./.github/actions/pinned/actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node and pnpm
         uses: ./.github/actions/setup/node-pnpm
@@ -469,7 +469,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: ./.github/actions/pinned/actions-checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up Node and pnpm
         uses: ./.github/actions/setup/node-pnpm
         with:
@@ -489,7 +489,7 @@ jobs:
 
     steps:
       - name: Check out repo
-        uses: ./.github/actions/pinned/actions-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
