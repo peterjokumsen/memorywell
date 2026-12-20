@@ -48,12 +48,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          FIRST=""
+          ARGS=(pnpm exec nx release)
           if ! git tag --list | grep -q .; then
-            FIRST="--first-release"
+            ARGS+=(--first-release)
           fi
-          DRY=""
           if [ "${{ inputs.dry-run }}" = "true" ]; then
-            DRY="--dry-run"
+            ARGS+=(--dry-run)
           fi
-          pnpm exec nx release $FIRST $DRY --skip-publish
+          ARGS+=(--skip-publish)
+          echo "Running: ${ARGS[*]}"
+          "${ARGS[@]}"
