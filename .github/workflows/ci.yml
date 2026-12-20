@@ -72,6 +72,10 @@ jobs:
     name: Tests (dotnet)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      checks: write
 
     steps:
       - name: Check out repo
@@ -129,6 +133,63 @@ jobs:
         run: |
           set -euo pipefail
           pnpm exec nx run-many -t e2e --projects=tag:platform:dotnet
+
+      - name: Upload BFF Playwright report artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-report-bff
+          if-no-files-found: ignore
+          path: |
+            dist/.playwright/bffs/*/playwright-report
+            dist/.playwright/bffs/*/junit.xml
+            dist/.playwright/bffs/*/blob-report
+
+      - name: Upload BFF Playwright test output artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-test-output-bff
+          if-no-files-found: ignore
+          path: dist/.playwright/bffs/*/test-output
+
+      - name: Publish BFF E2E test results
+        id: bff-e2e-results
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
+        with:
+          name: BFF E2E tests
+          path: dist/.playwright/bffs/*/junit.xml
+          reporter: java-junit
+          fail-on-error: 'false'
+          fail-on-empty: 'false'
+          use-actions-summary: 'false'
+
+      - name: Summarize BFF E2E results
+        if: always()
+        env:
+          BFF_E2E_OUTCOME: ${{ steps.bff-e2e-results.outcome }}
+          BFF_E2E_CONCLUSION: ${{ steps.bff-e2e-results.outputs.conclusion }}
+          BFF_E2E_PASSED: ${{ steps.bff-e2e-results.outputs.passed }}
+          BFF_E2E_FAILED: ${{ steps.bff-e2e-results.outputs.failed }}
+          BFF_E2E_SKIPPED: ${{ steps.bff-e2e-results.outputs.skipped }}
+          BFF_E2E_URL: ${{ steps.bff-e2e-results.outputs.url_html }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### BFF E2E tests"
+            if [[ -n "${BFF_E2E_CONCLUSION:-}" ]]; then
+              echo "- Result: **${BFF_E2E_CONCLUSION}**"
+              echo "- Passed: ${BFF_E2E_PASSED:-0}"
+              echo "- Failed: ${BFF_E2E_FAILED:-0}"
+              echo "- Skipped: ${BFF_E2E_SKIPPED:-0}"
+              if [[ -n "${BFF_E2E_URL:-}" ]]; then
+                echo "- [Test report](${BFF_E2E_URL})"
+              fi
+            else
+              echo "- Result: no published test results (${BFF_E2E_OUTCOME:-unavailable})"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload .NET coverage artifacts
         if: always()
@@ -196,6 +257,10 @@ jobs:
     name: Tests (web)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      checks: write
 
     steps:
       - name: Check out repo
@@ -250,6 +315,63 @@ jobs:
         run: |
           set -euo pipefail
           pnpm exec nx run-many -t e2e --projects=tag:platform:angular
+
+      - name: Upload web Playwright report artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-report-web
+          if-no-files-found: ignore
+          path: |
+            dist/.playwright/apps/*/playwright-report
+            dist/.playwright/apps/*/junit.xml
+            dist/.playwright/apps/*/blob-report
+
+      - name: Upload web Playwright test output artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-test-output-web
+          if-no-files-found: ignore
+          path: dist/.playwright/apps/*/test-output
+
+      - name: Publish web E2E test results
+        id: web-e2e-results
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
+        with:
+          name: Web E2E tests
+          path: dist/.playwright/apps/*/junit.xml
+          reporter: java-junit
+          fail-on-error: 'false'
+          fail-on-empty: 'false'
+          use-actions-summary: 'false'
+
+      - name: Summarize web E2E results
+        if: always()
+        env:
+          WEB_E2E_OUTCOME: ${{ steps.web-e2e-results.outcome }}
+          WEB_E2E_CONCLUSION: ${{ steps.web-e2e-results.outputs.conclusion }}
+          WEB_E2E_PASSED: ${{ steps.web-e2e-results.outputs.passed }}
+          WEB_E2E_FAILED: ${{ steps.web-e2e-results.outputs.failed }}
+          WEB_E2E_SKIPPED: ${{ steps.web-e2e-results.outputs.skipped }}
+          WEB_E2E_URL: ${{ steps.web-e2e-results.outputs.url_html }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Web E2E tests"
+            if [[ -n "${WEB_E2E_CONCLUSION:-}" ]]; then
+              echo "- Result: **${WEB_E2E_CONCLUSION}**"
+              echo "- Passed: ${WEB_E2E_PASSED:-0}"
+              echo "- Failed: ${WEB_E2E_FAILED:-0}"
+              echo "- Skipped: ${WEB_E2E_SKIPPED:-0}"
+              if [[ -n "${WEB_E2E_URL:-}" ]]; then
+                echo "- [Test report](${WEB_E2E_URL})"
+              fi
+            else
+              echo "- Result: no published test results (${WEB_E2E_OUTCOME:-unavailable})"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload web coverage artifacts
         if: always()

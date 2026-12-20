@@ -1,11 +1,16 @@
 import { nxE2EPreset } from '@nx/playwright/preset';
-import { defineConfig } from '@playwright/test';
-import { resolve } from 'node:path';
+import { defineConfig, type ReporterDescription } from '@playwright/test';
+import { dirname, join, resolve } from 'node:path';
 
 const projectRoot = import.meta.dirname;
+const preset = nxE2EPreset(projectRoot, { testDir: './e2e' });
+const ciReporters: ReporterDescription[] = process.env.CI
+  ? [['github'], ['junit', { outputFile: join(dirname(preset.outputDir), 'junit.xml') }]]
+  : [];
 
 export default defineConfig({
-  ...nxE2EPreset(projectRoot, { testDir: './e2e' }),
+  ...preset,
+  reporter: [...preset.reporter, ...ciReporters],
   use: {
     baseURL: 'http://localhost:7071',
     trace: 'retain-on-failure',
