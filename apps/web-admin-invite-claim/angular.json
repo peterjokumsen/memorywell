@@ -15,7 +15,8 @@
         "build": {
           "builder": "@angular-architects/native-federation:build",
           "options": {
-            "target": "web-admin-invite-claim:esbuild:production"
+            "target": "web-admin-invite-claim:esbuild:production",
+            "cachePath": "../../.cache/native-federation/web-admin-invite-claim"
           },
           "configurations": {
             "development": {
@@ -53,6 +54,7 @@
           "builder": "@angular-architects/native-federation:build",
           "options": {
             "target": "web-admin-invite-claim:serve-original:development",
+            "cachePath": "../../.cache/native-federation/web-admin-invite-claim",
             "rebuildDelay": 0,
             "dev": true,
             "port": 4207

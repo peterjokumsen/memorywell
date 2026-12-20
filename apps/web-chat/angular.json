@@ -15,7 +15,8 @@
         "build": {
           "builder": "@angular-architects/native-federation:build",
           "options": {
-            "target": "web-chat:esbuild:production"
+            "target": "web-chat:esbuild:production",
+            "cachePath": "../../.cache/native-federation/web-chat"
           },
           "configurations": {
             "development": {
@@ -53,6 +54,7 @@
           "builder": "@angular-architects/native-federation:build",
           "options": {
             "target": "web-chat:serve-original:development",
+            "cachePath": "../../.cache/native-federation/web-chat",
             "rebuildDelay": 0,
             "dev": true,
             "port": 4204

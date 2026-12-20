@@ -15,7 +15,8 @@
         "build": {
           "builder": "@angular-architects/native-federation:build",
           "options": {
-            "target": "web-capture:esbuild:production"
+            "target": "web-capture:esbuild:production",
+            "cachePath": "../../.cache/native-federation/web-capture"
           },
           "configurations": {
             "development": {
@@ -53,6 +54,7 @@
           "builder": "@angular-architects/native-federation:build",
           "options": {
             "target": "web-capture:serve-original:development",
+            "cachePath": "../../.cache/native-federation/web-capture",
             "rebuildDelay": 0,
             "dev": true,
             "port": 4203

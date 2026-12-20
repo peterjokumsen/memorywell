@@ -57,3 +57,9 @@ If it reports broken symlinks:
 - For stale legacy directories, move any files you still need (for example
   `.env`) out, then remove the stale directory (`apps/web`, `apps/web-angular`).
 - Otherwise run `pnpm install` to refresh workspace links.
+
+Native Federation's dependency scan also walks `apps/` and `libs/` for barrel
+files, so every app sets its Angular build and serve `cachePath` to
+`../../.cache/native-federation/<app>` (outside those scanned trees). Keep new
+apps on that pattern so parallel builds do not churn files under a directory
+another build is traversing.

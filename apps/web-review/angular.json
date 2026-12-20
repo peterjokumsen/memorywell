@@ -15,7 +15,8 @@
         "build": {
           "builder": "@angular-architects/native-federation:build",
           "options": {
-            "target": "web-review:esbuild:production"
+            "target": "web-review:esbuild:production",
+            "cachePath": "../../.cache/native-federation/web-review"
           },
           "configurations": {
             "development": {
@@ -53,6 +54,7 @@
           "builder": "@angular-architects/native-federation:build",
           "options": {
             "target": "web-review:serve-original:development",
+            "cachePath": "../../.cache/native-federation/web-review",
             "rebuildDelay": 0,
             "dev": true,
             "port": 4205

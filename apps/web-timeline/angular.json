@@ -15,7 +15,8 @@
         "build": {
           "builder": "@angular-architects/native-federation:build",
           "options": {
-            "target": "web-timeline:esbuild:production"
+            "target": "web-timeline:esbuild:production",
+            "cachePath": "../../.cache/native-federation/web-timeline"
           },
           "configurations": {
             "development": {
@@ -53,6 +54,7 @@
           "builder": "@angular-architects/native-federation:build",
           "options": {
             "target": "web-timeline:serve-original:development",
+            "cachePath": "../../.cache/native-federation/web-timeline",
             "rebuildDelay": 0,
             "dev": true,
             "port": 4202

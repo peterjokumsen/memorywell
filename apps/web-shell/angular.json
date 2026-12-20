@@ -21,7 +21,8 @@
         "build": {
           "builder": "@angular-architects/native-federation:build",
           "options": {
-            "target": "web-shell:esbuild:production"
+            "target": "web-shell:esbuild:production",
+            "cachePath": "../../.cache/native-federation/web-shell"
           },
           "configurations": {
             "development": {
@@ -78,6 +79,7 @@
           "builder": "@angular-architects/native-federation:build",
           "options": {
             "target": "web-shell:serve-original:development",
+            "cachePath": "../../.cache/native-federation/web-shell",
             "rebuildDelay": 0,
             "dev": true,
             "port": 4200

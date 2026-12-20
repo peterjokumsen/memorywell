@@ -15,7 +15,8 @@
         "build": {
           "builder": "@angular-architects/native-federation:build",
           "options": {
-            "target": "web-admin:esbuild:production"
+            "target": "web-admin:esbuild:production",
+            "cachePath": "../../.cache/native-federation/web-admin"
           },
           "configurations": {
             "development": {
@@ -53,6 +54,7 @@
           "builder": "@angular-architects/native-federation:build",
           "options": {
             "target": "web-admin:serve-original:development",
+            "cachePath": "../../.cache/native-federation/web-admin",
             "rebuildDelay": 0,
             "dev": true,
             "port": 4206

@@ -14,7 +14,10 @@
       "architect": {
         "build": {
           "builder": "@angular-architects/native-federation:build",
-          "options": { "target": "web-dashboard:esbuild:production" },
+          "options": {
+            "target": "web-dashboard:esbuild:production",
+            "cachePath": "../../.cache/native-federation/web-dashboard"
+          },
           "configurations": {
             "development": { "target": "web-dashboard:esbuild:development", "dev": true },
             "production": { "target": "web-dashboard:esbuild:production" }
@@ -40,6 +43,7 @@
           "builder": "@angular-architects/native-federation:build",
           "options": {
             "target": "web-dashboard:serve-original:development",
+            "cachePath": "../../.cache/native-federation/web-dashboard",
             "rebuildDelay": 0,
             "dev": true,
             "port": 4201
