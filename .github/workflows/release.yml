@@ -65,6 +65,7 @@ jobs:
 
           BRANCH="release/${{ github.run_id }}"
           git checkout -b "$BRANCH"
+          git push -u origin "$BRANCH"
 
           echo "Running: ${ARGS[*]}"
           "${ARGS[@]}"
