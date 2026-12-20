@@ -32,17 +32,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Enable pnpm (corepack)
-        run: corepack enable
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
         with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+          node: 'true'
+          install-args: '--frozen-lockfile'
 
       - name: Configure git identity
         run: |
