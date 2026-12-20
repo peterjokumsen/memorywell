@@ -1,4 +1,5 @@
 {
-  "name": "@memorywell/web-timeline",
+  "name": "web-timeline",
+  "version": "0.0.0",
   "private": true
 }

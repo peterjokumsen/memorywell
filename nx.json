@@ -70,5 +70,27 @@
       }
     ]
   },
-  "analytics": true
+  "analytics": true,
+  "release": {
+    "projects": ["*", "!*Tests", "!*Tests*"],
+    "projectsRelationship": "independent",
+    "git": {
+      "commit": true,
+      "tag": true,
+      "push": true
+    },
+    "version": {
+      "conventionalCommits": true
+    },
+    "changelog": {
+      "workspaceChangelog": false,
+      "projectChangelogs": {
+        "createRelease": "github",
+        "file": "{projectRoot}/CHANGELOG.md"
+      }
+    },
+    "releaseTag": {
+      "pattern": "{projectName}@{version}"
+    }
+  }
 }

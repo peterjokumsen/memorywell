@@ -1,0 +1,60 @@
+name: release
+
+# Automates semantic versioning and GitHub releases with Nx Release.
+# Runs on push to main and supports manual dispatch.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 'Preview the release without changing anything'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Nx Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          node: 'true'
+          install-args: '--frozen-lockfile'
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Run Nx Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ARGS=(pnpm exec nx release)
+          if ! git tag --list | grep -q .; then
+            ARGS+=(--first-release)
+          fi
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.dry-run || 'false' }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          ARGS+=(--skip-publish)
+          echo "Running: ${ARGS[*]}"
+          "${ARGS[@]}"
