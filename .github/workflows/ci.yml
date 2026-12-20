@@ -208,6 +208,29 @@ jobs:
           pnpm exec nx run-many -t test --projects=tag:platform:angular \
             --configuration=coverage
 
+      - name: Cache Playwright browsers
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run affected web e2e tests
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/nx-affected
+        with:
+          target: e2e
+          platform: angular
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+      - name: Run all web e2e tests
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          pnpm exec nx run-many -t e2e --projects=tag:platform:angular
+
       - name: Upload web coverage artifacts
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
