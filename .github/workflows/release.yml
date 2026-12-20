@@ -75,6 +75,11 @@ jobs:
             exit 0
           fi
 
+          # Ensure generated changelogs satisfy repository formatting rules.
+          npx prettier --write "**/CHANGELOG.md"
+          git add -A
+          git commit --amend --no-edit
+
           # Push the release branch and tags (tags are not branch-protected).
           git push origin "$BRANCH"
           git push origin --tags
