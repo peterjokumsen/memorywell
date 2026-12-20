@@ -50,11 +50,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Skip if this commit is already released.
-          if git describe --tags --exact-match HEAD >/dev/null 2>&1; then
-            echo "HEAD is already tagged; nothing to release."
-            exit 0
-          fi
+          BEFORE=$(git rev-parse HEAD)
 
           ARGS=(pnpm exec nx release)
           if ! git tag --list | grep -q .; then
@@ -72,6 +68,12 @@ jobs:
 
           echo "Running: ${ARGS[*]}"
           "${ARGS[@]}"
+
+          AFTER=$(git rev-parse HEAD)
+          if [ "$BEFORE" = "$AFTER" ]; then
+            echo "No releasable changes; skipping PR creation."
+            exit 0
+          fi
 
           # Push the release branch and tags (tags are not branch-protected).
           git push origin "$BRANCH"
