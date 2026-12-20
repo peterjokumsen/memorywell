@@ -32,5 +32,9 @@ for children to revisit later.
 the web build and lint, Bicep validation/formatting, shell checks, and
 documentation duplication checks.
 
+`.github/workflows/release.yml` automates semantic versioning and GitHub releases
+with Nx Release on push to `main` (and via manual dispatch); see
+[`docs/RELEASE.md`](docs/RELEASE.md).
+
 `.github/workflows/teardown.yml` manages scheduled Azure teardown; see
 [`docs/CI_TEARDOWN.md`](docs/CI_TEARDOWN.md) for setup and operation.
