@@ -1,7 +1,7 @@
 import { nxE2EPreset } from '@nx/playwright/preset';
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig, devices, type ReporterDescription } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export const SHELL_PORT = 4200;
 
@@ -37,11 +37,19 @@ function staticServer(project: string, port: number) {
   };
 }
 
+export function createCiReporters(testOutputDir: string): ReporterDescription[] {
+  if (!process.env.CI) {
+    return [];
+  }
+  return [['github'], ['junit', { outputFile: join(dirname(testOutputDir), 'junit.xml') }]];
+}
+
 export function createWebE2eConfig(
   app: WebAppName,
   configDir: string,
   options: { includeDashboard?: boolean } = {},
 ) {
+  const preset = nxE2EPreset(configDir, { testDir: './e2e' });
   const servers = [staticServer('web-shell', SHELL_PORT)];
   if (app !== 'web-shell') {
     servers.push(staticServer(app, REMOTE_PORTS[app]));
@@ -50,7 +58,8 @@ export function createWebE2eConfig(
     servers.push(staticServer('web-dashboard', REMOTE_PORTS['web-dashboard']));
   }
   return defineConfig({
-    ...nxE2EPreset(configDir, { testDir: './e2e' }),
+    ...preset,
+    reporter: [...preset.reporter, ...createCiReporters(preset.outputDir)],
     use: {
       baseURL: `http://localhost:${SHELL_PORT}`,
       trace: 'retain-on-failure',

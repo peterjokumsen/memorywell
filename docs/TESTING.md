@@ -13,6 +13,8 @@ commands are listed in the repository's `AGENTS.md`.
 - pre-commit hooks across all files
 - Nx-discovered .NET 10 lint, build, and affected tests with Coverlet coverage
 - affected Angular/web lint, build, and tests with Vitest coverage
+- Playwright E2E tests for affected web apps and the BFF, with reports, traces,
+  and structured results published from CI
 - affected agnostic TS library tests with Vitest coverage
 - Go tests for the automation CLI with coverage
 - Bicep build and formatting checks
@@ -21,6 +23,14 @@ commands are listed in the repository's `AGENTS.md`.
 Coverage runs publish GitHub Actions artifacts (`coverage-*`) and write a
 Markdown summary to the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is
 collected for affected projects only and does not enforce minimum thresholds.
+
+In CI the Playwright configs add `github` and `junit` reporters to the Nx
+preset's HTML (and CI blob) reporters. Reports and traces stay under
+`dist/.playwright/apps/<project>/` and `dist/.playwright/bffs/<project>/`; the
+`web` and `dotnet` jobs upload them as artifacts with `if: always()`, publish
+the JUnit XML as a GitHub check run, and append a concise pass/fail summary to
+`$GITHUB_STEP_SUMMARY`. This applies to both affected-PR runs and full
+`main`/`workflow_dispatch` runs.
 
 Live Azure integration checks, including `./tools/shims/memwell verify-seed`, require
 credentials/resources and are not run in CI.
