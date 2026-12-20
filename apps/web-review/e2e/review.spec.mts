@@ -1,4 +1,5 @@
-import { stubSession } from '@memorywell/web-lib-e2e';
+import { openAppFromShell, stubSession } from '@memorywell/web-lib-e2e';
+import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 
 const pendingMemoryFlag = {
@@ -13,14 +14,9 @@ const pendingMemoryFlag = {
 };
 
 test.describe('review queue', () => {
-  async function openReview(page: import('@playwright/test').Page) {
+  async function openReview(page: Page) {
     await stubSession(page);
-    await page.goto('/');
-    await expect(page.locator('.user-badge')).toContainText('E2E Parent');
-    await page
-      .getByRole('navigation', { name: 'Main navigation' })
-      .getByRole('link', { name: 'Review' })
-      .click();
+    await openAppFromShell(page, 'Review');
   }
 
   test('owner sees pending flags from the queue', async ({ page }) => {
@@ -33,9 +29,11 @@ test.describe('review queue', () => {
   });
 
   test('approving a memory flag updates the flag and clears the queue', async ({ page }) => {
+    let patchUrl: string | undefined;
     let approvedStatus: string | undefined;
     await page.route('**/api/flags**', (route) => {
       if (route.request().method() === 'PATCH') {
+        patchUrl = route.request().url();
         approvedStatus = route.request().postDataJSON()?.status;
         return route.fulfill({ json: { ...pendingMemoryFlag, status: approvedStatus } });
       }
@@ -46,7 +44,25 @@ test.describe('review queue', () => {
     await page.getByRole('button', { name: 'Approve memory flag from Grandma June' }).click();
 
     await expect(page.getByText('All clear')).toBeVisible();
+    expect(patchUrl).toContain('/api/flags/flag-1');
     expect(approvedStatus).toBe('approved');
+  });
+
+  test('failed approval shows an error and keeps the flag in the queue', async ({ page }) => {
+    await page.route('**/api/flags**', (route) => {
+      if (route.request().method() === 'PATCH') {
+        return route.fulfill({ status: 500, json: { error: 'Update failed' } });
+      }
+      return route.fulfill({ json: [pendingMemoryFlag] });
+    });
+    await openReview(page);
+
+    await page.getByRole('button', { name: 'Approve memory flag from Grandma June' }).click();
+
+    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Approve memory flag from Grandma June' }),
+    ).toBeVisible();
   });
 
   test('empty queue shows the all-clear state', async ({ page }) => {

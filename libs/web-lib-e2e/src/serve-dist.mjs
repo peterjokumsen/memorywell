@@ -18,15 +18,27 @@ const contentTypes = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-createServer((req, res) => {
-  const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+const server = createServer((req, res) => {
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
+
   let file = resolve(base, `.${normalize(pathname)}`);
   if (file !== base && !file.startsWith(base + sep)) {
     res.writeHead(403).end();
     return;
   }
   if (!existsSync(file) || statSync(file).isDirectory()) {
-    if (extname(pathname)) {
+    const backendPath =
+      pathname === '/api' ||
+      pathname.startsWith('/api/') ||
+      pathname === '/.auth' ||
+      pathname.startsWith('/.auth/');
+    if (extname(pathname) || backendPath) {
       res.writeHead(404).end();
       return;
     }
@@ -34,7 +46,15 @@ createServer((req, res) => {
   }
   res.writeHead(200, {
     'Content-Type': contentTypes[extname(file)] ?? 'application/octet-stream',
+    // Shell and remotes are served from different ports during E2E runs.
     'Access-Control-Allow-Origin': '*',
   });
   createReadStream(file).pipe(res);
-}).listen(Number(port));
+});
+
+server.on('error', (error) => {
+  console.error(`Static server failed: ${error.message}`);
+  process.exitCode = 1;
+});
+
+server.listen(Number(port), 'localhost');

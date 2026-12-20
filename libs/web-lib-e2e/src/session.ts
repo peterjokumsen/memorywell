@@ -17,3 +17,16 @@ export async function stubSession(page: Page, principal: StubPrincipal = OWNER_P
     route.fulfill({ json: { clientPrincipal: principal } }),
   );
 }
+
+export async function stubGuest(page: Page) {
+  await page.route('**/.auth/me', (route) => route.fulfill({ json: { clientPrincipal: null } }));
+}
+
+export async function openAppFromShell(page: Page, navLabel: string) {
+  await page.goto('/');
+  await page.locator('.user-badge').waitFor({ state: 'visible' });
+  await page
+    .getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('link', { name: navLabel })
+    .click();
+}

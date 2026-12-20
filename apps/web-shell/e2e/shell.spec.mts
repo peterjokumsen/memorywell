@@ -1,9 +1,9 @@
-import { stubSession } from '@memorywell/web-lib-e2e';
+import { openAppFromShell, stubGuest, stubSession } from '@memorywell/web-lib-e2e';
 import { expect, test } from '@playwright/test';
 
 test.describe('shell', () => {
   test('guest sees the landing page with sign-in options', async ({ page }) => {
-    await page.route('**/.auth/me', (route) => route.fulfill({ json: { clientPrincipal: null } }));
+    await stubGuest(page);
     await page.goto('/');
 
     await expect(page.getByRole('heading', { name: 'MemoryWell' })).toBeVisible();
@@ -12,10 +12,20 @@ test.describe('shell', () => {
   });
 
   test('guest visiting a protected route is redirected to the landing page', async ({ page }) => {
-    await page.route('**/.auth/me', (route) => route.fulfill({ json: { clientPrincipal: null } }));
+    await stubGuest(page);
     await page.goto('/dashboard');
 
     await expect(page).toHaveURL('/');
+  });
+
+  test('Continue as Dev Owner establishes a signed-in owner session', async ({ page }) => {
+    await stubGuest(page);
+    await page.goto('/');
+
+    await page.getByRole('button', { name: 'Continue as Dev Owner' }).click();
+
+    await expect(page.locator('.user-badge')).toContainText('Dev Parent (Owner)');
+    await expect(page.getByRole('link', { name: 'Open Dashboard' })).toBeVisible();
   });
 
   test('owner sees the full navigation including review and admin', async ({ page }) => {
@@ -30,7 +40,7 @@ test.describe('shell', () => {
   });
 
   test('unknown paths fall back to the landing page', async ({ page }) => {
-    await page.route('**/.auth/me', (route) => route.fulfill({ json: { clientPrincipal: null } }));
+    await stubGuest(page);
     await page.goto('/does-not-exist');
 
     await expect(page).toHaveURL('/');
@@ -38,13 +48,8 @@ test.describe('shell', () => {
 
   test('shows the remote-unavailable state when a remote cannot be loaded', async ({ page }) => {
     await stubSession(page);
-    await page.goto('/');
-    await expect(page.locator('.user-badge')).toContainText('E2E Parent');
-
-    await page
-      .getByRole('navigation', { name: 'Main navigation' })
-      .getByRole('link', { name: 'Timeline' })
-      .click();
+    await page.route('http://localhost:4202/**', (route) => route.abort());
+    await openAppFromShell(page, 'Timeline');
 
     await expect(page.getByText(/temporarily unavailable/i)).toBeVisible();
   });

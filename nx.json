@@ -11,8 +11,8 @@
       "cache": true
     },
     "e2e": {
-      "dependsOn": ["^build", { "projects": ["web-shell"], "target": "build" }],
-      "cache": true
+      "dependsOn": ["build", "^build", { "projects": ["web-shell"], "target": "build" }],
+      "cache": false
     }
   },
   "plugins": [

@@ -1,43 +1,38 @@
 import { nxE2EPreset } from '@nx/playwright/preset';
 import { defineConfig, devices } from '@playwright/test';
-import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 export const SHELL_PORT = 4200;
 
-export const REMOTE_PORTS = {
-  'web-dashboard': 4201,
-  'web-timeline': 4202,
-  'web-capture': 4203,
-  'web-chat': 4204,
-  'web-review': 4205,
-  'web-admin': 4206,
-  'web-admin-invite-claim': 4207,
-} as const;
+const workspaceRoot = resolve(import.meta.dirname, '../../..');
+const serveScript = join(workspaceRoot, 'libs/web-lib-e2e/src/serve-dist.mjs');
+const manifestPath = join(workspaceRoot, 'apps/web-shell/public/federation.manifest.json');
 
-export type RemoteName = keyof typeof REMOTE_PORTS;
+export type RemoteName =
+  | 'web-dashboard'
+  | 'web-timeline'
+  | 'web-capture'
+  | 'web-chat'
+  | 'web-review'
+  | 'web-admin'
+  | 'web-admin-invite-claim';
+
 export type WebAppName = 'web-shell' | RemoteName;
 
-function findWorkspaceRoot(start = process.cwd()): string {
-  let current = resolve(start);
-  while (!existsSync(join(current, 'pnpm-workspace.yaml'))) {
-    const parent = dirname(current);
-    if (parent === current) {
-      throw new Error('Could not locate workspace root from ' + start);
-    }
-    current = parent;
-  }
-  return current;
-}
-
-const workspaceRoot = findWorkspaceRoot();
-const serveScript = join(workspaceRoot, 'libs/web-lib-e2e/src/serve-dist.mjs');
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<RemoteName, string>;
+export const REMOTE_PORTS = Object.fromEntries(
+  Object.entries(manifest).map(([name, remoteEntryUrl]) => [
+    name,
+    Number(new URL(remoteEntryUrl).port),
+  ]),
+) as Record<RemoteName, number>;
 
 function staticServer(project: string, port: number) {
   return {
-    command: `node ${serveScript} dist/apps/${project}/browser ${port}`,
+    command: `${JSON.stringify(process.execPath)} ${JSON.stringify(serveScript)} dist/apps/${project}/browser ${port}`,
     url: `http://localhost:${port}`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: process.env.E2E_REUSE_SERVER === '1',
     cwd: workspaceRoot,
   };
 }
