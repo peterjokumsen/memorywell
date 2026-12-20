@@ -33,12 +33,57 @@ test.describe('dashboard', () => {
     await expect(page.getByText('Danced in the kitchen')).toBeVisible();
   });
 
-  test('empty households shows the onboarding state', async ({ page }) => {
+  test('empty households shows the onboarding state and creates a household inline', async ({
+    page,
+  }) => {
     await stubSession(page);
-    await mockBff(page, { households: [], chronicles: [], memories: [], flags: [] });
+    const { requests } = await mockBff(page, {
+      households: [],
+      chronicles: [],
+      contributors: [],
+      invites: [],
+      memories: [],
+      flags: [],
+    });
     await openAppFromShell(page, 'Dashboard');
 
     await expect(page.getByText('No households yet')).toBeVisible();
+    await page.getByRole('button', { name: 'Create household' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Household name').fill('The New Family');
+    await dialog.getByRole('button', { name: 'Create household' }).click();
+
+    await expect(page.getByText('Created household "The New Family".')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.locator('.mw-page-subtitle')).toHaveText('The New Family');
+    const createRequest = requests.find(
+      (request) => request.method === 'POST' && request.path === '/api/households',
+    );
+    expect(createRequest?.body).toMatchObject({ name: 'The New Family' });
+  });
+
+  test('empty chronicles state creates a chronicle for the selected household', async ({
+    page,
+  }) => {
+    await stubSession(page);
+    const { requests } = await mockBff(page, { chronicles: [], memories: [] });
+    await openAppFromShell(page, 'Dashboard');
+
+    await expect(page.getByText('No chronicles yet')).toBeVisible();
+    await page.getByRole('button', { name: 'Create chronicle' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Chronicle name').fill('Theo');
+    await dialog.getByRole('button', { name: 'Create chronicle' }).click();
+
+    await expect(page.getByText('Created chronicle "Theo".')).toBeVisible();
+    await expect(page.locator('mw-chronicle-card').filter({ hasText: 'Theo' })).toBeVisible();
+    const createRequest = requests.find(
+      (request) => request.method === 'POST' && request.path === '/api/chronicles',
+    );
+    expect(createRequest?.body).toMatchObject({
+      householdId: 'household-1',
+      name: 'Theo',
+    });
   });
 
   test('household API failure shows a friendly error without technical details', async ({

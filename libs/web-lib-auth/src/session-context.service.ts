@@ -67,8 +67,9 @@ export class SessionContextService {
 
   setHouseholds(households: Household[]): void {
     this._households.set(households);
-    if (!this._activeHouseholdId() && households.length > 0) {
-      this._activeHouseholdId.set(households[0].id);
+    const activeId = this._activeHouseholdId();
+    if (!activeId || !households.some((household) => household.id === activeId)) {
+      this._activeHouseholdId.set(households[0]?.id ?? null);
     }
   }
 
@@ -78,8 +79,9 @@ export class SessionContextService {
 
   setChronicles(chronicles: ChildChronicle[]): void {
     this._chronicles.set(chronicles);
-    if (!this._activeChronicleId() && chronicles.length > 0) {
-      this._activeChronicleId.set(chronicles[0].id);
+    const activeId = this._activeChronicleId();
+    if (!activeId || !chronicles.some((chronicle) => chronicle.id === activeId)) {
+      this._activeChronicleId.set(chronicles[0]?.id ?? null);
     }
   }
 

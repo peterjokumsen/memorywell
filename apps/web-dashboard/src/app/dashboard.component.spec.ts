@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatDialog } from '@angular/material/dialog';
 import { provideRouter } from '@angular/router';
 import {
   ApiError,
@@ -7,12 +8,14 @@ import {
 } from '@memorywell/ts-lib-api-client';
 import type { ChildChronicle, Household, Memory, ReviewFlag } from '@memorywell/ts-lib-domain';
 import { AuthService } from '@memorywell/web-lib-auth';
+import { of } from 'rxjs';
 import { vi } from 'vitest';
 import { DashboardComponent } from './dashboard.component';
 
 describe('DashboardComponent', () => {
   let fixture: ComponentFixture<DashboardComponent>;
   let component: DashboardComponent;
+  let dialog: MatDialog;
 
   const household = { id: 'h1', name: 'Home' } as Household;
   const chronicle = {
@@ -61,6 +64,12 @@ describe('DashboardComponent', () => {
     vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue(overrides.memories ?? [memory]);
   }
 
+  function mockDialogResult(result: unknown): void {
+    vi.spyOn(dialog, 'open').mockReturnValue({
+      afterClosed: () => of(result),
+    } as unknown as ReturnType<MatDialog['open']>);
+  }
+
   async function render(): Promise<void> {
     fixture.detectChanges();
     await new Promise((resolve) => setTimeout(resolve));
@@ -74,6 +83,7 @@ describe('DashboardComponent', () => {
     }).compileComponents();
     fixture = TestBed.createComponent(DashboardComponent);
     component = fixture.componentInstance;
+    dialog = TestBed.inject(MatDialog);
   });
 
   afterEach(() => {
@@ -139,6 +149,53 @@ describe('DashboardComponent', () => {
       mockClient();
       await component.onHouseholdChange('h2');
       expect(component.session.activeHouseholdId()).toBe('h2');
+    });
+
+    it('creates a household inline, refreshes the list, and makes it active', async () => {
+      const created = { id: 'h2', name: 'Other Home' } as Household;
+      mockClient({ households: [household, created], chronicles: [] });
+      vi.spyOn(defaultBffClient, 'createHousehold').mockResolvedValue(created);
+      mockDialogResult('Other Home');
+
+      await component.createHousehold();
+
+      expect(defaultBffClient.createHousehold).toHaveBeenCalledWith('Other Home');
+      expect(defaultBffClient.listHouseholds).toHaveBeenCalled();
+      expect(component.session.activeHouseholdId()).toBe('h2');
+      expect(defaultBffClient.listChronicles).toHaveBeenCalledWith('h2');
+      expect(component.notice()).toContain('Other Home');
+    });
+
+    it('creates a chronicle for the selected household and makes it active', async () => {
+      const created = {
+        ...chronicle,
+        id: 'c2',
+        name: 'Theo',
+        age: 'newborn',
+        memoryCount: 0,
+      } as ChildChronicle;
+      component.session.setHouseholds([household]);
+      mockClient({ chronicles: [chronicle, created] });
+      vi.spyOn(defaultBffClient, 'createChronicle').mockResolvedValue(created);
+      mockDialogResult('Theo');
+
+      await component.createChronicle();
+
+      expect(defaultBffClient.createChronicle).toHaveBeenCalledWith('h1', 'Theo');
+      expect(defaultBffClient.listChronicles).toHaveBeenCalledWith('h1');
+      expect(component.session.chronicles()).toHaveLength(2);
+      expect(component.session.activeChronicleId()).toBe('c2');
+      expect(component.notice()).toContain('Theo');
+    });
+
+    it('reports an error when creating a chronicle without a household', async () => {
+      mockClient();
+      const openSpy = vi.spyOn(dialog, 'open');
+
+      await component.createChronicle();
+
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(component.error()).toContain('household');
     });
   });
 
@@ -207,6 +264,26 @@ describe('DashboardComponent', () => {
       const text = fixture.nativeElement.textContent;
       expect(text).toContain('Something went wrong on our end. Please try again in a moment.');
       expect(text).not.toMatch(/BFF request failed|503|\/api\/households/);
+    });
+
+    it('offers header create actions and an inline chronicle create action in empty state', async () => {
+      mockClient({ chronicles: [] });
+      await render();
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('New household');
+      expect(text).toContain('New chronicle');
+      expect(text).toContain('Create chronicle');
+    });
+
+    it('offers an inline household create action in the no-households empty state', async () => {
+      mockClient({ households: [], chronicles: [] });
+      await render();
+      const buttons = Array.from(
+        fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
+      );
+      expect(buttons.some((button) => button.textContent?.trim() === 'Create household')).toBe(
+        true,
+      );
     });
   });
 });

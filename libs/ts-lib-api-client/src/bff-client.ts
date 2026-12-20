@@ -84,12 +84,29 @@ export class BffClient {
     return this.create<Household>('households', { name });
   }
 
+  updateHousehold(id: string, payload: Partial<Pick<Household, 'name'>>): Promise<Household> {
+    return this.patch<Household>('households', id, payload);
+  }
+
   listChronicles(householdId: string): Promise<ChildChronicle[]> {
     return this.list<ChildChronicle>('chronicles', { householdId });
   }
 
-  createChronicle(householdId: string, name: string): Promise<ChildChronicle> {
-    return this.create<ChildChronicle>('chronicles', { householdId, name });
+  createChronicle(
+    householdId: string,
+    name: string,
+    details: Partial<Pick<ChildChronicle, 'age' | 'avatar' | 'memoryCount' | 'lastActivity'>> = {},
+  ): Promise<ChildChronicle> {
+    return this.create<ChildChronicle>('chronicles', { householdId, name, ...details });
+  }
+
+  updateChronicle(
+    id: string,
+    payload: Partial<
+      Pick<ChildChronicle, 'name' | 'age' | 'avatar' | 'memoryCount' | 'lastActivity'>
+    >,
+  ): Promise<ChildChronicle> {
+    return this.patch<ChildChronicle>('chronicles', id, payload);
   }
 
   listContributors(householdId: string): Promise<Contributor[]> {
@@ -98,6 +115,50 @@ export class BffClient {
 
   createContributor(householdId: string, payload: Partial<Contributor>): Promise<Contributor> {
     return this.create<Contributor>('contributors', { householdId, ...payload });
+  }
+
+  updateContributor(
+    id: string,
+    payload: Partial<
+      Pick<
+        Contributor,
+        'name' | 'canonicalRelation' | 'displayAlias' | 'role' | 'cadence' | 'avatar'
+      >
+    >,
+  ): Promise<Contributor> {
+    return this.patch<Contributor>('contributors', id, payload);
+  }
+
+  listInvites(householdId: string): Promise<Invite[]> {
+    return this.list<Invite>('invites', { householdId });
+  }
+
+  createInvite(
+    householdId: string,
+    payload: {
+      role: Invite['role'];
+      canonicalRelation: string;
+      displayAlias?: string;
+      expiresAt?: string;
+    },
+  ): Promise<Invite> {
+    const body: Record<string, unknown> = {
+      householdId,
+      role: payload.role,
+      canonicalRelation: payload.canonicalRelation,
+      status: 'pending',
+    };
+    if (payload.displayAlias?.trim()) {
+      body['displayAlias'] = payload.displayAlias.trim();
+    }
+    if (payload.expiresAt?.trim()) {
+      body['expiresAt'] = payload.expiresAt.trim();
+    }
+    return this.create<Invite>('invites', body);
+  }
+
+  updateInviteStatus(id: string, status: Invite['status']): Promise<Invite> {
+    return this.patch<Invite>('invites', id, { status });
   }
 
   listMemories(chronicleId: string): Promise<Memory[]> {
