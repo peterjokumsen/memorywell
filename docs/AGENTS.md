@@ -11,7 +11,8 @@ provisioned trigger or subscription implements the behavior described below.
 
 Work is tracked in GitHub Issues (`peterjokumsen/memorywell`). The agent posts
 its ordered step plan as a comment on the issue before coding, implements on a
-`feat/<n>-<slug>` or `fix/<n>-<slug>` branch, runs local gates, and opens one PR
+`feat/<n>-<slug>` or `fix/<n>-<slug>` branch, runs local gates, and fetches and
+rebases onto the latest `origin/main` before opening or updating one PR
 (`Closes #<n>`) for human validation and merge. The agent never merges.
 
 ## Phase 4a — Prompter
