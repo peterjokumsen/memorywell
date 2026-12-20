@@ -77,7 +77,7 @@
     "git": {
       "commit": true,
       "tag": true,
-      "push": false
+      "push": true
     },
     "version": {
       "conventionalCommits": true
