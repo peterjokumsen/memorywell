@@ -7,7 +7,7 @@ namespace MemoryWell.WebBff.Services;
 /// </summary>
 public sealed class InMemoryBffCosmosStore : IBffCosmosStore
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, List<JObject>> _items = new(StringComparer.Ordinal);
 
     public bool IsConfigured => true;

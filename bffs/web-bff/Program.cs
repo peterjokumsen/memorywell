@@ -10,17 +10,7 @@ var host = new HostBuilder()
     {
         services.AddApplicationInsightsTelemetryWorkerService();
         services.ConfigureFunctionsApplicationInsights();
-        if (string.Equals(
-            Environment.GetEnvironmentVariable("BFF_USE_IN_MEMORY_STORE"),
-            "1",
-            StringComparison.OrdinalIgnoreCase))
-        {
-            services.AddSingleton<IBffCosmosStore, InMemoryBffCosmosStore>();
-        }
-        else
-        {
-            services.AddSingleton<IBffCosmosStore, CosmosEntityStore>();
-        }
+        services.AddBffCosmosStore(Environment.GetEnvironmentVariable("BFF_USE_IN_MEMORY_STORE"));
         services.AddSingleton<BffCrudService>();
     })
     .Build();

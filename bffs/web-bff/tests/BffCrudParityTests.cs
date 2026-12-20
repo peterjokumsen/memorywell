@@ -1,5 +1,6 @@
 using MemoryWell.WebBff.Services;
 using MemoryWell.WebBff.Functions;
+using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.WebBff.Tests;
@@ -150,6 +151,30 @@ public sealed class BffCrudParityTests
         Assert.Equal("then", replacement["createdAt"]?.Value<string>());
         Assert.Equal("h1", replacement["householdId"]?.Value<string>());
         Assert.Null(replacement["extra"]);
+    }
+
+    [Fact]
+    public void StoreRegistrationSelectsStoreFromEnvironmentFlag()
+    {
+        var inMemory = new ServiceCollection();
+        inMemory.AddBffCosmosStore("1");
+        var cosmos = new ServiceCollection();
+        cosmos.AddBffCosmosStore(null);
+        var other = new ServiceCollection();
+        other.AddBffCosmosStore("0");
+
+        Assert.Contains(
+            inMemory,
+            descriptor => descriptor.ServiceType == typeof(IBffCosmosStore)
+                && descriptor.ImplementationType == typeof(InMemoryBffCosmosStore));
+        Assert.Contains(
+            cosmos,
+            descriptor => descriptor.ServiceType == typeof(IBffCosmosStore)
+                && descriptor.ImplementationType == typeof(CosmosEntityStore));
+        Assert.Contains(
+            other,
+            descriptor => descriptor.ServiceType == typeof(IBffCosmosStore)
+                && descriptor.ImplementationType == typeof(CosmosEntityStore));
     }
 
     [Fact]

@@ -111,7 +111,10 @@ jobs:
             --configuration=coverage
 
       - name: Install Azure Functions Core Tools
-        run: npm install -g azure-functions-core-tools@4 --unsafe-perm true
+        run: |
+          set -euo pipefail
+          npm install -g azure-functions-core-tools@4.16.1 --ignore-scripts
+          func --version
 
       - name: Run affected BFF e2e tests
         if: github.event_name == 'pull_request'
