@@ -76,14 +76,22 @@ jobs:
             exit 0
           fi
 
+          RELEASE_COMMIT=$(git rev-parse HEAD)
+
           # Ensure generated changelogs satisfy repository formatting rules.
           npx prettier --write "**/CHANGELOG.md"
           git add -A
           git commit --amend --no-edit
 
-          # Push the release branch and tags (tags are not branch-protected).
-          git push origin "$BRANCH"
-          git push origin --tags
+          NEW_COMMIT=$(git rev-parse HEAD)
+          # Move any tags created by Nx onto the amended commit.
+          for tag in $(git tag --points-at "$RELEASE_COMMIT"); do
+            git tag -f "$tag" "$NEW_COMMIT"
+          done
+
+          # Push the release branch and tags (force: amend rewrites history).
+          git push --force-with-lease origin "$BRANCH"
+          git push --force origin --tags
 
           PR_URL=$(gh pr create \
             --base main \
