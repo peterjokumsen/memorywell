@@ -336,6 +336,7 @@ func TestBFFProbe(t *testing.T) {
 		{"missing", "", "", 0, 0, 1},
 		{"unsafe", "bad host", "", 0, 1, 0},
 		{"valid", "bff.example.com", `{"openapi":"3.0.0"}`, 200, 0, 0},
+		{"auth protected", "bff.example.com", "", 401, 0, 0},
 		{"invalid body", "bff.example.com", `{"foo":1}`, 200, 1, 0},
 		{"http error", "bff.example.com", "", 500, 1, 0},
 	}

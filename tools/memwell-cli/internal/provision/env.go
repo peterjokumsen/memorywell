@@ -49,7 +49,8 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-foundation")
 	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "foundation.bicep"))
-	if opts.Action == "create" && opts.shouldSkip(ctx, "env:foundation", fingerprint) {
+	if opts.Action == "create" && opts.shouldSkip(ctx, "env:foundation", fingerprint) &&
+		opts.refreshCachedOutputs(ctx, "foundation", opts.saveFoundationOutputs) {
 		return 0
 	}
 	depName := opts.deploymentName(ctx) + "-foundation"
@@ -90,39 +91,9 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 		return 0
 	}
 
-	query := "[properties.outputs.identityId.value, " +
-		"properties.outputs.identityClientId.value, " +
-		"properties.outputs.identityPrincipalId.value, " +
-		"properties.outputs.storageAccountName.value, " +
-		"properties.outputs.storageAccountId.value, " +
-		"properties.outputs.deploymentContainerName.value, " +
-		"properties.outputs.bffDeploymentContainerName.value, " +
-		"properties.outputs.dlqContainerName.value, " +
-		"properties.outputs.monitorCustomerId.value, " +
-		"properties.outputs.monitorWorkspaceId.value, " +
-		"properties.outputs.monitorApiVersion.value, " +
-		"properties.outputs.appInsightsConnectionString.value]"
-	out, err := opts.Sub.FetchOutputs(ctx, depName, query, 12)
-	if err != nil {
+	if opts.saveFoundationOutputs(ctx, depName, false) != 0 {
 		return 1
 	}
-	parts := splitFields(out, 12)
-	outputs := opts.loadOutputs()
-	outputs.SetUnit("foundation", map[string]any{
-		"identityId":                  parts[0],
-		"identityClientId":            parts[1],
-		"identityPrincipalId":         parts[2],
-		"storageAccountName":          parts[3],
-		"storageAccountId":            parts[4],
-		"deploymentContainerName":     parts[5],
-		"bffDeploymentContainerName":  parts[6],
-		"dlqContainerName":            parts[7],
-		"monitorCustomerId":           parts[8],
-		"monitorWorkspaceId":          parts[9],
-		"monitorApiVersion":           parts[10],
-		"appInsightsConnectionString": parts[11],
-	})
-	opts.saveOutputs(outputs)
 	opts.Log.Success("Foundation provisioned.")
 	if opts.Action == "create" {
 		opts.recordSuccess("env:foundation", fingerprint)
@@ -136,7 +107,8 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-databases")
 	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "databases.bicep"))
-	if opts.Action == "create" && opts.shouldSkip(ctx, "env:databases", fingerprint) {
+	if opts.Action == "create" && opts.shouldSkip(ctx, "env:databases", fingerprint) &&
+		opts.refreshCachedOutputs(ctx, "databases", opts.saveDatabasesOutputs) {
 		return 0
 	}
 	opts.Log.Step("Provisioning databases...")
@@ -182,23 +154,9 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		return 0
 	}
 
-	query := "[properties.outputs.keyVaultUri.value, " +
-		"properties.outputs.cosmosAccountEndpoint.value, " +
-		"properties.outputs.cosmosDatabaseName.value, " +
-		"properties.outputs.postgresServerName.value]"
-	out, err := opts.Sub.FetchOutputs(ctx, depName, query, 4)
-	if err != nil {
+	if opts.saveDatabasesOutputs(ctx, depName, false) != 0 {
 		return 1
 	}
-	parts := splitFields(out, 4)
-	outputs = opts.loadOutputs()
-	outputs.SetUnit("databases", map[string]any{
-		"keyVaultUri":           parts[0],
-		"cosmosAccountEndpoint": parts[1],
-		"cosmosDatabaseName":    parts[2],
-		"postgresServerName":    parts[3],
-	})
-	opts.saveOutputs(outputs)
 	opts.Log.Success("Databases provisioned.")
 	if opts.Action == "create" {
 		opts.recordSuccess("env:databases", fingerprint)
@@ -212,7 +170,8 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-functions")
 	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "functions.bicep"))
-	if opts.Action == "create" && opts.shouldSkip(ctx, "env:functions", fingerprint) {
+	if opts.Action == "create" && opts.shouldSkip(ctx, "env:functions", fingerprint) &&
+		opts.refreshCachedOutputs(ctx, "functions", opts.saveFunctionsOutputs) {
 		return 0
 	}
 	opts.Log.Step("Provisioning functions...")
@@ -265,29 +224,9 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		return 0
 	}
 
-	query := "[properties.outputs.functionAppName.value, " +
-		"properties.outputs.functionAppFqdn.value, " +
-		"properties.outputs.functionLogUrl.value, " +
-		"properties.outputs.serviceBusNamespaceName.value, " +
-		"properties.outputs.bffFunctionAppName.value, " +
-		"properties.outputs.bffFunctionAppFqdn.value]"
-	out, err := opts.Sub.FetchOutputs(ctx, depName, query, 6)
-	if err != nil {
+	if opts.saveFunctionsOutputs(ctx, depName, false) != 0 {
 		return 1
 	}
-	parts := splitFields(out, 6)
-	outputs = opts.loadOutputs()
-	outputs.SetUnit("functions", map[string]any{
-		"functionAppName":         parts[0],
-		"functionAppFqdn":         parts[1],
-		"functionLogUrl":          parts[2],
-		"serviceBusNamespaceName": parts[3],
-	})
-	outputs.SetUnit("bff", map[string]any{
-		"functionAppName": parts[4],
-		"functionAppFqdn": parts[5],
-	})
-	opts.saveOutputs(outputs)
 	opts.Log.Success("Functions provisioned.")
 	if opts.Action == "create" {
 		opts.recordSuccess("env:functions", fingerprint)
@@ -357,7 +296,8 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-containerapp")
 	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "containerapp.bicep"))
-	if opts.Action == "create" && opts.shouldSkip(ctx, "env:containerapp", fingerprint) {
+	if opts.Action == "create" && opts.shouldSkip(ctx, "env:containerapp", fingerprint) &&
+		opts.refreshCachedOutputs(ctx, "containerapp", opts.saveContainerAppOutputs) {
 		return 0
 	}
 	opts.Log.Step("Provisioning containerapp...")
@@ -417,23 +357,9 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 		return 0
 	}
 
-	query := "[properties.outputs.appName.value, " +
-		"properties.outputs.fqdn.value, " +
-		"properties.outputs.webAppUrl.value, " +
-		"properties.outputs.managedEnvironmentId.value]"
-	out, err := opts.Sub.FetchOutputs(ctx, depName, query, 4)
-	if err != nil {
+	if opts.saveContainerAppOutputs(ctx, depName, false) != 0 {
 		return 1
 	}
-	parts := splitFields(out, 4)
-	outputs = opts.loadOutputs()
-	outputs.SetUnit("containerapp", map[string]any{
-		"appName":              parts[0],
-		"fqdn":                 parts[1],
-		"webAppUrl":            parts[2],
-		"managedEnvironmentId": parts[3],
-	})
-	opts.saveOutputs(outputs)
 	opts.Log.Success("Container app provisioned.")
 	if opts.Action == "create" {
 		opts.recordSuccess("env:containerapp", fingerprint)

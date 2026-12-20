@@ -39,6 +39,7 @@
           "options": {
             "outputPath": "../../dist/apps/web-shell",
             "browser": "src/main.ts",
+            "polyfills": ["es-module-shims"],
             "tsConfig": "tsconfig.app.json",
             "inlineStyleLanguage": "scss",
             "assets": [

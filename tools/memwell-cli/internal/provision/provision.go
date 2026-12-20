@@ -45,7 +45,11 @@ const (
 	ExitUsage = 64
 )
 
-type deploymentState struct{ name string }
+type deploymentState struct {
+	name              string
+	latestDeployments map[string]string
+	latestLoaded      bool
+}
 
 // Options are the dependencies and flags for one provision invocation.
 type Options struct {

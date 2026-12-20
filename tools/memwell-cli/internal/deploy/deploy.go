@@ -184,6 +184,23 @@ func (d *Deployment) flushOutput(stdout, stderr string) {
 	}
 }
 
+// FetchExistingOutputs reads outputs from an existing deployment without
+// waiting for in-progress resources.
+func (d *Deployment) FetchExistingOutputs(ctx context.Context, deploymentName, query string, expectedFields int) (string, error) {
+	if d.Log.DryRun() {
+		return d.FetchOutputs(ctx, deploymentName, query, expectedFields)
+	}
+	result := d.Az.Capture(ctx, az.AZ(
+		"deployment", "sub", "show", "--name", deploymentName,
+		"--query", query, "-o", "tsv",
+	), false)
+	out := normalizeOutput(result.Stdout)
+	if OutputsReady(out, expectedFields) {
+		return out, nil
+	}
+	return "", fmt.Errorf("deployment outputs unavailable: %s", deploymentName)
+}
+
 // FetchOutputs polls a deployment until every expected TSV field is present.
 func (d *Deployment) FetchOutputs(ctx context.Context, deploymentName, query string, expectedFields int) (string, error) {
 	if d.Log.DryRun() {
