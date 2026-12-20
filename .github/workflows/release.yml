@@ -7,8 +7,8 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      first-release:
-        description: 'Treat as first release (no previous tags)'
+      dry-run:
+        description: 'Preview the release without changing anything'
         required: false
         type: boolean
         default: false
@@ -48,11 +48,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.first-release }}" = "true" ]; then
+          FIRST=""
+          if ! git tag --list | grep -q .; then
             FIRST="--first-release"
-          elif ! git tag --list | grep -q .; then
-            FIRST="--first-release"
-          else
-            FIRST=""
           fi
-          pnpm exec nx release $FIRST --skip-publish
+          DRY=""
+          if [ "${{ inputs.dry-run }}" = "true" ]; then
+            DRY="--dry-run"
+          fi
+          pnpm exec nx release $FIRST $DRY --skip-publish
