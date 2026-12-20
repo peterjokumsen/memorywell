@@ -1,7 +1,7 @@
 name: release
 
 # Automates semantic versioning and GitHub releases with Nx Release.
-# Runs after CI on pushes to main and supports manual dispatch.
+# Runs on push to main and supports manual dispatch.
 on:
   push:
     branches: [main]
@@ -52,7 +52,7 @@ jobs:
           if ! git tag --list | grep -q .; then
             ARGS+=(--first-release)
           fi
-          if [ "${{ inputs.dry-run }}" = "true" ]; then
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.dry-run || 'false' }}" = "true" ]; then
             ARGS+=(--dry-run)
           fi
           ARGS+=(--skip-publish)

@@ -74,6 +74,11 @@
   "release": {
     "projects": ["*", "!*Tests", "!*Tests*"],
     "projectsRelationship": "independent",
+    "git": {
+      "commit": true,
+      "tag": true,
+      "push": true
+    },
     "version": {
       "conventionalCommits": true
     },

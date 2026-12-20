@@ -25,8 +25,15 @@ Only projects with changes since their last release tag are released.
 
 ## Manual dispatch
 
-Use the workflow's `first-release` input for the initial release when no tags
-exist yet.
+The workflow detects the first release automatically when no git tags exist yet.
+Use the `dry-run` input to preview version bumps, changelogs, and GitHub
+Releases without changing anything.
+
+## Direct push to main
+
+The workflow commits version bumps and changelogs directly to `main` using the
+workflow token. This requires `contents: write` and may need branch protection
+to allow the GitHub Actions bot to push.
 
 ## Permissions
 
