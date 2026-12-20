@@ -29,7 +29,7 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
     public CosmosEntityStore(IConfiguration configuration)
     {
         var endpoint =
-            configuration["COSMOS_ENDPOINT"] ?? configuration["CosmosDBConnection__accountEndpoint"];
+            configuration["COSMOS_ENDPOINT"] ?? configuration["CosmosDBConnection:accountEndpoint"];
         _databaseName = configuration["COSMOS_DATABASE"]
             ?? configuration["CosmosDB_name"]
             ?? "memorywell";
@@ -58,7 +58,7 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
             return;
         }
 
-        var clientId = configuration["CosmosDBConnection__clientId"];
+        var clientId = configuration["CosmosDBConnection:clientId"];
         TokenCredential credential = string.IsNullOrWhiteSpace(clientId)
             ? new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned)
             : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId));
