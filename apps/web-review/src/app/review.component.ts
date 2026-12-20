@@ -8,7 +8,7 @@ import {
   signal,
 } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
-import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import type { ReviewFlag } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from '@memorywell/web-lib-auth';
 import {
@@ -26,10 +26,6 @@ import { ReviewQueueService } from './review-queue.service';
 type FlagStatus = ReviewFlag['status'];
 
 const DESTRUCTIVE_MEMORY_STATUSES: ReadonlySet<FlagStatus> = new Set(['hidden', 'dismissed']);
-
-function messageFor(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? `${fallback}: ${err.message}` : fallback;
-}
 
 /** Owner review queue: loads pending flags and dispatches review actions. */
 @Component({
@@ -135,7 +131,9 @@ export class ReviewComponent implements OnInit {
       const docs = await defaultBffClient.listFlags(householdId);
       this.flags.set(docs.map(normalizeFlag).filter((flag) => flag.status === 'pending'));
     } catch (err) {
-      this.error.set(messageFor(err, 'Failed to load review queue'));
+      this.error.set(
+        toUserFacingMessage(err, 'We could not load the review queue. Please try again.'),
+      );
     } finally {
       this.loading.set(false);
     }
@@ -166,7 +164,7 @@ export class ReviewComponent implements OnInit {
       this.announce(`Memory flag ${status}.`);
     } catch (err) {
       this.setFlagStatus(flag.id, previousStatus);
-      this.error.set(messageFor(err, 'Failed to update flag'));
+      this.error.set(toUserFacingMessage(err, 'We could not update this flag. Please try again.'));
     } finally {
       this.setBusy(flag.id, false);
     }
@@ -192,7 +190,9 @@ export class ReviewComponent implements OnInit {
       );
       this.announce('Flag reason updated.');
     } catch (err) {
-      this.error.set(messageFor(err, 'Failed to update flag reason'));
+      this.error.set(
+        toUserFacingMessage(err, 'We could not update the flag reason. Please try again.'),
+      );
     } finally {
       this.setBusy(flag.id, false);
     }
@@ -209,7 +209,9 @@ export class ReviewComponent implements OnInit {
       this.removeFlag(flag.id);
       this.announce(`Alias applied for ${flag.authorAlias}.`);
     } catch (err) {
-      this.error.set(err instanceof Error && err.message ? err.message : 'Failed to apply alias');
+      this.error.set(
+        toUserFacingMessage(err, 'We could not apply this alias change. Please try again.'),
+      );
     } finally {
       this.setBusy(flag.id, false);
     }
@@ -233,7 +235,9 @@ export class ReviewComponent implements OnInit {
       this.announce('Alias request rejected.');
     } catch (err) {
       this.setFlagStatus(flag.id, previousStatus);
-      this.error.set(messageFor(err, 'Failed to reject alias request'));
+      this.error.set(
+        toUserFacingMessage(err, 'We could not reject this alias request. Please try again.'),
+      );
     } finally {
       this.setBusy(flag.id, false);
     }

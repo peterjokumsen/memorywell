@@ -1,4 +1,8 @@
-import { openAppFromShell, stubSession } from '@memorywell/web-lib-e2e';
+import {
+  expectNoTechnicalErrorDetails,
+  openAppFromShell,
+  stubSession,
+} from '@memorywell/web-lib-e2e';
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 
@@ -48,7 +52,9 @@ test.describe('review queue', () => {
     expect(approvedStatus).toBe('approved');
   });
 
-  test('failed approval shows an error and keeps the flag in the queue', async ({ page }) => {
+  test('failed approval shows a friendly error and keeps the flag in the queue', async ({
+    page,
+  }) => {
     await page.route('**/api/flags**', (route) => {
       if (route.request().method() === 'PATCH') {
         return route.fulfill({ status: 500, json: { error: 'Update failed' } });
@@ -59,7 +65,11 @@ test.describe('review queue', () => {
 
     await page.getByRole('button', { name: 'Approve memory flag from Grandma June' }).click();
 
-    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    const banner = page.locator('.mw-banner--error');
+    await expect(banner).toContainText(
+      'Something went wrong on our end. Please try again in a moment.',
+    );
+    await expectNoTechnicalErrorDetails(banner);
     await expect(
       page.getByRole('button', { name: 'Approve memory flag from Grandma June' }),
     ).toBeVisible();

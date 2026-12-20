@@ -1,6 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import {
+  ApiError,
+  defaultBffClient,
+  friendlyMessageForStatus,
+} from '@memorywell/ts-lib-api-client';
 import type { ChildChronicle, Household, Memory, ReviewFlag } from '@memorywell/ts-lib-domain';
 import { AuthService } from '@memorywell/web-lib-auth';
 import { vi } from 'vitest';
@@ -184,10 +188,25 @@ describe('DashboardComponent', () => {
       expect(fixture.nativeElement.textContent).toContain('First steps');
     });
 
-    it('renders the error banner when loading fails', async () => {
+    it('renders a friendly fallback and hides raw error text when loading fails', async () => {
       vi.spyOn(defaultBffClient, 'listHouseholds').mockRejectedValue(new Error('boom'));
       await render();
-      expect(fixture.nativeElement.textContent).toContain('boom');
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('We could not load your dashboard. Please try again.');
+      expect(text).not.toContain('boom');
+    });
+
+    it('renders a friendly API error banner without status or path details', async () => {
+      vi.spyOn(defaultBffClient, 'listHouseholds').mockRejectedValue(
+        new ApiError(503, friendlyMessageForStatus(503), undefined, {
+          path: '/api/households',
+          technicalMessage: 'BFF request failed (503): /api/households',
+        }),
+      );
+      await render();
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('Something went wrong on our end. Please try again in a moment.');
+      expect(text).not.toMatch(/BFF request failed|503|\/api\/households/);
     });
   });
 });

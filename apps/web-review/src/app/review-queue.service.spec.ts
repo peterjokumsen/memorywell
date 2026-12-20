@@ -95,7 +95,10 @@ describe('ReviewQueueService', () => {
     const remove = vi.spyOn(defaultBffClient, 'delete').mockResolvedValue();
     vi.spyOn(defaultBffClient, 'updateFlagStatus').mockRejectedValue(new Error('write failed'));
 
-    await expect(service.applyAlias(aliasFlag)).rejects.toThrow('No changes were kept');
+    const error = await service.applyAlias(aliasFlag).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('No changes were kept');
+    expect((error as Error).message).not.toContain('write failed');
 
     expect(remove).toHaveBeenCalledWith('alias-history', 'history-1');
     expect(patch).toHaveBeenLastCalledWith('contributors', 'contrib-1', {

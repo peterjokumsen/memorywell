@@ -4,7 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import type { ChatMessage } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
 import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
@@ -132,7 +132,7 @@ export class ChatComponent {
         },
       ]);
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'Failed to reach Prompter');
+      this.error.set(toUserFacingMessage(err, 'We could not reach Prompter. Please try again.'));
     } finally {
       this.sending.set(false);
     }

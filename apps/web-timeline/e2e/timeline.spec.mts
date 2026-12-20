@@ -1,4 +1,10 @@
-import { mockBff, openAppFromShell, stubSession } from '@memorywell/web-lib-e2e';
+import {
+  expectNoTechnicalErrorDetails,
+  mockBff,
+  mockBffFailure,
+  openAppFromShell,
+  stubSession,
+} from '@memorywell/web-lib-e2e';
 import { expect, test } from '@playwright/test';
 
 test.describe('timeline', () => {
@@ -24,5 +30,18 @@ test.describe('timeline', () => {
     await openAppFromShell(page, 'Timeline', { viaDashboard: true });
 
     await expect(page.getByText('No memories found')).toBeVisible();
+  });
+
+  test('memory API failure shows a friendly error without technical details', async ({ page }) => {
+    await stubSession(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/memories', { status: 404 });
+    await openAppFromShell(page, 'Timeline', { viaDashboard: true });
+
+    const banner = page.locator('.mw-banner--error');
+    await expect(banner).toContainText(
+      'We could not find what you were looking for. It may have been moved or removed.',
+    );
+    await expectNoTechnicalErrorDetails(banner);
   });
 });

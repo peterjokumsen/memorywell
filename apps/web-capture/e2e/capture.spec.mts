@@ -1,4 +1,10 @@
-import { mockBff, openAppFromShell, stubSession } from '@memorywell/web-lib-e2e';
+import {
+  expectNoTechnicalErrorDetails,
+  mockBff,
+  mockBffFailure,
+  openAppFromShell,
+  stubSession,
+} from '@memorywell/web-lib-e2e';
 import { expect, test } from '@playwright/test';
 
 test.describe('capture', () => {
@@ -36,5 +42,22 @@ test.describe('capture', () => {
     expect(
       requests.some((request) => request.method === 'POST' && request.path === '/api/memories'),
     ).toBe(false);
+  });
+
+  test('saving failure shows a friendly error without technical details', async ({ page }) => {
+    await stubSession(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/memories', { method: 'POST', status: 503 });
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+
+    await page.locator('input[name="alias"]').fill('Nana');
+    await page.locator('textarea[name="text"]').fill('We flew kites at the beach.');
+    await page.getByRole('button', { name: 'Save Memory' }).click();
+
+    const banner = page.locator('.mw-banner--error');
+    await expect(banner).toContainText(
+      'Something went wrong on our end. Please try again in a moment.',
+    );
+    await expectNoTechnicalErrorDetails(banner);
   });
 });

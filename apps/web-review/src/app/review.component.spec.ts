@@ -1,6 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
-import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import {
+  ApiError,
+  defaultBffClient,
+  friendlyMessageForStatus,
+  UserFacingError,
+} from '@memorywell/ts-lib-api-client';
 import type { ReviewFlag } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from '@memorywell/web-lib-auth';
 import { of } from 'rxjs';
@@ -112,12 +117,31 @@ describe('ReviewComponent', () => {
       expect(flag.authorAlias).toBe('Unknown contributor');
     });
 
-    it('sets an error when loading fails', async () => {
+    it('sets a friendly fallback when loading fails with an unknown error', async () => {
       vi.spyOn(defaultBffClient, 'listFlags').mockRejectedValue(new Error('boom'));
       await component.ngOnInit();
-      expect(component.error()).toContain('Failed to load review queue');
-      expect(component.error()).toContain('boom');
+      expect(component.error()).toBe('We could not load the review queue. Please try again.');
+      expect(component.error()).not.toContain('boom');
       expect(component.loading()).toBe(false);
+    });
+
+    it('shows a friendly message without technical details for API failures', async () => {
+      vi.spyOn(defaultBffClient, 'listFlags').mockRejectedValue(
+        new ApiError(
+          503,
+          friendlyMessageForStatus(503),
+          { error: 'down' },
+          {
+            path: '/api/flags',
+            technicalMessage: 'BFF request failed (503): /api/flags',
+          },
+        ),
+      );
+      await component.ngOnInit();
+      expect(component.error()).toBe(
+        'Something went wrong on our end. Please try again in a moment.',
+      );
+      expect(component.error()).not.toMatch(/BFF request failed|503|\/api\/flags/);
     });
   });
 
@@ -156,7 +180,8 @@ describe('ReviewComponent', () => {
       await component.resolveMemory(component.flags()[0], 'approved');
       expect(component.flags()).toHaveLength(1);
       expect(component.flags()[0].status).toBe('pending');
-      expect(component.error()).toContain('Failed to update flag');
+      expect(component.error()).toBe('We could not update this flag. Please try again.');
+      expect(component.error()).not.toContain('write failed');
     });
 
     it('patches the reason through the edit dialog', async () => {
@@ -181,7 +206,7 @@ describe('ReviewComponent', () => {
       mockDialogResult('New reason');
       vi.spyOn(defaultBffClient, 'patch').mockRejectedValue(new Error('patch failed'));
       await component.editReason(component.flags()[0]);
-      expect(component.error()).toContain('Failed to update flag reason');
+      expect(component.error()).toBe('We could not update the flag reason. Please try again.');
       expect(component.flags()[0].reason).toBe('Possible sensitive detail');
     });
   });
@@ -202,11 +227,19 @@ describe('ReviewComponent', () => {
     it('keeps the card and shows the service error when an apply fails', async () => {
       component.flags.set([aliasFlag]);
       vi.spyOn(queue, 'applyAlias').mockRejectedValue(
-        new Error('Failed to apply alias: write failed. No changes were kept.'),
+        new UserFacingError('We could not apply this alias change. No changes were kept.'),
       );
       await component.applyAlias(component.flags()[0]);
       expect(component.flags()).toHaveLength(1);
       expect(component.error()).toContain('No changes were kept');
+    });
+
+    it('uses a friendly fallback when apply fails with an unknown error', async () => {
+      component.flags.set([aliasFlag]);
+      vi.spyOn(queue, 'applyAlias').mockRejectedValue(new Error('write failed'));
+      await component.applyAlias(component.flags()[0]);
+      expect(component.error()).toBe('We could not apply this alias change. Please try again.');
+      expect(component.error()).not.toContain('write failed');
     });
 
     it('rejects after confirmation and removes the card', async () => {
@@ -232,7 +265,7 @@ describe('ReviewComponent', () => {
       vi.spyOn(defaultBffClient, 'updateFlagStatus').mockRejectedValue(new Error('nope'));
       await component.rejectAlias(component.flags()[0]);
       expect(component.flags()[0].status).toBe('pending');
-      expect(component.error()).toContain('Failed to reject alias request');
+      expect(component.error()).toBe('We could not reject this alias request. Please try again.');
     });
   });
 
@@ -257,13 +290,36 @@ describe('ReviewComponent', () => {
       expect(fixture.nativeElement.querySelectorAll('mw-review-flag-card')).toHaveLength(2);
     });
 
-    it('renders the error banner when an action fails', async () => {
+    it('renders a friendly error banner without technical details when an action fails', async () => {
+      mockLoad([memoryFlag]);
+      await render();
+      vi.spyOn(defaultBffClient, 'updateFlagStatus').mockRejectedValue(
+        new ApiError(
+          503,
+          friendlyMessageForStatus(503),
+          { error: 'down' },
+          {
+            path: '/api/flags/f1',
+            technicalMessage: 'BFF request failed (503): /api/flags/f1',
+          },
+        ),
+      );
+      await component.resolveMemory(component.flags()[0], 'approved');
+      fixture.detectChanges();
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('Something went wrong on our end. Please try again in a moment.');
+      expect(text).not.toMatch(/BFF request failed|503|\/api\/flags/);
+    });
+
+    it('renders a friendly fallback without raw error text when an action fails', async () => {
       mockLoad([memoryFlag]);
       await render();
       vi.spyOn(defaultBffClient, 'updateFlagStatus').mockRejectedValue(new Error('write failed'));
       await component.resolveMemory(component.flags()[0], 'approved');
       fixture.detectChanges();
-      expect(fixture.nativeElement.textContent).toContain('write failed');
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('We could not update this flag. Please try again.');
+      expect(text).not.toContain('write failed');
     });
 
     it('wires card outputs to the container actions', async () => {
