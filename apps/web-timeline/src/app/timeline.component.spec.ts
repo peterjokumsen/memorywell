@@ -1,7 +1,18 @@
 import { TestBed } from '@angular/core/testing';
+import {
+  ApiError,
+  defaultBffClient,
+  friendlyMessageForStatus,
+} from '@memorywell/ts-lib-api-client';
+import { SessionContextService } from '@memorywell/web-lib-auth';
+import { vi } from 'vitest';
 import { TimelineComponent } from './timeline.component';
 
 describe('TimelineComponent', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('filters memories by query signal', () => {
     const fixture = TestBed.createComponent(TimelineComponent);
     const comp = fixture.componentInstance;
@@ -28,5 +39,21 @@ describe('TimelineComponent', () => {
     comp.query.set('garden');
     expect(comp.filteredMemories().length).toBe(1);
     expect(comp.filteredMemories()[0].id).toBe('1');
+  });
+
+  it('shows a friendly API error without technical details when loading fails', async () => {
+    vi.spyOn(defaultBffClient, 'listMemories').mockRejectedValue(
+      new ApiError(404, friendlyMessageForStatus(404), undefined, {
+        path: '/api/memories?chronicleId=c1',
+        technicalMessage: 'BFF request failed (404): /api/memories?chronicleId=c1',
+      }),
+    );
+    const fixture = TestBed.createComponent(TimelineComponent);
+    TestBed.inject(SessionContextService).selectChronicle('c1');
+    await fixture.componentInstance.ngOnInit();
+    expect(fixture.componentInstance.error()).toBe(
+      'We could not find what you were looking for. It may have been moved or removed.',
+    );
+    expect(fixture.componentInstance.error()).not.toMatch(/BFF request failed|404|\/api\//);
   });
 });

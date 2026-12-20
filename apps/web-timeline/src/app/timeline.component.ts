@@ -10,7 +10,7 @@ import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import type { Memory } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from '@memorywell/web-lib-auth';
 import {
@@ -138,7 +138,7 @@ export class TimelineComponent implements OnInit {
     try {
       this.memories.set(await defaultBffClient.listMemories(chronicleId));
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'Failed to load timeline');
+      this.error.set(toUserFacingMessage(err, 'We could not load the timeline. Please try again.'));
     } finally {
       this.loading.set(false);
     }

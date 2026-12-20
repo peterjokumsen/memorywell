@@ -1,4 +1,10 @@
-import { mockBff, openAppFromShell, stubSession } from '@memorywell/web-lib-e2e';
+import {
+  expectNoTechnicalErrorDetails,
+  mockBff,
+  mockBffFailure,
+  openAppFromShell,
+  stubSession,
+} from '@memorywell/web-lib-e2e';
 import { expect, test } from '@playwright/test';
 
 test.describe('admin', () => {
@@ -30,5 +36,20 @@ test.describe('admin', () => {
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
 
     await expect(page.getByText('No contributors loaded for the active household.')).toBeVisible();
+  });
+
+  test('contributors API failure shows a friendly error without technical details', async ({
+    page,
+  }) => {
+    await stubSession(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/contributors', { method: 'GET', status: 503 });
+    await openAppFromShell(page, 'Admin', { viaDashboard: true });
+
+    const banner = page.locator('.mw-banner--error');
+    await expect(banner).toContainText(
+      'Something went wrong on our end. Please try again in a moment.',
+    );
+    await expectNoTechnicalErrorDetails(banner);
   });
 });

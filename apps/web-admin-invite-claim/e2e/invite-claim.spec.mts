@@ -1,4 +1,9 @@
-import { mockBff, stubGuest } from '@memorywell/web-lib-e2e';
+import {
+  expectNoTechnicalErrorDetails,
+  mockBff,
+  mockBffFailure,
+  stubGuest,
+} from '@memorywell/web-lib-e2e';
 import { expect, test } from '@playwright/test';
 
 test.describe('invite claim', () => {
@@ -37,5 +42,22 @@ test.describe('invite claim', () => {
         (request) => request.method === 'POST' && request.path === '/api/invites/claim',
       ),
     ).toBe(false);
+  });
+
+  test('claim API failure shows a friendly error without technical details', async ({ page }) => {
+    await stubGuest(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/invites/claim', { method: 'POST', status: 409 });
+    await page.goto('/invite');
+
+    await page.locator('input[name="code"]').fill('FAMILY-123');
+    await page.locator('input[name="displayAlias"]').fill('Nana');
+    await page.getByRole('button', { name: 'Join Circle of Care' }).click();
+
+    const banner = page.locator('.mw-banner--error');
+    await expect(banner).toContainText(
+      'That change conflicts with existing information. Please refresh and try again.',
+    );
+    await expectNoTechnicalErrorDetails(banner);
   });
 });

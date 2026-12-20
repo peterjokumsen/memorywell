@@ -4,7 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import { isValidAlias } from '@memorywell/ts-lib-domain';
 import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
 
@@ -84,7 +84,12 @@ export class InviteClaimComponent {
       this.statusMessage.set('Invite claimed! Welcome to the Circle of Care.');
     } catch (err) {
       this.statusTone.set('error');
-      this.statusMessage.set(err instanceof Error ? err.message : 'Failed to claim invite');
+      this.statusMessage.set(
+        toUserFacingMessage(
+          err,
+          'We could not claim this invite. Please check the code and try again.',
+        ),
+      );
     } finally {
       this.submitting.set(false);
     }

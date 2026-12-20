@@ -10,7 +10,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
 import { RouterLink } from '@angular/router';
-import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import type { Memory } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
 import {
@@ -163,7 +163,9 @@ export class DashboardComponent implements OnInit {
         await this.loadHousehold(householdId);
       }
     } catch (err) {
-      this.error.set(err instanceof Error ? err.message : 'Failed to load dashboard');
+      this.error.set(
+        toUserFacingMessage(err, 'We could not load your dashboard. Please try again.'),
+      );
     } finally {
       this.loading.set(false);
     }
@@ -201,7 +203,9 @@ export class DashboardComponent implements OnInit {
       this.allMemories.set(memArrays.flat());
     } catch (err) {
       if (loadId !== this.activeLoadId) return;
-      this.error.set(err instanceof Error ? err.message : 'Failed to load household');
+      this.error.set(
+        toUserFacingMessage(err, 'We could not load this household. Please try again.'),
+      );
     } finally {
       if (loadId === this.activeLoadId) {
         this.loading.set(false);

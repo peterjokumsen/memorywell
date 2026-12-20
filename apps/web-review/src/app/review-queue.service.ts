@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { defaultBffClient, UserFacingError } from '@memorywell/ts-lib-api-client';
 import {
   aliasForChronicle,
   ContributorDocument,
@@ -25,7 +25,7 @@ export class ReviewQueueService {
     const contributorId = flag.contributorId;
     const requestedAlias = flag.requestedAlias;
     if (!contributorId || !requestedAlias) {
-      throw new Error('Alias request is missing contributor details');
+      throw new UserFacingError('Alias request is missing contributor details');
     }
     const chronicleId = context.chronicleId ?? flag.chronicleId;
     const householdId = context.householdId ?? flag.householdId;
@@ -36,7 +36,7 @@ export class ReviewQueueService {
         ) as ContributorDocument | undefined)
       : undefined;
     if (!contributor) {
-      throw new Error('Contributor not found in the active household');
+      throw new UserFacingError('Contributor not found in the active household');
     }
     const previousDisplayAlias = contributor.displayAlias;
     const previousAlias = aliasForChronicle(previousDisplayAlias, chronicleId);
@@ -68,11 +68,10 @@ export class ReviewQueueService {
         previousDisplayAlias,
         historyId,
       );
-      const detail = err instanceof Error && err.message ? `: ${err.message}` : '';
       const suffix = rollbackFailed
         ? ' Some changes could not be rolled back.'
         : ' No changes were kept.';
-      throw new Error(`Failed to apply alias${detail}.${suffix}`, { cause: err });
+      throw new UserFacingError(`We could not apply this alias change.${suffix}`, { cause: err });
     }
   }
 

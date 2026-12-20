@@ -4,7 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import type { Contributor } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from '@memorywell/web-lib-auth';
 import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
@@ -106,7 +106,12 @@ export class AdminComponent implements OnInit {
       this.contributors.set(await defaultBffClient.listContributors(householdId));
     } catch (err) {
       this.statusTone.set('error');
-      this.statusMessage.set(err instanceof Error ? err.message : 'Failed to load contributors');
+      this.statusMessage.set(
+        toUserFacingMessage(
+          err,
+          'We could not load contributors for this household. Please try again.',
+        ),
+      );
     }
   }
 
@@ -127,7 +132,9 @@ export class AdminComponent implements OnInit {
       this.statusMessage.set(`Created chronicle "${created.name}".`);
     } catch (err) {
       this.statusTone.set('error');
-      this.statusMessage.set(err instanceof Error ? err.message : 'Failed to create chronicle');
+      this.statusMessage.set(
+        toUserFacingMessage(err, 'We could not create the chronicle. Please try again.'),
+      );
     }
   }
 }
