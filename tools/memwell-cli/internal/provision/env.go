@@ -91,7 +91,7 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 		return 0
 	}
 
-	if rc := opts.saveFoundationOutputs(ctx, depName, false); rc != 0 {
+	if opts.saveFoundationOutputs(ctx, depName, false) != 0 {
 		return 1
 	}
 	opts.Log.Success("Foundation provisioned.")
@@ -154,7 +154,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		return 0
 	}
 
-	if rc := opts.saveDatabasesOutputs(ctx, depName, false); rc != 0 {
+	if opts.saveDatabasesOutputs(ctx, depName, false) != 0 {
 		return 1
 	}
 	opts.Log.Success("Databases provisioned.")
@@ -224,7 +224,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		return 0
 	}
 
-	if rc := opts.saveFunctionsOutputs(ctx, depName, false); rc != 0 {
+	if opts.saveFunctionsOutputs(ctx, depName, false) != 0 {
 		return 1
 	}
 	opts.Log.Success("Functions provisioned.")
@@ -357,7 +357,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 		return 0
 	}
 
-	if rc := opts.saveContainerAppOutputs(ctx, depName, false); rc != 0 {
+	if opts.saveContainerAppOutputs(ctx, depName, false) != 0 {
 		return 1
 	}
 	opts.Log.Success("Container app provisioned.")

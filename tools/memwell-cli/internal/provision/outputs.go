@@ -26,39 +26,58 @@ type outputUnit struct {
 
 func (o *Options) loadLatestDeployments(ctx context.Context) map[string]string {
 	state := o.deployment
-	if state == nil || state.latestLoaded {
-		if state == nil {
-			return map[string]string{}
-		}
+	if state == nil {
+		return map[string]string{}
+	}
+	if state.latestLoaded {
 		return state.latestDeployments
 	}
-	query := "[?properties.provisioningState=='Succeeded'] | sort_by(@, &properties.timestamp) | " +
-		"[].{name:name, base:properties.parameters.baseName.value, env:properties.parameters.environment.value}"
-	result := o.Az.Capture(ctx, az.AZ("deployment", "sub", "list", "--query", query, "-o", "json"), false)
 	latest := map[string]string{}
-	if result.ExitCode == 0 {
-		var entries []deploymentSummary
-		if err := json.Unmarshal([]byte(result.Stdout), &entries); err == nil {
-			for _, entry := range entries {
-				if entry.Base != o.Config.BaseName {
-					continue
-				}
-				if strings.HasPrefix(entry.Name, o.Config.BaseName+"-shared-") {
-					latest["shared"] = entry.Name
-				}
-				if entry.Env == o.Config.Environment {
-					for _, unit := range []string{"foundation", "databases", "functions", "containerapp"} {
-						if strings.HasSuffix(entry.Name, "-"+unit) {
-							latest[unit] = entry.Name
-						}
-					}
-				}
-			}
-		}
+	if entries, ok := o.fetchDeploymentSummaries(ctx); ok {
+		latest = o.matchLatestDeployments(entries)
 	}
 	state.latestDeployments = latest
 	state.latestLoaded = true
 	return latest
+}
+
+func (o *Options) fetchDeploymentSummaries(ctx context.Context) ([]deploymentSummary, bool) {
+	query := "[?properties.provisioningState=='Succeeded'] | sort_by(@, &properties.timestamp) | " +
+		"[].{name:name, base:properties.parameters.baseName.value, env:properties.parameters.environment.value}"
+	result := o.Az.Capture(ctx, az.AZ("deployment", "sub", "list", "--query", query, "-o", "json"), false)
+	if result.ExitCode != 0 {
+		return nil, false
+	}
+	var entries []deploymentSummary
+	if err := json.Unmarshal([]byte(result.Stdout), &entries); err != nil {
+		return nil, false
+	}
+	return entries, true
+}
+
+func (o *Options) matchLatestDeployments(entries []deploymentSummary) map[string]string {
+	latest := map[string]string{}
+	for _, entry := range entries {
+		o.matchLatestDeployment(latest, entry)
+	}
+	return latest
+}
+
+func (o *Options) matchLatestDeployment(latest map[string]string, entry deploymentSummary) {
+	if entry.Base != o.Config.BaseName {
+		return
+	}
+	if strings.HasPrefix(entry.Name, o.Config.BaseName+"-shared-") {
+		latest["shared"] = entry.Name
+	}
+	if entry.Env != o.Config.Environment {
+		return
+	}
+	for _, unit := range []string{"foundation", "databases", "functions", "containerapp"} {
+		if strings.HasSuffix(entry.Name, "-"+unit) {
+			latest[unit] = entry.Name
+		}
+	}
 }
 
 func (o *Options) latestDeploymentName(ctx context.Context, unit string) string {
@@ -75,7 +94,7 @@ func (o *Options) refreshCachedOutputs(
 		o.Log.Warn("Cache hit has no matching deployment to refresh " + unit + " outputs; redeploying.")
 		return false
 	}
-	if rc := save(ctx, deployment, true); rc == 0 {
+	if save(ctx, deployment, true) == 0 {
 		o.Log.Success("Refreshed " + unit + " outputs from cached deployment.")
 		return true
 	}
