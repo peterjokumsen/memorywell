@@ -1,0 +1,71 @@
+import { expect, test } from '@playwright/test';
+
+test.describe.configure({ mode: 'serial' });
+
+test.describe('BFF CRUD API', () => {
+  test('creates, updates, soft-deletes, and reads a household', async ({ request }) => {
+    const createdResponse = await request.post('/api/households', {
+      data: { id: 'caller-id', createdAt: 'caller-time', name: 'E2E Family' },
+    });
+    expect(createdResponse.status()).toBe(201);
+    const created = await createdResponse.json();
+    expect(created.name).toBe('E2E Family');
+    expect(created.id).not.toBe('caller-id');
+    expect(created.createdAt).not.toBe('caller-time');
+
+    const listResponse = await request.get('/api/households');
+    expect(listResponse.status()).toBe(200);
+    const households = await listResponse.json();
+    expect(households.some((household: { id: string }) => household.id === created.id)).toBe(true);
+
+    const patchResponse = await request.patch(`/api/households/${created.id}`, {
+      data: { name: 'Updated Family', createdAt: 'overwritten' },
+    });
+    expect(patchResponse.status()).toBe(200);
+    const patched = await patchResponse.json();
+    expect(patched.name).toBe('Updated Family');
+    expect(patched.createdAt).toBe(created.createdAt);
+
+    const deleteResponse = await request.delete(`/api/households/${created.id}`);
+    expect(deleteResponse.status()).toBe(204);
+
+    const hiddenResponse = await request.get(`/api/households/${created.id}`);
+    expect(hiddenResponse.status()).toBe(404);
+
+    const includedResponse = await request.get(`/api/households/${created.id}?includeDeleted=true`);
+    expect(includedResponse.status()).toBe(200);
+    expect((await includedResponse.json()).name).toBe('Updated Family');
+  });
+
+  test('validates required fields and supports CORS preflight', async ({ request }) => {
+    const invalidResponse = await request.post('/api/households', { data: { name: ' ' } });
+    expect(invalidResponse.status()).toBe(400);
+    expect(await invalidResponse.text()).toBe('Missing name');
+
+    const optionsResponse = await request.fetch('/api/households', { method: 'OPTIONS' });
+    expect(optionsResponse.status()).toBe(204);
+    expect(optionsResponse.headers()['access-control-allow-origin']).toBe('*');
+  });
+
+  test('filters chronicles by household and serves the OpenAPI contract', async ({ request }) => {
+    const createdResponse = await request.post('/api/chronicles', {
+      data: { householdId: 'household-e2e', name: 'Mila' },
+    });
+    expect(createdResponse.status()).toBe(201);
+    const created = await createdResponse.json();
+
+    const matchingResponse = await request.get('/api/chronicles?householdId=household-e2e');
+    expect(matchingResponse.status()).toBe(200);
+    const matching = await matchingResponse.json();
+    expect(matching.some((chronicle: { id: string }) => chronicle.id === created.id)).toBe(true);
+
+    const otherResponse = await request.get('/api/chronicles?householdId=other-household');
+    expect(otherResponse.status()).toBe(200);
+    expect(await otherResponse.json()).toEqual([]);
+
+    const openApiResponse = await request.get('/api/openapi.json');
+    expect(openApiResponse.status()).toBe(200);
+    const openApi = await openApiResponse.json();
+    expect(openApi.paths['/api/households/{id}'].patch).toBeTruthy();
+  });
+});
