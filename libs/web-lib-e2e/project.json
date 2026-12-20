@@ -1,0 +1,7 @@
+{
+  "name": "web-lib-e2e",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/web-lib-e2e/src",
+  "projectType": "library",
+  "tags": ["scope:web", "platform:agnostic"]
+}

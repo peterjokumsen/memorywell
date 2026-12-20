@@ -19,6 +19,7 @@
       "@memorywell/ts-lib-api-types": ["./libs/ts-lib-api-types/src/index.ts"],
       "@memorywell/ts-lib-domain": ["./libs/ts-lib-domain/src/index.ts"],
       "@memorywell/web-lib-auth": ["./libs/web-lib-auth/src/index.ts"],
+      "@memorywell/web-lib-e2e": ["./libs/web-lib-e2e/src/index.ts"],
       "@memorywell/web-lib-ui": ["./libs/web-lib-ui/src/index.ts"],
       "@memorywell/web-plugin": ["./tools/web-plugin/src/index.ts"]
     }
