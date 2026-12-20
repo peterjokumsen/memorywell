@@ -224,15 +224,24 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.17.0(supports-color@8.1.1))
+      '@memorywell/web-lib-e2e':
+        specifier: workspace:*
+        version: link:libs/web-lib-e2e
+      '@memorywell/web-lib-federation':
+        specifier: workspace:*
+        version: link:libs/web-lib-federation
       '@nx-go/nx-go':
         specifier: 24.0.0
         version: 24.0.0(nx@24.1.1(typescript@6.0.3))
       '@nx/angular':
         specifier: 24.1.1
-        version: 24.1.1(9c1517ec197c65107398e056867491ce)
+        version: 24.1.1(ee60992ec5fc064353645090795def29)
       '@nx/conformance':
         specifier: ^24.1.1
         version: 24.1.1(@nx/js@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3))(esbuild@0.28.2)(nx@24.1.1(typescript@6.0.3))
+      '@nx/devkit':
+        specifier: 24.1.1
+        version: 24.1.1(nx@24.1.1(typescript@6.0.3))
       '@nx/dotnet':
         specifier: 24.1.1
         version: 24.1.1(nx@24.1.1(typescript@6.0.3))
@@ -248,9 +257,18 @@ importers:
       '@nx/node':
         specifier: 24.1.1
         version: 24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@types/node@26.6.11)(@zkochan/js-yaml@0.0.7)(babel-plugin-macros@3.1.0)(eslint@10.17.0(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3)
+      '@nx/playwright':
+        specifier: 24.1.1
+        version: 24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@nx/jest@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3))(@playwright/test@1.66.1)(@zkochan/js-yaml@0.0.7)(eslint@10.17.0(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3)
       '@nx/vitest':
         specifier: 24.1.1
         version: 24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@nx/eslint@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@nx/jest@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3))(@zkochan/js-yaml@0.0.7)(eslint@10.17.0(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3)(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(sass-embedded@1.108.2)(sass@1.108.2)(yaml@2.9.0))(vitest@4.1.12)
+      '@playwright/test':
+        specifier: ^1.66.1
+        version: 1.66.1
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
       '@vitest/coverage-v8':
         specifier: 4.1.12
         version: 4.1.12(vitest@4.1.12)
@@ -263,6 +281,9 @@ importers:
       eslint:
         specifier: ^10.17.0
         version: 10.17.0(supports-color@8.1.1)
+      eslint-plugin-playwright:
+        specifier: ^1.6.2
+        version: 1.8.3(eslint@10.17.0(supports-color@8.1.1))
       jscpd:
         specifier: ^4.0.0
         version: 4.3.0
@@ -291,7 +312,27 @@ importers:
         specifier: ^8.0.0
         version: 8.0.5(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
 
+  apps/web-admin: {}
+
+  apps/web-admin-invite-claim: {}
+
+  apps/web-capture: {}
+
+  apps/web-chat: {}
+
+  apps/web-dashboard: {}
+
+  apps/web-review: {}
+
+  apps/web-shell: {}
+
+  apps/web-timeline: {}
+
   libs/ts-lib-api-types: {}
+
+  libs/web-lib-e2e: {}
+
+  libs/web-lib-federation: {}
 
 packages:
 
@@ -2210,6 +2251,14 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@nx/playwright@24.1.1':
+    resolution: {integrity: sha512-kStFLU/xJwk4SKzaHHLA+dayb5+dK3IJaweVJP6x67E1bSylpHYnnlUcc3Hy5uqmi2yyCITghK6tNyBIeTVWaA==}
+    peerDependencies:
+      '@playwright/test': ^1.36.0
+    peerDependenciesMeta:
+      '@playwright/test':
+        optional: true
+
   '@nx/vitest@24.1.1':
     resolution: {integrity: sha512-ckyBjErP/BYzL/WBtOdraej6cJloIm64p5o3fE4Qy/8V4uYfr4L8BEscV7L9oSAJl+ShSnZWGOkR7FTIXvPlSQ==}
     peerDependencies:
@@ -2463,6 +2512,11 @@ packages:
   '@pkgr/core@0.3.6':
     resolution: {integrity: sha512-SEeaJLb3qBNF/OaXnaR1NmmBbFYk1zC0ZH/52fATcRPLFg/p791YrcyFFy44Bo9sLaGuSuLp5Q6axbb/O+v/RA==}
     engines: {node: ^14.18.0 || >=16.0.0}
+
+  '@playwright/test@1.66.1':
+    resolution: {integrity: sha512-JDVkFvGJAOGyod8pCw6ts/Xz/IWaL0zo9VFLMRwZhrHocq2jEohmLJo1urZBTISHj2OGodaJX9y+O5Jpi85TgA==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     resolution: {integrity: sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A==}
@@ -3754,6 +3808,16 @@ packages:
     resolution: {integrity: sha512-TtpcNJ3XAzx3Gq8sWRzJaVajRs0uVxA2YAkdb1jm2YkPz4G6egUFAyA3n5vtEIZefPk5Wa4UXbKuS5fKkJWdgA==}
     engines: {node: '>=10'}
 
+  eslint-plugin-playwright@1.8.3:
+    resolution: {integrity: sha512-h87JPFHkz8a6oPhn8GRGGhSQoAJjx0AkOv1jME6NoMk2FpEsfvfJJNaQDxLSqSALkCr0IJXPGTnp6SIRVu5Nqg==}
+    engines: {node: '>=16.6.0'}
+    peerDependencies:
+      eslint: '>=8.40.0'
+      eslint-plugin-jest: '>=25'
+    peerDependenciesMeta:
+      eslint-plugin-jest:
+        optional: true
+
   eslint-scope@9.1.3:
     resolution: {integrity: sha512-2xcpwhZm063GTeitwFjQM9AXfCFCNVJVMbvCmNbFs1H+Q8RTx/VkH3HvfvDmDAvg3xiThSTqZ7XcTMsLsHfitQ==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
@@ -3978,6 +4042,10 @@ packages:
   glob@13.0.7:
     resolution: {integrity: sha512-wfsFgXQ8A3SEI9XGf7Nl3Y9l7ffSrGh7SUCT7vU/2CzYPep9kjxAn1S40F9OPKxAMGCVl7HtNlJhrCJUeUq83g==}
     engines: {node: 18 || 20 || >=22}
+
+  globals@13.24.0:
+    resolution: {integrity: sha512-AhO5QUcj8llrbG09iWhPU2B204J1xnPeL8kQmVorSsy+Sjj1sk8gIyh6cUocGmH4L0UuhAJy+hJMRA4mgA4mFQ==}
+    engines: {node: '>=8'}
 
   globals@17.15.0:
     resolution: {integrity: sha512-OyBOdPnzu9B2lFpums9/4wcyNHx4haAxY2X5PgO9LqCvXJgKYMMr/1y4TU7om/vTy4eYqRsVes1ZTJEJYKap8Q==}
@@ -4776,6 +4844,16 @@ packages:
     resolution: {integrity: sha512-vv7l/mM7B9WgrhDaudIqv1x6v4LOBRYYmpWGdWushhpbCmVHp11sUB2v4hj1CAeTGXVxuZFz6xOU1RalAiPKfQ==}
     engines: {node: '>=20.x'}
 
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
+    engines: {node: '>=20'}
+    hasBin: true
+
   postcss-media-query-parser@0.2.3:
     resolution: {integrity: sha512-3sOlxmbKcSHMjlUXQZKQ06jOswE7oVkXPxmZdoB1r5l0q6gTFTQSHxNxOrCccElbW7dxNytifNEo8qidX2Vsig==}
 
@@ -5368,6 +5446,10 @@ packages:
   type-detect@4.0.8:
     resolution: {integrity: sha512-0fr/mIH1dlO+x7TlcMy+bIDqKPsw/70tVyeHW787goQjhmqaZe10uwLujubK9q9Lg6Fiho1KUKDYz0Z7k7g5/g==}
     engines: {node: '>=4'}
+
+  type-fest@0.20.2:
+    resolution: {integrity: sha512-Ne+eE4r0/iWnpAxD852z3A+N0Bt5RN//NjJwRd2VFHEmrywxf5vsZlh4R6lixl6B+wz/8d+maTSAkN1FIkI3LQ==}
+    engines: {node: '>=10'}
 
   type-fest@0.21.3:
     resolution: {integrity: sha512-t0rzBq87m3fVcduHDUFhKmyyX+9eo6WQjZvf51Ea/M0Q7+T374Jp1aUiyUl0GKxp8M/OETVHSDvmkyPgvX+X2w==}
@@ -7557,7 +7639,7 @@ snapshots:
     transitivePeerDependencies:
       - nx
 
-  '@nx/angular@24.1.1(9c1517ec197c65107398e056867491ce)':
+  '@nx/angular@24.1.1(ee60992ec5fc064353645090795def29)':
     dependencies:
       '@angular-devkit/core': 22.3.0(chokidar@6.0.0)
       '@angular-devkit/schematics': 22.3.0(chokidar@6.0.0)
@@ -7576,6 +7658,7 @@ snapshots:
       tslib: 2.9.1
     optionalDependencies:
       '@angular/build': 22.3.0(@angular/compiler-cli@22.3.2(@angular/compiler@22.3.2)(typescript@6.0.3))(@angular/compiler@22.3.2)(@angular/core@22.3.2(@angular/compiler@22.3.2)(rxjs@7.8.2))(@angular/platform-browser@22.3.2(@angular/common@22.3.2(@angular/core@22.3.2(@angular/compiler@22.3.2)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.3.2(@angular/compiler@22.3.2)(rxjs@7.8.2)))(@angular/service-worker@22.3.2(@angular/core@22.3.2(@angular/compiler@22.3.2)(rxjs@7.8.2))(rxjs@7.8.2))(@types/node@26.6.11)(istanbul-lib-instrument@6.0.3(supports-color@8.1.1))(postcss@8.5.34)(supports-color@8.1.1)(tslib@2.9.1)(typescript@6.0.3)(vitest@4.1.12)(yaml@2.9.0)
+      '@nx/playwright': 24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@nx/jest@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3))(@playwright/test@1.66.1)(@zkochan/js-yaml@0.0.7)(eslint@10.17.0(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3)
     transitivePeerDependencies:
       - '@babel/traverse'
       - '@nx/jest'
@@ -7806,6 +7889,30 @@ snapshots:
   '@nx/nx-win32-x64-msvc@24.1.1':
     optional: true
 
+  '@nx/playwright@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@nx/jest@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3))(@playwright/test@1.66.1)(@zkochan/js-yaml@0.0.7)(eslint@10.17.0(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3)':
+    dependencies:
+      '@nx/devkit': 24.1.1(nx@24.1.1(typescript@6.0.3))
+      '@nx/eslint': 24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@nx/jest@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3))(@zkochan/js-yaml@0.0.7)(eslint@10.17.0(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)
+      '@nx/js': 24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3)
+      https-proxy-agent: 7.0.6(supports-color@8.1.1)
+      minimatch: 11.0.8
+      semver: 7.8.6
+      tslib: 2.9.1
+    optionalDependencies:
+      '@playwright/test': 1.66.1
+    transitivePeerDependencies:
+      - '@babel/traverse'
+      - '@nx/jest'
+      - '@swc-node/register'
+      - '@swc/cli'
+      - '@swc/core'
+      - '@zkochan/js-yaml'
+      - eslint
+      - nx
+      - supports-color
+      - typescript
+      - verdaccio
+
   '@nx/vitest@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@nx/eslint@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@nx/jest@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3))(@zkochan/js-yaml@0.0.7)(eslint@10.17.0(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3)(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2)(sass-embedded@1.108.2)(sass@1.108.2)(yaml@2.9.0))(vitest@4.1.12)':
     dependencies:
       '@nx/devkit': 24.1.1(nx@24.1.1(typescript@6.0.3))
@@ -7982,6 +8089,10 @@ snapshots:
     optional: true
 
   '@pkgr/core@0.3.6': {}
+
+  '@playwright/test@1.66.1':
+    dependencies:
+      playwright: 1.66.1
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     optional: true
@@ -9202,6 +9313,11 @@ snapshots:
 
   escape-string-regexp@4.0.0: {}
 
+  eslint-plugin-playwright@1.8.3(eslint@10.17.0(supports-color@8.1.1)):
+    dependencies:
+      eslint: 10.17.0(supports-color@8.1.1)
+      globals: 13.24.0
+
   eslint-scope@9.1.3:
     dependencies:
       '@types/estree': 1.0.11
@@ -9461,6 +9577,10 @@ snapshots:
       minimatch: 10.2.6
       minipass: 7.1.3
       path-scurry: 2.0.2
+
+  globals@13.24.0:
+    dependencies:
+      type-fest: 0.20.2
 
   globals@17.15.0: {}
 
@@ -10544,6 +10664,12 @@ snapshots:
     optionalDependencies:
       '@napi-rs/nice': 1.1.1
 
+  playwright-core@1.66.1: {}
+
+  playwright@1.66.1:
+    dependencies:
+      playwright-core: 1.66.1
+
   postcss-media-query-parser@0.2.3: {}
 
   postcss-safe-parser@7.1.0(postcss@8.5.34):
@@ -11102,6 +11228,8 @@ snapshots:
       prelude-ls: 1.2.1
 
   type-detect@4.0.8: {}
+
+  type-fest@0.20.2: {}
 
   type-fest@0.21.3: {}
 

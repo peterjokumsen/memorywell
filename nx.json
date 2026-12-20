@@ -9,6 +9,10 @@
     },
     "lint": {
       "cache": true
+    },
+    "e2e": {
+      "dependsOn": ["build", "^build", { "projects": ["web-shell"], "target": "build" }],
+      "cache": false
     }
   },
   "plugins": [
@@ -18,7 +22,8 @@
       "options": {
         "targetName": "lint"
       }
-    }
+    },
+    "@nx/playwright/plugin"
   ],
   "namedInputs": {
     "default": ["{projectRoot}/**/*"],

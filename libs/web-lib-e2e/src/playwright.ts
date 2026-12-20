@@ -1,0 +1,54 @@
+import { nxE2EPreset } from '@nx/playwright/preset';
+import { defineConfig, devices } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+export const SHELL_PORT = 4200;
+
+const workspaceRoot = resolve(import.meta.dirname, '../../..');
+const serveScript = join(workspaceRoot, 'libs/web-lib-e2e/src/serve-dist.mjs');
+const manifestPath = join(workspaceRoot, 'apps/web-shell/public/federation.manifest.json');
+
+export type RemoteName =
+  | 'web-dashboard'
+  | 'web-timeline'
+  | 'web-capture'
+  | 'web-chat'
+  | 'web-review'
+  | 'web-admin'
+  | 'web-admin-invite-claim';
+
+export type WebAppName = 'web-shell' | RemoteName;
+
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<RemoteName, string>;
+export const REMOTE_PORTS = Object.fromEntries(
+  Object.entries(manifest).map(([name, remoteEntryUrl]) => [
+    name,
+    Number(new URL(remoteEntryUrl).port),
+  ]),
+) as Record<RemoteName, number>;
+
+function staticServer(project: string, port: number) {
+  return {
+    command: `${JSON.stringify(process.execPath)} ${JSON.stringify(serveScript)} dist/apps/${project}/browser ${port}`,
+    url: `http://localhost:${port}`,
+    reuseExistingServer: process.env.E2E_REUSE_SERVER === '1',
+    cwd: workspaceRoot,
+  };
+}
+
+export function createWebE2eConfig(app: WebAppName, configDir: string) {
+  const servers = [staticServer('web-shell', SHELL_PORT)];
+  if (app !== 'web-shell') {
+    servers.push(staticServer(app, REMOTE_PORTS[app]));
+  }
+  return defineConfig({
+    ...nxE2EPreset(configDir, { testDir: './e2e' }),
+    use: {
+      baseURL: `http://localhost:${SHELL_PORT}`,
+      trace: 'retain-on-failure',
+    },
+    projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+    webServer: servers,
+  });
+}

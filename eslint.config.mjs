@@ -27,6 +27,6 @@ export default [
     },
   },
   {
-    ignores: ['**/dist/**', '**/node_modules/**', '**/.nx/**'],
+    ignores: ['**/dist/**', '**/node_modules/**', '**/.nx/**', '**/.angular/**'],
   },
 ];

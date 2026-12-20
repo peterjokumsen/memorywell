@@ -4,6 +4,7 @@
     "esbenp.prettier-vscode",
     "ms-azuretools.vscode-bicep",
     "editorconfig.editorconfig",
-    "dbaeumer.vscode-eslint"
+    "dbaeumer.vscode-eslint",
+    "ms-playwright.playwright"
   ]
 }

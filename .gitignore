@@ -262,3 +262,7 @@ logs/
 .github/agents
 .github/prompts
 !tools/memwell-cli/internal/coverage/
+
+# Playwright artifacts
+test-results/
+playwright-report/

@@ -1,0 +1,7 @@
+{
+  "name": "web-lib-federation",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/web-lib-federation/src",
+  "projectType": "library",
+  "tags": ["scope:web", "platform:agnostic"]
+}

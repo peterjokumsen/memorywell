@@ -1,0 +1,74 @@
+import { openAppFromShell, stubSession } from '@memorywell/web-lib-e2e';
+import type { Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+
+const pendingMemoryFlag = {
+  id: 'flag-1',
+  type: 'memory',
+  status: 'pending',
+  reason: 'Possible duplicate',
+  score: 0.4,
+  authorAlias: 'Grandma June',
+  contentPreview: 'First day at the lake',
+  timestamp: '2026-12-01T10:00:00.000Z',
+};
+
+test.describe('review queue', () => {
+  async function openReview(page: Page) {
+    await stubSession(page);
+    await openAppFromShell(page, 'Review');
+  }
+
+  test('owner sees pending flags from the queue', async ({ page }) => {
+    await page.route('**/api/flags**', (route) => route.fulfill({ json: [pendingMemoryFlag] }));
+    await openReview(page);
+
+    await expect(page.getByRole('heading', { name: 'Owner & Guardian Review' })).toBeVisible();
+    await expect(page.getByText('Grandma June')).toBeVisible();
+    await expect(page.getByText('1 pending.')).toBeVisible();
+  });
+
+  test('approving a memory flag updates the flag and clears the queue', async ({ page }) => {
+    let patchUrl: string | undefined;
+    let approvedStatus: string | undefined;
+    await page.route('**/api/flags**', (route) => {
+      if (route.request().method() === 'PATCH') {
+        patchUrl = route.request().url();
+        approvedStatus = route.request().postDataJSON()?.status;
+        return route.fulfill({ json: { ...pendingMemoryFlag, status: approvedStatus } });
+      }
+      return route.fulfill({ json: [pendingMemoryFlag] });
+    });
+    await openReview(page);
+
+    await page.getByRole('button', { name: 'Approve memory flag from Grandma June' }).click();
+
+    await expect(page.getByText('All clear')).toBeVisible();
+    expect(patchUrl).toContain('/api/flags/flag-1');
+    expect(approvedStatus).toBe('approved');
+  });
+
+  test('failed approval shows an error and keeps the flag in the queue', async ({ page }) => {
+    await page.route('**/api/flags**', (route) => {
+      if (route.request().method() === 'PATCH') {
+        return route.fulfill({ status: 500, json: { error: 'Update failed' } });
+      }
+      return route.fulfill({ json: [pendingMemoryFlag] });
+    });
+    await openReview(page);
+
+    await page.getByRole('button', { name: 'Approve memory flag from Grandma June' }).click();
+
+    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Approve memory flag from Grandma June' }),
+    ).toBeVisible();
+  });
+
+  test('empty queue shows the all-clear state', async ({ page }) => {
+    await page.route('**/api/flags**', (route) => route.fulfill({ json: [] }));
+    await openReview(page);
+
+    await expect(page.getByText('All clear')).toBeVisible();
+  });
+});

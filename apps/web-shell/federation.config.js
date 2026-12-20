@@ -1,9 +1,5 @@
-const { withNativeFederation, shareAll } = require('@angular-architects/native-federation/config');
+const { createFederationConfig } = require('@memorywell/web-lib-federation');
 
-module.exports = withNativeFederation({
+module.exports = createFederationConfig({
   name: 'web-shell',
-  shared: {
-    ...shareAll({ singleton: true, strictVersion: true, requiredVersion: 'auto' }),
-  },
-  skip: ['rxjs/ajax', 'rxjs/fetch', 'rxjs/testing', 'rxjs/webSocket'],
 });
