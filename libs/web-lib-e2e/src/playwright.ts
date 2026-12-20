@@ -37,10 +37,17 @@ function staticServer(project: string, port: number) {
   };
 }
 
-export function createWebE2eConfig(app: WebAppName, configDir: string) {
+export function createWebE2eConfig(
+  app: WebAppName,
+  configDir: string,
+  options: { includeDashboard?: boolean } = {},
+) {
   const servers = [staticServer('web-shell', SHELL_PORT)];
   if (app !== 'web-shell') {
     servers.push(staticServer(app, REMOTE_PORTS[app]));
+  }
+  if (options.includeDashboard && app !== 'web-shell' && app !== 'web-dashboard') {
+    servers.push(staticServer('web-dashboard', REMOTE_PORTS['web-dashboard']));
   }
   return defineConfig({
     ...nxE2EPreset(configDir, { testDir: './e2e' }),

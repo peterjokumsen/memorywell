@@ -22,11 +22,23 @@ export async function stubGuest(page: Page) {
   await page.route('**/.auth/me', (route) => route.fulfill({ json: { clientPrincipal: null } }));
 }
 
-export async function openAppFromShell(page: Page, navLabel: string) {
-  await page.goto('/');
-  await page.locator('.user-badge').waitFor({ state: 'visible' });
+async function clickNavLink(page: Page, navLabel: string) {
   await page
     .getByRole('navigation', { name: 'Main navigation' })
     .getByRole('link', { name: navLabel })
     .click();
+}
+
+export async function openAppFromShell(
+  page: Page,
+  navLabel: string,
+  options: { viaDashboard?: boolean } = {},
+) {
+  await page.goto('/');
+  await page.locator('.user-badge').waitFor({ state: 'visible' });
+  if (options.viaDashboard && navLabel !== 'Dashboard') {
+    await clickNavLink(page, 'Dashboard');
+    await page.locator('mw-chronicle-card').first().waitFor({ state: 'visible' });
+  }
+  await clickNavLink(page, navLabel);
 }

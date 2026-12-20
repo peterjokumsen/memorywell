@@ -9,7 +9,7 @@ public sealed class BffCrudParityTests
     [Fact]
     public async Task CollectionCreateRequiresFieldsAndUsesServerOwnedIdentityFields()
     {
-        var store = new InMemoryCosmosStore();
+        var store = new InMemoryBffCosmosStore();
         var service = new BffCrudService(store);
 
         var missing = await service.CollectionAsync(
@@ -43,10 +43,10 @@ public sealed class BffCrudParityTests
     [Fact]
     public async Task ListFiltersDeletedDocumentsAndCanIncludeThem()
     {
-        var store = new InMemoryCosmosStore();
-        store.Items["memories"] =
-        [
-            new JObject { ["id"] = "active", ["chronicleId"] = "c1" },
+        var store = new InMemoryBffCosmosStore();
+        await store.UpsertAsync("memories", new JObject { ["id"] = "active", ["chronicleId"] = "c1" }, CancellationToken.None);
+        await store.UpsertAsync(
+            "memories",
             new JObject
             {
                 ["id"] = "deleted",
@@ -54,8 +54,8 @@ public sealed class BffCrudParityTests
                 ["isDeleted"] = true,
                 ["deletedAt"] = "now",
             },
-            new JObject { ["id"] = "other", ["chronicleId"] = "c2" },
-        ];
+            CancellationToken.None);
+        await store.UpsertAsync("memories", new JObject { ["id"] = "other", ["chronicleId"] = "c2" }, CancellationToken.None);
         var service = new BffCrudService(store);
 
         var visible = await service.CollectionAsync(
@@ -78,11 +78,11 @@ public sealed class BffCrudParityTests
     [Fact]
     public async Task ItemUpdateDeleteAndReadPreserveSoftDeleteBehavior()
     {
-        var store = new InMemoryCosmosStore();
-        store.Items["chronicles"] =
-        [
+        var store = new InMemoryBffCosmosStore();
+        await store.UpsertAsync(
+            "chronicles",
             new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Before", ["createdAt"] = "then" },
-        ];
+            CancellationToken.None);
         var service = new BffCrudService(store);
 
         var patched = await service.ItemAsync(
@@ -123,9 +123,9 @@ public sealed class BffCrudParityTests
     [Fact]
     public async Task PutReplacesFieldsAndRetainsCreationAndPartitionData()
     {
-        var store = new InMemoryCosmosStore();
-        store.Items["chronicles"] =
-        [
+        var store = new InMemoryBffCosmosStore();
+        await store.UpsertAsync(
+            "chronicles",
             new JObject
             {
                 ["id"] = "c1",
@@ -134,7 +134,7 @@ public sealed class BffCrudParityTests
                 ["createdAt"] = "then",
                 ["extra"] = "remove",
             },
-        ];
+            CancellationToken.None);
         var service = new BffCrudService(store);
 
         var result = await service.ItemAsync(
@@ -150,6 +150,30 @@ public sealed class BffCrudParityTests
         Assert.Equal("then", replacement["createdAt"]?.Value<string>());
         Assert.Equal("h1", replacement["householdId"]?.Value<string>());
         Assert.Null(replacement["extra"]);
+    }
+
+    [Fact]
+    public async Task MissingItemAndUnknownFilterReturnExpectedResults()
+    {
+        var store = new InMemoryBffCosmosStore();
+        var service = new BffCrudService(store);
+
+        var missing = await service.ItemAsync(
+            "chronicles",
+            "missing",
+            "GET",
+            new Dictionary<string, string>(),
+            null,
+            CancellationToken.None);
+        var empty = await service.CollectionAsync(
+            "chronicles",
+            "GET",
+            new Dictionary<string, string> { ["householdId"] = "unknown" },
+            null,
+            CancellationToken.None);
+
+        Assert.Equal(404, missing.StatusCode);
+        Assert.Empty(JArray.Parse(empty.Body));
     }
 
     [Fact]
