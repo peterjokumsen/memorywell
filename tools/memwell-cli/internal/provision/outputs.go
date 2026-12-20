@@ -14,6 +14,16 @@ type deploymentSummary struct {
 	Env  string `json:"env"`
 }
 
+type outputField struct {
+	key    string
+	source string
+}
+
+type outputUnit struct {
+	name   string
+	fields []outputField
+}
+
 func (o *Options) loadLatestDeployments(ctx context.Context) map[string]string {
 	state := o.deployment
 	if state == nil || state.latestLoaded {
@@ -85,126 +95,149 @@ func (o *Options) fetchOutputs(
 	return o.Sub.FetchOutputs(ctx, depName, query, expected)
 }
 
-func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	query := "[properties.outputs.identityId.value, " +
-		"properties.outputs.identityClientId.value, " +
-		"properties.outputs.identityPrincipalId.value, " +
-		"properties.outputs.storageAccountName.value, " +
-		"properties.outputs.storageAccountId.value, " +
-		"properties.outputs.deploymentContainerName.value, " +
-		"properties.outputs.bffDeploymentContainerName.value, " +
-		"properties.outputs.dlqContainerName.value, " +
-		"properties.outputs.monitorCustomerId.value, " +
-		"properties.outputs.monitorWorkspaceId.value, " +
-		"properties.outputs.monitorApiVersion.value, " +
-		"properties.outputs.appInsightsConnectionString.value]"
-	out, err := o.fetchOutputs(ctx, depName, query, 12, existingOnly)
+func sameFields(names ...string) []outputField {
+	fields := make([]outputField, len(names))
+	for i, name := range names {
+		fields[i] = outputField{key: name, source: name}
+	}
+	return fields
+}
+
+func outputQuery(fields []outputField) string {
+	paths := make([]string, len(fields))
+	for i, field := range fields {
+		paths[i] = "properties.outputs." + field.source + ".value"
+	}
+	return "[" + strings.Join(paths, ", ") + "]"
+}
+
+func outputMap(fields []outputField, values []string) map[string]any {
+	result := make(map[string]any, len(fields))
+	for i, field := range fields {
+		result[field.key] = values[i]
+	}
+	return result
+}
+
+func (o *Options) fetchOutputFields(
+	ctx context.Context,
+	depName string,
+	existingOnly bool,
+	fields []outputField,
+) ([]string, error) {
+	out, err := o.fetchOutputs(ctx, depName, outputQuery(fields), len(fields), existingOnly)
+	if err != nil {
+		return nil, err
+	}
+	return splitFields(out, len(fields)), nil
+}
+
+func (o *Options) saveOutputUnits(
+	ctx context.Context,
+	depName string,
+	existingOnly bool,
+	units ...outputUnit,
+) int {
+	var fields []outputField
+	for _, unit := range units {
+		fields = append(fields, unit.fields...)
+	}
+	values, err := o.fetchOutputFields(ctx, depName, existingOnly, fields)
 	if err != nil {
 		return 1
 	}
-	parts := splitFields(out, 12)
 	outputs := o.loadOutputs()
-	outputs.SetUnit("foundation", map[string]any{
-		"identityId":                  parts[0],
-		"identityClientId":            parts[1],
-		"identityPrincipalId":         parts[2],
-		"storageAccountName":          parts[3],
-		"storageAccountId":            parts[4],
-		"deploymentContainerName":     parts[5],
-		"bffDeploymentContainerName":  parts[6],
-		"dlqContainerName":            parts[7],
-		"monitorCustomerId":           parts[8],
-		"monitorWorkspaceId":          parts[9],
-		"monitorApiVersion":           parts[10],
-		"appInsightsConnectionString": parts[11],
-	})
+	offset := 0
+	for _, unit := range units {
+		unitValues := values[offset : offset+len(unit.fields)]
+		outputs.SetUnit(unit.name, outputMap(unit.fields, unitValues))
+		offset += len(unit.fields)
+	}
 	o.saveOutputs(outputs)
 	return 0
+}
+
+func (o *Options) saveSingleUnit(
+	ctx context.Context,
+	depName, unit string,
+	existingOnly bool,
+	names ...string,
+) int {
+	return o.saveOutputUnits(ctx, depName, existingOnly, outputUnit{
+		name:   unit,
+		fields: sameFields(names...),
+	})
+}
+
+func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, existingOnly bool) int {
+	return o.saveSingleUnit(ctx, depName, "foundation", existingOnly,
+		"identityId",
+		"identityClientId",
+		"identityPrincipalId",
+		"storageAccountName",
+		"storageAccountId",
+		"deploymentContainerName",
+		"bffDeploymentContainerName",
+		"dlqContainerName",
+		"monitorCustomerId",
+		"monitorWorkspaceId",
+		"monitorApiVersion",
+		"appInsightsConnectionString",
+	)
 }
 
 func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	query := "[properties.outputs.keyVaultUri.value, " +
-		"properties.outputs.cosmosAccountEndpoint.value, " +
-		"properties.outputs.cosmosDatabaseName.value, " +
-		"properties.outputs.postgresServerName.value]"
-	out, err := o.fetchOutputs(ctx, depName, query, 4, existingOnly)
-	if err != nil {
-		return 1
-	}
-	parts := splitFields(out, 4)
-	outputs := o.loadOutputs()
-	outputs.SetUnit("databases", map[string]any{
-		"keyVaultUri":           parts[0],
-		"cosmosAccountEndpoint": parts[1],
-		"cosmosDatabaseName":    parts[2],
-		"postgresServerName":    parts[3],
-	})
-	o.saveOutputs(outputs)
-	return 0
+	return o.saveSingleUnit(ctx, depName, "databases", existingOnly,
+		"keyVaultUri",
+		"cosmosAccountEndpoint",
+		"cosmosDatabaseName",
+		"postgresServerName",
+	)
 }
 
 func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	query := "[properties.outputs.functionAppName.value, " +
-		"properties.outputs.functionAppFqdn.value, " +
-		"properties.outputs.functionLogUrl.value, " +
-		"properties.outputs.serviceBusNamespaceName.value, " +
-		"properties.outputs.bffFunctionAppName.value, " +
-		"properties.outputs.bffFunctionAppFqdn.value]"
-	out, err := o.fetchOutputs(ctx, depName, query, 6, existingOnly)
-	if err != nil {
-		return 1
-	}
-	parts := splitFields(out, 6)
-	outputs := o.loadOutputs()
-	outputs.SetUnit("functions", map[string]any{
-		"functionAppName":         parts[0],
-		"functionAppFqdn":         parts[1],
-		"functionLogUrl":          parts[2],
-		"serviceBusNamespaceName": parts[3],
-	})
-	outputs.SetUnit("bff", map[string]any{
-		"functionAppName": parts[4],
-		"functionAppFqdn": parts[5],
-	})
-	o.saveOutputs(outputs)
-	return 0
+	return o.saveOutputUnits(ctx, depName, existingOnly,
+		outputUnit{
+			name: "functions",
+			fields: sameFields(
+				"functionAppName",
+				"functionAppFqdn",
+				"functionLogUrl",
+				"serviceBusNamespaceName",
+			),
+		},
+		outputUnit{
+			name: "bff",
+			fields: []outputField{
+				{key: "functionAppName", source: "bffFunctionAppName"},
+				{key: "functionAppFqdn", source: "bffFunctionAppFqdn"},
+			},
+		},
+	)
 }
 
 func (o *Options) saveContainerAppOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	query := "[properties.outputs.appName.value, " +
-		"properties.outputs.fqdn.value, " +
-		"properties.outputs.webAppUrl.value, " +
-		"properties.outputs.managedEnvironmentId.value]"
-	out, err := o.fetchOutputs(ctx, depName, query, 4, existingOnly)
-	if err != nil {
-		return 1
-	}
-	parts := splitFields(out, 4)
-	outputs := o.loadOutputs()
-	outputs.SetUnit("containerapp", map[string]any{
-		"appName":              parts[0],
-		"fqdn":                 parts[1],
-		"webAppUrl":            parts[2],
-		"managedEnvironmentId": parts[3],
-	})
-	o.saveOutputs(outputs)
-	return 0
+	return o.saveSingleUnit(ctx, depName, "containerapp", existingOnly,
+		"appName",
+		"fqdn",
+		"webAppUrl",
+		"managedEnvironmentId",
+	)
 }
 
 func (o *Options) saveSharedOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	out, err := o.fetchOutputs(ctx, depName,
-		"[properties.outputs.registryName.value, properties.outputs.loginServer.value]", 2, existingOnly)
+	fields := sameFields("registryName", "loginServer")
+	values, err := o.fetchOutputFields(ctx, depName, existingOnly, fields)
 	if err != nil {
 		return 1
 	}
-	parts := splitFields(out, 2)
 	expectedLogin := o.Config.SharedACRName + ".azurecr.io"
-	if parts[1] != expectedLogin {
+	if values[1] != expectedLogin {
 		o.Log.Error("Login server mismatch (expected " + expectedLogin + ")")
 		return 1
 	}
 	outputs := o.loadOutputs()
-	outputs.SetUnit("shared", map[string]any{"registryName": parts[0], "loginServer": parts[1]})
+	outputs.SetUnit("shared", outputMap(fields, values))
 	o.saveOutputs(outputs)
 	return 0
 }
