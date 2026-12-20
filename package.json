@@ -42,6 +42,7 @@
     "@angular/compiler-cli": "^22.3.0",
     "@eslint/js": "^10.0.1",
     "@memorywell/web-lib-e2e": "workspace:*",
+    "@memorywell/web-lib-federation": "workspace:*",
     "@nx-go/nx-go": "24.0.0",
     "@nx/angular": "24.1.1",
     "@nx/conformance": "^24.1.1",

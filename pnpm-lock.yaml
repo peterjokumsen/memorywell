@@ -227,6 +227,9 @@ importers:
       '@memorywell/web-lib-e2e':
         specifier: workspace:*
         version: link:libs/web-lib-e2e
+      '@memorywell/web-lib-federation':
+        specifier: workspace:*
+        version: link:libs/web-lib-federation
       '@nx-go/nx-go':
         specifier: 24.0.0
         version: 24.0.0(nx@24.1.1(typescript@6.0.3))
@@ -328,6 +331,8 @@ importers:
   libs/ts-lib-api-types: {}
 
   libs/web-lib-e2e: {}
+
+  libs/web-lib-federation: {}
 
 packages:
 

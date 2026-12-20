@@ -1,7 +1,7 @@
 const path = require('node:path');
 const { withNativeFederation, shareAll } = require('@angular-architects/native-federation/config');
 
-const workspaceRoot = path.resolve(__dirname, '../..');
+const workspaceRoot = path.resolve(__dirname, '../../..');
 
 const sharedWorkspaceLibs = [
   '@memorywell/ts-lib-domain',

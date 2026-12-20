@@ -27,12 +27,6 @@ export default [
     },
   },
   {
-    files: ['**/federation.config.js'],
-    rules: {
-      '@nx/enforce-module-boundaries': 'off',
-    },
-  },
-  {
     ignores: ['**/dist/**', '**/node_modules/**', '**/.nx/**', '**/.angular/**'],
   },
 ];
