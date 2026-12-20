@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -48,13 +49,40 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+
+          # Skip if this commit is already released.
+          if git describe --tags --exact-match HEAD >/dev/null 2>&1; then
+            echo "HEAD is already tagged; nothing to release."
+            exit 0
+          fi
+
           ARGS=(pnpm exec nx release)
           if ! git tag --list | grep -q .; then
             ARGS+=(--first-release)
           fi
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.dry-run || 'false' }}" = "true" ]; then
             ARGS+=(--dry-run)
+            echo "Running: ${ARGS[*]}"
+            "${ARGS[@]}"
+            exit 0
           fi
-          ARGS+=(--skip-publish)
+
+          BRANCH="release/${{ github.run_id }}"
+          git checkout -b "$BRANCH"
+
           echo "Running: ${ARGS[*]}"
           "${ARGS[@]}"
+
+          # Push the release branch and tags (tags are not branch-protected).
+          git push origin "$BRANCH"
+          git push origin --tags
+
+          PR_URL=$(gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "chore(release): automated version bumps and changelogs" \
+            --body "Automated release created by Nx Release. Merging will publish the versioned commit to \`main\`.")
+          echo "Created PR: $PR_URL"
+
+          # Enable auto-merge so the PR merges once required checks pass.
+          gh pr merge --auto --squash "$BRANCH"
