@@ -22,6 +22,8 @@
   --mw-text-muted: #666e65;
   --mw-border: var(--mw-neutral-200);
   --mw-milestone: var(--mw-amber-600);
+  --mw-success: #2e7d32;
+  --mw-error: #c94a4a;
   --mw-radius-card: 16px;
 }
 
@@ -33,10 +35,13 @@
   --mw-text: #eaece8;
   --mw-text-muted: #9ca39b;
   --mw-border: #2e332f;
+  --mw-success: #81c784;
+  --mw-error: #ef9a9a;
 }
 
 html {
   height: 100%;
+  color-scheme: light dark;
   @include mat.theme(
     (
       color: (
@@ -47,6 +52,14 @@ html {
       density: 0,
     )
   );
+}
+
+html[data-theme='light'] {
+  color-scheme: light;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 body {

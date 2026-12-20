@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -6,6 +6,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import { isValidAlias } from '@memorywell/ts-lib-domain';
+import { SessionContextService } from '@memorywell/web-lib-auth';
 import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
 
 @Component({
@@ -64,6 +65,7 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
   ],
 })
 export class InviteClaimComponent {
+  private readonly session = inject(SessionContextService);
   code = '';
   displayAlias = '';
   readonly submitting = signal(false);

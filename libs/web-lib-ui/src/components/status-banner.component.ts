@@ -27,11 +27,11 @@ export type BannerTone = 'info' | 'success' | 'error';
       }
       .mw-banner--success {
         background: rgba(56, 142, 60, 0.14);
-        color: #2e7d32;
+        color: var(--mw-success, #2e7d32);
       }
       .mw-banner--error {
         background: rgba(201, 74, 74, 0.14);
-        color: #c94a4a;
+        color: var(--mw-error, #c94a4a);
       }
     `,
   ],
