@@ -1,8 +1,0 @@
-{
-  "name": "web-shell-e2e",
-  "$schema": "../../node_modules/nx/schemas/project-schema.json",
-  "sourceRoot": "apps/web-shell-e2e/src",
-  "projectType": "application",
-  "tags": ["scope:web", "type:e2e", "platform:agnostic"],
-  "implicitDependencies": ["web-shell"]
-}

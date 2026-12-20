@@ -1,3 +1,4 @@
+import { nxE2EPreset } from '@nx/playwright/preset';
 import { defineConfig, devices } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -15,6 +16,7 @@ export const REMOTE_PORTS = {
 } as const;
 
 export type RemoteName = keyof typeof REMOTE_PORTS;
+export type WebAppName = 'web-shell' | RemoteName;
 
 function findWorkspaceRoot(start = process.cwd()): string {
   let current = resolve(start);
@@ -40,17 +42,13 @@ function staticServer(project: string, port: number) {
   };
 }
 
-export function createWebE2eConfig(testDir: string, remote?: RemoteName) {
+export function createWebE2eConfig(app: WebAppName, configDir: string) {
   const servers = [staticServer('web-shell', SHELL_PORT)];
-  if (remote) {
-    servers.push(staticServer(remote, REMOTE_PORTS[remote]));
+  if (app !== 'web-shell') {
+    servers.push(staticServer(app, REMOTE_PORTS[app]));
   }
   return defineConfig({
-    testDir,
-    fullyParallel: true,
-    forbidOnly: !!process.env.CI,
-    retries: process.env.CI ? 2 : 0,
-    reporter: [['list']],
+    ...nxE2EPreset(configDir, { testDir: './e2e' }),
     use: {
       baseURL: `http://localhost:${SHELL_PORT}`,
       trace: 'retain-on-failure',
