@@ -1,0 +1,16 @@
+## 0.1.0 (2026-12-21)
+
+### 🚀 Features
+
+- **release:** PR-based release workflow with auto-merge ([#177](https://github.com/peterjokumsen/memorywell/pull/177), [#116](https://github.com/peterjokumsen/memorywell/issues/116))
+- **release:** automate versioning and releases with Nx Release ([#116](https://github.com/peterjokumsen/memorywell/pull/116), [#121](https://github.com/peterjokumsen/memorywell/pull/121))
+- **cli:** replace Python automation scripts with the Go CLI ([#159](https://github.com/peterjokumsen/memorywell/pull/159), [#163](https://github.com/peterjokumsen/memorywell/pull/163))
+
+### 🩹 Fixes
+
+- **release:** publish tags after squash merge ([#187](https://github.com/peterjokumsen/memorywell/pull/187), [#116](https://github.com/peterjokumsen/memorywell/issues/116))
+- **web:** load es-module-shims polyfill so deployed web-shell boots ([#166](https://github.com/peterjokumsen/memorywell/pull/166))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
