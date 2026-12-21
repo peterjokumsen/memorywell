@@ -1,3 +1,13 @@
+## 0.1.1 (2026-12-21)
+
+### 🩹 Fixes
+
+- **release:** repair post-merge publishing and branch cleanup ([#190](https://github.com/peterjokumsen/memorywell/pull/190), [#189](https://github.com/peterjokumsen/memorywell/issues/189))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.0 (2026-12-21)
 
 ### 🚀 Features
