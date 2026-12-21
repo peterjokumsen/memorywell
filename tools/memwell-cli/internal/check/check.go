@@ -24,6 +24,8 @@ const (
 
 const provisioningState = "provisioningState"
 
+const queryFlag = "--query"
+
 // Options are the dependencies for one check invocation.
 type Options struct {
 	Config config.Config
@@ -124,7 +126,7 @@ func resolveGroups(ctx context.Context, opts Options, parsed *stateOptions) (gro
 		return dedupe(groups), false
 	}
 	result := opts.Az.Capture(ctx, az.AZ(
-		"group", "list", "--query",
+		"group", "list", queryFlag,
 		fmt.Sprintf("[?starts_with(name, 'rg-%s-')].name", opts.Config.BaseName),
 		"-o", "tsv",
 	), false)
@@ -262,7 +264,7 @@ func validateStateOptions(opts Options, parsed *stateOptions, args []string) int
 
 func collectGroup(ctx context.Context, opts Options, rg string, overall *int) groupReport {
 	result := opts.Az.Capture(ctx, az.AZ(
-		"group", "show", "--name", rg, "--query", "properties.provisioningState", "-o", "tsv",
+		"group", "show", "--name", rg, queryFlag, "properties.provisioningState", "-o", "tsv",
 	), false)
 	if result.ExitCode != 0 {
 		return groupReport{state: "absent"}
@@ -270,7 +272,7 @@ func collectGroup(ctx context.Context, opts Options, rg string, overall *int) gr
 	state := strings.TrimSpace(result.Stdout)
 	resources := opts.Az.Capture(ctx, az.AZ(
 		"resource", "list", "--resource-group", rg,
-		"--query", "sort_by(@, &name)[].{n:name, i:id}", "-o", "tsv",
+		queryFlag, "sort_by(@, &name)[].{n:name, i:id}", "-o", "tsv",
 	), false)
 	report := groupReport{state: state}
 	if resources.ExitCode == 0 {
@@ -294,7 +296,7 @@ func collectResources(ctx context.Context, opts Options, stdout string, overall 
 		}
 		result := opts.Az.Capture(ctx, az.AZ(
 			"resource", "show", "--ids", id,
-			"--query", "properties.provisioningState || provisioningState", "-o", "tsv",
+			queryFlag, "properties.provisioningState || provisioningState", "-o", "tsv",
 		), false)
 		state := strings.TrimSpace(result.Stdout)
 		if state == "" {

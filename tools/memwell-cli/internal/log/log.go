@@ -640,7 +640,7 @@ type SummarySink struct {
 }
 
 // Write implements Sink.
-func (s *SummarySink) Write(_section, data string) {
+func (s *SummarySink) Write(section, data string) {
 	if s == nil || s.Path == "" || data == "" {
 		return
 	}

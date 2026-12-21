@@ -15,6 +15,8 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const succeededOutput = "Succeeded\n"
+
 // Result is the outcome of one command.
 type Result struct {
 	Stdout   string
@@ -240,7 +242,7 @@ func registerGroupMock(registry *log.MockRegistry) {
 func mockGroupShow(argv []string) string {
 	text := argText(argv)
 	if strings.Contains(text, "provisioningState") {
-		return "Succeeded\n"
+		return succeededOutput
 	}
 	if contains(argv, "--query") && strings.Contains(text, "name") {
 		if name := flagValue(argv, "--name"); name != "" {
@@ -248,7 +250,7 @@ func mockGroupShow(argv []string) string {
 		}
 		return "rg-mock\n"
 	}
-	return "Succeeded\n"
+	return succeededOutput
 }
 
 func registerFunctionAppMock(registry *log.MockRegistry) {
@@ -282,7 +284,7 @@ func mockDeploymentShow(argv []string) string {
 	case strings.Contains(text, "properties.error"):
 		return "{}\n"
 	default:
-		return "Succeeded\n"
+		return succeededOutput
 	}
 }
 

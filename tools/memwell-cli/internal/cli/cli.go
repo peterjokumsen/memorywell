@@ -29,7 +29,12 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/workspace_release"
 )
 
-const dryRunFlag = "dry-run"
+const (
+	dryRunFlag            = "dry-run"
+	commandClearCache     = "clear-cache"
+	ignoreCacheUsage      = "ignore cached provision results"
+	skipConfirmationUsage = "skip destructive-change confirmations"
+)
 
 // RunContext is the explicitly constructed dependency set for one invocation.
 type RunContext struct {
@@ -92,7 +97,7 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return checkCommand(ctx, rc, rest)
 	case "cost":
 		return costCommand(ctx, rc, rest)
-	case "clear-cache":
+	case commandClearCache:
 		return clearCacheCommand(rc, rest)
 	case "generate-env":
 		return generateEnvCommand(ctx, rc, rest)
@@ -252,7 +257,7 @@ func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
 	outputs := fs.String("outputs", "", "alternate outputs file")
 	ignoreCache := fs.Bool("ignore-cache", false, "ignore cached publish results")
 	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached publish results")
-	clearCache := fs.Bool("clear-cache", false, "delete the publish cache first")
+	clearCache := fs.Bool(commandClearCache, false, "delete the publish cache first")
 	dryRun := fs.Bool(dryRunFlag, false, "mock mutating commands")
 	positional, code := parseInterspersed(fs, args)
 	if code >= 0 {
@@ -402,7 +407,7 @@ func costCommand(ctx context.Context, rc *RunContext, args []string) int {
 }
 
 func clearCacheCommand(rc *RunContext, args []string) int {
-	fs := flag.NewFlagSet("clear-cache", flag.ContinueOnError)
+	fs := flag.NewFlagSet(commandClearCache, flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
 	positional, code := parseInterspersed(fs, args)
 	if code >= 0 {
@@ -502,17 +507,17 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	bicepOnly := fs.Bool("bicep-only", false, "submit Bicep only")
 	deploymentMode := fs.String("deployment-mode", "all", "all, container-apps or databases")
 	only := fs.String("only", "", "foundation, databases, functions, eventgrid or containerapp")
-	ignoreCache := fs.Bool("ignore-cache", false, "ignore cached provision results")
-	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached provision results")
-	fs.BoolVar(ignoreCache, "skip-cache", false, "ignore cached provision results")
-	fs.BoolVar(ignoreCache, "force", false, "ignore cached provision results")
+	ignoreCache := fs.Bool("ignore-cache", false, ignoreCacheUsage)
+	fs.BoolVar(ignoreCache, "no-cache", false, ignoreCacheUsage)
+	fs.BoolVar(ignoreCache, "skip-cache", false, ignoreCacheUsage)
+	fs.BoolVar(ignoreCache, "force", false, ignoreCacheUsage)
 	skipVerify := fs.Bool("skip-verify", false, "skip post-deploy validation")
 	skipPreflight := fs.Bool("skip-preflight", false, "skip prerequisite checks")
-	yes := fs.Bool("yes", false, "skip destructive-change confirmations")
-	fs.BoolVar(yes, "y", false, "skip destructive-change confirmations")
-	fs.BoolVar(yes, "non-interactive", false, "skip destructive-change confirmations")
-	fs.BoolVar(yes, "ci", false, "skip destructive-change confirmations")
-	clearCache := fs.Bool("clear-cache", false, "delete provision and publish caches first")
+	yes := fs.Bool("yes", false, skipConfirmationUsage)
+	fs.BoolVar(yes, "y", false, skipConfirmationUsage)
+	fs.BoolVar(yes, "non-interactive", false, skipConfirmationUsage)
+	fs.BoolVar(yes, "ci", false, skipConfirmationUsage)
+	clearCache := fs.Bool(commandClearCache, false, "delete provision and publish caches first")
 	dryRun := fs.Bool(dryRunFlag, false, "mock mutating commands")
 	positional, code := parseInterspersed(fs, args)
 	if code >= 0 {

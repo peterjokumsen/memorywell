@@ -20,7 +20,8 @@ public sealed class HttpInviteClaimFunction(ILogger<HttpInviteClaimFunction> log
             return await WriteTextAsync(request, HttpStatusCode.BadRequest, "Missing token", cancellationToken);
 
         // A magic-link token is a credential: only log its length, never its value.
-        logger.LogInformation("invite claim stub: token_len={TokenLength}", token.Length);
+        if (logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation("invite claim stub: token_len={TokenLength}", token.Length);
         var response = request.CreateResponse(HttpStatusCode.OK);
         response.Headers.Add("Content-Type", "application/json");
         await response.WriteStringAsync(

@@ -9,7 +9,7 @@ namespace MemoryWell.WebBff.Services;
 public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
 {
     private const string ChronicleIdPath = "/chronicleId";
-    private static readonly IReadOnlyDictionary<string, string> PartitionKeyPaths =
+    private static readonly Dictionary<string, string> PartitionKeyPaths =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["households"] = "/id",

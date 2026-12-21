@@ -57,8 +57,8 @@ func PublishContainers(ctx context.Context, opts Options) int {
 
 func updateContainerApps(ctx context.Context, opts Options, set containerSet, imageTag string) {
 	result := opts.Az.Capture(ctx, az.AZ(
-		"group", "show", "--name", opts.Config.RGName,
-		"--query", "properties.provisioningState", "-o", "tsv",
+		"group", "show", flagName, opts.Config.RGName,
+		flagQuery, "properties.provisioningState", "-o", "tsv",
 	), true)
 	if result.ExitCode != 0 {
 		opts.Log.Error("Resource group " + opts.Config.RGName + " does not exist. Run provision first.")
@@ -95,7 +95,7 @@ func fetchDeploymentInfo(ctx context.Context, opts Options) (string, bool) {
 	loginServer := outputs.GetString("shared.loginServer")
 	if loginServer == "" {
 		result := opts.Az.Capture(ctx, az.AZ(
-			"acr", "show", "--name", registry, "--query", "loginServer", "-o", "tsv",
+			"acr", "show", flagName, registry, flagQuery, "loginServer", "-o", "tsv",
 		), false)
 		if result.ExitCode == 0 {
 			loginServer = strings.TrimSpace(result.Stdout)
@@ -106,7 +106,7 @@ func fetchDeploymentInfo(ctx context.Context, opts Options) (string, bool) {
 		return "", false
 	}
 	opts.Log.LogVars("REGISTRY="+registry, "LOGIN_SERVER="+loginServer)
-	if expected := opts.Config.SharedACRName + ".azurecr.io"; expected != loginServer {
+	if loginServer != opts.Config.SharedACRName+".azurecr.io" {
 		opts.Log.Error("Login server mismatch")
 		return "", false
 	}
@@ -119,8 +119,8 @@ func updateOneApp(ctx context.Context, opts Options, entry containerEntry, image
 	}
 	appName := opts.appNameForRole(entry.AppRole)
 	result := opts.Az.Capture(ctx, az.AZ(
-		"containerapp", "show", "--name", appName, "--resource-group", opts.Config.RGName,
-		"--query", "properties.configuration.ingress.fqdn", "-o", "tsv",
+		"containerapp", "show", flagName, appName, "--resource-group", opts.Config.RGName,
+		flagQuery, "properties.configuration.ingress.fqdn", "-o", "tsv",
 	), true)
 	fqdn := strings.TrimSpace(result.Stdout)
 	if result.ExitCode != 0 || fqdn == "" {
@@ -129,7 +129,7 @@ func updateOneApp(ctx context.Context, opts Options, entry containerEntry, image
 	}
 	opts.Log.Step(fmt.Sprintf("Deploying %s (%s/%s:%s)...", appName, loginServer, entry.Image, imageTag))
 	opts.Az.Run(ctx, az.AZ(
-		"containerapp", "update", "--name", appName, "--resource-group", opts.Config.RGName,
+		"containerapp", "update", flagName, appName, "--resource-group", opts.Config.RGName,
 		"--image", fmt.Sprintf("%s/%s:%s", loginServer, entry.Image, imageTag),
 	))
 	if entry.HealthPath != "" {

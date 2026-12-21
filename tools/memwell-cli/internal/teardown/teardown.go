@@ -15,6 +15,11 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const (
+	flagName      = "--name"
+	keyVaultLabel = "Key Vault "
+)
+
 // Options are the dependencies for one teardown run.
 type Options struct {
 	Config      config.Config
@@ -84,18 +89,18 @@ func deleteEnvironmentGroup(ctx context.Context, opts *Options) (bool, int) {
 		opts.Log.Info("Resource group " + opts.Config.RGName + " not found; skipping delete.")
 		return false, 0
 	}
-	opts.Az.Run(ctx, az.AZ("group", "delete", "--name", opts.Config.RGName, "--yes", "--no-wait"))
+	opts.Az.Run(ctx, az.AZ("group", "delete", flagName, opts.Config.RGName, "--yes", "--no-wait"))
 	return true, 0
 }
 
 func (o *Options) purgeRequestedVault(ctx context.Context, envExisted bool) {
 	vaultWasLive := false
-	live := o.Az.Capture(ctx, az.AZ("keyvault", "show", "--name", o.Config.VaultName), false)
+	live := o.Az.Capture(ctx, az.AZ("keyvault", "show", flagName, o.Config.VaultName), false)
 	if live.ExitCode == 0 {
 		vaultWasLive = true
-		o.Log.Info("Key Vault " + o.Config.VaultName + " live; waiting for soft-deleted.")
+		o.Log.Info(keyVaultLabel + o.Config.VaultName + " live; waiting for soft-deleted.")
 	} else {
-		o.Log.Info("Key Vault " + o.Config.VaultName + " not live before delete.")
+		o.Log.Info(keyVaultLabel + o.Config.VaultName + " not live before delete.")
 	}
 	purgeVault(ctx, *o, envExisted, vaultWasLive)
 }
@@ -108,14 +113,14 @@ func purgeVault(ctx context.Context, opts Options, envExisted, vaultWasLive bool
 			return
 		}
 		opts.Log.Step("Purging soft-deleted Key Vault " + vault + "...")
-		opts.Az.Run(ctx, az.AZ("keyvault", "purge", "--name", vault))
+		opts.Az.Run(ctx, az.AZ("keyvault", "purge", flagName, vault))
 		opts.Log.Success("Environment resource group deleted, vault purged.")
 	case opts.Sub.VaultIsSoftDeleted(ctx, vault):
 		opts.Log.Step("Purging soft-deleted Key Vault " + vault + "...")
-		opts.Az.Run(ctx, az.AZ("keyvault", "purge", "--name", vault))
-		opts.Log.Success("Key Vault " + vault + " purged.")
+		opts.Az.Run(ctx, az.AZ("keyvault", "purge", flagName, vault))
+		opts.Log.Success(keyVaultLabel + vault + " purged.")
 	default:
-		opts.Log.Success("Key Vault " + vault + " is neither live nor soft-deleted; nothing to purge.")
+		opts.Log.Success(keyVaultLabel + vault + " is neither live nor soft-deleted; nothing to purge.")
 	}
 }
 
@@ -145,7 +150,7 @@ func deleteShared(ctx context.Context, opts Options) {
 		return
 	}
 	if exists == "true" {
-		opts.Az.Run(ctx, az.AZ("group", "delete", "--name", opts.Config.SharedRGName, "--yes", "--no-wait"))
+		opts.Az.Run(ctx, az.AZ("group", "delete", flagName, opts.Config.SharedRGName, "--yes", "--no-wait"))
 	} else {
 		opts.Log.Info("Shared resource group " + opts.Config.SharedRGName + " not found; skipping delete.")
 	}

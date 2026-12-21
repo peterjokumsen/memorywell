@@ -83,7 +83,7 @@ export async function apiFetch(
   const headers = {
     'Content-Type': 'application/json',
     ...extraHeaders,
-    ...(init.headers ?? {}),
+    ...init.headers,
   };
 
   return fetchFn(`${baseUrl}${path}`, {

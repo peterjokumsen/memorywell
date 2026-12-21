@@ -14,7 +14,7 @@ func (o *Options) ensureResourceGroup(ctx context.Context) (string, int) {
 	cfg := o.Config
 	o.Log.Info("Checking resource group " + cfg.RGName + " state...")
 	result := o.Az.Capture(ctx, az.AZ(
-		"group", "show", "--name", cfg.RGName,
+		"group", "show", flagName, cfg.RGName,
 		"--query", "properties.provisioningState", "-o", "tsv",
 	), false)
 	state := "absent"
@@ -31,9 +31,25 @@ func (o *Options) ensureResourceGroup(ctx context.Context) (string, int) {
 	}
 	o.Log.Info("Ensuring resource group " + cfg.RGName + " exists...")
 	if state == "absent" {
-		o.Az.Run(ctx, az.AZ("group", "create", "--name", cfg.RGName, "--location", cfg.Location))
+		o.Az.Run(ctx, az.AZ("group", "create", flagName, cfg.RGName, flagLocation, cfg.Location))
 	}
 	return state, 0
+}
+
+func (o *Options) deploymentArgs(depName, template string, extra ...string) []string {
+	cfg := o.Config
+	args := []string{
+		o.Action,
+		flagLocation, cfg.Location,
+		flagName, depName,
+		flagTemplateFile, filepath.Join(cfg.Root, "infra", template),
+		flagParameters,
+		paramLocation + cfg.Location,
+		paramBaseName + cfg.BaseName,
+		paramEnvironment + cfg.Environment,
+		paramResourceGroupName + cfg.RGName,
+	}
+	return append(args, extra...)
 }
 
 func (o *Options) postgresKeyName() string {
@@ -66,24 +82,15 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 		opts.Log.Info("Skipping interactive developer Key Vault grant (non-dev environment).")
 	}
 
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		"--location", cfg.Location,
-		"--name", depName,
-		"--template-file", filepath.Join(cfg.Root, "infra", "foundation.bicep"),
-		"--parameters",
-		"location="+cfg.Location,
-		"baseName="+cfg.BaseName,
-		"environment="+cfg.Environment,
-		"resourceGroupName="+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "foundation.bicep",
 		"sharedResourceGroupName="+cfg.SharedRGName,
 		"acrName="+cfg.SharedACRName,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
-	)
+	)...)
 	if rc != 0 {
 		return rc
 	}
-	if opts.Action == "what-if" {
+	if opts.Action == actionWhatIf {
 		if !opts.promptWhatIf() {
 			return 1
 		}
@@ -114,7 +121,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.Log.Step("Provisioning databases...")
 	depName := opts.deploymentName(ctx) + "-databases"
 	outputs := opts.loadOutputs()
-	if opts.Action == "what-if" {
+	if opts.Action == actionWhatIf {
 		if missing := opts.missingWhatIfOutputs(outputs, []string{"foundation.identityPrincipalId"}); len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
 		}
@@ -124,29 +131,20 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.runAzAccountSet(ctx)
 	clientIP := opts.curlClientIP(ctx)
 
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		"--location", cfg.Location,
-		"--name", depName,
-		"--template-file", filepath.Join(cfg.Root, "infra", "databases.bicep"),
-		"--parameters",
-		"location="+cfg.Location,
-		"baseName="+cfg.BaseName,
-		"environment="+cfg.Environment,
-		"resourceGroupName="+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "databases.bicep",
 		"keyVaultName="+cfg.VaultName,
 		"cosmosAccountName="+cfg.CosmosAccountName,
-		"cosmosDatabase="+cfg.CosmosDatabase,
+		paramCosmosDatabase+cfg.CosmosDatabase,
 		"postgresKeyName="+opts.postgresKeyName(),
 		"postgresClientIp="+clientIP,
 		"postgresAdministratorPassword="+cfg.PostgresAdminPassword,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
-	)
+	)...)
 	if rc != 0 {
 		return rc
 	}
-	if opts.Action == "what-if" {
+	if opts.Action == actionWhatIf {
 		if !opts.promptWhatIf() {
 			return 1
 		}
@@ -177,16 +175,16 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	opts.Log.Step("Provisioning functions...")
 	depName := opts.deploymentName(ctx) + "-functions"
 	outputs := opts.loadOutputs()
-	if opts.Action == "what-if" {
+	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
-			"foundation.identityId",
+			outputFoundationIdentityID,
 			"foundation.identityClientId",
 			"foundation.storageAccountName",
 			"foundation.deploymentContainerName",
 			"foundation.bffDeploymentContainerName",
-			"foundation.appInsightsConnectionString",
-			"databases.cosmosAccountEndpoint",
-			"databases.cosmosDatabaseName",
+			outputFoundationAppInsightsConnectionString,
+			outputDatabasesCosmosAccountEndpoint,
+			outputDatabasesCosmosDatabaseName,
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -194,29 +192,20 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	}
 
 	opts.runAzAccountSet(ctx)
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		"--location", cfg.Location,
-		"--name", depName,
-		"--template-file", filepath.Join(cfg.Root, "infra", "functions.bicep"),
-		"--parameters",
-		"location="+cfg.Location,
-		"baseName="+cfg.BaseName,
-		"environment="+cfg.Environment,
-		"resourceGroupName="+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "functions.bicep",
 		"storageAccountName="+outputs.GetString("foundation.storageAccountName"),
 		"deploymentContainerName="+outputs.GetString("foundation.deploymentContainerName"),
 		"bffDeploymentContainerName="+outputs.GetString("foundation.bffDeploymentContainerName"),
-		"cosmosAccountEndpoint="+outputs.GetString("databases.cosmosAccountEndpoint"),
-		"cosmosDatabase="+outputs.GetString("databases.cosmosDatabaseName"),
-		"identityId="+outputs.GetString("foundation.identityId"),
+		"cosmosAccountEndpoint="+outputs.GetString(outputDatabasesCosmosAccountEndpoint),
+		paramCosmosDatabase+outputs.GetString(outputDatabasesCosmosDatabaseName),
+		"identityId="+outputs.GetString(outputFoundationIdentityID),
 		"identityClientId="+outputs.GetString("foundation.identityClientId"),
-		"appInsightsConnectionString="+outputs.GetString("foundation.appInsightsConnectionString"),
-	)
+		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
+	)...)
 	if rc != 0 {
 		return rc
 	}
-	if opts.Action == "what-if" {
+	if opts.Action == actionWhatIf {
 		if !opts.promptWhatIf() {
 			return 1
 		}
@@ -246,7 +235,7 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	opts.Log.Step("Provisioning eventgrid...")
 	depName := opts.deploymentName(ctx) + "-eventgrid"
 	outputs := opts.loadOutputs()
-	if opts.Action == "what-if" {
+	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			"foundation.storageAccountId",
 			"foundation.dlqContainerName",
@@ -258,25 +247,16 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	}
 
 	opts.runAzAccountSet(ctx)
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		"--location", cfg.Location,
-		"--name", depName,
-		"--template-file", filepath.Join(cfg.Root, "infra", "eventgrid.bicep"),
-		"--parameters",
-		"location="+cfg.Location,
-		"baseName="+cfg.BaseName,
-		"environment="+cfg.Environment,
-		"resourceGroupName="+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "eventgrid.bicep",
 		"storageAccountId="+outputs.GetString("foundation.storageAccountId"),
 		"dlqContainerName="+outputs.GetString("foundation.dlqContainerName"),
 		"functionLogUrl="+outputs.GetString("functions.functionLogUrl"),
 		"deployEventSubscriptions=true",
-	)
+	)...)
 	if rc != 0 {
 		return rc
 	}
-	if opts.Action == "what-if" {
+	if opts.Action == actionWhatIf {
 		if !opts.promptWhatIf() {
 			return 1
 		}
@@ -303,16 +283,16 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	opts.Log.Step("Provisioning containerapp...")
 	depName := opts.deploymentName(ctx) + "-containerapp"
 	outputs := opts.loadOutputs()
-	if opts.Action == "what-if" {
+	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
-			"foundation.identityId",
+			outputFoundationIdentityID,
 			"foundation.monitorCustomerId",
 			"foundation.monitorWorkspaceId",
 			"foundation.monitorApiVersion",
-			"foundation.appInsightsConnectionString",
+			outputFoundationAppInsightsConnectionString,
 			"databases.keyVaultUri",
-			"databases.cosmosAccountEndpoint",
-			"databases.cosmosDatabaseName",
+			outputDatabasesCosmosAccountEndpoint,
+			outputDatabasesCosmosDatabaseName,
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -324,32 +304,23 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	}
 
 	opts.runAzAccountSet(ctx)
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		"--location", cfg.Location,
-		"--name", depName,
-		"--template-file", filepath.Join(cfg.Root, "infra", "containerapp.bicep"),
-		"--parameters",
-		"location="+cfg.Location,
-		"baseName="+cfg.BaseName,
-		"environment="+cfg.Environment,
-		"resourceGroupName="+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "containerapp.bicep",
 		"acrLoginServer="+cfg.SharedACRName+".azurecr.io",
-		"identityId="+outputs.GetString("foundation.identityId"),
+		"identityId="+outputs.GetString(outputFoundationIdentityID),
 		"monitorCustomerId="+outputs.GetString("foundation.monitorCustomerId"),
 		"monitorWorkspaceId="+outputs.GetString("foundation.monitorWorkspaceId"),
 		"monitorApiVersion="+outputs.GetString("foundation.monitorApiVersion"),
-		"appInsightsConnectionString="+outputs.GetString("foundation.appInsightsConnectionString"),
-		"cosmosDatabase="+outputs.GetString("databases.cosmosDatabaseName"),
-		"cosmosEndpoint="+outputs.GetString("databases.cosmosAccountEndpoint"),
+		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
+		paramCosmosDatabase+outputs.GetString(outputDatabasesCosmosDatabaseName),
+		"cosmosEndpoint="+outputs.GetString(outputDatabasesCosmosAccountEndpoint),
 		"keyVaultUri="+outputs.GetString("databases.keyVaultUri"),
 		"postgresConnKey="+opts.postgresKeyName(),
 		"containerImage="+image,
-	)
+	)...)
 	if rc != 0 {
 		return rc
 	}
-	if opts.Action == "what-if" {
+	if opts.Action == actionWhatIf {
 		if !opts.promptWhatIf() {
 			return 1
 		}

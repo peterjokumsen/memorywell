@@ -31,7 +31,7 @@ func PublishWeb(ctx context.Context, opts Options) int {
 	waitForStorageAccess(ctx, opts, storageAccount, 300*time.Second, 15*time.Second)
 	remotesBaseURL = resolveRemotesBaseURL(ctx, opts, storageAccount, remotesBaseURL)
 
-	if shouldDeploy(appsToDeploy, "web-shell") {
+	if shouldDeploy(appsToDeploy, webShellApp) {
 		if rc := deployWebShell(ctx, opts, remotesBaseURL, data); rc != 0 {
 			return rc
 		}
@@ -69,12 +69,12 @@ func resolveRemotesBaseURL(ctx context.Context, opts Options, storageAccount, re
 	}
 	opts.Az.Run(ctx, az.AZ(
 		"storage", "blob", "service-properties", "update",
-		"--account-name", storageAccount, "--auth-mode", "login",
+		flagAccountName, storageAccount, flagAuthMode, "login",
 		"--static-website", "--index-document", "index.html",
 	))
 	result := opts.Az.Capture(ctx, az.AZ(
-		"storage", "account", "show", "--name", storageAccount, "--resource-group", opts.Config.RGName,
-		"--query", "primaryEndpoints.web", "-o", "tsv",
+		"storage", "account", "show", flagName, storageAccount, flagResourceGroup, opts.Config.RGName,
+		flagQuery, "primaryEndpoints.web", "-o", "tsv",
 	), true)
 	if endpoint := trim(result.Stdout); endpoint != "" {
 		return strings.TrimSuffix(endpoint, "/") + "/remotes"
@@ -112,7 +112,7 @@ func deployRemote(ctx context.Context, opts Options, app, storageAccount string)
 	opts.Log.Step("Uploading remote " + app + " to $web/remotes/" + app + "...")
 	return opts.Az.Run(ctx, az.AZ(
 		"storage", "blob", "upload-batch",
-		"--account-name", storageAccount, "--auth-mode", "login",
+		flagAccountName, storageAccount, flagAuthMode, "login",
 		"--destination", "$web", "--destination-path", "remotes/"+app,
 		"--source", filepath.Join(opts.Config.Root, "dist", "apps", app, "browser"),
 		"--overwrite",
@@ -122,18 +122,18 @@ func deployRemote(ctx context.Context, opts Options, app, storageAccount string)
 func deployWebShell(ctx context.Context, opts Options, remotesBaseURL string, data *config.Outputs) int {
 	opts.Log.Step("Acquiring SWA token...")
 	token := trim(opts.Az.Capture(ctx, az.AZ(
-		"staticwebapp", "secrets", "list", "--name", "web-"+opts.Config.BaseName,
-		"--resource-group", opts.Config.RGName, "--query", "properties.apiKey", "-o", "tsv",
+		"staticwebapp", "secrets", "list", flagName, "web-"+opts.Config.BaseName,
+		flagResourceGroup, opts.Config.RGName, flagQuery, "properties.apiKey", "-o", "tsv",
 	), true).Stdout)
 
 	opts.Log.Step("Building web-shell...")
-	result := opts.Az.Run(ctx, az.Cmd("pnpm", "exec", "nx", "build", "web-shell").
+	result := opts.Az.Run(ctx, az.Cmd("pnpm", "exec", "nx", "build", webShellApp).
 		WithDir(opts.Config.Root).WithEnv("CI=true"))
 	if result.ExitCode != 0 {
 		return result.ExitCode
 	}
 
-	shellDist := filepath.Join(opts.Config.Root, "dist", "apps", "web-shell", "browser")
+	shellDist := filepath.Join(opts.Config.Root, "dist", "apps", webShellApp, "browser")
 	manifest := filepath.Join(shellDist, "federation.manifest.prod.json")
 	if remotesBaseURL != "" && fileExists(manifest) {
 		if content, err := os.ReadFile(manifest); err == nil {
@@ -160,16 +160,16 @@ func deployWebShell(ctx context.Context, opts Options, remotesBaseURL string, da
 
 func linkBFF(ctx context.Context, opts Options, bffAppName string) int {
 	opts.Log.Step("Linking BFF as bring-your-own API...")
-	subID := trim(opts.Az.Capture(ctx, az.AZ("account", "show", "--query", "id", "-o", "tsv"), true).Stdout)
+	subID := trim(opts.Az.Capture(ctx, az.AZ("account", "show", flagQuery, "id", "-o", "tsv"), true).Stdout)
 	bffResourceID := "/subscriptions/" + subID + "/resourceGroups/" + opts.Config.RGName +
 		"/providers/Microsoft.Web/sites/" + bffAppName
 	region := trim(opts.Az.Capture(ctx, az.AZ(
-		"staticwebapp", "show", "--name", "web-"+opts.Config.BaseName,
-		"--resource-group", opts.Config.RGName, "--query", "location", "-o", "tsv",
+		"staticwebapp", "show", flagName, "web-"+opts.Config.BaseName,
+		flagResourceGroup, opts.Config.RGName, flagQuery, "location", "-o", "tsv",
 	), true).Stdout)
 	return opts.Az.Run(ctx, az.AZ(
-		"staticwebapp", "backends", "link", "--name", "web-"+opts.Config.BaseName,
-		"--resource-group", opts.Config.RGName,
+		"staticwebapp", "backends", "link", flagName, "web-"+opts.Config.BaseName,
+		flagResourceGroup, opts.Config.RGName,
 		"--backend-resource-id", bffResourceID, "--backend-region", region,
 	)).ExitCode
 }
@@ -179,8 +179,8 @@ func ensureStorageAccess(ctx context.Context, opts Options, storageAccount strin
 		return
 	}
 	result := opts.Az.Capture(ctx, az.AZ(
-		"storage", "account", "show", "--name", storageAccount,
-		"--resource-group", opts.Config.RGName, "--query", "id", "-o", "tsv",
+		"storage", "account", "show", flagName, storageAccount,
+		flagResourceGroup, opts.Config.RGName, flagQuery, "id", "-o", "tsv",
 	), false)
 	if result.ExitCode != 0 {
 		return
@@ -197,7 +197,7 @@ func ensureStorageAccess(ctx context.Context, opts Options, storageAccount strin
 			"--scope", scope,
 		))
 	}
-	user := opts.Az.Capture(ctx, az.AZ("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"), false)
+	user := opts.Az.Capture(ctx, az.AZ("ad", "signed-in-user", "show", flagQuery, "id", "-o", "tsv"), false)
 	oid := trim(user.Stdout)
 	if oid == "" {
 		opts.Log.Warn("No signed-in user found; skipping the interactive storage grant.")
@@ -212,8 +212,8 @@ func ensureStorageAccess(ctx context.Context, opts Options, storageAccount strin
 
 func storageDataAccessOK(ctx context.Context, opts Options, storageAccount string) bool {
 	result := opts.Az.Capture(ctx, az.AZ(
-		"storage", "container", "list", "--account-name", storageAccount,
-		"--auth-mode", "login", "--query", "length(@)", "-o", "tsv",
+		"storage", "container", "list", flagAccountName, storageAccount,
+		flagAuthMode, "login", flagQuery, "length(@)", "-o", "tsv",
 	), false)
 	return result.ExitCode == 0
 }

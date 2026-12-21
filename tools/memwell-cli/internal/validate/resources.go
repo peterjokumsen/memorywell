@@ -39,12 +39,12 @@ func RunResources(ctx context.Context, opts Options) int {
 		for _, rg := range groupNames {
 			switch code := opts.Checker.CheckGroup(ctx, rg, false); code {
 			case 0:
-				opts.Log.Info("Resource group " + rg + ": absent.")
+				opts.Log.Info(resourceGroupLabel + rg + ": absent.")
 				skips++
 			case 2:
-				opts.Log.Success("Resource group " + rg + ": all Succeeded.")
+				opts.Log.Success(resourceGroupLabel + rg + ": all Succeeded.")
 			default:
-				opts.Log.Error("Resource group " + rg + ": not all Succeeded.")
+				opts.Log.Error(resourceGroupLabel + rg + ": not all Succeeded.")
 				failures++
 			}
 		}
@@ -55,7 +55,6 @@ func RunResources(ctx context.Context, opts Options) int {
 		opts.Log.Warn("Could not read outputs: " + err.Error())
 	}
 	probeOpts := ProbeOptions{
-		Context:       ctx,
 		Az:            opts.Az,
 		Log:           opts.Log,
 		HTTP:          opts.HTTP,
@@ -75,7 +74,7 @@ func RunResources(ctx context.Context, opts Options) int {
 		WebProbe{opts: probeOpts, url: outputs.GetString("containerapp.webAppUrl")},
 	}
 	for _, probe := range probes {
-		probeFailures, probeSkips := probe.Run()
+		probeFailures, probeSkips := probe.Run(ctx)
 		failures += probeFailures
 		skips += probeSkips
 	}

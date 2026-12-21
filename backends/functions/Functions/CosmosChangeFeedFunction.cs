@@ -18,6 +18,9 @@ public sealed class CosmosChangeFeedFunction(ILogger<CosmosChangeFeedFunction> l
             StartFromBeginning = false)]
         IReadOnlyList<JObject> documents)
     {
+        if (!logger.IsEnabled(LogLevel.Information))
+            return;
+
         foreach (var document in documents)
         {
             logger.LogInformation(

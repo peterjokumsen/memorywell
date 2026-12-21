@@ -175,7 +175,6 @@ func probeLogger() (*log.Logger, *bytes.Buffer) {
 
 func probeOptions(logger *log.Logger, h func(az.Command) az.Result, httpDoer HTTPDoer) ProbeOptions {
 	return ProbeOptions{
-		Context:       context.Background(),
 		Az:            &az.Fake{Handler: h},
 		Log:           logger,
 		HTTP:          httpDoer,
@@ -213,7 +212,7 @@ func TestFunctionAppProbe(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			probe := FunctionAppProbe{opts: probeOptions(logger, tt.handler, nil), app: tt.app}
-			failures, skips := probe.Run()
+			failures, skips := probe.Run(context.Background())
 			if failures != tt.wantFails || skips != tt.wantSkips {
 				t.Fatalf("failures=%d skips=%d, want %d/%d", failures, skips, tt.wantFails, tt.wantSkips)
 			}
@@ -239,7 +238,7 @@ func TestContainerAppProbe(t *testing.T) {
 			probe := ContainerAppProbe{opts: probeOptions(logger, func(az.Command) az.Result {
 				return az.Result{Stdout: tt.status}
 			}, nil), app: tt.app}
-			failures, skips := probe.Run()
+			failures, skips := probe.Run(context.Background())
 			if failures != tt.wantFails || skips != tt.wantSkips {
 				t.Fatalf("failures=%d skips=%d", failures, skips)
 			}
@@ -267,7 +266,7 @@ func TestAcrProbe(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			probe := AcrProbe{opts: probeOptions(logger, tt.handler, nil)}
-			failures, skips := probe.Run()
+			failures, skips := probe.Run(context.Background())
 			if failures != tt.wantFails || skips != tt.wantSkips {
 				t.Fatalf("failures=%d skips=%d", failures, skips)
 			}
@@ -279,14 +278,14 @@ func TestAPIProbe(t *testing.T) {
 	logger, _ := probeLogger()
 	t.Run("missing", func(t *testing.T) {
 		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, nil)}
-		failures, skips := probe.Run()
+		failures, skips := probe.Run(context.Background())
 		if failures != 0 || skips != 1 {
 			t.Fatalf("failures=%d skips=%d", failures, skips)
 		}
 	})
 	t.Run("unsafe host", func(t *testing.T) {
 		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, nil), fqdn: "bad/host"}
-		failures, _ := probe.Run()
+		failures, _ := probe.Run(context.Background())
 		if failures != 1 {
 			t.Fatalf("failures=%d", failures)
 		}
@@ -296,7 +295,7 @@ func TestAPIProbe(t *testing.T) {
 			return httpResponse(200, `{"status":"ok"}`), nil
 		}}
 		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, httpDoer), fqdn: "api.example.com"}
-		failures, _ := probe.Run()
+		failures, _ := probe.Run(context.Background())
 		if failures != 0 {
 			t.Fatalf("failures=%d", failures)
 		}
@@ -306,7 +305,7 @@ func TestAPIProbe(t *testing.T) {
 			return httpResponse(200, `{"status":"degraded"}`), nil
 		}}
 		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, httpDoer), fqdn: "api.example.com"}
-		failures, _ := probe.Run()
+		failures, _ := probe.Run(context.Background())
 		if failures != 2 {
 			t.Fatalf("failures=%d", failures)
 		}
@@ -316,7 +315,7 @@ func TestAPIProbe(t *testing.T) {
 			return httpResponse(503, ""), nil
 		}}
 		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, httpDoer), fqdn: "api.example.com"}
-		failures, _ := probe.Run()
+		failures, _ := probe.Run(context.Background())
 		if failures != 2 {
 			t.Fatalf("failures=%d", failures)
 		}
@@ -346,7 +345,7 @@ func TestBFFProbe(t *testing.T) {
 				return httpResponse(tt.code, tt.body), nil
 			}}
 			probe := BFFProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, httpDoer), fqdn: tt.fqdn}
-			failures, skips := probe.Run()
+			failures, skips := probe.Run(context.Background())
 			if failures != tt.wantFails || skips != tt.wantSkips {
 				t.Fatalf("failures=%d skips=%d", failures, skips)
 			}
@@ -374,7 +373,7 @@ func TestWebProbe(t *testing.T) {
 				return httpResponse(tt.code, "body"), nil
 			}}
 			probe := WebProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, httpDoer), url: tt.url}
-			failures, skips := probe.Run()
+			failures, skips := probe.Run(context.Background())
 			if failures != tt.wantFails || skips != tt.wantSkips {
 				t.Fatalf("failures=%d skips=%d", failures, skips)
 			}
