@@ -1,11 +1,7 @@
 import { Injectable } from '@angular/core';
 import { defaultBffClient, UserFacingError } from '@memorywell/ts-lib-api-client';
-import {
-  aliasForChronicle,
-  ContributorDocument,
-  ReviewFlagDocument,
-  withAlias,
-} from './review-flag.model';
+import type { Contributor } from '@memorywell/ts-lib-domain';
+import { aliasForChronicle, ReviewFlagDocument, withAlias } from './review-flag.model';
 
 export interface AliasApplyContext {
   householdId?: string;
@@ -29,11 +25,14 @@ export class ReviewQueueService {
     }
     const chronicleId = context.chronicleId ?? flag.chronicleId;
     const householdId = context.householdId ?? flag.householdId;
+    if (!chronicleId) {
+      throw new UserFacingError('Alias request is missing the target chronicle');
+    }
 
     const contributor = householdId
-      ? ((await defaultBffClient.listContributors(householdId)).find(
+      ? (await defaultBffClient.listContributors(householdId)).find(
           (item) => item.id === contributorId,
-        ) as ContributorDocument | undefined)
+        )
       : undefined;
     if (!contributor) {
       throw new UserFacingError('Contributor not found in the active household');
@@ -78,7 +77,7 @@ export class ReviewQueueService {
   private async rollback(
     contributorId: string,
     contributorUpdated: boolean,
-    previousDisplayAlias: unknown,
+    previousDisplayAlias: Contributor['displayAlias'],
     historyId: string | null,
   ): Promise<boolean> {
     let failed = false;
@@ -92,7 +91,7 @@ export class ReviewQueueService {
     if (contributorUpdated) {
       try {
         await defaultBffClient.patch('contributors', contributorId, {
-          displayAlias: previousDisplayAlias ?? null,
+          displayAlias: previousDisplayAlias,
         });
       } catch {
         failed = true;

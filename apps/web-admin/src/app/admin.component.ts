@@ -67,6 +67,7 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
         />
         <mw-contributors-card
           [contributors]="store.contributors()"
+          [activeChronicleId]="store.activeChronicleId()"
           [hasActiveHousehold]="store.activeHouseholdId() !== null"
           [busy]="store.busy()"
           (create)="store.createContributor()"

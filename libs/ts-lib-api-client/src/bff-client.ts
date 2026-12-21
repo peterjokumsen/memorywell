@@ -6,6 +6,7 @@ import type {
   Memory,
   ReviewFlag,
 } from '@memorywell/ts-lib-domain';
+import { normalizeContributor } from '@memorywell/ts-lib-domain';
 import { ApiClientConfig, apiJson } from './client';
 
 export const BFF_ENTITIES = [
@@ -109,15 +110,20 @@ export class BffClient {
     return this.patch<ChildChronicle>('chronicles', id, payload);
   }
 
-  listContributors(householdId: string): Promise<Contributor[]> {
-    return this.list<Contributor>('contributors', { householdId });
+  async listContributors(householdId: string): Promise<Contributor[]> {
+    const docs = await this.list<unknown>('contributors', { householdId });
+    return docs.map(normalizeContributor);
   }
 
-  createContributor(householdId: string, payload: Partial<Contributor>): Promise<Contributor> {
-    return this.create<Contributor>('contributors', { householdId, ...payload });
+  async createContributor(
+    householdId: string,
+    payload: Partial<Contributor>,
+  ): Promise<Contributor> {
+    const doc = await this.create<unknown>('contributors', { householdId, ...payload });
+    return normalizeContributor(doc);
   }
 
-  updateContributor(
+  async updateContributor(
     id: string,
     payload: Partial<
       Pick<
@@ -126,7 +132,8 @@ export class BffClient {
       >
     >,
   ): Promise<Contributor> {
-    return this.patch<Contributor>('contributors', id, payload);
+    const doc = await this.patch<unknown>('contributors', id, payload);
+    return normalizeContributor(doc);
   }
 
   listInvites(householdId: string): Promise<Invite[]> {

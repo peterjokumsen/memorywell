@@ -35,6 +35,7 @@ class ChroniclesCardStubComponent {
 @Component({ selector: 'mw-contributors-card', standalone: true, template: '' })
 class ContributorsCardStubComponent {
   readonly contributors = input.required<Contributor[]>();
+  readonly activeChronicleId = input<string | null>(null);
   readonly hasActiveHousehold = input(false);
   readonly busy = input(false);
   readonly create = output<void>();
@@ -71,7 +72,7 @@ describe('AdminComponent', () => {
     householdId: 'h1',
     name: 'June Hansen',
     canonicalRelation: 'Grandmother',
-    displayAlias: 'Grandma June',
+    displayAlias: { c1: 'Grandma June' },
     role: 'Owner',
     cadence: 'monthly',
   } as Contributor;

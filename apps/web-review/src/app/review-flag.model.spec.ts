@@ -80,8 +80,11 @@ describe('canApplyAlias', () => {
 });
 
 describe('withAlias', () => {
-  it('replaces a plain string alias', () => {
-    expect(withAlias('Auntie', 'chron-1', 'Aunt')).toBe('Aunt');
+  it('keeps a legacy string as a fallback while targeting the chronicle', () => {
+    expect(withAlias('Auntie', 'chron-1', 'Aunt')).toEqual({
+      '*': 'Auntie',
+      'chron-1': 'Aunt',
+    });
   });
 
   it('merges into a per-chronicle map', () => {
@@ -91,8 +94,8 @@ describe('withAlias', () => {
     });
   });
 
-  it('creates a map entry when no alias exists yet', () => {
-    expect(withAlias(undefined, 'chron-1', 'Aunt')).toBe('Aunt');
+  it('creates a per-chronicle map entry when no alias exists yet', () => {
+    expect(withAlias(undefined, 'chron-1', 'Aunt')).toEqual({ 'chron-1': 'Aunt' });
   });
 });
 
@@ -102,7 +105,7 @@ describe('aliasForChronicle', () => {
     expect(aliasForChronicle({ 'chron-1': 'Auntie' }, 'chron-2')).toBeUndefined();
   });
 
-  it('passes a plain string through', () => {
+  it('falls back to the legacy alias for other chronicles', () => {
     expect(aliasForChronicle('Auntie', 'chron-1')).toBe('Auntie');
   });
 

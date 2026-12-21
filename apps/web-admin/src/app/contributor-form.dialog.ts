@@ -8,8 +8,12 @@ import { MatSelectModule } from '@angular/material/select';
 import {
   CADENCE_OPTIONS,
   isValidAlias,
+  normalizeDisplayAlias,
+  resolveDisplayAlias,
+  withAlias,
   type Cadence,
   type Contributor,
+  type ContributorDisplayAlias,
   type Role,
 } from '@memorywell/ts-lib-domain';
 import { DIALOG_FORM_STYLES } from '@memorywell/web-lib-ui';
@@ -18,13 +22,14 @@ import { ROLE_OPTIONS } from './admin-dialog.shared';
 export interface ContributorFormPayload {
   name: string;
   canonicalRelation: string;
-  displayAlias: string;
+  displayAlias: ContributorDisplayAlias;
   role: Role;
   cadence: Cadence;
 }
 
 export interface ContributorDialogData {
   contributor?: Contributor;
+  chronicleId?: string;
 }
 
 @Component({
@@ -107,7 +112,7 @@ export class ContributorFormDialogComponent {
   readonly error = signal<string | null>(null);
   name = this.data.contributor?.name ?? '';
   canonicalRelation = this.data.contributor?.canonicalRelation ?? '';
-  displayAlias = this.data.contributor?.displayAlias ?? '';
+  displayAlias = resolveDisplayAlias(this.data.contributor?.displayAlias, this.data.chronicleId);
   role: Role = this.data.contributor?.role ?? 'Full Contributor';
   cadence: Cadence = this.data.contributor?.cadence ?? 'monthly';
 
@@ -119,10 +124,12 @@ export class ContributorFormDialogComponent {
       this.error.set('Enter a name, relationship, and valid display alias.');
       return;
     }
+    const existingAliases = normalizeDisplayAlias(this.data.contributor?.displayAlias);
+    const targetChronicleId = this.data.chronicleId ?? Object.keys(existingAliases)[0] ?? undefined;
     this.dialogRef.close({
       name,
       canonicalRelation,
-      displayAlias,
+      displayAlias: withAlias(this.data.contributor?.displayAlias, targetChronicleId, displayAlias),
       role: this.role,
       cadence: this.cadence,
     });

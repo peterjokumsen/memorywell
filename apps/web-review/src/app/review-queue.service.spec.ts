@@ -68,10 +68,10 @@ describe('ReviewQueueService', () => {
 
   it('prefers explicit context over the document fields', async () => {
     vi.spyOn(defaultBffClient, 'listContributors').mockResolvedValue([
-      { id: 'contrib-1', displayAlias: 'Auntie' } as Contributor,
+      { id: 'contrib-1', displayAlias: { 'chron-1': 'Auntie' } } as unknown as Contributor,
     ]);
-    vi.spyOn(defaultBffClient, 'patch').mockResolvedValue({});
-    const create = vi.spyOn(defaultBffClient, 'create').mockResolvedValue({ id: 'history-1' });
+    const patch = vi.spyOn(defaultBffClient, 'patch').mockResolvedValue({});
+    vi.spyOn(defaultBffClient, 'create').mockResolvedValue({ id: 'history-1' });
     vi.spyOn(defaultBffClient, 'updateFlagStatus').mockResolvedValue({
       ...aliasFlag,
       status: 'approved',
@@ -80,15 +80,14 @@ describe('ReviewQueueService', () => {
     await service.applyAlias(aliasFlag, { householdId: 'hh-9', chronicleId: 'chron-9' });
 
     expect(defaultBffClient.listContributors).toHaveBeenCalledWith('hh-9');
-    expect(create).toHaveBeenCalledWith(
-      'alias-history',
-      expect.objectContaining({ chronicleId: 'chron-9', householdId: 'hh-9' }),
-    );
+    expect(patch).toHaveBeenCalledWith('contributors', 'contrib-1', {
+      displayAlias: { 'chron-1': 'Auntie', 'chron-9': 'Aunt' },
+    });
   });
 
   it('rolls back the contributor and deletes the history entry when the flag write fails', async () => {
     vi.spyOn(defaultBffClient, 'listContributors').mockResolvedValue([
-      { id: 'contrib-1', displayAlias: 'Auntie' } as Contributor,
+      { id: 'contrib-1', displayAlias: { 'chron-1': 'Auntie' } } as unknown as Contributor,
     ]);
     const patch = vi.spyOn(defaultBffClient, 'patch').mockResolvedValue({});
     vi.spyOn(defaultBffClient, 'create').mockResolvedValue({ id: 'history-1' });
@@ -102,13 +101,13 @@ describe('ReviewQueueService', () => {
 
     expect(remove).toHaveBeenCalledWith('alias-history', 'history-1');
     expect(patch).toHaveBeenLastCalledWith('contributors', 'contrib-1', {
-      displayAlias: 'Auntie',
+      displayAlias: { 'chron-1': 'Auntie' },
     });
   });
 
   it('reports a partial rollback failure', async () => {
     vi.spyOn(defaultBffClient, 'listContributors').mockResolvedValue([
-      { id: 'contrib-1', displayAlias: 'Auntie' } as Contributor,
+      { id: 'contrib-1', displayAlias: { 'chron-1': 'Auntie' } } as unknown as Contributor,
     ]);
     vi.spyOn(defaultBffClient, 'patch').mockResolvedValue({});
     vi.spyOn(defaultBffClient, 'create').mockResolvedValue({ id: 'history-1' });
@@ -118,6 +117,14 @@ describe('ReviewQueueService', () => {
     await expect(service.applyAlias(aliasFlag)).rejects.toThrow(
       'Some changes could not be rolled back',
     );
+  });
+
+  it('rejects when the target chronicle is missing', async () => {
+    const list = vi.spyOn(defaultBffClient, 'listContributors').mockResolvedValue([]);
+    await expect(service.applyAlias({ ...aliasFlag, chronicleId: undefined })).rejects.toThrow(
+      'missing the target chronicle',
+    );
+    expect(list).not.toHaveBeenCalled();
   });
 
   it('aborts without writes when the contributor cannot be found', async () => {

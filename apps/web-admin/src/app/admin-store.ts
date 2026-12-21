@@ -1,6 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import type { ChildChronicle, Contributor, Household, Invite } from '@memorywell/ts-lib-domain';
+import { displayAliasLabel } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from '@memorywell/web-lib-auth';
 import type { FeedbackState } from '@memorywell/web-lib-ui';
 import { AdminApiService } from './admin-api.service';
@@ -15,6 +16,7 @@ export class AdminStore {
   readonly households = this.session.households;
   readonly activeHousehold = this.session.activeHousehold;
   readonly activeHouseholdId = this.session.activeHouseholdId;
+  readonly activeChronicleId = this.session.activeChronicleId;
   readonly chronicles = signal<ChildChronicle[]>([]);
   readonly contributors = signal<Contributor[]>([]);
   readonly invites = signal<Invite[]>([]);
@@ -134,12 +136,16 @@ export class AdminStore {
       this.fail('Select a household before adding a contributor.');
       return;
     }
-    const payload = await this.dialogs.openContributorDialog();
+    const chronicleId = this.activeChronicleId() ?? undefined;
+    const payload = await this.dialogs.openContributorDialog(undefined, chronicleId);
     if (!payload) return;
     await this.runAction(async () => {
       const created = await this.api.createContributor(householdId, payload);
       await this.refreshContributors(householdId);
-      this.succeed(`Added contributor "${created.displayAlias ?? payload.displayAlias}".`);
+      const label =
+        displayAliasLabel(created.displayAlias, chronicleId) ||
+        displayAliasLabel(payload.displayAlias, chronicleId);
+      this.succeed(`Added contributor "${label}".`);
     }, 'We could not add the contributor. Please try again.');
   }
 
@@ -150,12 +156,16 @@ export class AdminStore {
       this.fail('Select a household before editing a contributor.');
       return;
     }
-    const payload = await this.dialogs.openContributorDialog(contributor);
+    const chronicleId = this.activeChronicleId() ?? undefined;
+    const payload = await this.dialogs.openContributorDialog(contributor, chronicleId);
     if (!payload) return;
     await this.runAction(async () => {
       const updated = await this.api.updateContributor(contributor.id, payload);
       await this.refreshContributors(householdId);
-      this.succeed(`Updated contributor "${updated.displayAlias ?? payload.displayAlias}".`);
+      const label =
+        displayAliasLabel(updated.displayAlias, chronicleId) ||
+        displayAliasLabel(payload.displayAlias, chronicleId);
+      this.succeed(`Updated contributor "${label}".`);
     }, 'We could not update the contributor. Please try again.');
   }
 
