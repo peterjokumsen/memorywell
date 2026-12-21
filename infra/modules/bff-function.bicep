@@ -13,6 +13,7 @@ param appInsightsConnectionString string = ''
 param corsAllowedOrigins string = ''
 param keyVaultUri string
 param postgresConnKey string
+param eventGridDomainEndpoint string = ''
 
 var planName = 'plan-bff-${inputs.global.baseName}-${inputs.global.environment}'
 var appName = 'bff-${inputs.global.baseName}-${inputs.global.environment}'
@@ -25,6 +26,8 @@ var baseAppSettings = [
   { name: 'CosmosDBConnection__credential', value: 'managedidentity' }
   { name: 'CosmosDBConnection__clientId', value: identityClientId }
   { name: 'CosmosDB_name', value: cosmosDatabase }
+  { name: 'AZURE_CLIENT_ID', value: identityClientId }
+  { name: 'EVENT_GRID_DOMAIN_ENDPOINT', value: eventGridDomainEndpoint }
   { name: 'CORS_ALLOWED_ORIGINS', value: corsAllowedOrigins }
   {
     name: 'POSTGRES_CONNECTION_STRING'

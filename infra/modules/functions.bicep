@@ -17,6 +17,7 @@ param appInsightsConnectionString string = ''
 param corsAllowedOrigins string = ''
 param keyVaultUri string
 param postgresConnKey string
+param eventGridDomainEndpoint string = ''
 
 var planName = 'plan-${inputs.global.baseName}-${inputs.global.environment}'
 var appName = 'func-${inputs.global.baseName}-${inputs.global.environment}'
@@ -36,6 +37,8 @@ var baseAppSettings = [
   }
   { name: 'ServiceBusConnection__credential', value: 'managedidentity' }
   { name: 'ServiceBusConnection__clientId', value: identityClientId }
+  { name: 'AZURE_CLIENT_ID', value: identityClientId }
+  { name: 'EVENT_GRID_DOMAIN_ENDPOINT', value: eventGridDomainEndpoint }
   { name: 'CORS_ALLOWED_ORIGINS', value: corsAllowedOrigins }
   {
     name: 'POSTGRES_CONNECTION_STRING'

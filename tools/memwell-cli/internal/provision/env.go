@@ -7,6 +7,7 @@ import (
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
 )
 
 // ensureResourceGroup reports the group state and creates it when absent.
@@ -122,11 +123,11 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	depName := opts.deploymentName(ctx) + "-databases"
 	outputs := opts.loadOutputs()
 	if opts.Action == actionWhatIf {
-		if missing := opts.missingWhatIfOutputs(outputs, []string{"foundation.identityPrincipalId"}); len(missing) > 0 {
+		if missing := opts.missingWhatIfOutputs(outputs, []string{outputFoundationIdentityPrincipalID}); len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
 		}
 	}
-	fid := outputs.GetString("foundation.identityPrincipalId")
+	fid := outputs.GetString(outputFoundationIdentityPrincipalID)
 
 	opts.runAzAccountSet(ctx)
 	clientIP := opts.curlClientIP(ctx)
@@ -178,7 +179,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			outputFoundationIdentityID,
-			"foundation.identityClientId",
+			outputFoundationIdentityClientID,
 			"foundation.storageAccountName",
 			"foundation.deploymentContainerName",
 			"foundation.bffDeploymentContainerName",
@@ -199,11 +200,12 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		"cosmosAccountEndpoint="+outputs.GetString(outputDatabasesCosmosAccountEndpoint),
 		paramCosmosDatabase+outputs.GetString(outputDatabasesCosmosDatabaseName),
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
-		"identityClientId="+outputs.GetString("foundation.identityClientId"),
+		"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
 		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
 		"postgresConnKey="+opts.postgresKeyName(),
+		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
 	)...)
 	if rc != 0 {
 		return rc
@@ -232,7 +234,8 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-eventgrid")
 	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "eventgrid.bicep"))
-	if opts.Action == "create" && opts.shouldSkip(ctx, "env:eventgrid", fingerprint) {
+	if opts.Action == "create" && opts.shouldSkip(ctx, "env:eventgrid", fingerprint) &&
+		opts.refreshCachedOutputs(ctx, "eventgrid", opts.saveEventGridOutputs) {
 		return 0
 	}
 	opts.Log.Step("Provisioning eventgrid...")
@@ -240,10 +243,11 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	outputs := opts.loadOutputs()
 	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
+			outputFoundationIdentityPrincipalID,
 			"foundation.storageAccountId",
 			"foundation.dlqContainerName",
-			"functions.functionAppName",
-			"functions.eventHandlerBaseUrl",
+			outputFunctionsFunctionAppName,
+			outputFunctionsEventHandlerBaseUrl,
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -251,26 +255,16 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	}
 
 	opts.runAzAccountSet(ctx)
-	functionKey := "what-if"
-	if opts.Action != actionWhatIf {
-		keyResult := opts.Az.Capture(ctx, az.AZ(
-			"functionapp", "keys", "list",
-			flagName, outputs.GetString("functions.functionAppName"),
-			"--resource-group", cfg.RGName,
-			"--query", "functionKeys.default",
-			"-o", "tsv",
-		), false)
-		functionKey = trim(keyResult.Stdout)
-		if functionKey == "" {
-			opts.Log.Error("Could not read the Function App event handler key.")
-			return 1
-		}
+	functionKey, rc := opts.eventGridFunctionKey(ctx, outputs)
+	if rc != 0 {
+		return rc
 	}
 
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "eventgrid.bicep",
+	rc = opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "eventgrid.bicep",
+		"identityPrincipalId="+outputs.GetString(outputFoundationIdentityPrincipalID),
 		"storageAccountId="+outputs.GetString("foundation.storageAccountId"),
 		"dlqContainerName="+outputs.GetString("foundation.dlqContainerName"),
-		"functionHandlerBaseUrl="+outputs.GetString("functions.eventHandlerBaseUrl"),
+		"functionHandlerBaseUrl="+outputs.GetString(outputFunctionsEventHandlerBaseUrl),
 		"functionKey="+functionKey,
 		"deployEventSubscriptions=true",
 	)...)
@@ -284,11 +278,55 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 		opts.Log.Info("Event Grid what-if completed.")
 		return 0
 	}
+	if opts.saveEventGridOutputs(ctx, depName, false) != 0 {
+		return 1
+	}
+	outputs = opts.loadOutputs()
+	if opts.Action == "create" {
+		opts.updateEventGridAppSettings(ctx, outputs)
+	}
 	opts.Log.Success("Event Grid provisioned.")
 	if opts.Action == "create" {
 		opts.recordSuccess("env:eventgrid", fingerprint)
 	}
 	return 0
+}
+
+func (o *Options) eventGridFunctionKey(ctx context.Context, outputs *config.Outputs) (string, int) {
+	if o.Action == actionWhatIf {
+		return "what-if", 0
+	}
+	keyResult := o.Az.Capture(ctx, az.AZ(
+		"functionapp", "keys", "list",
+		flagName, outputs.GetString(outputFunctionsFunctionAppName),
+		"--resource-group", o.Config.RGName,
+		"--query", "functionKeys.default",
+		"-o", "tsv",
+	), false)
+	functionKey := trim(keyResult.Stdout)
+	if functionKey == "" {
+		o.Log.Error("Could not read the Function App event handler key.")
+		return "", 1
+	}
+	return functionKey, 0
+}
+
+func (o *Options) updateEventGridAppSettings(ctx context.Context, outputs *config.Outputs) {
+	domainEndpoint := outputs.GetString(outputEventGridDomainEndpoint)
+	for _, appName := range []string{
+		outputs.GetString(outputFunctionsFunctionAppName),
+		outputs.GetString("bff.functionAppName"),
+	} {
+		if appName == "" {
+			continue
+		}
+		o.Az.Run(ctx, az.AZ(
+			"functionapp", "config", "appsettings", "set",
+			"--name", appName,
+			"--resource-group", o.Config.RGName,
+			"--settings", "EVENT_GRID_DOMAIN_ENDPOINT="+domainEndpoint,
+		))
+	}
 }
 
 // ProvisionContainerApp deploys the API Container App.
@@ -307,6 +345,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			outputFoundationIdentityID,
+			outputFoundationIdentityClientID,
 			"foundation.monitorCustomerId",
 			"foundation.monitorWorkspaceId",
 			"foundation.monitorApiVersion",
@@ -328,6 +367,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "containerapp.bicep",
 		"acrLoginServer="+cfg.SharedACRName+".azurecr.io",
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
+		"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
 		"monitorCustomerId="+outputs.GetString("foundation.monitorCustomerId"),
 		"monitorWorkspaceId="+outputs.GetString("foundation.monitorWorkspaceId"),
 		"monitorApiVersion="+outputs.GetString("foundation.monitorApiVersion"),
@@ -338,6 +378,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 		"postgresConnKey="+opts.postgresKeyName(),
 		"containerImage="+image,
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
+		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
 	)...)
 	if rc != 0 {
 		return rc

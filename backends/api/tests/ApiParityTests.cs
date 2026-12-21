@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using MemoryWell.Core.Agents;
+using MemoryWell.Core.Events;
 using MemoryWell.Api.Services;
 using MemoryWell.Core.Security;
 using Microsoft.AspNetCore.Http;
@@ -16,6 +17,7 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     private static readonly string[] PromptMemories = ["First steps"];
     private readonly WebApplicationFactory<Program> _factory;
     private readonly WebApplicationFactory<Program> _unauthenticatedFactory;
+    private readonly RecordingEventPublisher _events = new();
 
     public ApiParityTests(WebApplicationFactory<Program> factory)
     {
@@ -24,6 +26,7 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
             {
                 services.AddSingleton<IChatCompletionClient, StubChatCompletionClient>();
                 services.AddSingleton<IEmbeddingClient, StubEmbeddingClient>();
+                services.AddSingleton<IEventPublisher>(_events);
             }));
         _factory = _unauthenticatedFactory.WithWebHostBuilder(builder =>
             builder.UseSetting("CORS_ALLOWED_ORIGINS", "https://family.example"));
@@ -111,6 +114,8 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
         using var client = AuthenticatedClient(_factory, "Owner");
         using var content = new MultipartFormDataContent();
         content.Add(new ByteArrayContent("hello"u8.ToArray()), "file", "a.txt");
+        content.Add(new StringContent("memo-1"), "memory_id");
+        content.Add(new StringContent("chron-1"), "chronicle_id");
 
         var response = await client.PostAsync("/uploads", content);
 
@@ -119,6 +124,12 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
         Assert.Equal("a.txt", result.GetProperty("filename").GetString());
         Assert.Equal(5, result.GetProperty("size").GetInt32());
         Assert.Equal("queued", result.GetProperty("status").GetString());
+        var eventId = result.GetProperty("event_id").GetString();
+        var voiceEvent = Assert.Single(_events.Events, item => item.EventType == "voice.received" && item.Id == eventId);
+        Assert.Equal("uploads/memo-1", voiceEvent.Subject);
+        Assert.Equal("a.txt", voiceEvent.Data["filename"]);
+        Assert.Equal(5L, voiceEvent.Data["size"]);
+        Assert.Equal("chron-1", voiceEvent.Data["chronicle_id"]);
     }
 
     [Fact]

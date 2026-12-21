@@ -67,6 +67,7 @@ func provisioningHandler(cmd az.Command) az.Result {
 			{"name":"mw-d-latest-foundation","base":"mw","env":"dev"},
 			{"name":"mw-d-latest-databases","base":"mw","env":"dev"},
 			{"name":"mw-d-latest-functions","base":"mw","env":"dev"},
+			{"name":"mw-d-latest-eventgrid","base":"mw","env":"dev"},
 			{"name":"mw-d-latest-containerapp","base":"mw","env":"dev"}
 		]`}
 	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "--query"):

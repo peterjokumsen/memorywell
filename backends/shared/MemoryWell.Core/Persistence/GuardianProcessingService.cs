@@ -55,21 +55,13 @@ public sealed class GuardianProcessingService(
             await documents.UpsertAsync("flags", flagDocument, cancellationToken);
             status = "flagged";
             await events.PublishAsync(
-                new DomainEvent(
-                    "memory.flagged",
-                    $"memories/{memory.Id}",
-                    new Dictionary<string, object?>
-                    {
-                        ["memory_id"] = memory.Id,
-                        ["flag_id"] = flagId,
-                        ["household_id"] = memory.HouseholdId,
-                        ["chronicle_id"] = memory.ChronicleId,
-                        ["contributor_id"] = memory.ContributorId,
-                        ["reason"] = flag.Reason,
-                        ["score"] = flag.Score,
-                        ["status"] = flag.Status,
-                    },
-                    Id: flagId),
+                Guardian.EmitMemoryFlagged(
+                    memory.Id,
+                    score,
+                    flagId,
+                    memory.HouseholdId,
+                    memory.ChronicleId,
+                    memory.ContributorId),
                 cancellationToken);
         }
 
@@ -135,7 +127,8 @@ public sealed class GuardianProcessingService(
                     ["household_id"] = memory.HouseholdId,
                     ["requested_alias"] = requestedAlias,
                     ["alias_at_write_time"] = memory.AliasAtWriteTime,
-                }),
+                },
+                Id: Uuid5.Create($"alias.requested|{memory.Id}|{requestedAlias}").ToString()),
             cancellationToken);
 
         IReadOnlyList<JObject> contributors;
@@ -199,8 +192,22 @@ public sealed class GuardianProcessingService(
             historyId,
             memory.ChronicleId,
             cancellationToken);
+        var aliasUpdatedId = Uuid5.Create(
+            $"alias.updated|{memory.ContributorId}|{memory.ChronicleId}|{requestedAlias}").ToString();
         if (existingHistory is not null)
+        {
+            await events.PublishAsync(
+                Guardian.ApplyAlias(
+                    memory.ContributorId,
+                    requestedAlias,
+                    memory.ChronicleId,
+                    existingHistory["previousAlias"]?.Value<string>() ?? ownCurrent,
+                    memory.HouseholdId,
+                    memory.Id) with
+                { Id = aliasUpdatedId },
+                cancellationToken);
             return new AliasProcessingResult(true, "ok", null, existingHistory);
+        }
 
         if (contributor is not null)
         {
@@ -223,18 +230,14 @@ public sealed class GuardianProcessingService(
         };
         await documents.UpsertAsync("aliasHistory", history, cancellationToken);
         await events.PublishAsync(
-            new DomainEvent(
-                "alias.updated",
-                $"contributors/{memory.ContributorId}/aliases/{memory.ChronicleId}",
-                new Dictionary<string, object?>
-                {
-                    ["memory_id"] = memory.Id,
-                    ["contributor_id"] = memory.ContributorId,
-                    ["chronicle_id"] = memory.ChronicleId,
-                    ["household_id"] = memory.HouseholdId,
-                    ["previous_alias"] = ownCurrent,
-                    ["display_alias"] = requestedAlias,
-                }),
+            Guardian.ApplyAlias(
+                memory.ContributorId,
+                requestedAlias,
+                memory.ChronicleId,
+                ownCurrent,
+                memory.HouseholdId,
+                memory.Id) with
+            { Id = aliasUpdatedId },
             cancellationToken);
         return new AliasProcessingResult(true, "ok", null, history);
     }

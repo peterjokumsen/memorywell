@@ -23,10 +23,10 @@ public sealed class NullEventPublisher(ILogger<NullEventPublisher>? logger = nul
 {
     public Task PublishAsync(DomainEvent domainEvent, CancellationToken cancellationToken = default)
     {
-        if (logger?.IsEnabled(LogLevel.Information) == true)
+        if (logger?.IsEnabled(LogLevel.Warning) == true)
         {
-            logger.LogInformation(
-                "domain event queued for local execution: type={EventType} subject={Subject}",
+            logger.LogWarning(
+                "Event Grid publisher is not configured; dropping domain event type={EventType} subject={Subject}",
                 domainEvent.EventType,
                 domainEvent.Subject);
         }

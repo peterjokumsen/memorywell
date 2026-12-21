@@ -61,6 +61,21 @@ public sealed class MemoryProcessingTests
         public IReadOnlyCollection<MemoryDocument> GetDocuments() => _inner.GetDocuments();
     }
 
+    private sealed class FlakyEventPublisher(int failures) : IEventPublisher
+    {
+        private int _attempts;
+        public List<DomainEvent> Events { get; } = [];
+
+        public Task PublishAsync(DomainEvent domainEvent, CancellationToken cancellationToken = default)
+        {
+            _attempts++;
+            if (_attempts <= failures)
+                throw new InvalidOperationException("transient publish failure");
+            Events.Add(domainEvent);
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed record Harness(
         InMemoryMemoryStore Store,
         InMemoryMemoryMirror Mirror,
@@ -136,7 +151,45 @@ public sealed class MemoryProcessingTests
         Assert.NotNull(stored);
         Assert.Equal(saved.Id, stored!.Id);
         Assert.Single(harness.Mirror.GetDocuments());
-        Assert.Contains(harness.Events.Events, item => item.EventType == "memory.recorded");
+        var recorded = Assert.Single(harness.Events.Events, item => item.EventType == "memory.recorded");
+        Assert.Equal(Uuid5.Create($"memory.recorded|{saved.Id}").ToString(), recorded.Id);
+    }
+
+    [Fact]
+    public async Task RepeatedProcessingUpsertsSameMemoryAndEventIdentity()
+    {
+        var harness = CreateHarness();
+        var request = new MemoryWriteRequest("c1", "u1", "Nana", "same memory");
+
+        var first = await harness.Processor.ProcessAsync(request);
+        var second = await harness.Processor.ProcessAsync(request);
+
+        Assert.Equal(first.Id, second.Id);
+        Assert.Single(await harness.Repository.ListAsync("c1"));
+        var recorded = harness.Events.Events.Where(item => item.EventType == "memory.recorded").ToArray();
+        Assert.Equal(2, recorded.Length);
+        Assert.All(recorded, item => Assert.Equal(Uuid5.Create($"memory.recorded|{first.Id}").ToString(), item.Id));
+    }
+
+    [Fact]
+    public async Task PublishFailureAfterPersistenceIsRetrySafe()
+    {
+        var store = new InMemoryMemoryStore();
+        var mirror = new InMemoryMemoryMirror();
+        var chat = new FakeChat(DefaultChat);
+        var embedding = new FakeEmbedding();
+        var repository = new MemoryRepository(store, mirror, attempts: 1, retryDelay: TimeSpan.Zero);
+        var events = new FlakyEventPublisher(failures: 1);
+        var processor = new MemoryProcessingService(repository, chat, embedding, guardian: null, events);
+        var request = new MemoryWriteRequest("c1", "u1", "Nana", "retryable memory");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => processor.ProcessAsync(request));
+        var afterFailure = Assert.Single(await repository.ListAsync("c1"));
+        var retried = await processor.ProcessAsync(request);
+
+        Assert.Equal(afterFailure.Id, retried.Id);
+        Assert.Single(await repository.ListAsync("c1"));
+        Assert.Single(events.Events);
     }
 
     [Fact]
@@ -239,7 +292,12 @@ public sealed class MemoryProcessingTests
         Assert.Equal("Nana", history[0]["newAlias"]?.Value<string>());
         var contributor = await harness.Documents.GetAsync("contributors", "contrib-1", "h1");
         Assert.Equal("Nana", contributor?["displayAlias"]?["c1"]?.Value<string>());
-        Assert.Contains(harness.Events.Events, item => item.EventType == "alias.updated");
+        var aliasEvents = harness.Events.Events.Where(item => item.EventType == "alias.updated").ToArray();
+        Assert.NotEmpty(aliasEvents);
+        Assert.All(aliasEvents, item =>
+            Assert.Equal(
+                Uuid5.Create($"alias.updated|contrib-1|c1|Nana").ToString(),
+                item.Id));
     }
 
     [Fact]

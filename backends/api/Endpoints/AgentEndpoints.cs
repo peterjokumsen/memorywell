@@ -1,6 +1,8 @@
 using System.Text.Json.Serialization;
 using MemoryWell.Api.Services;
 using MemoryWell.Core.Agents;
+using MemoryWell.Core.Events;
+using MemoryWell.Core.Persistence;
 
 namespace MemoryWell.Api.Endpoints;
 
@@ -89,6 +91,7 @@ public static class AgentEndpoints
 
     private static async Task<IResult> UploadFile(
         HttpRequest request,
+        IEventPublisher eventPublisher,
         CancellationToken cancellationToken)
     {
         if (!ApiAuthorization.CanWrite(request.HttpContext))
@@ -104,7 +107,24 @@ public static class AgentEndpoints
 
         await using var stream = file.OpenReadStream();
         var size = await CountBytesAsync(stream, cancellationToken);
-        return TypedResults.Ok(new { filename = file.FileName, size, status = "queued" });
+        var memoryId = form["memory_id"].FirstOrDefault() ?? Guid.NewGuid().ToString();
+        var eventId = Uuid5.Create($"voice.received|{memoryId}").ToString();
+        await eventPublisher.PublishAsync(
+            new DomainEvent(
+                "voice.received",
+                $"uploads/{memoryId}",
+                new Dictionary<string, object?>
+                {
+                    ["memory_id"] = memoryId,
+                    ["chronicle_id"] = form["chronicle_id"].FirstOrDefault(),
+                    ["contributor_id"] = form["contributor_id"].FirstOrDefault(),
+                    ["filename"] = file.FileName,
+                    ["size"] = size,
+                    ["content_type"] = file.ContentType,
+                },
+                Id: eventId),
+            cancellationToken);
+        return TypedResults.Ok(new { filename = file.FileName, size, status = "queued", event_id = eventId });
     }
 
     private static async Task<long> CountBytesAsync(Stream stream, CancellationToken cancellationToken)

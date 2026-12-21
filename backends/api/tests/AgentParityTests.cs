@@ -108,7 +108,8 @@ public sealed class AgentParityTests
         Assert.Equal((false, "empty"), Guardian.ValidateAlias(" ", new HashSet<string>()));
         Assert.Equal((false, "not-unique"), Guardian.ValidateAlias("Nana", new HashSet<string> { "Nana" }));
         Assert.Equal((false, "too-long"), Guardian.ValidateAlias(new string('x', 41), new HashSet<string>()));
-        Assert.Equal("memory.flagged", Guardian.EmitMemoryFlagged("id", flagged)["event"]);
+        Assert.Equal("memory.flagged", Guardian.EmitMemoryFlagged("id", flagged).EventType);
+        Assert.Equal("alias.updated", Guardian.ApplyAlias("u1", "Nana").EventType);
     }
 
     [Fact]

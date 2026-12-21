@@ -3,6 +3,7 @@ using MemoryWell.Core.Events;
 using MemoryWell.Core.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace MemoryWell.Core.Services;
 
@@ -18,7 +19,10 @@ public static class MemoryWellServiceRegistration
         services.AddSingleton(configuration);
         services.AddSingleton<IChatCompletionClient>(_ => new AzureOpenAiChatCompletionClient(configuration));
         services.AddSingleton<IEmbeddingClient>(_ => new AzureOpenAiEmbeddingClient(configuration));
-        services.AddSingleton<IEventPublisher, NullEventPublisher>();
+        services.AddSingleton<EventGridEventPublisher>();
+        services.AddSingleton<IEventPublisher>(sp => new ConfigurableEventPublisher(
+            sp.GetRequiredService<EventGridEventPublisher>(),
+            new NullEventPublisher(sp.GetService<ILogger<NullEventPublisher>>())));
         services.AddSingleton<IServiceBusPublisher, AzureServiceBusPublisher>();
 
         services.AddSingleton<IMemoryStore>(sp =>
@@ -37,6 +41,7 @@ public static class MemoryWellServiceRegistration
         services.AddSingleton<MemoryChangeFeedProcessor>();
         services.AddSingleton<GuardianMessageHandler>();
         services.AddSingleton<MemoryDigestHandler>();
+        services.AddSingleton<CadenceEventService>();
         services.AddSingleton<CadencePromptService>();
         services.AddSingleton<EventGridHandlerService>();
         return services;
