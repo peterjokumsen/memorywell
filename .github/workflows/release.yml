@@ -54,6 +54,7 @@ jobs:
 
           ARGS=(pnpm exec nx release)
           if ! git tag --list | grep -q .; then
+            ARGS+=(0.1.0)
             ARGS+=(--first-release)
           fi
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.dry-run || 'false' }}" = "true" ]; then
