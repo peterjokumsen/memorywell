@@ -15,6 +15,11 @@ param postgresClientIp string
 @secure()
 param postgresAdministratorPassword string
 param developerPrincipalObjectId string = ''
+@allowed(['serverless', 'provisioned'])
+param cosmosMode string = 'serverless'
+param enableFreeTier bool = false
+@minValue(400)
+param cosmosSharedThroughput int = 400
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -47,7 +52,13 @@ module keyVault './modules/key-vault.bicep' = {
 module cosmos './modules/cosmos.bicep' = {
   name: '${deployment().name}-cosmos'
   scope: rg
-  params: { inputs: inputs, identityPrincipalIds: identityPrincipalIds }
+  params: {
+    inputs: inputs
+    identityPrincipalIds: identityPrincipalIds
+    cosmosMode: cosmosMode
+    enableFreeTier: enableFreeTier
+    sharedThroughput: cosmosSharedThroughput
+  }
 }
 
 module postgres './modules/postgres.bicep' = {
@@ -66,3 +77,6 @@ output keyVaultUri string = keyVault.outputs.keyVaultUri
 output cosmosAccountEndpoint string = cosmos.outputs.accountEndpoint
 output cosmosDatabaseName string = cosmos.outputs.databaseName
 output postgresServerName string = postgres.outputs.serverName
+output cosmosMode string = cosmos.outputs.mode
+output cosmosFreeTierEnabled bool = cosmos.outputs.freeTierEnabled
+output cosmosSharedThroughput int = cosmos.outputs.sharedThroughput

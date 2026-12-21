@@ -129,6 +129,10 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	}
 	fid := outputs.GetString(outputFoundationIdentityPrincipalID)
 
+	if err := cfg.ValidateCosmos(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
 	opts.runAzAccountSet(ctx)
 	clientIP := opts.curlClientIP(ctx)
 
@@ -136,6 +140,9 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		"keyVaultName="+cfg.VaultName,
 		"cosmosAccountName="+cfg.CosmosAccountName,
 		paramCosmosDatabase+cfg.CosmosDatabase,
+		"cosmosMode="+cfg.CosmosMode,
+		fmt.Sprintf("enableFreeTier=%t", cfg.CosmosFreeTier),
+		fmt.Sprintf("cosmosSharedThroughput=%d", cfg.CosmosSharedThroughput),
 		"postgresKeyName="+opts.postgresKeyName(),
 		"postgresClientIp="+clientIP,
 		"postgresAdministratorPassword="+cfg.PostgresAdminPassword,
