@@ -10,6 +10,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -285,11 +286,11 @@ func readOptionalAt(ctx context.Context, opts Options, ref, path string) (string
 }
 
 func publishTagAndRelease(ctx context.Context, opts Options, tag, headSHA, notes string) error {
-	localTag, err := output(ctx, opts, "git", "tag", "--list", "--exact-match", tag)
+	localTags, err := output(ctx, opts, "git", "tag", "--list", tag)
 	if err != nil {
 		return err
 	}
-	localExists := strings.TrimSpace(localTag) != ""
+	localExists := slices.Contains(strings.Fields(localTags), tag)
 	if localExists {
 		localTarget, err := resolveCommit(ctx, opts, tag)
 		if err != nil {

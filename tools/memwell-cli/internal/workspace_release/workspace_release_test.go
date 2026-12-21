@@ -129,7 +129,7 @@ func TestPublishDryRunDoesNotMutateTagsOrGitHub(t *testing.T) {
 	runner.handle("git", []string{"show", "base:backends/api/package.json"}, Result{Stdout: `{"version":"0.0.0"}`})
 	runner.handle("git", []string{"show", "head:backends/api/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
 	runner.handle("git", []string{"show", "head:backends/api/CHANGELOG.md"}, Result{Stdout: "## 0.1.0 (2026-12-21)\n\n- Release.\n"})
-	runner.handle("git", []string{"tag", "--list", "--exact-match", "MemoryWell.Api@0.1.0"}, Result{})
+	runner.handle("git", []string{"tag", "--list", "MemoryWell.Api@0.1.0"}, Result{})
 	runner.handle("git", []string{"ls-remote", "origin", "refs/tags/MemoryWell.Api@0.1.0", "refs/tags/MemoryWell.Api@0.1.0^{}"}, Result{})
 
 	var out bytes.Buffer
@@ -173,7 +173,7 @@ func TestPublishCreatesTagAndReleaseAfterMerge(t *testing.T) {
 	runner.handle("git", []string{"show", "base:backends/api/package.json"}, Result{Stdout: `{"version":"0.0.0"}`})
 	runner.handle("git", []string{"show", "head:backends/api/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
 	runner.handle("git", []string{"show", "head:backends/api/CHANGELOG.md"}, Result{Stdout: "## 0.1.0 (2026-12-21)\n\n- Release notes.\n"})
-	runner.handle("git", []string{"tag", "--list", "--exact-match", "MemoryWell.Api@0.1.0"}, Result{})
+	runner.handle("git", []string{"tag", "--list", "MemoryWell.Api@0.1.0"}, Result{})
 	runner.handle("git", []string{"ls-remote", "origin", "refs/tags/MemoryWell.Api@0.1.0", "refs/tags/MemoryWell.Api@0.1.0^{}"}, Result{})
 	runner.handle("git", []string{"tag", "MemoryWell.Api@0.1.0", "head"}, Result{})
 	runner.handle("git", []string{"push", "origin", "refs/tags/MemoryWell.Api@0.1.0"}, Result{})
@@ -228,7 +228,7 @@ func TestPublishRejectsTagPointingAtAnotherCommit(t *testing.T) {
 	runner.handle("git", []string{"show", "base:backends/api/package.json"}, Result{Stdout: `{"version":"0.0.0"}`})
 	runner.handle("git", []string{"show", "head:backends/api/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
 	runner.handle("git", []string{"show", "head:backends/api/CHANGELOG.md"}, Result{Stdout: "## 0.1.0 (2026-12-21)\n\n- Release.\n"})
-	runner.handle("git", []string{"tag", "--list", "--exact-match", "MemoryWell.Api@0.1.0"}, Result{})
+	runner.handle("git", []string{"tag", "--list", "MemoryWell.Api@0.1.0"}, Result{})
 	runner.handle("git", []string{"ls-remote", "origin", "refs/tags/MemoryWell.Api@0.1.0", "refs/tags/MemoryWell.Api@0.1.0^{}"}, Result{
 		Stdout: "other\trefs/tags/MemoryWell.Api@0.1.0\n",
 	})
@@ -242,6 +242,94 @@ func TestPublishRejectsTagPointingAtAnotherCommit(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "already points to other") {
 		t.Fatalf("Publish() error = %v", err)
+	}
+}
+
+func TestPublishRetriesWhenLocalTagAlreadyPointsAtHead(t *testing.T) {
+	runner := newFakeRunner()
+	apiGraph, _ := json.Marshal(map[string]any{
+		"graph": map[string]any{
+			"nodes": map[string]any{
+				"MemoryWell.Api": map[string]any{
+					"data": map[string]any{"root": "backends/api"},
+				},
+			},
+		},
+	})
+	runner.handle("pnpm", []string{"exec", "nx", "graph", "--print"}, Result{Stdout: string(apiGraph)})
+	runner.handle("git", []string{"rev-parse", "--verify", "base^{commit}"}, Result{Stdout: "base\n"})
+	runner.handle("git", []string{"rev-parse", "--verify", "head^{commit}"}, Result{Stdout: "head\n"})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "head", "--", "backends/api/package.json"}, Result{Stdout: "backends/api/package.json\n"})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "base", "--", "backends/api/package.json"}, Result{Stdout: "backends/api/package.json\n"})
+	runner.handle("git", []string{"show", "base:backends/api/package.json"}, Result{Stdout: `{"version":"0.0.0"}`})
+	runner.handle("git", []string{"show", "head:backends/api/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
+	runner.handle("git", []string{"show", "head:backends/api/CHANGELOG.md"}, Result{Stdout: "## 0.1.0 (2026-12-21)\n\n- Release.\n"})
+	runner.handle("git", []string{"tag", "--list", "MemoryWell.Api@0.1.0"}, Result{Stdout: "MemoryWell.Api@0.1.0\n"})
+	runner.handle("git", []string{"rev-parse", "--verify", "MemoryWell.Api@0.1.0^{commit}"}, Result{Stdout: "head\n"})
+	runner.handle("git", []string{"ls-remote", "origin", "refs/tags/MemoryWell.Api@0.1.0", "refs/tags/MemoryWell.Api@0.1.0^{}"}, Result{Stdout: "head\trefs/tags/MemoryWell.Api@0.1.0\n"})
+	runner.handle("gh", []string{"release", "view", "MemoryWell.Api@0.1.0"}, Result{})
+
+	var out bytes.Buffer
+	err := Publish(context.Background(), Options{
+		Root:    "/repo",
+		BaseSHA: "base",
+		HeadSHA: "head",
+		Out:     &out,
+		Runner:  runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range runner.commands {
+		if command.Name == "git" && mutatesTags(command.Args) {
+			t.Errorf("retry mutated existing tag: %#v", command)
+		}
+	}
+	if !strings.Contains(out.String(), "GitHub Release already exists") {
+		t.Errorf("output = %q", out.String())
+	}
+}
+
+func TestPublishIgnoresLocalTagsThatOnlyGlobMatch(t *testing.T) {
+	runner := newFakeRunner()
+	apiGraph, _ := json.Marshal(map[string]any{
+		"graph": map[string]any{
+			"nodes": map[string]any{
+				"MemoryWell.Api": map[string]any{
+					"data": map[string]any{"root": "backends/api"},
+				},
+			},
+		},
+	})
+	runner.handle("pnpm", []string{"exec", "nx", "graph", "--print"}, Result{Stdout: string(apiGraph)})
+	runner.handle("git", []string{"rev-parse", "--verify", "base^{commit}"}, Result{Stdout: "base\n"})
+	runner.handle("git", []string{"rev-parse", "--verify", "head^{commit}"}, Result{Stdout: "head\n"})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "head", "--", "backends/api/package.json"}, Result{Stdout: "backends/api/package.json\n"})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "base", "--", "backends/api/package.json"}, Result{Stdout: "backends/api/package.json\n"})
+	runner.handle("git", []string{"show", "base:backends/api/package.json"}, Result{Stdout: `{"version":"0.0.0"}`})
+	runner.handle("git", []string{"show", "head:backends/api/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
+	runner.handle("git", []string{"show", "head:backends/api/CHANGELOG.md"}, Result{Stdout: "## 0.1.0 (2026-12-21)\n\n- Release.\n"})
+	runner.handle("git", []string{"tag", "--list", "MemoryWell.Api@0.1.0"}, Result{Stdout: "MemoryWell.Api@0.1.0-rc.1\n"})
+	runner.handle("git", []string{"ls-remote", "origin", "refs/tags/MemoryWell.Api@0.1.0", "refs/tags/MemoryWell.Api@0.1.0^{}"}, Result{})
+	runner.handle("git", []string{"tag", "MemoryWell.Api@0.1.0", "head"}, Result{})
+	runner.handle("git", []string{"push", "origin", "refs/tags/MemoryWell.Api@0.1.0"}, Result{})
+	runner.handle("gh", []string{"release", "view", "MemoryWell.Api@0.1.0"}, Result{ExitCode: 1, Stderr: "HTTP 404: Not Found"})
+	runner.handle("gh", []string{
+		"release", "create", "MemoryWell.Api@0.1.0",
+		"--title", "MemoryWell.Api@0.1.0",
+		"--notes-file", "-",
+		"--target", "head",
+	}, Result{})
+
+	err := Publish(context.Background(), Options{
+		Root:    "/repo",
+		BaseSHA: "base",
+		HeadSHA: "head",
+		Out:     &bytes.Buffer{},
+		Runner:  runner,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -417,7 +505,7 @@ func newSingleProjectRunner() *fakeRunner {
 	runner.handle("git", []string{"show", "base:backends/api/package.json"}, Result{Stdout: `{"version":"0.0.0"}`})
 	runner.handle("git", []string{"show", "head:backends/api/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
 	runner.handle("git", []string{"show", "head:backends/api/CHANGELOG.md"}, Result{Stdout: "## 0.1.0 (2026-12-21)\n\n- Release.\n"})
-	runner.handle("git", []string{"tag", "--list", "--exact-match", "MemoryWell.Api@0.1.0"}, Result{})
+	runner.handle("git", []string{"tag", "--list", "MemoryWell.Api@0.1.0"}, Result{})
 	return runner
 }
 
