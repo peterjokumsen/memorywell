@@ -78,8 +78,7 @@ export function groupEntries(entries: readonly ScreenshotManifestEntry[]): Repor
   for (const entry of sorted) {
     const current = groups.at(-1);
     if (
-      current &&
-      current.platform === entry.platform &&
+      current?.platform === entry.platform &&
       current.app === entry.app &&
       current.device === entry.device
     ) {
@@ -97,7 +96,8 @@ export function groupEntries(entries: readonly ScreenshotManifestEntry[]): Repor
 }
 
 export function filterOptions(entries: readonly ScreenshotManifestEntry[]): FilterOptions {
-  const unique = (values: Iterable<string>): string[] => [...new Set(values)].sort();
+  const unique = (values: Iterable<string>): string[] =>
+    [...new Set(values)].sort((left, right) => left.localeCompare(right));
   return {
     platforms: unique(entries.map((entry) => entry.platform)),
     apps: unique(entries.map((entry) => entry.app)),

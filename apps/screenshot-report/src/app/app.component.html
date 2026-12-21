@@ -33,7 +33,7 @@
   </header>
 
   @if (loading()) {
-    <p class="state-message" role="status">Loading screenshot report…</p>
+    <output class="state-message">Loading screenshot report…</output>
   } @else if (error()) {
     <div class="state-message error-message" role="alert">
       <h2>Unable to load the screenshot report</h2>
@@ -254,21 +254,20 @@
   }
 
   @if (selectedImage(); as image) {
-    <div
-      class="lightbox"
-      data-testid="lightbox"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Full-size screenshot"
-      (click)="closeImage()"
-    >
-      <div class="lightbox-content" (click)="$event.stopPropagation()">
+    <dialog open class="lightbox" data-testid="lightbox" aria-label="Full-size screenshot">
+      <button
+        type="button"
+        class="lightbox-backdrop"
+        aria-label="Close full-size screenshot"
+        (click)="closeImage()"
+      ></button>
+      <div class="lightbox-content">
         <header class="lightbox-header">
           <span>{{ image.caption }}</span>
-          <button type="button" class="reset-button" (click)="closeImage()">Close</button>
+          <button type="button" class="reset-button" autofocus (click)="closeImage()">Close</button>
         </header>
         <img [src]="image.src" [alt]="image.alt" />
       </div>
-    </div>
+    </dialog>
   }
 </div>

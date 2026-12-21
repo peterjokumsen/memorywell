@@ -37,14 +37,8 @@ type prReport struct {
 // under nightly/ or pr/<number>/, prunes older PR reports, and rebuilds the
 // root index page.
 func AssembleSite(opts AssembleOptions) error {
-	if opts.Report == "" || opts.Output == "" {
-		return errors.New("assemble requires report and output directories")
-	}
-	if opts.Kind != "nightly" && opts.Kind != "pr" {
-		return errors.New("kind must be nightly or pr")
-	}
-	if opts.Kind == "pr" && opts.PRNumber <= 0 {
-		return errors.New("pr report requires a positive PR number")
+	if err := validateAssembleOptions(opts); err != nil {
+		return err
 	}
 	reportDir, err := filepath.Abs(opts.Report)
 	if err != nil {
@@ -65,58 +59,17 @@ func AssembleSite(opts AssembleOptions) error {
 	if siteDir != "" && samePath(siteDir, outputDir) {
 		return errors.New("site and output directories must differ")
 	}
-
-	if err := os.RemoveAll(outputDir); err != nil {
+	if err := prepareSiteOutput(outputDir, siteDir); err != nil {
 		return err
 	}
-	if siteDir != "" {
-		if info, statErr := os.Stat(siteDir); statErr == nil && info.IsDir() {
-			if err := os.MkdirAll(outputDir, 0o755); err != nil {
-				return err
-			}
-			if err := copyTree(siteDir, outputDir); err != nil {
-				return err
-			}
-		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-			return statErr
-		}
-	}
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return err
-	}
-
-	targetRel := filepath.Join("nightly")
-	if opts.Kind == "pr" {
-		targetRel = filepath.Join("pr", strconv.Itoa(opts.PRNumber))
-	}
+	targetRel := reportTargetPath(opts)
 	targetDir := filepath.Join(outputDir, targetRel)
-	if err := os.RemoveAll(targetDir); err != nil {
+	if err := replaceTargetReport(reportDir, targetDir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+	if err := writeReportMeta(targetDir, reportMetaFor(opts, manifest)); err != nil {
 		return err
 	}
-	if err := copyTree(reportDir, targetDir); err != nil {
-		return err
-	}
-
-	updatedAt := opts.UpdatedAt
-	if updatedAt.IsZero() {
-		updatedAt = time.Now().UTC()
-	}
-	meta := ReportMeta{
-		Kind:      opts.Kind,
-		UpdatedAt: updatedAt.UTC().Format(time.RFC3339),
-		RunURL:    opts.RunURL,
-		Summary:   manifest.Summary,
-	}
-	if opts.Kind == "pr" {
-		meta.PRNumber = opts.PRNumber
-	}
-	if err := writeReportMeta(targetDir, meta); err != nil {
-		return err
-	}
-
 	maxPRs := opts.MaxPRs
 	if maxPRs <= 0 {
 		maxPRs = DefaultMaxPRs
@@ -138,6 +91,82 @@ func AssembleSite(opts AssembleOptions) error {
 		)
 	}
 	return nil
+}
+
+func validateAssembleOptions(opts AssembleOptions) error {
+	if opts.Report == "" || opts.Output == "" {
+		return errors.New("assemble requires report and output directories")
+	}
+	if opts.Kind != "nightly" && opts.Kind != "pr" {
+		return errors.New("kind must be nightly or pr")
+	}
+	if opts.Kind == "pr" && opts.PRNumber <= 0 {
+		return errors.New("pr report requires a positive PR number")
+	}
+	return nil
+}
+
+func prepareSiteOutput(outputDir, siteDir string) error {
+	if err := os.RemoveAll(outputDir); err != nil {
+		return err
+	}
+	if siteDir != "" {
+		if err := copyExistingSite(siteDir, outputDir); err != nil {
+			return err
+		}
+	}
+	return os.MkdirAll(outputDir, 0o755)
+}
+
+func copyExistingSite(siteDir, outputDir string) error {
+	info, err := os.Stat(siteDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+		return err
+	}
+	return copyTree(siteDir, outputDir)
+}
+
+func reportTargetPath(opts AssembleOptions) string {
+	if opts.Kind == "pr" {
+		return filepath.Join("pr", strconv.Itoa(opts.PRNumber))
+	}
+	return "nightly"
+}
+
+func replaceTargetReport(reportDir, targetDir string) error {
+	if err := os.RemoveAll(targetDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return err
+	}
+	return copyTree(reportDir, targetDir)
+}
+
+func reportMetaFor(opts AssembleOptions, manifest Manifest) ReportMeta {
+	updatedAt := opts.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
+	meta := ReportMeta{
+		Kind:      opts.Kind,
+		UpdatedAt: updatedAt.UTC().Format(time.RFC3339),
+		RunURL:    opts.RunURL,
+		Summary:   manifest.Summary,
+	}
+	if opts.Kind == "pr" {
+		meta.PRNumber = opts.PRNumber
+	}
+	return meta
 }
 
 func samePath(left, right string) bool {

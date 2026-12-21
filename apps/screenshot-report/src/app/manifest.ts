@@ -123,17 +123,11 @@ function validateImages(
   return valid ? result : null;
 }
 
-function validateEntry(
-  value: unknown,
-  index: number,
-  seen: Set<string>,
+function validateEntryIdentity(
+  prefix: string,
+  value: Record<string, unknown>,
   errors: string[],
-): ScreenshotManifestEntry | null {
-  const prefix = `entries[${index}]`;
-  if (!isRecord(value)) {
-    errors.push(`${prefix} must be an object`);
-    return null;
-  }
+): boolean {
   let valid = true;
   if (!isPlatform(value['platform'])) {
     errors.push(`${prefix}.platform must be web or mobile`);
@@ -145,6 +139,68 @@ function validateEntry(
       valid = false;
     }
   }
+  return valid;
+}
+
+function validatePixelFields(
+  prefix: string,
+  value: Record<string, unknown>,
+  status: ScreenshotStatus,
+  errors: string[],
+): boolean {
+  let valid = true;
+  for (const field of ['diffPixels', 'comparisonPixels'] as const) {
+    if (value[field] !== undefined && !isCount(value[field])) {
+      errors.push(`${prefix}.${field} must be a non-negative integer`);
+      valid = false;
+    }
+  }
+  if (status !== 'changed') {
+    return valid;
+  }
+  for (const field of ['diffPixels', 'comparisonPixels'] as const) {
+    if (typeof value[field] !== 'number' || value[field] <= 0) {
+      errors.push(`${prefix}.${field} must be greater than 0 for changed entries`);
+      valid = false;
+    }
+  }
+  return valid;
+}
+
+function toEntry(
+  value: Record<string, unknown>,
+  status: ScreenshotStatus,
+  images: ScreenshotImages,
+): ScreenshotManifestEntry {
+  const entry: ScreenshotManifestEntry = {
+    platform: value['platform'] as ScreenshotPlatform,
+    app: value['app'] as string,
+    device: value['device'] as string,
+    state: value['state'] as string,
+    status,
+    images,
+  };
+  for (const field of ['diffPixels', 'comparisonPixels'] as const) {
+    const count = value[field];
+    if (typeof count === 'number') {
+      entry[field] = count;
+    }
+  }
+  return entry;
+}
+
+function validateEntry(
+  value: unknown,
+  index: number,
+  seen: Set<string>,
+  errors: string[],
+): ScreenshotManifestEntry | null {
+  const prefix = `entries[${index}]`;
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object`);
+    return null;
+  }
+  let valid = validateEntryIdentity(prefix, value, errors);
   const status = value['status'];
   if (!isStatus(status)) {
     errors.push(`${prefix}.status must be changed, new, removed, or unchanged`);
@@ -158,41 +214,13 @@ function validateEntry(
   if (!images) {
     valid = false;
   }
-  if (value['diffPixels'] !== undefined && !isCount(value['diffPixels'])) {
-    errors.push(`${prefix}.diffPixels must be a non-negative integer`);
+  if (!validatePixelFields(prefix, value, status, errors)) {
     valid = false;
-  }
-  if (value['comparisonPixels'] !== undefined && !isCount(value['comparisonPixels'])) {
-    errors.push(`${prefix}.comparisonPixels must be a non-negative integer`);
-    valid = false;
-  }
-  if (status === 'changed') {
-    if (typeof value['diffPixels'] !== 'number' || value['diffPixels'] <= 0) {
-      errors.push(`${prefix}.diffPixels must be greater than 0 for changed entries`);
-      valid = false;
-    }
-    if (typeof value['comparisonPixels'] !== 'number' || value['comparisonPixels'] <= 0) {
-      errors.push(`${prefix}.comparisonPixels must be greater than 0 for changed entries`);
-      valid = false;
-    }
   }
   if (!valid || !images) {
     return null;
   }
-  const entry: ScreenshotManifestEntry = {
-    platform: value['platform'] as ScreenshotPlatform,
-    app: value['app'] as string,
-    device: value['device'] as string,
-    state: value['state'] as string,
-    status,
-    images,
-  };
-  if (typeof value['diffPixels'] === 'number') {
-    entry.diffPixels = value['diffPixels'];
-  }
-  if (typeof value['comparisonPixels'] === 'number') {
-    entry.comparisonPixels = value['comparisonPixels'];
-  }
+  const entry = toEntry(value, status, images);
   const key = `${entry.platform}/${entry.app}/${entry.device}/${entry.state}`;
   if (seen.has(key)) {
     errors.push(`${prefix} duplicates ${key}`);
