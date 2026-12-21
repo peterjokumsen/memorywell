@@ -138,6 +138,42 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestCosmosModeConfig(t *testing.T) {
+	defaults := FromEnv("/repo", map[string]string{"BASE_NAME": "mw"})
+	if defaults.CosmosMode != DefaultCosmosMode || defaults.CosmosFreeTier || defaults.CosmosSharedThroughput != DefaultCosmosThroughputRU {
+		t.Fatalf("defaults = %+v", defaults)
+	}
+	if err := defaults.ValidateCosmos(); err != nil {
+		t.Fatalf("default ValidateCosmos: %v", err)
+	}
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{name: "valid provisioned free tier", env: map[string]string{"COSMOS_MODE": "provisioned", "COSMOS_FREE_TIER": "true", "COSMOS_SHARED_THROUGHPUT": "1000"}},
+		{name: "invalid mode", env: map[string]string{"COSMOS_MODE": "magic"}, wantErr: "invalid COSMOS_MODE"},
+		{name: "free tier requires provisioned", env: map[string]string{"COSMOS_FREE_TIER": "1"}, wantErr: "requires COSMOS_MODE=provisioned"},
+		{name: "throughput below minimum", env: map[string]string{"COSMOS_MODE": "provisioned", "COSMOS_SHARED_THROUGHPUT": "100"}, wantErr: "at least 400"},
+		{name: "invalid throughput", env: map[string]string{"COSMOS_MODE": "provisioned", "COSMOS_SHARED_THROUGHPUT": "abc"}, wantErr: "at least 400"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := FromEnv("/repo", tt.env)
+			err := cfg.ValidateCosmos()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestDerivedEnv(t *testing.T) {
 	cfg := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "test"})
 	env := strings.Join(cfg.DerivedEnv(), "\n")

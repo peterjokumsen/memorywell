@@ -294,6 +294,42 @@ func TestShouldSkipDropsStaleEntry(t *testing.T) {
 	}
 }
 
+func TestProvisionDatabasesPassesCosmosMode(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.Config.CosmosMode = "provisioned"
+	opts.Config.CosmosFreeTier = true
+	opts.Config.CosmosSharedThroughput = 1000
+	opts.Only = "databases"
+	opts.SkipVerify = true
+	if code := ProvisionDatabases(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d", len(rec.deployments))
+	}
+	args := strings.Join(rec.deployments[0].Args, " ")
+	for _, want := range []string{"cosmosMode=provisioned", "enableFreeTier=true", "cosmosSharedThroughput=1000"} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("databases deployment missing %q: %s", want, args)
+		}
+	}
+}
+
+func TestProvisionDatabasesRejectsInvalidCosmosMode(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.CosmosMode = "serverless"
+	opts.Config.CosmosFreeTier = true
+	if code := ProvisionDatabases(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments should not run: %d", len(rec.deployments))
+	}
+	if !strings.Contains(buf.String(), "requires COSMOS_MODE=provisioned") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
 func TestProvisionDatabasesWhatIfMissingOutputs(t *testing.T) {
 	opts, buf, _ := newProvisionOptions(t)
 	opts.Action = "what-if"

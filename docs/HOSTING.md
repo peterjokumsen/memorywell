@@ -11,6 +11,12 @@ may scale to zero.
   Container App scales from zero to one replica.
 - `infra/functions.bicep` deploys Functions on Flex Consumption.
 - The Log Analytics workspace has a 1 GB daily ingestion quota.
+- Cosmos DB defaults to **serverless**; `COSMOS_MODE=provisioned` with optional
+  `COSMOS_FREE_TIER=true` / `COSMOS_SHARED_THROUGHPUT` (>= 400 RU/s) is
+  parameterized for eligible deployments. See
+  [ADR 0001](adr/0001-cosmos-hosting-mode.md) for eligibility checks, expected
+  vs observed cost assumptions, benchmark thresholds and migration/rollback
+  requirements.
 - The current Bicep deployment does not define Redis. The Phase 2 roadmap's
   Redis entry was not implemented in the current templates.
 - Budget-related modules exist, but verify whether the active deployment entry
@@ -25,6 +31,12 @@ environment. `./tools/shims/memwell publish web` deploys the frontend to Static 
 - Cost strategy favors Cosmos DB serverless, scale-to-zero compute, Functions
   Flex Consumption without always-ready instances, and a Log Analytics daily
   cap. Redis is not part of the current Bicep deployment.
+- Cosmos mode expected costs (planning assumptions only; verify current
+  regional pricing) are recorded in
+  [ADR 0001](adr/0001-cosmos-hosting-mode.md): serverless per-RU/storage vs
+  provisioned 400 RU/s fixed charge vs eligible provisioned free tier.
+  Observed costs remain pending #239 capture; never present expected numbers
+  as observed.
 - The earlier **~$50–90/month while running** figure is a planning estimate,
   not measured or guaranteed current spend. Use Azure cost data and the budget
   alert for current estimates.

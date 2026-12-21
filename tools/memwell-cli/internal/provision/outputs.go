@@ -211,6 +211,9 @@ func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, exis
 		"cosmosAccountEndpoint",
 		"cosmosDatabaseName",
 		"postgresServerName",
+		"cosmosMode",
+		"cosmosFreeTierEnabled",
+		"cosmosSharedThroughput",
 	)
 }
 

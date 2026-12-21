@@ -2,6 +2,12 @@ import { ResourceGroupInputs } from './_types.bicep'
 
 param inputs ResourceGroupInputs
 param identityPrincipalIds string[]
+@allowed(['serverless', 'provisioned'])
+param cosmosMode string = 'serverless'
+// Free tier is provisioned-only and requires subscription/region eligibility.
+param enableFreeTier bool = false
+@minValue(400)
+param sharedThroughput int = 400
 
 resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
   name: inputs.global.cosmosAccountName
@@ -12,7 +18,8 @@ resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
     type: 'SystemAssigned'
   }
   properties: {
-    capabilities: [{ name: 'EnableServerless' }]
+    capabilities: cosmosMode == 'serverless' ? [{ name: 'EnableServerless' }] : []
+    enableFreeTier: cosmosMode == 'provisioned' && enableFreeTier
     consistencyPolicy: { defaultConsistencyLevel: 'Session' }
     databaseAccountOfferType: 'Standard'
     // Keyless: the API authenticates with its user-assigned identity via the
@@ -26,11 +33,20 @@ resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
 resource database 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases@2025-10-15' = {
   parent: account
   name: inputs.global.cosmosDatabase
-  properties: {
-    resource: {
-      id: inputs.global.cosmosDatabase
-    }
-  }
+  properties: union(
+    {
+      resource: {
+        id: inputs.global.cosmosDatabase
+      }
+    },
+    cosmosMode == 'provisioned'
+      ? {
+          options: {
+            throughput: sharedThroughput
+          }
+        }
+      : {}
+  )
 }
 
 var containers = [
@@ -123,3 +139,6 @@ output accountName string = account.name
 output accountEndpoint string = account.properties.documentEndpoint
 output databaseName string = database.name
 output databaseResourceId string = database.id
+output mode string = cosmosMode
+output freeTierEnabled bool = cosmosMode == 'provisioned' && enableFreeTier
+output sharedThroughput int = cosmosMode == 'provisioned' ? sharedThroughput : 0
