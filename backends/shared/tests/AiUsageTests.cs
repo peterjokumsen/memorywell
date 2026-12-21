@@ -108,8 +108,8 @@ public sealed class AiUsageTests
             string contributorId,
             string query,
             int topK = 5,
-            CancellationToken cancellationToken = default,
-            string? householdId = null) =>
+            string? householdId = null,
+            CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<string>>([]);
     }
 
