@@ -72,6 +72,11 @@ corresponding Bicep modules; `./tools/shims/memwell publish functions` and
   read-only cost visibility grouped by environment, resource, service/meter
   and cost type. See [`HOSTING.md`](HOSTING.md) for baseline assumptions,
   unavailable/stale data handling and the before/after report template.
+- Use `./tools/shims/memwell backup verify` for read-only verification of
+  Cosmos continuous/periodic backup policy, PostgreSQL retention, Key Vault
+  soft-delete/purge protection and Blob versioning/soft-delete; see
+  [`BACKUP_RESTORE.md`](BACKUP_RESTORE.md) for RPO/RTO, restore drill and
+  reconciliation evidence.
 - The scheduled GitHub teardown workflow and its OIDC setup are documented in
   [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
 

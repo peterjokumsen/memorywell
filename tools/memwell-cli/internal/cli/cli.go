@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/backup"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/check"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/clearcache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
@@ -99,6 +100,8 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return 0
 	case "check":
 		return checkCommand(ctx, rc, rest)
+	case "backup":
+		return backupCommand(ctx, rc, rest)
 	case "cost":
 		return costCommand(ctx, rc, rest)
 	case commandClearCache:
@@ -420,6 +423,22 @@ func workspaceReleasePRBodyCommand(ctx context.Context, rc *RunContext, args []s
 	return 0
 }
 
+func backupCommand(ctx context.Context, rc *RunContext, args []string) int {
+	target := "verify"
+	if len(args) > 0 {
+		target = args[0]
+	}
+	if target != "verify" {
+		rc.Logger.Error("Unknown backup target: " + target + " (expected verify)")
+		return 2
+	}
+	if err := rc.Config.Validate(); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	return backup.RunVerify(ctx, backup.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az})
+}
+
 func costCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("cost", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
@@ -484,6 +503,7 @@ Usage:
 Commands:
   check logging   Validate the logging backends
   check state     Report Azure resource provisioning state
+  backup verify   Verify Cosmos/PostgreSQL/Key Vault/Blob backup and soft-delete settings
   cost            Report Azure cost by environment/resource/meter (--days N --format text|json|markdown)
   clear-cache     Remove provision/publish caches (all|provision|publish)
   generate-env    Generate .env from .env.example

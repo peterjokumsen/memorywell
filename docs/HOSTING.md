@@ -89,6 +89,11 @@ templates.
   [CI_TEARDOWN.md](CI_TEARDOWN.md).
 - Keep secrets out of the repository. Use ignored local environment files and
   the configured Azure secret-management path for deployed resources.
+- Backups are a safeguard, not a cost-cutting target: Cosmos uses continuous
+  backup by default, PostgreSQL retains >= 7 days while present, and Blob
+  keeps versioning/soft delete. Verify with
+  `./tools/shims/memwell backup verify`; see
+  [`BACKUP_RESTORE.md`](BACKUP_RESTORE.md).
 - Configure explicit CORS origins with `CORS_ALLOWED_ORIGINS` (for example the
   Static Web App URL). The API and BFF reject or omit wildcard/any-origin CORS
   policies.

@@ -4,6 +4,9 @@ param inputs ResourceGroupInputs
 param administratorLogin string
 @secure()
 param administratorPassword string
+@minValue(7)
+@maxValue(35)
+param backupRetentionDays int = 7
 
 // Flexible Server built-in pooler on PG14+, small max_connections on a 2-vCPU B1ms, Phase 3 opening one pool per agent container
 resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
@@ -29,7 +32,7 @@ resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
       mode: 'Disabled'
     }
     backup: {
-      backupRetentionDays: 7
+      backupRetentionDays: backupRetentionDays
     }
     network: {
       publicNetworkAccess: 'Enabled'

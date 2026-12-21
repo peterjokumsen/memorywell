@@ -8,6 +8,15 @@ param cosmosMode string = 'serverless'
 param enableFreeTier bool = false
 @minValue(400)
 param sharedThroughput int = 400
+@allowed(['Continuous', 'Periodic'])
+param backupPolicyType string = 'Continuous'
+@allowed(['Continuous7Days', 'Continuous30Days'])
+param continuousBackupTier string = 'Continuous7Days'
+@minValue(8)
+@maxValue(720)
+param periodicBackupRetentionHours int = 168
+@minValue(60)
+param periodicBackupIntervalMinutes int = 240
 
 resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
   name: inputs.global.cosmosAccountName
@@ -22,6 +31,21 @@ resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
     enableFreeTier: cosmosMode == 'provisioned' && enableFreeTier
     consistencyPolicy: { defaultConsistencyLevel: 'Session' }
     databaseAccountOfferType: 'Standard'
+    backupPolicy: backupPolicyType == 'Continuous'
+      ? {
+          type: 'Continuous'
+          continuousModeProperties: {
+            tier: continuousBackupTier
+          }
+        }
+      : {
+          type: 'Periodic'
+          periodicModeProperties: {
+            backupIntervalInMinutes: periodicBackupIntervalMinutes
+            backupRetentionIntervalInHours: periodicBackupRetentionHours
+            backupStorageRedundancy: 'Local'
+          }
+        }
     // Keyless: the API authenticates with its user-assigned identity via the
     // data-plane role below. Without this the account key still works and
     // nothing actually forces clients off keys.
@@ -142,3 +166,5 @@ output databaseResourceId string = database.id
 output mode string = cosmosMode
 output freeTierEnabled bool = cosmosMode == 'provisioned' && enableFreeTier
 output sharedThroughput int = cosmosMode == 'provisioned' ? sharedThroughput : 0
+output backupPolicyType string = backupPolicyType
+output continuousBackupTier string = backupPolicyType == 'Continuous' ? continuousBackupTier : ''

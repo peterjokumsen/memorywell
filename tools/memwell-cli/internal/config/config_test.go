@@ -235,6 +235,13 @@ func TestRegistryConfig(t *testing.T) {
 	}
 }
 
+func TestPostgresServerName(t *testing.T) {
+	cfg := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "dev"})
+	if got := cfg.PostgresServerName(); got != "pg-mw-dev" {
+		t.Fatalf("PostgresServerName = %q", got)
+	}
+}
+
 func TestDerivedEnv(t *testing.T) {
 	cfg := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "test"})
 	env := strings.Join(cfg.DerivedEnv(), "\n")

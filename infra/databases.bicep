@@ -23,6 +23,13 @@ param cosmosSharedThroughput int = 400
 param ghcrTokenSecretName string = 'ghcr-token'
 @secure()
 param ghcrToken string = ''
+@minValue(7)
+@maxValue(35)
+param postgresBackupRetentionDays int = 7
+@allowed(['Continuous', 'Periodic'])
+param cosmosBackupPolicyType string = 'Continuous'
+@allowed(['Continuous7Days', 'Continuous30Days'])
+param cosmosContinuousBackupTier string = 'Continuous7Days'
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -66,13 +73,20 @@ module cosmos './modules/cosmos.bicep' = {
     cosmosMode: cosmosMode
     enableFreeTier: enableFreeTier
     sharedThroughput: cosmosSharedThroughput
+    backupPolicyType: cosmosBackupPolicyType
+    continuousBackupTier: cosmosContinuousBackupTier
   }
 }
 
 module postgres './modules/postgres.bicep' = {
   name: '${deployment().name}-postgres'
   scope: rg
-  params: { inputs: inputs, administratorPassword: postgresAdministratorPassword, administratorLogin: 'memwelladmin' }
+  params: {
+    inputs: inputs
+    administratorPassword: postgresAdministratorPassword
+    administratorLogin: 'memwelladmin'
+    backupRetentionDays: postgresBackupRetentionDays
+  }
 }
 
 module postgresConn './modules/secret.bicep' = {
@@ -96,3 +110,5 @@ output cosmosMode string = cosmos.outputs.mode
 output cosmosFreeTierEnabled bool = cosmos.outputs.freeTierEnabled
 output cosmosSharedThroughput int = cosmos.outputs.sharedThroughput
 output ghcrTokenSecretName string = ghcrTokenSecretName
+output cosmosBackupPolicyType string = cosmos.outputs.backupPolicyType
+output cosmosContinuousBackupTier string = cosmos.outputs.continuousBackupTier
