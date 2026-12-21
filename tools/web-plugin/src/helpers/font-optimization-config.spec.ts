@@ -19,6 +19,17 @@ interface AngularConfig {
             };
           };
         };
+        build?: {
+          configurations?: {
+            production?: {
+              optimization?: {
+                scripts?: boolean;
+                styles?: boolean;
+                fonts?: boolean | { inline?: boolean };
+              };
+            };
+          };
+        };
       };
     }
   >;
@@ -40,8 +51,10 @@ describe('Web font optimization configuration', () => {
       const config = JSON.parse(
         readFileSync(join(appsDir, app, 'angular.json'), 'utf8'),
       ) as AngularConfig;
+      const architect = config.projects[app]?.architect;
       const optimization =
-        config.projects[app]?.architect.esbuild?.configurations?.production?.optimization;
+        architect?.esbuild?.configurations?.production?.optimization ??
+        architect?.build?.configurations?.production?.optimization;
 
       expect(optimization, `${app} production optimization`).toBeDefined();
       expect(optimization?.scripts, `${app} script optimization`).toBe(true);

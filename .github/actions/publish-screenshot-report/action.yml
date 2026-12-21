@@ -1,0 +1,136 @@
+name: Publish screenshot report
+description: Build the screenshot report app, assemble the Pages site, deploy it, and update the sticky PR comment.
+
+inputs:
+  kind:
+    description: Report kind (nightly or pr)
+    required: true
+  pr-number:
+    description: Pull request number for pr reports
+    required: false
+    default: ''
+  gallery-url:
+    description: Public URL of the published report gallery
+    required: true
+
+outputs:
+  gallery-url:
+    description: Public URL of the published report gallery
+    value: ${{ inputs.gallery-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Restore screenshot report site snapshot
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: dist/screenshot-report/site
+        key: screenshot-report-site-${{ github.run_id }}-${{ github.job }}
+        restore-keys: |
+          screenshot-report-site-
+
+    - name: Build MemoryWell CLI
+      shell: bash
+      run: pnpm exec nx build memwell-cli
+
+    - name: Build screenshot report app
+      shell: bash
+      run: pnpm exec nx build screenshot-report
+
+    - name: Generate screenshot report manifest and assets
+      shell: bash
+      run: |
+        set -euo pipefail
+        ./tools/shims/memwell screenshot-report build \
+          --current dist/.playwright/screenshots \
+          --diff-dir dist/.playwright/visual-diff \
+          --results dist/.playwright/visual-diff/results.json \
+          --app-dir dist/apps/screenshot-report/browser \
+          --output dist/screenshot-report/report
+
+    - name: Assemble screenshot report site
+      shell: bash
+      env:
+        REPORT_KIND: ${{ inputs.kind }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        rm -rf dist/screenshot-report/next
+        args=(
+          --site dist/screenshot-report/site
+          --report dist/screenshot-report/report
+          --output dist/screenshot-report/next
+          --kind "$REPORT_KIND"
+          --run-url "$RUN_URL"
+        )
+        if [[ "$REPORT_KIND" == "pr" ]]; then
+          args+=(--pr "$PR_NUMBER")
+        fi
+        ./tools/shims/memwell screenshot-report assemble "${args[@]}"
+        rm -rf dist/screenshot-report/site
+        mv dist/screenshot-report/next dist/screenshot-report/site
+
+    - name: Configure GitHub Pages
+      uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+    - name: Upload screenshot report Pages artifact
+      uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+      with:
+        path: dist/screenshot-report/site
+
+    - name: Deploy screenshot report to GitHub Pages
+      id: deployment
+      uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+    - name: Summarize published screenshot report
+      if: steps.deployment.outcome == 'success'
+      shell: bash
+      env:
+        GALLERY_URL: ${{ inputs.gallery-url }}
+      run: |
+        set -euo pipefail
+        {
+          echo "### Screenshot report"
+          echo "- [Open screenshot gallery](${GALLERY_URL})"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upsert sticky PR screenshot report comment
+      if: inputs.kind == 'pr' && steps.deployment.outcome == 'success'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        GALLERY_URL: ${{ inputs.gallery-url }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        manifest="dist/screenshot-report/report/manifest.json"
+        changed="$(jq -r '.summary.changed' "$manifest")"
+        added="$(jq -r '.summary.new' "$manifest")"
+        removed="$(jq -r '.summary.removed' "$manifest")"
+        unchanged="$(jq -r '.summary.unchanged' "$manifest")"
+        body="$(cat <<EOF
+        <!-- memorywell-screenshot-report -->
+        ### Screenshot report
+
+        [Open the screenshot gallery](${GALLERY_URL})
+
+        | Changed | New | Removed | Unchanged |
+        | --- | --- | --- | --- |
+        | ${changed} | ${added} | ${removed} | ${unchanged} |
+
+        [Workflow run](${RUN_URL})
+        EOF
+        )"
+        comments_url="repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments"
+        existing_id="$(gh api --paginate "$comments_url" \
+          --jq '.[] | select(.body | contains("<!-- memorywell-screenshot-report -->")) | .id' \
+          | awk 'NR == 1 { print }')"
+        payload="$(jq -n --arg body "$body" '{body: $body}')"
+        if [[ -n "$existing_id" ]]; then
+          printf '%s' "$payload" | gh api -X PATCH \
+            "repos/${GITHUB_REPOSITORY}/issues/comments/${existing_id}" --input - >/dev/null
+        else
+          printf '%s' "$payload" | gh api -X POST "$comments_url" --input - >/dev/null
+        fi

@@ -1,0 +1,29 @@
+{
+  "name": "screenshot-report",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/screenshot-report/src",
+  "projectType": "application",
+  "tags": ["scope:web", "type:report", "platform:angular"],
+  "targets": {
+    "build": {
+      "executor": "@memorywell/web-plugin:build",
+      "outputs": ["{workspaceRoot}/dist/apps/screenshot-report"]
+    },
+    "serve": {
+      "executor": "@memorywell/web-plugin:serve",
+      "options": {
+        "port": 4208
+      }
+    },
+    "test": {
+      "executor": "@memorywell/web-plugin:test",
+      "inputs": ["default", "{workspaceRoot}/vitest.apps.config.ts"],
+      "outputs": ["{workspaceRoot}/coverage/apps/screenshot-report"],
+      "configurations": {
+        "coverage": {
+          "coverage": true
+        }
+      }
+    }
+  }
+}

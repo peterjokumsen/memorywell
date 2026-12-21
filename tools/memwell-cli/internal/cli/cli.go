@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/check"
@@ -22,6 +23,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/provision"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/screenshotreport"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/seed"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/teardown"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
@@ -120,6 +122,8 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return coverageCommand(rc, rest)
 	case "visual-diff":
 		return visualDiffCommand(rc, rest)
+	case "screenshot-report":
+		return screenshotReportCommand(rc, rest)
 	default:
 		rc.Logger.Error("Unknown command: " + command)
 		usage(rc.Stderr)
@@ -468,6 +472,8 @@ Commands:
   summarize-coverage  Render coverage reports as a Markdown table
   visual-diff compare  Compare screenshot directories and render an HTML diff report
   visual-diff summary  Append a visual diff summary from results JSON
+  screenshot-report build  Build a generic manifest and assets from screenshots
+  screenshot-report assemble  Assemble a Pages site snapshot with report pruning
   version         Print the version
   help            Show this help
 `)
@@ -725,6 +731,7 @@ func visualDiffSummaryCommand(rc *RunContext, args []string) int {
 	fs.SetOutput(rc.Stderr)
 	results := fs.String("results", "", "comparison results JSON path")
 	reportURL := fs.String("report-url", "index.html", "link target for the diff report")
+	galleryURL := fs.String("gallery-url", "", "link target for the screenshot gallery")
 	summaryFile := fs.String("summary-file", "", "append the summary to this file")
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
@@ -736,8 +743,104 @@ func visualDiffSummaryCommand(rc *RunContext, args []string) int {
 	if err := visualdiff.AppendSummary(visualdiff.SummaryOptions{
 		Results:     *results,
 		ReportURL:   *reportURL,
+		GalleryURL:  *galleryURL,
 		SummaryFile: *summaryFile,
 		Out:         rc.Stdout,
+	}); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	return 0
+}
+
+func screenshotReportCommand(rc *RunContext, args []string) int {
+	if len(args) == 0 {
+		rc.Logger.Error("Usage: memwell screenshot-report build|assemble [options]")
+		return 2
+	}
+	switch args[0] {
+	case "build":
+		return screenshotReportBuildCommand(rc, args[1:])
+	case "assemble":
+		return screenshotReportAssembleCommand(rc, args[1:])
+	default:
+		rc.Logger.Error("Usage: memwell screenshot-report build|assemble [options]")
+		return 2
+	}
+}
+
+func screenshotReportBuildCommand(rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("screenshot-report build", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	current := fs.String("current", "dist/.playwright/screenshots", "current screenshot directory")
+	diffDir := fs.String("diff-dir", "", "visual-diff output directory")
+	results := fs.String("results", "dist/.playwright/visual-diff/results.json", "visual-diff results JSON")
+	appDir := fs.String("app-dir", "", "built screenshot report app directory")
+	output := fs.String("output", "dist/screenshot-report/report", "report output directory")
+	baselineLabel := fs.String("baseline-label", "", "human-readable baseline description")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		rc.Logger.Error("screenshot-report build does not accept positional arguments")
+		return 2
+	}
+	if _, err := screenshotreport.BuildWebReport(screenshotreport.BuildOptions{
+		Current:       *current,
+		DiffDir:       *diffDir,
+		Results:       *results,
+		AppDir:        *appDir,
+		Output:        *output,
+		BaselineLabel: *baselineLabel,
+		Out:           rc.Stdout,
+	}); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	return 0
+}
+
+func screenshotReportAssembleCommand(rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("screenshot-report assemble", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	site := fs.String("site", "", "existing site snapshot directory")
+	report := fs.String("report", "", "new report directory")
+	output := fs.String("output", "", "assembled site output directory")
+	kind := fs.String("kind", "nightly", "report kind: nightly or pr")
+	prNumber := fs.Int("pr", 0, "pull request number for pr reports")
+	maxPRs := fs.Int("max-prs", screenshotreport.DefaultMaxPRs, "number of PR reports to retain")
+	updatedAt := fs.String("updated-at", "", "RFC3339 publication timestamp")
+	runURL := fs.String("run-url", "", "workflow run URL shown in the root index")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		rc.Logger.Error("screenshot-report assemble does not accept positional arguments")
+		return 2
+	}
+	if *report == "" || *output == "" {
+		rc.Logger.Error("screenshot-report assemble requires --report and --output")
+		return 2
+	}
+	var timestamp time.Time
+	if *updatedAt != "" {
+		parsed, err := time.Parse(time.RFC3339, *updatedAt)
+		if err != nil {
+			rc.Logger.Error("--updated-at must be an RFC3339 timestamp")
+			return 2
+		}
+		timestamp = parsed
+	}
+	if err := screenshotreport.AssembleSite(screenshotreport.AssembleOptions{
+		Site:      *site,
+		Report:    *report,
+		Output:    *output,
+		Kind:      *kind,
+		PRNumber:  *prNumber,
+		MaxPRs:    *maxPRs,
+		UpdatedAt: timestamp,
+		RunURL:    *runURL,
+		Out:       rc.Stdout,
 	}); err != nil {
 		rc.Logger.Error(err.Error())
 		return 1
