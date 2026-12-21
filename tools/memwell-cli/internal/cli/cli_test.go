@@ -14,8 +14,8 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
-	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/release"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/workspacerelease"
 )
 
 func newRunContext(t *testing.T) (*RunContext, *bytes.Buffer, *bytes.Buffer) {
@@ -147,14 +147,14 @@ func TestWorkspaceReleasePublishHelp(t *testing.T) {
 
 func TestWorkspaceReleasePublishRunsInDryRunMode(t *testing.T) {
 	rc, stdout, _ := newRunContext(t)
-	rc.ReleaseRunner = releaseRunnerFunc(func(_ context.Context, command release.Command) release.Result {
+	rc.ReleaseRunner = workspaceReleaseRunnerFunc(func(_ context.Context, command workspacerelease.Command) workspacerelease.Result {
 		switch command.Name {
 		case "git":
-			return release.Result{Stdout: strings.TrimSuffix(command.Args[2], "^{commit}") + "\n"}
+			return workspacerelease.Result{Stdout: strings.TrimSuffix(command.Args[2], "^{commit}") + "\n"}
 		case "pnpm":
-			return release.Result{Stdout: `{"graph":{"nodes":{}}}`}
+			return workspacerelease.Result{Stdout: `{"graph":{"nodes":{}}}`}
 		default:
-			return release.Result{ExitCode: 1, Stderr: "unexpected command"}
+			return workspacerelease.Result{ExitCode: 1, Stderr: "unexpected command"}
 		}
 	})
 
@@ -171,8 +171,8 @@ func TestWorkspaceReleasePublishRunsInDryRunMode(t *testing.T) {
 
 func TestWorkspaceReleasePublishReturnsPublisherError(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
-	rc.ReleaseRunner = releaseRunnerFunc(func(context.Context, release.Command) release.Result {
-		return release.Result{ExitCode: 1, Stderr: "invalid revision"}
+	rc.ReleaseRunner = workspaceReleaseRunnerFunc(func(context.Context, workspacerelease.Command) workspacerelease.Result {
+		return workspacerelease.Result{ExitCode: 1, Stderr: "invalid revision"}
 	})
 
 	code := Run(context.Background(), rc, []string{
@@ -202,9 +202,9 @@ func TestCostCommand(t *testing.T) {
 	}
 }
 
-type releaseRunnerFunc func(context.Context, release.Command) release.Result
+type workspaceReleaseRunnerFunc func(context.Context, workspacerelease.Command) workspacerelease.Result
 
-func (run releaseRunnerFunc) Run(ctx context.Context, command release.Command) release.Result {
+func (run workspaceReleaseRunnerFunc) Run(ctx context.Context, command workspacerelease.Command) workspacerelease.Result {
 	return run(ctx, command)
 }
 

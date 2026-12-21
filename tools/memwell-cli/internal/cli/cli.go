@@ -22,11 +22,11 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/provision"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
-	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/release"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/seed"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/teardown"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/verifyseed"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/workspacerelease"
 )
 
 const dryRunFlag = "dry-run"
@@ -36,7 +36,7 @@ type RunContext struct {
 	Config        config.Config
 	Logger        *log.Logger
 	Az            az.Runner
-	ReleaseRunner release.Runner
+	ReleaseRunner workspacerelease.Runner
 	Stdout        io.Writer
 	Stderr        io.Writer
 	Stdin         io.Reader
@@ -335,7 +335,7 @@ func workspaceReleaseCommand(ctx context.Context, rc *RunContext, args []string)
 	if *dryRun || rc.DryRun {
 		rc.Logger.SetDryRun(true)
 	}
-	if err := release.Publish(ctx, release.Options{
+	if err := workspacerelease.Publish(ctx, workspacerelease.Options{
 		Root:    rc.Config.Root,
 		BaseSHA: *baseSHA,
 		HeadSHA: *headSHA,

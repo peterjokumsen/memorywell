@@ -1,5 +1,5 @@
-// Package release publishes Nx project versions after their release PR lands.
-package release
+// Package workspacerelease publishes Nx project versions after their release PR lands.
+package workspacerelease
 
 import (
 	"bytes"
