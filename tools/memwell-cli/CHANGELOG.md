@@ -1,3 +1,13 @@
+## 0.1.11 (2026-12-21)
+
+### 🚀 Features
+
+- **infra:** migrate container image build/publish from ACR to GHCR ([#266](https://github.com/peterjokumsen/memorywell/pull/266), [#128](https://github.com/peterjokumsen/memorywell/issues/128))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.10 (2026-12-21)
 
 ### 🚀 Features

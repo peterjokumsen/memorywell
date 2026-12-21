@@ -1,3 +1,13 @@
+## 0.1.3 (2026-12-21)
+
+### 🩹 Fixes
+
+- **web-shell:** add responsive role-aware navigation ([#261](https://github.com/peterjokumsen/memorywell/pull/261), [#226](https://github.com/peterjokumsen/memorywell/issues/226))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.2 (2026-12-21)
 
 This was a version bump only for ts-lib-domain to align it with other projects, there were no code changes.
