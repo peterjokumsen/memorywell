@@ -1,12 +1,29 @@
 using MemoryWell.Core.Agents;
 using MemoryWell.Core.Events;
 using MemoryWell.Core.Persistence;
+using Microsoft.Extensions.Logging;
 using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Core.Tests;
 
 public sealed class MessagingIdempotencyTests
 {
+    private sealed class EnablingLogger<T> : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+        }
+    }
+
     private sealed class CountingChat : IChatCompletionClient
     {
         public int Calls { get; private set; }
@@ -102,7 +119,10 @@ public sealed class MessagingIdempotencyTests
     {
         var harness = CreateHarness();
         await SaveMemoryAsync(harness);
-        var handler = new GuardianMessageHandler(harness.Repository, harness.Guardian);
+        var handler = new GuardianMessageHandler(
+            harness.Repository,
+            harness.Guardian,
+            new EnablingLogger<GuardianMessageHandler>());
         var body = """{"memory_id":"m1","chronicle_id":"c1"}""";
 
         await handler.HandleAsync(body);
@@ -119,11 +139,15 @@ public sealed class MessagingIdempotencyTests
         var harness = CreateHarness();
         await SeedContributorAsync(harness);
         await SaveMemoryAsync(harness, requestedAlias: "Nana", aliasChangeRequested: true);
-        var handler = new AliasRequestedMessageHandler(harness.Repository, harness.Guardian);
+        var handler = new AliasRequestedMessageHandler(
+            harness.Repository,
+            harness.Guardian,
+            new EnablingLogger<AliasRequestedMessageHandler>());
         var body = """{"memory_id":"m1","chronicle_id":"c1","requested_alias":"Nana"}""";
 
         await handler.HandleAsync(body);
         await handler.HandleAsync(body);
+        await handler.HandleAsync("""{"memory_id":"m1","chronicle_id":"c1"}""");
 
         Assert.Equal(1, harness.Chat.Calls);
         Assert.Single(await harness.Documents.ListAsync("aliasHistory"));
