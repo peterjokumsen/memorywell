@@ -115,7 +115,7 @@ jobs:
           echo "Created PR: $PR_URL"
 
           # Enable squash auto-merge so tags can target the resulting main commit.
-          gh pr merge --auto --squash "$BRANCH"
+          gh pr merge --auto --squash --delete-branch "$BRANCH"
 
           MERGE_SHA=""
           for attempt in $(seq 1 120); do
