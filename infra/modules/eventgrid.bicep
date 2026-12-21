@@ -1,6 +1,14 @@
-import { EventGridFunctions, ResourceGroupInputs } from './_types.bicep'
+import { ResourceGroupInputs } from './_types.bicep'
 
 param inputs ResourceGroupInputs
+param functionHandlerBaseUrl string
+@secure()
+param functionKey string
+// Dead-letter storage (expect platform.bicep to output these)
+param deadLetterStorage object = {
+  storageAccountId: ''
+  containerName: 'eventgrid-dlq'
+}
 
 // =====================================================================
 // Event Grid custom domain for app-level events
@@ -19,25 +27,21 @@ resource domain 'Microsoft.EventGrid/domains@2025-02-15' = {
       }
     ]
     publicNetworkAccess: 'Enabled'
+    inputSchema: 'EventGridSchema'
   }
 }
 
 // =====================================================================
-// Parameters for handler endpoints (populated from Function App outputs or App Config)
+// Handler endpoints (Function-key authenticated)
 // =====================================================================
-param functionEndpoints EventGridFunctions = {
-  timerCadence: '' // HTTP trigger for checkin.due
-  voiceReceived: '' // HTTP trigger for voice.received
-  memoryRecordedBridge: '' // Bridge to SB topic 'memory.recorded'
-  memoryFlaggedReview: '' // Owner review queue Function
-  aliasRequestedBridge: '' // Bridge to SB topic 'alias.requested'
-  aliasUpdatedBridge: '' // Bridge to SB topic 'alias.updated'
-}
-
-// Dead-letter storage (expect platform.bicep to output these)
-param deadLetterStorage object = {
-  storageAccountId: ''
-  containerName: 'eventgrid-dlq'
+var functionKeyQuery = empty(functionKey) ? '' : '?code=${uriComponentToString(functionKey)}'
+var functionEndpoints = {
+  timerCadence: '${functionHandlerBaseUrl}/checkin-due${functionKeyQuery}'
+  voiceReceived: '${functionHandlerBaseUrl}/voice-received${functionKeyQuery}'
+  memoryRecordedBridge: '${functionHandlerBaseUrl}/memory-recorded${functionKeyQuery}'
+  memoryFlaggedReview: '${functionHandlerBaseUrl}/memory-flagged${functionKeyQuery}'
+  aliasRequestedBridge: '${functionHandlerBaseUrl}/alias-requested${functionKeyQuery}'
+  aliasUpdatedBridge: '${functionHandlerBaseUrl}/alias-updated${functionKeyQuery}'
 }
 
 var defaultRetryPolicy resourceInput<'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15'>.properties.retryPolicy = {
@@ -64,60 +68,60 @@ var subs subDetails[] = [
   // checkin.due -> Prompter (direct)
   {
     name: 'checkin-due-prompter'
-    isEnabled: !empty(functionEndpoints.?timerCadence)
+    isEnabled: !empty(functionEndpoints.timerCadence)
     destination: {
       endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.?timerCadence }
+      properties: { endpointUrl: functionEndpoints.timerCadence }
     }
     filter: { includedEventTypes: ['checkin.due'] }
   }
   // voice.received -> transcription queue (direct)
   {
     name: 'voice-received-transcription'
-    isEnabled: !empty(functionEndpoints.?voiceReceived)
+    isEnabled: !empty(functionEndpoints.voiceReceived)
     destination: {
       endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.?voiceReceived }
+      properties: { endpointUrl: functionEndpoints.voiceReceived }
     }
     filter: { includedEventTypes: ['voice.received'] }
   }
   // memory.recorded -> Service Bus bridge (fan-out via SB)
   {
     name: 'memory-recorded-to-sb'
-    isEnabled: !empty(functionEndpoints.?memoryRecordedBridge)
+    isEnabled: !empty(functionEndpoints.memoryRecordedBridge)
     destination: {
       endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.?memoryRecordedBridge }
+      properties: { endpointUrl: functionEndpoints.memoryRecordedBridge }
     }
     filter: { includedEventTypes: ['memory.recorded'] }
   }
   // memory.flagged -> Owner review queue (direct)
   {
     name: 'memory-flagged-to-review'
-    isEnabled: !empty(functionEndpoints.?memoryFlaggedReview)
+    isEnabled: !empty(functionEndpoints.memoryFlaggedReview)
     destination: {
       endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.?memoryFlaggedReview }
+      properties: { endpointUrl: functionEndpoints.memoryFlaggedReview }
     }
     filter: { includedEventTypes: ['memory.flagged'] }
   }
   // alias.requested -> Service Bus bridge (Guardian validation)
   {
     name: 'alias-requested-to-sb'
-    isEnabled: !empty(functionEndpoints.?aliasRequestedBridge)
+    isEnabled: !empty(functionEndpoints.aliasRequestedBridge)
     destination: {
       endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.?aliasRequestedBridge }
+      properties: { endpointUrl: functionEndpoints.aliasRequestedBridge }
     }
     filter: { includedEventTypes: ['alias.requested'] }
   }
   // alias.updated -> Service Bus bridge (cache invalidation + Prompter confirm)
   {
     name: 'alias-updated-to-sb'
-    isEnabled: !empty(functionEndpoints.?aliasUpdatedBridge)
+    isEnabled: !empty(functionEndpoints.aliasUpdatedBridge)
     destination: {
       endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.?aliasUpdatedBridge }
+      properties: { endpointUrl: functionEndpoints.aliasUpdatedBridge }
     }
     filter: { includedEventTypes: ['alias.updated'] }
   }

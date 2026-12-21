@@ -221,7 +221,7 @@ func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, exis
 			fields: sameFields(
 				"functionAppName",
 				"functionAppFqdn",
-				"functionLogUrl",
+				"eventHandlerBaseUrl",
 				"serviceBusNamespaceName",
 			),
 		},

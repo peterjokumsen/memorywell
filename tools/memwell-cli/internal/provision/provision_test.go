@@ -51,6 +51,8 @@ func provisioningHandler(cmd az.Command) az.Result {
 		return az.Result{Stdout: "Succeeded\n"}
 	case strings.Contains(joined, "group create"):
 		return az.Result{}
+	case strings.Contains(joined, "functionapp keys list"):
+		return az.Result{Stdout: "fn-key\n"}
 	case strings.Contains(joined, "ad signed-in-user"):
 		return az.Result{Stdout: "user-oid\n"}
 	case strings.Contains(joined, "role assignment"):
@@ -596,7 +598,7 @@ func TestProvisionEnvWhatIf(t *testing.T) {
 		"cosmosAccountEndpoint": "e", "cosmosDatabaseName": "db",
 		"keyVaultUri": "kv", "postgresServerName": "pg",
 	})
-	outputs.SetUnit("functions", map[string]any{"functionLogUrl": "u"})
+	outputs.SetUnit("functions", map[string]any{"functionAppName": "fn", "functionHandlerBaseUrl": "u", "eventHandlerBaseUrl": "u"})
 	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,9 @@ param environment EnvironmentType
 param resourceGroupName string
 param storageAccountId string
 param dlqContainerName string
-param functionLogUrl string
+param functionHandlerBaseUrl string
+@secure()
+param functionKey string
 param deployEventSubscriptions bool = true
 
 var globalInputs GlobalInputs = {
@@ -31,23 +33,13 @@ var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: reso
 
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }
 
-var functionEndpoints = deployEventSubscriptions
-  ? {
-      timerCadence: functionLogUrl
-      voiceReceived: functionLogUrl
-      memoryRecordedBridge: functionLogUrl
-      memoryFlaggedReview: functionLogUrl
-      aliasRequestedBridge: functionLogUrl
-      aliasUpdatedBridge: functionLogUrl
-    }
-  : {}
-
 module eventGrid './modules/eventgrid.bicep' = {
   name: '${deployment().name}-eventgrid'
   scope: rg
   params: {
     inputs: inputs
-    functionEndpoints: functionEndpoints
+    functionHandlerBaseUrl: deployEventSubscriptions ? functionHandlerBaseUrl : ''
+    functionKey: functionKey
     deadLetterStorage: { storageAccountId: storageAccountId, containerName: dlqContainerName }
   }
 }
