@@ -34,7 +34,10 @@
             "styles": ["src/styles.scss"]
           },
           "configurations": {
-            "production": { "outputHashing": "all" },
+            "production": {
+              "optimization": { "scripts": true, "styles": true, "fonts": false },
+              "outputHashing": "all"
+            },
             "development": { "optimization": false, "extractLicenses": false, "sourceMap": true }
           },
           "defaultConfiguration": "production"
