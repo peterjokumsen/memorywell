@@ -54,6 +54,7 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
   styles: [
     `
       .chat-card {
+        min-width: 0;
         border-radius: var(--mw-radius-card);
         padding: 1rem;
       }
@@ -78,11 +79,13 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
       }
       .chat-input {
         display: flex;
+        flex-wrap: wrap;
         gap: 0.75rem;
         align-items: center;
       }
       .input-field {
-        flex: 1;
+        flex: 1 1 12rem;
+        min-width: 0;
       }
     `,
   ],

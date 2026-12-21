@@ -1,4 +1,5 @@
 import {
+  expectNoHorizontalPageOverflow,
   expectNoTechnicalErrorDetails,
   mockBff,
   mockBffFailure,
@@ -153,6 +154,15 @@ test.describe('admin', () => {
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
 
     await expect(page.getByText('No contributors loaded for the active household.')).toBeVisible();
+  });
+
+  test('admin layout does not overflow at 320px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await expect(page.getByRole('heading', { name: 'Circle & Administration' })).toBeVisible();
+    await expectNoHorizontalPageOverflow(page);
   });
 
   test('contributors API failure shows a friendly error without technical details', async ({

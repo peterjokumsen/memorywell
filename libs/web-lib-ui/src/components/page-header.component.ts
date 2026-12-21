@@ -6,7 +6,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="mw-page-header">
-      <div>
+      <div class="mw-page-heading">
         <h1 class="mw-page-title">{{ title() }}</h1>
         @if (subtitle()) {
           <p class="mw-page-subtitle">{{ subtitle() }}</p>
@@ -21,25 +21,49 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
     `
       .mw-page-header {
         display: flex;
+        flex-wrap: wrap;
         align-items: flex-start;
         justify-content: space-between;
         gap: 1rem;
         margin-bottom: 1.5rem;
+        min-width: 0;
+      }
+      .mw-page-heading {
+        flex: 1 1 16rem;
+        min-width: 0;
       }
       .mw-page-title {
         margin: 0;
-        font-size: 1.75rem;
-        font-weight: 600;
+        font-family: var(--mw-font-display, Georgia, serif);
+        font-size: var(--mw-font-size-2xl, 1.75rem);
+        font-weight: var(--mw-font-weight-semibold, 600);
+        line-height: 1.2;
         color: var(--mw-text);
+        overflow-wrap: anywhere;
       }
       .mw-page-subtitle {
         margin: 0.25rem 0 0;
         color: var(--mw-text-muted);
+        overflow-wrap: anywhere;
       }
       .mw-page-actions {
         display: flex;
+        flex: 1 1 auto;
+        flex-wrap: wrap;
         align-items: center;
+        justify-content: flex-end;
         gap: 0.5rem;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .mw-page-actions > * {
+        max-width: 100%;
+        min-width: 0;
+      }
+      @media (max-width: 640px) {
+        .mw-page-actions {
+          justify-content: flex-start;
+        }
       }
     `,
   ],

@@ -1,4 +1,5 @@
 import {
+  expectNoHorizontalPageOverflow,
   expectNoTechnicalErrorDetails,
   mockBff,
   mockBffFailure,
@@ -40,6 +41,15 @@ test.describe('prompter chat', () => {
     expect(
       requests.some((request) => request.method === 'POST' && request.path === '/api/prompts/chat'),
     ).toBe(false);
+  });
+
+  test('chat layout does not overflow at 320px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Prompter', { viaDashboard: true });
+    await expect(page.getByRole('heading', { name: 'Prompter Chat' })).toBeVisible();
+    await expectNoHorizontalPageOverflow(page);
   });
 
   test('chat API failure shows a friendly error without technical details', async ({ page }) => {

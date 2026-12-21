@@ -1,4 +1,12 @@
-import { openAppFromShell, stubGuest, stubSession } from '@memorywell/web-lib-e2e';
+import {
+  FULL_CONTRIBUTOR_PRINCIPAL,
+  OBSERVER_PRINCIPAL,
+  RECIPIENT_PRINCIPAL,
+  mockBff,
+  openAppFromShell,
+  stubGuest,
+  stubSession,
+} from '@memorywell/web-lib-e2e';
 import { expect, test } from '@playwright/test';
 
 test.describe('shell', () => {
@@ -9,6 +17,7 @@ test.describe('shell', () => {
     await expect(page.getByRole('heading', { name: 'MemoryWell' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Sign in with Microsoft' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continue as Dev Owner' })).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
   });
 
   test('guest visiting a protected route is redirected to the landing page', async ({ page }) => {
@@ -38,6 +47,88 @@ test.describe('shell', () => {
       await expect(nav.getByRole('link', { name: label })).toBeVisible();
     }
     await expect(page.locator('.user-badge')).toContainText('E2E Parent');
+    const controls = page.getByRole('group', { name: 'Account and appearance' });
+    await expect(controls.getByRole('button', { name: 'Switch to dark theme' })).toBeVisible();
+    await expect(controls.locator('.user-badge')).toContainText('Owner');
+  });
+
+  test('full contributor navigation excludes owner routes and direct routes are blocked', async ({
+    page,
+  }) => {
+    await stubSession(page, FULL_CONTRIBUTOR_PRINCIPAL);
+    await page.goto('/');
+
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    for (const label of ['Dashboard', 'Timeline', 'Capture', 'Prompter']) {
+      await expect(nav.getByRole('link', { name: label })).toBeVisible();
+    }
+    await expect(nav.getByRole('link', { name: 'Review' })).toHaveCount(0);
+    await expect(nav.getByRole('link', { name: 'Admin' })).toHaveCount(0);
+
+    await page.goto('/review');
+    await expect(page).toHaveURL('/dashboard');
+    await page.goto('/admin');
+    await expect(page).toHaveURL('/dashboard');
+  });
+
+  test('observer navigation is read-only and contribution routes are blocked', async ({ page }) => {
+    await stubSession(page, OBSERVER_PRINCIPAL);
+    await page.goto('/');
+
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    for (const label of ['Dashboard', 'Timeline']) {
+      await expect(nav.getByRole('link', { name: label })).toBeVisible();
+    }
+    for (const label of ['Capture', 'Prompter', 'Review', 'Admin']) {
+      await expect(nav.getByRole('link', { name: label })).toHaveCount(0);
+    }
+
+    await page.goto('/capture');
+    await expect(page).toHaveURL('/dashboard');
+    await page.goto('/chat');
+    await expect(page).toHaveURL('/dashboard');
+  });
+
+  test('locked recipient sees the locked view and cannot reach member routes', async ({ page }) => {
+    await stubSession(page, RECIPIENT_PRINCIPAL);
+    await page.goto('/dashboard');
+
+    await expect(page).toHaveURL('/locked');
+    await expect(page.getByRole('heading', { name: 'Your chronicle is locked' })).toBeVisible();
+    await expect(page.getByText('A keepsake in waiting')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
+
+    await page.goto('/capture');
+    await expect(page).toHaveURL('/locked');
+    await page.goto('/admin');
+    await expect(page).toHaveURL('/locked');
+  });
+
+  test('active route and current chronicle are clear after opening the dashboard', async ({
+    page,
+  }) => {
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+
+    const dashboardLink = page
+      .getByRole('navigation', { name: 'Main navigation' })
+      .getByRole('link', { name: 'Dashboard' });
+    await expect(dashboardLink).toHaveAttribute('aria-current', 'page');
+    await expect(dashboardLink).toHaveClass(/is-active/);
+    await expect(page.locator('.chronicle-context')).toContainText('Mila');
+  });
+
+  test('theme control toggles the active theme', async ({ page }) => {
+    await stubSession(page);
+    await page.goto('/');
+
+    const toggle = page.getByRole('button', { name: 'Switch to dark theme' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await toggle.click();
+    await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   });
 
   test('unknown paths fall back to the landing page', async ({ page }) => {

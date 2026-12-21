@@ -87,10 +87,11 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
     `
       .household-field {
         min-width: 200px;
+        max-width: 100%;
       }
       .admin-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
         gap: 1.5rem;
       }
     `,

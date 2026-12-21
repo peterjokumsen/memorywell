@@ -208,6 +208,22 @@ credentials/resources and are not run in CI.
   belonging to the contributor are validated and either applied or routed for
   review.
 
+## Shell navigation and responsive layout
+
+Playwright coverage in `apps/web-shell/e2e` uses synthetic fixture sessions
+for `Owner`, `Full Contributor`, `Observer` and `Recipient` roles:
+
+- Navigation shows only the destinations allowed by the active role and locks
+  `Recipient` accounts on `/locked`; direct visits to unauthorized routes are
+  redirected while host routes remain guarded.
+- The desktop project uses a persistent sidebar, the `iPad (gen 7)` viewport
+  uses a compact rail, and `Pixel 7` uses bottom navigation with an accessible
+  overflow disclosure.
+- Shell and remote specs check 320px, Pixel 7, iPad and desktop widths for
+  horizontal overflow, 44px mobile touch targets, active-route state, current
+  chronicle context, long page-title wrapping, and overflow-menu open/closed
+  keyboard and outside-click behavior.
+
 ## End-to-end behavior
 
 - A scheduled check-in can be delivered, answered with a voice note, and

@@ -1,24 +1,148 @@
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import type { Role } from '@memorywell/ts-lib-domain';
+import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
 
 describe('App (web-shell)', () => {
+  let fixture: ComponentFixture<App>;
+  let auth: AuthService;
+  let session: SessionContextService;
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
       providers: [provideRouter([])],
     }).compileComponents();
+    auth = TestBed.inject(AuthService);
+    session = TestBed.inject(SessionContextService);
+    vi.spyOn(auth, 'loadSession').mockResolvedValue();
+    fixture = TestBed.createComponent(App);
   });
 
+  function signIn(role: Role): void {
+    auth.setDevIdentity('e2e-user-1', 'E2E Parent', role);
+    fixture.detectChanges();
+  }
+
+  function navLabels(): string[] {
+    return Array.from(
+      fixture.nativeElement.querySelectorAll(
+        'nav[aria-label="Main navigation"] .nav-list .nav-label',
+      ),
+      (label: Element) => label.textContent?.trim() ?? '',
+    );
+  }
+
   it('creates the shell component', () => {
-    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 
   it('renders MemoryWell brand link', () => {
-    const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.brand')?.textContent).toContain('MemoryWell');
+  });
+
+  it('groups account and appearance controls', () => {
+    signIn('Owner');
+    const group = fixture.nativeElement.querySelector(
+      '[role="group"][aria-label="Account and appearance"]',
+    ) as HTMLElement;
+    expect(group).not.toBeNull();
+    expect(group.querySelector('button[aria-label="Switch to dark theme"]')).not.toBeNull();
+    expect(group.querySelector('.user-badge')?.textContent).toContain('E2E Parent');
+  });
+
+  it('shows role-aware navigation for each role', () => {
+    signIn('Owner');
+    expect(navLabels()).toEqual([
+      'Dashboard',
+      'Timeline',
+      'Capture',
+      'Prompter',
+      'Review',
+      'Admin',
+    ]);
+
+    signIn('Full Contributor');
+    expect(navLabels()).toEqual(['Dashboard', 'Timeline', 'Capture', 'Prompter']);
+
+    signIn('Observer');
+    expect(navLabels()).toEqual(['Dashboard', 'Timeline']);
+
+    signIn('Recipient');
+    expect(fixture.nativeElement.querySelector('nav[aria-label="Main navigation"]')).toBeNull();
+  });
+
+  it('shows the active chronicle in the header context', () => {
+    signIn('Observer');
+    session.setChronicles([
+      {
+        id: 'c1',
+        name: 'Mila',
+        age: '3 years',
+        avatar: '',
+        memoryCount: 2,
+        lastActivity: 'today',
+      },
+    ]);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.chronicle-context')?.textContent).toContain(
+      'Mila',
+    );
+  });
+
+  it('opens the mobile overflow menu for keyboard users and closes on Escape', () => {
+    signIn('Owner');
+    const toggle = fixture.nativeElement.querySelector(
+      'button.nav-more-toggle',
+    ) as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const panel = fixture.nativeElement.querySelector('#mobile-overflow-menu') as HTMLElement;
+    expect(panel.textContent).toContain('Prompter');
+    expect(panel.textContent).toContain('Review');
+    expect(panel.textContent).toContain('Admin');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(fixture.nativeElement.querySelector('#mobile-overflow-menu')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('closes the overflow menu when clicking outside', () => {
+    signIn('Owner');
+    const toggle = fixture.nativeElement.querySelector(
+      'button.nav-more-toggle',
+    ) as HTMLButtonElement;
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes the overflow menu when focus leaves the disclosure', () => {
+    signIn('Owner');
+    const toggle = fixture.nativeElement.querySelector(
+      'button.nav-more-toggle',
+    ) as HTMLButtonElement;
+    toggle.click();
+    fixture.detectChanges();
+    const panel = fixture.nativeElement.querySelector('.nav-overflow') as HTMLElement;
+    panel.dispatchEvent(
+      new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }),
+    );
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 });

@@ -1,5 +1,6 @@
 import {
   captureScreenshot,
+  mockBff,
   openAppFromShell,
   skipScreenshotsUnlessEnabled,
   stubGuest,
@@ -24,6 +25,24 @@ test.describe('shell screenshots', () => {
     await expect(page.locator('.user-badge')).toContainText('E2E Parent');
     await expect(page.getByRole('link', { name: 'Open Dashboard' })).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-shell', 'signed-in');
+  });
+
+  test('signed-in dashboard navigation', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'signed-in-dashboard');
+  });
+
+  test('mobile overflow menu', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'Pixel 7', 'Mobile overflow screenshot is Pixel 7 only.');
+    await stubSession(page);
+    await mockBff(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'More navigation' }).click();
+    await expect(page.getByRole('region', { name: 'More navigation' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'mobile-overflow-open');
   });
 
   test('remote unavailable', async ({ page }, testInfo) => {

@@ -1,111 +1,248 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  type ElementRef,
+  HostListener,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
-import { MatToolbarModule } from '@angular/material/toolbar';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { isOwnerRole } from '@memorywell/ts-lib-domain';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { isRecipientRole } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
+import { filter, map, startWith } from 'rxjs';
+import { NAV_ICON_PATHS, navigationForRole, overflowNavItems } from './navigation';
+
+function initialsFor(name: string): string {
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  if (words.length === 0) return '?';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
+}
+
+const MOON_ICON = 'M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.4 5.4 0 0 1-8.9-7.64Z';
+const SUN_ICON =
+  'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-5h0v3h0V2zm0 17h0v3h0v-3zM2 12h3v0H2zm17 0h3v0h-3zM4.93 4.93l2.12 2.12-2.12-2.12zm12.02 12.02 2.12 2.12-2.12-2.12zM4.93 19.07l2.12-2.12-2.12 2.12zm12.02-12.02 2.12-2.12-2.12 2.12z';
 
 @Component({
   selector: 'mw-root',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatToolbarModule, MatButtonModule],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatButtonModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="shell-layout">
-      <mat-toolbar class="shell-header">
-        <a routerLink="/" class="brand">MemoryWell</a>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
 
-        <nav class="nav-links" aria-label="Main navigation">
-          <a mat-button routerLink="/dashboard" routerLinkActive="active">Dashboard</a>
-          <a mat-button routerLink="/timeline" routerLinkActive="active">Timeline</a>
-          <a mat-button routerLink="/capture" routerLinkActive="active">Capture</a>
-          <a mat-button routerLink="/chat" routerLinkActive="active">Prompter</a>
-          @if (isOwner()) {
-            <a mat-button routerLink="/review" routerLinkActive="active">Review</a>
-            <a mat-button routerLink="/admin" routerLinkActive="active">Admin</a>
-          }
-        </nav>
+    <div class="shell-layout" [class.shell-layout--member]="showNavigation()">
+      <header class="shell-header">
+        <a routerLink="/" class="brand" aria-label="MemoryWell home">MemoryWell</a>
 
-        <span class="spacer"></span>
-
-        <button mat-stroked-button type="button" (click)="session.toggleTheme()">
-          {{ session.theme() === 'light' ? 'Dark' : 'Light' }}
-        </button>
-
-        @if (auth.principal(); as user) {
-          <span class="user-badge"
-            >{{ user.userDetails }} ({{ auth.currentRole() ?? 'Guest' }})</span
-          >
+        @if (showNavigation()) {
+          <div class="chronicle-context" [attr.title]="'Current chronicle: ' + chronicleName()">
+            <span class="chronicle-label">Chronicle</span>
+            <span class="chronicle-name">{{ chronicleName() }}</span>
+          </div>
         } @else {
-          <a
-            mat-flat-button
-            color="primary"
-            href="/.auth/login/aad?post_login_redirect_uri=/dashboard"
-          >
-            Sign in
-          </a>
+          <span class="header-spacer"></span>
         }
-      </mat-toolbar>
 
-      <main class="shell-main" role="main">
+        <div class="shell-controls" role="group" aria-label="Account and appearance">
+          <button
+            type="button"
+            class="theme-toggle"
+            [attr.aria-label]="themeToggleLabel()"
+            (click)="session.toggleTheme()"
+          >
+            <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path [attr.d]="themeIcon()" />
+            </svg>
+            <span class="control-label">{{ themeToggleText() }}</span>
+          </button>
+
+          @if (auth.principal(); as user) {
+            <div class="user-badge" [attr.title]="user.userDetails + ' (' + roleLabel() + ')'">
+              <span class="user-avatar" aria-hidden="true">{{ userInitials() }}</span>
+              <span class="user-meta">
+                <span class="user-name">{{ user.userDetails }}</span>
+                <span class="user-role">{{ roleLabel() }}</span>
+              </span>
+            </div>
+          } @else {
+            <a
+              mat-flat-button
+              color="primary"
+              class="sign-in-button"
+              href="/.auth/login/aad?post_login_redirect_uri=/dashboard"
+            >
+              Sign in
+            </a>
+          }
+        </div>
+      </header>
+
+      @if (showNavigation()) {
+        <aside class="shell-sidebar" aria-label="Application navigation">
+          <nav class="shell-nav" aria-label="Main navigation">
+            <ul class="nav-list">
+              @for (item of navItems(); track item.path) {
+                <li class="nav-item" [class.nav-item--secondary]="!item.mobilePrimary">
+                  <a
+                    class="nav-link"
+                    [routerLink]="item.path"
+                    routerLinkActive="is-active"
+                    ariaCurrentWhenActive="page"
+                    (click)="closeOverflow()"
+                  >
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                      <path [attr.d]="item.icon" />
+                    </svg>
+                    <span class="nav-label">{{ item.label }}</span>
+                  </a>
+                </li>
+              }
+            </ul>
+
+            @if (hasOverflow()) {
+              <div class="nav-overflow" (focusout)="onOverflowFocusOut($event)">
+                <button
+                  #overflowToggle
+                  type="button"
+                  class="nav-more-toggle"
+                  [class.is-active]="moreActive()"
+                  aria-label="More navigation"
+                  [attr.aria-controls]="overflowOpen() ? 'mobile-overflow-menu' : null"
+                  [attr.aria-expanded]="overflowOpen()"
+                  (click)="toggleOverflow()"
+                >
+                  <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path [attr.d]="moreIcon" />
+                  </svg>
+                  <span class="nav-label">More</span>
+                </button>
+
+                @if (overflowOpen()) {
+                  <div
+                    id="mobile-overflow-menu"
+                    class="nav-overflow-panel"
+                    role="region"
+                    aria-label="More navigation"
+                  >
+                    <ul class="overflow-list">
+                      @for (item of overflowItems(); track item.path) {
+                        <li>
+                          <a
+                            class="nav-link"
+                            [routerLink]="item.path"
+                            routerLinkActive="is-active"
+                            ariaCurrentWhenActive="page"
+                            (click)="closeOverflow()"
+                          >
+                            <svg
+                              class="nav-icon"
+                              viewBox="0 0 24 24"
+                              aria-hidden="true"
+                              focusable="false"
+                            >
+                              <path [attr.d]="item.icon" />
+                            </svg>
+                            <span class="nav-label">{{ item.label }}</span>
+                          </a>
+                        </li>
+                      }
+                    </ul>
+                  </div>
+                }
+              </div>
+            }
+          </nav>
+        </aside>
+      }
+
+      <main id="main-content" class="shell-main" tabindex="-1">
         <router-outlet />
       </main>
     </div>
   `,
-  styles: [
-    `
-      .shell-layout {
-        min-height: 100%;
-        display: flex;
-        flex-direction: column;
-      }
-      .shell-header {
-        background: var(--mw-surface);
-        border-bottom: 1px solid var(--mw-border);
-        gap: 0.75rem;
-      }
-      .brand {
-        font-weight: 700;
-        font-size: 1.2rem;
-        color: var(--mw-primary);
-        text-decoration: none;
-        margin-right: 0.5rem;
-      }
-      .nav-links {
-        display: flex;
-        gap: 0.25rem;
-        flex-wrap: wrap;
-      }
-      .nav-links a.active {
-        background: var(--mw-surface-variant);
-      }
-      .spacer {
-        flex: 1 1 auto;
-      }
-      .user-badge {
-        font-size: 0.85rem;
-        color: var(--mw-text-muted);
-      }
-      .shell-main {
-        flex: 1;
-        width: 100%;
-        max-width: 1120px;
-        margin: 0 auto;
-        padding: 1.5rem 1rem;
-        box-sizing: border-box;
-      }
-    `,
-  ],
 })
-export class App implements OnInit {
+export class App {
   readonly auth = inject(AuthService);
   readonly session = inject(SessionContextService);
+  private readonly router = inject(Router);
+  private readonly overflowToggle = viewChild<ElementRef<HTMLButtonElement>>('overflowToggle');
 
-  ngOnInit(): void {
-    void this.auth.loadSession();
+  readonly overflowOpen = signal(false);
+  readonly moreIcon = NAV_ICON_PATHS.more;
+
+  readonly isLockedRecipient = computed(
+    () => this.auth.isAuthenticated() && isRecipientRole(this.auth.currentRole()),
+  );
+  readonly showNavigation = computed(
+    () => this.auth.isAuthenticated() && !this.isLockedRecipient(),
+  );
+  readonly navItems = computed(() =>
+    this.showNavigation() ? navigationForRole(this.auth.currentRole()) : [],
+  );
+  readonly overflowItems = computed(() => overflowNavItems(this.navItems()));
+  readonly hasOverflow = computed(() => this.overflowItems().length > 0);
+  readonly roleLabel = computed(() => this.auth.currentRole() ?? 'Guest');
+  readonly chronicleName = computed(() => this.session.activeChronicle()?.name ?? 'Not selected');
+  readonly userInitials = computed(() => initialsFor(this.auth.principal()?.userDetails ?? ''));
+  readonly themeToggleLabel = computed(() =>
+    this.session.theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme',
+  );
+  readonly themeToggleText = computed(() => (this.session.theme() === 'light' ? 'Dark' : 'Light'));
+  readonly themeIcon = computed(() => (this.session.theme() === 'light' ? MOON_ICON : SUN_ICON));
+
+  private readonly currentUrl = toSignal(
+    this.router.events.pipe(
+      filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+      map((event) => event.urlAfterRedirects),
+      startWith(this.router.url),
+    ),
+    { initialValue: this.router.url },
+  );
+
+  readonly moreActive = computed(() =>
+    this.overflowItems().some((item) => this.currentUrl().startsWith(item.path)),
+  );
+
+  toggleOverflow(): void {
+    this.overflowOpen.update((open) => !open);
   }
 
-  isOwner(): boolean {
-    return isOwnerRole(this.auth.currentRole());
+  closeOverflow(): void {
+    this.overflowOpen.set(false);
+  }
+
+  onOverflowFocusOut(event: FocusEvent): void {
+    if (!this.overflowOpen()) return;
+    const container = event.currentTarget as HTMLElement | null;
+    const next = event.relatedTarget;
+    if (container && next instanceof Node && container.contains(next)) {
+      return;
+    }
+    this.closeOverflow();
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscape(): void {
+    if (!this.overflowOpen()) return;
+    this.closeOverflow();
+    this.overflowToggle()?.nativeElement.focus();
+  }
+
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent): void {
+    if (!this.overflowOpen()) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest('.nav-overflow')) {
+      return;
+    }
+    this.closeOverflow();
   }
 }
