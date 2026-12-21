@@ -1,9 +1,13 @@
+import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import type { Role } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
+
+@Component({ template: '' })
+class BlankRouteComponent {}
 
 describe('App (web-shell)', () => {
   let fixture: ComponentFixture<App>;
@@ -13,7 +17,7 @@ describe('App (web-shell)', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [provideRouter([])],
+      providers: [provideRouter([{ path: '**', component: BlankRouteComponent }])],
     }).compileComponents();
     auth = TestBed.inject(AuthService);
     session = TestBed.inject(SessionContextService);
@@ -144,5 +148,55 @@ describe('App (web-shell)', () => {
     );
     fixture.detectChanges();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps the overflow menu open when focus moves within it', () => {
+    signIn('Owner');
+    const toggle = fixture.nativeElement.querySelector(
+      'button.nav-more-toggle',
+    ) as HTMLButtonElement;
+    toggle.click();
+    fixture.detectChanges();
+    const panel = fixture.nativeElement.querySelector('.nav-overflow') as HTMLElement;
+    const menuLink = panel.querySelector('#mobile-overflow-menu a') as HTMLElement;
+    panel.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: menuLink }));
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('closes the overflow menu when a navigation link is selected', async () => {
+    signIn('Owner');
+    const toggle = fixture.nativeElement.querySelector(
+      'button.nav-more-toggle',
+    ) as HTMLButtonElement;
+    toggle.click();
+    fixture.detectChanges();
+    const primaryLink = fixture.nativeElement.querySelector('.nav-list .nav-link') as HTMLElement;
+    primaryLink.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    toggle.click();
+    fixture.detectChanges();
+    const overflowLink = fixture.nativeElement.querySelector(
+      '#mobile-overflow-menu a',
+    ) as HTMLElement;
+    overflowLink.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('highlights the More control when the active route is an overflow destination', async () => {
+    signIn('Owner');
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/review');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const toggle = fixture.nativeElement.querySelector(
+      'button.nav-more-toggle',
+    ) as HTMLButtonElement;
+    expect(toggle.classList.contains('is-active')).toBe(true);
   });
 });
