@@ -82,6 +82,13 @@ public sealed class GuardianMessageHandler(
             return;
         }
 
+        if (memory.ChangeFeedProcessed && !string.IsNullOrWhiteSpace(memory.GuardianStatus))
+        {
+            if (logger?.IsEnabled(LogLevel.Information) == true)
+                logger.LogInformation("Guardian message skipped for already processed memory {MemoryId}", memoryId);
+            return;
+        }
+
         await guardian.ProcessAsync(memory, cancellationToken);
     }
 
