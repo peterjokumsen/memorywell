@@ -18,6 +18,7 @@ param cosmosEndpoint string
 param keyVaultUri string
 param postgresConnKey string
 param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
+param corsAllowedOrigins string = ''
 
 var globalInputs GlobalInputs = {
   acrName: ''

@@ -1,6 +1,19 @@
 import { expect, test } from '@playwright/test';
 
+const OWNER_PRINCIPAL = Buffer.from(
+  JSON.stringify({
+    identityProvider: 'aad',
+    userId: 'e2e-owner-1',
+    userDetails: 'e2e-owner@example.com',
+    userRoles: ['authenticated', 'Owner'],
+  }),
+).toString('base64');
+const ALLOWED_ORIGIN = 'https://family.example';
+const AUTH_HEADERS = { 'x-ms-client-principal': OWNER_PRINCIPAL };
+
 test.describe.configure({ mode: 'serial' });
+
+test.use({ extraHTTPHeaders: AUTH_HEADERS });
 
 test.describe('BFF CRUD API', () => {
   test('creates, updates, soft-deletes, and reads a household', async ({ request }) => {
@@ -42,9 +55,23 @@ test.describe('BFF CRUD API', () => {
     expect(invalidResponse.status()).toBe(400);
     expect(await invalidResponse.text()).toBe('Missing name');
 
-    const optionsResponse = await request.fetch('/api/households', { method: 'OPTIONS' });
+    const optionsResponse = await request.fetch('/api/households', {
+      method: 'OPTIONS',
+      headers: { Origin: ALLOWED_ORIGIN },
+    });
     expect(optionsResponse.status()).toBe(204);
-    expect(optionsResponse.headers()['access-control-allow-origin']).toBe('*');
+    expect(optionsResponse.headers()['access-control-allow-origin']).toBe(ALLOWED_ORIGIN);
+  });
+
+  test('rejects unauthenticated requests and disallowed CORS origins', async ({ request }) => {
+    const unauthenticated = await request.get('/api/households', { headers: { 'x-ms-client-principal': '' } });
+    expect(unauthenticated.status()).toBe(401);
+
+    const disallowed = await request.fetch('/api/households', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example' },
+    });
+    expect(disallowed.headers()['access-control-allow-origin']).toBeUndefined();
   });
 
   test('filters chronicles by household and serves the OpenAPI contract', async ({ request }) => {

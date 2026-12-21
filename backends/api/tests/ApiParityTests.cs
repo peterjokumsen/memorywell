@@ -1,10 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.DependencyInjection;
 using MemoryWell.Api.Agents;
 using MemoryWell.Api.Services;
+using MemoryWell.Core.Security;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace MemoryWell.Api.Tests;
 
@@ -12,12 +13,32 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
 {
     private static readonly string[] PromptMemories = ["First steps"];
     private readonly WebApplicationFactory<Program> _factory;
+    private readonly WebApplicationFactory<Program> _unauthenticatedFactory;
 
     public ApiParityTests(WebApplicationFactory<Program> factory)
     {
-        _factory = factory.WithWebHostBuilder(builder =>
+        _unauthenticatedFactory = factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
                 services.AddSingleton<IChatCompletionClient, StubChatCompletionClient>()));
+        _factory = _unauthenticatedFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("CORS_ALLOWED_ORIGINS", "https://family.example"));
+    }
+
+    private static HttpClient AuthenticatedClient(
+        WebApplicationFactory<Program> factory,
+        params string[] roles)
+    {
+        var client = factory.CreateClient();
+        var principal = new AuthenticatedPrincipal(
+            "user-1",
+            "Nana",
+            roles.Select(role => MemoryWellRoleExtensions.Parse(role)!.Value).ToHashSet(),
+            new HashSet<string>(),
+            new HashSet<string>());
+        client.DefaultRequestHeaders.Add(
+            PrincipalParser.ClientPrincipalHeader,
+            PrincipalParser.Serialize(principal));
+        return client;
     }
 
     [Fact]
@@ -35,7 +56,7 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     [Fact]
     public async Task PromptEndpointKeepsSnakeCaseContractAndReturnsQuestion()
     {
-        using var client = _factory.CreateClient();
+        using var client = AuthenticatedClient(_factory, "Owner");
 
         var response = await client.PostAsJsonAsync(
             "/prompts",
@@ -56,7 +77,7 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     [Fact]
     public async Task MemoryEndpointsRecordAndListTheSameMemoryShape()
     {
-        using var client = _factory.CreateClient();
+        using var client = AuthenticatedClient(_factory, "Owner");
         var chronicleId = Guid.NewGuid().ToString();
 
         var created = await client.PostAsJsonAsync(
@@ -82,7 +103,7 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     [Fact]
     public async Task UploadReturnsFilenameSizeAndQueuedStatus()
     {
-        using var client = _factory.CreateClient();
+        using var client = AuthenticatedClient(_factory, "Owner");
         using var content = new MultipartFormDataContent();
         content.Add(new ByteArrayContent("hello"u8.ToArray()), "file", "a.txt");
 
@@ -98,7 +119,7 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     [Fact]
     public async Task PromptValidationAndCorsPreflightKeepFrameworkBehavior()
     {
-        using var client = _factory.CreateClient();
+        using var client = AuthenticatedClient(_factory, "Owner");
         var invalidPrompt = await client.PostAsJsonAsync("/prompts", new { alias = "Nana" });
         using var preflight = new HttpRequestMessage(HttpMethod.Options, "/health");
         preflight.Headers.Add("Origin", "https://family.example");
@@ -114,7 +135,7 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     [Fact]
     public async Task RequiredStringFieldsMayBeEmptyAsTheyWereInPydanticContracts()
     {
-        using var client = _factory.CreateClient();
+        using var client = AuthenticatedClient(_factory, "Owner");
 
         var prompt = await client.PostAsJsonAsync(
             "/prompts",
@@ -128,9 +149,70 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     }
 
     [Fact]
+    public async Task UnauthenticatedRequestsToProductEndpointsAreRejected()
+    {
+        using var client = _unauthenticatedFactory.CreateClient();
+
+        var prompt = await client.PostAsJsonAsync("/prompts", new { alias = "Nana" });
+        var memory = await client.PostAsJsonAsync("/memories", new { text = "A memory" });
+        var proxy = await client.GetAsync("/households");
+        var health = await client.GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, prompt.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, memory.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, proxy.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+    }
+
+    [Fact]
+    public async Task ObserverCannotWriteButCanReadMemories()
+    {
+        using var owner = AuthenticatedClient(_factory, "Owner");
+        var chronicleId = Guid.NewGuid().ToString();
+        var created = await owner.PostAsJsonAsync(
+            "/memories",
+            new
+            {
+                chronicle_id = chronicleId,
+                contributor_id = "contributor-1",
+                alias = "Nana",
+                text = "A family memory",
+            });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+
+        using var observer = AuthenticatedClient(_factory, "Observer");
+        var write = await observer.PostAsJsonAsync(
+            "/memories",
+            new
+            {
+                chronicle_id = chronicleId,
+                contributor_id = "contributor-1",
+                alias = "Nana",
+                text = "Should not be allowed",
+            });
+        var read = await observer.GetAsync($"/memories/{chronicleId}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, write.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+    }
+
+    [Fact]
+    public async Task CORSRejectsOriginsOutsideTheConfiguredAllowlist()
+    {
+        using var client = _unauthenticatedFactory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/health");
+        request.Headers.Add("Origin", "https://evil.example");
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+
+        var response = await client.SendAsync(request);
+
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
+    [Fact]
     public async Task OpenApiDocumentIncludesTheMigratedAgentRoutes()
     {
-        using var client = _factory.CreateClient();
+        using var client = _unauthenticatedFactory.CreateClient();
         using var response = await client.GetAsync("/openapi.json");
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
 

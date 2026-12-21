@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthService } from './auth.service';
+import { AuthService, deriveRole } from './auth.service';
 import { SessionContextService } from './session-context.service';
 
 interface ThemeEnvironment {
@@ -87,8 +87,44 @@ describe('AuthService', () => {
     expect(service.currentRole()).toBe('Owner');
   });
 
+  it('does not default an unauthenticated session to Owner', () => {
+    const service = new AuthService();
+    expect(service.isAuthenticated()).toBe(false);
+    expect(service.currentRole()).toBeUndefined();
+    expect(service.isOwner()).toBe(false);
+  });
+
+  it('maps Easy Auth roles and claims to a domain role', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          clientPrincipal: {
+            userId: 'u2',
+            userDetails: 'bob@example.com',
+            userRoles: ['authenticated'],
+            claims: [{ typ: 'roles', val: 'Full Contributor' }],
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const service = new AuthService();
+    await service.loadSession(fetchMock);
+
+    expect(service.currentRole()).toBe('Full Contributor');
+    expect(service.isOwner()).toBe(false);
+  });
+
+  it('derives the highest privilege role from multiple role claims', () => {
+    expect(deriveRole(['authenticated', 'Observer', 'Owner'])).toBe('Owner');
+    expect(deriveRole(['unknown'])).toBeUndefined();
+    expect(deriveRole([])).toBeUndefined();
+  });
+
   it('derives owner state from the current role', () => {
     const service = new AuthService();
+    service.setCurrentRole('Owner');
     expect(service.isOwner()).toBe(true);
 
     service.setCurrentRole('Observer');

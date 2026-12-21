@@ -11,6 +11,12 @@ var host = new HostBuilder()
         services.AddApplicationInsightsTelemetryWorkerService();
         services.ConfigureFunctionsApplicationInsights();
         services.AddBffCosmosStore(Environment.GetEnvironmentVariable("BFF_USE_IN_MEMORY_STORE"));
+        services.AddSingleton(BffCorsPolicy.FromEnvironment(
+            string.Equals(
+                Environment.GetEnvironmentVariable("AZURE_FUNCTIONS_ENVIRONMENT"),
+                "Development",
+                StringComparison.OrdinalIgnoreCase)));
+        services.AddSingleton<BffAuthorizationService>();
         services.AddSingleton<BffCrudService>();
     })
     .Build();

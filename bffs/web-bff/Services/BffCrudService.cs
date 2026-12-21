@@ -1,15 +1,30 @@
 using System.Globalization;
+using MemoryWell.Core.Security;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.WebBff.Services;
 
-public sealed class BffCrudService(IBffCosmosStore store)
+public sealed class BffCrudService
 {
     private const string CreatedAtField = "createdAt";
     private static readonly string[] FilterFields = ["householdId", "chronicleId", "contributorId"];
+    private readonly IBffCosmosStore store;
+    private readonly BffAuthorizationService authorization;
+
+    public BffCrudService(IBffCosmosStore store)
+        : this(store, new BffAuthorizationService(store))
+    {
+    }
+
+    public BffCrudService(IBffCosmosStore store, BffAuthorizationService authorization)
+    {
+        this.store = store;
+        this.authorization = authorization;
+    }
 
     public async Task<BffResult> CollectionAsync(
+        AuthenticatedPrincipal? principal,
         string entityName,
         string method,
         IReadOnlyDictionary<string, string> query,
@@ -17,13 +32,34 @@ public sealed class BffCrudService(IBffCosmosStore store)
         CancellationToken cancellationToken)
     {
         if (method == "OPTIONS")
-            return new BffResult(204, AddCors: true);
+            return new BffResult(204);
         if (!store.IsConfigured)
             return BffResult.Text(503, "Cosmos not configured");
+        if (principal is null)
+            return BffResult.Text(401, "Unauthorized");
 
         var entity = BffEntities.Get(entityName);
+        query.TryGetValue("householdId", out var householdId);
+        query.TryGetValue("chronicleId", out var chronicleId);
+        var authorizationHousehold = householdId;
+        if (string.IsNullOrWhiteSpace(authorizationHousehold) && !string.IsNullOrWhiteSpace(chronicleId))
+        {
+            var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
+            authorizationHousehold = chronicle?["householdId"]?.Value<string>();
+        }
+
         if (method == "GET")
-            return await GetCollectionAsync(entity, query, cancellationToken);
+            return await GetCollectionAsync(principal, entity, query, authorizationHousehold, cancellationToken);
+
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entityName,
+            method,
+            authorizationHousehold,
+            body,
+            cancellationToken);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
 
         var validation = ValidateRequiredFields(entity, body);
         if (validation is not null)
@@ -35,18 +71,46 @@ public sealed class BffCrudService(IBffCosmosStore store)
     }
 
     private async Task<BffResult> GetCollectionAsync(
+        AuthenticatedPrincipal principal,
         EntityDefinition entity,
         IReadOnlyDictionary<string, string> query,
+        string? householdId,
         CancellationToken cancellationToken)
     {
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entity.Name,
+            "GET",
+            householdId,
+            null,
+            cancellationToken);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
+
         var filters = FilterFields
             .Where(field => query.TryGetValue(field, out var value) && !string.IsNullOrEmpty(value))
             .ToDictionary(field => field, field => query[field]);
         var documents = await store.ListAsync(entity.Name, filters, cancellationToken);
         if (!query.TryGetValue("includeDeleted", out var includeDeleted) || includeDeleted != "true")
             documents = documents.Where(document => !IsDeleted(document)).ToArray();
+
+        if (!HasGlobalRead(principal, decision.Role))
+        {
+            var visible = new List<JObject>();
+            foreach (var document in documents)
+            {
+                if (await authorization.CanReadDocumentAsync(principal, entity.Name, document, cancellationToken))
+                    visible.Add(document);
+            }
+
+            documents = visible;
+        }
+
         return BffResult.Json(200, JsonConvert.SerializeObject(documents));
     }
+
+    private static bool HasGlobalRead(AuthenticatedPrincipal principal, MemoryWellRole? role) =>
+        role == MemoryWellRole.Owner && principal.HouseholdIds.Count == 0;
 
     private static BffResult? ValidateRequiredFields(EntityDefinition entity, JObject? body)
     {
@@ -81,6 +145,7 @@ public sealed class BffCrudService(IBffCosmosStore store)
     }
 
     public async Task<BffResult> ItemAsync(
+        AuthenticatedPrincipal? principal,
         string entityName,
         string id,
         string method,
@@ -89,9 +154,11 @@ public sealed class BffCrudService(IBffCosmosStore store)
         CancellationToken cancellationToken)
     {
         if (method == "OPTIONS")
-            return new BffResult(204, AddCors: true);
+            return new BffResult(204);
         if (!store.IsConfigured)
             return BffResult.Text(503, "Cosmos not configured");
+        if (principal is null)
+            return BffResult.Text(401, "Unauthorized");
 
         var entity = BffEntities.Get(entityName);
         query.TryGetValue("householdId", out var householdId);
@@ -99,16 +166,50 @@ public sealed class BffCrudService(IBffCosmosStore store)
         var partitionKey = householdId ?? chronicleId;
 
         if (method == "GET")
-            return await GetItemAsync(entityName, id, partitionKey, query, cancellationToken);
+            return await GetItemAsync(principal, entityName, id, partitionKey, query, cancellationToken);
 
         var existing = await store.FindAsync(entityName, id, null, cancellationToken);
         if (existing is null)
+        {
+            var missingDecision = await authorization.AuthorizeAsync(
+                principal,
+                entityName,
+                method,
+                householdId,
+                body,
+                cancellationToken);
+            if (!missingDecision.Allowed)
+                return BffResult.Text(missingDecision.StatusCode, missingDecision.Message);
             return BffResult.Text(404, "Not found");
+        }
+
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entityName,
+            method,
+            householdId,
+            existing,
+            cancellationToken);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
 
         if (method == "DELETE")
             return await DeleteItemAsync(entityName, existing, cancellationToken);
 
         body ??= new JObject();
+        if (body["householdId"] is not null || body["chronicleId"] is not null)
+        {
+            var bodyDecision = await authorization.AuthorizeAsync(
+                principal,
+                entityName,
+                method,
+                body["householdId"]?.Value<string>() ?? householdId,
+                body,
+                cancellationToken);
+            if (!bodyDecision.Allowed)
+                return BffResult.Text(bodyDecision.StatusCode, bodyDecision.Message);
+        }
+
         if (method == "PUT")
             return await PutItemAsync(entityName, id, entity, body, existing, cancellationToken);
 
@@ -120,6 +221,7 @@ public sealed class BffCrudService(IBffCosmosStore store)
     }
 
     private async Task<BffResult> GetItemAsync(
+        AuthenticatedPrincipal principal,
         string entityName,
         string id,
         string? partitionKey,
@@ -127,6 +229,15 @@ public sealed class BffCrudService(IBffCosmosStore store)
         CancellationToken cancellationToken)
     {
         var document = await store.FindAsync(entityName, id, partitionKey, cancellationToken);
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entityName,
+            "GET",
+            null,
+            document,
+            cancellationToken);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
         if (document is null || (IsDeleted(document) && !IncludeDeleted(query)))
             return BffResult.Text(404, "Not found");
         return BffResult.Json(200, document.ToString());
@@ -140,7 +251,7 @@ public sealed class BffCrudService(IBffCosmosStore store)
         existing["deletedAt"] = UtcNowString();
         existing["isDeleted"] = true;
         await store.UpsertAsync(entityName, existing, cancellationToken);
-        return new BffResult(204, AddCors: true);
+        return new BffResult(204);
     }
 
     private async Task<BffResult> PutItemAsync(

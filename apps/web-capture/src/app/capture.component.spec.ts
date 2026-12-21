@@ -4,6 +4,7 @@ import {
   defaultBffClient,
   friendlyMessageForStatus,
 } from '@memorywell/ts-lib-api-client';
+import { AuthService } from '@memorywell/web-lib-auth';
 import { vi } from 'vitest';
 import { CaptureComponent } from './capture.component';
 
@@ -27,6 +28,7 @@ describe('CaptureComponent', () => {
         technicalMessage: 'BFF request failed (503): /api/memories',
       }),
     );
+    TestBed.inject(AuthService).setDevIdentity('dev-1', 'Dev Parent', 'Owner');
     const fixture = TestBed.createComponent(CaptureComponent);
     const comp = fixture.componentInstance;
     comp.alias = 'Nana';

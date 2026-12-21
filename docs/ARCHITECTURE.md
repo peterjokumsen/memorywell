@@ -35,8 +35,12 @@ deployment and hosting details.
 - The Nx workspace uses the official `@nx/dotnet` plugin to discover .NET
   projects, infer build/test/publish targets, and connect project references.
 - The web application and BFF are separate projects. See
-  [`WEB_API_BFF.md`](WEB_API_BFF.md) for the BFF endpoints and local-development
+  [`WEB_API_BFF.md`](WEB_API_BFF.md) for the BFF endpoints, authentication and
+  authorization rules, explicit CORS configuration, and local-development
   details.
+- Shared domain agent, persistence, event, and security logic lives in
+  `backends/shared/MemoryWell.Core` and is referenced by the API, BFF, and
+  Functions so authorization and agent behavior do not diverge.
 - AI API and background-function behavior is implemented in
   `backends/api` and `backends/functions`. See
   [`EVENTS.md`](EVENTS.md) for the event catalog and documented message flows.

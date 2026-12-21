@@ -51,9 +51,25 @@ Do not edit generated files by hand.
 - Start Cosmos emulator, Azurite, BFF, and web together:
   `pnpm dev:all`.
 
-## Current access behavior
+## Authentication, authorization, and CORS
 
-The Functions app is configured for anonymous HTTP access, and generic CRUD
-responses allow `Access-Control-Allow-Origin: *`. Do not mistake this for an
-authorization boundary; authenticated, production access controls remain a
-separate requirement.
+- Product HTTP endpoints require an authenticated Easy Auth / Static Web Apps
+  principal (`x-ms-client-principal` or the `x-ms-client-principal-*` headers).
+  Only public health/validation endpoints (`/health`, `/ready`, OpenAPI, and
+  CORS preflight `OPTIONS`) are reachable without one.
+- Roles are derived server-side from verified role claims and, when present,
+  the household contributor membership document. Owners manage households,
+  chronicles, contributors, invites, and flags; Owners and Full Contributors
+  can write memories, prompts, transcripts, and alias history; Observers are
+  read-only. Household/chronicle scope claims restrict access to the matching
+  resources. Unknown or unscoped identities are rejected.
+- The API proxy validates the principal before forwarding requests and
+  propagates the normalized principal headers to the BFF/functions. Memory,
+  prompt, upload, and invite-claim endpoints enforce the same role rules.
+- CORS uses an explicit allowlist from `CORS_ALLOWED_ORIGINS` (comma-separated
+  origins, usually the Static Web App URL plus local development ports).
+  Wildcards are rejected. The API fails preflight/requests from origins outside
+  the allowlist; the BFF mirrors the same configured allowlist when writing
+  CORS response headers.
+- Local development can use the origins in `.env.example`; production
+  deployments must set `CORS_ALLOWED_ORIGINS` explicitly.

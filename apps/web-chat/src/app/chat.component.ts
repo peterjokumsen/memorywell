@@ -103,9 +103,21 @@ export class ChatComponent {
   readonly error = signal<string | null>(null);
   draft = '';
 
+  private requireContributorId(): string {
+    const userId = this.auth.principal()?.userId;
+    if (!userId) {
+      throw new Error('Authentication required');
+    }
+    return userId;
+  }
+
   async send(): Promise<void> {
     const text = this.draft.trim();
     if (!text) return;
+    if (!this.auth.principal()?.userId) {
+      this.error.set('Please sign in to chat with Prompter.');
+      return;
+    }
 
     this.messages.update((list) => [
       ...list,
@@ -118,7 +130,7 @@ export class ChatComponent {
     try {
       const res = await defaultBffClient.sendChatPrompt({
         chronicleId: this.session.activeChronicleId() ?? 'default',
-        contributorId: this.auth.principal()?.userId ?? 'anonymous',
+        contributorId: this.requireContributorId(),
         message: text,
       });
       this.messages.update((list) => [

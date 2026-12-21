@@ -58,10 +58,16 @@ public static class MemoryEndpoints
 
     private static async Task<IResult> RecordMemory(
         MemoryRequest request,
+        HttpContext context,
         CuratorStore store,
         IChatCompletionClient completionClient,
         CancellationToken cancellationToken)
     {
+        if (!ApiAuthorization.CanWrite(context))
+            return PrincipalContextExtensions.Forbidden();
+        if (!ApiAuthorization.CanAccessChronicle(context, request.ChronicleId))
+            return PrincipalContextExtensions.Forbidden();
+
         if (request.ChronicleId is null
             || request.ContributorId is null
             || request.Alias is null
@@ -83,6 +89,10 @@ public static class MemoryEndpoints
         return TypedResults.Ok(MemoryResponse.From(written));
     }
 
-    private static Ok<MemoryResponse[]> ListMemories(string chronicleId, CuratorStore store) =>
-        TypedResults.Ok(store.List(chronicleId).Select(MemoryResponse.From).ToArray());
+    private static IResult ListMemories(string chronicleId, HttpContext context, CuratorStore store)
+    {
+        if (!ApiAuthorization.CanAccessChronicle(context, chronicleId))
+            return PrincipalContextExtensions.Forbidden();
+        return TypedResults.Ok(store.List(chronicleId).Select(MemoryResponse.From).ToArray());
+    }
 }

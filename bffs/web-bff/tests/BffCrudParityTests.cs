@@ -1,3 +1,4 @@
+using MemoryWell.Core.Security;
 using MemoryWell.WebBff.Services;
 using MemoryWell.WebBff.Functions;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,6 +8,18 @@ namespace MemoryWell.WebBff.Tests;
 
 public sealed class BffCrudParityTests
 {
+    private static AuthenticatedPrincipal Principal(params string[] roles) =>
+        new(
+            "user-1",
+            "Nana",
+            roles.Select(role => MemoryWellRoleExtensions.Parse(role)!.Value).ToHashSet(),
+            new HashSet<string>(),
+            new HashSet<string>());
+
+    private static readonly AuthenticatedPrincipal Owner = Principal("Owner");
+    private static readonly AuthenticatedPrincipal Observer = Principal("Observer");
+    private static readonly AuthenticatedPrincipal Contributor = Principal("Full Contributor");
+
     [Fact]
     public async Task CollectionCreateRequiresFieldsAndUsesServerOwnedIdentityFields()
     {
@@ -14,6 +27,7 @@ public sealed class BffCrudParityTests
         var service = new BffCrudService(store);
 
         var missing = await service.CollectionAsync(
+            Owner,
             "households",
             "POST",
             new Dictionary<string, string>(),
@@ -23,6 +37,7 @@ public sealed class BffCrudParityTests
         Assert.Equal("Missing name", missing.Body);
 
         var created = await service.CollectionAsync(
+            Owner,
             "households",
             "POST",
             new Dictionary<string, string>(),
@@ -60,12 +75,14 @@ public sealed class BffCrudParityTests
         var service = new BffCrudService(store);
 
         var visible = await service.CollectionAsync(
+            Owner,
             "memories",
             "GET",
             new Dictionary<string, string> { ["chronicleId"] = "c1" },
             null,
             CancellationToken.None);
         var all = await service.CollectionAsync(
+            Owner,
             "memories",
             "GET",
             new Dictionary<string, string> { ["includeDeleted"] = "true" },
@@ -87,6 +104,7 @@ public sealed class BffCrudParityTests
         var service = new BffCrudService(store);
 
         var patched = await service.ItemAsync(
+            Owner,
             "chronicles",
             "c1",
             "PATCH",
@@ -94,6 +112,7 @@ public sealed class BffCrudParityTests
             new JObject { ["name"] = "After", ["createdAt"] = "overwritten" },
             CancellationToken.None);
         var deleted = await service.ItemAsync(
+            Owner,
             "chronicles",
             "c1",
             "DELETE",
@@ -101,6 +120,7 @@ public sealed class BffCrudParityTests
             null,
             CancellationToken.None);
         var hidden = await service.ItemAsync(
+            Owner,
             "chronicles",
             "c1",
             "GET",
@@ -108,6 +128,7 @@ public sealed class BffCrudParityTests
             null,
             CancellationToken.None);
         var included = await service.ItemAsync(
+            Owner,
             "chronicles",
             "c1",
             "GET",
@@ -139,6 +160,7 @@ public sealed class BffCrudParityTests
         var service = new BffCrudService(store);
 
         var result = await service.ItemAsync(
+            Owner,
             "chronicles",
             "c1",
             "PUT",
@@ -184,6 +206,7 @@ public sealed class BffCrudParityTests
         var service = new BffCrudService(store);
 
         var missing = await service.ItemAsync(
+            Owner,
             "chronicles",
             "missing",
             "GET",
@@ -191,6 +214,7 @@ public sealed class BffCrudParityTests
             null,
             CancellationToken.None);
         var empty = await service.CollectionAsync(
+            Owner,
             "chronicles",
             "GET",
             new Dictionary<string, string> { ["householdId"] = "unknown" },
@@ -208,6 +232,7 @@ public sealed class BffCrudParityTests
         var service = new BffCrudService(store);
 
         var result = await service.CollectionAsync(
+            Owner,
             "households",
             "OPTIONS",
             new Dictionary<string, string>(),
@@ -215,7 +240,6 @@ public sealed class BffCrudParityTests
             CancellationToken.None);
 
         Assert.Equal(204, result.StatusCode);
-        Assert.True(result.AddCors);
     }
 
     [Fact]

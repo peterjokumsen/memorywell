@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Web;
+using MemoryWell.Core.Security;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
@@ -14,6 +15,19 @@ public sealed class HttpInviteClaimFunction(ILogger<HttpInviteClaimFunction> log
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "invites/claim")] HttpRequestData request,
         CancellationToken cancellationToken)
     {
+        var principal = PrincipalParser.ParseFromHeaders(name =>
+        {
+            foreach (var header in request.Headers)
+            {
+                if (header.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
+                    return header.Value?.FirstOrDefault();
+            }
+
+            return null;
+        });
+        if (principal is null)
+            return await WriteTextAsync(request, HttpStatusCode.Unauthorized, "Unauthorized", cancellationToken);
+
         var query = HttpUtility.ParseQueryString(request.Url.Query);
         var token = FunctionBehavior.InviteToken(query["token"]);
         if (token is null)

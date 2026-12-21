@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "MemoryWell.Core.Tests",
+  "tags": ["platform:dotnet"],
+  "targets": {
+    "build": {
+      "executor": "@memorywell/api-plugin:build",
+      "dependsOn": ["^build"],
+      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
+    },
+    "test": {
+      "executor": "@memorywell/api-plugin:test",
+      "dependsOn": ["build", "^build"],
+      "outputs": ["{workspaceRoot}/coverage/backends/shared/tests"],
+      "configurations": {
+        "coverage": {
+          "collect": "XPlat Code Coverage",
+          "results-directory": "../../../coverage/backends/shared/tests"
+        }
+      },
+      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
+    },
+    "lint": {
+      "executor": "@memorywell/api-plugin:lint",
+      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
+    }
+  }
+}

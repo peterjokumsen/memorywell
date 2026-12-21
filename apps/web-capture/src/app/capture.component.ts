@@ -117,7 +117,12 @@ export class CaptureComponent {
     }
 
     const chronicleId = this.session.activeChronicleId() ?? 'default';
-    const contributorId = this.auth.principal()?.userId ?? 'anonymous';
+    const contributorId = this.auth.principal()?.userId;
+    if (!contributorId) {
+      this.statusTone.set('error');
+      this.statusMessage.set('Please sign in before saving a memory.');
+      return;
+    }
 
     this.saving.set(true);
     try {
