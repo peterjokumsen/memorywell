@@ -1,14 +1,25 @@
+using MemoryWell.Core.Events;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
 
 namespace MemoryWell.Functions.Functions;
 
-public sealed class TimerCadenceFunction(ILogger<TimerCadenceFunction> logger)
+public sealed class TimerCadenceFunction(
+    CadenceEventService cadenceEvents,
+    ILogger<TimerCadenceFunction> logger)
 {
     [Function("timer_cadence")]
-    public void Run([TimerTrigger("0 0 8 * * *", RunOnStartup = false)] TimerInfo timer)
+    public async Task Run(
+        [TimerTrigger("0 0 8 * * *", RunOnStartup = false)] TimerInfo timer,
+        CancellationToken cancellationToken)
     {
+        var emitted = await cadenceEvents.EmitDueAsync(null, cancellationToken);
         if (logger.IsEnabled(LogLevel.Information))
-            logger.LogInformation("cadence sweep tick: past_due={PastDue}", timer.IsPastDue);
+        {
+            logger.LogInformation(
+                "cadence sweep tick: past_due={PastDue} emitted={Emitted}",
+                timer.IsPastDue,
+                emitted.Count);
+        }
     }
 }

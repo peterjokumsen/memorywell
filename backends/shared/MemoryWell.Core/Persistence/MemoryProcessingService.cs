@@ -61,7 +61,8 @@ public sealed class MemoryProcessingService(
 
         var memory = new MemoryDocument
         {
-            Id = request.Id ?? Guid.NewGuid().ToString(),
+            Id = request.Id ?? Uuid5.Create(
+                $"memory|{request.ChronicleId}|{request.ContributorId}|{request.Alias}|{request.Text}").ToString(),
             HouseholdId = request.HouseholdId,
             ChronicleId = request.ChronicleId,
             ContributorId = request.ContributorId,
@@ -102,7 +103,8 @@ public sealed class MemoryProcessingService(
                         ["alias"] = saved.AliasAtWriteTime,
                         ["topic"] = saved.Topic,
                         ["created_at"] = saved.CreatedAt,
-                    }),
+                    },
+                    Id: Uuid5.Create($"memory.recorded|{saved.Id}").ToString()),
                 cancellationToken);
         }
 

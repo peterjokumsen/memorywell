@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MemoryWell.Core.Events;
 
 namespace MemoryWell.Core.Agents;
 
@@ -56,17 +57,35 @@ public static class Guardian
         return new GuardianFlag(memoryId, reason, top);
     }
 
-    public static Dictionary<string, object> EmitMemoryFlagged(string memoryId, GuardianScore score)
+    public static DomainEvent EmitMemoryFlagged(
+        string memoryId,
+        GuardianScore score,
+        string? flagId = null,
+        string? householdId = null,
+        string? chronicleId = null,
+        string? contributorId = null)
     {
         var flag = BuildFlag(memoryId, score);
-        return new Dictionary<string, object>
+        var data = new Dictionary<string, object?>
         {
-            ["event"] = "memory.flagged",
             ["memory_id"] = flag.MemoryId,
             ["reason"] = flag.Reason,
             ["score"] = flag.Score,
             ["status"] = flag.Status,
         };
+        if (flagId is not null)
+            data["flag_id"] = flagId;
+        if (householdId is not null)
+            data["household_id"] = householdId;
+        if (chronicleId is not null)
+            data["chronicle_id"] = chronicleId;
+        if (contributorId is not null)
+            data["contributor_id"] = contributorId;
+        return new DomainEvent(
+            "memory.flagged",
+            $"memories/{memoryId}",
+            data,
+            Id: flagId);
     }
 
     public static (bool Ok, string Reason) ValidateAlias(
@@ -85,13 +104,32 @@ public static class Guardian
         return (true, "ok");
     }
 
-    public static Dictionary<string, object> ApplyAlias(string contributorId, string newAlias) =>
-        new()
+    public static DomainEvent ApplyAlias(
+        string contributorId,
+        string newAlias,
+        string? chronicleId = null,
+        string? previousAlias = null,
+        string? householdId = null,
+        string? memoryId = null)
+    {
+        var data = new Dictionary<string, object?>
         {
             ["contributor_id"] = contributorId,
             ["display_alias"] = newAlias,
-            ["event"] = "alias.updated",
         };
+        if (chronicleId is not null)
+            data["chronicle_id"] = chronicleId;
+        if (previousAlias is not null)
+            data["previous_alias"] = previousAlias;
+        if (householdId is not null)
+            data["household_id"] = householdId;
+        if (memoryId is not null)
+            data["memory_id"] = memoryId;
+        var subject = chronicleId is null
+            ? $"contributors/{contributorId}/aliases"
+            : $"contributors/{contributorId}/aliases/{chronicleId}";
+        return new DomainEvent("alias.updated", subject, data);
+    }
 
     private static double ReadNumber(JsonElement source, string property, double fallback) =>
         source.TryGetProperty(property, out var value) && value.TryGetDouble(out var number)

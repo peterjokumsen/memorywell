@@ -9,6 +9,7 @@ param environment EnvironmentType
 param resourceGroupName string
 param storageAccountId string
 param dlqContainerName string
+param identityPrincipalId string
 param functionHandlerBaseUrl string
 @secure()
 param functionKey string
@@ -40,6 +41,7 @@ module eventGrid './modules/eventgrid.bicep' = {
     inputs: inputs
     functionHandlerBaseUrl: deployEventSubscriptions ? functionHandlerBaseUrl : ''
     functionKey: functionKey
+    publisherPrincipalIds: [identityPrincipalId]
     deadLetterStorage: { storageAccountId: storageAccountId, containerName: dlqContainerName }
   }
 }

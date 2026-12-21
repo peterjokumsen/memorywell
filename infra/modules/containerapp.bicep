@@ -3,6 +3,7 @@ import { ResourceGroupInputs } from './_types.bicep'
 param inputs ResourceGroupInputs
 param managedEnvironmentId string
 param identityId string
+param identityClientId string
 param acrLoginServer string
 param monitorCustomerId string
 param monitorWorkspaceId string
@@ -14,6 +15,7 @@ param env {
   keyVaultUri: string
   postgresConnKey: string
   corsAllowedOrigins: string
+  eventGridDomainEndpoint: string
 }
 
 resource managedEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' = {
@@ -48,6 +50,8 @@ var environmentVariables = inputs.global.mode == 'container-apps'
       { name: 'COSMOS_ENDPOINT', value: env.cosmosEndpoint }
       { name: 'COSMOS_DATABASE', value: env.cosmosDatabase }
       { name: 'CORS_ALLOWED_ORIGINS', value: env.corsAllowedOrigins }
+      { name: 'AZURE_CLIENT_ID', value: identityClientId }
+      { name: 'EVENT_GRID_DOMAIN_ENDPOINT', value: env.eventGridDomainEndpoint }
       {
         name: 'POSTGRES_CONNECTION_STRING'
         secretRef: env.postgresConnKey

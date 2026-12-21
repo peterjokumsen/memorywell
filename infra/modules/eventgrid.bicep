@@ -9,27 +9,19 @@ param deadLetterStorage object = {
   storageAccountId: ''
   containerName: 'eventgrid-dlq'
 }
+param publisherPrincipalIds string[] = []
 
-// =====================================================================
-// Event Grid custom domain for app-level events
-// =====================================================================
-resource domain 'Microsoft.EventGrid/domains@2025-02-15' = {
-  name: 'evg-${inputs.global.baseName}-${inputs.global.environment}'
-  location: inputs.global.location
-  tags: inputs.tags
-  properties: {
-    autoCreateTopicWithFirstSubscription: false
-    autoDeleteTopicWithLastSubscription: false
-    inboundIpRules: [
-      {
-        ipMask: '0.0.0.0/0'
-        action: 'Allow'
-      }
-    ]
-    publicNetworkAccess: 'Enabled'
-    inputSchema: 'EventGridSchema'
-  }
-}
+var activeTopics = [
+  'checkin-due'
+  'voice-received'
+  'memory-recorded'
+  'memory-flagged'
+  'alias-requested'
+  'alias-updated'
+]
+
+// Least-privilege publishing permission for each identity that emits domain events.
+var eventGridDataSenderRoleId = 'd5a91429-5739-47e2-a06b-3470a27159e7'
 
 // =====================================================================
 // Handler endpoints (Function-key authenticated)
@@ -68,7 +60,7 @@ var subs subDetails[] = [
   // checkin.due -> Prompter (direct)
   {
     name: 'checkin-due-prompter'
-    isEnabled: !empty(functionEndpoints.timerCadence)
+    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.timerCadence)
     destination: {
       endpointType: 'WebHook'
       properties: { endpointUrl: functionEndpoints.timerCadence }
@@ -78,7 +70,7 @@ var subs subDetails[] = [
   // voice.received -> transcription queue (direct)
   {
     name: 'voice-received-transcription'
-    isEnabled: !empty(functionEndpoints.voiceReceived)
+    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.voiceReceived)
     destination: {
       endpointType: 'WebHook'
       properties: { endpointUrl: functionEndpoints.voiceReceived }
@@ -88,7 +80,7 @@ var subs subDetails[] = [
   // memory.recorded -> Service Bus bridge (fan-out via SB)
   {
     name: 'memory-recorded-to-sb'
-    isEnabled: !empty(functionEndpoints.memoryRecordedBridge)
+    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.memoryRecordedBridge)
     destination: {
       endpointType: 'WebHook'
       properties: { endpointUrl: functionEndpoints.memoryRecordedBridge }
@@ -98,7 +90,7 @@ var subs subDetails[] = [
   // memory.flagged -> Owner review queue (direct)
   {
     name: 'memory-flagged-to-review'
-    isEnabled: !empty(functionEndpoints.memoryFlaggedReview)
+    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.memoryFlaggedReview)
     destination: {
       endpointType: 'WebHook'
       properties: { endpointUrl: functionEndpoints.memoryFlaggedReview }
@@ -108,7 +100,7 @@ var subs subDetails[] = [
   // alias.requested -> Service Bus bridge (Guardian validation)
   {
     name: 'alias-requested-to-sb'
-    isEnabled: !empty(functionEndpoints.aliasRequestedBridge)
+    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.aliasRequestedBridge)
     destination: {
       endpointType: 'WebHook'
       properties: { endpointUrl: functionEndpoints.aliasRequestedBridge }
@@ -118,7 +110,7 @@ var subs subDetails[] = [
   // alias.updated -> Service Bus bridge (cache invalidation + Prompter confirm)
   {
     name: 'alias-updated-to-sb'
-    isEnabled: !empty(functionEndpoints.aliasUpdatedBridge)
+    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.aliasUpdatedBridge)
     destination: {
       endpointType: 'WebHook'
       properties: { endpointUrl: functionEndpoints.aliasUpdatedBridge }
@@ -129,10 +121,52 @@ var subs subDetails[] = [
 
 var enabledSubs = filter(subs, s => s.isEnabled)
 
+// =====================================================================
+// Event Grid custom domain for app-level events
+// =====================================================================
+resource domain 'Microsoft.EventGrid/domains@2025-02-15' = {
+  name: 'evg-${inputs.global.baseName}-${inputs.global.environment}'
+  location: inputs.global.location
+  tags: inputs.tags
+  properties: {
+    autoCreateTopicWithFirstSubscription: false
+    autoDeleteTopicWithLastSubscription: false
+    inboundIpRules: [
+      {
+        ipMask: '0.0.0.0/0'
+        action: 'Allow'
+      }
+    ]
+    publicNetworkAccess: 'Enabled'
+    inputSchema: 'EventGridSchema'
+  }
+}
+
+// Event Grid domain topics are explicit because autoCreateTopicWithFirstSubscription is off.
+resource domainTopics 'Microsoft.EventGrid/domains/topics@2025-02-15' = [
+  for topicName in activeTopics: {
+    parent: domain
+    name: topicName
+  }
+]
+
+resource publisherRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
+  for principalId in publisherPrincipalIds: {
+    scope: domain
+    name: guid(domain.id, principalId, eventGridDataSenderRoleId)
+    properties: {
+      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', eventGridDataSenderRoleId)
+      principalId: principalId
+      principalType: 'ServicePrincipal'
+    }
+  }
+]
+
 resource eventSubs 'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15' = [
   for sub in enabledSubs: {
     parent: domain
     name: sub.name
+    dependsOn: [domainTopics]
     properties: {
       destination: sub.destination
       filter: sub.filter
@@ -150,17 +184,7 @@ resource eventSubs 'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15' =
   }
 ]
 
-// memory.archived -> TBD (placeholder, enable when flow is defined)
-// resource subMemoryArchived 'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15' = if false { ... }
-
 output domainName string = domain.name
 output domainEndpoint string = domain.properties.endpoint
-output topicNames array = [
-  'checkin.due'
-  'voice.received'
-  'memory.archived'
-  'memory.recorded'
-  'memory.flagged'
-  'alias.requested'
-  'alias.updated'
-]
+output topicNames array = activeTopics
+output publisherRoleAssignments array = [for i in range(0, length(publisherPrincipalIds)): publisherRoles[i].id]

@@ -73,7 +73,7 @@ func (o *Options) matchLatestDeployment(latest map[string]string, entry deployme
 	if entry.Env != o.Config.Environment {
 		return
 	}
-	for _, unit := range []string{"foundation", "databases", "functions", "containerapp"} {
+	for _, unit := range []string{"foundation", "databases", "functions", "eventgrid", "containerapp"} {
 		if strings.HasSuffix(entry.Name, "-"+unit) {
 			latest[unit] = entry.Name
 		}
@@ -232,6 +232,13 @@ func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, exis
 				{key: "functionAppFqdn", source: "bffFunctionAppFqdn"},
 			},
 		},
+	)
+}
+
+func (o *Options) saveEventGridOutputs(ctx context.Context, depName string, existingOnly bool) int {
+	return o.saveSingleUnit(ctx, depName, "eventgrid", existingOnly,
+		"eventGridDomainName",
+		"eventGridDomainEndpoint",
 	)
 }
 

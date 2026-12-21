@@ -18,6 +18,7 @@ param appInsightsConnectionString string
 param corsAllowedOrigins string = ''
 param keyVaultUri string
 param postgresConnKey string
+param eventGridDomainEndpoint string = ''
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -60,6 +61,7 @@ module coreFunctions './modules/functions.bicep' = {
     corsAllowedOrigins: corsAllowedOrigins
     keyVaultUri: keyVaultUri
     postgresConnKey: postgresConnKey
+    eventGridDomainEndpoint: eventGridDomainEndpoint
   }
 }
 
@@ -87,6 +89,7 @@ module bffFunction './modules/bff-function.bicep' = {
     corsAllowedOrigins: corsAllowedOrigins
     keyVaultUri: keyVaultUri
     postgresConnKey: postgresConnKey
+    eventGridDomainEndpoint: eventGridDomainEndpoint
   }
 }
 

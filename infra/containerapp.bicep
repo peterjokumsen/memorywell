@@ -9,6 +9,7 @@ param environment EnvironmentType
 param resourceGroupName string
 param acrLoginServer string
 param identityId string
+param identityClientId string
 param monitorCustomerId string
 param monitorWorkspaceId string
 param monitorApiVersion string
@@ -19,6 +20,7 @@ param keyVaultUri string
 param postgresConnKey string
 param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
 param corsAllowedOrigins string = ''
+param eventGridDomainEndpoint string = ''
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -55,6 +57,7 @@ module containerApp './modules/containerapp.bicep' = {
     inputs: inputs
     acrLoginServer: acrLoginServer
     identityId: identityId
+    identityClientId: identityClientId
     monitorCustomerId: monitorCustomerId
     monitorWorkspaceId: monitorWorkspaceId
     monitorApiVersion: monitorApiVersion
@@ -66,6 +69,7 @@ module containerApp './modules/containerapp.bicep' = {
       keyVaultUri: keyVaultUri
       postgresConnKey: postgresConnKey
       corsAllowedOrigins: corsAllowedOrigins
+      eventGridDomainEndpoint: eventGridDomainEndpoint
     }
   }
 }
