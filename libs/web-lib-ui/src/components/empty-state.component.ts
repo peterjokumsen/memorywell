@@ -19,15 +19,20 @@ import { MatCardModule } from '@angular/material/card';
     `
       .mw-empty-card {
         text-align: center;
-        padding: 2rem 1rem;
+        padding: var(--mw-space-8) var(--mw-space-4);
         border-radius: var(--mw-radius-card);
+        background: var(--mw-surface);
+        box-shadow: var(--mw-elevation-1);
+        overflow-wrap: anywhere;
       }
       .mw-empty-title {
-        margin: 0 0 0.5rem;
-        font-size: 1.25rem;
+        margin: 0 0 var(--mw-space-2);
+        font-family: var(--mw-font-display);
+        font-size: var(--mw-font-size-xl);
+        color: var(--mw-text);
       }
       .mw-empty-description {
-        margin: 0 0 1rem;
+        margin: 0 0 var(--mw-space-4);
         color: var(--mw-text-muted);
       }
     `,

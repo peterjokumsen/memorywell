@@ -45,28 +45,6 @@ export const ADMIN_LIST_STYLES = `
     color: var(--mw-text-muted);
     font-weight: 400;
   }
-  .badge,
-  .status {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.125rem 0.5rem;
-    border-radius: 999px;
-    font-size: 0.75rem;
-    background: var(--mw-surface-variant);
-    color: var(--mw-text);
-  }
-  .status--pending {
-    background: rgba(209, 128, 87, 0.18);
-    color: #8a4b2b;
-  }
-  .status--claimed {
-    background: rgba(56, 142, 60, 0.14);
-    color: #2e7d32;
-  }
-  .status--revoked {
-    background: rgba(201, 74, 74, 0.14);
-    color: #c94a4a;
-  }
   .muted {
     color: var(--mw-text-muted);
   }

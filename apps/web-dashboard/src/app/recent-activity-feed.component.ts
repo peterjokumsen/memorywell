@@ -1,13 +1,12 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
-import { MatCardModule } from '@angular/material/card';
 import type { Memory } from '@memorywell/ts-lib-domain';
-import { EmptyStateComponent } from '@memorywell/web-lib-ui';
+import { EmptyStateComponent, MemoryCardComponent } from '@memorywell/web-lib-ui';
 
 @Component({
   selector: 'mw-recent-activity-feed',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule, EmptyStateComponent],
+  imports: [MatButtonModule, EmptyStateComponent, MemoryCardComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="activity-section">
@@ -22,18 +21,7 @@ import { EmptyStateComponent } from '@memorywell/web-lib-ui';
       } @else {
         <div class="activity-list">
           @for (memory of memories(); track memory.id) {
-            <mat-card appearance="outlined" class="activity-card">
-              <mat-card-header>
-                <mat-card-title>{{ memory.authorAlias }}</mat-card-title>
-                <mat-card-subtitle>{{ memory.date }}</mat-card-subtitle>
-              </mat-card-header>
-              <mat-card-content>
-                <p class="memory-text">{{ memory.text }}</p>
-                @if (memory.milestoneChapter) {
-                  <span class="milestone">{{ memory.milestoneChapter }}</span>
-                }
-              </mat-card-content>
-            </mat-card>
+            <mw-memory-card [memory]="memory" />
           }
         </div>
         @if (hasMore()) {
@@ -45,31 +33,19 @@ import { EmptyStateComponent } from '@memorywell/web-lib-ui';
   styles: [
     `
       .section-title {
-        margin: 0 0 0.75rem;
-        font-size: 1.125rem;
-        font-weight: 600;
+        margin: 0 0 var(--mw-space-3);
+        font-family: var(--mw-font-display);
+        font-size: var(--mw-font-size-lg);
+        font-weight: var(--mw-font-weight-semibold);
         color: var(--mw-text);
       }
       .activity-list {
         display: flex;
         flex-direction: column;
-        gap: 0.75rem;
-      }
-      .activity-card {
-        border-radius: var(--mw-radius-card);
-      }
-      .memory-text {
-        color: var(--mw-text-muted);
-        margin: 0.75rem 0;
-        line-height: 1.5;
-      }
-      .milestone {
-        display: inline-block;
-        font-size: 0.75rem;
-        color: var(--mw-text-muted);
+        gap: var(--mw-space-3);
       }
       .show-more {
-        margin-top: 0.75rem;
+        margin-top: var(--mw-space-3);
       }
     `,
   ],

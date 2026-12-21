@@ -2,12 +2,13 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import type { Household } from '@memorywell/ts-lib-domain';
+import { StatusBadgeComponent } from '@memorywell/web-lib-ui';
 import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 
 @Component({
   selector: 'mw-households-card',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule],
+  imports: [MatButtonModule, MatCardModule, StatusBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-card appearance="outlined" class="admin-card">
@@ -36,7 +37,7 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
                   <div class="item-title">
                     <strong>{{ household.name }}</strong>
                     @if (household.id === activeHouseholdId()) {
-                      <span class="badge">Active</span>
+                      <mw-status-badge label="Active" tone="success" />
                     }
                   </div>
                 </div>

@@ -2,12 +2,13 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { displayAliasLabel, formatCadenceLabel, type Contributor } from '@memorywell/ts-lib-domain';
+import { ContributorAvatarComponent, StatusBadgeComponent } from '@memorywell/web-lib-ui';
 import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 
 @Component({
   selector: 'mw-contributors-card',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule],
+  imports: [MatButtonModule, MatCardModule, ContributorAvatarComponent, StatusBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-card appearance="outlined" class="admin-card">
@@ -36,8 +37,9 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
               <li class="admin-list-item">
                 <div class="item-details">
                   <div class="item-title">
+                    <mw-contributor-avatar [name]="contributor.name" size="sm" />
                     <strong>{{ aliasLabel(contributor) }}</strong>
-                    <span class="badge">{{ contributor.role }}</span>
+                    <mw-status-badge [label]="contributor.role" tone="info" />
                   </div>
                   <span class="muted">
                     {{ contributor.name }} · {{ contributor.canonicalRelation }} ·
