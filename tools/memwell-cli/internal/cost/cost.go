@@ -18,7 +18,10 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
-const staleAfter = 48 * time.Hour
+const (
+	staleAfter = 48 * time.Hour
+	dateLayout = "2006-01-02"
+)
 
 // Options are the dependencies for one cost run.
 type Options struct {
@@ -96,8 +99,8 @@ func Run(ctx context.Context, opts Options) int {
 	start := end.AddDate(0, 0, -days)
 	result := opts.Az.Capture(ctx, az.AZ(
 		"consumption", "usage", "list",
-		"--start-date", start.Format("2006-01-02"),
-		"--end-date", end.Format("2006-01-02"),
+		"--start-date", start.Format(dateLayout),
+		"--end-date", end.Format(dateLayout),
 		"-o", "json",
 	), false)
 	if result.ExitCode != 0 {
@@ -173,72 +176,94 @@ func parseRows(stdout string) ([]usageRow, bool) {
 	return rows, true
 }
 
+type reportAccumulator struct {
+	report     Report
+	envTotals  map[string]*GroupTotal
+	resTotals  map[string]*GroupTotal
+	svcTotals  map[string]*GroupTotal
+	typeTotals map[string]*GroupTotal
+	currencies map[string]bool
+	latest     time.Time
+	latestRaw  string
+	baseName   string
+}
+
 func buildReport(rows []usageRow, start, end time.Time, baseName string, now time.Time) Report {
-	report := Report{
-		PeriodStart:  start.UTC().Format("2006-01-02"),
-		PeriodEnd:    end.UTC().Format("2006-01-02"),
-		Rows:         len(rows),
-		Environments: []GroupTotal{},
-		Resources:    []GroupTotal{},
-		Services:     []GroupTotal{},
-		CostTypes:    []GroupTotal{},
+	acc := &reportAccumulator{
+		report: Report{
+			PeriodStart:  start.UTC().Format(dateLayout),
+			PeriodEnd:    end.UTC().Format(dateLayout),
+			Rows:         len(rows),
+			Environments: []GroupTotal{},
+			Resources:    []GroupTotal{},
+			Services:     []GroupTotal{},
+			CostTypes:    []GroupTotal{},
+		},
+		envTotals:  map[string]*GroupTotal{},
+		resTotals:  map[string]*GroupTotal{},
+		svcTotals:  map[string]*GroupTotal{},
+		typeTotals: map[string]*GroupTotal{},
+		currencies: map[string]bool{},
+		baseName:   baseName,
 	}
-	envTotals := map[string]*GroupTotal{}
-	resTotals := map[string]*GroupTotal{}
-	svcTotals := map[string]*GroupTotal{}
-	typeTotals := map[string]*GroupTotal{}
-	currencies := map[string]bool{}
-	var latest time.Time
-	var latestRaw string
-
 	for _, row := range rows {
-		if row.currency != "" {
-			currencies[row.currency] = true
-		}
-		if row.hasCost {
-			report.TotalCost += row.cost
-			report.KnownRows++
-		} else {
-			report.Unavailable++
-		}
-		rowTime := row.usageEnd
-		if rowTime.IsZero() {
-			rowTime = row.usageStart
-		}
-		if !rowTime.IsZero() && rowTime.After(latest) {
-			latest = rowTime
-			latestRaw = rowTime.UTC().Format("2006-01-02T15:04:05Z")
-		}
-		addTotal(envTotals, environmentKey(row.resourceGroup, baseName), row)
-		addTotal(resTotals, resourceKey(row), row)
-		addTotal(svcTotals, serviceKey(row), row)
-		addTotal(typeTotals, classifyCostType(row), row)
+		acc.addRow(row)
 	}
+	acc.report.Currency = joinSorted(acc.currencies)
+	acc.report.Warnings = acc.warnings(now)
+	acc.report.Environments = sortedTotals(acc.envTotals)
+	acc.report.Resources = sortedTotals(acc.resTotals)
+	acc.report.Services = sortedTotals(acc.svcTotals)
+	acc.report.CostTypes = sortedTotals(acc.typeTotals)
+	return acc.report
+}
 
-	report.Currency = joinSorted(currencies)
-	if report.Rows == 0 {
-		report.Warnings = append(report.Warnings,
-			"No usage rows returned for the requested window; this may be zero usage or delayed data.")
-	} else if latest.IsZero() {
-		report.Warnings = append(report.Warnings,
-			"Usage period is missing from all rows; cost freshness is unavailable.")
+func (a *reportAccumulator) addRow(row usageRow) {
+	if row.currency != "" {
+		a.currencies[row.currency] = true
+	}
+	if row.hasCost {
+		a.report.TotalCost += row.cost
+		a.report.KnownRows++
 	} else {
-		report.LatestUsage = latestRaw
-		if latest.Before(now.Add(-staleAfter)) {
-			report.Stale = true
-			report.Warnings = append(report.Warnings,
-				"Cost data may be delayed/stale; latest usage is "+report.LatestUsage+".")
+		a.report.Unavailable++
+	}
+	rowTime := row.usageEnd
+	if rowTime.IsZero() {
+		rowTime = row.usageStart
+	}
+	if !rowTime.IsZero() && rowTime.After(a.latest) {
+		a.latest = rowTime
+		a.latestRaw = rowTime.UTC().Format("2006-01-02T15:04:05Z")
+	}
+	addTotal(a.envTotals, environmentKey(row.resourceGroup, a.baseName), row)
+	addTotal(a.resTotals, resourceKey(row), row)
+	addTotal(a.svcTotals, serviceKey(row), row)
+	addTotal(a.typeTotals, classifyCostType(row), row)
+}
+
+func (a *reportAccumulator) warnings(now time.Time) []string {
+	var warnings []string
+	switch {
+	case a.report.Rows == 0:
+		warnings = append(warnings,
+			"No usage rows returned for the requested window; this may be zero usage or delayed data.")
+	case a.latest.IsZero():
+		warnings = append(warnings,
+			"Usage period is missing from all rows; cost freshness is unavailable.")
+	default:
+		a.report.LatestUsage = a.latestRaw
+		if a.latest.Before(now.Add(-staleAfter)) {
+			a.report.Stale = true
+			warnings = append(warnings,
+				"Cost data may be delayed/stale; latest usage is "+a.report.LatestUsage+".")
 		}
 	}
-	if report.Unavailable > 0 {
-		report.Warnings = append(report.Warnings,
-			fmt.Sprintf("%d row(s) had no usable cost value and are excluded from totals (not treated as zero).", report.Unavailable))
+	if a.report.Unavailable > 0 {
+		warnings = append(warnings,
+			fmt.Sprintf("%d row(s) had no usable cost value and are excluded from totals (not treated as zero).", a.report.Unavailable))
 	}
-	report.Environments = sortedTotals(envTotals)
-	report.Resources = sortedTotals(resTotals)
-	report.Services = sortedTotals(svcTotals)
-	report.CostTypes = sortedTotals(typeTotals)
-	return report
+	return warnings
 }
 
 func addTotal(groups map[string]*GroupTotal, key string, row usageRow) {
@@ -519,7 +544,7 @@ func parseTime(raw string) time.Time {
 	if raw == "" {
 		return time.Time{}
 	}
-	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02"} {
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", dateLayout} {
 		if parsed, err := time.Parse(layout, raw); err == nil {
 			return parsed
 		}
