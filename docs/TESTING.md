@@ -100,6 +100,95 @@ Results are published in the `web-screenshot-diff` artifact, linked from the
 job summary (which lists changed, new, and removed app/device/state entries),
 and visual differences are informational only—they never fail the build.
 
+### Screenshot report gallery
+
+`apps/screenshot-report` is a standalone Angular app that renders a filterable
+screenshot gallery from `manifest.json`. It has no backend or Native Federation
+dependency, builds to `dist/apps/screenshot-report/browser`, and uses relative
+asset URLs so it works under any GitHub Pages subpath.
+
+The platform-agnostic manifest contract (validated by the Go adapter and by the
+app at load time) is:
+
+```json
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-21T12:00:00Z",
+  "baseline": { "label": "nightly-web-screenshots.yml run #123" },
+  "summary": { "changed": 1, "new": 0, "removed": 0, "unchanged": 2, "total": 3 },
+  "entries": [
+    {
+      "platform": "web",
+      "app": "web-dashboard",
+      "device": "desktop-chrome",
+      "state": "populated",
+      "status": "changed",
+      "images": {
+        "current": "images/current/web-dashboard/desktop-chrome/populated.png",
+        "previous": "images/previous/web-dashboard/desktop-chrome/populated.png",
+        "diff": "images/diff/web-dashboard/desktop-chrome/populated.png"
+      },
+      "diffPixels": 12,
+      "comparisonPixels": 400
+    }
+  ]
+}
+```
+
+- `platform` is `web` or `mobile`. Mobile capture is out of scope for now, but
+  future pipelines emit the same contract with their own adapter.
+- `status` is `changed`, `new`, `removed`, or `unchanged`. Changed entries
+  require previous, current, and diff images plus positive pixel counts;
+  new/unchanged entries require a current image; removed entries require a
+  previous image. Image paths must be relative paths inside the report.
+- Entries are unique by platform/app/device/state, and `summary` must match the
+  entry counts.
+
+`memwell screenshot-report build` is the web adapter. It scans
+`dist/.playwright/screenshots`, reads `dist/.playwright/visual-diff/results.json`
+when present, copies the report app and image assets into the output directory,
+and writes the validated manifest without changing `web-lib-e2e` capture logic.
+
+Gallery behavior:
+
+- Screenshots are grouped by platform/app/device, with state cards and
+  changed/new/removed/unchanged badges.
+- Filters cover platform, app, device, state, and status, including
+  "Only changed/new/removed".
+- Thumbnails open a full-size lightbox, and changed cards show previous,
+  current, and highlighted pixel diff side by side.
+
+CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
+
+- `/nightly/` holds the latest nightly report, `/pr/<number>/` holds the latest
+  report for each PR, and the root index links the latest nightly and the last
+  five PR reports. Older PR directories are pruned on publish.
+- Same-repo PR screenshot runs and `nightly-web-screenshots` publish; fork PRs
+  skip Pages and keep the `web-screenshot-diff` artifact-only behavior. Report
+  publishing and visual differences never fail the build.
+- The visual-diff job summary links to the gallery, and same-repo PRs get one
+  sticky PR comment (marker `<!-- memorywell-screenshot-report -->`) updated
+  with the gallery link and changed/new/removed/unchanged counts.
+
+Generate and view a local report after capturing screenshots and running
+`visual-diff compare`:
+
+```sh
+pnpm exec nx build screenshot-report
+./tools/shims/memwell screenshot-report build \
+  --current dist/.playwright/screenshots \
+  --diff-dir dist/.playwright/visual-diff \
+  --results dist/.playwright/visual-diff/results.json \
+  --app-dir dist/apps/screenshot-report/browser \
+  --output dist/screenshot-report/local
+python3 -m http.server 8080 --directory dist/screenshot-report/local
+```
+
+Open `http://localhost:8080`. To simulate the assembled Pages site locally, run
+`memwell screenshot-report assemble --report dist/screenshot-report/local
+--output dist/screenshot-report/site --kind pr --pr 123` (or `--kind nightly`)
+and serve `dist/screenshot-report/site`.
+
 Live Azure integration checks, including `./tools/shims/memwell verify-seed`, require
 credentials/resources and are not run in CI.
 

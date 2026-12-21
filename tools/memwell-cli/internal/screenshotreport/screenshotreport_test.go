@@ -1,0 +1,369 @@
+package screenshotreport
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/visualdiff"
+)
+
+var (
+	testWhite = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	testBlack = color.NRGBA{R: 0, G: 0, B: 0, A: 255}
+)
+
+func writePNG(t *testing.T, target string, fill color.NRGBA) {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	for y := range 2 {
+		for x := range 2 {
+			img.SetNRGBA(x, y, fill)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, img); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func validManifest() Manifest {
+	entries := []Entry{{
+		Platform: PlatformWeb,
+		App:      "web-dashboard",
+		Device:   "desktop-chrome",
+		State:    "populated",
+		Status:   StatusChanged,
+		Images: Images{
+			Current:  "images/current/web-dashboard/desktop-chrome/populated.png",
+			Previous: "images/previous/web-dashboard/desktop-chrome/populated.png",
+			Diff:     "images/diff/web-dashboard/desktop-chrome/populated.png",
+		},
+		DiffPixels:       4,
+		ComparisonPixels: 100,
+	}}
+	return Manifest{
+		SchemaVersion: SchemaVersion,
+		GeneratedAt:   "2026-12-21T12:00:00Z",
+		Baseline:      &Baseline{Label: "nightly"},
+		Summary:       SummaryForEntries(entries),
+		Entries:       entries,
+	}
+}
+
+func TestManifestValidate(t *testing.T) {
+	if err := validManifest().Validate(); err != nil {
+		t.Fatalf("valid manifest rejected: %v", err)
+	}
+
+	tests := map[string]func(*Manifest){
+		"schema version": func(m *Manifest) { m.SchemaVersion = 2 },
+		"generated at":   func(m *Manifest) { m.GeneratedAt = "yesterday" },
+		"platform":       func(m *Manifest) { m.Entries[0].Platform = "desktop" },
+		"status":         func(m *Manifest) { m.Entries[0].Status = "unknown"; m.Summary = SummaryForEntries(m.Entries) },
+		"missing diff": func(m *Manifest) {
+			m.Entries[0].Images.Diff = ""
+		},
+		"missing previous": func(m *Manifest) {
+			m.Entries[0].Images.Previous = ""
+		},
+		"unsafe path": func(m *Manifest) {
+			m.Entries[0].Images.Current = "../secret.png"
+		},
+		"absolute path": func(m *Manifest) {
+			m.Entries[0].Images.Current = "/secret.png"
+		},
+		"summary mismatch": func(m *Manifest) {
+			m.Summary.Changed = 9
+		},
+		"duplicate entry": func(m *Manifest) {
+			m.Entries = append(m.Entries, m.Entries[0])
+			m.Summary = SummaryForEntries(m.Entries)
+		},
+		"changed pixel counts": func(m *Manifest) {
+			m.Entries[0].DiffPixels = 0
+		},
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			manifest := validManifest()
+			mutate(&manifest)
+			if err := manifest.Validate(); err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
+	}
+
+	mobile := validManifest()
+	mobile.Entries[0].Platform = PlatformMobile
+	mobile.Entries[0].Status = StatusUnchanged
+	mobile.Entries[0].Images = Images{Current: "images/current/app/mobile/state.png"}
+	mobile.Entries[0].DiffPixels = 0
+	mobile.Entries[0].ComparisonPixels = 0
+	mobile.Summary = SummaryForEntries(mobile.Entries)
+	if err := mobile.Validate(); err != nil {
+		t.Fatalf("mobile manifest rejected: %v", err)
+	}
+}
+
+func TestBuildWebReportEndToEnd(t *testing.T) {
+	root := t.TempDir()
+	current := filepath.Join(root, "current")
+	baseline := filepath.Join(root, "baseline")
+	diffOutput := filepath.Join(root, "diff")
+	resultsFile := filepath.Join(diffOutput, "results.json")
+
+	writePNG(t, filepath.Join(baseline, "web-dashboard", "desktop-chrome", "populated.png"), testWhite)
+	writePNG(t, filepath.Join(baseline, "web-dashboard", "desktop-chrome", "removed.png"), testWhite)
+	writePNG(t, filepath.Join(baseline, "web-dashboard", "desktop-chrome", "unchanged.png"), testWhite)
+	writePNG(t, filepath.Join(current, "web-dashboard", "desktop-chrome", "populated.png"), testBlack)
+	writePNG(t, filepath.Join(current, "web-dashboard", "desktop-chrome", "unchanged.png"), testWhite)
+	writePNG(t, filepath.Join(current, "web-dashboard", "desktop-chrome", "new.png"), testWhite)
+
+	if err := visualdiff.Compare(visualdiff.CompareOptions{
+		Current:       current,
+		Baseline:      baseline,
+		Output:        diffOutput,
+		Results:       resultsFile,
+		BaselineLabel: "nightly baseline",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appDir := filepath.Join(root, "app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "index.html"), []byte("<h1>report</h1>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(root, "report")
+	var stdout bytes.Buffer
+	manifest, err := BuildWebReport(BuildOptions{
+		Current:     current,
+		DiffDir:     diffOutput,
+		Results:     resultsFile,
+		AppDir:      appDir,
+		Output:      output,
+		GeneratedAt: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC),
+		Out:         &stdout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Summary.Changed != 1 || manifest.Summary.New != 1 ||
+		manifest.Summary.Removed != 1 || manifest.Summary.Unchanged != 1 {
+		t.Fatalf("summary = %+v", manifest.Summary)
+	}
+	if manifest.Baseline == nil || manifest.Baseline.Label != "nightly baseline" {
+		t.Fatalf("baseline = %+v", manifest.Baseline)
+	}
+	if manifest.GeneratedAt != "2026-12-21T12:00:00Z" {
+		t.Fatalf("generatedAt = %q", manifest.GeneratedAt)
+	}
+	if len(manifest.Entries) != 4 {
+		t.Fatalf("entries = %+v", manifest.Entries)
+	}
+	for _, image := range []string{
+		"index.html",
+		ManifestFileName,
+		"images/current/web-dashboard/desktop-chrome/populated.png",
+		"images/previous/web-dashboard/desktop-chrome/populated.png",
+		"images/diff/web-dashboard/desktop-chrome/populated.png",
+		"images/current/web-dashboard/desktop-chrome/new.png",
+		"images/current/web-dashboard/desktop-chrome/unchanged.png",
+		"images/previous/web-dashboard/desktop-chrome/removed.png",
+	} {
+		if _, err := os.Stat(filepath.Join(output, filepath.FromSlash(image))); err != nil {
+			t.Errorf("missing %s: %v", image, err)
+		}
+	}
+	loaded, err := LoadManifest(filepath.Join(output, ManifestFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Summary.Total != 4 {
+		t.Fatalf("loaded summary = %+v", loaded.Summary)
+	}
+	if !strings.Contains(stdout.String(), "1 changed, 1 new, 1 removed, 1 unchanged") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestBuildWebReportWithoutResultsMarksUnchanged(t *testing.T) {
+	root := t.TempDir()
+	current := filepath.Join(root, "current")
+	writePNG(t, filepath.Join(current, "web-shell", "pixel-7", "ready.png"), testWhite)
+	manifest, err := BuildWebReport(BuildOptions{
+		Current: current,
+		Results: filepath.Join(root, "missing", "results.json"),
+		Output:  filepath.Join(root, "report"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Entries) != 1 || manifest.Entries[0].Status != StatusUnchanged {
+		t.Fatalf("entries = %+v", manifest.Entries)
+	}
+	if manifest.Baseline.Label != "none (no baseline found)" {
+		t.Fatalf("baseline = %+v", manifest.Baseline)
+	}
+}
+
+func writeTestReport(t *testing.T, dir string, updatedAt string, changed int) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries := make([]Entry, 0, changed)
+	for index := range changed {
+		entries = append(entries, Entry{
+			Platform: PlatformWeb,
+			App:      "app",
+			Device:   "d",
+			State:    "state-" + string(rune('a'+index)),
+			Status:   StatusUnchanged,
+			Images:   Images{Current: "images/current/app/d/state.png"},
+		})
+	}
+	manifest := Manifest{
+		SchemaVersion: SchemaVersion,
+		GeneratedAt:   updatedAt,
+		Summary:       SummaryForEntries(entries),
+		Entries:       entries,
+	}
+	if err := writeManifest(filepath.Join(dir, ManifestFileName), manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("report"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAssembleSitePublishesPrunesAndBuildsRootIndex(t *testing.T) {
+	root := t.TempDir()
+	nightlyReport := filepath.Join(root, "nightly-report")
+	writeTestReport(t, nightlyReport, "2026-12-21T03:00:00Z", 0)
+	nightlySite := filepath.Join(root, "site-a")
+	if err := AssembleSite(AssembleOptions{
+		Report:    nightlyReport,
+		Output:    nightlySite,
+		Kind:      "nightly",
+		UpdatedAt: time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC),
+		RunURL:    "https://example.test/run/nightly",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	site := nightlySite
+	for pr := 1; pr <= 7; pr++ {
+		report := filepath.Join(root, "pr-report-"+string(rune('0'+pr)))
+		updated := time.Date(2026, 12, 21, 4, pr, 0, 0, time.UTC)
+		writeTestReport(t, report, updated.Format(time.RFC3339), pr)
+		next := filepath.Join(root, "site-"+string(rune('a'+pr)))
+		if err := AssembleSite(AssembleOptions{
+			Site:      site,
+			Report:    report,
+			Output:    next,
+			Kind:      "pr",
+			PRNumber:  pr,
+			UpdatedAt: updated,
+			RunURL:    "https://example.test/run/" + string(rune('0'+pr)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		site = next
+	}
+	for pr := 1; pr <= 2; pr++ {
+		if _, err := os.Stat(filepath.Join(site, "pr", string(rune('0'+pr)))); !os.IsNotExist(err) {
+			t.Fatalf("old PR %d should be pruned", pr)
+		}
+	}
+	for pr := 3; pr <= 7; pr++ {
+		if _, err := os.Stat(filepath.Join(site, "pr", string(rune('0'+pr)), ManifestFileName)); err != nil {
+			t.Fatalf("recent PR %d missing: %v", pr, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(site, "nightly", ManifestFileName)); err != nil {
+		t.Fatalf("nightly missing: %v", err)
+	}
+	index, err := os.ReadFile(filepath.Join(site, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(index)
+	for _, want := range []string{"nightly/", "pr/7/", "pr/3/", "PR #7 screenshot gallery", "run/nightly"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("root index missing %q: %s", want, text)
+		}
+	}
+	for _, unwanted := range []string{"pr/1/", "pr/2/"} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("root index should not include %q", unwanted)
+		}
+	}
+
+	// Re-publishing an existing PR replaces it and moves it to the front.
+	replacement := filepath.Join(root, "pr-report-3-new")
+	updated := time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC)
+	writeTestReport(t, replacement, updated.Format(time.RFC3339), 1)
+	updatedSite := filepath.Join(root, "site-updated")
+	if err := AssembleSite(AssembleOptions{
+		Site:      site,
+		Report:    replacement,
+		Output:    updatedSite,
+		Kind:      "pr",
+		PRNumber:  3,
+		UpdatedAt: updated,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	meta := loadReportMeta(filepath.Join(updatedSite, "pr", "3"))
+	if meta.UpdatedAt != updated.Format(time.RFC3339) || meta.Summary.Total != 1 {
+		t.Fatalf("meta = %+v", meta)
+	}
+}
+
+func TestAssembleSiteErrors(t *testing.T) {
+	root := t.TempDir()
+	report := filepath.Join(root, "report")
+	writeTestReport(t, report, "2026-12-21T03:00:00Z", 0)
+	output := filepath.Join(root, "site")
+
+	tests := []AssembleOptions{
+		{Report: report, Output: output, Kind: "other"},
+		{Report: report, Output: output, Kind: "pr", PRNumber: 0},
+		{Report: report, Output: output, Kind: "nightly", Site: output},
+		{Report: filepath.Join(root, "missing"), Output: output, Kind: "nightly"},
+	}
+	for _, opts := range tests {
+		if err := AssembleSite(opts); err == nil {
+			t.Errorf("expected error for %+v", opts)
+		}
+	}
+	invalid := filepath.Join(root, "invalid")
+	if err := os.MkdirAll(invalid, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(invalid, ManifestFileName), []byte(`{"schemaVersion":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := AssembleSite(AssembleOptions{Report: invalid, Output: output, Kind: "nightly"}); err == nil {
+		t.Fatal("expected invalid manifest error")
+	}
+}

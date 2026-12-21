@@ -1,0 +1,274 @@
+<div class="report-shell">
+  <header class="report-header">
+    <p class="eyebrow">MemoryWell</p>
+    <h1>Screenshot report</h1>
+    @if (manifest()?.baseline; as baseline) {
+      <p class="baseline">Baseline: {{ baseline.label }}</p>
+    }
+    @if (manifest(); as currentManifest) {
+      <dl class="summary" aria-label="Screenshot summary">
+        <div class="summary-item summary-changed">
+          <dt>Changed</dt>
+          <dd>{{ formatInteger(summary().changed) }}</dd>
+        </div>
+        <div class="summary-item summary-new">
+          <dt>New</dt>
+          <dd>{{ formatInteger(summary().new) }}</dd>
+        </div>
+        <div class="summary-item summary-removed">
+          <dt>Removed</dt>
+          <dd>{{ formatInteger(summary().removed) }}</dd>
+        </div>
+        <div class="summary-item summary-unchanged">
+          <dt>Unchanged</dt>
+          <dd>{{ formatInteger(summary().unchanged) }}</dd>
+        </div>
+        <div class="summary-item">
+          <dt>Total</dt>
+          <dd>{{ formatInteger(summary().total) }}</dd>
+        </div>
+      </dl>
+      <p class="generated-at">Generated {{ currentManifest.generatedAt }}</p>
+    }
+  </header>
+
+  @if (loading()) {
+    <p class="state-message" role="status">Loading screenshot report…</p>
+  } @else if (error()) {
+    <div class="state-message error-message" role="alert">
+      <h2>Unable to load the screenshot report</h2>
+      <p>{{ error() }}</p>
+    </div>
+  } @else {
+    <section class="filters" aria-label="Screenshot filters">
+      <div class="filter-grid">
+        <label class="filter-field">
+          <span>Platform</span>
+          <select
+            data-testid="filter-platform"
+            [value]="filters().platform"
+            (change)="updateFilter('platform', $any($event.target).value)"
+          >
+            <option [value]="allFilter">All platforms</option>
+            @for (platform of options().platforms; track platform) {
+              <option [value]="platform">{{ platform }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="filter-field">
+          <span>App</span>
+          <select
+            data-testid="filter-app"
+            [value]="filters().app"
+            (change)="updateFilter('app', $any($event.target).value)"
+          >
+            <option [value]="allFilter">All apps</option>
+            @for (app of options().apps; track app) {
+              <option [value]="app">{{ app }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="filter-field">
+          <span>Device</span>
+          <select
+            data-testid="filter-device"
+            [value]="filters().device"
+            (change)="updateFilter('device', $any($event.target).value)"
+          >
+            <option [value]="allFilter">All devices</option>
+            @for (device of options().devices; track device) {
+              <option [value]="device">{{ device }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="filter-field">
+          <span>State</span>
+          <select
+            data-testid="filter-state"
+            [value]="filters().state"
+            (change)="updateFilter('state', $any($event.target).value)"
+          >
+            <option [value]="allFilter">All states</option>
+            @for (state of options().states; track state) {
+              <option [value]="state">{{ state }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="filter-field">
+          <span>Status</span>
+          <select
+            data-testid="filter-status"
+            [value]="filters().status"
+            (change)="updateFilter('status', $any($event.target).value)"
+          >
+            <option value="all">All statuses</option>
+            <option value="attention">Only changed/new/removed</option>
+            <option value="changed">Changed</option>
+            <option value="new">New</option>
+            <option value="removed">Removed</option>
+            <option value="unchanged">Unchanged</option>
+          </select>
+        </label>
+      </div>
+      <div class="filter-actions">
+        <p class="result-count" aria-live="polite">
+          Showing {{ formatInteger(filteredEntries().length) }} of
+          {{ formatInteger(entries().length) }} screenshots
+        </p>
+        <button
+          type="button"
+          class="reset-button"
+          [disabled]="!hasActiveFilters()"
+          (click)="resetFilters()"
+        >
+          Reset filters
+        </button>
+      </div>
+    </section>
+
+    @if (groups().length === 0) {
+      <p class="state-message">No screenshots match the current filters.</p>
+    } @else {
+      <div class="report-groups">
+        @for (group of groups(); track group.platform + '/' + group.app + '/' + group.device) {
+          <section class="report-group">
+            <header class="group-header">
+              <h2>{{ group.app }} · {{ group.device }}</h2>
+              <span class="platform-chip">{{ group.platform }}</span>
+            </header>
+            <div class="gallery-grid">
+              @for (entry of group.entries; track entry.state + '/' + entry.status) {
+                <article class="entry-card" [attr.data-status]="entry.status">
+                  <header class="entry-header">
+                    <h3>{{ entry.state }}</h3>
+                    <span [class]="'status-badge status-' + entry.status">{{ entry.status }}</span>
+                  </header>
+
+                  @if (entry.status === 'changed') {
+                    <div class="compare-grid">
+                      @if (entry.images.previous) {
+                        <figure class="compare-figure">
+                          <figcaption>Previous</figcaption>
+                          <button
+                            type="button"
+                            class="image-button"
+                            (click)="
+                              openImage(
+                                entry.images.previous,
+                                imageCaption(entry, 'Previous'),
+                                'Previous screenshot of ' + entry.app + ' ' + entry.state
+                              )
+                            "
+                          >
+                            <img
+                              [src]="entry.images.previous"
+                              [alt]="'Previous screenshot of ' + entry.app + ' ' + entry.state"
+                              loading="lazy"
+                            />
+                          </button>
+                        </figure>
+                      }
+                      @if (entry.images.current) {
+                        <figure class="compare-figure">
+                          <figcaption>Current</figcaption>
+                          <button
+                            type="button"
+                            class="image-button"
+                            (click)="
+                              openImage(
+                                entry.images.current,
+                                imageCaption(entry, 'Current'),
+                                'Current screenshot of ' + entry.app + ' ' + entry.state
+                              )
+                            "
+                          >
+                            <img
+                              [src]="entry.images.current"
+                              [alt]="'Current screenshot of ' + entry.app + ' ' + entry.state"
+                              loading="lazy"
+                            />
+                          </button>
+                        </figure>
+                      }
+                      @if (entry.images.diff) {
+                        <figure class="compare-figure">
+                          <figcaption>Pixel diff</figcaption>
+                          <button
+                            type="button"
+                            class="image-button"
+                            (click)="
+                              openImage(
+                                entry.images.diff,
+                                imageCaption(entry, 'Pixel diff'),
+                                'Pixel diff of ' + entry.app + ' ' + entry.state
+                              )
+                            "
+                          >
+                            <img
+                              [src]="entry.images.diff"
+                              [alt]="'Pixel diff of ' + entry.app + ' ' + entry.state"
+                              loading="lazy"
+                            />
+                          </button>
+                        </figure>
+                      }
+                    </div>
+                    <p class="diff-stats">
+                      {{ formatInteger(entry.diffPixels ?? 0) }} changed pixels ({{
+                        diffPercent(entry)
+                      }})
+                    </p>
+                  } @else {
+                    @let imageSource = entry.images.current ?? entry.images.previous;
+                    @if (imageSource) {
+                      <button
+                        type="button"
+                        class="image-button thumbnail-button"
+                        (click)="
+                          openImage(
+                            imageSource,
+                            imageCaption(entry, entry.status),
+                            entry.status + ' screenshot of ' + entry.app + ' ' + entry.state
+                          )
+                        "
+                      >
+                        <img
+                          [src]="imageSource"
+                          [alt]="entry.status + ' screenshot of ' + entry.app + ' ' + entry.state"
+                          loading="lazy"
+                        />
+                      </button>
+                    }
+                  }
+                </article>
+              }
+            </div>
+          </section>
+        }
+      </div>
+    }
+  }
+
+  @if (selectedImage(); as image) {
+    <div
+      class="lightbox"
+      data-testid="lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Full-size screenshot"
+      (click)="closeImage()"
+    >
+      <div class="lightbox-content" (click)="$event.stopPropagation()">
+        <header class="lightbox-header">
+          <span>{{ image.caption }}</span>
+          <button type="button" class="reset-button" (click)="closeImage()">Close</button>
+        </header>
+        <img [src]="image.src" [alt]="image.alt" />
+      </div>
+    </div>
+  }
+</div>

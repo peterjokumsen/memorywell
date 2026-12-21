@@ -25,7 +25,8 @@ import (
 const (
 	defaultCurrentDir = "dist/.playwright/screenshots"
 	defaultOutputDir  = "dist/.playwright/visual-diff"
-	defaultReportURL  = "index.html"
+	indexFileName     = "index.html"
+	defaultReportURL  = indexFileName
 	colorThreshold    = 30
 )
 
@@ -43,6 +44,7 @@ type CompareOptions struct {
 type SummaryOptions struct {
 	Results     string
 	ReportURL   string
+	GalleryURL  string
 	SummaryFile string
 	Out         io.Writer
 }
@@ -227,7 +229,7 @@ func Compare(opts CompareOptions) error {
 			results.Summary.New,
 			results.Summary.Removed,
 			results.Summary.Unchanged,
-			filepath.Join(outputDir, "index.html"),
+			filepath.Join(outputDir, indexFileName),
 			resultsFile,
 		)
 	}
@@ -288,7 +290,7 @@ func writeComparisonOutputs(outputDir, resultsFile string, results Results) erro
 	if err := os.WriteFile(resultsFile, data, 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(outputDir, "index.html"), []byte(renderReport(results)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(outputDir, indexFileName), []byte(renderReport(results)), 0o644); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(outputDir, "summary.md"), []byte(RenderSummary(results, defaultReportURL)), 0o644)
@@ -749,6 +751,10 @@ func formatInt(value int) string {
 
 // RenderSummary renders a concise GitHub Actions Markdown summary.
 func RenderSummary(results Results, reportURL string) string {
+	return renderSummary(results, reportURL, "")
+}
+
+func renderSummary(results Results, reportURL, galleryURL string) string {
 	if reportURL == "" {
 		reportURL = defaultReportURL
 	}
@@ -761,8 +767,11 @@ func RenderSummary(results Results, reportURL string) string {
 		fmt.Sprintf("- Removed: **%d**", results.Summary.Removed),
 		fmt.Sprintf("- Unchanged (omitted): %d", results.Summary.Unchanged),
 		fmt.Sprintf("- [Visual diff report](%s) (`web-screenshot-diff` artifact → `index.html`)", reportURL),
-		"",
 	}
+	if galleryURL != "" {
+		lines = append(lines, fmt.Sprintf("- [Browse screenshot gallery](%s)", galleryURL))
+	}
+	lines = append(lines, "")
 	if len(results.Changed) == 0 && len(results.NewScreenshots) == 0 && len(results.Removed) == 0 {
 		lines = append(lines, "No visual screenshot changes detected.", "")
 		return strings.Join(lines, "\n") + "\n"
@@ -829,7 +838,7 @@ func AppendSummary(opts SummaryOptions) error {
 	if err := json.Unmarshal(data, &results); err != nil {
 		return err
 	}
-	markdown := RenderSummary(results, opts.ReportURL)
+	markdown := renderSummary(results, opts.ReportURL, opts.GalleryURL)
 	if opts.SummaryFile == "" {
 		out := opts.Out
 		if out == nil {

@@ -541,11 +541,13 @@ func TestVisualDiffCommand(t *testing.T) {
 	rc, stdout, _ = newRunContext(t)
 	if code := Run(context.Background(), rc, []string{
 		"visual-diff", "summary", "--results", resultsFile, "--report-url", "https://example.test/report",
+		"--gallery-url", "https://example.test/gallery",
 	}); code != 0 {
 		t.Fatalf("summary code = %d", code)
 	}
 	if !strings.Contains(stdout.String(), "Visual screenshot comparison") ||
-		!strings.Contains(stdout.String(), "https://example.test/report") {
+		!strings.Contains(stdout.String(), "https://example.test/report") ||
+		!strings.Contains(stdout.String(), "https://example.test/gallery") {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 
@@ -556,6 +558,67 @@ func TestVisualDiffCommand(t *testing.T) {
 		t.Fatalf("missing results code = %d", code)
 	}
 	if !strings.Contains(stderr.String(), "no such file") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestScreenshotReportCommand(t *testing.T) {
+	for _, args := range [][]string{
+		{"screenshot-report"},
+		{"screenshot-report", "bogus"},
+		{"screenshot-report", "build", "unexpected"},
+		{"screenshot-report", "assemble"},
+		{"screenshot-report", "assemble", "--report", "r", "--output", "o", "--updated-at", "nope"},
+	} {
+		if code := Run(context.Background(), mustRunContext(t), args); code != 2 {
+			t.Fatalf("args %v: code = %d, want 2", args, code)
+		}
+	}
+
+	root := t.TempDir()
+	reportDir := filepath.Join(root, "report")
+	rc, stdout, _ := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"screenshot-report", "build",
+		"--current", filepath.Join(root, "missing-current"),
+		"--results", filepath.Join(root, "missing-results.json"),
+		"--output", reportDir,
+	}); code != 0 {
+		t.Fatalf("build code = %d", code)
+	}
+	if !strings.Contains(stdout.String(), "Screenshot report manifest written") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+
+	siteDir := filepath.Join(root, "site")
+	rc, stdout, _ = newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"screenshot-report", "assemble",
+		"--report", reportDir,
+		"--output", siteDir,
+		"--kind", "pr",
+		"--pr", "42",
+		"--updated-at", "2026-12-21T12:00:00Z",
+	}); code != 0 {
+		t.Fatalf("assemble code = %d", code)
+	}
+	if !strings.Contains(stdout.String(), "Assembled screenshot report site") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(siteDir, "pr", "42", "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"screenshot-report", "assemble",
+		"--report", filepath.Join(root, "missing-report"),
+		"--output", filepath.Join(root, "other-site"),
+		"--kind", "nightly",
+	}); code != 1 {
+		t.Fatalf("missing report code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "invalid report manifest") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 }

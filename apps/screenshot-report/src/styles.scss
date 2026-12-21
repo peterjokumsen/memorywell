@@ -1,0 +1,31 @@
+:root {
+  color-scheme: light;
+  --report-bg: #f4f3ee;
+  --report-surface: #ffffff;
+  --report-surface-variant: #ebe8df;
+  --report-border: #dcd8cd;
+  --report-text: #1c201d;
+  --report-text-muted: #666e65;
+  --report-primary: #4a6048;
+  --report-success: #2e7d32;
+  --report-warning: #b86b43;
+  --report-danger: #c94a4a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  background: var(--report-bg);
+  color: var(--report-text);
+}

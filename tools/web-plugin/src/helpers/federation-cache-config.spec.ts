@@ -25,10 +25,13 @@ const appsDir = join(workspaceRoot, 'apps');
 const scannedRoots = ['apps', 'libs'].map((dir) => join(workspaceRoot, dir));
 
 describe('Native Federation cache configuration', () => {
-  it('keeps every app federation cache outside the apps and libs scan roots', () => {
+  it('keeps every federated app cache outside the apps and libs scan roots', () => {
     const appNames = readdirSync(appsDir, { withFileTypes: true })
       .filter(
-        (entry) => entry.isDirectory() && existsSync(join(appsDir, entry.name, 'angular.json')),
+        (entry) =>
+          entry.isDirectory() &&
+          existsSync(join(appsDir, entry.name, 'angular.json')) &&
+          existsSync(join(appsDir, entry.name, 'federation.config.js')),
       )
       .map((entry) => entry.name);
 
