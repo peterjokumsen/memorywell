@@ -107,11 +107,14 @@ jobs:
 
           git push origin "$BRANCH"
 
+          PR_BODY=$(./tools/shims/workspace-release pr-body \
+            --base-sha "$BEFORE" \
+            --head-sha "$AFTER")
           PR_URL=$(gh pr create \
             --base main \
             --head "$BRANCH" \
             --title "chore(release): automated version bumps and changelogs" \
-            --body "Automated version and changelog update created by Nx Release. Tags and GitHub Releases will be published after this PR lands on \`main\`.")
+            --body "$PR_BODY")
           echo "Created PR: $PR_URL"
 
           # Enable squash auto-merge so tags can target the resulting main commit.

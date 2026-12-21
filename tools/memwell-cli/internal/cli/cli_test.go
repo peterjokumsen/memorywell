@@ -113,6 +113,16 @@ func TestWorkspaceReleasePublishRequiresBaseAndHead(t *testing.T) {
 	}
 }
 
+func TestWorkspaceReleaseRequiresTarget(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"workspace-release"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "Usage: memwell workspace-release publish") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
 func TestWorkspaceReleaseRejectsUnknownTarget(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{"workspace-release", "unknown"}); code != 2 {
@@ -166,6 +176,83 @@ func TestWorkspaceReleasePublishRunsInDryRunMode(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "No project versions changed") {
 		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestWorkspaceReleasePRBodyRequiresBaseAndHead(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"workspace-release", "pr-body"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "requires --base-sha and --head-sha") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestWorkspaceReleasePRBodyRejectsPositionalArguments(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"workspace-release", "pr-body", "--base-sha", "base", "--head-sha", "head", "unexpected",
+	}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "does not accept positional arguments") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestWorkspaceReleasePRBodyPrintsMarkdown(t *testing.T) {
+	rc, stdout, _ := newRunContext(t)
+	rc.ReleaseRunner = workspaceReleaseRunnerFunc(func(_ context.Context, command workspace_release.Command) workspace_release.Result {
+		switch command.Name {
+		case "git":
+			switch command.Args[0] {
+			case "rev-parse":
+				return workspace_release.Result{Stdout: strings.TrimSuffix(command.Args[2], "^{commit}") + "\n"}
+			case "ls-tree":
+				path := command.Args[len(command.Args)-1]
+				return workspace_release.Result{Stdout: path + "\n"}
+			case "show":
+				if strings.HasPrefix(command.Args[1], "base:") {
+					return workspace_release.Result{Stdout: `{"version":"0.1.0"}`}
+				}
+				return workspace_release.Result{Stdout: `{"version":"0.2.0"}`}
+			}
+		case "pnpm":
+			return workspace_release.Result{Stdout: `{"graph":{"nodes":{"MemoryWell.Api":{"data":{"root":"backends/api"}}}}}`}
+		}
+		return workspace_release.Result{ExitCode: 1, Stderr: "unexpected command"}
+	})
+
+	code := Run(context.Background(), rc, []string{
+		"workspace-release", "pr-body", "--base-sha", "base", "--head-sha", "head",
+	})
+	if code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "- `MemoryWell.Api`: 0.1.0 → 0.2.0") {
+		t.Fatalf("stdout = %q", out)
+	}
+	if !strings.Contains(out, "Tags and GitHub Releases will be published after this PR is merged into `main`.") {
+		t.Fatalf("stdout = %q", out)
+	}
+}
+
+func TestWorkspaceReleasePRBodyReturnsBodyError(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	rc.ReleaseRunner = workspaceReleaseRunnerFunc(func(context.Context, workspace_release.Command) workspace_release.Result {
+		return workspace_release.Result{ExitCode: 1, Stderr: "invalid revision"}
+	})
+
+	code := Run(context.Background(), rc, []string{
+		"workspace-release", "pr-body", "--base-sha", "base", "--head-sha", "head",
+	})
+	if code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "invalid revision") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 

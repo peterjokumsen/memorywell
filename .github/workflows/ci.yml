@@ -473,7 +473,7 @@ jobs:
       - name: Report coverage
         run: |
           if [[ -f coverage/tools/memwell-cli/coverage.out ]]; then
-            go tool cover -func=coverage/tools/memwell-cli/coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+            (cd tools/memwell-cli && go tool cover -func=../../coverage/tools/memwell-cli/coverage.out | tail -1) | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "No Go coverage was produced (project not affected)."
           fi
@@ -629,28 +629,15 @@ jobs:
         working-directory: tools/memwell-cli
         run: go mod download
 
+      # Each artifact uploads the contents of its job's coverage directory.
+      # Merge those trees directly under coverage/ so Sonar reads the same
+      # paths locally and in CI.
       - name: Download coverage artifacts
         continue-on-error: true
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
-          path: artifacts
-
-      # Each artifact uploads the contents of its job's coverage directory.
-      # Merge those trees back under coverage/ so Sonar reads the same paths
-      # locally and in CI.
-      - name: Restore coverage reports
-        run: |
-          set -euo pipefail
-          if [[ ! -d artifacts ]]; then
-            echo "No coverage artifacts were downloaded."
-            exit 0
-          fi
-          mkdir -p coverage
-          for artifact in artifacts/*; do
-            if [[ -d "$artifact" ]]; then
-              cp -R "$artifact"/. coverage/
-            fi
-          done
+          path: coverage
+          merge-multiple: true
 
       - name: Verify coverage reports present (main)
         if: github.event_name != 'pull_request'
