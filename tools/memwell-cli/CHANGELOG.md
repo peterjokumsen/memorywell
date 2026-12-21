@@ -1,3 +1,13 @@
+## 0.1.10 (2026-12-21)
+
+### 🚀 Features
+
+- **infra:** compare Cosmos serverless and provisioned free-tier hosting ([#262](https://github.com/peterjokumsen/memorywell/pull/262), [#242](https://github.com/peterjokumsen/memorywell/issues/242))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.9 (2026-12-21)
 
 ### 🚀 Features
