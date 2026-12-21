@@ -17,6 +17,10 @@ may scale to zero.
   [ADR 0001](adr/0001-cosmos-hosting-mode.md) for eligibility checks, expected
   vs observed cost assumptions, benchmark thresholds and migration/rollback
   requirements.
+- PostgreSQL remains the default vector mirror for now: #238 evaluation found
+  local scoped-vector tests but requires live Cosmos/PostgreSQL benchmark and
+  #88 restore evidence before any cutover; see
+  [ADR 0004](adr/0004-cosmos-only-persistence.md).
 - The current Bicep deployment does not define Redis. The Phase 2 roadmap's
   Redis entry was not implemented in the current templates.
 - Budget-related modules exist, but verify whether the active deployment entry

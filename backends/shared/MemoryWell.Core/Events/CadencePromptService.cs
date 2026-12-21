@@ -55,17 +55,21 @@ public sealed class CadencePromptService(
         var alias = ReadAlias(contributor, chronicleId)
             ?? ReadString(data, "alias")
             ?? "Contributor";
+        var householdId = contributor?["householdId"]?.Value<string>()
+            ?? ReadString(data, "household_id")
+            ?? ReadString(data, "householdId");
         var memories = await retriever.RetrieveAsync(
             chronicleId,
             contributorId,
             "Ask a warm check-in question about a family memory",
             5,
-            cancellationToken);
+            cancellationToken,
+            householdId);
         string? question = null;
         try
         {
             question = await Prompter.GenerateQuestionAsync(
-                new PromptContext(chronicleId, contributorId, alias, Memories: memories),
+                new PromptContext(chronicleId, contributorId, alias, Memories: memories, HouseholdId: householdId),
                 chatClient,
                 cancellationToken);
         }
@@ -76,9 +80,6 @@ public sealed class CadencePromptService(
         }
 
         var promptId = $"prompt-{chronicleId}-{contributorId}-{timestamp:yyyyMMdd}";
-        var householdId = contributor?["householdId"]?.Value<string>()
-            ?? ReadString(data, "household_id")
-            ?? ReadString(data, "householdId");
         var prompt = new JObject
         {
             ["id"] = promptId,
