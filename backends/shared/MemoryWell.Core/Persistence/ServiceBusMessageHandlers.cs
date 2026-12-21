@@ -69,6 +69,16 @@ public sealed class AliasRequestedMessageHandler(
 
         var requestedAlias = MessagePayload.ReadString(root, "requested_alias")
             ?? MessagePayload.ReadString(root, "requestedAlias");
+        if (memory.ChangeFeedProcessed
+            && !string.IsNullOrWhiteSpace(memory.GuardianStatus)
+            && (string.IsNullOrWhiteSpace(requestedAlias)
+                || string.Equals(memory.RequestedAlias, requestedAlias, StringComparison.Ordinal)))
+        {
+            if (logger?.IsEnabled(LogLevel.Information) == true)
+                logger.LogInformation("Alias requested message skipped for already processed memory {MemoryId}", memory.Id);
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(requestedAlias))
         {
             memory.AliasChangeRequested = true;

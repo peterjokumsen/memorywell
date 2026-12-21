@@ -24,6 +24,8 @@ resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {
     deadLetteringOnMessageExpiration: true
     maxDeliveryCount: 10
     lockDuration: 'PT30S'
+    requiresDuplicateDetection: true
+    duplicateDetectionHistoryTimeWindow: 'PT10M'
   }
 }
 
@@ -46,7 +48,10 @@ resource topics 'Microsoft.ServiceBus/namespaces/topics@2024-01-01' = [
   for topic in topicConfigs: {
     parent: ns
     name: topic.name
-    properties: {}
+    properties: {
+      requiresDuplicateDetection: true
+      duplicateDetectionHistoryTimeWindow: 'PT10M'
+    }
   }
 ]
 
