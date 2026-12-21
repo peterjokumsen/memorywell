@@ -1,4 +1,5 @@
 import {
+  expectNoHorizontalPageOverflow,
   expectNoTechnicalErrorDetails,
   mockBff,
   mockBffFailure,
@@ -42,6 +43,15 @@ test.describe('capture', () => {
     expect(
       requests.some((request) => request.method === 'POST' && request.path === '/api/memories'),
     ).toBe(false);
+  });
+
+  test('capture layout does not overflow at 320px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+    await expect(page.getByRole('heading', { name: 'Capture a Memory' })).toBeVisible();
+    await expectNoHorizontalPageOverflow(page);
   });
 
   test('saving failure shows a friendly error without technical details', async ({ page }) => {

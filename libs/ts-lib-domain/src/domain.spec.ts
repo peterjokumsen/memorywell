@@ -7,6 +7,7 @@ import {
   displayAliasLabel,
   formatCadenceLabel,
   isOwnerRole,
+  isRecipientRole,
   isValidAlias,
   LEGACY_DISPLAY_ALIAS_KEY,
   normalizeContributor,
@@ -30,6 +31,14 @@ describe('domain permissions', () => {
     expect(canContribute('Full Contributor')).toBe(true);
     expect(canContribute('Observer')).toBe(false);
     expect(canContribute('Recipient')).toBe(false);
+  });
+
+  it('identifies locked Recipient accounts', () => {
+    expect(isRecipientRole('Recipient')).toBe(true);
+    expect(isRecipientRole('Owner')).toBe(false);
+    expect(isRecipientRole('Full Contributor')).toBe(false);
+    expect(isRecipientRole('Observer')).toBe(false);
+    expect(isRecipientRole(undefined)).toBe(false);
   });
 });
 

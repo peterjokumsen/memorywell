@@ -1,4 +1,5 @@
 import {
+  expectNoHorizontalPageOverflow,
   expectNoTechnicalErrorDetails,
   openAppFromShell,
   stubSession,
@@ -73,6 +74,14 @@ test.describe('review queue', () => {
     await expect(
       page.getByRole('button', { name: 'Approve memory flag from Grandma June' }),
     ).toBeVisible();
+  });
+
+  test('review layout does not overflow at 320px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.route('**/api/flags**', (route) => route.fulfill({ json: [pendingMemoryFlag] }));
+    await openReview(page);
+    await expect(page.getByRole('heading', { name: 'Owner & Guardian Review' })).toBeVisible();
+    await expectNoHorizontalPageOverflow(page);
   });
 
   test('empty queue shows the all-clear state', async ({ page }) => {

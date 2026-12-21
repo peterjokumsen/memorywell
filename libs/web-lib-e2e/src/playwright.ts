@@ -58,7 +58,7 @@ export function createWebE2eConfig(
   if (app !== 'web-shell') {
     servers.push(staticServer(app, REMOTE_PORTS[app]));
   }
-  if (options.includeDashboard && app !== 'web-shell' && app !== 'web-dashboard') {
+  if (options.includeDashboard && app !== 'web-dashboard') {
     servers.push(staticServer('web-dashboard', REMOTE_PORTS['web-dashboard']));
   }
   return defineConfig({
