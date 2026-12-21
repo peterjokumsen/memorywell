@@ -1,3 +1,13 @@
+## 0.1.4 (2026-12-21)
+
+### 🩹 Fixes
+
+- **web:** reload review queue when household changes ([#202](https://github.com/peterjokumsen/memorywell/pull/202), [#153](https://github.com/peterjokumsen/memorywell/issues/153))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.3 (2026-12-21)
 
 ### 🧱 Updated Dependencies
