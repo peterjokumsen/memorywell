@@ -164,8 +164,10 @@ CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
   report for each PR, and the root index links the latest nightly and the last
   five PR reports. Older PR directories are pruned on publish.
 - Same-repo PR screenshot runs and `nightly-web-screenshots` publish; fork PRs
-  skip Pages and keep the `web-screenshot-diff` artifact-only behavior. Report
-  publishing and visual differences never fail the build.
+  skip Pages and keep the `web-screenshot-diff` artifact-only behavior. PR
+  reports deploy from `publish-pr-screenshot-report.yml` via `workflow_run` on
+  `main`, so the `github-pages` environment can stay restricted to `main`.
+  Report publishing and visual differences never fail the build.
 - The visual-diff job summary links to the gallery, and same-repo PRs get one
   sticky PR comment (marker `<!-- memorywell-screenshot-report -->`) updated
   with the gallery link and changed/new/removed/unchanged counts.
