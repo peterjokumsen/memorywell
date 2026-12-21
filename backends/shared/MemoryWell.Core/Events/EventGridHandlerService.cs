@@ -1,7 +1,6 @@
 using System.Text.Json;
 using MemoryWell.Core.Persistence;
 using Microsoft.Extensions.Logging;
-using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Core.Events;
 
@@ -32,9 +31,9 @@ public sealed class EventGridHandlerService(
         JsonElement eventElement,
         CancellationToken cancellationToken = default)
     {
-        var eventType = ReadString(eventElement, "eventType") ?? "";
-        var eventId = ReadString(eventElement, "id");
-        var subject = ReadString(eventElement, "subject") ?? "";
+        var eventType = MessagePayload.ReadString(eventElement, "eventType") ?? "";
+        var eventId = MessagePayload.ReadString(eventElement, "id");
+        var subject = MessagePayload.ReadString(eventElement, "subject") ?? "";
         var data = eventElement.ValueKind == JsonValueKind.Object
             && eventElement.TryGetProperty("data", out var dataElement)
                 ? dataElement
@@ -60,7 +59,12 @@ public sealed class EventGridHandlerService(
                     cancellationToken);
                 break;
             case "memory-flagged":
-                await PersistReviewFlagAsync(data, eventId, cancellationToken);
+                await ReviewFlagDocuments.UpsertAsync(documents, data, eventId, cancellationToken);
+                await bus.PublishAsync(
+                    "memory.flagged",
+                    BuildPayload(data, eventId, eventType, subject),
+                    eventId,
+                    cancellationToken);
                 break;
             case "alias-requested":
                 await bus.PublishAsync(
@@ -82,43 +86,6 @@ public sealed class EventGridHandlerService(
 
         if (logger?.IsEnabled(LogLevel.Information) == true)
             logger.LogInformation("Event Grid handler {Handler} processed event {EventId}", handler, eventId);
-    }
-
-    private async Task PersistReviewFlagAsync(
-        JsonElement data,
-        string? eventId,
-        CancellationToken cancellationToken)
-    {
-        var memoryId = ReadString(data, "memory_id") ?? ReadString(data, "memoryId");
-        var flagId = ReadString(data, "flag_id")
-            ?? ReadString(data, "flagId")
-            ?? (string.IsNullOrWhiteSpace(memoryId)
-                ? eventId ?? Guid.NewGuid().ToString()
-                : Uuid5.Create($"flag|memory|{memoryId}").ToString());
-        var score = data.ValueKind == JsonValueKind.Object
-            && data.TryGetProperty("score", out var scoreElement)
-            && scoreElement.TryGetDouble(out var number)
-                ? number
-                : 0;
-        var flag = new JObject
-        {
-            ["id"] = flagId,
-            ["householdId"] = ReadString(data, "household_id") ?? ReadString(data, "householdId"),
-            ["chronicleId"] = ReadString(data, "chronicle_id") ?? ReadString(data, "chronicleId"),
-            ["contributorId"] = ReadString(data, "contributor_id") ?? ReadString(data, "contributorId"),
-            ["memoryId"] = memoryId,
-            ["type"] = "memory",
-            ["status"] = ReadString(data, "status") ?? "pending",
-            ["reason"] = ReadString(data, "reason") ?? "Event Grid flag",
-            ["score"] = score,
-            ["authorAlias"] = ReadString(data, "author_alias") ?? ReadString(data, "authorAlias") ?? "",
-            ["contentPreview"] = ReadString(data, "content_preview") ?? ReadString(data, "contentPreview") ?? "",
-            ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
-        };
-        var existing = await documents.GetAsync("flags", flagId, flag["chronicleId"]?.Value<string>(), cancellationToken);
-        if (existing is not null)
-            return;
-        await documents.UpsertAsync("flags", flag, cancellationToken);
     }
 
     private static Dictionary<string, object?> BuildPayload(
@@ -161,11 +128,4 @@ public sealed class EventGridHandlerService(
             result[property.Name] = ConvertElement(property.Value);
         return result;
     }
-
-    private static string? ReadString(JsonElement element, string property) =>
-        element.ValueKind == JsonValueKind.Object
-        && element.TryGetProperty(property, out var value)
-        && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
 }

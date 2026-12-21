@@ -180,6 +180,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			outputFoundationIdentityID,
 			outputFoundationIdentityClientID,
+			outputFoundationIdentityPrincipalID,
 			"foundation.storageAccountName",
 			"foundation.deploymentContainerName",
 			"foundation.bffDeploymentContainerName",
@@ -201,6 +202,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		paramCosmosDatabase+outputs.GetString(outputDatabasesCosmosDatabaseName),
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
 		"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
+		"identityPrincipalId="+outputs.GetString(outputFoundationIdentityPrincipalID),
 		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),

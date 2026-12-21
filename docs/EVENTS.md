@@ -31,14 +31,14 @@ uses `AuthorizationLevel.Function` and there is no anonymous `/api/log`
 catch-all. Event Grid validation handshakes return
 `{"validationResponse":"<code>"}`.
 
-| Handler route                 | Event type        | Action                                                                    |
-| ----------------------------- | ----------------- | ------------------------------------------------------------------------- |
-| `/api/events/checkin-due`     | `checkin.due`     | Evaluates cadence and persists an idempotent prompt record.               |
-| `/api/events/voice-received`  | `voice.received`  | Enqueues a transcription job on the `transcription` Service Bus queue.    |
-| `/api/events/memory-recorded` | `memory.recorded` | Bridges the event to the `memory.recorded` Service Bus topic.             |
-| `/api/events/memory-flagged`  | `memory.flagged`  | Creates the owner-review flag if absent without overwriting review state. |
-| `/api/events/alias-requested` | `alias.requested` | Bridges the event to the `alias.requested` Service Bus topic.             |
-| `/api/events/alias-updated`   | `alias.updated`   | Bridges the event to the `alias.updated` Service Bus topic.               |
+| Handler route                 | Event type        | Action                                                                                         |
+| ----------------------------- | ----------------- | ---------------------------------------------------------------------------------------------- |
+| `/api/events/checkin-due`     | `checkin.due`     | Evaluates cadence and persists an idempotent prompt record.                                    |
+| `/api/events/voice-received`  | `voice.received`  | Enqueues a transcription job on the `transcription` Service Bus queue.                         |
+| `/api/events/memory-recorded` | `memory.recorded` | Bridges the event to the `memory.recorded` Service Bus topic.                                  |
+| `/api/events/memory-flagged`  | `memory.flagged`  | Creates the owner-review flag if absent and bridges to the `memory.flagged` Service Bus topic. |
+| `/api/events/alias-requested` | `alias.requested` | Bridges the event to the `alias.requested` Service Bus topic.                                  |
+| `/api/events/alias-updated`   | `alias.updated`   | Bridges the event to the `alias.updated` Service Bus topic.                                    |
 
 ### Publishing and authentication
 
@@ -105,10 +105,6 @@ the .NET isolated worker files under `backends/functions/Functions/`.
 
 ## Current gaps
 
-- Service Bus triggers for the memory-writer, digest, and alias subscriptions
-  are not registered yet.
-- `memory.flagged` has no Service Bus owner-review subscription yet; the Event
-  Grid handler creates flags idempotently.
 - Transcription, cadence prompt delivery beyond persisted prompt records, and
   invite claiming product flows are not implemented.
 - `memory.archived` is intentionally absent until a lifecycle flow is defined.
