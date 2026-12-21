@@ -1,4 +1,4 @@
-package workspacerelease
+package workspace_release
 
 import (
 	"bytes"
