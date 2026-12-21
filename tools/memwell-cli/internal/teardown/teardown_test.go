@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -409,6 +410,219 @@ func TestRunDryRunInventoriesWithoutMutating(t *testing.T) {
 		!strings.Contains(out, "Dry run complete") {
 		t.Fatalf("output = %q", out)
 	}
+}
+
+func TestPrepareReadsWaitMinutesEnvAndAllowsEnvAllowlist(t *testing.T) {
+	opts, _ := newOptions(t, defaultHandler(nil))
+	opts.WaitMinutes = 0
+	opts.Sleep = nil
+	opts.IsTTY = nil
+	t.Setenv("VAULT_PURGE_WAIT_MINUTES", "3")
+	opts.prepare()
+	if opts.WaitMinutes != 3 || opts.Sleep == nil || opts.IsTTY == nil {
+		t.Fatalf("prepared = %+v", opts)
+	}
+
+	t.Setenv(allowlistEnv, "dev, dev-test ,")
+	opts.AllowedEnvironments = nil
+	got := opts.allowedEnvironments()
+	if len(got) != 2 || got[0] != "dev" || got[1] != "dev-test" {
+		t.Fatalf("allowed = %v", got)
+	}
+	opts.Config.Environment = "dev-test"
+	if code := opts.validateSelection(); code != 0 {
+		t.Fatalf("validateSelection = %d", code)
+	}
+}
+
+func TestValidateSelectionRejectsMissingEnvironment(t *testing.T) {
+	opts, buf := newOptions(t, defaultHandler(nil))
+	opts.Config.Environment = ""
+	if code := Run(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	assertNoMutations(t, opts)
+	if !strings.Contains(buf.String(), "ENVIRONMENT is not set") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestInteractiveConfirmationPaths(t *testing.T) {
+	t.Run("decline", func(t *testing.T) {
+		opts, buf := newOptions(t, defaultHandler(nil))
+		opts.Yes = false
+		opts.IsTTY = func(io.Reader) bool { return true }
+		opts.Stdin = strings.NewReader("n\n")
+		if code := Run(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d", code)
+		}
+		assertNoMutations(t, opts)
+		if !strings.Contains(buf.String(), "Teardown cancelled") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
+	t.Run("approve", func(t *testing.T) {
+		opts, _ := newOptions(t, defaultHandler(nil))
+		opts.Yes = false
+		opts.IsTTY = func(io.Reader) bool { return true }
+		opts.Stdin = strings.NewReader("yes\n")
+		if code := Run(context.Background(), opts); code != 0 {
+			t.Fatalf("code = %d", code)
+		}
+	})
+}
+
+func TestDryRunBranches(t *testing.T) {
+	t.Run("group exists check failure", func(t *testing.T) {
+		opts, _ := newOptions(t, func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group exists") {
+				return az.Result{ExitCode: 1}
+			}
+			return az.Result{}
+		})
+		opts.Log.SetDryRun(true)
+		if code := Run(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d", code)
+		}
+	})
+	t.Run("inspection failure", func(t *testing.T) {
+		opts, _ := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+				return az.Result{ExitCode: 1}, true
+			}
+			return az.Result{}, false
+		}))
+		opts.Log.SetDryRun(true)
+		if code := Run(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d", code)
+		}
+	})
+	t.Run("missing group with vault and shared planned", func(t *testing.T) {
+		opts, buf := newOptions(t, func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group exists") {
+				return az.Result{Stdout: "false\n"}
+			}
+			return az.Result{}
+		})
+		opts.Log.SetDryRun(true)
+		opts.PurgeVault = true
+		opts.Shared = true
+		opts.AllowSharedDelete = true
+		if code := Run(context.Background(), opts); code != 0 {
+			t.Fatalf("code = %d", code)
+		}
+		if !strings.Contains(buf.String(), "only a pending vault purge may apply") ||
+			!strings.Contains(buf.String(), "Key Vault purge planned") ||
+			!strings.Contains(buf.String(), "Shared resource group deletion planned") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
+}
+
+func TestInspectEnvironmentErrorAndTaglessBranches(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler func(az.Command) (az.Result, bool)
+		want    string
+	}{
+		{
+			name: "group show failure",
+			handler: func(cmd az.Command) (az.Result, bool) {
+				if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+					return az.Result{ExitCode: 1}, true
+				}
+				return az.Result{}, false
+			},
+			want: "Could not read resource group tags",
+		},
+		{
+			name: "resource list failure",
+			handler: func(cmd az.Command) (az.Result, bool) {
+				if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+					return az.Result{ExitCode: 1}, true
+				}
+				return az.Result{}, false
+			},
+			want: "Could not inventory resources",
+		},
+		{
+			name: "malformed resource list",
+			handler: func(cmd az.Command) (az.Result, bool) {
+				if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+					return az.Result{Stdout: "{bad"}, true
+				}
+				return az.Result{}, false
+			},
+			want: "Could not parse resource inventory",
+		},
+		{
+			name: "empty tag map formatting",
+			handler: func(cmd az.Command) (az.Result, bool) {
+				if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+					return az.Result{Stdout: `{"tags":{}}`}, true
+				}
+				return az.Result{}, false
+			},
+			want: "no classification tags",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, buf := newOptions(t, defaultHandler(tt.handler))
+			if code := Run(context.Background(), opts); code != 1 {
+				t.Fatalf("code = %d", code)
+			}
+			assertNoMutations(t, opts)
+			if !strings.Contains(buf.String(), tt.want) {
+				t.Fatalf("output missing %q: %s", tt.want, buf.String())
+			}
+		})
+	}
+
+	t.Run("tagless child resource allowed", func(t *testing.T) {
+		opts, _ := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+			if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+				return az.Result{Stdout: resourcesJSON([]resourceInfo{
+					{Name: "secret", Type: "Microsoft.KeyVault/vaults/secrets"},
+					{Name: "st", Type: "Microsoft.Storage/storageAccounts", Tags: disposableTags("dev")},
+				})}, true
+			}
+			return az.Result{}, false
+		}))
+		if code := Run(context.Background(), opts); code != 0 {
+			t.Fatalf("code = %d", code)
+		}
+	})
+	if formatTags(nil) != "(none)" {
+		t.Fatalf("formatTags(nil) = %q", formatTags(nil))
+	}
+}
+
+func TestDeleteSharedErrorAndMissingBranches(t *testing.T) {
+	t.Run("group exists failure", func(t *testing.T) {
+		opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group exists") && strings.Contains(strings.Join(cmd.Args, " "), "shared") {
+				return az.Result{ExitCode: 1}, true
+			}
+			return az.Result{}, false
+		}))
+		deleteShared(context.Background(), opts)
+		if !strings.Contains(buf.String(), "Could not delete the shared resource group") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
+	t.Run("missing shared group", func(t *testing.T) {
+		opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group exists") {
+				return az.Result{Stdout: "false\n"}, true
+			}
+			return az.Result{}, false
+		}))
+		deleteShared(context.Background(), opts)
+		if !strings.Contains(buf.String(), "not found; skipping delete") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
 }
 
 func TestRunFailsClosedOnMalformedTags(t *testing.T) {

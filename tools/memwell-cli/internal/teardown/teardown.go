@@ -46,6 +46,7 @@ type Options struct {
 	Yes         bool
 	Sleep       func(time.Duration)
 	WaitMinutes int
+	IsTTY       func(io.Reader) bool
 
 	// AllowedEnvironments overrides the env-derived disposable allowlist.
 	AllowedEnvironments []string
@@ -117,6 +118,9 @@ func (o *Options) prepare() {
 	if o.Sleep == nil {
 		o.Sleep = time.Sleep
 	}
+	if o.IsTTY == nil {
+		o.IsTTY = deploy.IsTTY
+	}
 	if o.WaitMinutes > 0 {
 		return
 	}
@@ -183,7 +187,7 @@ func (o *Options) confirmDestructive() bool {
 	}
 	// `deploy.ConfirmDestructive` treats non-TTY input as approval for
 	// provisioning; teardown is intentionally stricter and fails closed.
-	if o.Stdin == nil || !deploy.IsTTY(o.Stdin) {
+	if o.Stdin == nil || !o.IsTTY(o.Stdin) {
 		o.Log.Error("Refusing destructive teardown non-interactively; pass --yes after reviewing the dry run.")
 		return false
 	}
