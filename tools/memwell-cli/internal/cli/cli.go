@@ -102,8 +102,8 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return teardownCommand(ctx, rc, rest)
 	case "publish":
 		return publishCommand(ctx, rc, rest)
-	case "release":
-		return releaseCommand(ctx, rc, rest)
+	case "workspace-release":
+		return workspaceReleaseCommand(ctx, rc, rest)
 	case "provision":
 		return provisionCommand(ctx, rc, rest)
 	case "seed":
@@ -309,13 +309,13 @@ func publishMenu(rc *RunContext) []string {
 	}
 }
 
-func releaseCommand(ctx context.Context, rc *RunContext, args []string) int {
+func workspaceReleaseCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if len(args) == 0 || args[0] != "publish" {
-		rc.Logger.Error("Usage: memwell release publish --base-sha <sha> --head-sha <sha> [--dry-run]")
+		rc.Logger.Error("Usage: memwell workspace-release publish --base-sha <sha> --head-sha <sha> [--dry-run]")
 		return 2
 	}
 
-	fs := flag.NewFlagSet("release publish", flag.ContinueOnError)
+	fs := flag.NewFlagSet("workspace-release publish", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
 	baseSHA := fs.String("base-sha", "", "commit before the merged release PR")
 	headSHA := fs.String("head-sha", "", "merged release commit")
@@ -324,11 +324,11 @@ func releaseCommand(ctx context.Context, rc *RunContext, args []string) int {
 		return code
 	}
 	if fs.NArg() != 0 {
-		rc.Logger.Error("release publish does not accept positional arguments")
+		rc.Logger.Error("workspace-release publish does not accept positional arguments")
 		return 2
 	}
 	if *baseSHA == "" || *headSHA == "" {
-		rc.Logger.Error("release publish requires --base-sha and --head-sha")
+		rc.Logger.Error("workspace-release publish requires --base-sha and --head-sha")
 		return 2
 	}
 
@@ -411,7 +411,7 @@ Commands:
   validate        Compile Bicep or probe resources (bicep|resources)
   teardown        Delete the environment resource group (--purge-vault, --shared)
   publish         Publish artifacts (all|containers|functions|bff|web)
-  release publish Create tags and GitHub Releases after merge
+  workspace-release publish  Create tags and GitHub Releases after merge
   seed            Seed Cosmos DB and PostgreSQL with sample data
   verify-seed     Verify the seeded data (read-only)
   summarize-coverage  Render coverage reports as a Markdown table

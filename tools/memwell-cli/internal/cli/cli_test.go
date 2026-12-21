@@ -103,9 +103,9 @@ func TestUnknownOption(t *testing.T) {
 	}
 }
 
-func TestReleasePublishRequiresBaseAndHead(t *testing.T) {
+func TestWorkspaceReleasePublishRequiresBaseAndHead(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
-	if code := Run(context.Background(), rc, []string{"release", "publish"}); code != 2 {
+	if code := Run(context.Background(), rc, []string{"workspace-release", "publish"}); code != 2 {
 		t.Fatalf("code = %d", code)
 	}
 	if !strings.Contains(stderr.String(), "requires --base-sha and --head-sha") {
@@ -113,20 +113,20 @@ func TestReleasePublishRequiresBaseAndHead(t *testing.T) {
 	}
 }
 
-func TestReleaseRejectsUnknownTarget(t *testing.T) {
+func TestWorkspaceReleaseRejectsUnknownTarget(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
-	if code := Run(context.Background(), rc, []string{"release", "unknown"}); code != 2 {
+	if code := Run(context.Background(), rc, []string{"workspace-release", "unknown"}); code != 2 {
 		t.Fatalf("code = %d", code)
 	}
-	if !strings.Contains(stderr.String(), "Usage: memwell release publish") {
+	if !strings.Contains(stderr.String(), "Usage: memwell workspace-release publish") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
-func TestReleasePublishRejectsPositionalArguments(t *testing.T) {
+func TestWorkspaceReleasePublishRejectsPositionalArguments(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{
-		"release", "publish", "--base-sha", "base", "--head-sha", "head", "unexpected",
+		"workspace-release", "publish", "--base-sha", "base", "--head-sha", "head", "unexpected",
 	}); code != 2 {
 		t.Fatalf("code = %d", code)
 	}
@@ -135,9 +135,9 @@ func TestReleasePublishRejectsPositionalArguments(t *testing.T) {
 	}
 }
 
-func TestReleasePublishHelp(t *testing.T) {
+func TestWorkspaceReleasePublishHelp(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
-	if code := Run(context.Background(), rc, []string{"release", "publish", "--help"}); code != 0 {
+	if code := Run(context.Background(), rc, []string{"workspace-release", "publish", "--help"}); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
 	if !strings.Contains(stderr.String(), "base-sha") {
@@ -145,7 +145,7 @@ func TestReleasePublishHelp(t *testing.T) {
 	}
 }
 
-func TestReleasePublishRunsInDryRunMode(t *testing.T) {
+func TestWorkspaceReleasePublishRunsInDryRunMode(t *testing.T) {
 	rc, stdout, _ := newRunContext(t)
 	rc.ReleaseRunner = releaseRunnerFunc(func(_ context.Context, command release.Command) release.Result {
 		switch command.Name {
@@ -159,7 +159,7 @@ func TestReleasePublishRunsInDryRunMode(t *testing.T) {
 	})
 
 	code := Run(context.Background(), rc, []string{
-		"release", "publish", "--base-sha", "base", "--head-sha", "head", "--dry-run",
+		"workspace-release", "publish", "--base-sha", "base", "--head-sha", "head", "--dry-run",
 	})
 	if code != 0 {
 		t.Fatalf("code = %d", code)
@@ -169,14 +169,14 @@ func TestReleasePublishRunsInDryRunMode(t *testing.T) {
 	}
 }
 
-func TestReleasePublishReturnsPublisherError(t *testing.T) {
+func TestWorkspaceReleasePublishReturnsPublisherError(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
 	rc.ReleaseRunner = releaseRunnerFunc(func(context.Context, release.Command) release.Result {
 		return release.Result{ExitCode: 1, Stderr: "invalid revision"}
 	})
 
 	code := Run(context.Background(), rc, []string{
-		"release", "publish", "--base-sha", "base", "--head-sha", "head", "--dry-run",
+		"workspace-release", "publish", "--base-sha", "base", "--head-sha", "head", "--dry-run",
 	})
 	if code != 1 {
 		t.Fatalf("code = %d", code)

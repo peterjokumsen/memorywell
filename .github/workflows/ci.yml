@@ -560,7 +560,7 @@ jobs:
           set -euo pipefail
           # Remaining bash: the cosmos emulator launcher and the
           # extensionless shims that exec the Go CLI.
-          for file in scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env; do
+          for file in scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env; do
             echo "::group::bash -n $file"
             bash -n "$file"
             echo "::endgroup::"
@@ -570,7 +570,7 @@ jobs:
       - name: shellcheck
         run: |
           set -euo pipefail
-          shellcheck --severity=warning scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env
+          shellcheck --severity=warning scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env
 
       # Logging self-check (Go CLI).
       - name: Logging self-check

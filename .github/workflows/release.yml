@@ -144,7 +144,7 @@ jobs:
           git fetch origin main
           git checkout --detach "$MERGE_SHA"
           MERGE_BASE=$(git rev-parse "$MERGE_SHA^")
-          ./tools/memwell-cli/dist/memwell release publish \
+          ./tools/shims/workspace-release publish \
             --base-sha "$MERGE_BASE" \
             --head-sha "$MERGE_SHA"
 
@@ -183,6 +183,6 @@ jobs:
           RELEASE_BASE_SHA: ${{ github.event.before }}
           RELEASE_HEAD_SHA: ${{ github.sha }}
         run: |
-          ./tools/memwell-cli/dist/memwell release publish \
+          ./tools/shims/workspace-release publish \
             --base-sha "$RELEASE_BASE_SHA" \
             --head-sha "$RELEASE_HEAD_SHA"
