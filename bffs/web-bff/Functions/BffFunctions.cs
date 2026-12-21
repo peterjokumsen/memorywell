@@ -142,7 +142,7 @@ public sealed class BffFunctions(BffCrudService crudService)
         return string.IsNullOrWhiteSpace(body) ? null : JObject.Parse(body);
     }
 
-    private static IReadOnlyDictionary<string, string> ParseQuery(string query)
+    private static Dictionary<string, string> ParseQuery(string query)
     {
         var parameters = HttpUtility.ParseQueryString(query);
         return parameters.AllKeys

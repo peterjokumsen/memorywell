@@ -37,7 +37,7 @@ describe('TimelineComponent', () => {
       },
     ]);
     comp.query.set('garden');
-    expect(comp.filteredMemories().length).toBe(1);
+    expect(comp.filteredMemories()).toHaveLength(1);
     expect(comp.filteredMemories()[0].id).toBe('1');
   });
 

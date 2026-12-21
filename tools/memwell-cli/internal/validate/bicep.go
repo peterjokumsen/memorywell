@@ -15,6 +15,16 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const (
+	flagName           = "--name"
+	flagResourceGroup  = "--resource-group"
+	flagQuery          = "--query"
+	flagStdout         = "--stdout"
+	buildFailedPrefix  = "build failed: "
+	functionAppLabel   = "Function App "
+	resourceGroupLabel = "Resource group "
+)
+
 // Options are the dependencies for one validate invocation.
 type Options struct {
 	Config     config.Config
@@ -158,9 +168,9 @@ func (v *bicepValidator) buildBicep(ctx context.Context, file string) bool {
 
 	var cmd az.Command
 	if v.mode == "az" {
-		cmd = az.AZ("bicep", "build", "--file", file, "--stdout")
+		cmd = az.AZ("bicep", "build", "--file", file, flagStdout)
 	} else {
-		cmd = az.Cmd("bicep", "build", file, "--stdout")
+		cmd = az.Cmd("bicep", "build", file, flagStdout)
 	}
 	result := v.opts.Az.Capture(ctx, cmd, false)
 	return v.finish(result, file, rel, strings.TrimSuffix(rel, ".bicep")+".json")
@@ -173,35 +183,35 @@ func (v *bicepValidator) buildParam(ctx context.Context, file string) bool {
 
 	var cmd az.Command
 	if v.mode == "az" {
-		cmd = az.AZ("bicep", "build-params", "--file", file, "--stdout")
+		cmd = az.AZ("bicep", "build-params", "--file", file, flagStdout)
 	} else {
-		cmd = az.Cmd("bicep", "build-params", file, "--stdout")
+		cmd = az.Cmd("bicep", "build-params", file, flagStdout)
 	}
 	result := v.opts.Az.Capture(ctx, cmd, false)
 	return v.finish(result, file, rel, strings.TrimSuffix(rel, ".bicepparam")+".parameters.json")
 }
 
-func (v *bicepValidator) finish(result az.Result, _file, rel, outRel string) bool {
+func (v *bicepValidator) finish(result az.Result, _ string, rel, outRel string) bool {
 	if result.ExitCode != 0 {
-		v.opts.Log.Error("build failed: " + rel)
+		v.opts.Log.Error(buildFailedPrefix + rel)
 		if detail := strings.TrimSpace(result.Stderr); detail != "" {
 			v.opts.Log.Error(detail)
 		}
 		return false
 	}
 	if warnings := warningText(result.Stderr, result.Stdout); warnings != "" {
-		v.opts.Log.Error("build failed: " + rel)
+		v.opts.Log.Error(buildFailedPrefix + rel)
 		v.opts.Log.Error(warnings)
 		return false
 	}
 	outPath := filepath.Join(v.outDir, outRel)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-		v.opts.Log.Error("build failed: " + rel)
+		v.opts.Log.Error(buildFailedPrefix + rel)
 		v.opts.Log.Error(err.Error())
 		return false
 	}
 	if err := os.WriteFile(outPath, []byte(result.Stdout), 0o644); err != nil {
-		v.opts.Log.Error("build failed: " + rel)
+		v.opts.Log.Error(buildFailedPrefix + rel)
 		v.opts.Log.Error(err.Error())
 		return false
 	}

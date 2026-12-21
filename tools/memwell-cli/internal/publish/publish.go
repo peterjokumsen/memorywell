@@ -18,6 +18,16 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const (
+	flagName          = "--name"
+	flagQuery         = "--query"
+	flagResourceGroup = "--resource-group"
+	flagAccountName   = "--account-name"
+	flagAuthMode      = "--auth-mode"
+	webBffDir         = "web-bff"
+	webShellApp       = "web-shell"
+)
+
 // HTTPDoer issues health-check requests; *http.Client satisfies it.
 type HTTPDoer interface {
 	Do(req *http.Request) (*http.Response, error)

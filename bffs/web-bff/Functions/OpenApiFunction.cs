@@ -8,7 +8,7 @@ namespace MemoryWell.WebBff.Functions;
 public sealed class OpenApiFunction
 {
     [Function("openapi")]
-    public async Task<HttpResponseData> GetOpenApi(
+    public static async Task<HttpResponseData> GetOpenApi(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "openapi.json")] HttpRequestData request,
         CancellationToken cancellationToken)
     {
@@ -181,7 +181,7 @@ public static class OpenApiContract
             },
         };
 
-    private static IReadOnlyDictionary<string, object> Responses(params (string Code, string Description)[] responses) =>
+    private static Dictionary<string, object> Responses(params (string Code, string Description)[] responses) =>
         responses.ToDictionary(
             response => response.Code,
             response => (object)new { description = response.Description },

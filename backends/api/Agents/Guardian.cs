@@ -99,7 +99,7 @@ public static class Guardian
             ? number
             : fallback;
 
-    private static IReadOnlyList<string> ReadReasons(JsonElement source)
+    private static string[] ReadReasons(JsonElement source)
     {
         if (!source.TryGetProperty("reasons", out var reasons) || reasons.ValueKind != JsonValueKind.Array)
             return [];

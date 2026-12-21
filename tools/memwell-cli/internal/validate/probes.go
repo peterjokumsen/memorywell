@@ -25,12 +25,11 @@ func DefaultHTTPClient() HTTPDoer { return &http.Client{Timeout: 20 * time.Secon
 
 // Probe is one read-only validation unit.
 type Probe interface {
-	Run() (failures, skips int)
+	Run(ctx context.Context) (failures, skips int)
 }
 
 // ProbeOptions are shared probe dependencies.
 type ProbeOptions struct {
-	Context       context.Context
 	Az            az.Runner
 	Log           *log.Logger
 	HTTP          HTTPDoer
@@ -41,11 +40,7 @@ type ProbeOptions struct {
 	SharedACRName string
 }
 
-func (o ProbeOptions) capture(cmd az.Command) az.Result {
-	ctx := o.Context
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (o ProbeOptions) capture(ctx context.Context, cmd az.Command) az.Result {
 	return o.Az.Capture(ctx, cmd, false)
 }
 
@@ -102,28 +97,28 @@ type FunctionAppProbe struct {
 }
 
 // Run implements Probe.
-func (p FunctionAppProbe) Run() (int, int) {
+func (p FunctionAppProbe) Run(ctx context.Context) (int, int) {
 	if p.app == "" {
 		p.opts.Log.Info("Function App: skipped (not provisioned yet).")
 		return 0, 1
 	}
-	result := p.opts.capture(az.AZ(
-		"functionapp", "show", "--name", p.app, "--resource-group", p.opts.RGName,
-		"--query", "name", "-o", "tsv",
+	result := p.opts.capture(ctx, az.AZ(
+		"functionapp", "show", flagName, p.app, flagResourceGroup, p.opts.RGName,
+		flagQuery, "name", "-o", "tsv",
 	))
 	if result.ExitCode != 0 {
-		p.opts.Log.Info("Function App " + p.app + ": skipped (not provisioned yet).")
+		p.opts.Log.Info(functionAppLabel + p.app + ": skipped (not provisioned yet).")
 		return 0, 1
 	}
-	state := p.opts.capture(az.AZ(
-		"functionapp", "show", "--name", p.app, "--resource-group", p.opts.RGName,
-		"--query", "properties.state", "-o", "tsv",
+	state := p.opts.capture(ctx, az.AZ(
+		"functionapp", "show", flagName, p.app, flagResourceGroup, p.opts.RGName,
+		flagQuery, "properties.state", "-o", "tsv",
 	))
 	if strings.TrimSpace(state.Stdout) == "Running" {
-		p.opts.Log.Success("Function App " + p.app + ": Running.")
+		p.opts.Log.Success(functionAppLabel + p.app + ": Running.")
 		return 0, 0
 	}
-	p.opts.Log.Error("Function App " + p.app + ": state=" + orUnknown(strings.TrimSpace(state.Stdout)) + ".")
+	p.opts.Log.Error(functionAppLabel + p.app + ": state=" + orUnknown(strings.TrimSpace(state.Stdout)) + ".")
 	return 1, 0
 }
 
@@ -134,14 +129,14 @@ type ContainerAppProbe struct {
 }
 
 // Run implements Probe.
-func (p ContainerAppProbe) Run() (int, int) {
+func (p ContainerAppProbe) Run(ctx context.Context) (int, int) {
 	if p.app == "" {
 		p.opts.Log.Info("Container App: skipped (not provisioned yet).")
 		return 0, 1
 	}
-	result := p.opts.capture(az.AZ(
-		"containerapp", "show", "--name", p.app, "--resource-group", p.opts.RGName,
-		"--query", "properties.runningStatus", "-o", "tsv",
+	result := p.opts.capture(ctx, az.AZ(
+		"containerapp", "show", flagName, p.app, flagResourceGroup, p.opts.RGName,
+		flagQuery, "properties.runningStatus", "-o", "tsv",
 	))
 	status := strings.TrimSpace(result.Stdout)
 	if status == "Running" || status == "Ready" {
@@ -156,16 +151,16 @@ func (p ContainerAppProbe) Run() (int, int) {
 type AcrProbe struct{ opts ProbeOptions }
 
 // Run implements Probe.
-func (p AcrProbe) Run() (int, int) {
-	show := p.opts.capture(az.AZ(
-		"acr", "show", "--name", p.opts.SharedACRName, "--query", "name", "-o", "tsv",
+func (p AcrProbe) Run(ctx context.Context) (int, int) {
+	show := p.opts.capture(ctx, az.AZ(
+		"acr", "show", flagName, p.opts.SharedACRName, flagQuery, "name", "-o", "tsv",
 	))
 	if show.ExitCode != 0 {
 		p.opts.Log.Info("ACR " + p.opts.SharedACRName + ": skipped (not provisioned yet).")
 		return 0, 1
 	}
-	health := p.opts.capture(az.AZ(
-		"acr", "check-health", "--name", p.opts.SharedACRName, "--yes", "--ignore-errors",
+	health := p.opts.capture(ctx, az.AZ(
+		"acr", "check-health", flagName, p.opts.SharedACRName, "--yes", "--ignore-errors",
 	))
 	if health.ExitCode == 0 {
 		p.opts.Log.Success("ACR " + p.opts.SharedACRName + ": healthy.")
@@ -182,7 +177,7 @@ type APIProbe struct {
 }
 
 // Run implements Probe.
-func (p APIProbe) Run() (int, int) {
+func (p APIProbe) Run(ctx context.Context) (int, int) {
 	if p.fqdn == "" {
 		p.opts.Log.Info("API: skipped (container app not provisioned yet).")
 		return 0, 1
@@ -241,7 +236,7 @@ type BFFProbe struct {
 }
 
 // Run implements Probe.
-func (p BFFProbe) Run() (int, int) {
+func (p BFFProbe) Run(ctx context.Context) (int, int) {
 	if p.fqdn == "" {
 		p.opts.Log.Info("BFF: skipped (not provisioned yet).")
 		return 0, 1
@@ -284,7 +279,7 @@ type WebProbe struct {
 }
 
 // Run implements Probe.
-func (p WebProbe) Run() (int, int) {
+func (p WebProbe) Run(ctx context.Context) (int, int) {
 	if p.url == "" {
 		p.opts.Log.Info("Web app: skipped (not provisioned yet).")
 		return 0, 1

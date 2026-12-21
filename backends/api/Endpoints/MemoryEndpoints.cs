@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Http.HttpResults;
 using MemoryWell.Api.Agents;
 using MemoryWell.Api.Services;
 
@@ -82,6 +83,6 @@ public static class MemoryEndpoints
         return TypedResults.Ok(MemoryResponse.From(written));
     }
 
-    private static IResult ListMemories(string chronicleId, CuratorStore store) =>
+    private static Ok<MemoryResponse[]> ListMemories(string chronicleId, CuratorStore store) =>
         TypedResults.Ok(store.List(chronicleId).Select(MemoryResponse.From).ToArray());
 }

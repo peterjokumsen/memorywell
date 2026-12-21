@@ -42,7 +42,7 @@ func validateEnvArgs(opts Options) int {
 		return 1
 	}
 	switch opts.DeploymentMode {
-	case "all", "container-apps", "databases":
+	case "all", deploymentModeContainerApps, "databases":
 	default:
 		opts.Log.Error("Invalid --deployment-mode: " + opts.DeploymentMode)
 		return 1
@@ -66,36 +66,36 @@ func stepDatabases(ctx context.Context, opts Options, completed *[]string) int {
 		return Skipped
 	}
 	rc := 0
-	_ = opts.Log.Action("provision-databases", func() error {
+	_ = opts.Log.Action(stepProvisionDatabases, func() error {
 		rc = ProvisionDatabases(ctx, opts)
 		return nil
 	})
 	if rc != 0 {
-		reportFailure(opts, rc, *completed, "provision-databases")
+		reportFailure(opts, rc, *completed, stepProvisionDatabases)
 		return rc
 	}
-	*completed = append(*completed, "provision-databases")
+	*completed = append(*completed, stepProvisionDatabases)
 	return 0
 }
 
 func stepFunctions(ctx context.Context, opts Options, completed *[]string) int {
-	if !(opts.DeploymentMode == "all" || opts.DeploymentMode == "container-apps") {
+	if !(opts.DeploymentMode == "all" || opts.DeploymentMode == deploymentModeContainerApps) {
 		return Skipped
 	}
 	if opts.Only != "" && opts.Only != "functions" {
 		return Skipped
 	}
 	rc := 0
-	_ = opts.Log.Action("provision-functions", func() error {
+	_ = opts.Log.Action(stepProvisionFunctions, func() error {
 		rc = ProvisionFunctions(ctx, opts)
 		return nil
 	})
 	if rc != 0 {
-		reportFailure(opts, rc, *completed, "provision-functions")
+		reportFailure(opts, rc, *completed, stepProvisionFunctions)
 		return rc
 	}
 	if opts.Action != "create" || opts.BicepOnly {
-		*completed = append(*completed, "provision-functions")
+		*completed = append(*completed, stepProvisionFunctions)
 		return 0
 	}
 	if opts.Publisher == nil {
@@ -119,43 +119,43 @@ func stepFunctions(ctx context.Context, opts Options, completed *[]string) int {
 }
 
 func stepEventGrid(ctx context.Context, opts Options, completed *[]string) int {
-	if !(opts.DeploymentMode == "all" || opts.DeploymentMode == "container-apps") {
+	if !(opts.DeploymentMode == "all" || opts.DeploymentMode == deploymentModeContainerApps) {
 		return Skipped
 	}
 	if opts.Only != "" && opts.Only != "eventgrid" {
 		return Skipped
 	}
 	rc := 0
-	_ = opts.Log.Action("provision-eventgrid", func() error {
+	_ = opts.Log.Action(stepProvisionEventGrid, func() error {
 		rc = ProvisionEventGrid(ctx, opts)
 		return nil
 	})
 	if rc != 0 {
-		reportFailure(opts, rc, *completed, "provision-eventgrid")
+		reportFailure(opts, rc, *completed, stepProvisionEventGrid)
 		return rc
 	}
-	*completed = append(*completed, "provision-eventgrid")
+	*completed = append(*completed, stepProvisionEventGrid)
 	return 0
 }
 
 func stepContainerApp(ctx context.Context, opts Options, completed *[]string) int {
-	if !(opts.DeploymentMode == "all" || opts.DeploymentMode == "container-apps") {
+	if !(opts.DeploymentMode == "all" || opts.DeploymentMode == deploymentModeContainerApps) {
 		return Skipped
 	}
 	if opts.Only != "" && opts.Only != "containerapp" {
 		return Skipped
 	}
 	rc := 0
-	_ = opts.Log.Action("provision-containerapp", func() error {
+	_ = opts.Log.Action(stepProvisionContainerApp, func() error {
 		rc = ProvisionContainerApp(ctx, opts)
 		return nil
 	})
 	if rc != 0 {
-		reportFailure(opts, rc, *completed, "provision-containerapp")
+		reportFailure(opts, rc, *completed, stepProvisionContainerApp)
 		return rc
 	}
 	if opts.Action != "create" || opts.BicepOnly {
-		*completed = append(*completed, "provision-containerapp")
+		*completed = append(*completed, stepProvisionContainerApp)
 		return 0
 	}
 	if opts.Publisher == nil {

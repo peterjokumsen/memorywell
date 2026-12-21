@@ -45,6 +45,29 @@ const (
 	ExitUsage = 64
 )
 
+const (
+	flagName                                    = "--name"
+	flagQuery                                   = "--query"
+	flagLocation                                = "--location"
+	flagTemplateFile                            = "--template-file"
+	flagParameters                              = "--parameters"
+	paramLocation                               = "location="
+	paramBaseName                               = "baseName="
+	paramEnvironment                            = "environment="
+	paramResourceGroupName                      = "resourceGroupName="
+	paramCosmosDatabase                         = "cosmosDatabase="
+	actionWhatIf                                = "what-if"
+	outputFoundationIdentityID                  = "foundation.identityId"
+	outputFoundationAppInsightsConnectionString = "foundation.appInsightsConnectionString"
+	outputDatabasesCosmosAccountEndpoint        = "databases.cosmosAccountEndpoint"
+	outputDatabasesCosmosDatabaseName           = "databases.cosmosDatabaseName"
+	deploymentModeContainerApps                 = "container-apps"
+	stepProvisionDatabases                      = "provision-databases"
+	stepProvisionFunctions                      = "provision-functions"
+	stepProvisionEventGrid                      = "provision-eventgrid"
+	stepProvisionContainerApp                   = "provision-containerapp"
+)
+
 type deploymentState struct {
 	name              string
 	latestDeployments map[string]string
@@ -148,7 +171,7 @@ func Preflight(ctx context.Context, opts *Options, _ string) int {
 		opts.Log.Error("Required tool not found on PATH: az")
 		return 1
 	}
-	result := opts.Az.Capture(ctx, az.AZ("account", "show", "--query", "id", "-o", "tsv"), false)
+	result := opts.Az.Capture(ctx, az.AZ("account", "show", flagQuery, "id", "-o", "tsv"), false)
 	if result.ExitCode != 0 {
 		opts.Log.Error("Azure CLI is not logged in. Run `az login` and retry.")
 		return 1
@@ -246,7 +269,7 @@ func (o *Options) shouldSkip(ctx context.Context, unit, fingerprint string) bool
 	if unit == "shared" {
 		rg = o.Config.SharedRGName
 	}
-	result := o.Az.Capture(ctx, az.AZ("group", "show", "--name", rg, "--query", "name", "-o", "tsv"), false)
+	result := o.Az.Capture(ctx, az.AZ("group", "show", "--name", rg, flagQuery, "name", "-o", "tsv"), false)
 	if result.ExitCode != 0 {
 		o.Log.Warn("Cache hit for " + unit + " but resource group " + rg + " is missing; ignoring cache.")
 		delete(entries, unit)
@@ -316,7 +339,7 @@ func (o *Options) grantKVWriteAccess(ctx context.Context, rgScope string) {
 	} else {
 		o.Log.Debug("DEPLOYMENT_SP_OBJECT_ID not set; skipping the pipeline principal grant.")
 	}
-	signedIn := o.Az.Capture(ctx, az.AZ("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv"), true)
+	signedIn := o.Az.Capture(ctx, az.AZ("ad", "signed-in-user", "show", flagQuery, "id", "-o", "tsv"), true)
 	humanOID := ""
 	if signedIn.ExitCode == 0 {
 		humanOID = strings.TrimSpace(signedIn.Stdout)

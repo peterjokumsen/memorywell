@@ -4,7 +4,7 @@ public static class Persona
 {
     public const string DefaultName = "warm-family";
 
-    private static readonly IReadOnlyDictionary<string, string> Prompts =
+    private static readonly Dictionary<string, string> Prompts =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["warm-family"] =

@@ -39,7 +39,8 @@ public sealed class EventLoggerFunction(ILogger<EventLoggerFunction> logger)
                 var validationCode = FunctionBehavior.EventGridValidationCode(eventElement);
                 if (!string.IsNullOrWhiteSpace(validationCode))
                 {
-                    logger.LogInformation("Event Grid validation request received: {ValidationCode}", validationCode);
+                    if (logger.IsEnabled(LogLevel.Information))
+                        logger.LogInformation("Event Grid validation request received: {ValidationCode}", validationCode);
                     var validation = request.CreateResponse(HttpStatusCode.OK);
                     validation.Headers.Add("Content-Type", "application/json");
                     await validation.WriteStringAsync(
@@ -55,12 +56,15 @@ public sealed class EventLoggerFunction(ILogger<EventLoggerFunction> logger)
                     && eventElement.TryGetProperty("data", out var dataElement)
                         ? dataElement.GetRawText()
                         : "{}";
-                logger.LogInformation(
-                    "Event received | type={EventType} | subject={Subject} | id={EventId} | data={Data}",
-                    eventType,
-                    subject,
-                    eventId,
-                    data);
+                if (logger.IsEnabled(LogLevel.Information))
+                {
+                    logger.LogInformation(
+                        "Event received | type={EventType} | subject={Subject} | id={EventId} | data={Data}",
+                        eventType,
+                        subject,
+                        eventId,
+                        data);
+                }
             }
         }
 

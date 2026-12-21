@@ -20,10 +20,13 @@ public sealed class CosmosChangeFeedFunction(ILogger<CosmosChangeFeedFunction> l
     {
         foreach (var document in documents)
         {
-            logger.LogInformation(
-                "change feed: id={Id} chronicleId={ChronicleId}",
-                document["id"]?.Value<string>(),
-                document["chronicleId"]?.Value<string>());
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation(
+                    "change feed: id={Id} chronicleId={ChronicleId}",
+                    document["id"]?.Value<string>(),
+                    document["chronicleId"]?.Value<string>());
+            }
         }
     }
 }

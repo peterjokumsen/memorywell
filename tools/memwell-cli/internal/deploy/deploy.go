@@ -20,6 +20,11 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const (
+	flagName  = "--name"
+	flagQuery = "--query"
+)
+
 // Deployment runs Azure subscription deployments and related lookups.
 type Deployment struct {
 	Az             az.Runner
@@ -191,8 +196,8 @@ func (d *Deployment) FetchExistingOutputs(ctx context.Context, deploymentName, q
 		return d.FetchOutputs(ctx, deploymentName, query, expectedFields)
 	}
 	result := d.Az.Capture(ctx, az.AZ(
-		"deployment", "sub", "show", "--name", deploymentName,
-		"--query", query, "-o", "tsv",
+		"deployment", "sub", "show", flagName, deploymentName,
+		flagQuery, query, "-o", "tsv",
 	), false)
 	out := normalizeOutput(result.Stdout)
 	if OutputsReady(out, expectedFields) {
@@ -215,8 +220,8 @@ func (d *Deployment) FetchOutputs(ctx context.Context, deploymentName, query str
 	}
 	for attempt := 1; ; attempt++ {
 		result := d.Az.Capture(ctx, az.AZ(
-			"deployment", "sub", "show", "--name", deploymentName,
-			"--query", query, "-o", "tsv",
+			"deployment", "sub", "show", flagName, deploymentName,
+			flagQuery, query, "-o", "tsv",
 		), true)
 		out := normalizeOutput(result.Stdout)
 		if OutputsReady(out, expectedFields) {
@@ -249,7 +254,7 @@ func (d *Deployment) SubscriptionName(ctx context.Context, cfg config.Config, re
 		}
 	}
 	result := d.Az.Capture(ctx, az.AZ(
-		"account", "show", "--subscription", cfg.SubscriptionID, "--query", "name", "-o", "tsv",
+		"account", "show", "--subscription", cfg.SubscriptionID, flagQuery, "name", "-o", "tsv",
 	), true)
 	name := strings.TrimSpace(result.Stdout)
 	if name == "" {
@@ -264,11 +269,11 @@ func (d *Deployment) SubscriptionName(ctx context.Context, cfg config.Config, re
 // GroupExists returns "true" or "false", erroring on an az failure or
 // unexpected output.
 func (d *Deployment) GroupExists(ctx context.Context, rg string) (string, error) {
-	result := d.Az.Capture(ctx, az.AZ("group", "exists", "--name", rg, "-o", "tsv"), true)
+	result := d.Az.Capture(ctx, az.AZ("group", "exists", flagName, rg, "-o", "tsv"), true)
 	out := strings.TrimSpace(result.Stdout)
 	if result.ExitCode != 0 {
 		d.Log.Error("Could not check whether resource group " + rg + " exists (see above).")
-		return "", result.Err(az.AZ("group", "exists", "--name", rg))
+		return "", result.Err(az.AZ("group", "exists", flagName, rg))
 	}
 	if out != "true" && out != "false" {
 		d.Log.Error("Unexpected 'az group exists' output for " + rg + ": " + out)
@@ -280,7 +285,7 @@ func (d *Deployment) GroupExists(ctx context.Context, rg string) (string, error)
 // VaultIsSoftDeleted reports whether the Key Vault is in the soft-deleted list.
 func (d *Deployment) VaultIsSoftDeleted(ctx context.Context, vaultName string) bool {
 	result := d.Az.Capture(ctx, az.AZ(
-		"keyvault", "list-deleted", "--query", fmt.Sprintf("[?name=='%s'].name", vaultName), "-o", "tsv",
+		"keyvault", "list-deleted", flagQuery, fmt.Sprintf("[?name=='%s'].name", vaultName), "-o", "tsv",
 	), false)
 	return strings.Contains(result.Stdout, vaultName)
 }
@@ -288,7 +293,7 @@ func (d *Deployment) VaultIsSoftDeleted(ctx context.Context, vaultName string) b
 // GroupProvisioningState returns the resource group state, or "absent".
 func (d *Deployment) GroupProvisioningState(ctx context.Context, rg string) string {
 	result := d.Az.Capture(ctx, az.AZ(
-		"group", "show", "--name", rg, "--query", "properties.provisioningState", "-o", "tsv",
+		"group", "show", flagName, rg, flagQuery, "properties.provisioningState", "-o", "tsv",
 	), false)
 	if result.ExitCode != 0 {
 		return "absent"
@@ -301,8 +306,8 @@ func (d *Deployment) GroupProvisioningState(ctx context.Context, rg string) stri
 
 func (d *Deployment) deploymentState(ctx context.Context, deploymentName string) string {
 	result := d.Az.Capture(ctx, az.AZ(
-		"deployment", "sub", "show", "--name", deploymentName,
-		"--query", "properties.provisioningState", "-o", "tsv",
+		"deployment", "sub", "show", flagName, deploymentName,
+		flagQuery, "properties.provisioningState", "-o", "tsv",
 	), false)
 	if state := strings.TrimSpace(result.Stdout); state != "" {
 		return state
@@ -312,8 +317,8 @@ func (d *Deployment) deploymentState(ctx context.Context, deploymentName string)
 
 func (d *Deployment) reportMissingOutputs(ctx context.Context, deploymentName string) {
 	d.Az.Capture(ctx, az.AZ(
-		"deployment", "sub", "show", "--name", deploymentName,
-		"--query", "properties.outputs", "-o", "json",
+		"deployment", "sub", "show", flagName, deploymentName,
+		flagQuery, "properties.outputs", "-o", "json",
 	), false)
 }
 

@@ -44,7 +44,7 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 	rc := opts.Sub.Run(ctx, cfg.SharedRGName, sharedDeployment,
 		opts.Action,
 		"--location", cfg.Location,
-		"--name", sharedDeployment,
+		flagName, sharedDeployment,
 		"--template-file", filepath.Join(cfg.Root, "infra", "shared.bicep"),
 		"--parameters", filepath.Join(cfg.Root, "infra", "shared.bicepparam"),
 	)
@@ -117,7 +117,7 @@ func waitForSharedDeployment(ctx context.Context, opts Options, sharedDeployment
 	opts.Log.Info("Waiting for shared deployment " + sharedDeployment + " to succeed...")
 	for attempt := 1; ; attempt++ {
 		result := opts.Az.Capture(ctx, az.AZ(
-			"deployment", "sub", "show", "--name", sharedDeployment,
+			"deployment", "sub", "show", flagName, sharedDeployment,
 			"--query", "properties.provisioningState", "-o", "tsv",
 		), false)
 		state := trim(result.Stdout)
@@ -127,7 +127,7 @@ func waitForSharedDeployment(ctx context.Context, opts Options, sharedDeployment
 		case "Failed", "Canceled":
 			opts.Log.Error("Shared deployment " + sharedDeployment + " ended with state: " + state + ".")
 			opts.Az.Capture(ctx, az.AZ(
-				"deployment", "sub", "show", "--name", sharedDeployment,
+				"deployment", "sub", "show", flagName, sharedDeployment,
 				"--query", "properties.error", "-o", "json",
 			), true)
 			return 1

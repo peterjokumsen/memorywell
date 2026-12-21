@@ -59,8 +59,8 @@ func checkFunctionsPrerequisites(ctx context.Context, opts Options) int {
 func checkFunctionsGroup(ctx context.Context, opts Options) int {
 	opts.Log.Debug("Checking resource group " + opts.Config.RGName + "...")
 	group := opts.Az.Capture(ctx, az.AZ(
-		"group", "show", "--name", opts.Config.RGName,
-		"--query", "properties.provisioningState", "-o", "tsv",
+		"group", "show", flagName, opts.Config.RGName,
+		flagQuery, "properties.provisioningState", "-o", "tsv",
 	), true)
 	if group.ExitCode != 0 {
 		opts.Log.Error("Resource group " + opts.Config.RGName + " does not exist. Run provision first.")
@@ -76,8 +76,8 @@ func checkFunctionsGroup(ctx context.Context, opts Options) int {
 func checkFunctionApp(ctx context.Context, opts Options) int {
 	opts.Log.Debug("Checking Function App " + opts.Config.FunctionAppName + "...")
 	app := opts.Az.Capture(ctx, az.AZ(
-		"functionapp", "show", "--name", opts.Config.FunctionAppName, "--resource-group", opts.Config.RGName,
-		"--query", "properties.state", "-o", "tsv",
+		"functionapp", "show", flagName, opts.Config.FunctionAppName, "--resource-group", opts.Config.RGName,
+		flagQuery, "properties.state", "-o", "tsv",
 	), true)
 	state := trim(app.Stdout)
 	if app.ExitCode != 0 || state == "" {
@@ -103,8 +103,8 @@ func publishFunctionCode(ctx context.Context, opts Options) int {
 func updateFunctionHost(ctx context.Context, opts Options) {
 	opts.Log.Step("Reading the deployed hostname...")
 	host := opts.Az.Capture(ctx, az.AZ(
-		"functionapp", "show", "--name", opts.Config.FunctionAppName, "--resource-group", opts.Config.RGName,
-		"--query", "properties.defaultHostName", "-o", "tsv",
+		"functionapp", "show", flagName, opts.Config.FunctionAppName, "--resource-group", opts.Config.RGName,
+		flagQuery, "properties.defaultHostName", "-o", "tsv",
 	), true)
 	hostname := trim(host.Stdout)
 	if hostname == "" {

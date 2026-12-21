@@ -10,6 +10,7 @@ namespace MemoryWell.Api.Tests;
 
 public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program>>
 {
+    private static readonly string[] PromptMemories = ["First steps"];
     private readonly WebApplicationFactory<Program> _factory;
 
     public ApiParityTests(WebApplicationFactory<Program> factory)
@@ -43,7 +44,7 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
                 chronicle_id = "chronicle-1",
                 contributor_id = "contributor-1",
                 alias = "Nana",
-                memories = new[] { "First steps" },
+                memories = PromptMemories,
             });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

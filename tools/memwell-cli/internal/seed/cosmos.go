@@ -5,18 +5,23 @@ import (
 	"fmt"
 )
 
+const (
+	partitionHouseholdID = "/householdId"
+	partitionChronicleID = "/chronicleId"
+)
+
 // PartitionKeys mirrors the business-container partition keys from
 // infra/modules/cosmos.bicep.
 var PartitionKeys = map[string]string{
 	"households":   "/id",
-	"chronicles":   "/householdId",
-	"contributors": "/householdId",
-	"invites":      "/householdId",
-	"prompts":      "/chronicleId",
-	"memories":     "/chronicleId",
-	"transcripts":  "/chronicleId",
-	"flags":        "/chronicleId",
-	"aliasHistory": "/chronicleId",
+	"chronicles":   partitionHouseholdID,
+	"contributors": partitionHouseholdID,
+	"invites":      partitionHouseholdID,
+	"prompts":      partitionChronicleID,
+	"memories":     partitionChronicleID,
+	"transcripts":  partitionChronicleID,
+	"flags":        partitionChronicleID,
+	"aliasHistory": partitionChronicleID,
 }
 
 // SeedCosmos writes the household, chronicles, contributors, memory, flags and

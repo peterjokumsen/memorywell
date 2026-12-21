@@ -5,7 +5,7 @@ export default createConformanceRule({
   name: 'require-platform-tag',
   category: 'maintainability',
   description: 'Every project must have a platform:* tag',
-  implementation: async (context) => {
+  implementation: (context) => {
     const violations: ConformanceViolation[] = [];
 
     for (const projectName of Object.keys(context.projectGraph.nodes)) {
@@ -26,11 +26,11 @@ export default createConformanceRule({
       }
     }
 
-    return {
+    return Promise.resolve({
       severity: 'high',
       details: {
         violations,
       },
-    };
+    });
   },
 });
