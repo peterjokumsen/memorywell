@@ -2,6 +2,7 @@ using MemoryWell.Core.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
+using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
 namespace MemoryWell.Core.Tests;
@@ -52,6 +53,7 @@ public sealed class TelemetrySafeguardsTests
             configure: _ => { });
         using var provider = services.BuildServiceProvider();
         Assert.NotNull(provider.GetService<TracerProvider>());
+        Assert.NotNull(provider.GetService<MeterProvider>());
     }
 
     [Fact]
