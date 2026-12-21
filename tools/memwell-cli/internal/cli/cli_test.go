@@ -102,6 +102,38 @@ func TestUnknownOption(t *testing.T) {
 	}
 }
 
+func TestReleasePublishRequiresBaseAndHead(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"release", "publish"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "requires --base-sha and --head-sha") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestReleaseRejectsUnknownTarget(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"release", "unknown"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "Usage: memwell release publish") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestReleasePublishRejectsPositionalArguments(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"release", "publish", "--base-sha", "base", "--head-sha", "head", "unexpected",
+	}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "does not accept positional arguments") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
 func TestCostCommand(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
 	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {

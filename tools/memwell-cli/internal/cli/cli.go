@@ -22,6 +22,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/provision"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/release"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/seed"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/teardown"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
@@ -98,6 +99,8 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return teardownCommand(ctx, rc, rest)
 	case "publish":
 		return publishCommand(ctx, rc, rest)
+	case "release":
+		return releaseCommand(ctx, rc, rest)
 	case "provision":
 		return provisionCommand(ctx, rc, rest)
 	case "seed":
@@ -303,6 +306,45 @@ func publishMenu(rc *RunContext) []string {
 	}
 }
 
+func releaseCommand(ctx context.Context, rc *RunContext, args []string) int {
+	if len(args) == 0 || args[0] != "publish" {
+		rc.Logger.Error("Usage: memwell release publish --base-sha <sha> --head-sha <sha> [--dry-run]")
+		return 2
+	}
+
+	fs := flag.NewFlagSet("release publish", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	baseSHA := fs.String("base-sha", "", "commit before the merged release PR")
+	headSHA := fs.String("head-sha", "", "merged release commit")
+	dryRun := fs.Bool("dry-run", false, "show tags and releases without creating them")
+	if code := parseFlags(fs, args[1:]); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		rc.Logger.Error("release publish does not accept positional arguments")
+		return 2
+	}
+	if *baseSHA == "" || *headSHA == "" {
+		rc.Logger.Error("release publish requires --base-sha and --head-sha")
+		return 2
+	}
+
+	if *dryRun || rc.DryRun {
+		rc.Logger.SetDryRun(true)
+	}
+	if err := release.Publish(ctx, release.Options{
+		Root:    rc.Config.Root,
+		BaseSHA: *baseSHA,
+		HeadSHA: *headSHA,
+		DryRun:  *dryRun || rc.DryRun,
+		Out:     rc.Stdout,
+	}); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	return 0
+}
+
 func costCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("cost", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
@@ -365,6 +407,7 @@ Commands:
   validate        Compile Bicep or probe resources (bicep|resources)
   teardown        Delete the environment resource group (--purge-vault, --shared)
   publish         Publish artifacts (all|containers|functions|bff|web)
+  release publish Create tags and GitHub Releases after merge
   seed            Seed Cosmos DB and PostgreSQL with sample data
   verify-seed     Verify the seeded data (read-only)
   summarize-coverage  Render coverage reports as a Markdown table

@@ -7,8 +7,8 @@ Conventional Commits to version projects independently.
 
 - `nx.json` → `release` configures independent per-project versioning,
   conventional-commit-driven bumps, and per-project changelogs.
-- `.github/scripts/publish-release.sh` creates tags
-  (`{projectName}@{version}`) and GitHub Releases after release PRs merge.
+- `memwell release publish` creates tags (`{projectName}@{version}`) and
+  GitHub Releases after release PRs merge.
 - Each releasable project has a `package.json` with a `version` field that Nx
   updates.
 

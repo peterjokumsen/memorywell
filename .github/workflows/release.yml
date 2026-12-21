@@ -68,7 +68,11 @@ jobs:
         uses: ./.github/actions/setup-workspace
         with:
           node: 'true'
+          go: 'true'
           install-args: '--frozen-lockfile'
+
+      - name: Build MemoryWell CLI
+        run: pnpm exec nx build memwell-cli
 
       - name: Configure git identity
         run: |
@@ -140,8 +144,13 @@ jobs:
           git fetch origin main
           git checkout --detach "$MERGE_SHA"
           MERGE_BASE=$(git rev-parse "$MERGE_SHA^")
-          bash .github/scripts/publish-release.sh "$MERGE_BASE" "$MERGE_SHA"
+          ./tools/memwell-cli/dist/memwell release publish \
+            --base-sha "$MERGE_BASE" \
+            --head-sha "$MERGE_SHA"
 
+  # The release job publishes directly after its auto-merge because
+  # GITHUB_TOKEN-created merges may not trigger a push workflow. This job
+  # handles other release-commit pushes; workflow concurrency serializes both.
   publish:
     name: Publish merged release
     if: >-
@@ -162,9 +171,18 @@ jobs:
         uses: ./.github/actions/setup-workspace
         with:
           node: 'true'
+          go: 'true'
           install-args: '--frozen-lockfile'
+
+      - name: Build MemoryWell CLI
+        run: pnpm exec nx build memwell-cli
 
       - name: Publish tags and GitHub Releases
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/publish-release.sh "${{ github.event.before }}" "${{ github.sha }}"
+          RELEASE_BASE_SHA: ${{ github.event.before }}
+          RELEASE_HEAD_SHA: ${{ github.sha }}
+        run: |
+          ./tools/memwell-cli/dist/memwell release publish \
+            --base-sha "$RELEASE_BASE_SHA" \
+            --head-sha "$RELEASE_HEAD_SHA"
