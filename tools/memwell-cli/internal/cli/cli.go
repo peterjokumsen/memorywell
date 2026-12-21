@@ -407,10 +407,18 @@ func costCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("cost", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
 	days := fs.Int("days", 30, "number of days to query")
+	format := fs.String("format", "text", "output format: text, json or markdown")
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
 	}
-	return cost.Run(ctx, cost.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az, Days: *days})
+	return cost.Run(ctx, cost.Options{
+		Config: rc.Config,
+		Log:    rc.Logger,
+		Az:     rc.Az,
+		Out:    rc.Stdout,
+		Days:   *days,
+		Format: *format,
+	})
 }
 
 func clearCacheCommand(rc *RunContext, args []string) int {
@@ -459,7 +467,7 @@ Usage:
 Commands:
   check logging   Validate the logging backends
   check state     Report Azure resource provisioning state
-  cost            Report month-to-date Azure cost (--days N)
+  cost            Report Azure cost by environment/resource/meter (--days N --format text|json|markdown)
   clear-cache     Remove provision/publish caches (all|provision|publish)
   generate-env    Generate .env from .env.example
   validate        Compile Bicep or probe resources (bicep|resources)

@@ -65,7 +65,10 @@ corresponding Bicep modules; `./tools/shims/memwell publish functions` and
 - `./tools/shims/teardown` deletes the environment resource group; the shared
   group is retained unless explicitly requested. Key Vault purge behavior is
   documented in the CLI and [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
-- Use `./tools/shims/cost` for month-to-date cost visibility.
+- Use `./tools/shims/cost --days N [--format text|json|markdown]` for
+  read-only cost visibility grouped by environment, resource, service/meter
+  and cost type. See [`HOSTING.md`](HOSTING.md) for baseline assumptions,
+  unavailable/stale data handling and the before/after report template.
 - The scheduled GitHub teardown workflow and its OIDC setup are documented in
   [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
 
@@ -91,7 +94,9 @@ status.
 - Expected idle cost when no environment is deployed: **$0** (with ACR
   removed/teardown and no always-on resources); with ACR retained, ~$5/month.
 - Budget notifications are wired via `infra/modules/budget.bicep` with
-  configurable `budgetAmount` and `budgetContactEmails` parameters on the
-  shared deployment.
+  configurable `budgetAmount`, `budgetContactEmails`, `budgetContactRoles`,
+  `budgetThresholds` (default 50/80/100%) and `budgetForecastThresholds`
+  (default 100%) on the shared deployment. Budgets are alerts, not spending
+  caps; see [`HOSTING.md`](HOSTING.md).
 - Log Analytics daily cap and scale-to-zero settings are defined in the
   monitoring module; verify with `./tools/shims/validate resources`.
