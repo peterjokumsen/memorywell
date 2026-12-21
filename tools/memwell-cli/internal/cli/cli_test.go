@@ -15,6 +15,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/workspace_release"
 )
 
 func newRunContext(t *testing.T) (*RunContext, *bytes.Buffer, *bytes.Buffer) {
@@ -102,6 +103,89 @@ func TestUnknownOption(t *testing.T) {
 	}
 }
 
+func TestWorkspaceReleasePublishRequiresBaseAndHead(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"workspace-release", "publish"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "requires --base-sha and --head-sha") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestWorkspaceReleaseRejectsUnknownTarget(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"workspace-release", "unknown"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "Usage: memwell workspace-release publish") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestWorkspaceReleasePublishRejectsPositionalArguments(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"workspace-release", "publish", "--base-sha", "base", "--head-sha", "head", "unexpected",
+	}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "does not accept positional arguments") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestWorkspaceReleasePublishHelp(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"workspace-release", "publish", "--help"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "base-sha") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestWorkspaceReleasePublishRunsInDryRunMode(t *testing.T) {
+	rc, stdout, _ := newRunContext(t)
+	rc.ReleaseRunner = workspaceReleaseRunnerFunc(func(_ context.Context, command workspace_release.Command) workspace_release.Result {
+		switch command.Name {
+		case "git":
+			return workspace_release.Result{Stdout: strings.TrimSuffix(command.Args[2], "^{commit}") + "\n"}
+		case "pnpm":
+			return workspace_release.Result{Stdout: `{"graph":{"nodes":{}}}`}
+		default:
+			return workspace_release.Result{ExitCode: 1, Stderr: "unexpected command"}
+		}
+	})
+
+	code := Run(context.Background(), rc, []string{
+		"workspace-release", "publish", "--base-sha", "base", "--head-sha", "head", "--dry-run",
+	})
+	if code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stdout.String(), "No project versions changed") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestWorkspaceReleasePublishReturnsPublisherError(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	rc.ReleaseRunner = workspaceReleaseRunnerFunc(func(context.Context, workspace_release.Command) workspace_release.Result {
+		return workspace_release.Result{ExitCode: 1, Stderr: "invalid revision"}
+	})
+
+	code := Run(context.Background(), rc, []string{
+		"workspace-release", "publish", "--base-sha", "base", "--head-sha", "head", "--dry-run",
+	})
+	if code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "invalid revision") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
 func TestCostCommand(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
 	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
@@ -116,6 +200,12 @@ func TestCostCommand(t *testing.T) {
 	if !strings.Contains(stderr.String(), "$2.50") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
+}
+
+type workspaceReleaseRunnerFunc func(context.Context, workspace_release.Command) workspace_release.Result
+
+func (run workspaceReleaseRunnerFunc) Run(ctx context.Context, command workspace_release.Command) workspace_release.Result {
+	return run(ctx, command)
 }
 
 func TestClearCacheCommand(t *testing.T) {

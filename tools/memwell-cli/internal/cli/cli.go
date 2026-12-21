@@ -26,19 +26,23 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/teardown"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/verifyseed"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/workspace_release"
 )
+
+const dryRunFlag = "dry-run"
 
 // RunContext is the explicitly constructed dependency set for one invocation.
 type RunContext struct {
-	Config  config.Config
-	Logger  *log.Logger
-	Az      az.Runner
-	Stdout  io.Writer
-	Stderr  io.Writer
-	Stdin   io.Reader
-	DryRun  bool
-	Yes     bool
-	Version string
+	Config        config.Config
+	Logger        *log.Logger
+	Az            az.Runner
+	ReleaseRunner workspace_release.Runner
+	Stdout        io.Writer
+	Stderr        io.Writer
+	Stdin         io.Reader
+	DryRun        bool
+	Yes           bool
+	Version       string
 	// LookPath checks executable availability; nil defaults to az.Which.
 	LookPath func(string) bool
 }
@@ -98,6 +102,8 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return teardownCommand(ctx, rc, rest)
 	case "publish":
 		return publishCommand(ctx, rc, rest)
+	case "workspace-release":
+		return workspaceReleaseCommand(ctx, rc, rest)
 	case "provision":
 		return provisionCommand(ctx, rc, rest)
 	case "seed":
@@ -247,7 +253,7 @@ func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
 	ignoreCache := fs.Bool("ignore-cache", false, "ignore cached publish results")
 	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached publish results")
 	clearCache := fs.Bool("clear-cache", false, "delete the publish cache first")
-	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
+	dryRun := fs.Bool(dryRunFlag, false, "mock mutating commands")
 	positional, code := parseInterspersed(fs, args)
 	if code >= 0 {
 		return code
@@ -301,6 +307,46 @@ func publishMenu(rc *RunContext) []string {
 	default:
 		return []string{"all"}
 	}
+}
+
+func workspaceReleaseCommand(ctx context.Context, rc *RunContext, args []string) int {
+	if len(args) == 0 || args[0] != "publish" {
+		rc.Logger.Error("Usage: memwell workspace-release publish --base-sha <sha> --head-sha <sha> [--dry-run]")
+		return 2
+	}
+
+	fs := flag.NewFlagSet("workspace-release publish", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	baseSHA := fs.String("base-sha", "", "commit before the merged release PR")
+	headSHA := fs.String("head-sha", "", "merged release commit")
+	dryRun := fs.Bool(dryRunFlag, false, "show tags and releases without creating them")
+	if code := parseFlags(fs, args[1:]); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		rc.Logger.Error("workspace-release publish does not accept positional arguments")
+		return 2
+	}
+	if *baseSHA == "" || *headSHA == "" {
+		rc.Logger.Error("workspace-release publish requires --base-sha and --head-sha")
+		return 2
+	}
+
+	if *dryRun || rc.DryRun {
+		rc.Logger.SetDryRun(true)
+	}
+	if err := workspace_release.Publish(ctx, workspace_release.Options{
+		Root:    rc.Config.Root,
+		BaseSHA: *baseSHA,
+		HeadSHA: *headSHA,
+		DryRun:  *dryRun || rc.DryRun,
+		Out:     rc.Stdout,
+		Runner:  rc.ReleaseRunner,
+	}); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	return 0
 }
 
 func costCommand(ctx context.Context, rc *RunContext, args []string) int {
@@ -365,6 +411,7 @@ Commands:
   validate        Compile Bicep or probe resources (bicep|resources)
   teardown        Delete the environment resource group (--purge-vault, --shared)
   publish         Publish artifacts (all|containers|functions|bff|web)
+  workspace-release publish  Create tags and GitHub Releases after merge
   seed            Seed Cosmos DB and PostgreSQL with sample data
   verify-seed     Verify the seeded data (read-only)
   summarize-coverage  Render coverage reports as a Markdown table
@@ -423,7 +470,7 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.BoolVar(yes, "non-interactive", false, "skip destructive-change confirmations")
 	fs.BoolVar(yes, "ci", false, "skip destructive-change confirmations")
 	clearCache := fs.Bool("clear-cache", false, "delete provision and publish caches first")
-	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
+	dryRun := fs.Bool(dryRunFlag, false, "mock mutating commands")
 	positional, code := parseInterspersed(fs, args)
 	if code >= 0 {
 		return code

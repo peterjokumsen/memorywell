@@ -76,7 +76,7 @@
     "projectsRelationship": "independent",
     "git": {
       "commit": true,
-      "tag": true,
+      "tag": false,
       "push": true,
       "pushArgs": "origin HEAD"
     },
@@ -86,7 +86,7 @@
     "changelog": {
       "workspaceChangelog": false,
       "projectChangelogs": {
-        "createRelease": "github",
+        "createRelease": false,
         "file": "{projectRoot}/CHANGELOG.md"
       }
     },
