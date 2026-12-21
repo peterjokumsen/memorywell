@@ -1,3 +1,17 @@
+## 0.1.3 (2026-12-21)
+
+### 🚀 Features
+
+- **web:** capture and compare Playwright screenshots ([#213](https://github.com/peterjokumsen/memorywell/pull/213), [#205](https://github.com/peterjokumsen/memorywell/issues/205), [#206](https://github.com/peterjokumsen/memorywell/issues/206))
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-domain to 0.1.2
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.2 (2026-12-21)
 
 ### 🩹 Fixes
