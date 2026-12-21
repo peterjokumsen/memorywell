@@ -367,6 +367,17 @@ func TestValidateBicepCommand(t *testing.T) {
 	}
 }
 
+func TestBackupCommand(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	rc.Az = &az.Fake{Handler: func(az.Command) az.Result { return az.Result{ExitCode: 1} }}
+	if code := Run(context.Background(), rc, []string{"backup", "verify"}); code != 0 {
+		t.Fatalf("backup verify code = %d", code)
+	}
+	if code := Run(context.Background(), rc, []string{"backup", "bogus"}); code != 2 {
+		t.Fatalf("bogus backup code = %d", code)
+	}
+}
+
 func TestTeardownCommand(t *testing.T) {
 	rc, _, _ := newRunContext(t)
 	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
