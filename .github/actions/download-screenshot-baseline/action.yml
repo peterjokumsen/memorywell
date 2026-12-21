@@ -1,0 +1,68 @@
+name: Download screenshot baseline
+description: Download the latest successful web-screenshots artifact from main/nightly runs.
+
+inputs:
+  artifact-name:
+    description: Artifact name containing the baseline screenshots
+    required: false
+    default: web-screenshots
+  destination:
+    description: Directory to extract baseline screenshots into
+    required: false
+    default: dist/.playwright/baseline-screenshots
+
+outputs:
+  source:
+    description: Human-readable label for the baseline run (or "none ...")
+    value: ${{ steps.fetch.outputs.source }}
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch latest baseline screenshot artifact
+      id: fetch
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEST: ${{ inputs.destination }}
+        ARTIFACT: ${{ inputs.artifact-name }}
+      run: |
+        set -euo pipefail
+        rm -rf "$DEST"
+        mkdir -p "$DEST"
+        source="none (no successful baseline run found)"
+        found=0
+        if command -v gh >/dev/null 2>&1; then
+          for workflow in nightly-web-screenshots.yml ci.yml; do
+            runs="$(gh run list --workflow="$workflow" --branch main --status completed --limit 30 \
+              --json databaseId,conclusion,createdAt \
+              --jq '.[] | select(.conclusion == "success") | [.databaseId, .createdAt] | @tsv' \
+              2>/dev/null | sort -k2,2r | cut -f1 || true)"
+            while IFS= read -r run_id; do
+              [ -n "$run_id" ] || continue
+              if [ "$run_id" = "${GITHUB_RUN_ID:-}" ]; then
+                continue
+              fi
+              TMP_DIR="${RUNNER_TEMP:-/tmp}/screenshot-baseline-${run_id}"
+              rm -rf "$TMP_DIR"
+              if gh run download "$run_id" --name "$ARTIFACT" --dir "$TMP_DIR" >/dev/null 2>&1; then
+                png_count="$(find "$TMP_DIR" -type f -name '*.png' | wc -l | tr -d ' ')"
+                if [ "$png_count" -gt 0 ]; then
+                  rm -rf "$DEST"
+                  mkdir -p "$DEST"
+                  cp -R "$TMP_DIR"/. "$DEST"/
+                  source="${workflow} run #${run_id}"
+                  found=1
+                  rm -rf "$TMP_DIR"
+                  break
+                fi
+              fi
+              rm -rf "$TMP_DIR"
+            done <<< "$runs"
+            if [ "$found" -eq 1 ]; then
+              break
+            fi
+          done
+        fi
+        echo "source=$source" >> "$GITHUB_OUTPUT"
+        echo "Baseline screenshots: $source"

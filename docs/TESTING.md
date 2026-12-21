@@ -32,6 +32,74 @@ the JUnit XML as a GitHub check run, and append a concise pass/fail summary to
 `$GITHUB_STEP_SUMMARY`. This applies to both affected-PR runs and full
 `main`/`workflow_dispatch` runs.
 
+### Web screenshot matrix
+
+The shared web Playwright config in `libs/web-lib-e2e/src/playwright.ts`
+defines three Chromium-emulated device projects:
+
+- `Desktop Chrome` — runs the existing behavior specs and the screenshot specs.
+- `iPad (gen 7)` — runs the screenshot specs only.
+- `Pixel 7` — runs the screenshot specs only.
+
+Existing behavior specs stay desktop-only and keep `trace: retain-on-failure`;
+they also capture an attached screenshot automatically when they fail
+(`screenshot: only-on-failure`). Dedicated `*.screenshots.spec.mts` specs run
+for all web apps (`web-shell`, `web-dashboard`, `web-timeline`, `web-capture`,
+`web-chat`, `web-review`, `web-admin`, `web-admin-invite-claim`) on all three
+devices. They use existing mocked BFF/session data, disable animations, and
+write deterministic full-page screenshots to:
+
+```
+dist/.playwright/screenshots/<app>/<device>/<state>.png
+```
+
+Device directory slugs are `desktop-chrome`, `ipad-gen-7`, and `pixel-7`; states
+cover each app's primary screen plus meaningful empty, error, or unavailable
+states. One desktop-only dark-mode capture
+(`web-dashboard/desktop-chrome/populated-dark.png`) is included for theme
+review. Screenshots are attached to the Playwright HTML report and uploaded as
+the `web-screenshots` artifact.
+
+Screenshot capture runs on affected PR web E2E runs (`WEB_E2E_SCREENSHOTS=1`)
+and on `.github/workflows/nightly-web-screenshots.yml` (nightly schedule and
+`workflow_dispatch`, all web apps). Full `main` push and `workflow_dispatch` CI
+runs keep their desktop behavior suite and do not upload screenshot artifacts.
+
+### Local screenshot and visual diff workflow
+
+Generate screenshots for one app or all web apps:
+
+```sh
+WEB_E2E_SCREENSHOTS=1 pnpm exec nx run web-dashboard:e2e
+WEB_E2E_SCREENSHOTS=1 pnpm exec nx run-many -t e2e --projects=tag:platform:angular
+```
+
+Open `dist/.playwright/apps/<app>/playwright-report/index.html` to review
+attachments, or browse `dist/.playwright/screenshots/` directly. To compare a
+local run with another screenshot directory:
+
+```sh
+./tools/shims/memwell visual-diff compare \
+  --current dist/.playwright/screenshots \
+  --baseline /path/to/baseline/screenshots \
+  --output dist/.playwright/visual-diff
+```
+
+`visual-diff` is implemented in `tools/memwell-cli/internal/visualdiff`; the
+shim builds the CLI on first use when Go is installed.
+
+Comparison runs after PR and nightly screenshot capture against the latest
+successful screenshot artifact from `main`/nightly (the `nightly-web-screenshots`
+workflow or a successful `main` run carrying the `web-screenshots` artifact).
+Changed entries include `previous.png`, `current.png`, and a highlighted
+`diff.png` under `dist/.playwright/visual-diff/changes/<app>/<device>/<state>/`,
+displayed side by side in `index.html`. Screenshots with no baseline are
+reported as new; states missing from an app that ran in the current capture are
+reported as removed. Unchanged screenshots are omitted from the changed list.
+Results are published in the `web-screenshot-diff` artifact, linked from the
+job summary (which lists changed, new, and removed app/device/state entries),
+and visual differences are informational only—they never fail the build.
+
 Live Azure integration checks, including `./tools/shims/memwell verify-seed`, require
 credentials/resources and are not run in CI.
 

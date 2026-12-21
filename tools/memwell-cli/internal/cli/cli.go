@@ -26,6 +26,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/teardown"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/verifyseed"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/visualdiff"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/workspace_release"
 )
 
@@ -117,6 +118,8 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return verifySeedCommand(ctx, rc)
 	case "summarize-coverage":
 		return coverageCommand(rc, rest)
+	case "visual-diff":
+		return visualDiffCommand(rc, rest)
 	default:
 		rc.Logger.Error("Unknown command: " + command)
 		usage(rc.Stderr)
@@ -463,6 +466,8 @@ Commands:
   seed            Seed Cosmos DB and PostgreSQL with sample data
   verify-seed     Verify the seeded data (read-only)
   summarize-coverage  Render coverage reports as a Markdown table
+  visual-diff compare  Compare screenshot directories and render an HTML diff report
+  visual-diff summary  Append a visual diff summary from results JSON
   version         Print the version
   help            Show this help
 `)
@@ -672,4 +677,70 @@ func coverageCommand(rc *RunContext, args []string) int {
 		return code
 	}
 	return coverage.Run(*label, paths, rc.Stdout)
+}
+
+func visualDiffCommand(rc *RunContext, args []string) int {
+	if len(args) == 0 {
+		rc.Logger.Error("Usage: memwell visual-diff compare|summary [options]")
+		return 2
+	}
+	switch args[0] {
+	case "compare":
+		return visualDiffCompareCommand(rc, args[1:])
+	case "summary":
+		return visualDiffSummaryCommand(rc, args[1:])
+	default:
+		rc.Logger.Error("Usage: memwell visual-diff compare|summary [options]")
+		return 2
+	}
+}
+
+func visualDiffCompareCommand(rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("visual-diff compare", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	current := fs.String("current", "dist/.playwright/screenshots", "current screenshot directory")
+	baseline := fs.String("baseline", "", "baseline screenshot directory")
+	output := fs.String("output", "dist/.playwright/visual-diff", "diff output directory")
+	results := fs.String("results", "", "comparison results JSON path")
+	baselineLabel := fs.String("baseline-label", "", "human-readable baseline description")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if err := visualdiff.Compare(visualdiff.CompareOptions{
+		Current:       *current,
+		Baseline:      *baseline,
+		Output:        *output,
+		Results:       *results,
+		BaselineLabel: *baselineLabel,
+		Out:           rc.Stdout,
+	}); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	return 0
+}
+
+func visualDiffSummaryCommand(rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("visual-diff summary", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	results := fs.String("results", "", "comparison results JSON path")
+	reportURL := fs.String("report-url", "index.html", "link target for the diff report")
+	summaryFile := fs.String("summary-file", "", "append the summary to this file")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if *results == "" {
+		rc.Logger.Error("visual-diff summary requires --results")
+		return 2
+	}
+	if err := visualdiff.AppendSummary(visualdiff.SummaryOptions{
+		Results:     *results,
+		ReportURL:   *reportURL,
+		SummaryFile: *summaryFile,
+		Out:         rc.Stdout,
+	}); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	return 0
 }

@@ -269,6 +269,12 @@ jobs:
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-workspace
+        with:
+          go: true
+
+      - name: Build MemoryWell CLI
+        if: github.event_name == 'pull_request'
+        run: pnpm exec nx build memwell-cli
 
       - name: Run affected web lint and build
         uses: ./.github/actions/nx-affected
@@ -305,6 +311,8 @@ jobs:
       - name: Run affected web e2e tests
         if: github.event_name == 'pull_request'
         uses: ./.github/actions/nx-affected
+        env:
+          WEB_E2E_SCREENSHOTS: '1'
         with:
           target: e2e
           platform: angular
@@ -334,6 +342,55 @@ jobs:
           name: playwright-test-output-web
           if-no-files-found: ignore
           path: dist/.playwright/apps/*/test-output
+
+      - name: Upload web screenshot artifacts
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: web-screenshots
+          if-no-files-found: ignore
+          path: dist/.playwright/screenshots
+
+      - name: Download screenshot baseline
+        id: screenshot-baseline
+        if: always() && github.event_name == 'pull_request'
+        uses: ./.github/actions/download-screenshot-baseline
+
+      - name: Compare web screenshots with baseline
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASELINE_LABEL: ${{ steps.screenshot-baseline.outputs.source }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/memwell visual-diff compare \
+            --current dist/.playwright/screenshots \
+            --baseline dist/.playwright/baseline-screenshots \
+            --output dist/.playwright/visual-diff \
+            --results dist/.playwright/visual-diff/results.json \
+            --baseline-label "$BASELINE_LABEL"
+
+      - name: Upload web visual diff artifacts
+        id: visual-diff
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: web-screenshot-diff
+          if-no-files-found: ignore
+          path: dist/.playwright/visual-diff
+
+      - name: Summarize web visual changes
+        if: always() && github.event_name == 'pull_request'
+        env:
+          REPORT_URL: ${{ steps.visual-diff.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.visual-diff.outputs.artifact-id) || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+        run: |
+          set -euo pipefail
+          if [[ -f dist/.playwright/visual-diff/results.json ]]; then
+            ./tools/shims/memwell visual-diff summary \
+              --results dist/.playwright/visual-diff/results.json \
+              --report-url "$REPORT_URL" \
+              --summary-file "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Publish web E2E test results
         id: web-e2e-results

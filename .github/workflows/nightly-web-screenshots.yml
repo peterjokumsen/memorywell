@@ -1,0 +1,157 @@
+name: nightly-web-screenshots
+
+# Nightly (and manually dispatched) web E2E + responsive screenshot capture.
+# Intentionally runs only web setup/E2E work plus the screenshot-diff CLI,
+# without running .NET, Go test/lint, or Bicep jobs.
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+concurrency:
+  group: nightly-web-screenshots
+  cancel-in-progress: false
+
+jobs:
+  web-screenshots:
+    name: Web E2E and screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup-workspace
+        with:
+          go: true
+
+      - name: Build MemoryWell CLI
+        run: pnpm exec nx build memwell-cli
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run all web e2e and screenshot tests
+        env:
+          WEB_E2E_SCREENSHOTS: '1'
+        run: |
+          set -euo pipefail
+          pnpm exec nx run-many -t e2e --projects=tag:platform:angular --parallel=1
+
+      - name: Upload web Playwright report artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-report-web
+          if-no-files-found: ignore
+          path: |
+            dist/.playwright/apps/*/playwright-report
+            dist/.playwright/apps/*/junit.xml
+            dist/.playwright/apps/*/blob-report
+
+      - name: Upload web Playwright test output artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-test-output-web
+          if-no-files-found: ignore
+          path: dist/.playwright/apps/*/test-output
+
+      - name: Upload web screenshot artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: web-screenshots
+          if-no-files-found: ignore
+          path: dist/.playwright/screenshots
+
+      - name: Publish web E2E test results
+        id: web-e2e-results
+        if: always()
+        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
+        with:
+          name: Web E2E tests
+          path: dist/.playwright/apps/*/junit.xml
+          reporter: java-junit
+          fail-on-error: 'false'
+          fail-on-empty: 'false'
+          use-actions-summary: 'false'
+
+      - name: Summarize web E2E results
+        if: always()
+        env:
+          WEB_E2E_OUTCOME: ${{ steps.web-e2e-results.outcome }}
+          WEB_E2E_CONCLUSION: ${{ steps.web-e2e-results.outputs.conclusion }}
+          WEB_E2E_PASSED: ${{ steps.web-e2e-results.outputs.passed }}
+          WEB_E2E_FAILED: ${{ steps.web-e2e-results.outputs.failed }}
+          WEB_E2E_SKIPPED: ${{ steps.web-e2e-results.outputs.skipped }}
+          WEB_E2E_URL: ${{ steps.web-e2e-results.outputs.url_html }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Web E2E tests"
+            if [[ -n "${WEB_E2E_CONCLUSION:-}" ]]; then
+              echo "- Result: **${WEB_E2E_CONCLUSION}**"
+              echo "- Passed: ${WEB_E2E_PASSED:-0}"
+              echo "- Failed: ${WEB_E2E_FAILED:-0}"
+              echo "- Skipped: ${WEB_E2E_SKIPPED:-0}"
+              if [[ -n "${WEB_E2E_URL:-}" ]]; then
+                echo "- [Test report](${WEB_E2E_URL})"
+              fi
+            else
+              echo "- Result: no published test results (${WEB_E2E_OUTCOME:-unavailable})"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download screenshot baseline
+        id: screenshot-baseline
+        if: always()
+        uses: ./.github/actions/download-screenshot-baseline
+
+      - name: Compare web screenshots with baseline
+        if: always()
+        continue-on-error: true
+        env:
+          BASELINE_LABEL: ${{ steps.screenshot-baseline.outputs.source }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/memwell visual-diff compare \
+            --current dist/.playwright/screenshots \
+            --baseline dist/.playwright/baseline-screenshots \
+            --output dist/.playwright/visual-diff \
+            --results dist/.playwright/visual-diff/results.json \
+            --baseline-label "$BASELINE_LABEL"
+
+      - name: Upload web visual diff artifacts
+        id: visual-diff
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: web-screenshot-diff
+          if-no-files-found: ignore
+          path: dist/.playwright/visual-diff
+
+      - name: Summarize web visual changes
+        if: always()
+        env:
+          REPORT_URL: ${{ steps.visual-diff.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.visual-diff.outputs.artifact-id) || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+        run: |
+          set -euo pipefail
+          if [[ -f dist/.playwright/visual-diff/results.json ]]; then
+            ./tools/shims/memwell visual-diff summary \
+              --results dist/.playwright/visual-diff/results.json \
+              --report-url "$REPORT_URL" \
+              --summary-file "$GITHUB_STEP_SUMMARY"
+          fi

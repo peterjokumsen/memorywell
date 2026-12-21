@@ -37,6 +37,10 @@ function staticServer(project: string, port: number) {
   };
 }
 
+export const SCREENSHOTS_ENV = 'WEB_E2E_SCREENSHOTS';
+
+const screenshotSpecPattern = /\.screenshots\.spec\.mts$/;
+
 export function createCiReporters(testOutputDir: string): ReporterDescription[] {
   if (!process.env.CI) {
     return [];
@@ -63,8 +67,21 @@ export function createWebE2eConfig(
     use: {
       baseURL: `http://localhost:${SHELL_PORT}`,
       trace: 'retain-on-failure',
+      screenshot: 'only-on-failure',
     },
-    projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+    projects: [
+      { name: 'Desktop Chrome', use: { ...devices['Desktop Chrome'] } },
+      {
+        name: 'iPad (gen 7)',
+        testMatch: screenshotSpecPattern,
+        use: { ...devices['iPad (gen 7)'], browserName: 'chromium' },
+      },
+      {
+        name: 'Pixel 7',
+        testMatch: screenshotSpecPattern,
+        use: { ...devices['Pixel 7'], browserName: 'chromium' },
+      },
+    ],
     webServer: servers,
   });
 }

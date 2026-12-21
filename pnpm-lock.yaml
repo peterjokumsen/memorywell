@@ -328,11 +328,25 @@ importers:
 
   apps/web-timeline: {}
 
+  backends/api: {}
+
+  backends/functions: {}
+
+  bffs/web-bff: {}
+
+  libs/ts-lib-api-client: {}
+
   libs/ts-lib-api-types: {}
+
+  libs/ts-lib-domain: {}
+
+  libs/web-lib-auth: {}
 
   libs/web-lib-e2e: {}
 
   libs/web-lib-federation: {}
+
+  libs/web-lib-ui: {}
 
 packages:
 
