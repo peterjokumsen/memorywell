@@ -214,6 +214,7 @@ func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, exis
 		"cosmosMode",
 		"cosmosFreeTierEnabled",
 		"cosmosSharedThroughput",
+		"ghcrTokenSecretName",
 	)
 }
 
@@ -255,6 +256,12 @@ func (o *Options) saveContainerAppOutputs(ctx context.Context, depName string, e
 }
 
 func (o *Options) saveSharedOutputs(ctx context.Context, depName string, existingOnly bool) int {
+	if o.Config.IsGHCR() {
+		outputs := o.loadOutputs()
+		outputs.SetUnit("shared", map[string]any{"registryName": "", "loginServer": ""})
+		o.saveOutputs(outputs)
+		return 0
+	}
 	fields := sameFields("registryName", "loginServer")
 	values, err := o.fetchOutputFields(ctx, depName, existingOnly, fields)
 	if err != nil {

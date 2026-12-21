@@ -173,6 +173,10 @@ func Preflight(ctx context.Context, opts *Options, _ string) int {
 	if cfg.Location == "" {
 		opts.Log.Warn("LOCATION is not set; some deployments may fail.")
 	}
+	if err := cfg.ValidateRegistry(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
 	if !opts.LookPath("az") {
 		opts.Log.Error("Required tool not found on PATH: az")
 		return 1

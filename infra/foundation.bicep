@@ -9,6 +9,8 @@ param environment EnvironmentType
 param resourceGroupName string
 param sharedResourceGroupName string
 param acrName string
+@allowed(['acr', 'ghcr'])
+param registryType string = 'acr'
 param developerPrincipalObjectId string
 param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
 
@@ -31,10 +33,6 @@ var tags = { Environment: environment, BaseName: baseName }
 var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: resourceGroupName, tags: tags }
 
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }
-resource acr 'Microsoft.ContainerRegistry/registries@2025-11-01' existing = {
-  name: acrName
-  scope: resourceGroup(sharedResourceGroupName)
-}
 
 module identity './modules/identity.bicep' = {
   name: '${deployment().name}-identity'
@@ -42,10 +40,10 @@ module identity './modules/identity.bicep' = {
   params: { inputs: inputs }
 }
 
-module acrPull './modules/acr-pull.bicep' = {
+module acrPull './modules/acr-pull.bicep' = if (registryType == 'acr') {
   name: '${deployment().name}-acr-pull'
   scope: resourceGroup(sharedResourceGroupName)
-  params: { acrName: acr.name, identityPrincipalId: identity.outputs.principalId }
+  params: { acrName: acrName, identityPrincipalId: identity.outputs.principalId }
 }
 
 module storage './modules/storage.bicep' = {
