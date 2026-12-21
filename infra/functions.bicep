@@ -93,6 +93,6 @@ module bffFunction './modules/bff-function.bicep' = {
 output serviceBusNamespaceName string = serviceBus.outputs.namespaceName
 output functionAppName string = coreFunctions.outputs.appName
 output functionAppFqdn string = coreFunctions.outputs.defaultHostname
-output functionLogUrl string = coreFunctions.outputs.logUrl
+output eventHandlerBaseUrl string = coreFunctions.outputs.eventHandlerBaseUrl
 output bffFunctionAppName string = bffFunction.outputs.appName
 output bffFunctionAppFqdn string = bffFunction.outputs.defaultHostname

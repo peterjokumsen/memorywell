@@ -242,7 +242,8 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			"foundation.storageAccountId",
 			"foundation.dlqContainerName",
-			"functions.functionLogUrl",
+			"functions.functionAppName",
+			"functions.eventHandlerBaseUrl",
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -250,10 +251,27 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	}
 
 	opts.runAzAccountSet(ctx)
+	functionKey := "what-if"
+	if opts.Action != actionWhatIf {
+		keyResult := opts.Az.Capture(ctx, az.AZ(
+			"functionapp", "keys", "list",
+			flagName, outputs.GetString("functions.functionAppName"),
+			"--resource-group", cfg.RGName,
+			"--query", "functionKeys.default",
+			"-o", "tsv",
+		), false)
+		functionKey = trim(keyResult.Stdout)
+		if functionKey == "" {
+			opts.Log.Error("Could not read the Function App event handler key.")
+			return 1
+		}
+	}
+
 	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "eventgrid.bicep",
 		"storageAccountId="+outputs.GetString("foundation.storageAccountId"),
 		"dlqContainerName="+outputs.GetString("foundation.dlqContainerName"),
-		"functionLogUrl="+outputs.GetString("functions.functionLogUrl"),
+		"functionHandlerBaseUrl="+outputs.GetString("functions.eventHandlerBaseUrl"),
+		"functionKey="+functionKey,
 		"deployEventSubscriptions=true",
 	)...)
 	if rc != 0 {

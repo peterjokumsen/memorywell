@@ -148,9 +148,6 @@ resource authSettings 'Microsoft.Web/sites/config@2023-12-01' = {
     globalValidation: {
       requireAuthentication: true
       unauthenticatedClientAction: 'Return401'
-      excludedPaths: [
-        '/api/log'
-      ]
     }
     platform: {
       enabled: true
@@ -160,4 +157,4 @@ resource authSettings 'Microsoft.Web/sites/config@2023-12-01' = {
 
 output appName string = app.name
 output defaultHostname string = app.properties.defaultHostName
-output logUrl string = 'https://${app.properties.defaultHostName}/api/log'
+output eventHandlerBaseUrl string = 'https://${app.properties.defaultHostName}/api/events'
