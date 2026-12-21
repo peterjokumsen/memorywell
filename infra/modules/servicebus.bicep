@@ -28,14 +28,18 @@ resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {
 }
 
 var recordedTopic = 'memory.recorded'
+var flaggedTopic = 'memory.flagged'
+var aliasRequestedTopic = 'alias.requested'
+var aliasUpdatedTopic = 'alias.updated'
 var embeddingSub = 'memory-writer'
 var digestSub = 'memory-digest'
 var guardianSub = 'guardian-review'
+var ownerReviewSub = 'owner-review'
 var topicConfigs array = [
   { name: recordedTopic, subs: [embeddingSub, digestSub, guardianSub] }
-  { name: 'memory.flagged', subs: [] }
-  { name: 'alias.requested', subs: [guardianSub] }
-  { name: 'alias.updated', subs: [guardianSub] }
+  { name: flaggedTopic, subs: [ownerReviewSub] }
+  { name: aliasRequestedTopic, subs: [guardianSub] }
+  { name: aliasUpdatedTopic, subs: [guardianSub] }
 ]
 
 resource topics 'Microsoft.ServiceBus/namespaces/topics@2024-01-01' = [
@@ -65,7 +69,12 @@ module receiverRoles 'servicebus-roles.bicep' = {
     namespaceName: ns.name
     queueName: queue.name
     topicSubscriptions: [
+      { topic: recordedTopic, sub: embeddingSub }
+      { topic: recordedTopic, sub: digestSub }
       { topic: recordedTopic, sub: guardianSub }
+      { topic: flaggedTopic, sub: ownerReviewSub }
+      { topic: aliasRequestedTopic, sub: guardianSub }
+      { topic: aliasUpdatedTopic, sub: guardianSub }
     ]
   }
   dependsOn: subs
@@ -76,7 +85,7 @@ output queueName string = queue.name
 output topicNames array = [for t in topicConfigs: t.name]
 output topics ServiceBusTopics = {
   memoryRecorded: recordedTopic
-  memoryFlagged: 'memory.flagged'
-  aliasRequested: 'alias.requested'
-  aliasUpdated: 'alias.updated'
+  memoryFlagged: flaggedTopic
+  aliasRequested: aliasRequestedTopic
+  aliasUpdated: aliasUpdatedTopic
 }

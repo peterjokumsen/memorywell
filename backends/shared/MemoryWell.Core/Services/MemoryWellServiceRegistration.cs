@@ -41,6 +41,10 @@ public static class MemoryWellServiceRegistration
         services.AddSingleton<MemoryChangeFeedProcessor>();
         services.AddSingleton<GuardianMessageHandler>();
         services.AddSingleton<MemoryDigestHandler>();
+        services.AddSingleton<MemoryWriterHandler>();
+        services.AddSingleton<OwnerReviewMessageHandler>();
+        services.AddSingleton<AliasRequestedMessageHandler>();
+        services.AddSingleton<AliasUpdatedMessageHandler>();
         services.AddSingleton<CadenceEventService>();
         services.AddSingleton<CadencePromptService>();
         services.AddSingleton<EventGridHandlerService>();
