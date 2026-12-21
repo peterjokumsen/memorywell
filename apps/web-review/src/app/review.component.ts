@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   ElementRef,
   inject,
   OnInit,
@@ -119,23 +120,47 @@ export class ReviewComponent implements OnInit {
     return this.loading() ? base : `${base} ${this.pendingCount()} pending.`;
   });
 
+  private loadedHouseholdId: string | null | undefined;
+  private loadRequestId = 0;
+
+  constructor() {
+    effect(() => {
+      const householdId = this.session.activeHouseholdId();
+      if (householdId === this.loadedHouseholdId) {
+        return;
+      }
+      this.loadedHouseholdId = householdId;
+      void this.loadQueue();
+    });
+  }
+
   async ngOnInit(): Promise<void> {
+    this.loadedHouseholdId = this.session.activeHouseholdId();
     await this.loadQueue();
   }
 
   async loadQueue(): Promise<void> {
+    const requestId = ++this.loadRequestId;
+    const householdId = this.session.activeHouseholdId() ?? undefined;
     this.loading.set(true);
     this.error.set(null);
     try {
-      const householdId = this.session.activeHouseholdId() ?? undefined;
       const docs = await defaultBffClient.listFlags(householdId);
+      if (requestId !== this.loadRequestId) {
+        return;
+      }
       this.flags.set(docs.map(normalizeFlag).filter((flag) => flag.status === 'pending'));
     } catch (err) {
+      if (requestId !== this.loadRequestId) {
+        return;
+      }
       this.error.set(
         toUserFacingMessage(err, 'We could not load the review queue. Please try again.'),
       );
     } finally {
-      this.loading.set(false);
+      if (requestId === this.loadRequestId) {
+        this.loading.set(false);
+      }
     }
   }
 
