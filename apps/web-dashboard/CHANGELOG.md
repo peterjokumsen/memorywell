@@ -1,3 +1,20 @@
+## 0.1.1 (2026-12-21)
+
+### 🚀 Features
+
+- **web:** add admin UX and dashboard inline creation ([#184](https://github.com/peterjokumsen/memorywell/pull/184), [#133](https://github.com/peterjokumsen/memorywell/issues/133), [#131](https://github.com/peterjokumsen/memorywell/issues/131))
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-api-client to 0.1.1
+- Updated web-lib-auth to 0.1.1
+- Updated web-lib-e2e to 0.1.1
+- Updated web-lib-ui to 0.1.1
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.0 (2026-12-21)
 
 ### 🚀 Features
