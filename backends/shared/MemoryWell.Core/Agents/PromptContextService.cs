@@ -24,14 +24,12 @@ public sealed class RagMemoryRetriever(
         int topK = 5,
         CancellationToken cancellationToken = default,
         string? householdId = null) =>
-        Rag.RetrieveByTextAsync(
+        Rag.RetrieveScopedByTextAsync(
             repository,
             embeddingClient,
-            chronicleId,
-            contributorId,
+            new RagScope(chronicleId, contributorId, householdId),
             query,
             topK,
-            householdId,
             cancellationToken);
 }
 

@@ -4,6 +4,11 @@ using MemoryWell.Core.Persistence;
 
 namespace MemoryWell.Core.Agents;
 
+public sealed record RagScope(
+    string ChronicleId,
+    string ContributorId,
+    string? HouseholdId = null);
+
 public static class Rag
 {
     public static IReadOnlyDictionary<string, string> BuildFilter(
@@ -72,28 +77,25 @@ public static class Rag
         string text,
         int topK = 5,
         CancellationToken cancellationToken = default) =>
-        RetrieveByTextAsync(
+        RetrieveScopedByTextAsync(
             repository,
             embeddingClient,
-            chronicleId,
-            contributorId,
+            new RagScope(chronicleId, contributorId),
             text,
             topK,
-            householdId: null,
             cancellationToken);
 
-    public static async Task<IReadOnlyList<string>> RetrieveByTextAsync(
+    public static async Task<IReadOnlyList<string>> RetrieveScopedByTextAsync(
         IMemoryRepository repository,
         IEmbeddingClient embeddingClient,
-        string chronicleId,
-        string contributorId,
+        RagScope scope,
         string text,
-        int topK,
-        string? householdId,
+        int topK = 5,
         CancellationToken cancellationToken = default)
     {
-        var memories = await repository.ListAsync(chronicleId, cancellationToken);
-        var candidates = ScopeCandidates(memories, chronicleId, contributorId, householdId).ToArray();
+        ArgumentNullException.ThrowIfNull(scope);
+        var memories = await repository.ListAsync(scope.ChronicleId, cancellationToken);
+        var candidates = ScopeCandidates(memories, scope.ChronicleId, scope.ContributorId, scope.HouseholdId).ToArray();
         if (candidates.Length == 0)
             return [];
 
