@@ -13,6 +13,12 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const (
+	flagName          = "--name"
+	flagResourceGroup = "--resource-group"
+	flagQuery         = "--query"
+)
+
 type Options struct {
 	Config config.Config
 	Log    *log.Logger
@@ -81,15 +87,15 @@ func RunVerify(ctx context.Context, opts Options) int {
 }
 
 func verifyCosmos(ctx context.Context, opts Options) (skip bool, fail bool) {
-	resource := az.AZ("cosmosdb", "show", "--name", opts.Config.CosmosAccountName,
-		"--resource-group", opts.Config.RGName)
+	resource := az.AZ("cosmosdb", "show", flagName, opts.Config.CosmosAccountName,
+		flagResourceGroup, opts.Config.RGName)
 	state := opts.Az.Capture(ctx, resource, false)
 	if state.ExitCode != 0 {
 		opts.Log.Info("Cosmos backup: skipped (account not provisioned yet).")
 		return true, false
 	}
-	result := opts.Az.Capture(ctx, az.AZ("cosmosdb", "show", "--name", opts.Config.CosmosAccountName,
-		"--resource-group", opts.Config.RGName, "--query", "backupPolicy", "-o", "json"), false)
+	result := opts.Az.Capture(ctx, az.AZ("cosmosdb", "show", flagName, opts.Config.CosmosAccountName,
+		flagResourceGroup, opts.Config.RGName, flagQuery, "backupPolicy", "-o", "json"), false)
 	if result.ExitCode != 0 {
 		opts.Log.Error("Cosmos backup: could not read backupPolicy.")
 		return false, true
@@ -127,8 +133,8 @@ func verifyCosmos(ctx context.Context, opts Options) (skip bool, fail bool) {
 }
 
 func verifyKeyVault(ctx context.Context, opts Options) (skip bool, fail bool) {
-	show := opts.Az.Capture(ctx, az.AZ("keyvault", "show", "--name", opts.Config.VaultName,
-		"--resource-group", opts.Config.RGName, "--query",
+	show := opts.Az.Capture(ctx, az.AZ("keyvault", "show", flagName, opts.Config.VaultName,
+		flagResourceGroup, opts.Config.RGName, flagQuery,
 		"{softDelete:properties.enableSoftDelete,purgeProtection:properties.enablePurgeProtection}",
 		"-o", "json"), false)
 	if show.ExitCode != 0 {
@@ -154,14 +160,14 @@ func verifyKeyVault(ctx context.Context, opts Options) (skip bool, fail bool) {
 
 func verifyPostgres(ctx context.Context, opts Options) (skip bool, fail bool) {
 	show := opts.Az.Capture(ctx, az.AZ("postgres", "flexible-server", "show",
-		"--name", opts.Config.PostgresServerName(), "--resource-group", opts.Config.RGName), false)
+		flagName, opts.Config.PostgresServerName(), flagResourceGroup, opts.Config.RGName), false)
 	if show.ExitCode != 0 {
 		opts.Log.Info("PostgreSQL backup: skipped (server not provisioned yet).")
 		return true, false
 	}
 	result := opts.Az.Capture(ctx, az.AZ("postgres", "flexible-server", "show",
-		"--name", opts.Config.PostgresServerName(), "--resource-group", opts.Config.RGName,
-		"--query", "backup", "-o", "json"), false)
+		flagName, opts.Config.PostgresServerName(), flagResourceGroup, opts.Config.RGName,
+		flagQuery, "backup", "-o", "json"), false)
 	if result.ExitCode != 0 {
 		opts.Log.Error("PostgreSQL backup: could not read backup configuration.")
 		return false, true
@@ -191,8 +197,8 @@ func verifyStorage(ctx context.Context, opts Options) (skip bool, fail bool) {
 		return true, false
 	}
 	result := opts.Az.Capture(ctx, az.AZ("storage", "account", "blob-service-properties", "show",
-		"--account-name", account, "--resource-group", opts.Config.RGName,
-		"--query", "{versioning:isVersioningEnabled,delete:deleteRetentionPolicy,containerDelete:containerDeleteRetentionPolicy}",
+		"--account-name", account, flagResourceGroup, opts.Config.RGName,
+		flagQuery, "{versioning:isVersioningEnabled,delete:deleteRetentionPolicy,containerDelete:containerDeleteRetentionPolicy}",
 		"-o", "json"), false)
 	if result.ExitCode != 0 {
 		opts.Log.Error("Storage protection: could not read blob service properties.")
