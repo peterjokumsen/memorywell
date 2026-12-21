@@ -1,3 +1,20 @@
+## 0.1.2 (2026-12-21)
+
+### 🩹 Fixes
+
+- **web:** normalise contributor displayAlias to one shape ([#198](https://github.com/peterjokumsen/memorywell/pull/198), [#150](https://github.com/peterjokumsen/memorywell/issues/150))
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-api-client to 0.1.2
+- Updated ts-lib-domain to 0.1.1
+- Updated web-lib-auth to 0.1.2
+- Updated web-lib-e2e to 0.1.2
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.1 (2026-12-21)
 
 ### 🚀 Features
