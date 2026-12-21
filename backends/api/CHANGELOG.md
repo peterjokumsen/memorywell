@@ -1,0 +1,16 @@
+## 0.1.0 (2026-12-21)
+
+### 🚀 Features
+
+- **release:** PR-based release workflow with auto-merge ([#177](https://github.com/peterjokumsen/memorywell/pull/177), [#116](https://github.com/peterjokumsen/memorywell/issues/116))
+- **release:** automate versioning and releases with Nx Release ([#116](https://github.com/peterjokumsen/memorywell/pull/116), [#121](https://github.com/peterjokumsen/memorywell/pull/121))
+- **web:** migrate to Angular 22 Native Federation micro-frontends ([#84](https://github.com/peterjokumsen/memorywell/pull/84))
+- migrate to Nx workspace with Angular PWA scaffold ([#73](https://github.com/peterjokumsen/memorywell/pull/73))
+
+### 🩹 Fixes
+
+- **api:** align BFF/API routes to REST kebab-case and add api-plugin ([#114](https://github.com/peterjokumsen/memorywell/pull/114))
+
+### ❤️ Thank You
+
+- Peter Jokumsen

@@ -1,0 +1,17 @@
+## 0.1.0 (2026-12-21)
+
+### 🚀 Features
+
+- **release:** PR-based release workflow with auto-merge ([#177](https://github.com/peterjokumsen/memorywell/pull/177), [#116](https://github.com/peterjokumsen/memorywell/issues/116))
+
+### 🩹 Fixes
+
+- **web:** show client-friendly BFF error messages ([#178](https://github.com/peterjokumsen/memorywell/pull/178), [#171](https://github.com/peterjokumsen/memorywell/issues/171))
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-domain to 0.1.0
+
+### ❤️ Thank You
+
+- Peter Jokumsen
