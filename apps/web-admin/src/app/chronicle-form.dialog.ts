@@ -5,7 +5,7 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import type { ChildChronicle } from '@memorywell/ts-lib-domain';
-import { ADMIN_DIALOG_STYLES } from './admin-dialog.shared';
+import { DIALOG_FORM_STYLES } from '@memorywell/web-lib-ui';
 
 export interface ChronicleFormPayload {
   name: string;
@@ -50,7 +50,7 @@ export interface ChronicleDialogData {
     </form>
   `,
   styles: [
-    ADMIN_DIALOG_STYLES +
+    DIALOG_FORM_STYLES +
       `
         .dialog-context {
           margin: 0 1.5rem 0.5rem;

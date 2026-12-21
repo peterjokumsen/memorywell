@@ -5,7 +5,7 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import type { Household } from '@memorywell/ts-lib-domain';
-import { ADMIN_DIALOG_STYLES } from './admin-dialog.shared';
+import { DIALOG_FORM_STYLES } from '@memorywell/web-lib-ui';
 
 export interface HouseholdFormPayload {
   name: string;
@@ -40,7 +40,7 @@ export interface HouseholdDialogData {
       </mat-dialog-actions>
     </form>
   `,
-  styles: [ADMIN_DIALOG_STYLES],
+  styles: [DIALOG_FORM_STYLES],
 })
 export class HouseholdFormDialogComponent {
   readonly data = inject<HouseholdDialogData>(MAT_DIALOG_DATA);

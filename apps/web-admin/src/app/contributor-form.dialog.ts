@@ -12,7 +12,8 @@ import {
   type Contributor,
   type Role,
 } from '@memorywell/ts-lib-domain';
-import { ADMIN_DIALOG_STYLES, ROLE_OPTIONS } from './admin-dialog.shared';
+import { DIALOG_FORM_STYLES } from '@memorywell/web-lib-ui';
+import { ROLE_OPTIONS } from './admin-dialog.shared';
 
 export interface ContributorFormPayload {
   name: string;
@@ -94,7 +95,7 @@ export interface ContributorDialogData {
       </mat-dialog-actions>
     </form>
   `,
-  styles: [ADMIN_DIALOG_STYLES],
+  styles: [DIALOG_FORM_STYLES],
 })
 export class ContributorFormDialogComponent {
   readonly data = inject<ContributorDialogData>(MAT_DIALOG_DATA);

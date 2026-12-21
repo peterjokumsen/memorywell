@@ -4,6 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { DIALOG_FORM_STYLES } from '@memorywell/web-lib-ui';
 
 export interface CreateEntityDialogData {
   title: string;
@@ -34,28 +35,7 @@ export interface CreateEntityDialogData {
       </mat-dialog-actions>
     </form>
   `,
-  styles: [
-    `
-      .dialog-form {
-        display: flex;
-        flex-direction: column;
-      }
-      .dialog-fields {
-        display: flex;
-        flex-direction: column;
-        gap: 0.25rem;
-      }
-      .full-width {
-        width: 100%;
-        min-width: min(320px, 75vw);
-      }
-      .dialog-error {
-        margin: 0.25rem 0 0;
-        color: #c94a4a;
-        font-size: 0.875rem;
-      }
-    `,
-  ],
+  styles: [DIALOG_FORM_STYLES],
 })
 export class CreateEntityDialogComponent {
   readonly data = inject<CreateEntityDialogData>(MAT_DIALOG_DATA);

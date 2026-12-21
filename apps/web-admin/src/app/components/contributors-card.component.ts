@@ -1,0 +1,74 @@
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { formatCadenceLabel, type Contributor } from '@memorywell/ts-lib-domain';
+import { ADMIN_LIST_STYLES } from '../admin-list.styles';
+
+@Component({
+  selector: 'mw-contributors-card',
+  standalone: true,
+  imports: [MatButtonModule, MatCardModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <mat-card appearance="outlined" class="admin-card">
+      <mat-card-header>
+        <mat-card-title>Contributors ({{ contributors().length }})</mat-card-title>
+      </mat-card-header>
+      <mat-card-content>
+        <div class="card-toolbar">
+          <button
+            mat-flat-button
+            color="primary"
+            type="button"
+            [disabled]="busy() || !hasActiveHousehold()"
+            (click)="create.emit()"
+          >
+            Add contributor
+          </button>
+        </div>
+        @if (!hasActiveHousehold()) {
+          <p class="muted">Select or create a household to manage contributors.</p>
+        } @else if (contributors().length === 0) {
+          <p class="muted">No contributors loaded for the active household.</p>
+        } @else {
+          <ul class="admin-list" aria-label="Contributors">
+            @for (contributor of contributors(); track contributor.id) {
+              <li class="admin-list-item">
+                <div class="item-details">
+                  <div class="item-title">
+                    <strong>{{ contributor.displayAlias }}</strong>
+                    <span class="badge">{{ contributor.role }}</span>
+                  </div>
+                  <span class="muted">
+                    {{ contributor.name }} · {{ contributor.canonicalRelation }} ·
+                    {{ formatCadence(contributor.cadence) }}
+                  </span>
+                </div>
+                <div class="item-actions">
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    [disabled]="busy()"
+                    [attr.aria-label]="'Edit contributor ' + contributor.displayAlias"
+                    (click)="edit.emit(contributor)"
+                  >
+                    Edit
+                  </button>
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      </mat-card-content>
+    </mat-card>
+  `,
+  styles: [ADMIN_LIST_STYLES],
+})
+export class ContributorsCardComponent {
+  readonly contributors = input.required<Contributor[]>();
+  readonly hasActiveHousehold = input(false);
+  readonly busy = input(false);
+  readonly formatCadence = formatCadenceLabel;
+  readonly create = output<void>();
+  readonly edit = output<Contributor>();
+}

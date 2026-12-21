@@ -17,6 +17,7 @@ export class AuthService {
   readonly loading = this._loading.asReadonly();
   readonly isAuthenticated = computed(() => this._principal() !== null);
   readonly currentRole = this._devRole.asReadonly();
+  readonly isOwner = computed(() => this._devRole() === 'Owner');
 
   async loadSession(fetchImpl: typeof fetch = fetch): Promise<void> {
     this._loading.set(true);

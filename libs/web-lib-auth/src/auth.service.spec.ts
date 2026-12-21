@@ -86,6 +86,14 @@ describe('AuthService', () => {
     expect(service.isAuthenticated()).toBe(true);
     expect(service.currentRole()).toBe('Owner');
   });
+
+  it('derives owner state from the current role', () => {
+    const service = new AuthService();
+    expect(service.isOwner()).toBe(true);
+
+    service.setCurrentRole('Observer');
+    expect(service.isOwner()).toBe(false);
+  });
 });
 
 describe('SessionContextService', () => {

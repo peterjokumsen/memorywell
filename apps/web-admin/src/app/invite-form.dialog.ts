@@ -6,7 +6,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import type { Invite, Role } from '@memorywell/ts-lib-domain';
-import { ADMIN_DIALOG_STYLES, ROLE_OPTIONS } from './admin-dialog.shared';
+import { DIALOG_FORM_STYLES } from '@memorywell/web-lib-ui';
+import { ROLE_OPTIONS } from './admin-dialog.shared';
 
 export interface InviteFormPayload {
   role: Invite['role'];
@@ -62,7 +63,7 @@ export interface InviteFormPayload {
       </mat-dialog-actions>
     </form>
   `,
-  styles: [ADMIN_DIALOG_STYLES],
+  styles: [DIALOG_FORM_STYLES],
 })
 export class InviteFormDialogComponent {
   private readonly dialogRef = inject(
