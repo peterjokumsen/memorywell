@@ -4,7 +4,10 @@ using System.Text.Json;
 using MemoryWell.Core.Agents;
 using MemoryWell.Core.Events;
 using MemoryWell.Core.Persistence;
+using MemoryWell.Core.Services;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 
 namespace MemoryWell.Core.Tests;
@@ -84,6 +87,31 @@ public sealed class AiUsageTests
             throw new AiQuotaExceededException("hh-test", "embedding", "household-cost");
     }
 
+    private sealed class EnabledLogger : ILogger<AiUsageTracker>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+        }
+    }
+
+    private sealed class FixedRetriever : IMemoryRetriever
+    {
+        public Task<IReadOnlyList<string>> RetrieveAsync(
+            string chronicleId,
+            string contributorId,
+            string query,
+            int topK = 5,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+    }
+
     private sealed class RecordingPublisher : IEventPublisher
     {
         public List<DomainEvent> Events { get; } = [];
@@ -95,7 +123,7 @@ public sealed class AiUsageTests
         }
     }
 
-    private static IConfiguration Configured()
+    private static StubConfiguration Configured()
     {
         return new StubConfiguration(new Dictionary<string, string?>
         {
@@ -377,10 +405,10 @@ public sealed class AiUsageTests
         var calls = 0;
         using var scope = AiCallContext.Begin("h1", "transcription");
         var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ =>
-            cache.GetOrAddAsync("hash-1", "whisper-v1", async _ =>
+            cache.GetOrAddAsync("hash-1", "whisper-v1", async token =>
             {
                 Interlocked.Increment(ref calls);
-                await Task.Delay(10);
+                await Task.Delay(10, token);
                 return "hello";
             })));
         Assert.All(results, result => Assert.Equal("hello", result));
@@ -399,6 +427,132 @@ public sealed class AiUsageTests
             return "new";
         });
         Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public void QuotaOptionsReadFromConfiguration()
+    {
+        var options = AiQuotaOptions.FromConfiguration(new StubConfiguration(new Dictionary<string, string?>
+        {
+            ["AI_DAILY_COST_LIMIT_PER_HOUSEHOLD"] = "2.50",
+            ["AI_DAILY_REQUEST_LIMIT_PER_HOUSEHOLD"] = "42",
+            ["AI_DAILY_COST_LIMIT_PER_AGENT"] = "1.25",
+            ["AI_DAILY_REQUEST_LIMIT_PER_AGENT"] = "25",
+            ["AI_ESTIMATED_CALL_COST"] = "0.02",
+            ["AI_DAILY_COST_LIMIT_GUARDIAN"] = "0.75",
+            ["AI_DAILY_REQUEST_LIMIT_GUARDIAN"] = "7",
+            ["AI_DAILY_COST_LIMIT_CURATOR"] = "0.50",
+            ["AI_DAILY_REQUEST_LIMIT_CURATOR"] = "11",
+        }));
+
+        Assert.Equal(2.50m, options.DailyCostLimitPerHousehold);
+        Assert.Equal(42, options.DailyRequestLimitPerHousehold);
+        Assert.Equal(1.25m, options.DefaultAgentDailyCostLimit);
+        Assert.Equal(25, options.DefaultAgentDailyRequestLimit);
+        Assert.Equal(0.02m, options.EstimatedCallCost);
+        Assert.Equal(new AgentQuota(0.75m, 7), options.AgentLimits["guardian"]);
+        Assert.Equal(new AgentQuota(0.50m, 11), options.AgentLimits["curator"]);
+    }
+
+    [Fact]
+    public async Task UsageTrackingCoversAudioLoggingCachingLimitsAndDoubleCompletion()
+    {
+        var tracker = new AiUsageTracker(new AiQuotaOptions(), new EnabledLogger());
+        tracker.RecordUsage("h-audio", "transcription", AiUsageKind.Audio, "whisper-1", 0, 0, 60);
+        var audio = Assert.Single(tracker.GetRecords());
+        Assert.Equal(AiUsageKind.Audio, audio.Kind);
+        Assert.Equal(60, audio.AudioSeconds);
+        Assert.Equal(0.006m, audio.EstimatedCost);
+        Assert.Same(tracker.Options, tracker.Options);
+        Assert.Equal("unknown", AiPseudonym.For(null));
+        Assert.Equal("unknown", AiPseudonym.For(" "));
+        Assert.Equal(0m, AiPricing.EstimateAudio("whisper-1", 0));
+        Assert.Equal(0.02m, AiPricing.Estimate(AiUsageKind.Embedding, "unknown-model", 1_000_000, 0, 0));
+        Assert.Equal(0.0001m, AiPricing.Estimate(AiUsageKind.Audio, "unknown-model", 0, 0, 1));
+
+        using (var lease = tracker.BeginCall("h-audio", "curator", AiUsageKind.Chat))
+        {
+            lease.Complete("gpt-4o-mini", 100, 20);
+            lease.Complete("gpt-4o-mini", 100, 20);
+        }
+        using (var released = tracker.BeginCall("h-audio", "curator", AiUsageKind.Chat))
+        {
+            released.Dispose();
+            released.Dispose();
+        }
+
+        var embeddingInner = new StubEmbedding((text, calls) => Enumerable.Repeat((float)calls, EmbeddingDimensions.Size).ToArray());
+        var smallEmbeddingCache = new CachingEmbeddingClient(embeddingInner, "v1", maxEntries: 1);
+        using (AiCallContext.Begin("h-cache", "embedding"))
+        {
+            await smallEmbeddingCache.GenerateEmbeddingAsync("first");
+            await smallEmbeddingCache.GenerateEmbeddingAsync("second");
+            await smallEmbeddingCache.GenerateEmbeddingAsync("second");
+        }
+        Assert.Equal(2, embeddingInner.Calls);
+
+        var smallTranscriptionCache = new TranscriptionResultCache(maxEntries: 1);
+        var transcriptionCalls = 0;
+        using (AiCallContext.Begin("h-cache", "transcription"))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => smallTranscriptionCache.GetOrAddAsync("h1", "m1", async token =>
+                {
+                    Interlocked.Increment(ref transcriptionCalls);
+                    await Task.Yield();
+                    throw new InvalidOperationException("transient");
+                }));
+            var ok = await smallTranscriptionCache.GetOrAddAsync("h1", "m1", token =>
+            {
+                Interlocked.Increment(ref transcriptionCalls);
+                return Task.FromResult("ok");
+            });
+            Assert.Equal("ok", ok);
+            await smallTranscriptionCache.GetOrAddAsync("h2", "m1", token =>
+            {
+                Interlocked.Increment(ref transcriptionCalls);
+                return Task.FromResult("two");
+            });
+        }
+        Assert.Equal(3, transcriptionCalls);
+        Assert.Equal(1, smallTranscriptionCache.Count);
+    }
+
+    [Fact]
+    public async Task CadencePromptQuotaDefersQuestionButPersistsPrompt()
+    {
+        var documents = new InMemoryDocumentStore();
+        await documents.UpsertAsync(
+            "contributors",
+            new Newtonsoft.Json.Linq.JObject
+            {
+                ["id"] = "contrib-1",
+                ["householdId"] = "h1",
+                ["displayAlias"] = new Newtonsoft.Json.Linq.JObject { ["c1"] = "Nana" },
+                ["promptCadence"] = new Newtonsoft.Json.Linq.JObject { ["c1"] = "weekly" },
+            });
+        var service = new CadencePromptService(documents, new FixedRetriever(), new ThrowingChat());
+        var data = JsonDocument.Parse("""{"chronicle_id":"c1","contributor_id":"contrib-1"}""").RootElement;
+
+        var prompt = await service.HandleAsync(data, new DateTimeOffset(2026, 12, 21, 8, 0, 0, TimeSpan.Zero));
+
+        Assert.NotNull(prompt);
+        Assert.Contains("\"question\": null", prompt!.ToString());
+        Assert.Single(await documents.ListAsync("prompts"));
+    }
+
+    [Fact]
+    public void ServiceRegistrationResolvesTelemetryAndClients()
+    {
+        var services = new ServiceCollection();
+        services.AddMemoryWellCore(Configured());
+        using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetRequiredService<AiQuotaOptions>());
+        Assert.NotNull(provider.GetRequiredService<AiUsageTracker>());
+        Assert.NotNull(provider.GetRequiredService<IChatCompletionClient>());
+        Assert.NotNull(provider.GetRequiredService<IEmbeddingClient>());
+        Assert.NotNull(provider.GetRequiredService<TranscriptionResultCache>());
     }
 
     [Fact]

@@ -83,6 +83,33 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     }
 
     [Fact]
+    public async Task PromptEndpointReturns429WhenAiQuotaExceeded()
+    {
+        using var factory = _unauthenticatedFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IChatCompletionClient>();
+                services.AddSingleton<IChatCompletionClient, QuotaChatCompletionClient>();
+            }));
+        using var client = AuthenticatedClient(factory, "Owner");
+
+        var response = await client.PostAsJsonAsync(
+            "/prompts",
+            new
+            {
+                chronicle_id = "chronicle-1",
+                contributor_id = "contributor-1",
+                alias = "Nana",
+                memories = PromptMemories,
+            });
+
+        Assert.Equal((HttpStatusCode)429, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("ai_quota_exceeded", body.GetProperty("code").GetString());
+        Assert.Contains("quota exceeded", body.GetProperty("detail").GetString());
+    }
+
+    [Fact]
     public async Task MemoryEndpointsRecordAndListTheSameMemoryShape()
     {
         using var client = AuthenticatedClient(_factory, "Owner");
@@ -283,6 +310,15 @@ public sealed class StubChatCompletionClient : IChatCompletionClient
 
         return Task.FromResult("How are you?");
     }
+}
+
+public sealed class QuotaChatCompletionClient : IChatCompletionClient
+{
+    public Task<string> CompleteAsync(
+        IReadOnlyList<ChatMessage> messages,
+        bool jsonObject,
+        CancellationToken cancellationToken = default) =>
+        throw new AiQuotaExceededException("hh-test", "prompter", "household-cost");
 }
 
 public sealed class StubUpstreamProxy : IUpstreamProxy

@@ -83,10 +83,10 @@ public sealed class CadencePromptService(
             if (logger?.IsEnabled(LogLevel.Warning) == true)
                 logger.LogWarning(exception, "Prompt model is not configured; persisting prompt without question");
         }
-        catch (AiQuotaExceededException)
+        catch (AiQuotaExceededException exception)
         {
             if (logger?.IsEnabled(LogLevel.Warning) == true)
-                logger.LogWarning("Prompt quota deferred for {ChronicleId}/{ContributorId}; persisting prompt without question",
+                logger.LogWarning(exception, "Prompt quota deferred for {ChronicleId}/{ContributorId}; persisting prompt without question",
                     chronicleId, contributorId);
         }
 

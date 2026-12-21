@@ -227,7 +227,7 @@ public sealed class AiUsageTracker
         public int Requests;
     }
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly AiQuotaOptions _options;
     private readonly ILogger<AiUsageTracker>? _logger;
     private readonly Func<DateTimeOffset> _now;
@@ -276,7 +276,16 @@ public sealed class AiUsageTracker
             householdTotals.Requests++;
             agentTotals.Cost += reserve;
             agentTotals.Requests++;
-            return new AiCallLease(this, householdKey, agentKey, householdHash, agent, kind, reserve, timestamp);
+            return new AiCallLease(this, new AiCallState
+            {
+                HouseholdKey = householdKey,
+                AgentKey = agentKey,
+                HouseholdHash = householdHash,
+                Agent = agent,
+                Kind = kind,
+                ReservedCost = reserve,
+                Timestamp = timestamp,
+            });
         }
     }
 
@@ -318,18 +327,21 @@ public sealed class AiUsageTracker
                 cost,
                 lease.Timestamp);
             _records.Add(record);
-            _logger?.LogInformation(
-                "AI usage pricing={PricingVersion} household={HouseholdHash} agent={Agent} model={Model} kind={Kind} requests={Requests} promptTokens={PromptTokens} completionTokens={CompletionTokens} audioSeconds={AudioSeconds} cost={EstimatedCost}",
-                record.PricingVersion,
-                record.HouseholdHash,
-                record.Agent,
-                record.Model,
-                record.Kind,
-                record.Requests,
-                record.PromptTokens,
-                record.CompletionTokens,
-                record.AudioSeconds,
-                record.EstimatedCost);
+            if (_logger?.IsEnabled(LogLevel.Information) == true)
+            {
+                _logger.LogInformation(
+                    "AI usage pricing={PricingVersion} household={HouseholdHash} agent={Agent} model={Model} kind={Kind} requests={Requests} promptTokens={PromptTokens} completionTokens={CompletionTokens} audioSeconds={AudioSeconds} cost={EstimatedCost}",
+                    record.PricingVersion,
+                    record.HouseholdHash,
+                    record.Agent,
+                    record.Model,
+                    record.Kind,
+                    record.Requests,
+                    record.PromptTokens,
+                    record.CompletionTokens,
+                    record.AudioSeconds,
+                    record.EstimatedCost);
+            }
         }
     }
 
@@ -383,33 +395,45 @@ public sealed class AiUsageTracker
     }
 }
 
-public sealed class AiCallLease(
-    AiUsageTracker tracker,
-    string householdKey,
-    string agentKey,
-    string householdHash,
-    string agent,
-    AiUsageKind kind,
-    decimal reservedCost,
-    DateTimeOffset timestamp) : IDisposable
+internal sealed class AiCallState
 {
+    public required string HouseholdKey { get; init; }
+    public required string AgentKey { get; init; }
+    public required string HouseholdHash { get; init; }
+    public required string Agent { get; init; }
+    public required AiUsageKind Kind { get; init; }
+    public required decimal ReservedCost { get; init; }
+    public required DateTimeOffset Timestamp { get; init; }
+}
+
+public sealed class AiCallLease : IDisposable
+{
+    private readonly AiUsageTracker _tracker;
+    private readonly AiCallState _state;
+
+    internal AiCallLease(AiUsageTracker tracker, AiCallState state)
+    {
+        _tracker = tracker;
+        _state = state;
+    }
+
     internal bool Completed { get; set; }
-    internal string HouseholdKey => householdKey;
-    internal string AgentKey => agentKey;
-    internal string HouseholdHash => householdHash;
-    internal string Agent => agent;
-    internal AiUsageKind Kind => kind;
-    internal decimal ReservedCost => reservedCost;
-    internal DateTimeOffset Timestamp => timestamp;
+    internal string HouseholdKey => _state.HouseholdKey;
+    internal string AgentKey => _state.AgentKey;
+    internal string HouseholdHash => _state.HouseholdHash;
+    internal string Agent => _state.Agent;
+    internal AiUsageKind Kind => _state.Kind;
+    internal decimal ReservedCost => _state.ReservedCost;
+    internal DateTimeOffset Timestamp => _state.Timestamp;
 
     public void Complete(
         string model,
         long promptTokens,
         long completionTokens = 0,
         double audioSeconds = 0) =>
-        tracker.Complete(this, model, promptTokens, completionTokens, audioSeconds);
+        _tracker.Complete(this, model, promptTokens, completionTokens, audioSeconds);
 
-    public void Dispose() => tracker.Release(this);
+    public void Dispose() => _tracker.Release(this);
 }
 
 /// <summary>
@@ -423,7 +447,7 @@ public sealed class CachingEmbeddingClient(
     int maxEntries = 1024) : IEmbeddingClient
 {
     private readonly ConcurrentDictionary<string, Lazy<Task<IReadOnlyList<float>>>> _cache = new(StringComparer.Ordinal);
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
 
     public async Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
         string text,
@@ -433,12 +457,12 @@ public sealed class CachingEmbeddingClient(
         Lazy<Task<IReadOnlyList<float>>>? entry;
         lock (_gate)
         {
-            if (_cache.Count >= maxEntries)
+            if (_cache.Count >= maxEntries && !_cache.ContainsKey(key))
                 _cache.Clear();
             entry = _cache.GetOrAdd(
                 key,
-                _ => new Lazy<Task<IReadOnlyList<float>>>(
-                    () => GenerateAsync(key, text, cancellationToken),
+                cacheKey => new Lazy<Task<IReadOnlyList<float>>>(
+                    () => GenerateAsync(cacheKey, text, cancellationToken),
                     LazyThreadSafetyMode.ExecutionAndPublication));
         }
 
@@ -475,7 +499,7 @@ public sealed class CachingEmbeddingClient(
 public sealed class TranscriptionResultCache
 {
     private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _cache = new(StringComparer.Ordinal);
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly int _maxEntries;
 
     public TranscriptionResultCache(int maxEntries = 1024)
@@ -493,12 +517,12 @@ public sealed class TranscriptionResultCache
         Lazy<Task<string>>? entry;
         lock (_gate)
         {
-            if (_cache.Count >= _maxEntries)
+            if (_cache.Count >= _maxEntries && !_cache.ContainsKey(key))
                 _cache.Clear();
             entry = _cache.GetOrAdd(
                 key,
-                _ => new Lazy<Task<string>>(
-                    () => RunAsync(key, factory, cancellationToken),
+                cacheKey => new Lazy<Task<string>>(
+                    () => RunAsync(cacheKey, factory, cancellationToken),
                     LazyThreadSafetyMode.ExecutionAndPublication));
         }
         return await entry.Value.WaitAsync(cancellationToken);
