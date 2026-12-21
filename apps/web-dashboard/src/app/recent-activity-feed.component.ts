@@ -62,6 +62,7 @@ import { EmptyStateComponent } from '@memorywell/web-lib-ui';
         color: var(--mw-text-muted);
         margin: 0.75rem 0;
         line-height: 1.5;
+        overflow-wrap: anywhere;
       }
       .milestone {
         display: inline-block;

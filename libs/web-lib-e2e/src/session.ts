@@ -15,6 +15,24 @@ export const OWNER_PRINCIPAL: StubPrincipal = {
   userRoles: ['authenticated', 'Owner'],
 };
 
+export const CONTRIBUTOR_PRINCIPAL: StubPrincipal = {
+  userId: 'e2e-contributor-1',
+  userDetails: 'E2E Contributor',
+  userRoles: ['authenticated', 'Full Contributor'],
+};
+
+export const OBSERVER_PRINCIPAL: StubPrincipal = {
+  userId: 'e2e-observer-1',
+  userDetails: 'E2E Observer',
+  userRoles: ['authenticated', 'Observer'],
+};
+
+export const RECIPIENT_PRINCIPAL: StubPrincipal = {
+  userId: 'e2e-recipient-1',
+  userDetails: 'E2E Recipient',
+  userRoles: ['authenticated', 'Recipient'],
+};
+
 async function freezeScreenshotClock(page: Page): Promise<void> {
   if (process.env[SCREENSHOTS_ENV] === '1') {
     await page.clock.setFixedTime(SCREENSHOT_FIXED_TIME);
@@ -34,10 +52,14 @@ export async function stubGuest(page: Page) {
 }
 
 async function clickNavLink(page: Page, navLabel: string) {
-  await page
-    .getByRole('navigation', { name: 'Main navigation' })
-    .getByRole('link', { name: navLabel })
-    .evaluate((element: HTMLElement) => element.click());
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
+  const directLink = nav.getByRole('link', { name: navLabel });
+  if (await directLink.isVisible().catch(() => false)) {
+    await directLink.click();
+    return;
+  }
+  await nav.getByRole('button', { name: 'More navigation' }).click();
+  await page.locator('#shell-overflow-menu').getByRole('menuitem', { name: navLabel }).click();
 }
 
 export async function openAppFromShell(

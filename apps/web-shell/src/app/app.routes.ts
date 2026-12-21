@@ -1,7 +1,8 @@
 import { loadRemoteModule } from '@angular-architects/native-federation';
 import { Routes } from '@angular/router';
-import { authGuard, ownerGuard } from '@memorywell/web-lib-auth';
+import { authGuard, contributorGuard, ownerGuard, signedInGuard } from '@memorywell/web-lib-auth';
 import { LandingPageComponent } from './landing/landing-page.component';
+import { RecipientLockedComponent } from './recipient-locked.component';
 import { RemoteUnavailableComponent } from './remote-unavailable.component';
 
 function remoteRoutes(remoteName: string) {
@@ -27,13 +28,18 @@ export const routes: Routes = [
   },
   {
     path: 'capture',
-    canActivate: [authGuard],
+    canActivate: [contributorGuard],
     loadChildren: remoteRoutes('web-capture'),
   },
   {
     path: 'chat',
-    canActivate: [authGuard],
+    canActivate: [contributorGuard],
     loadChildren: remoteRoutes('web-chat'),
+  },
+  {
+    path: 'locked',
+    canActivate: [signedInGuard],
+    component: RecipientLockedComponent,
   },
   {
     path: 'review',

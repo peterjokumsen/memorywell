@@ -25,6 +25,7 @@ export interface FeedbackState {
         border-radius: 12px;
         margin-bottom: 1rem;
         font-weight: 500;
+        overflow-wrap: anywhere;
       }
       .mw-banner--info {
         background: var(--mw-surface-variant);

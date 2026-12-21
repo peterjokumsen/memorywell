@@ -33,4 +33,14 @@ test.describe('shell screenshots', () => {
     await expect(page.getByText(/temporarily unavailable/i)).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-shell', 'remote-unavailable');
   });
+
+  test('mobile navigation overflow menu', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'Pixel 7', 'Mobile overflow menu is Pixel 7 only.');
+    await stubSession(page);
+    await page.goto('/');
+    await expect(page.locator('.user-badge')).toContainText('E2E Parent');
+    await page.getByRole('button', { name: 'More navigation' }).click();
+    await expect(page.locator('#shell-overflow-menu')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'mobile-nav-open');
+  });
 });

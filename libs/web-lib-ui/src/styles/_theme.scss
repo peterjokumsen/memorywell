@@ -1,5 +1,11 @@
 @use '@angular/material' as mat;
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 :root {
   --mw-sage-100: #eaefea;
   --mw-sage-300: #a8bba6;

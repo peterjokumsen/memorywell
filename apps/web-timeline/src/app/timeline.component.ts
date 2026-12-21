@@ -104,6 +104,7 @@ import {
       .memory-text {
         margin: 0.75rem 0;
         line-height: 1.5;
+        overflow-wrap: anywhere;
       }
       .badges {
         display: flex;

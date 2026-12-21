@@ -29,8 +29,14 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
         </mat-card-content>
         <mat-card-actions>
           @if (auth.isAuthenticated()) {
-            <a mat-flat-button color="primary" routerLink="/dashboard">Open Dashboard</a>
-            <a mat-stroked-button routerLink="/capture">Capture a Memory</a>
+            @if (auth.currentRole() === 'Recipient') {
+              <a mat-flat-button color="primary" routerLink="/locked">View lock status</a>
+            } @else {
+              <a mat-flat-button color="primary" routerLink="/dashboard">Open Dashboard</a>
+              @if (auth.currentRole() !== 'Observer') {
+                <a mat-stroked-button routerLink="/capture">Capture a Memory</a>
+              }
+            }
           } @else {
             <a
               mat-flat-button
@@ -62,6 +68,7 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
       }
       mat-card-actions {
         display: flex;
+        flex-wrap: wrap;
         gap: 0.75rem;
         padding: 1rem;
       }

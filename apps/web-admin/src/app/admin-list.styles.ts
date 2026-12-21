@@ -38,6 +38,7 @@ export const ADMIN_LIST_STYLES = `
   }
   .item-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.25rem;
     flex-shrink: 0;
   }

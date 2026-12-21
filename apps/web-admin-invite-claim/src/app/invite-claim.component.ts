@@ -53,6 +53,7 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
   styles: [
     `
       .invite-card {
+        width: 100%;
         max-width: 480px;
         border-radius: var(--mw-radius-card);
       }

@@ -15,7 +15,7 @@ test.describe('dashboard', () => {
 
     await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
     await expect(page.getByText('The Jokumsen Family')).toBeVisible();
-    await expect(page.getByText('Mila')).toBeVisible();
+    await expect(page.locator('#main-content').getByText('Mila')).toBeVisible();
     await expect(page.getByText('First day at the lake')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Pending reviews (1)' })).toBeVisible();
   });

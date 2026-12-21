@@ -43,7 +43,11 @@ defines three Chromium-emulated device projects:
 
 Existing behavior specs stay desktop-only and keep `trace: retain-on-failure`;
 they also capture an attached screenshot automatically when they fail
-(`screenshot: only-on-failure`). Dedicated `*.screenshots.spec.mts` specs run
+(`screenshot: only-on-failure`). Shell and dashboard behavior specs include
+responsive checks at 320px, Pixel 7, iPad and desktop widths for navigation
+overlap/overflow, role-aware links and direct-route guards, mobile overflow menu
+open/closed keyboard behavior, 44px touch targets, visible focus, and long
+titles. Dedicated `*.screenshots.spec.mts` specs run
 for all web apps (`web-shell`, `web-dashboard`, `web-timeline`, `web-capture`,
 `web-chat`, `web-review`, `web-admin`, `web-admin-invite-claim`) on all three
 devices. They use existing mocked BFF/session data, disable animations, and

@@ -135,22 +135,27 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
   styles: [
     `
       .household-field {
-        min-width: 200px;
+        min-width: min(200px, 100%);
       }
       .overview-layout {
         display: grid;
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
         gap: 1.5rem;
+        min-width: 0;
+      }
+      .chronicles-section {
+        min-width: 0;
       }
       @media (min-width: 960px) {
         .overview-layout {
-          grid-template-columns: 2fr 1fr;
+          grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
         }
       }
       .chronicle-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
         gap: 1rem;
+        min-width: 0;
       }
     `,
   ],

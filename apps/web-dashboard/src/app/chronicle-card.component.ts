@@ -46,6 +46,7 @@ import type { ChildChronicle } from '@memorywell/ts-lib-domain';
       }
       mat-card-actions {
         display: flex;
+        flex-wrap: wrap;
         gap: 0.5rem;
         padding: 0.75rem 1rem;
       }
