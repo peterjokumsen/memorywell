@@ -1,3 +1,13 @@
+## 0.1.9 (2026-12-21)
+
+### 🚀 Features
+
+- **functions:** complete Service Bus consumer triggers, subscriptions, and receiver RBAC ([#211](https://github.com/peterjokumsen/memorywell/pull/211), [#105](https://github.com/peterjokumsen/memorywell/issues/105))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.8 (2026-12-21)
 
 ### 🚀 Features
