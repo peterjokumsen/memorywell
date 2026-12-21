@@ -68,7 +68,9 @@ jobs:
           VAR_LOCATION: ${{ vars.LOCATION }}
           VAR_ENVIRONMENT: ${{ vars.ENVIRONMENT }}
           VAR_SHARED_LOCK: ${{ vars.SHARED_LOCK }}
+          VAR_TEARDOWN_ALLOWED_ENVIRONMENTS: ${{ vars.TEARDOWN_ALLOWED_ENVIRONMENTS }}
           AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
@@ -79,29 +81,62 @@ jobs:
           base_name="${VAR_BASE_NAME:-memwell}"
           location="${VAR_LOCATION:-westeurope}"
           environment="${INPUT_ENVIRONMENT:-${VAR_ENVIRONMENT:-dev}}"
+          allowed="${VAR_TEARDOWN_ALLOWED_ENVIRONMENTS:-dev}"
+
+          # Scheduled runs may only target the default dev allowlist; a manual
+          # dispatch may select another explicitly allowlisted dev environment.
+          # Production or persistent selectors fail closed before login.
+          if [[ "$EVENT_NAME" == "schedule" && "$environment" != "dev" ]]; then
+            echo "::error::Scheduled teardown may only target dev (requested: $environment)."
+            exit 1
+          fi
+          if [[ "$environment" == *prod* ]]; then
+            echo "::error::Refusing production teardown selector: $environment."
+            exit 1
+          fi
+          allowed_match=0
+          IFS=',' read -ra allowed_entries <<< "$allowed"
+          for entry in "${allowed_entries[@]}"; do
+            trimmed="$(echo "$entry" | xargs)"
+            if [[ "$trimmed" == *prod* || "$trimmed" != dev* ]]; then
+              echo "::error::Invalid disposable allowlist entry '$trimmed'; only dev* environments are allowed."
+              exit 1
+            fi
+            if [[ "$trimmed" == "$environment" ]]; then
+              allowed_match=1
+            fi
+          done
+          if [[ "$allowed_match" -ne 1 ]]; then
+            echo "::error::Environment '$environment' is not in TEARDOWN_ALLOWED_ENVIRONMENTS='$allowed'."
+            exit 1
+          fi
 
           {
             echo "BASE_NAME=$base_name"
             echo "LOCATION=$location"
             echo "ENVIRONMENT=$environment"
             echo "SUBSCRIPTION_ID=$AZURE_SUBSCRIPTION_ID"
+            echo "TEARDOWN_ALLOWED_ENVIRONMENTS=$allowed"
           } >> "$GITHUB_ENV"
 
           echo "base_name=$base_name" >> "$GITHUB_OUTPUT"
           echo "environment=$environment" >> "$GITHUB_OUTPUT"
           echo "vault_name=kv-$base_name-$environment" >> "$GITHUB_OUTPUT"
 
-          # The shared RG (ACR) survives teardown by default: it is
-          # subscription-scoped and expensive to recreate. Delete it only when a
-          # manual run asks for it or SHARED_LOCK is not "true".
+          # The shared RG (ACR) survives teardown by default: it is persistent
+          # and expensive to recreate. Scheduled runs never delete it; a manual
+          # run must set delete_shared=true explicitly.
           # Inputs are empty strings on the schedule trigger, not "false".
           delete_shared_requested="${INPUT_DELETE_SHARED:-false}"
           dry_run_requested="${INPUT_DRY_RUN:-false}"
 
           shared_lock="${VAR_SHARED_LOCK:-true}"
-          if [[ "$delete_shared_requested" == "true" ]]; then
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            echo "delete_shared=0" >> "$GITHUB_OUTPUT"
+            echo "Scheduled run; keeping the persistent shared resource group."
+          elif [[ "$delete_shared_requested" == "true" ]]; then
             echo "delete_shared=1" >> "$GITHUB_OUTPUT"
-            echo "SHARED_LOCK is '$shared_lock' but delete_shared was requested."
+            echo "SHARED_LOCK is '$shared_lock' but delete_shared was explicitly requested."
           elif [[ "$shared_lock" == "true" ]]; then
             echo "delete_shared=0" >> "$GITHUB_OUTPUT"
             echo "SHARED_LOCK=true; keeping the shared resource group."
@@ -127,6 +162,7 @@ jobs:
         if: steps.config.outputs.dry_run == '0'
         env:
           DELETE_SHARED: ${{ steps.config.outputs.delete_shared }}
+          TEARDOWN_ALLOW_SHARED_DELETE: ${{ steps.config.outputs.delete_shared == '1' && 'true' || 'false' }}
           # teardown waits this long for the vault to surface as
           # soft-deleted after `group delete --no-wait`. Short on purpose: the
           # Verify step owns the long wait (it is already polling the group),
@@ -134,9 +170,9 @@ jobs:
           VAULT_PURGE_WAIT_MINUTES: '5'
         run: |
           set -euo pipefail
-          flags=(--purge-vault)
+          flags=(--purge-vault --yes)
           if [[ "$DELETE_SHARED" == "1" ]]; then
-            flags+=(--shared)
+            flags+=(--shared --allow-shared-delete)
           fi
           ./tools/shims/teardown "${flags[@]}"
 
@@ -144,9 +180,15 @@ jobs:
         if: steps.config.outputs.dry_run == '1'
         env:
           DELETE_SHARED: ${{ steps.config.outputs.delete_shared }}
+          TEARDOWN_ALLOW_SHARED_DELETE: ${{ steps.config.outputs.delete_shared == '1' && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          echo "DRY RUN — nothing below is executed."
+          echo "DRY RUN — inventory only; nothing is deleted."
+          flags=(--dry-run --purge-vault)
+          if [[ "$DELETE_SHARED" == "1" ]]; then
+            flags+=(--shared --allow-shared-delete)
+          fi
+          ./tools/shims/teardown "${flags[@]}"
           echo "Resource group:      rg-${{ steps.config.outputs.base_name }}-${{ steps.config.outputs.environment }}"
           echo "Key Vault purge:     ${{ steps.config.outputs.vault_name }}"
           echo "Shared RG deletion:  $([[ "$DELETE_SHARED" == "1" ]] && echo yes || echo no)"

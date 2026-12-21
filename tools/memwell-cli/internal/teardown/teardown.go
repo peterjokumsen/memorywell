@@ -1,12 +1,16 @@
-// Package teardown deletes MemoryWell resource groups and optionally purges
-// the soft-deleted Key Vault.
+// Package teardown deletes explicitly disposable development resource groups
+// and optionally purges their soft-deleted Key Vault.
 package teardown
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
@@ -16,8 +20,18 @@ import (
 )
 
 const (
-	flagName      = "--name"
-	keyVaultLabel = "Key Vault "
+	flagName           = "--name"
+	keyVaultLabel      = "Key Vault "
+	resourceGroupLabel = "Resource group "
+	tagLifecycle       = "Lifecycle"
+	tagDataClass       = "DataClass"
+	tagEnvironment     = "Environment"
+	tagBaseName        = "BaseName"
+	disposableValue    = "disposable"
+	syntheticValue     = "synthetic"
+	defaultAllowlist   = "dev"
+	allowlistEnv       = "TEARDOWN_ALLOWED_ENVIRONMENTS"
+	allowSharedDelete  = "TEARDOWN_ALLOW_SHARED_DELETE"
 )
 
 // Options are the dependencies for one teardown run.
@@ -26,25 +40,59 @@ type Options struct {
 	Log         *log.Logger
 	Az          az.Runner
 	Sub         *deploy.Deployment
+	Stdin       io.Reader
 	PurgeVault  bool
 	Shared      bool
+	Yes         bool
 	Sleep       func(time.Duration)
 	WaitMinutes int
+
+	// AllowedEnvironments overrides the env-derived disposable allowlist.
+	AllowedEnvironments []string
+	// AllowSharedDelete authorizes deleting the persistent shared resource group.
+	AllowSharedDelete bool
 }
 
-// Run tears down the environment resource group, optionally purging the
-// vault and deleting the shared resource group.
+type resourceInfo struct {
+	Name string            `json:"name"`
+	Type string            `json:"type"`
+	Tags map[string]string `json:"tags"`
+}
+
+type groupInfo struct {
+	Tags map[string]string `json:"tags"`
+}
+
+// Run tears down an allowlisted disposable environment resource group,
+// optionally purging the vault and deleting the shared resource group.
 func Run(ctx context.Context, opts Options) int {
 	opts.prepare()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("teardown")
 	opts.Log.LogVars(
 		"Subscription="+cfg.SubscriptionID,
+		"Environment="+cfg.Environment,
 		"Resource group="+cfg.RGName,
 		"KeyVault="+cfg.VaultName,
 		fmt.Sprintf("PurgeVault=%t", opts.PurgeVault),
 		fmt.Sprintf("DeleteShared=%t", opts.Shared),
 	)
+
+	if code := opts.validateSelection(); code != 0 {
+		return code
+	}
+	if opts.Shared && !opts.sharedDeleteAuthorized() {
+		opts.Log.Error("Refusing to delete persistent shared resource group " + cfg.SharedRGName +
+			". Pass --allow-shared-delete or set " + allowSharedDelete + "=true after confirming no dependent environments.")
+		return 1
+	}
+	if opts.Log.DryRun() {
+		return opts.dryRun(ctx)
+	}
+	if !opts.confirmDestructive() {
+		return 1
+	}
+
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", cfg.SubscriptionID))
 	opts.Log.Step("Groups in subscription:")
 	opts.Az.Run(ctx, az.AZ("group", "list", "--query", "[].name", "-o", "tsv"))
@@ -59,7 +107,8 @@ func Run(ctx context.Context, opts Options) int {
 	if opts.Shared {
 		deleteShared(ctx, opts)
 	} else {
-		opts.Log.Info("Shared resource group " + cfg.SharedRGName + " kept (pass --shared to delete it too).")
+		opts.Log.Info("Shared resource group " + cfg.SharedRGName +
+			" kept (pass --shared with explicit --allow-shared-delete to delete it too).")
 	}
 	return 0
 }
@@ -79,18 +128,236 @@ func (o *Options) prepare() {
 	}
 }
 
+func (o *Options) validateSelection() int {
+	if o.Config.Environment == "" {
+		o.Log.Error("Refusing teardown: ENVIRONMENT is not set.")
+		return 1
+	}
+	if o.Config.Environment == "prod" {
+		o.Log.Error("Refusing teardown: production environments are never disposable.")
+		return 1
+	}
+	allowed := o.allowedEnvironments()
+	for _, env := range allowed {
+		if env == "prod" || strings.Contains(env, "prod") || !strings.HasPrefix(env, "dev") {
+			o.Log.Error("Invalid teardown allowlist entry " + strconv.Quote(env) + ": only disposable dev environments are allowed.")
+			return 1
+		}
+	}
+	if !contains(allowed, o.Config.Environment) {
+		o.Log.Error("Refusing teardown: environment " + strconv.Quote(o.Config.Environment) +
+			" is not in the disposable allowlist [" + strings.Join(allowed, ", ") + "].")
+		return 1
+	}
+	return 0
+}
+
+func (o *Options) allowedEnvironments() []string {
+	if o.AllowedEnvironments != nil {
+		return o.AllowedEnvironments
+	}
+	raw, ok := os.LookupEnv(allowlistEnv)
+	if !ok {
+		return []string{defaultAllowlist}
+	}
+	var result []string
+	for _, entry := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(entry); trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
+}
+
+func (o *Options) sharedDeleteAuthorized() bool {
+	if o.AllowSharedDelete {
+		return true
+	}
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(allowSharedDelete)))
+	return raw == "1" || raw == "true" || raw == "yes"
+}
+
+func (o *Options) confirmDestructive() bool {
+	if o.Yes {
+		return true
+	}
+	// `deploy.ConfirmDestructive` treats non-TTY input as approval for
+	// provisioning; teardown is intentionally stricter and fails closed.
+	if o.Stdin == nil || !deploy.IsTTY(o.Stdin) {
+		o.Log.Error("Refusing destructive teardown non-interactively; pass --yes after reviewing the dry run.")
+		return false
+	}
+	fmt.Fprint(o.Log.Out(), "Delete "+o.Config.RGName+
+		" and the listed disposable resources? [y/N] ")
+	line, _ := bufio.NewReader(o.Stdin).ReadString('\n')
+	answer := strings.ToLower(strings.TrimSpace(line))
+	if answer != "y" && answer != "yes" {
+		o.Log.Info("Teardown cancelled.")
+		return false
+	}
+	return true
+}
+
+func (o *Options) dryRun(ctx context.Context) int {
+	o.Log.Step("Dry-run teardown inventory")
+	exists, err := o.Sub.GroupExists(ctx, o.Config.RGName)
+	if err != nil {
+		return 1
+	}
+	if exists == "true" {
+		group, resources, code := o.inspectEnvironment(ctx)
+		if code != 0 {
+			return code
+		}
+		o.Log.Info(resourceGroupLabel + o.Config.RGName + " classification: " + formatTags(group.Tags))
+		o.Log.Info(fmt.Sprintf("Disposable resources to delete: %d", len(resources)))
+		for _, resource := range resources {
+			o.Log.Info("  - " + resource.Type + " " + resource.Name)
+		}
+	} else {
+		o.Log.Info(resourceGroupLabel + o.Config.RGName + " not found; only a pending vault purge may apply.")
+	}
+	if o.PurgeVault {
+		o.Log.Info("Key Vault purge planned: " + o.Config.VaultName + " (soft-deleted only).")
+	}
+	if o.Shared {
+		o.Log.Info("Shared resource group deletion planned: " + o.Config.SharedRGName + " (explicitly authorized).")
+	} else {
+		o.Log.Info("Shared resource group kept: " + o.Config.SharedRGName)
+	}
+	o.Log.Success("Dry run complete; nothing in Azure was changed.")
+	return 0
+}
+
 func deleteEnvironmentGroup(ctx context.Context, opts *Options) (bool, int) {
-	opts.Log.Step("Deleting resource group " + opts.Config.RGName + "...")
+	opts.Log.Step("Verifying classification for resource group " + opts.Config.RGName + "...")
 	exists, err := opts.Sub.GroupExists(ctx, opts.Config.RGName)
 	if err != nil {
 		return false, 1
 	}
 	if exists != "true" {
-		opts.Log.Info("Resource group " + opts.Config.RGName + " not found; skipping delete.")
+		opts.Log.Info(resourceGroupLabel + opts.Config.RGName + " not found; skipping delete.")
 		return false, 0
 	}
+	if _, _, code := opts.inspectEnvironment(ctx); code != 0 {
+		return false, code
+	}
+	opts.Log.Step("Deleting resource group " + opts.Config.RGName + "...")
 	opts.Az.Run(ctx, az.AZ("group", "delete", flagName, opts.Config.RGName, "--yes", "--no-wait"))
 	return true, 0
+}
+
+func (o *Options) inspectEnvironment(ctx context.Context) (groupInfo, []resourceInfo, int) {
+	show := o.Az.Capture(ctx, az.AZ("group", "show", flagName, o.Config.RGName, "-o", "json"), false)
+	if show.ExitCode != 0 {
+		o.Log.Error("Could not read resource group tags; refusing teardown.")
+		return groupInfo{}, nil, 1
+	}
+	var group groupInfo
+	if err := json.Unmarshal([]byte(show.Stdout), &group); err != nil {
+		o.Log.Error("Could not parse resource group tags; refusing teardown.")
+		return groupInfo{}, nil, 1
+	}
+	if reason := o.classificationProblem(group.Tags); reason != "" {
+		o.Log.Error("Refusing teardown: resource group " + o.Config.RGName + " " + reason + ".")
+		return groupInfo{}, nil, 1
+	}
+
+	list := o.Az.Capture(ctx, az.AZ(
+		"resource", "list",
+		"--resource-group", o.Config.RGName,
+		"--query", "[].{name:name,type:type,tags:tags}",
+		"-o", "json",
+	), false)
+	if list.ExitCode != 0 {
+		o.Log.Error("Could not inventory resources; refusing teardown.")
+		return groupInfo{}, nil, 1
+	}
+	var resources []resourceInfo
+	if strings.TrimSpace(list.Stdout) != "" {
+		if err := json.Unmarshal([]byte(list.Stdout), &resources); err != nil {
+			o.Log.Error("Could not parse resource inventory; refusing teardown.")
+			return groupInfo{}, nil, 1
+		}
+	}
+	for _, resource := range resources {
+		if len(resource.Tags) == 0 {
+			if taglessTypeAllowed(resource.Type) {
+				continue
+			}
+			o.Log.Error("Refusing teardown: resource " + resource.Name + " (" + resource.Type + ") has no classification tags.")
+			return groupInfo{}, nil, 1
+		}
+		if reason := o.classificationProblem(resource.Tags); reason != "" {
+			o.Log.Error("Refusing teardown: mixed resource " + resource.Name + " (" + resource.Type + ") " + reason + ".")
+			return groupInfo{}, nil, 1
+		}
+	}
+	return group, resources, 0
+}
+
+func (o *Options) classificationProblem(tags map[string]string) string {
+	if len(tags) == 0 {
+		return "has no classification tags"
+	}
+	checks := []struct {
+		key, want string
+	}{
+		{tagLifecycle, disposableValue},
+		{tagDataClass, syntheticValue},
+		{tagEnvironment, o.Config.Environment},
+		{tagBaseName, o.Config.BaseName},
+	}
+	for _, check := range checks {
+		if tags[check.key] != check.want {
+			return fmt.Sprintf("is not classified disposable/synthetic: %s=%q (expected %q)",
+				check.key, tags[check.key], check.want)
+		}
+	}
+	return ""
+}
+
+// taglessTypeAllowed covers child resources and assignments that Azure does
+// not expose tags for. Persistent data resources are deliberately not listed:
+// missing tags on them must fail closed.
+func taglessTypeAllowed(resourceType string) bool {
+	for _, prefix := range []string{
+		"Microsoft.Authorization/",
+		"Microsoft.KeyVault/vaults/secrets",
+		"Microsoft.DocumentDB/databaseAccounts/sqlDatabases",
+		"Microsoft.ServiceBus/namespaces/",
+		"Microsoft.EventGrid/domains/",
+		"Microsoft.Storage/storageAccounts/blobServices",
+		"Microsoft.Web/sites/config",
+	} {
+		if strings.HasPrefix(resourceType, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func formatTags(tags map[string]string) string {
+	if len(tags) == 0 {
+		return "(none)"
+	}
+	keys := []string{tagLifecycle, tagDataClass, tagEnvironment, tagBaseName}
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if value := tags[key]; value != "" {
+			parts = append(parts, key+"="+value)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *Options) purgeRequestedVault(ctx context.Context, envExisted bool) {

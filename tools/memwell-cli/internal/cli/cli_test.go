@@ -379,11 +379,14 @@ func TestTeardownCommand(t *testing.T) {
 		}
 		return az.Result{}
 	}}
-	if code := Run(context.Background(), rc, []string{"teardown"}); code != 0 {
+	if code := Run(context.Background(), rc, []string{"teardown", "--yes"}); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
-	if code := Run(context.Background(), rc, []string{"teardown", "--purge-vault"}); code != 0 {
+	if code := Run(context.Background(), rc, []string{"teardown", "--purge-vault", "--yes"}); code != 0 {
 		t.Fatalf("purge code = %d", code)
+	}
+	if code := Run(context.Background(), rc, []string{"teardown", "--dry-run"}); code != 0 {
+		t.Fatalf("dry-run code = %d", code)
 	}
 	if code := Run(context.Background(), rc, []string{"teardown", "--help"}); code != 0 {
 		t.Fatalf("help code = %d", code)

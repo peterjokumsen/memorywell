@@ -31,7 +31,12 @@ var globalInputs GlobalInputs = {
   keys: { postgres: postgresKeyName }
 }
 
-var tags = { Environment: environment, BaseName: baseName }
+var tags = {
+  Environment: environment
+  BaseName: baseName
+  Lifecycle: environment == 'dev' ? 'disposable' : 'persistent'
+  DataClass: environment == 'dev' ? 'synthetic' : 'family'
+}
 var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: resourceGroupName, tags: tags }
 
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }

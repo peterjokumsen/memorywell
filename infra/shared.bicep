@@ -12,6 +12,8 @@ param deployAcr bool = true
 
 var tags = {
   BaseName: baseName
+  Lifecycle: 'persistent'
+  DataClass: 'shared'
 }
 
 var registryName = toLower(replace('acr${baseName}', '-', ''))
