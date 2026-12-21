@@ -40,6 +40,14 @@ public sealed class PrincipalAuthenticationMiddleware(RequestDelegate next)
             return;
         }
 
+        if (principal.PrimaryRole is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsJsonAsync(new { detail = "Forbidden" });
+            return;
+        }
+
         context.Items[PrincipalContextExtensions.PrincipalItemKey] = principal;
         await next(context);
     }

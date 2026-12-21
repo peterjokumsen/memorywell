@@ -69,9 +69,9 @@ public sealed class CorsPolicySettings
         var origins = new List<string>();
         foreach (var part in raw.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (part == "*")
+            if (part.Contains('*', StringComparison.Ordinal))
                 throw new InvalidOperationException(
-                    $"{ConfigurationKey} must list explicit origins; wildcard '*' is not allowed.");
+                    $"{ConfigurationKey} must list explicit origins; wildcards are not allowed.");
             var normalized = NormalizeOrigin(part);
             if (normalized is not null)
                 origins.Add(normalized);

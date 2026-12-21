@@ -53,13 +53,6 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
             {
                 return BffAccessDecision.Forbidden();
             }
-
-            if (principal.HouseholdIds.Count > 0
-                && targetHouseholdId is not null
-                && !principal.HouseholdIds.Contains(targetHouseholdId))
-            {
-                return BffAccessDecision.Forbidden();
-            }
         }
 
         if (role is null)
@@ -93,19 +86,13 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string? householdId,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<JObject> contributors;
         if (string.IsNullOrWhiteSpace(householdId))
-        {
-            contributors = await store.ListAsync("contributors", new Dictionary<string, string>(), cancellationToken);
-        }
-        else
-        {
-            contributors = await store.ListAsync(
-                "contributors",
-                new Dictionary<string, string> { ["householdId"] = householdId },
-                cancellationToken);
-        }
+            return null;
 
+        var contributors = await store.ListAsync(
+            "contributors",
+            new Dictionary<string, string> { ["householdId"] = householdId },
+            cancellationToken);
         return contributors.FirstOrDefault(contributor => MatchesPrincipal(principal, contributor));
     }
 

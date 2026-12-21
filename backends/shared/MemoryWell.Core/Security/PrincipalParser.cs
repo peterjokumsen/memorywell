@@ -53,26 +53,9 @@ public static class PrincipalParser
         ArgumentNullException.ThrowIfNull(getHeader);
 
         var encoded = getHeader(ClientPrincipalHeader);
-        if (!string.IsNullOrWhiteSpace(encoded))
-        {
-            var parsed = ParseEncoded(encoded);
-            if (parsed is not null)
-                return parsed;
-        }
-
-        var userId = getHeader(ClientPrincipalIdHeader);
-        if (string.IsNullOrWhiteSpace(userId))
+        if (string.IsNullOrWhiteSpace(encoded))
             return null;
-
-        var name = getHeader(ClientPrincipalNameHeader) ?? userId;
-        var idp = getHeader(ClientPrincipalIdpHeader) ?? "aad";
-        return new AuthenticatedPrincipal(
-            userId.Trim(),
-            name.Trim(),
-            new HashSet<MemoryWellRole>(),
-            new HashSet<string>(StringComparer.Ordinal),
-            new HashSet<string>(StringComparer.Ordinal),
-            idp.Trim());
+        return ParseEncoded(encoded);
     }
 
     public static AuthenticatedPrincipal? ParseFromHeaderDictionary(
@@ -169,6 +152,12 @@ public static class PrincipalParser
 
         if (string.IsNullOrWhiteSpace(userId))
             return null;
+        if (HasHeaderInjection(userId)
+            || HasHeaderInjection(userDetails)
+            || HasHeaderInjection(identityProvider))
+        {
+            return null;
+        }
 
         return new AuthenticatedPrincipal(
             userId.Trim(),
@@ -206,6 +195,9 @@ public static class PrincipalParser
         var json = JsonSerializer.SerializeToUtf8Bytes(payload);
         return Convert.ToBase64String(json);
     }
+
+    private static bool HasHeaderInjection(string? value) =>
+        value is not null && (value.Contains('\r') || value.Contains('\n'));
 
     private static string? ReadString(JsonElement element, string property) =>
         element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String

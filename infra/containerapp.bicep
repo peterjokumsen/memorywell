@@ -65,6 +65,7 @@ module containerApp './modules/containerapp.bicep' = {
       cosmosEndpoint: cosmosEndpoint
       keyVaultUri: keyVaultUri
       postgresConnKey: postgresConnKey
+      corsAllowedOrigins: corsAllowedOrigins
     }
   }
 }

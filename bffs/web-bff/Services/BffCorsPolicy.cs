@@ -13,12 +13,12 @@ public sealed class BffCorsPolicy(CorsPolicySettings settings)
     public bool Apply(HttpRequestData request, HttpResponseData response)
     {
         var origin = ReadHeader(request.Headers, "Origin");
+        response.Headers.Add("Vary", "Origin");
         if (!Settings.IsAllowed(origin))
             return false;
 
         response.Headers.Add("Access-Control-Allow-Origin", origin!.Trim().TrimEnd('/'));
         response.Headers.Add("Access-Control-Allow-Credentials", "true");
-        response.Headers.Add("Vary", "Origin");
         if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
         {
             response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
@@ -26,7 +26,7 @@ public sealed class BffCorsPolicy(CorsPolicySettings settings)
             response.Headers.Add(
                 "Access-Control-Allow-Headers",
                 string.IsNullOrWhiteSpace(requestedHeaders)
-                    ? "Content-Type, Authorization, X-MS-CLIENT-PRINCIPAL"
+                    ? "Content-Type, Authorization"
                     : requestedHeaders!);
             response.Headers.Add("Access-Control-Max-Age", "600");
         }
