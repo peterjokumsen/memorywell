@@ -1,3 +1,13 @@
+## 0.1.4 (2026-12-21)
+
+### 🩹 Fixes
+
+- **security:** resolve review and SonarCloud findings for #106 ([#215](https://github.com/peterjokumsen/memorywell/pull/215), [#106](https://github.com/peterjokumsen/memorywell/issues/106))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.3 (2026-12-21)
 
 ### 🚀 Features
