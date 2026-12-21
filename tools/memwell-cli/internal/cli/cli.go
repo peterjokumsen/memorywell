@@ -310,17 +310,28 @@ func publishMenu(rc *RunContext) []string {
 }
 
 func workspaceReleaseCommand(ctx context.Context, rc *RunContext, args []string) int {
-	if len(args) == 0 || args[0] != "publish" {
-		rc.Logger.Error("Usage: memwell workspace-release publish --base-sha <sha> --head-sha <sha> [--dry-run]")
+	if len(args) == 0 {
+		rc.Logger.Error("Usage: memwell workspace-release publish --base-sha <sha> --head-sha <sha> [--dry-run]\n       memwell workspace-release pr-body --base-sha <sha> --head-sha <sha>")
 		return 2
 	}
+	switch args[0] {
+	case "publish":
+		return workspaceReleasePublishCommand(ctx, rc, args[1:])
+	case "pr-body":
+		return workspaceReleasePRBodyCommand(ctx, rc, args[1:])
+	default:
+		rc.Logger.Error("Usage: memwell workspace-release publish --base-sha <sha> --head-sha <sha> [--dry-run]\n       memwell workspace-release pr-body --base-sha <sha> --head-sha <sha>")
+		return 2
+	}
+}
 
+func workspaceReleasePublishCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("workspace-release publish", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
 	baseSHA := fs.String("base-sha", "", "commit before the merged release PR")
 	headSHA := fs.String("head-sha", "", "merged release commit")
 	dryRun := fs.Bool(dryRunFlag, false, "show tags and releases without creating them")
-	if code := parseFlags(fs, args[1:]); code >= 0 {
+	if code := parseFlags(fs, args); code >= 0 {
 		return code
 	}
 	if fs.NArg() != 0 {
@@ -346,6 +357,37 @@ func workspaceReleaseCommand(ctx context.Context, rc *RunContext, args []string)
 		rc.Logger.Error(err.Error())
 		return 1
 	}
+	return 0
+}
+
+func workspaceReleasePRBodyCommand(ctx context.Context, rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("workspace-release pr-body", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	baseSHA := fs.String("base-sha", "", "commit before the release PR")
+	headSHA := fs.String("head-sha", "", "release commit")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		rc.Logger.Error("workspace-release pr-body does not accept positional arguments")
+		return 2
+	}
+	if *baseSHA == "" || *headSHA == "" {
+		rc.Logger.Error("workspace-release pr-body requires --base-sha and --head-sha")
+		return 2
+	}
+
+	body, err := workspace_release.PullRequestBody(ctx, workspace_release.Options{
+		Root:    rc.Config.Root,
+		BaseSHA: *baseSHA,
+		HeadSHA: *headSHA,
+		Runner:  rc.ReleaseRunner,
+	})
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	fmt.Fprint(rc.Stdout, body)
 	return 0
 }
 
@@ -412,6 +454,7 @@ Commands:
   teardown        Delete the environment resource group (--purge-vault, --shared)
   publish         Publish artifacts (all|containers|functions|bff|web)
   workspace-release publish  Create tags and GitHub Releases after merge
+  workspace-release pr-body  Render the release PR description from a commit range
   seed            Seed Cosmos DB and PostgreSQL with sample data
   verify-seed     Verify the seeded data (read-only)
   summarize-coverage  Render coverage reports as a Markdown table

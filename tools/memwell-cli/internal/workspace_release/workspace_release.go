@@ -59,9 +59,10 @@ type Project struct {
 
 // VersionChange describes one project version changed by a release commit.
 type VersionChange struct {
-	Project string
-	Root    string
-	Version string
+	Project         string
+	Root            string
+	PreviousVersion string
+	Version         string
 }
 
 type projectGraph struct {
@@ -94,55 +95,11 @@ func Publish(ctx context.Context, opts Options) error {
 		opts.Runner = execRunner{}
 	}
 
-	baseSHA, err := resolveCommit(ctx, opts, opts.BaseSHA)
+	baseSHA, headSHA, err := resolveRange(ctx, opts)
 	if err != nil {
 		return err
 	}
-	headSHA, err := resolveCommit(ctx, opts, opts.HeadSHA)
-	if err != nil {
-		return err
-	}
-	baseSHA = strings.TrimSpace(baseSHA)
-	headSHA = strings.TrimSpace(headSHA)
-
-	graphJSON, err := output(ctx, opts, "pnpm", "exec", "nx", "graph", "--print")
-	if err != nil {
-		return err
-	}
-	projects, err := parseProjects([]byte(graphJSON))
-	if err != nil {
-		return err
-	}
-
-	baseManifests := make(map[string][]byte, len(projects))
-	headManifests := make(map[string][]byte, len(projects))
-	releasableProjects := make([]Project, 0, len(projects))
-	for _, project := range projects {
-		root, err := projectRoot(project.Root)
-		if err != nil {
-			return fmt.Errorf("project %s: %w", project.Name, err)
-		}
-		project.Root = root
-		manifestPath := filepath.ToSlash(filepath.Join(root, "package.json"))
-		headManifest, exists, err := readOptionalAt(ctx, opts, headSHA, manifestPath)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			continue
-		}
-		baseManifest, exists, err := readOptionalAt(ctx, opts, baseSHA, manifestPath)
-		if err != nil {
-			return err
-		}
-		if exists {
-			baseManifests[project.Name] = []byte(baseManifest)
-		}
-		headManifests[project.Name] = []byte(headManifest)
-		releasableProjects = append(releasableProjects, project)
-	}
-
-	changes, err := versionChanges(releasableProjects, baseManifests, headManifests)
+	changes, err := detectVersionChanges(ctx, opts, baseSHA, headSHA)
 	if err != nil {
 		return err
 	}
@@ -171,6 +128,102 @@ func Publish(ctx context.Context, opts Options) error {
 		fmt.Fprintf(opts.Out, "No project versions changed between %s and %s.\n", baseSHA, headSHA)
 	}
 	return nil
+}
+
+// PullRequestBody renders the pull request description for version changes
+// between baseSHA and headSHA.
+func PullRequestBody(ctx context.Context, opts Options) (string, error) {
+	if opts.BaseSHA == "" || opts.HeadSHA == "" {
+		return "", errors.New("base and head commit SHAs are required")
+	}
+	if opts.Root == "" {
+		opts.Root = "."
+	}
+	if opts.Runner == nil {
+		opts.Runner = execRunner{}
+	}
+
+	baseSHA, headSHA, err := resolveRange(ctx, opts)
+	if err != nil {
+		return "", err
+	}
+	changes, err := detectVersionChanges(ctx, opts, baseSHA, headSHA)
+	if err != nil {
+		return "", err
+	}
+	return renderPullRequestBody(changes), nil
+}
+
+func resolveRange(ctx context.Context, opts Options) (string, string, error) {
+	baseSHA, err := resolveCommit(ctx, opts, opts.BaseSHA)
+	if err != nil {
+		return "", "", err
+	}
+	headSHA, err := resolveCommit(ctx, opts, opts.HeadSHA)
+	if err != nil {
+		return "", "", err
+	}
+	return strings.TrimSpace(baseSHA), strings.TrimSpace(headSHA), nil
+}
+
+func detectVersionChanges(ctx context.Context, opts Options, baseSHA, headSHA string) ([]VersionChange, error) {
+	graphJSON, err := output(ctx, opts, "pnpm", "exec", "nx", "graph", "--print")
+	if err != nil {
+		return nil, err
+	}
+	projects, err := parseProjects([]byte(graphJSON))
+	if err != nil {
+		return nil, err
+	}
+
+	baseManifests := make(map[string][]byte, len(projects))
+	headManifests := make(map[string][]byte, len(projects))
+	releasableProjects := make([]Project, 0, len(projects))
+	for _, project := range projects {
+		root, err := projectRoot(project.Root)
+		if err != nil {
+			return nil, fmt.Errorf("project %s: %w", project.Name, err)
+		}
+		project.Root = root
+		manifestPath := filepath.ToSlash(filepath.Join(root, "package.json"))
+		headManifest, exists, err := readOptionalAt(ctx, opts, headSHA, manifestPath)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			continue
+		}
+		baseManifest, exists, err := readOptionalAt(ctx, opts, baseSHA, manifestPath)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			baseManifests[project.Name] = []byte(baseManifest)
+		}
+		headManifests[project.Name] = []byte(headManifest)
+		releasableProjects = append(releasableProjects, project)
+	}
+
+	return versionChanges(releasableProjects, baseManifests, headManifests)
+}
+
+func renderPullRequestBody(changes []VersionChange) string {
+	var body strings.Builder
+	body.WriteString("Automated version and changelog update created by Nx Release.\n\n")
+	if len(changes) == 0 {
+		body.WriteString("No project versions changed.\n")
+	} else {
+		body.WriteString("Updated projects:\n\n")
+		for _, change := range changes {
+			previous := change.PreviousVersion
+			if previous == "" {
+				previous = "(new)"
+			}
+			fmt.Fprintf(&body, "- `%s`: %s → %s\n", change.Project, previous, change.Version)
+		}
+	}
+	body.WriteString("\nTags and GitHub Releases will be published after this PR is merged into `main`.\n")
+	return body.String()
 }
 
 func parseProjects(data []byte) ([]Project, error) {
@@ -228,9 +281,10 @@ func versionChanges(
 		}
 		if baseVersion != headVersion {
 			changes = append(changes, VersionChange{
-				Project: project.Name,
-				Root:    project.Root,
-				Version: headVersion,
+				Project:         project.Name,
+				Root:            project.Root,
+				PreviousVersion: baseVersion,
+				Version:         headVersion,
 			})
 		}
 	}

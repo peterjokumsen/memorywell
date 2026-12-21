@@ -48,7 +48,9 @@ func TestVersionChangesOnlyReturnsChangedProjectVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []VersionChange{{Project: "api", Root: "backends/api", Version: "0.1.0"}}
+	want := []VersionChange{
+		{Project: "api", Root: "backends/api", PreviousVersion: "0.0.0", Version: "0.1.0"},
+	}
 	if len(got) != 1 || got[0] != want[0] {
 		t.Fatalf("versionChanges() = %#v, want %#v", got, want)
 	}
@@ -63,8 +65,69 @@ func TestVersionChangesTreatsNewProjectAsInitialVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Version != "0.1.0" {
+	if len(got) != 1 || got[0].Version != "0.1.0" || got[0].PreviousVersion != "" {
 		t.Fatalf("versionChanges() = %#v", got)
+	}
+}
+
+func TestRenderPullRequestBodyListsUpdatedProjectsAndPublishNote(t *testing.T) {
+	body := renderPullRequestBody([]VersionChange{
+		{Project: "MemoryWell.Api", PreviousVersion: "0.1.0", Version: "0.2.0"},
+		{Project: "web-shell", PreviousVersion: "", Version: "0.1.0"},
+	})
+
+	if !strings.Contains(body, "- `MemoryWell.Api`: 0.1.0 → 0.2.0") {
+		t.Errorf("body missing updated project: %q", body)
+	}
+	if !strings.Contains(body, "- `web-shell`: (new) → 0.1.0") {
+		t.Errorf("body missing first release project: %q", body)
+	}
+	if !strings.Contains(body, "Tags and GitHub Releases will be published after this PR is merged into `main`.") {
+		t.Errorf("body missing publish note: %q", body)
+	}
+}
+
+func TestRenderPullRequestBodyHandlesNoChanges(t *testing.T) {
+	body := renderPullRequestBody(nil)
+	if !strings.Contains(body, "No project versions changed.") {
+		t.Errorf("body = %q", body)
+	}
+	if strings.Contains(body, "Updated projects:") {
+		t.Errorf("body lists projects when none changed: %q", body)
+	}
+	if !strings.Contains(body, "Tags and GitHub Releases will be published after this PR is merged into `main`.") {
+		t.Errorf("body missing publish note: %q", body)
+	}
+}
+
+func TestPullRequestBodyReadsVersionChangesBetweenCommits(t *testing.T) {
+	runner := newFakeRunner()
+	graph := []byte(`{"graph":{"nodes":{"MemoryWell.Api":{"data":{"root":"backends/api"}},"MemoryWell.Web":{"data":{"root":"apps/web"}}}}}`)
+	runner.handle("pnpm", []string{"exec", "nx", "graph", "--print"}, Result{Stdout: string(graph)})
+	runner.handle("git", []string{"rev-parse", "--verify", "base^{commit}"}, Result{Stdout: "base\n"})
+	runner.handle("git", []string{"rev-parse", "--verify", "head^{commit}"}, Result{Stdout: "head\n"})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "head", "--", "apps/web/package.json"}, Result{Stdout: "apps/web/package.json\n"})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "base", "--", "apps/web/package.json"}, Result{Stdout: "apps/web/package.json\n"})
+	runner.handle("git", []string{"show", "base:apps/web/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
+	runner.handle("git", []string{"show", "head:apps/web/package.json"}, Result{Stdout: `{"version":"0.2.0"}`})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "head", "--", "backends/api/package.json"}, Result{Stdout: "backends/api/package.json\n"})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "base", "--", "backends/api/package.json"}, Result{})
+	runner.handle("git", []string{"show", "head:backends/api/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
+
+	body, err := PullRequestBody(context.Background(), Options{
+		Root:    "/repo",
+		BaseSHA: "base",
+		HeadSHA: "head",
+		Runner:  runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "- `MemoryWell.Api`: (new) → 0.1.0") {
+		t.Errorf("body missing new project: %q", body)
+	}
+	if !strings.Contains(body, "- `MemoryWell.Web`: 0.1.0 → 0.2.0") {
+		t.Errorf("body missing updated project: %q", body)
 	}
 }
 

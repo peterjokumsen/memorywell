@@ -27,7 +27,9 @@ preview uses read-only `contents` permission; the publishing job requires
 4. Gives projects without a matching release tag their initial `0.1.0` release;
    tagged projects continue to use Conventional Commit version bumps.
 5. Pushes version and changelog commits on a release branch and opens a squash
-   auto-merge PR to `main`.
+   auto-merge PR to `main`. The PR body lists every updated project with its
+   previous and new version, plus a note that tags and GitHub Releases publish
+   after merge.
 6. After the squash commit lands, creates project tags and GitHub Releases
    pointing at that commit. If the originating workflow cannot complete, a
    matching push event runs the publisher as a recovery path.
