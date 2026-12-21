@@ -70,6 +70,17 @@ func TestVersionChangesTreatsNewProjectAsInitialVersion(t *testing.T) {
 	}
 }
 
+func TestVersionChangesRejectsMissingVersionInExistingBaseManifest(t *testing.T) {
+	_, err := versionChanges(
+		[]Project{{Name: "api", Root: "backends/api"}},
+		map[string][]byte{"api": []byte(`{}`)},
+		map[string][]byte{"api": []byte(`{"version":"0.1.0"}`)},
+	)
+	if err == nil || !strings.Contains(err.Error(), "no version in its base manifest") {
+		t.Fatalf("versionChanges() error = %v", err)
+	}
+}
+
 func TestRenderPullRequestBodyListsUpdatedProjectsAndPublishNote(t *testing.T) {
 	body := renderPullRequestBody([]VersionChange{
 		{Project: "MemoryWell.Api", PreviousVersion: "0.1.0", Version: "0.2.0"},
@@ -128,6 +139,87 @@ func TestPullRequestBodyReadsVersionChangesBetweenCommits(t *testing.T) {
 	}
 	if !strings.Contains(body, "- `MemoryWell.Web`: 0.1.0 → 0.2.0") {
 		t.Errorf("body missing updated project: %q", body)
+	}
+}
+
+func TestPullRequestBodyReportsNoChanges(t *testing.T) {
+	runner := newFakeRunner()
+	graph := []byte(`{"graph":{"nodes":{"MemoryWell.Api":{"data":{"root":"backends/api"}}}}}`)
+	runner.handle("pnpm", []string{"exec", "nx", "graph", "--print"}, Result{Stdout: string(graph)})
+	runner.handle("git", []string{"rev-parse", "--verify", "base^{commit}"}, Result{Stdout: "base\n"})
+	runner.handle("git", []string{"rev-parse", "--verify", "head^{commit}"}, Result{Stdout: "head\n"})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "head", "--", "backends/api/package.json"}, Result{Stdout: "backends/api/package.json\n"})
+	runner.handle("git", []string{"ls-tree", "-r", "--name-only", "base", "--", "backends/api/package.json"}, Result{Stdout: "backends/api/package.json\n"})
+	runner.handle("git", []string{"show", "base:backends/api/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
+	runner.handle("git", []string{"show", "head:backends/api/package.json"}, Result{Stdout: `{"version":"0.1.0"}`})
+
+	body, err := PullRequestBody(context.Background(), Options{
+		Root:    "/repo",
+		BaseSHA: "base",
+		HeadSHA: "head",
+		Runner:  runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "No project versions changed.") {
+		t.Errorf("body = %q", body)
+	}
+	if strings.Contains(body, "MemoryWell.Api") {
+		t.Errorf("body listed unchanged project: %q", body)
+	}
+}
+
+func TestPullRequestBodyPropagatesGraphErrors(t *testing.T) {
+	runner := newFakeRunner()
+	runner.handle("git", []string{"rev-parse", "--verify", "base^{commit}"}, Result{Stdout: "base\n"})
+	runner.handle("git", []string{"rev-parse", "--verify", "head^{commit}"}, Result{Stdout: "head\n"})
+	runner.handle("pnpm", []string{"exec", "nx", "graph", "--print"}, Result{
+		ExitCode: 1,
+		Stderr:   "graph failed",
+	})
+
+	_, err := PullRequestBody(context.Background(), Options{
+		Root:    "/repo",
+		BaseSHA: "base",
+		HeadSHA: "head",
+		Runner:  runner,
+	})
+	if err == nil || !strings.Contains(err.Error(), "graph failed") {
+		t.Fatalf("PullRequestBody() error = %v", err)
+	}
+}
+
+func TestPullRequestBodySortsProjectsByName(t *testing.T) {
+	runner := newFakeRunner()
+	graph := []byte(`{"graph":{"nodes":{"web-shell":{"data":{"root":"apps/web-shell"}},"@memorywell/api":{"data":{"root":"libs/api"}}}}}`)
+	runner.handle("pnpm", []string{"exec", "nx", "graph", "--print"}, Result{Stdout: string(graph)})
+	runner.handle("git", []string{"rev-parse", "--verify", "base^{commit}"}, Result{Stdout: "base\n"})
+	runner.handle("git", []string{"rev-parse", "--verify", "head^{commit}"}, Result{Stdout: "head\n"})
+	for _, project := range []struct{ name, root string }{
+		{name: "@memorywell/api", root: "libs/api"},
+		{name: "web-shell", root: "apps/web-shell"},
+	} {
+		path := project.root + "/package.json"
+		runner.handle("git", []string{"ls-tree", "-r", "--name-only", "head", "--", path}, Result{Stdout: path + "\n"})
+		runner.handle("git", []string{"ls-tree", "-r", "--name-only", "base", "--", path}, Result{Stdout: path + "\n"})
+		runner.handle("git", []string{"show", "base:" + path}, Result{Stdout: `{"version":"0.1.0"}`})
+		runner.handle("git", []string{"show", "head:" + path}, Result{Stdout: `{"version":"0.2.0"}`})
+	}
+
+	body, err := PullRequestBody(context.Background(), Options{
+		Root:    "/repo",
+		BaseSHA: "base",
+		HeadSHA: "head",
+		Runner:  runner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiIndex := strings.Index(body, "- `@memorywell/api`: 0.1.0 → 0.2.0")
+	webIndex := strings.Index(body, "- `web-shell`: 0.1.0 → 0.2.0")
+	if apiIndex < 0 || webIndex < 0 || apiIndex > webIndex {
+		t.Fatalf("body projects out of order: %q", body)
 	}
 }
 

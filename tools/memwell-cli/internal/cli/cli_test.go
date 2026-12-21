@@ -201,12 +201,12 @@ func TestWorkspaceReleasePRBodyPrintsMarkdown(t *testing.T) {
 				return workspace_release.Result{Stdout: strings.TrimSuffix(command.Args[2], "^{commit}") + "\n"}
 			case "ls-tree":
 				path := command.Args[len(command.Args)-1]
-				if command.Args[3] == "base" {
-					return workspace_release.Result{}
-				}
 				return workspace_release.Result{Stdout: path + "\n"}
 			case "show":
-				return workspace_release.Result{Stdout: `{"version":"0.1.0"}`}
+				if strings.HasPrefix(command.Args[1], "base:") {
+					return workspace_release.Result{Stdout: `{"version":"0.1.0"}`}
+				}
+				return workspace_release.Result{Stdout: `{"version":"0.2.0"}`}
 			}
 		case "pnpm":
 			return workspace_release.Result{Stdout: `{"graph":{"nodes":{"MemoryWell.Api":{"data":{"root":"backends/api"}}}}}`}
@@ -221,7 +221,7 @@ func TestWorkspaceReleasePRBodyPrintsMarkdown(t *testing.T) {
 		t.Fatalf("code = %d", code)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "- `MemoryWell.Api`: (new) → 0.1.0") {
+	if !strings.Contains(out, "- `MemoryWell.Api`: 0.1.0 → 0.2.0") {
 		t.Fatalf("stdout = %q", out)
 	}
 	if !strings.Contains(out, "Tags and GitHub Releases will be published after this PR is merged into `main`.") {

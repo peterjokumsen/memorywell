@@ -278,6 +278,9 @@ func versionChanges(
 			if err != nil {
 				return nil, fmt.Errorf("project %s base manifest: %w", project.Name, err)
 			}
+			if baseVersion == "" {
+				return nil, fmt.Errorf("project %s has no version in its base manifest", project.Name)
+			}
 		}
 		if baseVersion != headVersion {
 			changes = append(changes, VersionChange{

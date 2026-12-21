@@ -10,6 +10,8 @@ Conventional Commits to version projects independently.
 - `./tools/shims/workspace-release publish` creates tags
   (`{projectName}@{version}`) and
   GitHub Releases after release PRs merge.
+- `./tools/shims/workspace-release pr-body --base-sha <base> --head-sha <head>`
+  renders the release PR description from the version changes between commits.
 - Each releasable project has a `package.json` with a `version` field that Nx
   updates.
 
