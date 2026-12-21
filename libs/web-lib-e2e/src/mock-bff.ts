@@ -12,6 +12,7 @@ export interface MockBffOverrides {
   households?: Household[];
   chronicles?: ChildChronicle[];
   contributors?: Contributor[];
+  invites?: Invite[];
   memories?: Memory[];
   flags?: ReviewFlag[];
 }
@@ -55,6 +56,19 @@ export const SAMPLE_CONTRIBUTORS: Contributor[] = [
     displayAlias: 'Uncle Sam',
     role: 'Full Contributor',
     cadence: 'weekly',
+  },
+];
+
+export const SAMPLE_INVITES: Invite[] = [
+  {
+    id: 'invite-1',
+    householdId: 'household-1',
+    code: 'LAKE-2026',
+    role: 'Full Contributor',
+    canonicalRelation: 'Cousin',
+    displayAlias: 'Cousin Bea',
+    status: 'pending',
+    expiresAt: '2027-01-01',
   },
 ];
 
@@ -128,13 +142,31 @@ export const SAMPLE_PENDING_FLAG: ReviewFlag = {
   timestamp: '2026-12-01T10:00:00.000Z',
 };
 
+function patchItem<T extends { id: string }>(
+  items: T[],
+  id: string,
+  body: Record<string, unknown>,
+): T | undefined {
+  const index = items.findIndex((item) => item.id === id);
+  if (index === -1) return undefined;
+  const updated = { ...items[index], ...body, id } as T;
+  items[index] = updated;
+  return updated;
+}
+
 export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
-  const households = overrides.households ?? [SAMPLE_HOUSEHOLD];
-  const chronicles = overrides.chronicles ?? [SAMPLE_CHRONICLE];
-  const contributors = overrides.contributors ?? SAMPLE_CONTRIBUTORS;
-  const memories = overrides.memories ?? SAMPLE_MEMORIES;
+  const households = [...(overrides.households ?? [SAMPLE_HOUSEHOLD])];
+  const chronicles = [...(overrides.chronicles ?? [SAMPLE_CHRONICLE])];
+  const contributors = [...(overrides.contributors ?? SAMPLE_CONTRIBUTORS)];
+  const invites = [...(overrides.invites ?? SAMPLE_INVITES)];
+  const memories = [...(overrides.memories ?? SAMPLE_MEMORIES)];
   const flags = overrides.flags ?? [SAMPLE_PENDING_FLAG];
   const requests: RecordedBffRequest[] = [];
+  let sequence = 0;
+  const nextId = (prefix: string) => {
+    sequence += 1;
+    return sequence === 1 ? `${prefix}-created` : `${prefix}-created-${sequence}`;
+  };
 
   await page.route('**/api/**', async (route) => {
     const request = route.request();
@@ -166,6 +198,14 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
           : contributors,
       });
     }
+    if (method === 'GET' && path === '/api/invites') {
+      const householdId = url.searchParams.get('householdId');
+      return route.fulfill({
+        json: householdId
+          ? invites.filter((invite) => invite.householdId === householdId)
+          : invites,
+      });
+    }
     if (method === 'GET' && path === '/api/memories') {
       const chronicleId = url.searchParams.get('chronicleId');
       return route.fulfill({
@@ -177,25 +217,68 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
     if (method === 'GET' && path === '/api/flags') {
       return route.fulfill({ json: flags });
     }
-    if (method === 'POST' && path === '/api/memories') {
-      return route.fulfill({
-        status: 201,
-        json: { ...body, id: 'memory-created', date: '2026-12-20' },
-      });
+    if (method === 'POST' && path === '/api/households') {
+      const household: Household = {
+        id: nextId('household'),
+        name: String(body?.name ?? ''),
+      };
+      households.push(household);
+      return route.fulfill({ status: 201, json: household });
     }
     if (method === 'POST' && path === '/api/chronicles') {
-      return route.fulfill({
-        status: 201,
-        json: {
-          id: 'chronicle-created',
-          householdId: body?.householdId,
-          name: body?.name,
-          age: 'newborn',
-          avatar: '',
-          memoryCount: 0,
-          lastActivity: '',
-        },
-      });
+      const chronicle: ChildChronicle = {
+        id: nextId('chronicle'),
+        householdId: String(body?.householdId ?? ''),
+        name: String(body?.name ?? ''),
+        age: typeof body?.age === 'string' ? body.age : 'newborn',
+        avatar: '',
+        memoryCount: 0,
+        lastActivity: '',
+      };
+      chronicles.push(chronicle);
+      return route.fulfill({ status: 201, json: chronicle });
+    }
+    if (method === 'POST' && path === '/api/contributors') {
+      const contributor: Contributor = {
+        id: nextId('contributor'),
+        householdId: String(body?.householdId ?? ''),
+        name: String(body?.name ?? ''),
+        canonicalRelation: String(body?.canonicalRelation ?? ''),
+        displayAlias: String(body?.displayAlias ?? ''),
+        role: (body?.role as Contributor['role']) ?? 'Full Contributor',
+        cadence: (body?.cadence as Contributor['cadence']) ?? 'monthly',
+      };
+      contributors.push(contributor);
+      return route.fulfill({ status: 201, json: contributor });
+    }
+    if (method === 'POST' && path === '/api/invites') {
+      const invite: Invite = {
+        id: nextId('invite'),
+        householdId: String(body?.householdId ?? ''),
+        code: typeof body?.code === 'string' ? body.code : undefined,
+        role: (body?.role as Invite['role']) ?? 'Full Contributor',
+        canonicalRelation: String(body?.canonicalRelation ?? ''),
+        displayAlias: typeof body?.displayAlias === 'string' ? body.displayAlias : undefined,
+        status: (body?.status as Invite['status']) ?? 'pending',
+        expiresAt: typeof body?.expiresAt === 'string' ? body.expiresAt : undefined,
+      };
+      invites.push(invite);
+      return route.fulfill({ status: 201, json: invite });
+    }
+    if (method === 'POST' && path === '/api/memories') {
+      const memory: Memory = {
+        ...(body as Partial<Memory>),
+        id: nextId('memory'),
+        chronicleId: String(body?.chronicleId ?? ''),
+        contributorId: typeof body?.contributorId === 'string' ? body.contributorId : undefined,
+        authorName: String(body?.alias ?? ''),
+        authorAlias: String(body?.alias ?? ''),
+        authorRelation: 'Family',
+        date: '2026-12-20',
+        text: String(body?.text ?? ''),
+      };
+      memories.push(memory);
+      return route.fulfill({ status: 201, json: memory });
     }
     if (method === 'POST' && path === '/api/prompts/chat') {
       return route.fulfill({
@@ -213,6 +296,23 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
         status: 'claimed',
       };
       return route.fulfill({ json: invite });
+    }
+
+    const itemMatch = path.match(/^\/api\/(households|chronicles|contributors|invites)\/([^/]+)$/);
+    if (method === 'PATCH' && itemMatch) {
+      const id = decodeURIComponent(itemMatch[2]);
+      const patch = body ?? {};
+      const updated =
+        itemMatch[1] === 'households'
+          ? patchItem(households, id, patch)
+          : itemMatch[1] === 'chronicles'
+            ? patchItem(chronicles, id, patch)
+            : itemMatch[1] === 'contributors'
+              ? patchItem(contributors, id, patch)
+              : patchItem(invites, id, patch);
+      return updated
+        ? route.fulfill({ json: updated })
+        : route.fulfill({ status: 404, json: { error: 'Not found' } });
     }
 
     return route.fulfill({ status: 404, json: { error: `Unhandled ${method} ${path}` } });

@@ -1,0 +1,94 @@
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { MatSelectModule } from '@angular/material/select';
+import type { Invite, Role } from '@memorywell/ts-lib-domain';
+import { DIALOG_FORM_STYLES } from '@memorywell/web-lib-ui';
+import { ROLE_OPTIONS } from './admin-dialog.shared';
+
+export interface InviteFormPayload {
+  role: Invite['role'];
+  canonicalRelation: string;
+  expiresAt?: string;
+}
+
+@Component({
+  selector: 'mw-invite-dialog',
+  standalone: true,
+  imports: [
+    FormsModule,
+    MatButtonModule,
+    MatDialogModule,
+    MatFormFieldModule,
+    MatInputModule,
+    MatSelectModule,
+  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <h2 mat-dialog-title>New invitation</h2>
+    <form (ngSubmit)="save()" class="dialog-form">
+      <mat-dialog-content class="dialog-fields">
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Relationship</mat-label>
+          <input
+            matInput
+            name="canonicalRelation"
+            [(ngModel)]="canonicalRelation"
+            autocomplete="off"
+            required
+          />
+        </mat-form-field>
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Role</mat-label>
+          <mat-select name="role" [(ngModel)]="role" required>
+            @for (option of roles; track option) {
+              <mat-option [value]="option">{{ option }}</mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Expiration date (optional)</mat-label>
+          <input matInput type="date" name="expiresAt" [(ngModel)]="expiresAt" />
+        </mat-form-field>
+        @if (error()) {
+          <p class="dialog-error" role="alert">{{ error() }}</p>
+        }
+      </mat-dialog-content>
+      <mat-dialog-actions align="end">
+        <button mat-button type="button" (click)="cancel()">Cancel</button>
+        <button mat-flat-button color="primary" type="submit">Create invitation</button>
+      </mat-dialog-actions>
+    </form>
+  `,
+  styles: [DIALOG_FORM_STYLES],
+})
+export class InviteFormDialogComponent {
+  private readonly dialogRef = inject(
+    MatDialogRef<InviteFormDialogComponent, InviteFormPayload | null>,
+  );
+  readonly roles = ROLE_OPTIONS;
+  readonly error = signal<string | null>(null);
+  canonicalRelation = '';
+  role: Role = 'Full Contributor';
+  expiresAt = '';
+
+  save(): void {
+    const canonicalRelation = this.canonicalRelation.trim();
+    if (!canonicalRelation) {
+      this.error.set('Enter the relationship for this invitation.');
+      return;
+    }
+    const payload: InviteFormPayload = { role: this.role, canonicalRelation };
+    if (this.expiresAt.trim()) {
+      payload.expiresAt = this.expiresAt.trim();
+    }
+    this.dialogRef.close(payload);
+  }
+
+  cancel(): void {
+    this.dialogRef.close(null);
+  }
+}

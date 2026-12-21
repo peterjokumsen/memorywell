@@ -61,9 +61,12 @@ authoritative document rather than duplicating rules here.
   `/api/openapi.json`.
 - **Formatting:** Go uses gofmt; TS/JS/Markdown/JSON use Prettier (100 cols,
   2-space indent, LF).
-- **Branching & PRs:** Never commit to `main`. Create `feat/<n>-<slug>` or
-  `fix/<n>-<slug>` from the base branch and open one PR (`Closes #<n>`) for
-  human validation and merge. Never merge PRs yourself.
+- **Branching & PRs:** Never commit to `main`. Fetch the latest base branch and
+  create `feat/<n>-<slug>` or `fix/<n>-<slug>` from `origin/main`. Before
+  opening or updating a PR, fetch again, rebase onto the latest `origin/main`,
+  resolve conflicts, rerun affected checks, and push with `--force-with-lease`.
+  Open one PR (`Closes #<n>`) for human validation and merge. Never merge PRs
+  yourself.
 - **Commits:** Conventional Commits, imperative, max 72 chars.
 - **Dependencies:** Install packages with the package manager (`pnpm add`,
   `pnpm add -D`, `nx add <plugin>`) and commit `package.json` with the resulting

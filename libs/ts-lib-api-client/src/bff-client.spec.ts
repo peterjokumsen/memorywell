@@ -51,4 +51,105 @@ describe('BffClient', () => {
       message: 'We could not reach the service. Please check your connection and try again.',
     });
   });
+
+  it('creates a chronicle with optional details', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'c1', householdId: 'h1', name: 'Theo', age: '1' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const client = new BffClient({ fetchImpl: fetchMock });
+
+    await client.createChronicle('h1', 'Theo', { age: '1' });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/chronicles',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ householdId: 'h1', name: 'Theo', age: '1' }),
+      }),
+    );
+  });
+
+  it('creates an invitation with pending status and optional fields', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'i1',
+          householdId: 'h1',
+          role: 'Full Contributor',
+          canonicalRelation: 'Cousin',
+          status: 'pending',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const client = new BffClient({ fetchImpl: fetchMock });
+
+    await client.createInvite('h1', {
+      role: 'Full Contributor',
+      canonicalRelation: 'Cousin',
+      displayAlias: ' Bea ',
+      expiresAt: '2027-01-01',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/invites',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          householdId: 'h1',
+          role: 'Full Contributor',
+          canonicalRelation: 'Cousin',
+          status: 'pending',
+          displayAlias: 'Bea',
+          expiresAt: '2027-01-01',
+        }),
+      }),
+    );
+  });
+
+  it('patches item updates including invite status', async () => {
+    const fetchMock = vi.fn().mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ id: 'i1', status: 'revoked' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    const client = new BffClient({ fetchImpl: fetchMock });
+
+    await client.updateHousehold('h1', { name: 'Renamed' });
+    await client.updateChronicle('c1', { name: 'Mila Rose', age: '4' });
+    await client.updateContributor('p1', { displayAlias: 'Nana', role: 'Observer' });
+    await client.updateInviteStatus('i1', 'revoked');
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/households/h1',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ name: 'Renamed' }) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/chronicles/c1',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ name: 'Mila Rose', age: '4' }),
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      '/api/contributors/p1',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ displayAlias: 'Nana', role: 'Observer' }),
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      '/api/invites/i1',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ status: 'revoked' }) }),
+    );
+  });
 });

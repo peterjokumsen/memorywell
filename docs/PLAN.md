@@ -33,12 +33,16 @@ product experience and architecture live in their focused documents.
 1. Each work item is a minimal GitHub issue containing its goal and scope.
 2. Agent inspects the codebase, posts the ordered step plan as a comment on the
    issue, and proceeds immediately unless blocked.
-3. Agent creates branch `feat/<n>-<slug>` or `fix/<n>-<slug>` from the base
-   branch and implements only the issue's documented scope.
+3. Agent fetches `origin` and creates branch `feat/<n>-<slug>` or
+   `fix/<n>-<slug>` from the latest `origin/main`, then implements only the
+   issue's documented scope.
 4. Agent runs applicable local gates (affected tests/builds, Ruff, Bicep,
    shell checks, `pnpm docs:dup`, `pre-commit`) and resolves failures before
    opening a PR.
-5. Agent opens one PR referencing `Closes #<n>` and stops for human validation
+5. Before opening or updating a PR, agent fetches `origin`, rebases onto the
+   latest `origin/main`, resolves conflicts, reruns affected checks, and pushes
+   with `--force-with-lease`.
+6. Agent opens one PR referencing `Closes #<n>` and stops for human validation
    and merge. The agent never merges.
 
 ## Active Roadmap (GitHub Issues)

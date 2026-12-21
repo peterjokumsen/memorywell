@@ -2,6 +2,11 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
 export type BannerTone = 'info' | 'success' | 'error';
 
+export interface FeedbackState {
+  message: string | null;
+  tone: BannerTone;
+}
+
 @Component({
   selector: 'mw-status-banner',
   standalone: true,
