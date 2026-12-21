@@ -12,7 +12,7 @@ describe('ContributorsCardComponent', () => {
     householdId: 'h1',
     name: 'June Hansen',
     canonicalRelation: 'Grandmother',
-    displayAlias: 'Grandma June',
+    displayAlias: { c1: 'Grandma June' },
     role: 'Owner',
     cadence: 'monthly',
   } as Contributor;
@@ -20,11 +20,13 @@ describe('ContributorsCardComponent', () => {
   function render(
     inputs: {
       contributors?: Contributor[];
+      activeChronicleId?: string | null;
       hasActiveHousehold?: boolean;
       busy?: boolean;
     } = {},
   ): void {
     fixture.componentRef.setInput('contributors', inputs.contributors ?? [contributor]);
+    fixture.componentRef.setInput('activeChronicleId', inputs.activeChronicleId ?? null);
     fixture.componentRef.setInput('hasActiveHousehold', inputs.hasActiveHousehold ?? true);
     fixture.componentRef.setInput('busy', inputs.busy ?? false);
     fixture.detectChanges();
@@ -56,6 +58,21 @@ describe('ContributorsCardComponent', () => {
     expect(text).toContain('June Hansen · Grandmother · Monthly');
     expect(
       fixture.nativeElement.querySelector('button[aria-label="Edit contributor Grandma June"]'),
+    ).not.toBeNull();
+  });
+
+  it('renders per-chronicle aliases without object stringification', () => {
+    const withMultipleAliases = {
+      ...contributor,
+      displayAlias: { c1: 'Gaga', c2: 'Granny' },
+    } as Contributor;
+    render({ contributors: [withMultipleAliases], activeChronicleId: 'c2' });
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Granny');
+    expect(text).not.toContain('[object Object]');
+    expect(
+      fixture.nativeElement.querySelector('button[aria-label="Edit contributor Granny"]'),
     ).not.toBeNull();
   });
 

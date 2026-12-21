@@ -149,9 +149,17 @@ func (v *verifier) verifyContributor(ctx context.Context) bool {
 		}
 	}
 	v.check("contributor carries owner-managed fields", len(missing) == 0, fmt.Sprintf("missing %v", missing))
-	for _, field := range []string{"displayAlias", "promptCadence"} {
-		values, _ := contributor[field].(map[string]any)
-		v.check("contributor carries the "+field+" map", len(values) > 0, "")
+	cadences, _ := contributor["promptCadence"].(map[string]any)
+	v.check("contributor carries the promptCadence map", len(cadences) > 0, "")
+	aliases, ok := contributor["displayAlias"].(map[string]any)
+	v.check("contributor carries the displayAlias map", ok && len(aliases) > 0, "")
+	for _, chronicleID := range v.opts.ChronicleIDs {
+		alias, ok := aliases[chronicleID].(string)
+		v.check(
+			"displayAlias for "+chronicleID+" is a non-empty string",
+			ok && strings.TrimSpace(alias) != "",
+			fmt.Sprintf("displayAlias[%s]=%v", chronicleID, aliases[chronicleID]),
+		)
 	}
 	return true
 }

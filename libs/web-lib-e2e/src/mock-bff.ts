@@ -8,6 +8,21 @@ import type {
 } from '@memorywell/ts-lib-domain';
 import type { Page } from '@playwright/test';
 
+function normalizeAlias(value: unknown): Record<string, string> {
+  if (typeof value === 'string') {
+    const alias = value.trim();
+    return alias ? { '*': alias } : {};
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
+}
+
 export interface MockBffOverrides {
   households?: Household[];
   chronicles?: ChildChronicle[];
@@ -44,7 +59,7 @@ export const SAMPLE_CONTRIBUTORS: Contributor[] = [
     householdId: 'household-1',
     name: 'June Hansen',
     canonicalRelation: 'Grandmother',
-    displayAlias: 'Grandma June',
+    displayAlias: { 'chronicle-1': 'Grandma June' },
     role: 'Owner',
     cadence: 'monthly',
   },
@@ -53,7 +68,7 @@ export const SAMPLE_CONTRIBUTORS: Contributor[] = [
     householdId: 'household-1',
     name: 'Sam Jokumsen',
     canonicalRelation: 'Uncle',
-    displayAlias: 'Uncle Sam',
+    displayAlias: { 'chronicle-1': 'Uncle Sam' },
     role: 'Full Contributor',
     cadence: 'weekly',
   },
@@ -244,7 +259,7 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
         householdId: String(body?.householdId ?? ''),
         name: String(body?.name ?? ''),
         canonicalRelation: String(body?.canonicalRelation ?? ''),
-        displayAlias: String(body?.displayAlias ?? ''),
+        displayAlias: normalizeAlias(body?.displayAlias),
         role: (body?.role as Contributor['role']) ?? 'Full Contributor',
         cadence: (body?.cadence as Contributor['cadence']) ?? 'monthly',
       };

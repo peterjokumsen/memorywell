@@ -43,17 +43,18 @@ describe('ContributorFormDialogComponent', () => {
         householdId: 'h1',
         name: 'June Hansen',
         canonicalRelation: 'Grandmother',
-        displayAlias: 'Grandma June',
+        displayAlias: { c1: 'Grandma June', c2: 'Granny' },
         role: 'Owner',
         cadence: 'weekly',
       } as Contributor,
+      chronicleId: 'c2',
     });
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Edit contributor');
     expect(text).toContain('Save changes');
     expect(component.name).toBe('June Hansen');
     expect(component.canonicalRelation).toBe('Grandmother');
-    expect(component.displayAlias).toBe('Grandma June');
+    expect(component.displayAlias).toBe('Granny');
     expect(component.role).toBe('Owner');
     expect(component.cadence).toBe('weekly');
   });
@@ -83,7 +84,7 @@ describe('ContributorFormDialogComponent', () => {
   });
 
   it('closes with trimmed values and the selected role and cadence', () => {
-    setup();
+    setup({ chronicleId: 'c1' });
     component.name = '  Bea Hansen  ';
     component.canonicalRelation = '  Cousin  ';
     component.displayAlias = '  Cousin Bea  ';
@@ -94,10 +95,33 @@ describe('ContributorFormDialogComponent', () => {
     expect(close).toHaveBeenCalledWith({
       name: 'Bea Hansen',
       canonicalRelation: 'Cousin',
-      displayAlias: 'Cousin Bea',
+      displayAlias: { c1: 'Cousin Bea' },
       role: 'Observer',
       cadence: 'weekly',
     });
+  });
+
+  it('preserves aliases for other chronicles when editing', () => {
+    setup({
+      contributor: {
+        id: 'p1',
+        householdId: 'h1',
+        name: 'June Hansen',
+        canonicalRelation: 'Grandmother',
+        displayAlias: { c1: 'Grandma June', c2: 'Granny' },
+        role: 'Owner',
+        cadence: 'weekly',
+      } as Contributor,
+      chronicleId: 'c2',
+    });
+    component.displayAlias = 'Nana';
+    component.save();
+
+    expect(close).toHaveBeenCalledWith(
+      expect.objectContaining({
+        displayAlias: { c1: 'Grandma June', c2: 'Nana' },
+      }),
+    );
   });
 
   it('closes with null on cancel', () => {

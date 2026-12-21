@@ -110,6 +110,28 @@ describe('BffClient', () => {
     );
   });
 
+  it('normalises contributor documents read from the BFF', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          { id: 'p1', name: 'June', displayAlias: 'Grandma June' },
+          { id: 'p2', name: 'Sam', displayAlias: { c1: 'Uncle Sam', c2: 'Sam' } },
+          { id: 'p3', name: 'Bea', displayAlias: 42 },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const client = new BffClient({ fetchImpl: fetchMock });
+
+    const contributors = await client.listContributors('h1');
+
+    expect(contributors.map((contributor) => contributor.displayAlias)).toEqual([
+      { '*': 'Grandma June' },
+      { c1: 'Uncle Sam', c2: 'Sam' },
+      {},
+    ]);
+  });
+
   it('patches item updates including invite status', async () => {
     const fetchMock = vi.fn().mockImplementation(
       async () =>
@@ -122,7 +144,7 @@ describe('BffClient', () => {
 
     await client.updateHousehold('h1', { name: 'Renamed' });
     await client.updateChronicle('c1', { name: 'Mila Rose', age: '4' });
-    await client.updateContributor('p1', { displayAlias: 'Nana', role: 'Observer' });
+    await client.updateContributor('p1', { displayAlias: { c1: 'Nana' }, role: 'Observer' });
     await client.updateInviteStatus('i1', 'revoked');
 
     expect(fetchMock).toHaveBeenNthCalledWith(
@@ -143,7 +165,7 @@ describe('BffClient', () => {
       '/api/contributors/p1',
       expect.objectContaining({
         method: 'PATCH',
-        body: JSON.stringify({ displayAlias: 'Nana', role: 'Observer' }),
+        body: JSON.stringify({ displayAlias: { c1: 'Nana' }, role: 'Observer' }),
       }),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(

@@ -23,7 +23,10 @@ With the default Functions `/api` route prefix, each entity supports:
 
 `OPTIONS` is supported for CORS. Deleted records are excluded unless
 `includeDeleted=true`. The implementation uses Cosmos DB through
-`bffs/web-bff/Services/CosmosEntityStore.cs`.
+`bffs/web-bff/Services/CosmosEntityStore.cs`. Responses are raw Cosmos
+documents, so the typed web client (`libs/ts-lib-api-client`) normalises
+untyped fields on read, including legacy plain-string contributor
+`displayAlias` values to the canonical per-chronicle map.
 
 ## OpenAPI and generated types
 

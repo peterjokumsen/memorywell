@@ -57,7 +57,7 @@ describe('AdminStore', () => {
     householdId: 'h1',
     name: 'June Hansen',
     canonicalRelation: 'Grandmother',
-    displayAlias: 'Grandma June',
+    displayAlias: { c1: 'Grandma June' },
     role: 'Owner',
     cadence: 'monthly',
   } as Contributor;
@@ -301,7 +301,7 @@ describe('AdminStore', () => {
     const payload = {
       name: 'Bea Hansen',
       canonicalRelation: 'Cousin',
-      displayAlias: 'Cousin Bea',
+      displayAlias: { c1: 'Cousin Bea' },
       role: 'Observer' as const,
       cadence: 'weekly' as const,
     };
@@ -316,13 +316,14 @@ describe('AdminStore', () => {
     expect(api.createContributor).toHaveBeenCalledWith('h1', payload);
     expect(store.contributors()).toHaveLength(2);
     expect(store.feedback().tone).toBe('success');
+    expect(store.feedback().message).toContain('Cousin Bea');
   });
 
   it('edits a contributor and refreshes the scoped list', async () => {
     const payload = {
       name: 'June Hansen',
       canonicalRelation: 'Grandmother',
-      displayAlias: 'Nana',
+      displayAlias: { c1: 'Nana' },
       role: 'Owner' as const,
       cadence: 'special-occasions' as const,
     };
@@ -335,8 +336,9 @@ describe('AdminStore', () => {
     await store.editContributor(contributor);
 
     expect(api.updateContributor).toHaveBeenCalledWith('p1', payload);
-    expect(store.contributors()[0].displayAlias).toBe('Nana');
+    expect(store.contributors()[0].displayAlias).toEqual({ c1: 'Nana' });
     expect(store.feedback().tone).toBe('success');
+    expect(store.feedback().message).toContain('Nana');
   });
 
   it('creates an invitation and refreshes the scoped list', async () => {

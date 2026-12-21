@@ -39,12 +39,19 @@ export class AdminDialogsService {
     );
   }
 
-  openContributorDialog(contributor?: Contributor): Promise<ContributorFormPayload | null> {
+  openContributorDialog(
+    contributor?: Contributor,
+    chronicleId?: string,
+  ): Promise<ContributorFormPayload | null> {
+    const data: ContributorDialogData = { contributor };
+    if (chronicleId) {
+      data.chronicleId = chronicleId;
+    }
     return openDialog<
       ContributorFormDialogComponent,
       ContributorDialogData,
       ContributorFormPayload
-    >(this.dialog, ContributorFormDialogComponent, { contributor });
+    >(this.dialog, ContributorFormDialogComponent, data);
   }
 
   openInviteDialog(): Promise<InviteFormPayload | null> {

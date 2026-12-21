@@ -76,7 +76,7 @@ test.describe('admin', () => {
       (request) => request.method === 'PATCH' && request.path === '/api/contributors/contributor-1',
     );
     expect(patchRequest?.body).toMatchObject({
-      displayAlias: 'Nana',
+      displayAlias: { 'chronicle-1': 'Nana' },
       role: 'Observer',
       cadence: 'weekly',
     });
@@ -105,7 +105,7 @@ test.describe('admin', () => {
       householdId: 'household-1',
       name: 'Bea Hansen',
       canonicalRelation: 'Aunt',
-      displayAlias: 'Aunt Bea',
+      displayAlias: { 'chronicle-1': 'Aunt Bea' },
       role: 'Full Contributor',
       cadence: 'monthly',
     });

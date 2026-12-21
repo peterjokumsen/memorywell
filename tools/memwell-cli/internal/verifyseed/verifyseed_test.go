@@ -87,7 +87,7 @@ func goodOptions(t *testing.T) (Options, *bytes.Buffer) {
 			},
 			"contributors/contrib-seed-1": {
 				"contact": "x", "relation": "y", "status": "active",
-				"displayAlias":  map[string]any{"chron-seed-1": "Gaga"},
+				"displayAlias":  map[string]any{"chron-seed-1": "Gaga", "chron-seed-2": "Granny"},
 				"promptCadence": map[string]any{"chron-seed-1": "weekly"},
 			},
 		},
@@ -131,6 +131,13 @@ func TestRunFailures(t *testing.T) {
 		{"owner field missing", func(o *Options) { delete(o.Cosmos.(*fakeCosmosReader).one["contributors/contrib-seed-1"], "contact") }},
 		{"alias map missing", func(o *Options) {
 			delete(o.Cosmos.(*fakeCosmosReader).one["contributors/contrib-seed-1"], "displayAlias")
+		}},
+		{"alias plain string", func(o *Options) {
+			o.Cosmos.(*fakeCosmosReader).one["contributors/contrib-seed-1"]["displayAlias"] = "Gaga"
+		}},
+		{"alias missing chronicle", func(o *Options) {
+			o.Cosmos.(*fakeCosmosReader).one["contributors/contrib-seed-1"]["displayAlias"] =
+				map[string]any{"chron-seed-1": "Gaga"}
 		}},
 		{"bad cadence", func(o *Options) {
 			o.Cosmos.(*fakeCosmosReader).all["contributors"] = []map[string]any{

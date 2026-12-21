@@ -19,12 +19,19 @@ export interface ChildChronicle {
   lastActivity: string;
 }
 
+/**
+ * Per-chronicle display aliases keyed by chronicle ID. This is the one
+ * canonical `displayAlias` shape for contributor documents; legacy plain
+ * strings are normalised to this map when documents are read.
+ */
+export type ContributorDisplayAlias = Record<string, string>;
+
 export interface Contributor {
   id: string;
   householdId?: string;
   name: string;
   canonicalRelation: string;
-  displayAlias: string;
+  displayAlias: ContributorDisplayAlias;
   role: Role;
   cadence: Cadence;
   avatar?: string;

@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
-import { formatCadenceLabel, type Contributor } from '@memorywell/ts-lib-domain';
+import { displayAliasLabel, formatCadenceLabel, type Contributor } from '@memorywell/ts-lib-domain';
 import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 
 @Component({
@@ -36,7 +36,7 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
               <li class="admin-list-item">
                 <div class="item-details">
                   <div class="item-title">
-                    <strong>{{ contributor.displayAlias }}</strong>
+                    <strong>{{ aliasLabel(contributor) }}</strong>
                     <span class="badge">{{ contributor.role }}</span>
                   </div>
                   <span class="muted">
@@ -49,7 +49,7 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
                     mat-stroked-button
                     type="button"
                     [disabled]="busy()"
-                    [attr.aria-label]="'Edit contributor ' + contributor.displayAlias"
+                    [attr.aria-label]="'Edit contributor ' + aliasLabel(contributor)"
                     (click)="edit.emit(contributor)"
                   >
                     Edit
@@ -66,9 +66,14 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 })
 export class ContributorsCardComponent {
   readonly contributors = input.required<Contributor[]>();
+  readonly activeChronicleId = input<string | null>(null);
   readonly hasActiveHousehold = input(false);
   readonly busy = input(false);
   readonly formatCadence = formatCadenceLabel;
   readonly create = output<void>();
   readonly edit = output<Contributor>();
+
+  aliasLabel(contributor: Contributor): string {
+    return displayAliasLabel(contributor.displayAlias, this.activeChronicleId());
+  }
 }
