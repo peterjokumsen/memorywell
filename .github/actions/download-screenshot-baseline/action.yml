@@ -1,0 +1,58 @@
+name: Download screenshot baseline
+description: Download the latest successful web-screenshots artifact from main/nightly runs.
+
+inputs:
+  artifact-name:
+    description: Artifact name containing the baseline screenshots
+    required: false
+    default: web-screenshots
+  destination:
+    description: Directory to extract baseline screenshots into
+    required: false
+    default: dist/.playwright/baseline-screenshots
+
+outputs:
+  source:
+    description: Human-readable label for the baseline run (or "none ...")
+    value: ${{ steps.fetch.outputs.source }}
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch latest baseline screenshot artifact
+      id: fetch
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        DEST="${{ inputs.destination }}"
+        ARTIFACT="${{ inputs.artifact-name }}"
+        rm -rf "$DEST"
+        mkdir -p "$DEST"
+        source="none (no successful baseline run found)"
+        if command -v gh >/dev/null 2>&1; then
+          runs="$(gh run list --branch main --status completed --limit 50 \
+            --json databaseId,conclusion,name,createdAt \
+            --jq '.[] | select(.conclusion == "success" and (.name == "ci" or .name == "nightly-web-screenshots")) | [.databaseId, .name, .createdAt] | @tsv' \
+            | sort -k3,3r | cut -f1,2 || true)"
+          while IFS=$'\t' read -r run_id run_name; do
+            [ -n "$run_id" ] || continue
+            if [ "$run_id" = "${GITHUB_RUN_ID:-}" ]; then
+              continue
+            fi
+            TMP_DIR="${RUNNER_TEMP:-/tmp}/screenshot-baseline-${run_id}"
+            rm -rf "$TMP_DIR"
+            if gh run download "$run_id" --name "$ARTIFACT" --dir "$TMP_DIR" >/dev/null 2>&1; then
+              rm -rf "$DEST"
+              mkdir -p "$DEST"
+              cp -R "$TMP_DIR"/. "$DEST"/
+              source="${run_name} run #${run_id}"
+              rm -rf "$TMP_DIR"
+              break
+            fi
+            rm -rf "$TMP_DIR"
+          done <<< "$runs"
+        fi
+        echo "source=$source" >> "$GITHUB_OUTPUT"
+        echo "Baseline screenshots: $source"

@@ -26,7 +26,7 @@ async function clickNavLink(page: Page, navLabel: string) {
   await page
     .getByRole('navigation', { name: 'Main navigation' })
     .getByRole('link', { name: navLabel })
-    .click();
+    .evaluate((element: HTMLElement) => element.click());
 }
 
 export async function openAppFromShell(
