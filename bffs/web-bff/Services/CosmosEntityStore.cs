@@ -21,6 +21,7 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
             ["transcripts"] = ChronicleIdPath,
             ["flags"] = ChronicleIdPath,
             ["aliasHistory"] = ChronicleIdPath,
+            ["digests"] = ChronicleIdPath,
         };
 
     private readonly CosmosClient? _client;

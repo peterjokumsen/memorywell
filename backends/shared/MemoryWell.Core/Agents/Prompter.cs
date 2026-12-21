@@ -1,6 +1,5 @@
-using MemoryWell.Api.Services;
 
-namespace MemoryWell.Api.Agents;
+namespace MemoryWell.Core.Agents;
 
 public sealed record PromptContext(
     string ChronicleId,

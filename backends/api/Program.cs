@@ -1,7 +1,8 @@
 using Azure.Monitor.OpenTelemetry.AspNetCore;
-using MemoryWell.Api.Agents;
 using MemoryWell.Api.Endpoints;
 using MemoryWell.Api.Services;
+using MemoryWell.Core.Agents;
+using MemoryWell.Core.Services;
 using MemoryWell.Core.Security;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Resources;
@@ -19,9 +20,8 @@ builder.Services.AddCors(options =>
 builder.Services.AddHttpClient("azure-openai", client => client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddHttpClient("services", client => client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddHttpClient("functions", client => client.Timeout = TimeSpan.FromSeconds(30));
-builder.Services.AddSingleton<IChatCompletionClient, AzureOpenAiChatCompletionClient>();
+builder.Services.AddMemoryWellCore(builder.Configuration);
 builder.Services.AddSingleton<IUpstreamProxy, UpstreamProxy>();
-builder.Services.AddSingleton<CuratorStore>();
 var telemetry = builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource =>
         resource.AddService(Environment.GetEnvironmentVariable("OTEL_SERVICE_NAME") ?? "memorywell-api"))

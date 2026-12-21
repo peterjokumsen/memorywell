@@ -21,6 +21,7 @@ public static class BffEntities
         new("transcripts", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
         new("flags", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
         new("aliasHistory", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
+        new("digests", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
     ];
 
     public static EntityDefinition Get(string name) =>

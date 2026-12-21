@@ -1,0 +1,114 @@
+using MemoryWell.Core.Agents;
+using MemoryWell.Core.Events;
+
+namespace MemoryWell.Core.Persistence;
+
+public sealed record MemoryWriteRequest(
+    string ChronicleId,
+    string ContributorId,
+    string Alias,
+    string Text,
+    string? HouseholdId = null,
+    string? Id = null,
+    string? Date = null,
+    string? Topic = null,
+    string? Milestone = null,
+    bool AliasChangeRequested = false,
+    string? RequestedAlias = null,
+    string? AuthorName = null,
+    string? AuthorRelation = null,
+    string? PromptId = null,
+    string? ParentMemoryId = null,
+    int TurnCount = 0,
+    string? ConversationId = null);
+
+public interface IMemoryWriter
+{
+    Task<MemoryDocument> ProcessAsync(
+        MemoryWriteRequest request,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Single write path for memories created by the API, BFF, or event
+/// consumers: metadata extraction, embedding generation, durable persistence,
+/// Postgres mirroring, Guardian processing, and event emission.
+/// </summary>
+public sealed class MemoryProcessingService(
+    IMemoryRepository repository,
+    IChatCompletionClient chatClient,
+    IEmbeddingClient embeddingClient,
+    GuardianProcessingService? guardian = null,
+    IEventPublisher? events = null) : IMemoryWriter
+{
+    public async Task<MemoryDocument> ProcessAsync(
+        MemoryWriteRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var extracted = await Curator.ExtractMetadataAsync(request.Text, chatClient, cancellationToken);
+        var curated = CuratedMemory.FromExtraction(
+            request.ChronicleId,
+            request.ContributorId,
+            request.Text,
+            request.Alias,
+            extracted);
+        var embedding = await Curator.GenerateEmbeddingAsync(
+            request.Text,
+            embeddingClient,
+            cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+
+        var memory = new MemoryDocument
+        {
+            Id = request.Id ?? Guid.NewGuid().ToString(),
+            HouseholdId = request.HouseholdId,
+            ChronicleId = request.ChronicleId,
+            ContributorId = request.ContributorId,
+            AliasAtWriteTime = request.Alias,
+            AuthorAlias = request.Alias,
+            AuthorName = request.AuthorName ?? request.Alias,
+            AuthorRelation = request.AuthorRelation ?? "",
+            Body = request.Text,
+            Text = request.Text,
+            Topic = string.IsNullOrWhiteSpace(request.Topic) ? curated.Topic : request.Topic,
+            Milestone = request.Milestone ?? curated.Milestone,
+            MilestoneChapter = request.Milestone ?? curated.Milestone,
+            Date = request.Date ?? curated.Date,
+            AliasChangeRequested = request.AliasChangeRequested || curated.AliasChangeRequested,
+            RequestedAlias = request.RequestedAlias ?? curated.RequestedAlias,
+            Embedding = embedding.ToList(),
+            PromptId = request.PromptId,
+            ParentMemoryId = request.ParentMemoryId,
+            TurnCount = request.TurnCount,
+            ConversationId = request.ConversationId,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+
+        var saved = await repository.SaveAsync(memory, cancellationToken);
+        if (events is not null)
+        {
+            await events.PublishAsync(
+                new DomainEvent(
+                    "memory.recorded",
+                    $"memories/{saved.Id}",
+                    new Dictionary<string, object?>
+                    {
+                        ["memory_id"] = saved.Id,
+                        ["household_id"] = saved.HouseholdId,
+                        ["chronicle_id"] = saved.ChronicleId,
+                        ["contributor_id"] = saved.ContributorId,
+                        ["alias"] = saved.AliasAtWriteTime,
+                        ["topic"] = saved.Topic,
+                        ["created_at"] = saved.CreatedAt,
+                    }),
+                cancellationToken);
+        }
+
+        if (guardian is not null)
+            saved = await guardian.ProcessAsync(saved, cancellationToken);
+
+        return saved;
+    }
+}

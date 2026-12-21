@@ -16,6 +16,8 @@ param identityId string
 param identityClientId string
 param appInsightsConnectionString string
 param corsAllowedOrigins string = ''
+param keyVaultUri string
+param postgresConnKey string
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -56,6 +58,8 @@ module coreFunctions './modules/functions.bicep' = {
     identityId: identityId
     appInsightsConnectionString: appInsightsConnectionString
     corsAllowedOrigins: corsAllowedOrigins
+    keyVaultUri: keyVaultUri
+    postgresConnKey: postgresConnKey
   }
 }
 
@@ -81,6 +85,8 @@ module bffFunction './modules/bff-function.bicep' = {
     identityId: identityId
     appInsightsConnectionString: appInsightsConnectionString
     corsAllowedOrigins: corsAllowedOrigins
+    keyVaultUri: keyVaultUri
+    postgresConnKey: postgresConnKey
   }
 }
 

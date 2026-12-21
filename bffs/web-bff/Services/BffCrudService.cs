@@ -1,4 +1,5 @@
 using System.Globalization;
+using MemoryWell.Core.Persistence;
 using MemoryWell.Core.Security;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -13,16 +14,16 @@ public sealed class BffCrudService
     private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, "contributorId"];
     private readonly IBffCosmosStore store;
     private readonly BffAuthorizationService authorization;
+    private readonly IMemoryWriter? memoryWriter;
 
-    public BffCrudService(IBffCosmosStore store)
-        : this(store, new BffAuthorizationService(store))
-    {
-    }
-
-    public BffCrudService(IBffCosmosStore store, BffAuthorizationService authorization)
+    public BffCrudService(
+        IBffCosmosStore store,
+        BffAuthorizationService? authorization = null,
+        IMemoryWriter? memoryWriter = null)
     {
         this.store = store;
-        this.authorization = authorization;
+        this.authorization = authorization ?? new BffAuthorizationService(store);
+        this.memoryWriter = memoryWriter;
     }
 
     public async Task<BffResult> CollectionAsync(
@@ -63,6 +64,9 @@ public sealed class BffCrudService
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
+        if (entityName == "memories" && method == "POST" && memoryWriter is not null)
+            return await CreateMemoryAsync(principal, body, cancellationToken);
+
         var validation = ValidateRequiredFields(entity, body);
         if (validation is not null)
             return validation;
@@ -71,6 +75,49 @@ public sealed class BffCrudService
         await store.UpsertAsync(entityName, created, cancellationToken);
         return BffResult.Json(201, created.ToString());
     }
+
+    private async Task<BffResult> CreateMemoryAsync(
+        AuthenticatedPrincipal principal,
+        JObject? body,
+        CancellationToken cancellationToken)
+    {
+        body ??= new JObject();
+        var chronicleId = ReadString(body, "chronicleId") ?? ReadString(body, "chronicle_id");
+        if (string.IsNullOrWhiteSpace(chronicleId))
+            return BffResult.Text(400, "Missing chronicleId");
+
+        var contributorId = ReadString(body, "contributorId")
+            ?? ReadString(body, "contributor_id")
+            ?? principal.UserId;
+        var alias = ReadString(body, "alias")
+            ?? ReadString(body, "authorAlias")
+            ?? ReadString(body, "aliasAtWriteTime")
+            ?? "";
+        var text = ReadString(body, "text") ?? ReadString(body, "body") ?? "";
+        var saved = await memoryWriter!.ProcessAsync(
+            new MemoryWriteRequest(
+                chronicleId,
+                contributorId,
+                alias,
+                text,
+                HouseholdId: ReadString(body, "householdId") ?? ReadString(body, "household_id"),
+                Date: ReadString(body, "date"),
+                Topic: ReadString(body, "topic"),
+                Milestone: ReadString(body, "milestone") ?? ReadString(body, "milestoneChapter"),
+                AliasChangeRequested: body["aliasChangeRequested"]?.Value<bool>() ?? false,
+                RequestedAlias: ReadString(body, "requestedAlias"),
+                AuthorName: ReadString(body, "authorName"),
+                AuthorRelation: ReadString(body, "authorRelation"),
+                PromptId: ReadString(body, "promptId"),
+                ParentMemoryId: ReadString(body, "parentMemoryId"),
+                TurnCount: body["turnCount"]?.Value<int>() ?? 0,
+                ConversationId: ReadString(body, "conversationId")),
+            cancellationToken);
+        return BffResult.Json(201, JObject.FromObject(saved).ToString());
+    }
+
+    private static string? ReadString(JObject body, string property) =>
+        body[property]?.Type == JTokenType.String ? body[property]!.Value<string>() : null;
 
     private async Task<BffResult> GetCollectionAsync(
         AuthenticatedPrincipal principal,

@@ -20,11 +20,23 @@ and partition keys:
 | `transcripts`  | `/chronicleId` | Voice transcription records                                     |
 | `flags`        | `/chronicleId` | Guardian/review flags                                           |
 | `aliasHistory` | `/chronicleId` | Alias history                                                   |
+| `digests`      | `/chronicleId` | Persisted chronicle memory digests                              |
 | `leases`       | `/id`          | Cosmos change-feed processor leases                             |
 
 The seed writes one household, two chronicles, four contributor membership
 records, and one memory. The memory snapshots its contributor and alias and
 includes the single-shot/multi-turn fields used by the current data shape.
+
+Memory writes from the API, BFF, and Functions all go through the shared
+`MemoryWell.Core` processing pipeline. A canonical memory document keeps both
+legacy (`body`, `aliasAtWriteTime`) and web (`text`, `authorAlias`) fields in
+sync, adds extracted metadata (`topic`, `milestone`, `date`),
+`aliasChangeRequested`/`requestedAlias`, a 1536-dimensional `embedding`
+(float array matching the Cosmos vector policy), timestamps, and Guardian
+processing state (`changeFeedProcessed`, `guardianStatus`, `guardianFlagId`).
+Guardian review flags (`flags`) and alias history entries are written with
+deterministic IDs so retries upsert rather than duplicate them. Digests are
+stored in the `digests` container keyed by chronicle and UTC day.
 
 Contributor `displayAlias` has one canonical shape: a per-chronicle map keyed
 by chronicle ID, for example `{ "chron-seed-1": "Gaga", "chron-seed-2": "Granny" }`.
@@ -52,6 +64,15 @@ CREATE TABLE IF NOT EXISTS documents (
 
 The seed mirrors the Cosmos memory into this table using a stable UUID derived
 from the Cosmos document ID. Embeddings are nullable in the seed row.
+
+The shared memory repository mirrors every memory upsert to PostgreSQL using
+the same deterministic UUID v5, persisting the 1536-dimensional embedding and
+metadata JSON containing `content`/`text`, `memory_id`, `chronicle_id`,
+`contributor_id`, `household_id`, `alias_at_write_time`, `date`, `topic`, and
+`milestone`. Upserts are idempotent so retrying a failed write is safe. The API
+uses `COSMOS_*`/`POSTGRES_CONNECTION_STRING` configuration; BFF and Functions
+read their existing identity-based Cosmos settings plus the Key Vault-referenced
+Postgres connection string.
 
 ## Current scope
 

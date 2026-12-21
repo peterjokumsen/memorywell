@@ -202,6 +202,8 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		"identityClientId="+outputs.GetString("foundation.identityClientId"),
 		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
+		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
+		"postgresConnKey="+opts.postgresKeyName(),
 	)...)
 	if rc != 0 {
 		return rc
@@ -291,7 +293,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 			"foundation.monitorWorkspaceId",
 			"foundation.monitorApiVersion",
 			outputFoundationAppInsightsConnectionString,
-			"databases.keyVaultUri",
+			outputDatabasesKeyVaultUri,
 			outputDatabasesCosmosAccountEndpoint,
 			outputDatabasesCosmosDatabaseName,
 		})
@@ -314,7 +316,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
 		paramCosmosDatabase+outputs.GetString(outputDatabasesCosmosDatabaseName),
 		"cosmosEndpoint="+outputs.GetString(outputDatabasesCosmosAccountEndpoint),
-		"keyVaultUri="+outputs.GetString("databases.keyVaultUri"),
+		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
 		"postgresConnKey="+opts.postgresKeyName(),
 		"containerImage="+image,
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
