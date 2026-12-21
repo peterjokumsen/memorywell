@@ -15,6 +15,7 @@ public static class PrincipalParser
     public const string ClientPrincipalNameHeader = "x-ms-client-principal-name";
     public const string ClientPrincipalIdpHeader = "x-ms-client-principal-idp";
 
+#pragma warning disable S5332 // Claim type identifiers use the standard http:// XML namespace URIs.
     private static readonly string[] RoleClaimTypes =
     [
         "roles",
@@ -43,6 +44,22 @@ public static class PrincipalParser
         "chronicle_ids",
         "http://memorywell/chronicles",
     ];
+
+    private const string NameIdentifierClaimType =
+        "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier";
+    private const string NameClaimType =
+        "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name";
+#pragma warning restore S5332
+
+    private sealed class PrincipalAccumulator
+    {
+        public string? UserId { get; set; }
+        public string? UserDetails { get; set; }
+        public string IdentityProvider { get; set; } = "aad";
+        public HashSet<MemoryWellRole> Roles { get; } = [];
+        public HashSet<string> Households { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> Chronicles { get; } = new(StringComparer.Ordinal);
+    }
 
     /// <summary>
     /// Parses a principal from arbitrary request headers. <paramref name="getHeader"/>
@@ -97,76 +114,107 @@ public static class PrincipalParser
         if (root.ValueKind != JsonValueKind.Object)
             return null;
 
-        string? userId = ReadString(root, "userId") ?? ReadString(root, "sub");
-        string? userDetails = ReadString(root, "userDetails") ?? ReadString(root, "name");
-        var identityProvider = ReadString(root, "identityProvider")
-            ?? ReadString(root, "auth_typ")
-            ?? "aad";
-
-        var roles = new HashSet<MemoryWellRole>();
-        var households = new HashSet<string>(StringComparer.Ordinal);
-        var chronicles = new HashSet<string>(StringComparer.Ordinal);
-
-        if (root.TryGetProperty("userRoles", out var userRoles) && userRoles.ValueKind == JsonValueKind.Array)
+        var accumulator = new PrincipalAccumulator
         {
-            foreach (var item in userRoles.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.String)
-                    AddRole(roles, item.GetString());
-            }
-        }
+            UserId = ReadString(root, "userId") ?? ReadString(root, "sub"),
+            UserDetails = ReadString(root, "userDetails") ?? ReadString(root, "name"),
+            IdentityProvider = ReadString(root, "identityProvider")
+                ?? ReadString(root, "auth_typ")
+                ?? "aad",
+        };
+        ApplyUserRoles(root, accumulator);
+        ApplyClaims(root, accumulator);
+        ApplyFlatScopes(root, accumulator);
 
-        if (root.TryGetProperty("claims", out var claims) && claims.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var claim in claims.EnumerateArray())
-            {
-                if (claim.ValueKind != JsonValueKind.Object)
-                    continue;
-                var type = ReadString(claim, "typ") ?? ReadString(claim, "type");
-                var value = ReadString(claim, "val") ?? ReadString(claim, "value");
-                if (type is null || value is null)
-                    continue;
-
-                if (RoleClaimTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
-                    AddRole(roles, value);
-                if (HouseholdClaimTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
-                    AddIds(households, value);
-                if (ChronicleClaimTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
-                    AddIds(chronicles, value);
-                if (type.Equals("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier", StringComparison.OrdinalIgnoreCase)
-                    && string.IsNullOrWhiteSpace(userId))
-                    userId = value;
-                if (type.Equals("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name", StringComparison.OrdinalIgnoreCase)
-                    && string.IsNullOrWhiteSpace(userDetails))
-                    userDetails = value;
-            }
-        }
-
-        // Also accept flat household/chronicle claims on the SWA-style payload.
-        ReadIds(root, "householdId", households);
-        ReadIds(root, "householdIds", households);
-        ReadIds(root, "households", households);
-        ReadIds(root, "chronicleId", chronicles);
-        ReadIds(root, "chronicleIds", chronicles);
-        ReadIds(root, "chronicles", chronicles);
-
-        if (string.IsNullOrWhiteSpace(userId))
-            return null;
-        if (HasHeaderInjection(userId)
-            || HasHeaderInjection(userDetails)
-            || HasHeaderInjection(identityProvider))
+        if (string.IsNullOrWhiteSpace(accumulator.UserId)
+            || HasHeaderInjection(accumulator.UserId)
+            || HasHeaderInjection(accumulator.UserDetails)
+            || HasHeaderInjection(accumulator.IdentityProvider))
         {
             return null;
         }
 
         return new AuthenticatedPrincipal(
-            userId.Trim(),
-            string.IsNullOrWhiteSpace(userDetails) ? userId.Trim() : userDetails.Trim(),
-            roles,
-            households,
-            chronicles,
-            identityProvider,
+            accumulator.UserId.Trim(),
+            string.IsNullOrWhiteSpace(accumulator.UserDetails)
+                ? accumulator.UserId.Trim()
+                : accumulator.UserDetails.Trim(),
+            accumulator.Roles,
+            accumulator.Households,
+            accumulator.Chronicles,
+            accumulator.IdentityProvider,
             rawHeader);
+    }
+
+    private static void ApplyUserRoles(JsonElement root, PrincipalAccumulator accumulator)
+    {
+        if (!root.TryGetProperty("userRoles", out var userRoles)
+            || userRoles.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var item in userRoles.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+                AddRole(accumulator.Roles, item.GetString());
+        }
+    }
+
+    private static void ApplyClaims(JsonElement root, PrincipalAccumulator accumulator)
+    {
+        if (!root.TryGetProperty("claims", out var claims)
+            || claims.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var claim in claims.EnumerateArray())
+        {
+            if (claim.ValueKind != JsonValueKind.Object)
+                continue;
+            var type = ReadString(claim, "typ") ?? ReadString(claim, "type");
+            var value = ReadString(claim, "val") ?? ReadString(claim, "value");
+            if (type is null || value is null)
+                continue;
+            ApplyClaim(accumulator, type, value);
+        }
+    }
+
+    private static void ApplyClaim(PrincipalAccumulator accumulator, string type, string value)
+    {
+        if (RoleClaimTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
+        {
+            AddRole(accumulator.Roles, value);
+        }
+        else if (HouseholdClaimTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
+        {
+            AddIds(accumulator.Households, value);
+        }
+        else if (ChronicleClaimTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
+        {
+            AddIds(accumulator.Chronicles, value);
+        }
+        else if (type.Equals(NameIdentifierClaimType, StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrWhiteSpace(accumulator.UserId))
+        {
+            accumulator.UserId = value;
+        }
+        else if (type.Equals(NameClaimType, StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrWhiteSpace(accumulator.UserDetails))
+        {
+            accumulator.UserDetails = value;
+        }
+    }
+
+    private static void ApplyFlatScopes(JsonElement root, PrincipalAccumulator accumulator)
+    {
+        ReadIds(root, "householdId", accumulator.Households);
+        ReadIds(root, "householdIds", accumulator.Households);
+        ReadIds(root, "households", accumulator.Households);
+        ReadIds(root, "chronicleId", accumulator.Chronicles);
+        ReadIds(root, "chronicleIds", accumulator.Chronicles);
+        ReadIds(root, "chronicles", accumulator.Chronicles);
     }
 
     /// <summary>

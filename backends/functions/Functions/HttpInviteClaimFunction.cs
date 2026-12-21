@@ -16,15 +16,9 @@ public sealed class HttpInviteClaimFunction(ILogger<HttpInviteClaimFunction> log
         CancellationToken cancellationToken)
     {
         var principal = PrincipalParser.ParseFromHeaders(name =>
-        {
-            foreach (var header in request.Headers)
-            {
-                if (header.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    return header.Value?.FirstOrDefault();
-            }
-
-            return null;
-        });
+            request.Headers
+                .FirstOrDefault(header => header.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
+                .Value?.FirstOrDefault());
         if (principal is null)
             return await WriteTextAsync(request, HttpStatusCode.Unauthorized, "Unauthorized", cancellationToken);
 

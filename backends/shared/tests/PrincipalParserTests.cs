@@ -6,6 +6,9 @@ namespace MemoryWell.Core.Tests;
 
 public sealed class PrincipalParserTests
 {
+    private static readonly string[] AuthenticatedOwnerRoles = ["authenticated", "Owner"];
+    private static readonly string[] OwnerRole = ["Owner"];
+
     [Fact]
     public void ParsesStaticWebAppClientPrincipal()
     {
@@ -14,7 +17,7 @@ public sealed class PrincipalParserTests
             identityProvider = "aad",
             userId = "user-1",
             userDetails = "alice@example.com",
-            userRoles = new[] { "authenticated", "Owner" },
+            userRoles = AuthenticatedOwnerRoles,
         });
 
         var principal = PrincipalParser.ParseEncoded(encoded);
@@ -65,7 +68,7 @@ public sealed class PrincipalParserTests
         {
             userId = "user\nforged",
             userDetails = "Alice",
-            userRoles = new[] { "Owner" },
+            userRoles = OwnerRole,
         })));
     }
 
