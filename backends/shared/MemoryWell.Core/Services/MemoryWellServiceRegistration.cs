@@ -21,23 +21,11 @@ public static class MemoryWellServiceRegistration
         services.AddSingleton<IEventPublisher, NullEventPublisher>();
 
         services.AddSingleton<IMemoryStore>(sp =>
-            memoryStoreFactory is not null
-                ? memoryStoreFactory(sp)
-                : CosmosConfiguration.IsConfigured(configuration)
-                    ? new CosmosMemoryStore(configuration)
-                    : new InMemoryMemoryStore());
+            CreateMemoryStore(sp, configuration, memoryStoreFactory));
         services.AddSingleton<IDocumentStore>(sp =>
-            documentStoreFactory is not null
-                ? documentStoreFactory(sp)
-                : CosmosConfiguration.IsConfigured(configuration)
-                    ? new CosmosDocumentStore(configuration)
-                    : new InMemoryDocumentStore());
+            CreateDocumentStore(sp, configuration, documentStoreFactory));
         services.AddSingleton<IMemoryMirror>(sp =>
-            mirrorFactory is not null
-                ? mirrorFactory(sp)
-                : string.IsNullOrWhiteSpace(configuration["POSTGRES_CONNECTION_STRING"])
-                    ? new InMemoryMemoryMirror()
-                    : new PostgresMemoryMirror(configuration));
+            CreateMemoryMirror(sp, configuration, mirrorFactory));
 
         services.AddSingleton<IMemoryRepository, MemoryRepository>();
         services.AddSingleton<IMemoryRetriever, RagMemoryRetriever>();
@@ -49,5 +37,41 @@ public static class MemoryWellServiceRegistration
         services.AddSingleton<GuardianMessageHandler>();
         services.AddSingleton<MemoryDigestHandler>();
         return services;
+    }
+
+    private static IMemoryStore CreateMemoryStore(
+        IServiceProvider services,
+        IConfiguration configuration,
+        Func<IServiceProvider, IMemoryStore>? factory)
+    {
+        if (factory is not null)
+            return factory(services);
+        return CosmosConfiguration.IsConfigured(configuration)
+            ? new CosmosMemoryStore(configuration)
+            : new InMemoryMemoryStore();
+    }
+
+    private static IDocumentStore CreateDocumentStore(
+        IServiceProvider services,
+        IConfiguration configuration,
+        Func<IServiceProvider, IDocumentStore>? factory)
+    {
+        if (factory is not null)
+            return factory(services);
+        return CosmosConfiguration.IsConfigured(configuration)
+            ? new CosmosDocumentStore(configuration)
+            : new InMemoryDocumentStore();
+    }
+
+    private static IMemoryMirror CreateMemoryMirror(
+        IServiceProvider services,
+        IConfiguration configuration,
+        Func<IServiceProvider, IMemoryMirror>? factory)
+    {
+        if (factory is not null)
+            return factory(services);
+        return string.IsNullOrWhiteSpace(configuration["POSTGRES_CONNECTION_STRING"])
+            ? new InMemoryMemoryMirror()
+            : new PostgresMemoryMirror(configuration);
     }
 }

@@ -64,24 +64,6 @@ public static class Rag
             cancellationToken);
     }
 
-    public static Task<IReadOnlyList<string>> RetrieveMemoriesAsync(
-        DbConnection connection,
-        string chronicleId,
-        string contributorId,
-        IReadOnlyList<float> embedding,
-        int topK = 5,
-        CancellationToken cancellationToken = default) =>
-        RetrieveAsync(connection, chronicleId, contributorId, embedding, topK, cancellationToken);
-
-    public static Task<IReadOnlyList<string>> SearchAsync(
-        DbConnection connection,
-        string chronicleId,
-        string contributorId,
-        IReadOnlyList<float> embedding,
-        int topK = 5,
-        CancellationToken cancellationToken = default) =>
-        RetrieveAsync(connection, chronicleId, contributorId, embedding, topK, cancellationToken);
-
     public static async Task<IReadOnlyList<string>> RetrieveByTextAsync(
         IMemoryRepository repository,
         IEmbeddingClient embeddingClient,
@@ -113,6 +95,24 @@ public static class Rag
             .Select(item => item.Content)
             .ToArray();
     }
+
+    public static Task<IReadOnlyList<string>> RetrieveMemoriesAsync(
+        DbConnection connection,
+        string chronicleId,
+        string contributorId,
+        IReadOnlyList<float> embedding,
+        int topK = 5,
+        CancellationToken cancellationToken = default) =>
+        RetrieveAsync(connection, chronicleId, contributorId, embedding, topK, cancellationToken);
+
+    public static Task<IReadOnlyList<string>> SearchAsync(
+        DbConnection connection,
+        string chronicleId,
+        string contributorId,
+        IReadOnlyList<float> embedding,
+        int topK = 5,
+        CancellationToken cancellationToken = default) =>
+        RetrieveAsync(connection, chronicleId, contributorId, embedding, topK, cancellationToken);
 
     public static double CosineSimilarity(
         IReadOnlyList<float> left,

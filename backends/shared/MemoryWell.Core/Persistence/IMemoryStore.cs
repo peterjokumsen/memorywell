@@ -120,14 +120,11 @@ public sealed class InMemoryMemoryMirror : IMemoryMirror
     private readonly Lock _gate = new();
     private readonly Dictionary<string, MemoryDocument> _items = new(StringComparer.Ordinal);
 
-    public IReadOnlyCollection<MemoryDocument> Documents
+    public IReadOnlyCollection<MemoryDocument> GetDocuments()
     {
-        get
+        lock (_gate)
         {
-            lock (_gate)
-            {
-                return _items.Values.ToArray();
-            }
+            return _items.Values.ToArray();
         }
     }
 

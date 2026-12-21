@@ -1,35 +1,9 @@
-using System.Security.Cryptography;
-using System.Text;
 using MemoryWell.Core.Agents;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace MemoryWell.Core.Persistence;
-
-public static class Uuid5
-{
-    // RFC 4122 URL namespace
-    private static readonly byte[] NamespaceUrl =
-    [
-        0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1,
-        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
-    ];
-
-    public static Guid Create(string name)
-    {
-        var nameBytes = Encoding.UTF8.GetBytes(name);
-        var input = new byte[NamespaceUrl.Length + nameBytes.Length];
-        Buffer.BlockCopy(NamespaceUrl, 0, input, 0, NamespaceUrl.Length);
-        Buffer.BlockCopy(nameBytes, 0, input, NamespaceUrl.Length, nameBytes.Length);
-        var hash = SHA1.HashData(input);
-        var bytes = new byte[16];
-        Array.Copy(hash, bytes, 16);
-        bytes[6] = (byte)((bytes[6] & 0x0f) | 0x50);
-        bytes[8] = (byte)((bytes[8] & 0x3f) | 0x80);
-        return new Guid(bytes);
-    }
-}
 
 public sealed class PostgresMemoryMirror : IMemoryMirror, IDisposable
 {
@@ -49,44 +23,14 @@ public sealed class PostgresMemoryMirror : IMemoryMirror, IDisposable
 
     private readonly NpgsqlDataSource? _dataSource;
     private readonly SemaphoreSlim _schemaGate = new(1, 1);
-    private bool _schemaReady;
+    private volatile bool _schemaReady;
 
     public PostgresMemoryMirror(IConfiguration configuration)
     {
         var connectionString = configuration["POSTGRES_CONNECTION_STRING"];
         if (!string.IsNullOrWhiteSpace(connectionString))
-            _dataSource = NpgsqlDataSource.Create(NormalizeConnectionString(connectionString));
+            _dataSource = NpgsqlDataSource.Create(PostgresConnectionString.Normalize(connectionString));
     }
-
-    /// <summary>
-    /// Bicep outputs the Postgres secret as a <c>postgresql://</c> URI (shared
-    /// with the Python-era tooling). Npgsql requires keyword/value form, so
-    /// convert URI credentials before creating the data source.
-    /// </summary>
-    public static string NormalizeConnectionString(string connectionString)
-    {
-        if (!connectionString.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
-            && !connectionString.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
-        {
-            return connectionString;
-        }
-
-        var uri = new Uri(connectionString);
-        var userInfo = uri.UserInfo.Split(':', 2);
-        var builder = new NpgsqlConnectionStringBuilder
-        {
-            Host = uri.Host,
-            Port = uri.IsDefaultPort ? 5432 : uri.Port,
-            Database = uri.AbsolutePath.TrimStart('/'),
-            Username = Uri.UnescapeDataString(userInfo[0]),
-            Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : "",
-            SslMode = SslMode.Require,
-        };
-        return builder.ConnectionString;
-    }
-
-    public static bool IsConfiguredConnectionString(string? connectionString) =>
-        !string.IsNullOrWhiteSpace(connectionString);
 
     public bool IsConfigured => _dataSource is not null;
 

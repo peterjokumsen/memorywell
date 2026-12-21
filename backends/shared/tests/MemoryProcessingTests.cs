@@ -58,7 +58,7 @@ public sealed class MemoryProcessingTests
             await _inner.UpsertAsync(memory, cancellationToken);
         }
 
-        public IReadOnlyCollection<MemoryDocument> Documents => _inner.Documents;
+        public IReadOnlyCollection<MemoryDocument> GetDocuments() => _inner.GetDocuments();
     }
 
     private sealed record Harness(
@@ -135,7 +135,7 @@ public sealed class MemoryProcessingTests
         var stored = await harness.Repository.GetAsync(saved.Id, "c1");
         Assert.NotNull(stored);
         Assert.Equal(saved.Id, stored!.Id);
-        Assert.Single(harness.Mirror.Documents);
+        Assert.Single(harness.Mirror.GetDocuments());
         Assert.Contains(harness.Events.Events, item => item.EventType == "memory.recorded");
     }
 
@@ -175,7 +175,7 @@ public sealed class MemoryProcessingTests
         await repository.SaveAsync(memory);
 
         Assert.Equal(3, mirror.Attempts);
-        Assert.Single(mirror.Documents);
+        Assert.Single(mirror.GetDocuments());
         Assert.Single(await store.ListAsync("c1"));
     }
 
@@ -393,8 +393,8 @@ public sealed class MemoryProcessingTests
     [Fact]
     public void PostgresUriConnectionStringIsConvertedForNpgsql()
     {
-        var normalized = PostgresMemoryMirror.NormalizeConnectionString(
-            "postgresql://user:p%40ss@pg.example.com:5432/memorywell?sslmode=require");
+        var normalized = PostgresConnectionString.Normalize(
+            "postgresql://user:p%40ss@pg.example.com:5432/memorywell?sslmode=verify-full");
         var builder = new Npgsql.NpgsqlConnectionStringBuilder(normalized);
 
         Assert.Equal("pg.example.com", builder.Host);
@@ -402,9 +402,26 @@ public sealed class MemoryProcessingTests
         Assert.Equal("memorywell", builder.Database);
         Assert.Equal("user", builder.Username);
         Assert.Equal("p@ss", builder.Password);
-        Assert.Equal(Npgsql.SslMode.Require, builder.SslMode);
+        Assert.Equal(Npgsql.SslMode.VerifyFull, builder.SslMode);
+        Assert.Equal(
+            Npgsql.SslMode.Require,
+            new Npgsql.NpgsqlConnectionStringBuilder(
+                PostgresConnectionString.Normalize("postgresql://user:pass@pg.example.com/db")).SslMode);
+        Assert.Equal(
+            Npgsql.SslMode.Disable,
+            new Npgsql.NpgsqlConnectionStringBuilder(
+                PostgresConnectionString.Normalize("postgresql://user:pass@pg.example.com/db?sslmode=disable")).SslMode);
         Assert.Equal(
             "Host=localhost;Database=memorywell",
-            PostgresMemoryMirror.NormalizeConnectionString("Host=localhost;Database=memorywell"));
+            PostgresConnectionString.Normalize("Host=localhost;Database=memorywell"));
+    }
+
+    [Fact]
+    public void Uuid5MatchesRfc4122KnownVector()
+    {
+        // Matches tools/memwell-cli/internal/ids.UUID5(NamespaceURL, "memory-1").
+        Assert.Equal(
+            Guid.Parse("3795b8da-2477-5df6-aef3-4d9aaee568b3"),
+            Uuid5.Create("memory-1"));
     }
 }

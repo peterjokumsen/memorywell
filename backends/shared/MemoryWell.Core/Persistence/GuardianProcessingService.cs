@@ -20,6 +20,8 @@ public sealed class GuardianProcessingService(
     IChatCompletionClient chatClient,
     IEventPublisher events)
 {
+    private const string HouseholdIdField = "householdId";
+
     public async Task<MemoryDocument> ProcessAsync(
         MemoryDocument memory,
         CancellationToken cancellationToken = default)
@@ -38,7 +40,7 @@ public sealed class GuardianProcessingService(
             var flagDocument = new JObject
             {
                 ["id"] = flagId,
-                ["householdId"] = memory.HouseholdId,
+                [HouseholdIdField] = memory.HouseholdId,
                 ["chronicleId"] = memory.ChronicleId,
                 ["contributorId"] = memory.ContributorId,
                 ["memoryId"] = memory.Id,
@@ -145,7 +147,7 @@ public sealed class GuardianProcessingService(
         {
             contributors = await documents.ListAsync(
                 "contributors",
-                new Dictionary<string, string> { ["householdId"] = memory.HouseholdId },
+                new Dictionary<string, string> { [HouseholdIdField] = memory.HouseholdId },
                 cancellationToken);
         }
 
@@ -173,7 +175,7 @@ public sealed class GuardianProcessingService(
             var flagDocument = new JObject
             {
                 ["id"] = flagId,
-                ["householdId"] = memory.HouseholdId,
+                [HouseholdIdField] = memory.HouseholdId,
                 ["chronicleId"] = memory.ChronicleId,
                 ["contributorId"] = memory.ContributorId,
                 ["memoryId"] = memory.Id,
@@ -211,7 +213,7 @@ public sealed class GuardianProcessingService(
         var history = new JObject
         {
             ["id"] = historyId,
-            ["householdId"] = memory.HouseholdId,
+            [HouseholdIdField] = memory.HouseholdId,
             ["chronicleId"] = memory.ChronicleId,
             ["contributorId"] = memory.ContributorId,
             ["previousAlias"] = ownCurrent,

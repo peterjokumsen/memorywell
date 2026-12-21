@@ -61,6 +61,7 @@ const (
 	outputFoundationAppInsightsConnectionString = "foundation.appInsightsConnectionString"
 	outputDatabasesCosmosAccountEndpoint        = "databases.cosmosAccountEndpoint"
 	outputDatabasesCosmosDatabaseName           = "databases.cosmosDatabaseName"
+	outputDatabasesKeyVaultUri                  = "databases.keyVaultUri"
 	deploymentModeContainerApps                 = "container-apps"
 	stepProvisionDatabases                      = "provision-databases"
 	stepProvisionFunctions                      = "provision-functions"

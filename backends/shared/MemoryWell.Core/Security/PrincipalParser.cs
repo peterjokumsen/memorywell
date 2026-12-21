@@ -6,7 +6,9 @@ namespace MemoryWell.Core.Security;
 /// Parses the headers written by Azure Static Web Apps / App Service Easy Auth
 /// into a domain principal. Both the SWA client-principal shape
 /// (<c>{userId,userDetails,userRoles}</c>) and the Easy Auth claim shape
-/// (<c>{claims:[{typ,val}]}</c>) are accepted.
+/// (<c>{claims:[{typ,val}]}</c>) are accepted. The header is unsigned and is
+/// only trusted when edge authentication (SWA/Easy Auth/Container Apps)
+/// overwrites client-supplied values.
 /// </summary>
 public static class PrincipalParser
 {
@@ -299,7 +301,7 @@ public static class PrincipalParser
             }
             catch (JsonException)
             {
-                // Fall through to delimiter splitting; a non-JSON claim is still usable.
+                return;
             }
         }
 

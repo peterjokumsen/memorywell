@@ -8,6 +8,9 @@ public sealed class PrincipalParserTests
 {
     private static readonly string[] AuthenticatedOwnerRoles = ["authenticated", "Owner"];
     private static readonly string[] OwnerRole = ["Owner"];
+    private static readonly string[] HouseholdScopeIds = ["h1", "h2"];
+    private static readonly string[] ChronicleScopeIds = ["c1", "c2"];
+    private static readonly object[] MixedRoleValues = ["authenticated", "Observer", 42];
 
     [Fact]
     public void ParsesStaticWebAppClientPrincipal()
@@ -63,9 +66,9 @@ public sealed class PrincipalParserTests
         {
             userId = "user-4",
             userDetails = "Dana",
-            userRoles = new object[] { "authenticated", "Observer", 42 },
-            households = new[] { "h1", "h2" },
-            chronicleIds = new[] { "c1", "c2" },
+            userRoles = MixedRoleValues,
+            households = HouseholdScopeIds,
+            chronicleIds = ChronicleScopeIds,
         });
 
         var principal = PrincipalParser.ParseFromHeaderDictionary(
@@ -100,7 +103,7 @@ public sealed class PrincipalParserTests
         Assert.Equal("Erin", principal.UserDetails);
         Assert.Contains("c1", principal.ChronicleIds);
         Assert.Contains("c2", principal.ChronicleIds);
-        Assert.Contains("[not-json", principal.HouseholdIds);
+        Assert.Empty(principal.HouseholdIds);
         Assert.True(principal.IsOwner);
     }
 
