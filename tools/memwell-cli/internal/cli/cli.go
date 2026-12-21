@@ -29,17 +29,20 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/verifyseed"
 )
 
+const dryRunFlag = "dry-run"
+
 // RunContext is the explicitly constructed dependency set for one invocation.
 type RunContext struct {
-	Config  config.Config
-	Logger  *log.Logger
-	Az      az.Runner
-	Stdout  io.Writer
-	Stderr  io.Writer
-	Stdin   io.Reader
-	DryRun  bool
-	Yes     bool
-	Version string
+	Config        config.Config
+	Logger        *log.Logger
+	Az            az.Runner
+	ReleaseRunner release.Runner
+	Stdout        io.Writer
+	Stderr        io.Writer
+	Stdin         io.Reader
+	DryRun        bool
+	Yes           bool
+	Version       string
 	// LookPath checks executable availability; nil defaults to az.Which.
 	LookPath func(string) bool
 }
@@ -250,7 +253,7 @@ func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
 	ignoreCache := fs.Bool("ignore-cache", false, "ignore cached publish results")
 	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached publish results")
 	clearCache := fs.Bool("clear-cache", false, "delete the publish cache first")
-	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
+	dryRun := fs.Bool(dryRunFlag, false, "mock mutating commands")
 	positional, code := parseInterspersed(fs, args)
 	if code >= 0 {
 		return code
@@ -316,7 +319,7 @@ func releaseCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.SetOutput(rc.Stderr)
 	baseSHA := fs.String("base-sha", "", "commit before the merged release PR")
 	headSHA := fs.String("head-sha", "", "merged release commit")
-	dryRun := fs.Bool("dry-run", false, "show tags and releases without creating them")
+	dryRun := fs.Bool(dryRunFlag, false, "show tags and releases without creating them")
 	if code := parseFlags(fs, args[1:]); code >= 0 {
 		return code
 	}
@@ -338,6 +341,7 @@ func releaseCommand(ctx context.Context, rc *RunContext, args []string) int {
 		HeadSHA: *headSHA,
 		DryRun:  *dryRun || rc.DryRun,
 		Out:     rc.Stdout,
+		Runner:  rc.ReleaseRunner,
 	}); err != nil {
 		rc.Logger.Error(err.Error())
 		return 1
@@ -466,7 +470,7 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.BoolVar(yes, "non-interactive", false, "skip destructive-change confirmations")
 	fs.BoolVar(yes, "ci", false, "skip destructive-change confirmations")
 	clearCache := fs.Bool("clear-cache", false, "delete provision and publish caches first")
-	dryRun := fs.Bool("dry-run", false, "mock mutating commands")
+	dryRun := fs.Bool(dryRunFlag, false, "mock mutating commands")
 	positional, code := parseInterspersed(fs, args)
 	if code >= 0 {
 		return code

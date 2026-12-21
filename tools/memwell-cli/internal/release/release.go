@@ -14,6 +14,11 @@ import (
 	"strings"
 )
 
+const (
+	gitRevParseCommand = "rev-parse"
+	commitObjectSuffix = "^{commit}"
+)
+
 // Command describes one external process invocation.
 type Command struct {
 	Name  string
@@ -88,11 +93,11 @@ func Publish(ctx context.Context, opts Options) error {
 		opts.Runner = execRunner{}
 	}
 
-	baseSHA, err := output(ctx, opts, "git", "rev-parse", "--verify", opts.BaseSHA+"^{commit}")
+	baseSHA, err := resolveCommit(ctx, opts, opts.BaseSHA)
 	if err != nil {
 		return err
 	}
-	headSHA, err := output(ctx, opts, "git", "rev-parse", "--verify", opts.HeadSHA+"^{commit}")
+	headSHA, err := resolveCommit(ctx, opts, opts.HeadSHA)
 	if err != nil {
 		return err
 	}
@@ -286,7 +291,7 @@ func publishTagAndRelease(ctx context.Context, opts Options, tag, headSHA, notes
 	}
 	localExists := strings.TrimSpace(localTag) != ""
 	if localExists {
-		localTarget, err := output(ctx, opts, "git", "rev-parse", tag+"^{commit}")
+		localTarget, err := resolveCommit(ctx, opts, tag)
 		if err != nil {
 			return err
 		}
@@ -387,6 +392,10 @@ func output(ctx context.Context, opts Options, name string, args ...string) (str
 		return "", commandError(name, args, result)
 	}
 	return result.Stdout, nil
+}
+
+func resolveCommit(ctx context.Context, opts Options, revision string) (string, error) {
+	return output(ctx, opts, "git", gitRevParseCommand, "--verify", revision+commitObjectSuffix)
 }
 
 func run(ctx context.Context, opts Options, name string, args ...string) error {

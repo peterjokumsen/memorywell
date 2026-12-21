@@ -14,6 +14,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/release"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/validate"
 )
 
@@ -134,6 +135,57 @@ func TestReleasePublishRejectsPositionalArguments(t *testing.T) {
 	}
 }
 
+func TestReleasePublishHelp(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"release", "publish", "--help"}); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "base-sha") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestReleasePublishRunsInDryRunMode(t *testing.T) {
+	rc, stdout, _ := newRunContext(t)
+	rc.ReleaseRunner = releaseRunnerFunc(func(_ context.Context, command release.Command) release.Result {
+		switch command.Name {
+		case "git":
+			return release.Result{Stdout: strings.TrimSuffix(command.Args[2], "^{commit}") + "\n"}
+		case "pnpm":
+			return release.Result{Stdout: `{"graph":{"nodes":{}}}`}
+		default:
+			return release.Result{ExitCode: 1, Stderr: "unexpected command"}
+		}
+	})
+
+	code := Run(context.Background(), rc, []string{
+		"release", "publish", "--base-sha", "base", "--head-sha", "head", "--dry-run",
+	})
+	if code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stdout.String(), "No project versions changed") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestReleasePublishReturnsPublisherError(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	rc.ReleaseRunner = releaseRunnerFunc(func(context.Context, release.Command) release.Result {
+		return release.Result{ExitCode: 1, Stderr: "invalid revision"}
+	})
+
+	code := Run(context.Background(), rc, []string{
+		"release", "publish", "--base-sha", "base", "--head-sha", "head", "--dry-run",
+	})
+	if code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "invalid revision") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
 func TestCostCommand(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
 	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
@@ -148,6 +200,12 @@ func TestCostCommand(t *testing.T) {
 	if !strings.Contains(stderr.String(), "$2.50") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
+}
+
+type releaseRunnerFunc func(context.Context, release.Command) release.Result
+
+func (run releaseRunnerFunc) Run(ctx context.Context, command release.Command) release.Result {
+	return run(ctx, command)
 }
 
 func TestClearCacheCommand(t *testing.T) {
