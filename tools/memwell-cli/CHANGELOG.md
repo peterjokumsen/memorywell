@@ -1,3 +1,14 @@
+## 0.1.7 (2026-12-21)
+
+### 🚀 Features
+
+- **web:** add screenshot report gallery and Pages publishing ([#219](https://github.com/peterjokumsen/memorywell/pull/219), [#216](https://github.com/peterjokumsen/memorywell/issues/216))
+- **functions:** implement real Event Grid handlers and authenticated subscriptions ([#210](https://github.com/peterjokumsen/memorywell/pull/210), [#102](https://github.com/peterjokumsen/memorywell/issues/102))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.6 (2026-12-21)
 
 ### 🚀 Features
