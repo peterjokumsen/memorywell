@@ -79,11 +79,14 @@ attachments, or browse `dist/.playwright/screenshots/` directly. To compare a
 local run with another screenshot directory:
 
 ```sh
-node libs/web-lib-e2e/scripts/compare-web-screenshots.mjs \
+./tools/shims/memwell visual-diff compare \
   --current dist/.playwright/screenshots \
   --baseline /path/to/baseline/screenshots \
   --output dist/.playwright/visual-diff
 ```
+
+`visual-diff` is implemented in `tools/memwell-cli/internal/visualdiff`; the
+shim builds the CLI on first use when Go is installed.
 
 Comparison runs after PR and nightly screenshot capture against the latest
 successful screenshot artifact from `main`/nightly (the `nightly-web-screenshots`

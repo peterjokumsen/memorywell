@@ -506,6 +506,66 @@ func TestNewAzureRunner(t *testing.T) {
 	}
 }
 
+func TestVisualDiffCommand(t *testing.T) {
+	if code := Run(context.Background(), mustRunContext(t), []string{"visual-diff"}); code != 2 {
+		t.Fatalf("missing subcommand code = %d", code)
+	}
+	if code := Run(context.Background(), mustRunContext(t), []string{"visual-diff", "bogus"}); code != 2 {
+		t.Fatalf("unknown subcommand code = %d", code)
+	}
+	if code := Run(context.Background(), mustRunContext(t), []string{"visual-diff", "compare", "--help"}); code != 0 {
+		t.Fatalf("compare help code = %d", code)
+	}
+	if code := Run(context.Background(), mustRunContext(t), []string{"visual-diff", "summary"}); code != 2 {
+		t.Fatalf("missing results code = %d", code)
+	}
+
+	root := t.TempDir()
+	output := filepath.Join(root, "diff")
+	resultsFile := filepath.Join(output, "results.json")
+	rc, stdout, _ := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"visual-diff", "compare",
+		"--current", filepath.Join(root, "missing-current"),
+		"--baseline", filepath.Join(root, "missing-baseline"),
+		"--output", output,
+		"--results", resultsFile,
+		"--baseline-label", "unit baseline",
+	}); code != 0 {
+		t.Fatalf("compare code = %d", code)
+	}
+	if !strings.Contains(stdout.String(), "Visual comparison complete: 0 changed") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+
+	rc, stdout, _ = newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"visual-diff", "summary", "--results", resultsFile, "--report-url", "https://example.test/report",
+	}); code != 0 {
+		t.Fatalf("summary code = %d", code)
+	}
+	if !strings.Contains(stdout.String(), "Visual screenshot comparison") ||
+		!strings.Contains(stdout.String(), "https://example.test/report") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"visual-diff", "summary", "--results", filepath.Join(root, "missing.json"),
+	}); code != 1 {
+		t.Fatalf("missing results code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "no such file") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func mustRunContext(t *testing.T) *RunContext {
+	t.Helper()
+	rc, _, _ := newRunContext(t)
+	return rc
+}
+
 func TestRunWithGlobalFlags(t *testing.T) {
 	rc, stdout, _ := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{"--dry-run", "--verbose", "version"}); code != 0 {

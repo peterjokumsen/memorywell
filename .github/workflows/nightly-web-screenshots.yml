@@ -1,7 +1,8 @@
 name: nightly-web-screenshots
 
 # Nightly (and manually dispatched) web E2E + responsive screenshot capture.
-# Intentionally runs only web setup/E2E work, without .NET, Go, or Bicep jobs.
+# Intentionally runs only web setup/E2E work plus the screenshot-diff CLI,
+# without running .NET, Go test/lint, or Bicep jobs.
 on:
   schedule:
     - cron: '0 3 * * *'
@@ -27,6 +28,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - uses: ./.github/actions/setup-workspace
+        with:
+          go: true
+
+      - name: Build MemoryWell CLI
+        run: pnpm exec nx build memwell-cli
 
       - name: Cache Playwright browsers
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -121,7 +127,7 @@ jobs:
           BASELINE_LABEL: ${{ steps.screenshot-baseline.outputs.source }}
         run: |
           set -euo pipefail
-          node libs/web-lib-e2e/scripts/compare-web-screenshots.mjs \
+          ./tools/shims/memwell visual-diff compare \
             --current dist/.playwright/screenshots \
             --baseline dist/.playwright/baseline-screenshots \
             --output dist/.playwright/visual-diff \
@@ -144,8 +150,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -f dist/.playwright/visual-diff/results.json ]]; then
-            node libs/web-lib-e2e/scripts/compare-web-screenshots.mjs \
-              --append-summary dist/.playwright/visual-diff/results.json \
+            ./tools/shims/memwell visual-diff summary \
+              --results dist/.playwright/visual-diff/results.json \
               --report-url "$REPORT_URL" \
               --summary-file "$GITHUB_STEP_SUMMARY"
           fi
