@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -450,4 +451,37 @@ func mutatesTags(args []string) bool {
 		return false
 	}
 	return args[0] == "push" || (args[0] == "tag" && (len(args) < 2 || args[1] != "--list"))
+}
+
+func TestExecRunnerRunCapturesOutputAndStdin(t *testing.T) {
+	result := (execRunner{}).Run(context.Background(), Command{
+		Name:  "sh",
+		Args:  []string{"-c", "cat; printf stderr >&2"},
+		Stdin: []byte("stdin"),
+	})
+
+	if result.ExitCode != 0 || result.Stdout != "stdin" || result.Stderr != "stderr" {
+		t.Fatalf("Run() = %#v", result)
+	}
+}
+
+func TestExecRunnerRunReturnsProcessExitCode(t *testing.T) {
+	result := (execRunner{}).Run(context.Background(), Command{
+		Name: "sh",
+		Args: []string{"-c", "printf stdout; printf stderr >&2; exit 7"},
+	})
+
+	if result.ExitCode != 7 || result.Stdout != "stdout" || result.Stderr != "stderr" {
+		t.Fatalf("Run() = %#v", result)
+	}
+}
+
+func TestExecRunnerRunReportsProcessStartError(t *testing.T) {
+	result := (execRunner{}).Run(context.Background(), Command{
+		Name: filepath.Join(t.TempDir(), "missing-command"),
+	})
+
+	if result.ExitCode != 1 || !strings.Contains(result.Stderr, "missing-command") {
+		t.Fatalf("Run() = %#v", result)
+	}
 }
