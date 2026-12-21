@@ -1,3 +1,13 @@
+## 0.1.8 (2026-12-21)
+
+### 🚀 Features
+
+- **events:** publish domain events and provision Event Grid publisher access ([#208](https://github.com/peterjokumsen/memorywell/pull/208), [#104](https://github.com/peterjokumsen/memorywell/issues/104))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.7 (2026-12-21)
 
 ### 🚀 Features
