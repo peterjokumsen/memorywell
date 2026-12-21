@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
-using MemoryWell.Api.Agents;
 using MemoryWell.Api.Services;
+using MemoryWell.Core.Agents;
 
 namespace MemoryWell.Api.Endpoints;
 
@@ -16,7 +16,7 @@ public sealed record PromptRequest
     public string? Alias { get; init; }
 
     [JsonPropertyName("persona")]
-    public string Persona { get; init; } = Agents.Persona.DefaultName;
+    public string Persona { get; init; } = MemoryWell.Core.Agents.Persona.DefaultName;
 
     [JsonPropertyName("mode")]
     public string Mode { get; init; } = "checkin";
@@ -51,6 +51,7 @@ public static class AgentEndpoints
     private static async Task<IResult> CreatePrompt(
         PromptRequest request,
         HttpContext context,
+        PromptContextService promptContextService,
         IChatCompletionClient completionClient,
         CancellationToken cancellationToken)
     {
@@ -81,6 +82,7 @@ public static class AgentEndpoints
             request.Memories,
             request.Mode,
             request.NewMemory);
+        promptContext = await promptContextService.EnrichAsync(promptContext, cancellationToken);
         var question = await Prompter.GenerateQuestionAsync(promptContext, completionClient, cancellationToken);
         return TypedResults.Ok(new PromptResponse(question));
     }

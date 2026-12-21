@@ -1,7 +1,6 @@
 using System.Text.Json;
-using MemoryWell.Api.Services;
 
-namespace MemoryWell.Api.Agents;
+namespace MemoryWell.Core.Agents;
 
 public sealed record GuardianScore(
     double Safety = 0,
@@ -14,7 +13,7 @@ public sealed record GuardianScore(
         Safety >= 0.7 || Sensitivity >= 0.7 || Duplicate >= 0.8 || Quality < 0.3;
 }
 
-public sealed record GuardianFlag(string MemoryId, string Reason, double Score, string Status = "open");
+public sealed record GuardianFlag(string MemoryId, string Reason, double Score, string Status = "pending");
 
 public static class Guardian
 {

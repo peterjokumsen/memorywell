@@ -1,9 +1,7 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
-using MemoryWell.Api.Services;
 
-namespace MemoryWell.Api.Agents;
+namespace MemoryWell.Core.Agents;
 
 public sealed record CuratedMemory(
     string ChronicleId,
@@ -57,22 +55,6 @@ public sealed record CuratedMemory(
     }
 }
 
-public sealed class CuratorStore
-{
-    private readonly ConcurrentDictionary<string, CuratedMemory> _memories = new(StringComparer.Ordinal);
-
-    public CuratedMemory Write(CuratedMemory memory) =>
-        _memories.GetOrAdd(MemoryKey(memory), memory);
-
-    public IReadOnlyList<CuratedMemory> List(string chronicleId) =>
-        _memories.Values.Where(memory => memory.ChronicleId == chronicleId).ToArray();
-
-    public static string MemoryKey(CuratedMemory memory) =>
-        $"{memory.ChronicleId}|{memory.ContributorId}|{memory.Text}";
-
-    public static IReadOnlyList<float> GenerateEmbedding(string text) => [];
-}
-
 public static class Curator
 {
     public const string ExtractionSystem =
@@ -99,5 +81,21 @@ public static class Curator
             true,
             cancellationToken);
         return ParseExtraction(json);
+    }
+
+    public static async Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
+        string text,
+        IEmbeddingClient embeddingClient,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(embeddingClient);
+        var embedding = await embeddingClient.GenerateEmbeddingAsync(text, cancellationToken);
+        if (embedding.Count != EmbeddingDimensions.Size)
+        {
+            throw new InvalidOperationException(
+                $"Embedding must contain {EmbeddingDimensions.Size} dimensions, got {embedding.Count}.");
+        }
+
+        return embedding;
     }
 }

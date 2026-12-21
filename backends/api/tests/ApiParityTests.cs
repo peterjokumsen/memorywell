@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using MemoryWell.Api.Agents;
+using MemoryWell.Core.Agents;
 using MemoryWell.Api.Services;
 using MemoryWell.Core.Security;
 using Microsoft.AspNetCore.Http;
@@ -21,7 +21,10 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     {
         _unauthenticatedFactory = factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
-                services.AddSingleton<IChatCompletionClient, StubChatCompletionClient>()));
+            {
+                services.AddSingleton<IChatCompletionClient, StubChatCompletionClient>();
+                services.AddSingleton<IEmbeddingClient, StubEmbeddingClient>();
+            }));
         _factory = _unauthenticatedFactory.WithWebHostBuilder(builder =>
             builder.UseSetting("CORS_ALLOWED_ORIGINS", "https://family.example"));
     }
@@ -262,7 +265,9 @@ public sealed class StubChatCompletionClient : IChatCompletionClient
         if (jsonObject)
         {
             return Task.FromResult(
-                """{"topic":"family","milestone":null,"date":null,"aliasChangeRequested":false,"requestedAlias":null}""");
+                messages.Count > 0 && messages[0].Content.Contains("score", StringComparison.OrdinalIgnoreCase)
+                    ? """{"safety":0,"sensitivity":0,"quality":1,"duplicate":0,"reasons":[]}"""
+                    : """{"topic":"family","milestone":null,"date":null,"aliasChangeRequested":false,"requestedAlias":null}""");
         }
 
         return Task.FromResult("How are you?");
@@ -279,4 +284,17 @@ public sealed class StubUpstreamProxy : IUpstreamProxy
         CancellationToken cancellationToken,
         QueryString? queryOverride = null) =>
         Task.FromResult(Results.Ok(new { destination, path, method = method.Method }));
+}
+
+public sealed class StubEmbeddingClient : IEmbeddingClient
+{
+    public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        var embedding = new float[EmbeddingDimensions.Size];
+        embedding[0] = text.Length + 1;
+        embedding[1] = 1;
+        return Task.FromResult<IReadOnlyList<float>>(embedding);
+    }
 }

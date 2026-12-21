@@ -1,4 +1,4 @@
-namespace MemoryWell.Api.Agents;
+namespace MemoryWell.Core.Agents;
 
 public static class Persona
 {

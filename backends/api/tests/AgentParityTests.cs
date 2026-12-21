@@ -1,5 +1,6 @@
 using System.Data.Common;
-using MemoryWell.Api.Agents;
+using MemoryWell.Core.Agents;
+using MemoryWell.Core.Persistence;
 
 namespace MemoryWell.Api.Tests;
 
@@ -65,17 +66,34 @@ public sealed class AgentParityTests
     }
 
     [Fact]
-    public void CuratorMemoryKeyAndIdempotentStoreMatchPythonBehavior()
+    public async Task InMemoryMemoryStoreUpsertsByIdAndFiltersByChronicle()
     {
-        var first = CuratedMemory.FromExtraction("c1", "u1", "text", "Nana", new Dictionary<string, object?>());
-        var second = CuratedMemory.FromExtraction("c1", "u1", "text", "Nana", new Dictionary<string, object?>());
-        var store = new CuratorStore();
+        var store = new InMemoryMemoryStore();
+        var memory = new MemoryDocument
+        {
+            Id = "m1",
+            ChronicleId = "c1",
+            ContributorId = "u1",
+            Text = "text",
+            Body = "text",
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
 
-        Assert.Equal("c1|u1|text", CuratorStore.MemoryKey(first));
-        Assert.Same(first, store.Write(first));
-        Assert.Same(first, store.Write(second));
-        Assert.Single(store.List("c1"));
-        Assert.Empty(store.List("other"));
+        await store.UpsertAsync(memory);
+        await store.UpsertAsync(new MemoryDocument
+        {
+            Id = "m1",
+            ChronicleId = "c1",
+            ContributorId = "u1",
+            Text = "updated",
+            Body = "updated",
+            CreatedAt = memory.CreatedAt,
+        });
+
+        var listed = await store.ListAsync("c1");
+        Assert.Single(listed);
+        Assert.Equal("updated", listed[0].Text);
+        Assert.Empty(await store.ListAsync("other"));
     }
 
     [Fact]

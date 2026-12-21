@@ -1,7 +1,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
-using MemoryWell.Api.Agents;
 using MemoryWell.Api.Services;
+using MemoryWell.Core.Persistence;
 
 namespace MemoryWell.Api.Endpoints;
 
@@ -31,11 +31,11 @@ public sealed record MemoryResponse(
     [property: JsonPropertyName("alias_change_requested")] bool AliasChangeRequested,
     [property: JsonPropertyName("requested_alias")] string? RequestedAlias)
 {
-    public static MemoryResponse From(CuratedMemory memory) =>
+    public static MemoryResponse From(MemoryDocument memory) =>
         new(
             memory.ChronicleId,
             memory.ContributorId,
-            memory.Text,
+            memory.Content,
             memory.Topic,
             memory.Milestone,
             memory.Date,
@@ -59,8 +59,7 @@ public static class MemoryEndpoints
     private static async Task<IResult> RecordMemory(
         MemoryRequest request,
         HttpContext context,
-        CuratorStore store,
-        IChatCompletionClient completionClient,
+        IMemoryWriter memoryWriter,
         CancellationToken cancellationToken)
     {
         if (!ApiAuthorization.CanWrite(context))
@@ -78,21 +77,25 @@ public static class MemoryEndpoints
                 statusCode: StatusCodes.Status422UnprocessableEntity);
         }
 
-        var memory = CuratedMemory.FromExtraction(
-            request.ChronicleId,
-            request.ContributorId,
-            request.Text,
-            request.Alias,
-            await Curator.ExtractMetadataAsync(request.Text, completionClient, cancellationToken));
-        memory = memory with { Embedding = CuratorStore.GenerateEmbedding(memory.Text) };
-        var written = store.Write(memory);
+        var written = await memoryWriter.ProcessAsync(
+            new MemoryWriteRequest(
+                request.ChronicleId,
+                request.ContributorId,
+                request.Alias,
+                request.Text),
+            cancellationToken);
         return TypedResults.Ok(MemoryResponse.From(written));
     }
 
-    private static IResult ListMemories(string chronicleId, HttpContext context, CuratorStore store)
+    private static async Task<IResult> ListMemories(
+        string chronicleId,
+        HttpContext context,
+        IMemoryRepository repository,
+        CancellationToken cancellationToken)
     {
         if (!ApiAuthorization.CanAccessChronicle(context, chronicleId))
             return PrincipalContextExtensions.Forbidden();
-        return TypedResults.Ok(store.List(chronicleId).Select(MemoryResponse.From).ToArray());
+        var memories = await repository.ListAsync(chronicleId, cancellationToken);
+        return TypedResults.Ok(memories.Select(MemoryResponse.From).ToArray());
     }
 }
