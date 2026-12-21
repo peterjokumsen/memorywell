@@ -1,3 +1,13 @@
+## 0.1.2 (2026-12-21)
+
+### 🚀 Features
+
+- **release:** list updated projects in PR body ([#193](https://github.com/peterjokumsen/memorywell/pull/193), [#192](https://github.com/peterjokumsen/memorywell/issues/192))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.1 (2026-12-21)
 
 ### 🩹 Fixes
