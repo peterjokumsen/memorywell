@@ -32,13 +32,17 @@ if ((${#FIRST_RELEASE_PROJECTS[@]})); then
   pnpm exec nx release 0.1.0 \
     --first-release \
     --projects="$FIRST_RELEASE_FILTER" \
+    --git-push=false \
     "${DRY_RUN[@]}"
 fi
 
 if ((${#RELEASED_PROJECTS[@]})); then
   RELEASED_FILTER=$(IFS=,; printf '%s' "${RELEASED_PROJECTS[*]}")
   echo "Running conventional releases for: ${RELEASED_PROJECTS[*]}"
-  pnpm exec nx release --projects="$RELEASED_FILTER" "${DRY_RUN[@]}"
+  pnpm exec nx release \
+    --projects="$RELEASED_FILTER" \
+    --git-push=false \
+    "${DRY_RUN[@]}"
 fi
 
 if ((${#FIRST_RELEASE_PROJECTS[@]} == 0 && ${#RELEASED_PROJECTS[@]} == 0)); then

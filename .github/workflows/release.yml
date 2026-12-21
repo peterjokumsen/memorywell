@@ -1,10 +1,12 @@
 name: release
 
 # Automates semantic versioning and GitHub releases with Nx Release.
-# Previews releases on pull requests and publishes releases from main.
+# Previews releases on pull requests and batches releasable changes on main
+# into a single release/next pull request.
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [main]
   workflow_dispatch:
@@ -25,7 +27,9 @@ concurrency:
 jobs:
   preview:
     name: Preview Nx Release
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs['dry-run'])
+    if: >-
+      (github.event_name == 'pull_request' && github.event.action != 'closed') ||
+      (github.event_name == 'workflow_dispatch' && inputs['dry-run'])
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -53,16 +57,23 @@ jobs:
       !startsWith(github.event.head_commit.message, 'chore(release): automated version bumps and changelogs')) ||
       (github.event_name == 'workflow_dispatch' && !inputs['dry-run'])
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: write
-      pull-requests: write
+    timeout-minutes: 30
 
     steps:
+      # The GitHub App token drives branch pushes, PR creation/editing, and
+      # auto-merge so the eventual merge emits a normal push event for publish.
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Set up workspace
         uses: ./.github/actions/setup-workspace
@@ -79,22 +90,22 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Run Nx Release
+      - name: Update release/next and auto-merge PR
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
 
-          BEFORE=$(git rev-parse HEAD)
-          BRANCH="release/${{ github.run_id }}"
-          git checkout -b "$BRANCH"
-          git push -u origin "$BRANCH"
+          git fetch origin main
+          BEFORE=$(git rev-parse origin/main)
+          git checkout -B release/next "$BEFORE"
 
           bash .github/scripts/release.sh
 
           AFTER=$(git rev-parse HEAD)
           if [ "$BEFORE" = "$AFTER" ]; then
-            echo "No releasable changes; skipping PR creation."
+            echo "No releasable changes; leaving release/next and its PR untouched."
             exit 0
           fi
 
@@ -105,55 +116,75 @@ jobs:
             git commit -m "chore(release): format changelogs"
           fi
 
-          git push origin "$BRANCH"
+          AFTER=$(git rev-parse HEAD)
+          git push --force origin HEAD:refs/heads/release/next
 
           PR_BODY=$(./tools/shims/workspace-release pr-body \
             --base-sha "$BEFORE" \
             --head-sha "$AFTER")
-          PR_URL=$(gh pr create \
+          PR_TITLE="chore(release): automated version bumps and changelogs"
+          PR_NUMBER=$(gh pr list \
             --base main \
-            --head "$BRANCH" \
-            --title "chore(release): automated version bumps and changelogs" \
-            --body "$PR_BODY")
-          echo "Created PR: $PR_URL"
-
-          # Enable squash auto-merge so tags can target the resulting main commit.
-          gh pr merge --auto --squash --delete-branch "$BRANCH"
-
-          MERGE_SHA=""
-          for attempt in $(seq 1 120); do
-            PR_STATE=$(gh pr view "$PR_URL" --json state,mergedAt,mergeCommit)
-            MERGED_AT=$(jq -r '.mergedAt // empty' <<<"$PR_STATE")
-            if [[ -n "$MERGED_AT" ]]; then
-              MERGE_SHA=$(jq -r '.mergeCommit.oid // empty' <<<"$PR_STATE")
-              break
-            fi
-
-            STATE=$(jq -r '.state' <<<"$PR_STATE")
-            if [[ "$STATE" == "CLOSED" ]]; then
-              echo "Release PR was closed without merging."
-              exit 1
-            fi
-
-            echo "Waiting for release PR auto-merge ($attempt/120)."
-            sleep 30
-          done
-
-          if [[ -z "$MERGE_SHA" ]]; then
-            echo "Release PR was not merged within 60 minutes; no tags or releases were created."
-            exit 1
+            --head release/next \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')
+          if [ -n "$PR_NUMBER" ]; then
+            gh pr edit "$PR_NUMBER" --title "$PR_TITLE" --body "$PR_BODY"
+            PR_REF="$PR_NUMBER"
+            echo "Updated PR #$PR_NUMBER"
+          else
+            PR_REF=$(gh pr create \
+              --base main \
+              --head release/next \
+              --title "$PR_TITLE" \
+              --body "$PR_BODY")
+            echo "Created PR: $PR_REF"
           fi
 
-          git fetch origin main
-          git checkout --detach "$MERGE_SHA"
-          MERGE_BASE=$(git rev-parse "$MERGE_SHA^")
-          ./tools/shims/workspace-release publish \
-            --base-sha "$MERGE_BASE" \
-            --head-sha "$MERGE_SHA"
+          # Enable squash auto-merge so tags can target the resulting main commit.
+          AUTO_MERGE=$(gh pr view "$PR_REF" --json autoMergeRequest --jq '.autoMergeRequest // empty')
+          if [ -z "$AUTO_MERGE" ]; then
+            gh pr merge --auto --squash "$PR_REF"
+          else
+            echo "Auto-merge already enabled for $PR_REF."
+          fi
 
-  # The release job publishes directly after its auto-merge because
-  # GITHUB_TOKEN-created merges may not trigger a push workflow. This job
-  # handles other release-commit pushes; workflow concurrency serializes both.
+  # Delete the pending release branch after its PR merges or is closed without
+  # merging. The next releasable push recreates it from the latest main.
+  cleanup:
+    name: Delete release/next
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.ref == 'release/next' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - name: Delete release/next branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/release/next" >/dev/null 2>&1; then
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/release/next"
+            echo "Deleted release/next."
+          else
+            echo "release/next does not exist; nothing to delete."
+          fi
+
+  # The app-token merge emits a normal push event; this job publishes tags and
+  # GitHub Releases for the release commit. It also handles direct pushes of
+  # release commits; workflow concurrency serializes both paths.
   publish:
     name: Publish merged release
     if: >-
