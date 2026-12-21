@@ -19,7 +19,7 @@ class HouseholdsCardStubComponent {
   readonly activeHouseholdId = input<string | null>(null);
   readonly busy = input(false);
   readonly create = output<void>();
-  readonly select = output<string>();
+  readonly selectHousehold = output<string>();
   readonly edit = output<Household>();
 }
 
@@ -274,7 +274,7 @@ describe('AdminComponent', () => {
 
     const householdsCard = cardStub(HouseholdsCardStubComponent);
     householdsCard.create.emit();
-    householdsCard.select.emit('h2');
+    householdsCard.selectHousehold.emit('h2');
     householdsCard.edit.emit(household);
 
     const chroniclesCard = cardStub(ChroniclesCardStubComponent);

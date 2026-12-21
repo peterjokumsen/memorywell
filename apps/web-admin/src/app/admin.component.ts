@@ -55,7 +55,7 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
           [activeHouseholdId]="store.activeHouseholdId()"
           [busy]="store.busy()"
           (create)="store.createHousehold()"
-          (select)="store.selectHousehold($event)"
+          (selectHousehold)="store.selectHousehold($event)"
           (edit)="store.editHousehold($event)"
         />
         <mw-chronicles-card

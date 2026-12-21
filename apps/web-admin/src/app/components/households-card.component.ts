@@ -47,7 +47,7 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
                       type="button"
                       [disabled]="busy()"
                       [attr.aria-label]="'Make ' + household.name + ' active'"
-                      (click)="select.emit(household.id)"
+                      (click)="selectHousehold.emit(household.id)"
                     >
                       Use
                     </button>
@@ -76,6 +76,6 @@ export class HouseholdsCardComponent {
   readonly activeHouseholdId = input<string | null>(null);
   readonly busy = input(false);
   readonly create = output<void>();
-  readonly select = output<string>();
+  readonly selectHousehold = output<string>();
   readonly edit = output<Household>();
 }

@@ -65,12 +65,12 @@ describe('HouseholdsCardComponent', () => {
     expect(text).toContain('No households yet. Create one to start organizing chronicles.');
   });
 
-  it('emits create, select, and edit events', () => {
+  it('emits create, selectHousehold, and edit events', () => {
     const created = vi.fn();
     const selected = vi.fn();
     const edited = vi.fn();
     component.create.subscribe(created);
-    component.select.subscribe(selected);
+    component.selectHousehold.subscribe(selected);
     component.edit.subscribe(edited);
     render();
 
