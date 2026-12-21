@@ -108,7 +108,8 @@ public sealed class AiUsageTests
             string contributorId,
             string query,
             int topK = 5,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            string? householdId = null) =>
             Task.FromResult<IReadOnlyList<string>>([]);
     }
 
@@ -532,7 +533,7 @@ public sealed class AiUsageTests
                 ["promptCadence"] = new Newtonsoft.Json.Linq.JObject { ["c1"] = "weekly" },
             });
         var service = new CadencePromptService(documents, new FixedRetriever(), new ThrowingChat());
-        var data = JsonDocument.Parse("""{"chronicle_id":"c1","contributor_id":"contrib-1"}""").RootElement;
+        var data = JsonElement.Parse("""{"chronicle_id":"c1","contributor_id":"contrib-1"}""");
 
         var prompt = await service.HandleAsync(data, new DateTimeOffset(2026, 12, 21, 8, 0, 0, TimeSpan.Zero));
 

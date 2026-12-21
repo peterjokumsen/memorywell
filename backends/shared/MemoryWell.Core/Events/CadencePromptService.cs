@@ -66,8 +66,8 @@ public sealed class CadencePromptService(
                 contributorId,
                 "Ask a warm check-in question about a family memory",
                 5,
-                householdId,
-                cancellationToken);
+                cancellationToken,
+                householdId);
         }
         string? question = null;
         try
