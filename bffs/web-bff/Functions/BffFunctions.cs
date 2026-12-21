@@ -138,16 +138,10 @@ public sealed class BffFunctions(BffCrudService crudService, BffCorsPolicy corsP
 
     internal static string? ReadHeader(
         IEnumerable<KeyValuePair<string, IEnumerable<string>>> headers,
-        string name)
-    {
-        foreach (var header in headers)
-        {
-            if (header.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
-                return header.Value?.FirstOrDefault();
-        }
-
-        return null;
-    }
+        string name) =>
+        headers
+            .FirstOrDefault(header => header.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            .Value?.FirstOrDefault();
 
     private static async Task<JObject?> ReadBodyAsync(
         HttpRequestData request,

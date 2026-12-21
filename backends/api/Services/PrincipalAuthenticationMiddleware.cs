@@ -11,9 +11,6 @@ public static class PrincipalContextExtensions
             ? value as AuthenticatedPrincipal
             : null;
 
-    public static IResult Unauthorized() =>
-        TypedResults.Json(new { detail = "Unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
-
     public static IResult Forbidden() =>
         TypedResults.Json(new { detail = "Forbidden" }, statusCode: StatusCodes.Status403Forbidden);
 }
@@ -36,7 +33,7 @@ public sealed class PrincipalAuthenticationMiddleware(RequestDelegate next)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsJsonAsync(new { detail = "Unauthorized" });
+            await context.Response.WriteAsJsonAsync(new { detail = "Unauthorized" }, context.RequestAborted);
             return;
         }
 
@@ -44,7 +41,7 @@ public sealed class PrincipalAuthenticationMiddleware(RequestDelegate next)
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsJsonAsync(new { detail = "Forbidden" });
+            await context.Response.WriteAsJsonAsync(new { detail = "Forbidden" }, context.RequestAborted);
             return;
         }
 
