@@ -28,6 +28,9 @@ public sealed record PromptRequest
 
     [JsonPropertyName("new_memory")]
     public string? NewMemory { get; init; }
+
+    [JsonPropertyName("household_id")]
+    public string? HouseholdId { get; init; }
 }
 
 public sealed record PromptResponse(string Question);
@@ -83,7 +86,8 @@ public static class AgentEndpoints
             request.Persona,
             request.Memories,
             request.Mode,
-            request.NewMemory);
+            request.NewMemory,
+            request.HouseholdId);
         promptContext = await promptContextService.EnrichAsync(promptContext, cancellationToken);
         var question = await Prompter.GenerateQuestionAsync(promptContext, completionClient, cancellationToken);
         return TypedResults.Ok(new PromptResponse(question));

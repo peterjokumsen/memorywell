@@ -19,6 +19,17 @@ public interface IMemoryMirror
     Task UpsertAsync(MemoryDocument memory, CancellationToken cancellationToken = default);
 }
 
+public interface IVectorMemoryStore
+{
+    Task<IReadOnlyList<MemoryDocument>> SearchAsync(
+        string chronicleId,
+        string contributorId,
+        string? householdId,
+        IReadOnlyList<float> embedding,
+        int topK = 5,
+        CancellationToken cancellationToken = default);
+}
+
 public interface IMemoryRepository
 {
     Task<MemoryDocument> SaveAsync(MemoryDocument memory, CancellationToken cancellationToken = default);

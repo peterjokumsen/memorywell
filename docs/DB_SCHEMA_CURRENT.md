@@ -74,6 +74,29 @@ uses `COSMOS_*`/`POSTGRES_CONNECTION_STRING` configuration; BFF and Functions
 read their existing identity-based Cosmos settings plus the Key Vault-referenced
 Postgres connection string.
 
+## Dependency inventory and reconciliation (#238 evaluation)
+
+Every application memory read/write uses `MemoryRepository` in shared Core:
+Cosmos is the canonical store; `PostgresMemoryMirror` mirrors every upsert with
+a deterministic UUID v5 (`Uuid5.Create(memory.Id)`) and metadata containing
+`memory_id`, `chronicle_id`, `contributor_id`, `household_id`, aliases, text/
+body, topic, milestone and date. API, BFF and Functions configure the mirror
+through the Key Vault `POSTGRES_CONNECTION_STRING` secret; the Go CLI seed
+creates the `vector` extension/table and mirrors one fixture row; `verify-seed`
+checks the Postgres schema and mirrored row. `Agents/Rag.cs` still contains a
+pgvector connection overload for parity, while Cosmos-scoped retrieval is being
+evaluated (`CosmosVectorQuery`/`CosmosMemoryStore.SearchAsync` filters
+chronicle partition, household, contributor, `isDeleted` and embedding before
+`VectorDistance` ranking).
+
+Reconcile divergent rows by comparing deterministic memory IDs and the metadata
+fields above via `verify-seed` or an export query; do not delete rows without a
+documented reconciliation and verified recovery (#88). Evaluation decision and
+migration thresholds are recorded in
+[`adr/0004-cosmos-only-persistence.md`](adr/0004-cosmos-only-persistence.md):
+PostgreSQL and the mirror remain the default until live benchmark/restore
+evidence justifies an opt-in cutover.
+
 ## Current scope
 
 The current Bicep deployment defines Cosmos DB and PostgreSQL; it does not

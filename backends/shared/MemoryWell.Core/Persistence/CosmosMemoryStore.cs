@@ -70,7 +70,46 @@ public static class CosmosConfiguration
         values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 }
 
-public sealed class CosmosMemoryStore : IMemoryStore, IDisposable
+public static class CosmosVectorQuery
+{
+    public static string BuildQueryText(string chronicleId, string contributorId, string? householdId)
+    {
+        var conditions = new List<string>
+        {
+            "c.chronicleId = @chronicleId",
+            "(NOT IS_DEFINED(c.isDeleted) OR c.isDeleted = false)",
+            "IS_DEFINED(c.embedding)",
+            "ARRAY_LENGTH(c.embedding) = 1536",
+        };
+        if (!string.IsNullOrWhiteSpace(contributorId))
+            conditions.Add("c.contributorId = @contributorId");
+        if (!string.IsNullOrWhiteSpace(householdId))
+            conditions.Add("c.householdId = @householdId");
+        return "SELECT TOP @topK * FROM c WHERE "
+            + string.Join(" AND ", conditions)
+            + " ORDER BY VectorDistance(c.embedding, @embedding)";
+    }
+
+    public static QueryDefinition Build(
+        string chronicleId,
+        string contributorId,
+        string? householdId,
+        IReadOnlyList<float> embedding,
+        int topK)
+    {
+        var query = new QueryDefinition(BuildQueryText(chronicleId, contributorId, householdId))
+            .WithParameter("@chronicleId", chronicleId)
+            .WithParameter("@embedding", embedding.ToArray())
+            .WithParameter("@topK", topK);
+        if (!string.IsNullOrWhiteSpace(contributorId))
+            query.WithParameter("@contributorId", contributorId);
+        if (!string.IsNullOrWhiteSpace(householdId))
+            query.WithParameter("@householdId", householdId);
+        return query;
+    }
+}
+
+public sealed class CosmosMemoryStore : IMemoryStore, IVectorMemoryStore, IDisposable
 {
     private const string ContainerName = "memories";
     private readonly CosmosClient? _client;
@@ -150,6 +189,42 @@ public sealed class CosmosMemoryStore : IMemoryStore, IDisposable
         }
 
         return results;
+    }
+
+    public async Task<IReadOnlyList<MemoryDocument>> SearchAsync(
+        string chronicleId,
+        string contributorId,
+        string? householdId,
+        IReadOnlyList<float> embedding,
+        int topK = 5,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(chronicleId))
+            throw new ArgumentException("Chronicle id is required for scoped vector search.", nameof(chronicleId));
+        if (embedding.Count != Agents.EmbeddingDimensions.Size)
+            throw new ArgumentException(
+                $"Embedding must contain {Agents.EmbeddingDimensions.Size} dimensions.",
+                nameof(embedding));
+        var limit = topK > 0 ? topK : 5;
+        var container = await GetContainerAsync(cancellationToken);
+        var query = CosmosVectorQuery.Build(chronicleId, contributorId, householdId, embedding, limit);
+        var results = new List<MemoryDocument>();
+        using var iterator = container.GetItemQueryIterator<MemoryDocument>(
+            query,
+            requestOptions: new QueryRequestOptions
+            {
+                PartitionKey = new PartitionKey(chronicleId),
+                MaxItemCount = limit,
+            });
+        while (iterator.HasMoreResults)
+        {
+            var page = await iterator.ReadNextAsync(cancellationToken);
+            results.AddRange(page);
+            if (results.Count >= limit)
+                break;
+        }
+
+        return results.Take(limit).ToArray();
     }
 
     public void Dispose() => _client?.Dispose();
