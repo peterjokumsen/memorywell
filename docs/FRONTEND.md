@@ -8,9 +8,13 @@ esbuild application builder and runtime `federation.manifest.json`.
 
 ### Host & Remotes
 
-- **`apps/web-shell`** _(Host, port 4200)_ — App frame, navigation, `LandingPage`,
-  Easy Auth session bootstrap, runtime manifest loader, lazy remote routing, and
-  remote error boundaries.
+- **`apps/web-shell`** _(Host, port 4200)_ — App frame, responsive role-aware
+  navigation (desktop sidebar, tablet rail, mobile bottom bar with overflow
+  menu), current chronicle context, grouped account/theme controls, `LandingPage`,
+  Easy Auth session bootstrap, runtime manifest loader, lazy remote routing, a
+  locked Recipient view, and remote error boundaries. Navigation and route guards
+  enforce Owner, Full Contributor, Observer, and locked Recipient permissions;
+  direct-route authorization is applied in `@memorywell/web-lib-auth`.
 - **`apps/web-dashboard`** _(Remote, port 4201)_ — Household & chronicle overview.
 - **`apps/web-timeline`** _(Remote, port 4202)_ — Chronicle timeline & filters.
 - **`apps/web-capture`** _(Remote, port 4203)_ — Memory capture & alias/cadence picker.
