@@ -12,6 +12,10 @@ inputs:
   gallery-url:
     description: Public URL of the published report gallery
     required: true
+  run-url:
+    description: Workflow run URL shown in the report and PR comment
+    required: false
+    default: ''
 
 outputs:
   gallery-url:
@@ -53,7 +57,7 @@ runs:
       env:
         REPORT_KIND: ${{ inputs.kind }}
         PR_NUMBER: ${{ inputs.pr-number }}
-        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        RUN_URL: ${{ inputs.run-url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
       run: |
         set -euo pipefail
         rm -rf dist/screenshot-report/next
@@ -102,7 +106,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ inputs.pr-number }}
         GALLERY_URL: ${{ inputs.gallery-url }}
-        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        RUN_URL: ${{ inputs.run-url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
       run: |
         set -euo pipefail
         manifest="dist/screenshot-report/report/manifest.json"
