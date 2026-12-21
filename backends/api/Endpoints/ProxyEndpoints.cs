@@ -67,9 +67,14 @@ public static class ProxyEndpoints
 
     private static bool IsProxyAuthorized(HttpMethod method, string entity, HttpContext context)
     {
+        var principal = context.GetPrincipal();
+        if (principal?.PrimaryRole is null)
+            return false;
+        if (entity == "flags")
+            return ApiAuthorization.IsOwner(context);
         if (method == HttpMethod.Get)
-            return context.GetPrincipal() is not null;
-        if (entity is "households" or "chronicles" or "contributors" or "invites" or "flags")
+            return true;
+        if (entity is "households" or "chronicles" or "contributors" or "invites")
             return ApiAuthorization.IsOwner(context);
         return ApiAuthorization.CanWrite(context);
     }

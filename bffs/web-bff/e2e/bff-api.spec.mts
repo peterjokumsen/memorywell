@@ -64,7 +64,9 @@ test.describe('BFF CRUD API', () => {
   });
 
   test('rejects unauthenticated requests and disallowed CORS origins', async ({ request }) => {
-    const unauthenticated = await request.get('/api/households', { headers: { 'x-ms-client-principal': '' } });
+    const unauthenticated = await request.get('/api/households', {
+      headers: { 'x-ms-client-principal': '' },
+    });
     expect(unauthenticated.status()).toBe(401);
 
     const disallowed = await request.fetch('/api/households', {

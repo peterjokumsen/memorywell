@@ -4,8 +4,10 @@ using System.Text.Json;
 using MemoryWell.Api.Agents;
 using MemoryWell.Api.Services;
 using MemoryWell.Core.Security;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace MemoryWell.Api.Tests;
 
@@ -165,6 +167,34 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     }
 
     [Fact]
+    public async Task RolelessAuthenticatedPrincipalIsRejectedOnProductEndpoints()
+    {
+        using var client = AuthenticatedClient(_factory);
+
+        var response = await client.GetAsync("/households");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ProxyReadsEnforceOwnerOnlyEntitiesButAllowMemberReads()
+    {
+        using var factory = _unauthenticatedFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IUpstreamProxy>();
+                services.AddSingleton<IUpstreamProxy, StubUpstreamProxy>();
+            }));
+        using var contributor = AuthenticatedClient(factory, "Full Contributor");
+
+        var flags = await contributor.GetAsync("/flags");
+        var households = await contributor.GetAsync("/households");
+
+        Assert.Equal(HttpStatusCode.Forbidden, flags.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, households.StatusCode);
+    }
+
+    [Fact]
     public async Task ObserverCannotWriteButCanReadMemories()
     {
         using var owner = AuthenticatedClient(_factory, "Owner");
@@ -237,4 +267,16 @@ public sealed class StubChatCompletionClient : IChatCompletionClient
 
         return Task.FromResult("How are you?");
     }
+}
+
+public sealed class StubUpstreamProxy : IUpstreamProxy
+{
+    public Task<IResult> ForwardAsync(
+        string destination,
+        string path,
+        HttpMethod method,
+        HttpRequest request,
+        CancellationToken cancellationToken,
+        QueryString? queryOverride = null) =>
+        Task.FromResult(Results.Ok(new { destination, path, method = method.Method }));
 }

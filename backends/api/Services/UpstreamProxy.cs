@@ -79,11 +79,14 @@ public sealed class UpstreamProxy(
         if (principal is null)
             return;
 
-        outbound.Headers.TryAddWithoutValidation(
-            PrincipalParser.ClientPrincipalHeader,
-            PrincipalParser.Serialize(principal));
-        outbound.Headers.TryAddWithoutValidation(PrincipalParser.ClientPrincipalIdHeader, principal.UserId);
-        outbound.Headers.TryAddWithoutValidation(PrincipalParser.ClientPrincipalNameHeader, principal.UserDetails);
-        outbound.Headers.TryAddWithoutValidation(PrincipalParser.ClientPrincipalIdpHeader, principal.IdentityProvider);
+        if (!outbound.Headers.TryAddWithoutValidation(
+                PrincipalParser.ClientPrincipalHeader,
+                PrincipalParser.Serialize(principal))
+            || !outbound.Headers.TryAddWithoutValidation(PrincipalParser.ClientPrincipalIdHeader, principal.UserId)
+            || !outbound.Headers.TryAddWithoutValidation(PrincipalParser.ClientPrincipalNameHeader, principal.UserDetails)
+            || !outbound.Headers.TryAddWithoutValidation(PrincipalParser.ClientPrincipalIdpHeader, principal.IdentityProvider))
+        {
+            throw new InvalidOperationException("Principal headers contain invalid values.");
+        }
     }
 }

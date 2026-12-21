@@ -36,7 +36,15 @@ public sealed class PrincipalAuthenticationMiddleware(RequestDelegate next)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsJsonAsync(new { detail = "Unauthorized" });
+            await context.Response.WriteAsJsonAsync(new { detail = "Unauthorized" }, context.RequestAborted);
+            return;
+        }
+
+        if (principal.PrimaryRole is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsJsonAsync(new { detail = "Forbidden" }, context.RequestAborted);
             return;
         }
 

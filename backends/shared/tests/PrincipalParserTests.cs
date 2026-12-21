@@ -6,6 +6,9 @@ namespace MemoryWell.Core.Tests;
 
 public sealed class PrincipalParserTests
 {
+    private static readonly string[] AuthenticatedOwnerRoles = ["authenticated", "Owner"];
+    private static readonly string[] OwnerRole = ["Owner"];
+
     [Fact]
     public void ParsesStaticWebAppClientPrincipal()
     {
@@ -14,7 +17,7 @@ public sealed class PrincipalParserTests
             identityProvider = "aad",
             userId = "user-1",
             userDetails = "alice@example.com",
-            userRoles = new[] { "authenticated", "Owner" },
+            userRoles = AuthenticatedOwnerRoles,
         });
 
         var principal = PrincipalParser.ParseEncoded(encoded);
@@ -59,6 +62,14 @@ public sealed class PrincipalParserTests
         Assert.Null(PrincipalParser.ParseFromHeaders(_ => null));
         Assert.Null(PrincipalParser.ParseEncoded("not-base64"));
         Assert.Null(PrincipalParser.ParseEncoded(Convert.ToBase64String("not json"u8.ToArray())));
+        Assert.Null(PrincipalParser.ParseFromHeaders(name =>
+            name == PrincipalParser.ClientPrincipalIdHeader ? "user-1" : null));
+        Assert.Null(PrincipalParser.ParseEncoded(Encode(new
+        {
+            userId = "user\nforged",
+            userDetails = "Alice",
+            userRoles = OwnerRole,
+        })));
     }
 
     [Fact]
@@ -90,6 +101,8 @@ public sealed class PrincipalParserTests
         Assert.False(settings.IsAllowed("https://evil.example"));
 
         Assert.Throws<InvalidOperationException>(() => CorsPolicySettings.FromValue("*"));
+        Assert.Throws<InvalidOperationException>(() =>
+            CorsPolicySettings.FromValue("https://*.example.com"));
     }
 
     private static string Encode(object value) =>

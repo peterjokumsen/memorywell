@@ -8,7 +8,9 @@ namespace MemoryWell.WebBff.Services;
 public sealed class BffCrudService
 {
     private const string CreatedAtField = "createdAt";
-    private static readonly string[] FilterFields = ["householdId", "chronicleId", "contributorId"];
+    private const string HouseholdIdField = "householdId";
+    private const string ChronicleIdField = "chronicleId";
+    private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, "contributorId"];
     private readonly IBffCosmosStore store;
     private readonly BffAuthorizationService authorization;
 
@@ -39,13 +41,13 @@ public sealed class BffCrudService
             return BffResult.Text(401, "Unauthorized");
 
         var entity = BffEntities.Get(entityName);
-        query.TryGetValue("householdId", out var householdId);
-        query.TryGetValue("chronicleId", out var chronicleId);
+        query.TryGetValue(HouseholdIdField, out var householdId);
+        query.TryGetValue(ChronicleIdField, out var chronicleId);
         var authorizationHousehold = householdId;
         if (string.IsNullOrWhiteSpace(authorizationHousehold) && !string.IsNullOrWhiteSpace(chronicleId))
         {
             var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
-            authorizationHousehold = chronicle?["householdId"]?.Value<string>();
+            authorizationHousehold = chronicle?[HouseholdIdField]?.Value<string>();
         }
 
         if (method == "GET")
@@ -94,19 +96,28 @@ public sealed class BffCrudService
         if (!query.TryGetValue("includeDeleted", out var includeDeleted) || includeDeleted != "true")
             documents = documents.Where(document => !IsDeleted(document)).ToArray();
 
-        if (!HasGlobalRead(principal, decision.Role))
-        {
-            var visible = new List<JObject>();
-            foreach (var document in documents)
-            {
-                if (await authorization.CanReadDocumentAsync(principal, entity.Name, document, cancellationToken))
-                    visible.Add(document);
-            }
+        documents = await FilterVisibleAsync(principal, entity, documents, decision.Role, cancellationToken);
+        return BffResult.Json(200, JsonConvert.SerializeObject(documents));
+    }
 
-            documents = visible;
+    private async Task<IReadOnlyList<JObject>> FilterVisibleAsync(
+        AuthenticatedPrincipal principal,
+        EntityDefinition entity,
+        IReadOnlyList<JObject> documents,
+        MemoryWellRole? role,
+        CancellationToken cancellationToken)
+    {
+        if (HasGlobalRead(principal, role))
+            return documents;
+
+        var visible = new List<JObject>();
+        foreach (var document in documents)
+        {
+            if (await authorization.CanReadDocumentAsync(principal, entity.Name, document, cancellationToken))
+                visible.Add(document);
         }
 
-        return BffResult.Json(200, JsonConvert.SerializeObject(documents));
+        return visible;
     }
 
     private static bool HasGlobalRead(AuthenticatedPrincipal principal, MemoryWellRole? role) =>
@@ -161,8 +172,8 @@ public sealed class BffCrudService
             return BffResult.Text(401, "Unauthorized");
 
         var entity = BffEntities.Get(entityName);
-        query.TryGetValue("householdId", out var householdId);
-        query.TryGetValue("chronicleId", out var chronicleId);
+        query.TryGetValue(HouseholdIdField, out var householdId);
+        query.TryGetValue(ChronicleIdField, out var chronicleId);
         var partitionKey = householdId ?? chronicleId;
 
         if (method == "GET")
@@ -197,13 +208,13 @@ public sealed class BffCrudService
             return await DeleteItemAsync(entityName, existing, cancellationToken);
 
         body ??= new JObject();
-        if (body["householdId"] is not null || body["chronicleId"] is not null)
+        if (body[HouseholdIdField] is not null || body[ChronicleIdField] is not null)
         {
             var bodyDecision = await authorization.AuthorizeAsync(
                 principal,
                 entityName,
                 method,
-                body["householdId"]?.Value<string>() ?? householdId,
+                body[HouseholdIdField]?.Value<string>() ?? householdId,
                 body,
                 cancellationToken);
             if (!bodyDecision.Allowed)

@@ -54,15 +54,21 @@ Do not edit generated files by hand.
 ## Authentication, authorization, and CORS
 
 - Product HTTP endpoints require an authenticated Easy Auth / Static Web Apps
-  principal (`x-ms-client-principal` or the `x-ms-client-principal-*` headers).
-  Only public health/validation endpoints (`/health`, `/ready`, OpenAPI, and
-  CORS preflight `OPTIONS`) are reachable without one.
+  principal carried by the platform-issued `x-ms-client-principal` header.
+  The raw principal-id header fallback is not accepted, malformed headers are
+  rejected, and API endpoints require a domain role. Only public
+  health/validation endpoints (`/health`, `/ready`, OpenAPI, and CORS
+  preflight `OPTIONS`) are reachable without one. Hosting must terminate Easy
+  Auth / SWA authentication at the trusted edge before forwarding these
+  headers to the API or BFF.
 - Roles are derived server-side from verified role claims and, when present,
   the household contributor membership document. Owners manage households,
   chronicles, contributors, invites, and flags; Owners and Full Contributors
   can write memories, prompts, transcripts, and alias history; Observers are
-  read-only. Household/chronicle scope claims restrict access to the matching
-  resources. Unknown or unscoped identities are rejected.
+  read-only. Principals without a domain role are rejected. Household/chronicle
+  scope claims further restrict access to matching resources when present; the
+  BFF also resolves contributor membership within the target household and
+  never searches across households to infer a role.
 - The API proxy validates the principal before forwarding requests and
   propagates the normalized principal headers to the BFF/functions. Memory,
   prompt, upload, and invite-claim endpoints enforce the same role rules.

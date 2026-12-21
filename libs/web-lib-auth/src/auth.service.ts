@@ -59,7 +59,8 @@ export function deriveRole(roles: readonly string[] | undefined): Role | undefin
     .map((role) => parseRole(role))
     .filter((role): role is Role => role !== null);
   if (parsed.length === 0) return undefined;
-  return parsed.sort((left, right) => ROLE_PRIORITY[right] - ROLE_PRIORITY[left])[0];
+  const sorted = [...parsed].sort((left, right) => ROLE_PRIORITY[right] - ROLE_PRIORITY[left]);
+  return sorted[0];
 }
 
 function rolesFromPrincipal(principal: AuthPrincipal | null): string[] {

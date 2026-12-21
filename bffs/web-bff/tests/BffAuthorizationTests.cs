@@ -146,6 +146,39 @@ public sealed class BffAuthorizationTests
     }
 
     [Fact]
+    public async Task MembershipLookupCannotSpanHouseholdsWhenTargetHouseholdIsUnknown()
+    {
+        var store = new InMemoryBffCosmosStore();
+        await store.UpsertAsync(
+            "contributors",
+            new JObject
+            {
+                ["id"] = "contrib-h2",
+                ["householdId"] = "h2",
+                ["userId"] = "user-1",
+                ["role"] = "Full Contributor",
+            },
+            CancellationToken.None);
+        var service = new BffCrudService(store);
+        var principal = new AuthenticatedPrincipal(
+            "user-1",
+            "Nana",
+            new HashSet<MemoryWellRole>(),
+            new HashSet<string>(),
+            new HashSet<string>());
+
+        var result = await service.CollectionAsync(
+            principal,
+            "memories",
+            "POST",
+            new Dictionary<string, string>(),
+            new JObject { ["chronicleId"] = "missing-chronicle", ["text"] = "Hi" },
+            CancellationToken.None);
+
+        Assert.Equal(403, result.StatusCode);
+    }
+
+    [Fact]
     public async Task ContributorMembershipDocumentResolvesRoleForBoundHousehold()
     {
         var store = new InMemoryBffCosmosStore();
