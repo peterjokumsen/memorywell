@@ -1,8 +1,10 @@
 name: release
 
 # Automates semantic versioning and GitHub releases with Nx Release.
-# Runs on push to main and supports manual dispatch.
+# Previews releases on pull requests and publishes releases from main.
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -14,18 +16,47 @@ on:
         default: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Nx Release
+  preview:
+    name: Preview Nx Release
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs['dry-run'])
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          node: 'true'
+          install-args: '--frozen-lockfile'
+
+      - name: Run Nx Release dry-run
+        run: bash .github/scripts/release.sh --dry-run
+
+  release:
+    name: Nx Release
+    if: >-
+      (github.event_name == 'push' &&
+      !startsWith(github.event.head_commit.message, 'chore(release): automated version bumps and changelogs')) ||
+      (github.event_name == 'workflow_dispatch' && !inputs['dry-run'])
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      pull-requests: write
 
     steps:
       - name: Check out repo
@@ -51,25 +82,11 @@ jobs:
           set -euo pipefail
 
           BEFORE=$(git rev-parse HEAD)
-
-          ARGS=(pnpm exec nx release)
-          if ! git tag --list | grep -q .; then
-            ARGS+=(0.1.0)
-            ARGS+=(--first-release)
-          fi
-          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.dry-run || 'false' }}" = "true" ]; then
-            ARGS+=(--dry-run)
-            echo "Running: ${ARGS[*]}"
-            "${ARGS[@]}"
-            exit 0
-          fi
-
           BRANCH="release/${{ github.run_id }}"
           git checkout -b "$BRANCH"
           git push -u origin "$BRANCH"
 
-          echo "Running: ${ARGS[*]}"
-          "${ARGS[@]}"
+          bash .github/scripts/release.sh
 
           AFTER=$(git rev-parse HEAD)
           if [ "$BEFORE" = "$AFTER" ]; then
@@ -77,29 +94,77 @@ jobs:
             exit 0
           fi
 
-          RELEASE_COMMIT=$(git rev-parse HEAD)
-
           # Ensure generated changelogs satisfy repository formatting rules.
           npx prettier --write "**/CHANGELOG.md"
           git add -A
-          git commit --amend --no-edit
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): format changelogs"
+          fi
 
-          NEW_COMMIT=$(git rev-parse HEAD)
-          # Move any tags created by Nx onto the amended commit.
-          for tag in $(git tag --points-at "$RELEASE_COMMIT"); do
-            git tag -f "$tag" "$NEW_COMMIT"
-          done
-
-          # Push the release branch and tags (force: amend rewrites history).
-          git push --force-with-lease origin "$BRANCH"
-          git push --force origin --tags
+          git push origin "$BRANCH"
 
           PR_URL=$(gh pr create \
             --base main \
             --head "$BRANCH" \
             --title "chore(release): automated version bumps and changelogs" \
-            --body "Automated release created by Nx Release. Merging will publish the versioned commit to \`main\`.")
+            --body "Automated version and changelog update created by Nx Release. Tags and GitHub Releases will be published after this PR lands on \`main\`.")
           echo "Created PR: $PR_URL"
 
-          # Enable auto-merge so the PR merges once required checks pass.
+          # Enable squash auto-merge so tags can target the resulting main commit.
           gh pr merge --auto --squash "$BRANCH"
+
+          MERGE_SHA=""
+          for attempt in $(seq 1 120); do
+            PR_STATE=$(gh pr view "$PR_URL" --json state,mergedAt,mergeCommit)
+            MERGED_AT=$(jq -r '.mergedAt // empty' <<<"$PR_STATE")
+            if [[ -n "$MERGED_AT" ]]; then
+              MERGE_SHA=$(jq -r '.mergeCommit.oid // empty' <<<"$PR_STATE")
+              break
+            fi
+
+            STATE=$(jq -r '.state' <<<"$PR_STATE")
+            if [[ "$STATE" == "CLOSED" ]]; then
+              echo "Release PR was closed without merging."
+              exit 1
+            fi
+
+            echo "Waiting for release PR auto-merge ($attempt/120)."
+            sleep 30
+          done
+
+          if [[ -z "$MERGE_SHA" ]]; then
+            echo "Release PR was not merged within 60 minutes; no tags or releases were created."
+            exit 1
+          fi
+
+          git fetch origin main
+          git checkout --detach "$MERGE_SHA"
+          MERGE_BASE=$(git rev-parse "$MERGE_SHA^")
+          bash .github/scripts/publish-release.sh "$MERGE_BASE" "$MERGE_SHA"
+
+  publish:
+    name: Publish merged release
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.event.head_commit.message, 'chore(release): automated version bumps and changelogs')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          node: 'true'
+          install-args: '--frozen-lockfile'
+
+      - name: Publish tags and GitHub Releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/publish-release.sh "${{ github.event.before }}" "${{ github.sha }}"
