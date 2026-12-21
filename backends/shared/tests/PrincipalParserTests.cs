@@ -57,6 +57,54 @@ public sealed class PrincipalParserTests
     }
 
     [Fact]
+    public void ParsesFlatScopeArraysAndHeaderDictionary()
+    {
+        var encoded = Encode(new
+        {
+            userId = "user-4",
+            userDetails = "Dana",
+            userRoles = new object[] { "authenticated", "Observer", 42 },
+            households = new[] { "h1", "h2" },
+            chronicleIds = new[] { "c1", "c2" },
+        });
+
+        var principal = PrincipalParser.ParseFromHeaderDictionary(
+            new Dictionary<string, string> { [PrincipalParser.ClientPrincipalHeader] = encoded });
+
+        Assert.NotNull(principal);
+        Assert.Equal("user-4", principal!.UserId);
+        Assert.Equal(new HashSet<string> { "h1", "h2" }, principal.HouseholdIds);
+        Assert.Equal(new HashSet<string> { "c1", "c2" }, principal.ChronicleIds);
+    }
+
+    [Fact]
+    public void ParsesNameClaimsMalformedScopeJsonAndFlatStringScopes()
+    {
+        var encoded = Encode(new
+        {
+            claims = new[]
+            {
+                new { typ = "nameidentifier", val = "ignored" },
+                new { typ = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier", val = "user-5" },
+                new { typ = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name", val = "Erin" },
+                new { typ = "roles", val = "Owner" },
+                new { typ = "householdId", val = "[not-json" },
+            },
+            chronicles = "c1;c2",
+        });
+
+        var principal = PrincipalParser.ParseEncoded(encoded);
+
+        Assert.NotNull(principal);
+        Assert.Equal("user-5", principal!.UserId);
+        Assert.Equal("Erin", principal.UserDetails);
+        Assert.Contains("c1", principal.ChronicleIds);
+        Assert.Contains("c2", principal.ChronicleIds);
+        Assert.Contains("[not-json", principal.HouseholdIds);
+        Assert.True(principal.IsOwner);
+    }
+
+    [Fact]
     public void MissingOrMalformedHeadersReturnNull()
     {
         Assert.Null(PrincipalParser.ParseFromHeaders(_ => null));

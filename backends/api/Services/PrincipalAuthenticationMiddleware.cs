@@ -11,9 +11,6 @@ public static class PrincipalContextExtensions
             ? value as AuthenticatedPrincipal
             : null;
 
-    public static IResult Unauthorized() =>
-        TypedResults.Json(new { detail = "Unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
-
     public static IResult Forbidden() =>
         TypedResults.Json(new { detail = "Forbidden" }, statusCode: StatusCodes.Status403Forbidden);
 }
