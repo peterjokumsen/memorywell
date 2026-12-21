@@ -1,7 +1,9 @@
+export type TelemetryAttributeValue = string | number | boolean;
+
 export interface BrowserTelemetryEvent {
   name: string;
   timestamp: string;
-  attributes: Record<string, string | number | boolean>;
+  attributes: Record<string, TelemetryAttributeValue>;
 }
 
 declare global {
@@ -34,14 +36,11 @@ const SENSITIVE_KEY_FRAGMENTS = [
 ];
 
 function randomHex(length: number): string {
-  const bytes = new Uint8Array(Math.ceil(length / 2));
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(bytes);
-  } else {
-    for (let index = 0; index < bytes.length; index += 1) {
-      bytes[index] = Math.floor(Math.random() * 256);
-    }
+  if (typeof globalThis.crypto?.getRandomValues !== 'function') {
+    throw new Error('Secure browser randomness is unavailable for trace propagation.');
   }
+  const bytes = new Uint8Array(Math.ceil(length / 2));
+  globalThis.crypto.getRandomValues(bytes);
   let value = '';
   for (const byte of bytes) {
     value += byte.toString(16).padStart(2, '0');
@@ -75,8 +74,8 @@ export function sanitizeTelemetryPath(path: string): string {
 
 export function sanitizeTelemetryAttributes(
   attributes: Record<string, unknown>,
-): Record<string, string | number | boolean> {
-  const safe: Record<string, string | number | boolean> = {};
+): Record<string, TelemetryAttributeValue> {
+  const safe: Record<string, TelemetryAttributeValue> = {};
   for (const [key, value] of Object.entries(attributes)) {
     const normalized = key.toLowerCase();
     if (SENSITIVE_KEY_FRAGMENTS.some((fragment) => normalized.includes(fragment))) {

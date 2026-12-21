@@ -21,6 +21,8 @@ type telemetryProbeOptions struct {
 	Outputs *config.Outputs
 }
 
+const skippedNotProvisioned = ": skipped (not provisioned yet)."
+
 type appInsightsInfo struct {
 	Name             string `json:"name"`
 	ConnectionString string `json:"connectionString"`
@@ -42,8 +44,8 @@ func (p AppInsightsProbe) Run(ctx context.Context) (int, int) {
 	name := fmt.Sprintf("ai-%s-%s", p.opts.Config.BaseName, p.opts.Config.Environment)
 	result := p.opts.Az.Capture(ctx, az.AZ(
 		"monitor", "app-insights", "component", "show",
-		"--app", name, "--resource-group", p.opts.Config.RGName,
-		"--query", "{name:name,connectionString:properties.ConnectionString}", "-o", "json",
+		"--app", name, flagResourceGroup, p.opts.Config.RGName,
+		flagQuery, "{name:name,connectionString:properties.ConnectionString}", "-o", "json",
 	), false)
 	if result.ExitCode != 0 {
 		p.opts.Log.Info("Application Insights: skipped (not provisioned yet).")
@@ -71,54 +73,77 @@ type AppTelemetryConfigProbe struct {
 
 func (p AppTelemetryConfigProbe) Run(ctx context.Context) (int, int) {
 	if p.appName == "" {
-		p.opts.Log.Info(p.label() + ": skipped (not provisioned yet).")
+		p.opts.Log.Info(p.label() + skippedNotProvisioned)
 		return 0, 1
 	}
+	settings, skipped, errMessage := p.readSettings(ctx)
+	if skipped {
+		p.opts.Log.Info(p.label() + skippedNotProvisioned)
+		return 0, 1
+	}
+	if errMessage != "" {
+		p.opts.Log.Error(errMessage)
+		return 1, 0
+	}
+	return p.validateSettings(settings)
+}
+
+func (p AppTelemetryConfigProbe) readSettings(ctx context.Context) (map[string]string, bool, string) {
+	if p.kind == "containerapp" {
+		return p.readContainerSettings(ctx)
+	}
+	return p.readFunctionSettings(ctx)
+}
+
+func (p AppTelemetryConfigProbe) readContainerSettings(ctx context.Context) (map[string]string, bool, string) {
+	result := p.opts.Az.Capture(ctx, az.AZ(
+		"containerapp", "show", "--name", p.appName, flagResourceGroup, p.opts.Config.RGName,
+		flagQuery, "properties.template.containers[0].env", "-o", "json",
+	), false)
+	if result.ExitCode != 0 {
+		return nil, true, ""
+	}
+	var env []containerEnv
+	if err := json.Unmarshal([]byte(result.Stdout), &env); err != nil {
+		return nil, false, p.label() + ": could not parse container app telemetry settings."
+	}
+	return envSettings(env), false, ""
+}
+
+func (p AppTelemetryConfigProbe) readFunctionSettings(ctx context.Context) (map[string]string, bool, string) {
+	result := p.opts.Az.Capture(ctx, az.AZ(
+		"functionapp", "config", "appsettings", "list",
+		"--name", p.appName, flagResourceGroup, p.opts.Config.RGName,
+		flagQuery, "[].{name:name,value:value}", "-o", "json",
+	), false)
+	if result.ExitCode != 0 {
+		return nil, true, ""
+	}
+	var entries []appSetting
+	if err := json.Unmarshal([]byte(result.Stdout), &entries); err != nil {
+		return nil, false, p.label() + ": could not parse app telemetry settings."
+	}
+	settings := map[string]string{}
+	for _, entry := range entries {
+		settings[entry.Name] = entry.Value
+	}
+	return settings, false, ""
+}
+
+func envSettings(env []containerEnv) map[string]string {
+	settings := map[string]string{}
+	for _, entry := range env {
+		settings[entry.Name] = entry.Value
+	}
+	return settings
+}
+
+func (p AppTelemetryConfigProbe) validateSettings(settings map[string]string) (int, int) {
 	required := []string{
 		"APPLICATIONINSIGHTS_CONNECTION_STRING",
 		"OTEL_SERVICE_NAME",
 		"OTEL_TRACES_SAMPLER_ARG",
 		"Logging__LogLevel__Default",
-	}
-	var settings map[string]string
-	var result az.Result
-	if p.kind == "containerapp" {
-		result = p.opts.Az.Capture(ctx, az.AZ(
-			"containerapp", "show", "--name", p.appName, "--resource-group", p.opts.Config.RGName,
-			"--query", "properties.template.containers[0].env", "-o", "json",
-		), false)
-		if result.ExitCode != 0 {
-			p.opts.Log.Info(p.label() + ": skipped (not provisioned yet).")
-			return 0, 1
-		}
-		var env []containerEnv
-		if err := json.Unmarshal([]byte(result.Stdout), &env); err != nil {
-			p.opts.Log.Error(p.label() + ": could not parse container app telemetry settings.")
-			return 1, 0
-		}
-		settings = map[string]string{}
-		for _, entry := range env {
-			settings[entry.Name] = entry.Value
-		}
-	} else {
-		result = p.opts.Az.Capture(ctx, az.AZ(
-			"functionapp", "config", "appsettings", "list",
-			"--name", p.appName, "--resource-group", p.opts.Config.RGName,
-			"--query", "[].{name:name,value:value}", "-o", "json",
-		), false)
-		if result.ExitCode != 0 {
-			p.opts.Log.Info(p.label() + ": skipped (not provisioned yet).")
-			return 0, 1
-		}
-		var entries []appSetting
-		if err := json.Unmarshal([]byte(result.Stdout), &entries); err != nil {
-			p.opts.Log.Error(p.label() + ": could not parse app telemetry settings.")
-			return 1, 0
-		}
-		settings = map[string]string{}
-		for _, entry := range entries {
-			settings[entry.Name] = entry.Value
-		}
 	}
 	var missing []string
 	for _, key := range required {
@@ -155,9 +180,9 @@ func (p TelemetryIngestionProbe) Run(ctx context.Context) (int, int) {
 	workspaceName := fmt.Sprintf("log-%s-%s", p.opts.Config.BaseName, p.opts.Config.Environment)
 	workspace := p.opts.Az.Capture(ctx, az.AZ(
 		"monitor", "log-analytics", "workspace", "show",
-		"--resource-group", p.opts.Config.RGName,
+		flagResourceGroup, p.opts.Config.RGName,
 		"--workspace-name", workspaceName,
-		"--query", "customerId", "-o", "tsv",
+		flagQuery, "customerId", "-o", "tsv",
 	), false)
 	if workspace.ExitCode != 0 {
 		p.opts.Log.Info("Telemetry ingestion: skipped (Log Analytics workspace not provisioned yet).")

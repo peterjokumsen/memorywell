@@ -1,9 +1,59 @@
 using MemoryWell.Core.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Primitives;
+using OpenTelemetry.Trace;
 
 namespace MemoryWell.Core.Tests;
 
 public sealed class TelemetrySafeguardsTests
 {
+    private sealed class StubConfiguration(Dictionary<string, string?> values) : IConfiguration
+    {
+        public string? this[string key]
+        {
+            get => values.GetValueOrDefault(key);
+            set => values[key] = value;
+        }
+
+        public IEnumerable<IConfigurationSection> GetChildren() => [];
+        public IChangeToken GetReloadToken() => new CancellationChangeToken(CancellationToken.None);
+        public IConfigurationSection GetSection(string key) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData("InstrumentationKey=test", null, null, true, true)]
+    [InlineData(null, "https://otlp.example.com", null, false, false)]
+    [InlineData(null, null, "1", false, true)]
+    [InlineData(null, null, null, false, false)]
+    public void TelemetryExtensionConfiguresExportModes(
+        string? connectionString,
+        string? otlpEndpoint,
+        string? consoleExport,
+        bool addAspNetCore,
+        bool addFunctions)
+    {
+        var configuration = new StubConfiguration(new Dictionary<string, string?>
+        {
+            ["APPLICATIONINSIGHTS_CONNECTION_STRING"] = connectionString,
+            ["OTEL_EXPORTER_OTLP_ENDPOINT"] = otlpEndpoint,
+            ["OTEL_CONSOLE_EXPORT"] = consoleExport,
+            ["OTEL_SERVICE_NAME"] = "telemetry-test",
+            ["DEPLOYMENT_ENVIRONMENT"] = "test",
+            ["OTEL_TRACES_SAMPLER_ARG"] = "0.5",
+        });
+        var services = new ServiceCollection();
+        services.AddMemoryWellTelemetry(
+            configuration,
+            "fallback-service",
+            typeof(TelemetryExtensions).Assembly,
+            addAspNetCoreInstrumentation: addAspNetCore,
+            addFunctionsInstrumentation: addFunctions,
+            configure: _ => { });
+        using var provider = services.BuildServiceProvider();
+        Assert.NotNull(provider.GetService<TracerProvider>());
+    }
+
     [Fact]
     public void ConventionsProvideConsistentResourceAttributes()
     {

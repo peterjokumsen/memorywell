@@ -24,12 +24,8 @@ public static class TelemetryConventions
 
     public static string EnvironmentName(params string?[] configured)
     {
-        foreach (var value in configured)
-        {
-            if (!string.IsNullOrWhiteSpace(value))
-                return value.Trim();
-        }
-        return "unknown";
+        var value = configured.FirstOrDefault(candidate => !string.IsNullOrWhiteSpace(candidate));
+        return value is null ? "unknown" : value.Trim();
     }
 
     public static double SamplingRatio(string? raw, double fallback = 1.0)
@@ -87,12 +83,7 @@ public static class TelemetrySafeguards
         if (string.IsNullOrWhiteSpace(key))
             return true;
         var normalized = key.ToLowerInvariant();
-        foreach (var fragment in SensitiveKeyFragments)
-        {
-            if (normalized.Contains(fragment, StringComparison.Ordinal))
-                return true;
-        }
-        return false;
+        return SensitiveKeyFragments.Any(fragment => normalized.Contains(fragment, StringComparison.Ordinal));
     }
 
     public static IReadOnlyDictionary<string, object?> FilterAttributes(
