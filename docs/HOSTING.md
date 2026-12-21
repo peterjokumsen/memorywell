@@ -30,6 +30,11 @@ approach zero, excluding durable data and necessary safeguards.
   short-lived `temporary-uploads`. Lifecycle policies tier only derivatives and
   expire only temporary uploads; see
   [VOICE_PHOTO_PIPELINE.md](VOICE_PHOTO_PIPELINE.md) and #245.
+- Backend hosting keeps the API Container App (`minReplicas: 0`, max 1),
+  BFF/background Functions on Flex Consumption with no always-ready instances,
+  and SWA Standard for linked-backend auth/roles; consolidation/SWA
+  alternatives were evaluated and retained in
+  [ADR 0003](adr/0003-backend-hosting.md).
 - The current Bicep deployment does not define Redis. The Phase 2 roadmap's
   Redis entry was not implemented in the current templates.
 - Budget notifications are deployed by `infra/shared.bicep` through
