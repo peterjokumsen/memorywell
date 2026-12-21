@@ -1,10 +1,54 @@
+import { Component, input, output, type Type } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatSelect } from '@angular/material/select';
+import { By } from '@angular/platform-browser';
 import type { ChildChronicle, Contributor, Household, Invite } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from '@memorywell/web-lib-auth';
 import { vi } from 'vitest';
 import { AdminApiService } from './admin-api.service';
 import { AdminDialogsService } from './admin-dialogs.service';
 import { AdminComponent } from './admin.component';
+import { ChroniclesCardComponent } from './components/chronicles-card.component';
+import { ContributorsCardComponent } from './components/contributors-card.component';
+import { HouseholdsCardComponent } from './components/households-card.component';
+import { InvitationsCardComponent } from './components/invitations-card.component';
+
+@Component({ selector: 'mw-households-card', standalone: true, template: '' })
+class HouseholdsCardStubComponent {
+  readonly households = input.required<Household[]>();
+  readonly activeHouseholdId = input<string | null>(null);
+  readonly busy = input(false);
+  readonly create = output<void>();
+  readonly select = output<string>();
+  readonly edit = output<Household>();
+}
+
+@Component({ selector: 'mw-chronicles-card', standalone: true, template: '' })
+class ChroniclesCardStubComponent {
+  readonly chronicles = input.required<ChildChronicle[]>();
+  readonly activeHousehold = input<Household | null>(null);
+  readonly busy = input(false);
+  readonly create = output<void>();
+  readonly edit = output<ChildChronicle>();
+}
+
+@Component({ selector: 'mw-contributors-card', standalone: true, template: '' })
+class ContributorsCardStubComponent {
+  readonly contributors = input.required<Contributor[]>();
+  readonly hasActiveHousehold = input(false);
+  readonly busy = input(false);
+  readonly create = output<void>();
+  readonly edit = output<Contributor>();
+}
+
+@Component({ selector: 'mw-invitations-card', standalone: true, template: '' })
+class InvitationsCardStubComponent {
+  readonly invites = input.required<Invite[]>();
+  readonly hasActiveHousehold = input(false);
+  readonly busy = input(false);
+  readonly create = output<void>();
+  readonly revoke = output<Invite>();
+}
 
 describe('AdminComponent', () => {
   let fixture: ComponentFixture<AdminComponent>;
@@ -70,20 +114,10 @@ describe('AdminComponent', () => {
     fixture.detectChanges();
   }
 
-  function buttonByText(label: string): HTMLButtonElement {
-    const button = Array.from(
-      fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
-    ).find((item) => item.textContent?.trim() === label);
-    expect(button, `button "${label}"`).toBeDefined();
-    return button as HTMLButtonElement;
-  }
-
-  function buttonByLabel(label: string): HTMLButtonElement {
-    const button = fixture.nativeElement.querySelector(
-      `button[aria-label="${label}"]`,
-    ) as HTMLButtonElement | null;
-    expect(button, `button aria-label "${label}"`).toBeDefined();
-    return button as HTMLButtonElement;
+  function cardStub<T>(type: Type<T>): T {
+    const debug = fixture.debugElement.query(By.directive(type));
+    expect(debug, `${type.name} should render`).toBeTruthy();
+    return debug.componentInstance as T;
   }
 
   beforeEach(async () => {
@@ -93,7 +127,26 @@ describe('AdminComponent', () => {
         { provide: AdminApiService, useValue: createMockApi() },
         { provide: AdminDialogsService, useValue: createMockDialogs() },
       ],
-    }).compileComponents();
+    })
+      .overrideComponent(AdminComponent, {
+        remove: {
+          imports: [
+            HouseholdsCardComponent,
+            ChroniclesCardComponent,
+            ContributorsCardComponent,
+            InvitationsCardComponent,
+          ],
+        },
+        add: {
+          imports: [
+            HouseholdsCardStubComponent,
+            ChroniclesCardStubComponent,
+            ContributorsCardStubComponent,
+            InvitationsCardStubComponent,
+          ],
+        },
+      })
+      .compileComponents();
     fixture = TestBed.createComponent(AdminComponent);
     component = fixture.componentInstance;
     session = TestBed.inject(SessionContextService);
@@ -108,28 +161,59 @@ describe('AdminComponent', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders all administration cards and the active household selector', () => {
-    session.setHouseholds([household]);
-    session.selectHousehold('h1');
-    component.store.chronicles.set([chronicle]);
-    component.store.contributors.set([contributor]);
-    component.store.invites.set([invite]);
+  it('initializes the store on init', async () => {
+    await component.ngOnInit();
+
+    expect(component.store.init).toHaveBeenCalled();
+  });
+
+  it('renders the header, active household selector, and feedback banner', () => {
+    session.setHouseholds([household, household2]);
+    session.selectHousehold('h2');
+    component.store.feedback.set({ message: 'Saved.', tone: 'success' });
 
     render();
 
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Circle & Administration');
+    expect(text).toContain('Manage households, chronicles, contributors, roles, and invitations.');
     expect(text).toContain('Active household');
-    expect(text).toContain('Households (1)');
-    expect(text).toContain('Active');
-    expect(text).toContain('Chronicles');
-    expect(text).toContain('for Home');
-    expect(text).toContain('Mila');
-    expect(text).toContain('Grandma June');
-    expect(text).toContain('June Hansen · Grandmother · Monthly');
-    expect(text).toContain('Invitations (1)');
-    expect(text).toContain('Cousin');
-    expect(text).toContain('pending');
+    const select = fixture.debugElement.query(By.directive(MatSelect))
+      .componentInstance as MatSelect;
+    expect(select.value).toBe('h2');
+    expect(fixture.nativeElement.querySelector('.mw-banner--success').textContent).toContain(
+      'Saved.',
+    );
+  });
+
+  it('renders error feedback banners', () => {
+    component.store.feedback.set({ message: 'Failed.', tone: 'error' });
+
+    render();
+
+    expect(fixture.nativeElement.querySelector('.mw-banner--error').textContent).toContain(
+      'Failed.',
+    );
+  });
+
+  it('hides the active household selector when there are no households', () => {
+    render();
+
+    expect(fixture.debugElement.query(By.directive(MatSelect))).toBeNull();
+  });
+
+  it('delegates active household selection to the store', () => {
+    session.setHouseholds([household, household2]);
+    session.selectHousehold('h1');
+    const selectHousehold = vi.spyOn(component.store, 'selectHousehold').mockResolvedValue();
+
+    render();
+
+    fixture.debugElement
+      .query(By.directive(MatSelect))
+      .triggerEventHandler('selectionChange', { value: 'h2' });
+
+    expect(selectHousehold).toHaveBeenCalledWith('h2');
   });
 
   it('renders the loading state instead of the cards', () => {
@@ -138,29 +222,44 @@ describe('AdminComponent', () => {
     render();
 
     expect(fixture.nativeElement.textContent).toContain('Loading administration');
-    expect(fixture.nativeElement.querySelector('mw-households-card')).toBeNull();
+    expect(fixture.debugElement.query(By.directive(HouseholdsCardStubComponent))).toBeNull();
+    expect(fixture.debugElement.query(By.directive(ChroniclesCardStubComponent))).toBeNull();
+    expect(fixture.debugElement.query(By.directive(ContributorsCardStubComponent))).toBeNull();
+    expect(fixture.debugElement.query(By.directive(InvitationsCardStubComponent))).toBeNull();
   });
 
-  it('renders feedback banners with the expected tone', () => {
-    component.store.feedback.set({ message: 'Saved.', tone: 'success' });
-    render();
-    expect(fixture.nativeElement.querySelector('.mw-banner--success').textContent).toContain(
-      'Saved.',
-    );
-
-    component.store.feedback.set({ message: 'Failed.', tone: 'error' });
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.mw-banner--error').textContent).toContain(
-      'Failed.',
-    );
-  });
-
-  it('wires card actions to the store', () => {
+  it('passes store state into the card inputs', () => {
     session.setHouseholds([household, household2]);
     session.selectHousehold('h1');
     component.store.chronicles.set([chronicle]);
     component.store.contributors.set([contributor]);
     component.store.invites.set([invite]);
+    component.store.busy.set(true);
+
+    render();
+
+    const householdsCard = cardStub(HouseholdsCardStubComponent);
+    expect(householdsCard.households()).toEqual([household, household2]);
+    expect(householdsCard.activeHouseholdId()).toBe('h1');
+    expect(householdsCard.busy()).toBe(true);
+
+    const chroniclesCard = cardStub(ChroniclesCardStubComponent);
+    expect(chroniclesCard.chronicles()).toEqual([chronicle]);
+    expect(chroniclesCard.activeHousehold()).toEqual(household);
+    expect(chroniclesCard.busy()).toBe(true);
+
+    const contributorsCard = cardStub(ContributorsCardStubComponent);
+    expect(contributorsCard.contributors()).toEqual([contributor]);
+    expect(contributorsCard.hasActiveHousehold()).toBe(true);
+    expect(contributorsCard.busy()).toBe(true);
+
+    const invitationsCard = cardStub(InvitationsCardStubComponent);
+    expect(invitationsCard.invites()).toEqual([invite]);
+    expect(invitationsCard.hasActiveHousehold()).toBe(true);
+    expect(invitationsCard.busy()).toBe(true);
+  });
+
+  it('wires card outputs to store actions', () => {
     const createHousehold = vi.spyOn(component.store, 'createHousehold').mockResolvedValue();
     const editHousehold = vi.spyOn(component.store, 'editHousehold').mockResolvedValue();
     const selectHousehold = vi.spyOn(component.store, 'selectHousehold').mockResolvedValue();
@@ -173,19 +272,26 @@ describe('AdminComponent', () => {
 
     render();
 
-    buttonByText('New household').click();
-    buttonByLabel('Edit household Home').click();
-    buttonByLabel('Make Second Home active').click();
-    buttonByText('New chronicle').click();
-    buttonByLabel('Edit chronicle Mila').click();
-    buttonByText('Add contributor').click();
-    buttonByLabel('Edit contributor Grandma June').click();
-    buttonByText('New invitation').click();
-    buttonByLabel('Revoke invitation for Cousin').click();
+    const householdsCard = cardStub(HouseholdsCardStubComponent);
+    householdsCard.create.emit();
+    householdsCard.select.emit('h2');
+    householdsCard.edit.emit(household);
+
+    const chroniclesCard = cardStub(ChroniclesCardStubComponent);
+    chroniclesCard.create.emit();
+    chroniclesCard.edit.emit(chronicle);
+
+    const contributorsCard = cardStub(ContributorsCardStubComponent);
+    contributorsCard.create.emit();
+    contributorsCard.edit.emit(contributor);
+
+    const invitationsCard = cardStub(InvitationsCardStubComponent);
+    invitationsCard.create.emit();
+    invitationsCard.revoke.emit(invite);
 
     expect(createHousehold).toHaveBeenCalled();
-    expect(editHousehold).toHaveBeenCalledWith(household);
     expect(selectHousehold).toHaveBeenCalledWith('h2');
+    expect(editHousehold).toHaveBeenCalledWith(household);
     expect(createChronicle).toHaveBeenCalled();
     expect(editChronicle).toHaveBeenCalledWith(chronicle);
     expect(createContributor).toHaveBeenCalled();
