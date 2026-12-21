@@ -1,3 +1,9 @@
+## 0.1.3 (2026-12-21)
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-api-client to 0.1.3
+
 ## 0.1.2 (2026-12-21)
 
 ### 🧱 Updated Dependencies
