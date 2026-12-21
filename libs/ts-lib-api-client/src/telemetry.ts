@@ -37,7 +37,7 @@ const SENSITIVE_KEY_FRAGMENTS = [
 
 function randomHex(length: number): string {
   if (typeof globalThis.crypto?.getRandomValues !== 'function') {
-    throw new Error('Secure browser randomness is unavailable for trace propagation.');
+    throw new TypeError('Secure browser randomness is unavailable for trace propagation.');
   }
   const bytes = new Uint8Array(Math.ceil(length / 2));
   globalThis.crypto.getRandomValues(bytes);

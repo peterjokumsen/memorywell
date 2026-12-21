@@ -103,12 +103,13 @@ public sealed class FunctionHandlerTests
             body: BinaryData.FromString("""{"memory_id":"m-transcribe","blob_url":"https://example.invalid/audio"}"""),
             messageId: "msg-1");
 
-        function.Run(message);
-
+        var valid = Record.Exception(() => function.Run(message));
         var invalid = ServiceBusModelFactory.ServiceBusReceivedMessage(
             body: BinaryData.FromString("{bad"), messageId: "msg-2");
-        function.Run(invalid);
+        var malformed = Record.Exception(() => function.Run(invalid));
 
+        Assert.Null(valid);
+        Assert.Null(malformed);
     }
 
     [Fact]
