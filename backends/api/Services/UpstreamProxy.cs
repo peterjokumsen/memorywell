@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using MemoryWell.Core.Security;
 
 namespace MemoryWell.Api.Services;
 
@@ -37,6 +38,7 @@ public sealed class UpstreamProxy(
 #pragma warning restore S1075
         var uri = $"{baseUrl.TrimEnd('/')}{path}{queryOverride ?? request.QueryString}";
         using var outbound = new HttpRequestMessage(method, uri);
+        ForwardPrincipal(request.HttpContext, outbound);
 
         if (method != HttpMethod.Get
             && method != HttpMethod.Delete
@@ -68,6 +70,23 @@ public sealed class UpstreamProxy(
                 JsonSerializer.Serialize(content),
                 ApplicationJson,
                 statusCode: (int)response.StatusCode);
+        }
+    }
+
+    private static void ForwardPrincipal(HttpContext context, HttpRequestMessage outbound)
+    {
+        var principal = context.GetPrincipal();
+        if (principal is null)
+            return;
+
+        if (!outbound.Headers.TryAddWithoutValidation(
+                PrincipalParser.ClientPrincipalHeader,
+                PrincipalParser.Serialize(principal))
+            || !outbound.Headers.TryAddWithoutValidation(PrincipalParser.ClientPrincipalIdHeader, principal.UserId)
+            || !outbound.Headers.TryAddWithoutValidation(PrincipalParser.ClientPrincipalNameHeader, principal.UserDetails)
+            || !outbound.Headers.TryAddWithoutValidation(PrincipalParser.ClientPrincipalIdpHeader, principal.IdentityProvider))
+        {
+            throw new InvalidOperationException("Principal headers contain invalid values.");
         }
     }
 }

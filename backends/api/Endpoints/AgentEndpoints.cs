@@ -50,9 +50,13 @@ public static class AgentEndpoints
 
     private static async Task<IResult> CreatePrompt(
         PromptRequest request,
+        HttpContext context,
         IChatCompletionClient completionClient,
         CancellationToken cancellationToken)
     {
+        if (!ApiAuthorization.CanWrite(context))
+            return PrincipalContextExtensions.Forbidden();
+
         if (request.ChronicleId is null
             || request.ContributorId is null
             || request.Alias is null
@@ -66,7 +70,10 @@ public static class AgentEndpoints
                 statusCode: StatusCodes.Status422UnprocessableEntity);
         }
 
-        var context = new PromptContext(
+        if (!ApiAuthorization.CanAccessChronicle(context, request.ChronicleId))
+            return PrincipalContextExtensions.Forbidden();
+
+        var promptContext = new PromptContext(
             request.ChronicleId,
             request.ContributorId,
             request.Alias,
@@ -74,12 +81,17 @@ public static class AgentEndpoints
             request.Memories,
             request.Mode,
             request.NewMemory);
-        var question = await Prompter.GenerateQuestionAsync(context, completionClient, cancellationToken);
+        var question = await Prompter.GenerateQuestionAsync(promptContext, completionClient, cancellationToken);
         return TypedResults.Ok(new PromptResponse(question));
     }
 
-    private static async Task<IResult> UploadFile(HttpRequest request, CancellationToken cancellationToken)
+    private static async Task<IResult> UploadFile(
+        HttpRequest request,
+        CancellationToken cancellationToken)
     {
+        if (!ApiAuthorization.CanWrite(request.HttpContext))
+            return PrincipalContextExtensions.Forbidden();
+
         if (!request.HasFormContentType)
             return TypedResults.Json(new { detail = "file is required" }, statusCode: 422);
 

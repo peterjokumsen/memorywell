@@ -1,0 +1,164 @@
+using MemoryWell.Core.Security;
+using Newtonsoft.Json.Linq;
+
+namespace MemoryWell.WebBff.Services;
+
+public sealed record BffAccessDecision(
+    bool Allowed,
+    int StatusCode = 200,
+    string Message = "",
+    MemoryWellRole? Role = null)
+{
+    public static BffAccessDecision Allow(MemoryWellRole? role) => new(true, Role: role);
+
+    public static BffAccessDecision Unauthorized() => new(false, 401, "Unauthorized");
+
+    public static BffAccessDecision Forbidden() => new(false, 403, "Forbidden");
+}
+
+/// <summary>
+/// Server-side authorization for BFF CRUD. Roles come from the verified
+/// principal claims and, when present, the household contributor membership
+/// document, so a client cannot grant itself owner access by changing a query
+/// parameter or payload field.
+/// </summary>
+public sealed class BffAuthorizationService(IBffCosmosStore store)
+{
+    public async Task<BffAccessDecision> AuthorizeAsync(
+        AuthenticatedPrincipal? principal,
+        string entity,
+        string method,
+        string? householdId,
+        JObject? document,
+        CancellationToken cancellationToken)
+    {
+        if (principal is null)
+            return BffAccessDecision.Unauthorized();
+
+        var read = method == "GET";
+        var targetHouseholdId = await ResolveHouseholdIdAsync(entity, householdId, document, cancellationToken);
+        var membership = await FindMembershipAsync(principal, targetHouseholdId, cancellationToken);
+
+        MemoryWellRole? role;
+        if (membership is not null)
+        {
+            role = MemoryWellRoleExtensions.Parse(membership["role"]?.Value<string>());
+        }
+        else
+        {
+            role = principal.PrimaryRole;
+            if (targetHouseholdId is not null
+                && principal.HouseholdIds.Count > 0
+                && !principal.HouseholdIds.Contains(targetHouseholdId))
+            {
+                return BffAccessDecision.Forbidden();
+            }
+        }
+
+        if (role is null)
+            return BffAccessDecision.Forbidden();
+
+        if (!IsOperationAllowed(entity, read, role.Value))
+            return BffAccessDecision.Forbidden();
+
+        if (!read && role == MemoryWellRole.FullContributor && entity == "memories")
+        {
+            var ownerId = document?["contributorId"]?.Value<string>();
+            if (!string.IsNullOrWhiteSpace(ownerId) && !IsPrincipalContributor(principal, ownerId, membership))
+                return BffAccessDecision.Forbidden();
+        }
+
+        return BffAccessDecision.Allow(role);
+    }
+
+    public async Task<bool> CanReadDocumentAsync(
+        AuthenticatedPrincipal? principal,
+        string entity,
+        JObject document,
+        CancellationToken cancellationToken)
+    {
+        var decision = await AuthorizeAsync(principal, entity, "GET", null, document, cancellationToken);
+        return decision.Allowed;
+    }
+
+    public async Task<JObject?> FindMembershipAsync(
+        AuthenticatedPrincipal principal,
+        string? householdId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(householdId))
+            return null;
+
+        var contributors = await store.ListAsync(
+            "contributors",
+            new Dictionary<string, string> { ["householdId"] = householdId },
+            cancellationToken);
+        return contributors.FirstOrDefault(contributor => MatchesPrincipal(principal, contributor));
+    }
+
+    private async Task<string?> ResolveHouseholdIdAsync(
+        string entity,
+        string? householdId,
+        JObject? document,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(householdId))
+            return householdId;
+        if (document is null)
+            return null;
+
+        if (entity == "households")
+            return document["id"]?.Value<string>() ?? document["householdId"]?.Value<string>();
+
+        var docHousehold = document["householdId"]?.Value<string>();
+        if (!string.IsNullOrWhiteSpace(docHousehold))
+            return docHousehold;
+
+        var chronicleId = document["chronicleId"]?.Value<string>();
+        if (string.IsNullOrWhiteSpace(chronicleId))
+            return null;
+
+        var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
+        return chronicle?["householdId"]?.Value<string>();
+    }
+
+    private static bool IsOperationAllowed(string entity, bool read, MemoryWellRole role)
+    {
+        if (entity == "flags")
+            return role == MemoryWellRole.Owner;
+
+        if (read)
+            return role is MemoryWellRole.Owner or MemoryWellRole.FullContributor or MemoryWellRole.Observer;
+
+        return entity switch
+        {
+            "households" or "chronicles" or "contributors" or "invites" => role == MemoryWellRole.Owner,
+            "memories" or "transcripts" or "prompts" or "aliasHistory" =>
+                role is MemoryWellRole.Owner or MemoryWellRole.FullContributor,
+            _ => false,
+        };
+    }
+
+    private static bool MatchesPrincipal(AuthenticatedPrincipal principal, JObject contributor)
+    {
+        var values = new[]
+        {
+            contributor["userId"]?.Value<string>(),
+            contributor["contact"]?.Value<string>(),
+            contributor["email"]?.Value<string>(),
+            contributor["id"]?.Value<string>(),
+        };
+        return values.Any(value =>
+            !string.IsNullOrWhiteSpace(value)
+            && (value.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
+                || value.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static bool IsPrincipalContributor(
+        AuthenticatedPrincipal principal,
+        string contributorId,
+        JObject? membership) =>
+        contributorId.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
+        || contributorId.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase)
+        || (membership?["id"]?.Value<string>()?.Equals(contributorId, StringComparison.OrdinalIgnoreCase) ?? false);
+}

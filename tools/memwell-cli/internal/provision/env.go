@@ -201,6 +201,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
 		"identityClientId="+outputs.GetString("foundation.identityClientId"),
 		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
+		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 	)...)
 	if rc != 0 {
 		return rc
@@ -316,6 +317,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 		"keyVaultUri="+outputs.GetString("databases.keyVaultUri"),
 		"postgresConnKey="+opts.postgresKeyName(),
 		"containerImage="+image,
+		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 	)...)
 	if rc != 0 {
 		return rc

@@ -26,20 +26,20 @@ public static class ProxyEndpoints
         {
             var route = entity;
             app.MapGet($"/{route}", (HttpRequest request, IUpstreamProxy proxy, CancellationToken ct) =>
-                proxy.ForwardAsync(ServicesDestination, $"/{route}", HttpMethod.Get, request, ct));
+                Forward(ServicesDestination, route, HttpMethod.Get, request, proxy, ct));
             if (route != "memories")
             {
                 app.MapPost($"/{route}", (HttpRequest request, IUpstreamProxy proxy, CancellationToken ct) =>
-                    proxy.ForwardAsync(ServicesDestination, $"/{route}", HttpMethod.Post, request, ct));
+                    Forward(ServicesDestination, route, HttpMethod.Post, request, proxy, ct));
                 app.MapGet($"/{route}/{{itemId}}", (string itemId, HttpRequest request, IUpstreamProxy proxy, CancellationToken ct) =>
-                    proxy.ForwardAsync(ServicesDestination, $"/{route}/{itemId}", HttpMethod.Get, request, ct));
+                    Forward(ServicesDestination, route, HttpMethod.Get, request, proxy, ct, itemId));
             }
             app.MapPut($"/{route}/{{itemId}}", (string itemId, HttpRequest request, IUpstreamProxy proxy, CancellationToken ct) =>
-                proxy.ForwardAsync(ServicesDestination, $"/{route}/{itemId}", HttpMethod.Put, request, ct));
+                Forward(ServicesDestination, route, HttpMethod.Put, request, proxy, ct, itemId));
             app.MapMethods($"/{route}/{{itemId}}", ["PATCH"], (string itemId, HttpRequest request, IUpstreamProxy proxy, CancellationToken ct) =>
-                proxy.ForwardAsync(ServicesDestination, $"/{route}/{itemId}", HttpMethod.Patch, request, ct));
+                Forward(ServicesDestination, route, HttpMethod.Patch, request, proxy, ct, itemId));
             app.MapDelete($"/{route}/{{itemId}}", (string itemId, HttpRequest request, IUpstreamProxy proxy, CancellationToken ct) =>
-                proxy.ForwardAsync(ServicesDestination, $"/{route}/{itemId}", HttpMethod.Delete, request, ct));
+                Forward(ServicesDestination, route, HttpMethod.Delete, request, proxy, ct, itemId));
         }
 
         app.MapPost("/invites/claim", ClaimInvite)
@@ -47,11 +47,46 @@ public static class ProxyEndpoints
             .WithSummary("Forward invite claiming to the Functions app");
     }
 
+    private static async Task<IResult> Forward(
+        string destination,
+        string entity,
+        HttpMethod method,
+        HttpRequest request,
+        IUpstreamProxy proxy,
+        CancellationToken cancellationToken,
+        string? itemId = null)
+    {
+        if (!IsProxyAuthorized(method, entity, request.HttpContext))
+            return PrincipalContextExtensions.Forbidden();
+
+        var path = itemId is null
+            ? $"/{entity}"
+            : $"/{entity}/{Uri.EscapeDataString(itemId)}";
+        return await proxy.ForwardAsync(destination, path, method, request, cancellationToken);
+    }
+
+    private static bool IsProxyAuthorized(HttpMethod method, string entity, HttpContext context)
+    {
+        var principal = context.GetPrincipal();
+        if (principal?.PrimaryRole is null)
+            return false;
+        if (entity == "flags")
+            return ApiAuthorization.IsOwner(context);
+        if (method == HttpMethod.Get)
+            return true;
+        if (entity is "households" or "chronicles" or "contributors" or "invites")
+            return ApiAuthorization.IsOwner(context);
+        return ApiAuthorization.CanWrite(context);
+    }
+
     private static async Task<IResult> ClaimInvite(
         HttpRequest request,
         IUpstreamProxy proxy,
         CancellationToken cancellationToken)
     {
+        if (request.HttpContext.GetPrincipal() is null)
+            return PrincipalContextExtensions.Forbidden();
+
         string? token = null;
         if (request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true)
         {

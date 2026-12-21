@@ -18,6 +18,7 @@ param cosmosEndpoint string
 param keyVaultUri string
 param postgresConnKey string
 param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
+param corsAllowedOrigins string = ''
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -64,6 +65,7 @@ module containerApp './modules/containerapp.bicep' = {
       cosmosEndpoint: cosmosEndpoint
       keyVaultUri: keyVaultUri
       postgresConnKey: postgresConnKey
+      corsAllowedOrigins: corsAllowedOrigins
     }
   }
 }

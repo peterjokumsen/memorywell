@@ -26,7 +26,7 @@ esbuild application builder and runtime `federation.manifest.json`.
   - `libs/ts-lib-domain` (`@memorywell/ts-lib-domain`) — Domain models, permissions, cadence/alias helpers.
   - `libs/ts-lib-api-client` (`@memorywell/ts-lib-api-client`) — Typed `fetch`-based BFF client.
 - **Angular-only:**
-  - `libs/web-lib-auth` (`@memorywell/web-lib-auth`) — Signals-based singleton auth & session context.
+  - `libs/web-lib-auth` (`@memorywell/web-lib-auth`) — Signals-based singleton auth & session context. Roles are mapped from the Easy Auth / Static Web App principal (`userRoles` or role claims); an unauthenticated session never defaults to Owner and the dev identity button is only available in development builds.
   - `libs/web-lib-ui` (`@memorywell/web-lib-ui`) — Angular Material + SCSS theme tokens and UI primitives.
 
 ### Commands

@@ -15,6 +15,7 @@ param cosmosDatabase string
 param identityId string
 param identityClientId string
 param appInsightsConnectionString string
+param corsAllowedOrigins string = ''
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -54,6 +55,7 @@ module coreFunctions './modules/functions.bicep' = {
     identityClientId: identityClientId
     identityId: identityId
     appInsightsConnectionString: appInsightsConnectionString
+    corsAllowedOrigins: corsAllowedOrigins
   }
 }
 
@@ -78,6 +80,7 @@ module bffFunction './modules/bff-function.bicep' = {
     identityClientId: identityClientId
     identityId: identityId
     appInsightsConnectionString: appInsightsConnectionString
+    corsAllowedOrigins: corsAllowedOrigins
   }
 }
 

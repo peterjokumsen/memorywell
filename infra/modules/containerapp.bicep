@@ -13,6 +13,7 @@ param env {
   cosmosEndpoint: string
   keyVaultUri: string
   postgresConnKey: string
+  corsAllowedOrigins: string
 }
 
 resource managedEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' = {
@@ -46,6 +47,7 @@ var environmentVariables = inputs.global.mode == 'container-apps'
       { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
       { name: 'COSMOS_ENDPOINT', value: env.cosmosEndpoint }
       { name: 'COSMOS_DATABASE', value: env.cosmosDatabase }
+      { name: 'CORS_ALLOWED_ORIGINS', value: env.corsAllowedOrigins }
       {
         name: 'POSTGRES_CONNECTION_STRING'
         secretRef: env.postgresConnKey

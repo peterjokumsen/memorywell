@@ -22,6 +22,7 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       BFF_USE_IN_MEMORY_STORE: '1',
+      CORS_ALLOWED_ORIGINS: 'https://family.example',
     },
   },
 });

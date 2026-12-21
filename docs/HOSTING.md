@@ -32,6 +32,9 @@ environment. `./tools/shims/memwell publish web` deploys the frontend to Static 
   `INFRASTRUCTURE.md` for its behavior and Key Vault purge options.
 - Keep secrets out of the repository. Use ignored local environment files and
   the configured Azure secret-management path for deployed resources.
+- Configure explicit CORS origins with `CORS_ALLOWED_ORIGINS` (for example the
+  Static Web App URL). The API and BFF reject or omit wildcard/any-origin CORS
+  policies.
 - ACR is optional (`deployAcr` param, default `true`) and teardownable via
   `teardown --shared`; idle cost target is $0 when removed.
 - Budget notifications are wired via `infra/modules/budget.bicep` with

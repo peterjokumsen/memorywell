@@ -15,6 +15,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\shared\MemoryWell.Core\MemoryWell.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
     <None Remove="tests/**" />
     <Content Remove="tests/**" />

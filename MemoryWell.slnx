@@ -17,6 +17,12 @@
   <Folder Name="/backends/functions/tests/">
     <Project Path="backends/functions/tests/MemoryWell.Functions.Tests.csproj" />
   </Folder>
+  <Folder Name="/backends/shared/">
+    <Project Path="backends/shared/MemoryWell.Core/MemoryWell.Core.csproj" />
+  </Folder>
+  <Folder Name="/backends/shared/tests/">
+    <Project Path="backends/shared/tests/MemoryWell.Core.Tests.csproj" />
+  </Folder>
   <Folder Name="/bffs/" />
   <Folder Name="/bffs/web-bff/">
     <Project Path="bffs/web-bff/MemoryWell.WebBff.csproj" />

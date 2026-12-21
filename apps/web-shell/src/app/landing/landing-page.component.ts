@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, isDevMode } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { RouterLink } from '@angular/router';
@@ -39,9 +39,11 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
             >
               Sign in with Microsoft
             </a>
-            <button mat-stroked-button type="button" (click)="useDevIdentity()">
-              Continue as Dev Owner
-            </button>
+            @if (showDevIdentity) {
+              <button mat-stroked-button type="button" (click)="useDevIdentity()">
+                Continue as Dev Owner
+              </button>
+            }
           }
         </mat-card-actions>
       </mat-card>
@@ -68,6 +70,7 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
 })
 export class LandingPageComponent {
   readonly auth = inject(AuthService);
+  readonly showDevIdentity = isDevMode();
 
   useDevIdentity(): void {
     this.auth.setDevIdentity('dev-owner-1', 'Dev Parent', 'Owner');

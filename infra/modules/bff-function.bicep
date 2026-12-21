@@ -10,6 +10,7 @@ param identityId string
 param cosmosAccountEndpoint string
 param cosmosDatabase string
 param appInsightsConnectionString string = ''
+param corsAllowedOrigins string = ''
 
 var planName = 'plan-bff-${inputs.global.baseName}-${inputs.global.environment}'
 var appName = 'bff-${inputs.global.baseName}-${inputs.global.environment}'
@@ -22,6 +23,7 @@ var baseAppSettings = [
   { name: 'CosmosDBConnection__credential', value: 'managedidentity' }
   { name: 'CosmosDBConnection__clientId', value: identityClientId }
   { name: 'CosmosDB_name', value: cosmosDatabase }
+  { name: 'CORS_ALLOWED_ORIGINS', value: corsAllowedOrigins }
 ]
 
 var appInsightsAppSettings = empty(appInsightsConnectionString)

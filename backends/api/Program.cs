@@ -2,15 +2,20 @@ using Azure.Monitor.OpenTelemetry.AspNetCore;
 using MemoryWell.Api.Agents;
 using MemoryWell.Api.Endpoints;
 using MemoryWell.Api.Services;
+using MemoryWell.Core.Security;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOpenApi();
+var corsSettings = CorsPolicySettings.FromConfiguration(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddCors(options =>
     options.AddDefaultPolicy(policy =>
-        policy.SetIsOriginAllowed(_ => true).AllowCredentials().AllowAnyMethod().AllowAnyHeader()));
+        policy.SetIsOriginAllowed(corsSettings.IsAllowed)
+            .AllowCredentials()
+            .AllowAnyMethod()
+            .AllowAnyHeader()));
 builder.Services.AddHttpClient("azure-openai", client => client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddHttpClient("services", client => client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddHttpClient("functions", client => client.Timeout = TimeSpan.FromSeconds(30));
@@ -48,6 +53,7 @@ else if (Environment.GetEnvironmentVariable("OTEL_CONSOLE_EXPORT") is "1" or "tr
 var app = builder.Build();
 
 app.UseCors();
+app.UseMiddleware<PrincipalAuthenticationMiddleware>();
 app.MapOpenApi("/openapi.json");
 AgentEndpoints.Map(app);
 MemoryEndpoints.Map(app);

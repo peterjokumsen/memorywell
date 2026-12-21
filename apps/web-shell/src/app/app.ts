@@ -33,7 +33,9 @@ import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
         </button>
 
         @if (auth.principal(); as user) {
-          <span class="user-badge">{{ user.userDetails }} ({{ auth.currentRole() }})</span>
+          <span class="user-badge"
+            >{{ user.userDetails }} ({{ auth.currentRole() ?? 'Guest' }})</span
+          >
         } @else {
           <a
             mat-flat-button

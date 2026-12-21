@@ -1,5 +1,6 @@
 using System.Net;
 using System.Web;
+using MemoryWell.Core.Security;
 using MemoryWell.WebBff.Services;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
@@ -7,7 +8,7 @@ using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.WebBff.Functions;
 
-public sealed class BffFunctions(BffCrudService crudService)
+public sealed class BffFunctions(BffCrudService crudService, BffCorsPolicy corsPolicy)
 {
     [Function("households_collection")]
     public Task<HttpResponseData> HouseholdsCollection(
@@ -105,6 +106,7 @@ public sealed class BffFunctions(BffCrudService crudService)
         CancellationToken cancellationToken)
     {
         var result = await crudService.CollectionAsync(
+            ParsePrincipal(request),
             entity,
             request.Method.ToUpperInvariant(),
             ParseQuery(request.Url.Query),
@@ -121,6 +123,7 @@ public sealed class BffFunctions(BffCrudService crudService)
         var segments = request.Url.AbsolutePath.TrimEnd('/').Split('/');
         var id = Uri.UnescapeDataString(segments[segments.Length - 1]);
         var result = await crudService.ItemAsync(
+            ParsePrincipal(request),
             entity,
             id,
             request.Method.ToUpperInvariant(),
@@ -128,6 +131,22 @@ public sealed class BffFunctions(BffCrudService crudService)
             await ReadBodyAsync(request, cancellationToken),
             cancellationToken);
         return await WriteResultAsync(request, result, cancellationToken);
+    }
+
+    private static AuthenticatedPrincipal? ParsePrincipal(HttpRequestData request) =>
+        PrincipalParser.ParseFromHeaders(name => ReadHeader(request.Headers, name));
+
+    internal static string? ReadHeader(
+        IEnumerable<KeyValuePair<string, IEnumerable<string>>> headers,
+        string name)
+    {
+        foreach (var header in headers)
+        {
+            if (header.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
+                return header.Value?.FirstOrDefault();
+        }
+
+        return null;
     }
 
     private static async Task<JObject?> ReadBodyAsync(
@@ -150,18 +169,13 @@ public sealed class BffFunctions(BffCrudService crudService)
             .ToDictionary(key => key!, key => parameters[key!] ?? "", StringComparer.Ordinal);
     }
 
-    private static async Task<HttpResponseData> WriteResultAsync(
+    private async Task<HttpResponseData> WriteResultAsync(
         HttpRequestData request,
         BffResult result,
         CancellationToken cancellationToken)
     {
         var response = request.CreateResponse((HttpStatusCode)result.StatusCode);
-        if (result.AddCors)
-        {
-#pragma warning disable S5122
-            response.Headers.Add("Access-Control-Allow-Origin", "*");
-#pragma warning restore S5122
-        }
+        corsPolicy.Apply(request, response);
         if (result.Body.Length > 0)
         {
             response.Headers.Add("Content-Type", result.ContentType);
