@@ -21,6 +21,10 @@ param postgresConnKey string
 param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
 param corsAllowedOrigins string = ''
 param eventGridDomainEndpoint string = ''
+@allowed(['acr', 'ghcr'])
+param registryType string = 'acr'
+param ghcrUsername string = ''
+param ghcrTokenSecretName string = 'ghcr-token'
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -56,6 +60,9 @@ module containerApp './modules/containerapp.bicep' = {
   params: {
     inputs: inputs
     acrLoginServer: acrLoginServer
+    registryType: registryType
+    ghcrUsername: ghcrUsername
+    ghcrTokenSecretName: ghcrTokenSecretName
     identityId: identityId
     identityClientId: identityClientId
     monitorCustomerId: monitorCustomerId

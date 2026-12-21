@@ -26,6 +26,36 @@ The templates describe configuration, not the live state of every Azure
 environment. `./tools/shims/memwell publish web` deploys the frontend to Static Web Apps;
 `./tools/shims/memwell provision env` applies the environment Bicep templates.
 
+## Container image registry (GHCR migration, #128)
+
+- Registry selection is `REGISTRY` or `IMAGE_REGISTRY` (`acr` default,
+  `ghcr` opt-in). `GHCR_OWNER` or `GITHUB_REPOSITORY` supplies the owner;
+  `GHCR_TOKEN` or `GITHUB_TOKEN` supplies the publish PAT. Tokens are sent to
+  `docker login` via stdin and `--password` values are redacted from command
+  logs; never commit them or echo them in outputs.
+- With `REGISTRY=ghcr`, `publish containers` builds locally with `docker build`
+  and pushes to `ghcr.io/<owner>/<image>:<tag>` using immutable
+  `<env>-<timestamp>-publish` and mutable tags, then updates Container Apps
+  with `az containerapp registry set` and immutable image references.
+- Runtime pulls use a private GHCR read PAT stored in Key Vault
+  (`GHCR_TOKEN_SECRET_NAME`, default `ghcr-token`) and wired through databases
+  outputs into the Container App secret/registry configuration. Public GHCR
+  packages can use anonymous pulls only after confirming image contents/scans
+  contain no `.env`, secrets, seed data or private family data; private GHCR
+  with a least-privilege read token is the safer default. Use a publish token
+  scoped to `write:packages` for the repository and a separate read-only token
+  for runtime pulls.
+- `deployAcr` remains optional in `shared.bicep`; shared provisioning passes
+  `DEPLOY_ACR=false` when GHCR is selected so ACR is not provisioned by default.
+  `REGISTRY=acr` remains the rollback path; remove an existing idle ACR only
+  after confirming no dependent environments/tags and obtaining explicit owner
+  approval. Record the observed registry saving via #239 rather than assuming a
+  fixed monthly amount.
+- Image hygiene: `.dockerignore` excludes `.env*`, tests, `.git` and publish
+  metadata; verify image layers/config and scan before any public visibility.
+  Publish, pull, health/readiness and rollback are validated with immutable
+  image references.
+
 ## Cost and safety guardrails
 
 - Cost strategy favors Cosmos DB serverless, scale-to-zero compute, Functions

@@ -29,10 +29,11 @@ func (r Result) OK() bool { return r.ExitCode == 0 }
 
 // Command describes an executable invocation.
 type Command struct {
-	Name string
-	Args []string
-	Dir  string
-	Env  []string
+	Name  string
+	Args  []string
+	Dir   string
+	Env   []string
+	Stdin string
 }
 
 // AZ builds an `az` command.
@@ -54,6 +55,13 @@ func (c Command) WithEnv(env ...string) Command {
 }
 
 // Argv is the full argument vector including the executable.
+// WithStdin returns a copy whose process stdin is fed value. Secrets passed
+// this way never appear in argv or command logs.
+func (c Command) WithStdin(value string) Command {
+	c.Stdin = value
+	return c
+}
+
 func (c Command) Argv() []string { return append([]string{c.Name}, c.Args...) }
 
 // String renders the command for logs.
@@ -169,6 +177,9 @@ func (c *CLI) execReal(ctx context.Context, cmd Command) Result {
 	process := exec.CommandContext(ctx, cmd.Name, cmd.Args...)
 	process.Dir = cmd.Dir
 	process.Env = append(os.Environ(), cmd.Env...)
+	if cmd.Stdin != "" {
+		process.Stdin = strings.NewReader(cmd.Stdin)
+	}
 	var stdout, stderr bytes.Buffer
 	process.Stdout = &stdout
 	process.Stderr = &stderr

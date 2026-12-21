@@ -23,6 +23,12 @@ const (
 	// DefaultCosmosMode keeps serverless hosting unless explicitly changed.
 	DefaultCosmosMode         = "serverless"
 	DefaultCosmosThroughputRU = 400
+	// DefaultRegistryMode preserves ACR behavior until GHCR is selected.
+	DefaultRegistryMode = "acr"
+	// RegistryModeGHCR selects GitHub Container Registry.
+	RegistryModeGHCR = "ghcr"
+	// DefaultGHCRTokenSecretName is the Key Vault secret holding the pull PAT.
+	DefaultGHCRTokenSecretName = "ghcr-token"
 )
 
 // Config is an immutable view of the script environment. Derived resource
@@ -52,6 +58,11 @@ type Config struct {
 	CosmosMode             string
 	CosmosFreeTier         bool
 	CosmosSharedThroughput int
+
+	RegistryMode        string
+	GitHubOwner         string
+	GHCRToken           string
+	GHCRTokenSecretName string
 }
 
 // Load resolves the repository root, reads .env and merges the process
@@ -83,6 +94,29 @@ func FromEnv(root string, env map[string]string) Config {
 		environment = DefaultEnvironment
 	}
 	cacheDir := filepath.Join(userCacheHome(), "memorywell")
+	registryMode := env["REGISTRY"]
+	if registryMode == "" {
+		registryMode = env["IMAGE_REGISTRY"]
+	}
+	if registryMode == "" {
+		registryMode = DefaultRegistryMode
+	}
+	registryMode = strings.ToLower(strings.TrimSpace(registryMode))
+	owner := strings.TrimSpace(env["GHCR_OWNER"])
+	if owner == "" {
+		if repository := strings.TrimSpace(env["GITHUB_REPOSITORY"]); repository != "" {
+			owner, _, _ = strings.Cut(repository, "/")
+		}
+	}
+	owner = strings.ToLower(owner)
+	token := env["GHCR_TOKEN"]
+	if token == "" {
+		token = env["GITHUB_TOKEN"]
+	}
+	secretName := env["GHCR_TOKEN_SECRET_NAME"]
+	if secretName == "" {
+		secretName = DefaultGHCRTokenSecretName
+	}
 	cosmosMode := env["COSMOS_MODE"]
 	if cosmosMode == "" {
 		cosmosMode = DefaultCosmosMode
@@ -116,6 +150,10 @@ func FromEnv(root string, env map[string]string) Config {
 		CosmosMode:                  cosmosMode,
 		CosmosFreeTier:              parseBool(env["COSMOS_FREE_TIER"]),
 		CosmosSharedThroughput:      throughput,
+		RegistryMode:                registryMode,
+		GitHubOwner:                 owner,
+		GHCRToken:                   token,
+		GHCRTokenSecretName:         secretName,
 	}
 }
 
@@ -148,6 +186,55 @@ func parseBool(raw string) bool {
 	default:
 		return false
 	}
+}
+
+// IsGHCR reports whether GitHub Container Registry is selected.
+func (c Config) IsGHCR() bool {
+	mode := c.RegistryMode
+	if mode == "" {
+		mode = DefaultRegistryMode
+	}
+	return mode == RegistryModeGHCR
+}
+
+// RegistryLoginServer is the registry host used for image references.
+func (c Config) RegistryLoginServer() string {
+	if c.IsGHCR() {
+		return "ghcr.io"
+	}
+	return c.SharedACRName + ".azurecr.io"
+}
+
+// RegistryImagePrefix is the registry/repository prefix for one image name.
+func (c Config) RegistryImagePrefix() string {
+	if c.IsGHCR() {
+		return "ghcr.io/" + strings.ToLower(c.GitHubOwner)
+	}
+	return c.SharedACRName + ".azurecr.io"
+}
+
+// ValidateRegistry checks the selected registry and required identity fields.
+func (c Config) ValidateRegistry() error {
+	mode := c.RegistryMode
+	if mode == "" {
+		mode = DefaultRegistryMode
+	}
+	if mode != DefaultRegistryMode && mode != RegistryModeGHCR {
+		return fmt.Errorf("invalid REGISTRY/IMAGE_REGISTRY %q (expected acr or ghcr)", mode)
+	}
+	if mode == RegistryModeGHCR {
+		owner := strings.ToLower(c.GitHubOwner)
+		if owner == "" {
+			return fmt.Errorf("GHCR_OWNER or GITHUB_REPOSITORY is required when REGISTRY=ghcr")
+		}
+		if !baseNamePattern.MatchString(owner) {
+			return fmt.Errorf("invalid GHCR owner %q", c.GitHubOwner)
+		}
+		if strings.TrimSpace(c.GHCRTokenSecretName) == "" {
+			return fmt.Errorf("GHCR_TOKEN_SECRET_NAME must not be empty")
+		}
+	}
+	return nil
 }
 
 // ValidateBaseName checks the name used to build resource names and URLs.
@@ -197,6 +284,9 @@ func (c Config) DerivedEnv() []string {
 		{"COSMOS_MODE", c.CosmosMode},
 		{"FUNCTION_APP_NAME", c.FunctionAppName},
 		{"POSTGRES_CONNECTION_STRING_KEY", c.PostgresConnectionStringKey},
+		{"REGISTRY", c.RegistryMode},
+		{"GHCR_OWNER", c.GitHubOwner},
+		{"GHCR_TOKEN_SECRET_NAME", c.GHCRTokenSecretName},
 	}
 	env := make([]string, 0, len(pairs))
 	for _, pair := range pairs {

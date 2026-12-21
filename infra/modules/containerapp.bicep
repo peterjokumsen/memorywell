@@ -5,6 +5,10 @@ param managedEnvironmentId string
 param identityId string
 param identityClientId string
 param acrLoginServer string
+@allowed(['acr', 'ghcr'])
+param registryType string = 'acr'
+param ghcrUsername string = ''
+param ghcrTokenSecretName string = 'ghcr-token'
 param monitorCustomerId string
 param monitorWorkspaceId string
 param monitorApiVersion string
@@ -33,12 +37,39 @@ resource managedEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' = {
   }
 }
 
-var secrets = inputs.global.mode == 'container-apps'
+var postgresSecrets = inputs.global.mode == 'container-apps'
   ? []
   : [
       {
         name: env.postgresConnKey
         keyVaultUrl: '${env.keyVaultUri}secrets/${env.postgresConnKey}'
+        identity: identityId
+      }
+    ]
+
+var ghcrSecrets = inputs.global.mode == 'container-apps' || registryType != 'ghcr'
+  ? []
+  : [
+      {
+        name: ghcrTokenSecretName
+        keyVaultUrl: '${env.keyVaultUri}secrets/${ghcrTokenSecretName}'
+        identity: identityId
+      }
+    ]
+
+var secrets = concat(postgresSecrets, ghcrSecrets)
+
+var registries = registryType == 'ghcr'
+  ? [
+      {
+        server: 'ghcr.io'
+        username: ghcrUsername
+        passwordSecretRef: ghcrTokenSecretName
+      }
+    ]
+  : [
+      {
+        server: acrLoginServer
         identity: identityId
       }
     ]
@@ -76,12 +107,7 @@ resource containerApp 'Microsoft.App/containerApps@2025-07-01' = {
         targetPort: 8000
         transport: 'Auto'
       }
-      registries: [
-        {
-          server: acrLoginServer
-          identity: identityId
-        }
-      ]
+      registries: registries
       // keyVaultUrl must be the full secret URI
       // (https://<vault>.vault.azure.net/secrets/<name>), not the bare vault
       // URI: Container Apps rejects a vault-level URL outright. vaultUri already

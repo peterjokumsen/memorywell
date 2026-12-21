@@ -36,11 +36,13 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 		fmt.Sprintf("Subscription=%s (%s)", opts.SubscriptionName(ctx), cfg.SubscriptionID),
 		"Shared resource group="+cfg.SharedRGName,
 		"RG state="+sharedState,
-		"Registry="+cfg.SharedACRName,
+		"Registry="+cfg.RegistryMode,
+		"Registry target="+cfg.RegistryLoginServer(),
 		"Location="+cfg.Location,
 		"Deployment="+sharedDeployment,
 	)
 
+	opts.Sub.Env = []string{fmt.Sprintf("DEPLOY_ACR=%t", !cfg.IsGHCR())}
 	rc := opts.Sub.Run(ctx, cfg.SharedRGName, sharedDeployment,
 		opts.Action,
 		"--location", cfg.Location,
