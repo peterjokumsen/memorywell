@@ -24,35 +24,45 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        DEST: ${{ inputs.destination }}
+        ARTIFACT: ${{ inputs.artifact-name }}
       run: |
         set -euo pipefail
-        DEST="${{ inputs.destination }}"
-        ARTIFACT="${{ inputs.artifact-name }}"
         rm -rf "$DEST"
         mkdir -p "$DEST"
         source="none (no successful baseline run found)"
+        found=0
         if command -v gh >/dev/null 2>&1; then
-          runs="$(gh run list --branch main --status completed --limit 50 \
-            --json databaseId,conclusion,name,createdAt \
-            --jq '.[] | select(.conclusion == "success" and (.name == "ci" or .name == "nightly-web-screenshots")) | [.databaseId, .name, .createdAt] | @tsv' \
-            | sort -k3,3r | cut -f1,2 || true)"
-          while IFS=$'\t' read -r run_id run_name; do
-            [ -n "$run_id" ] || continue
-            if [ "$run_id" = "${GITHUB_RUN_ID:-}" ]; then
-              continue
-            fi
-            TMP_DIR="${RUNNER_TEMP:-/tmp}/screenshot-baseline-${run_id}"
-            rm -rf "$TMP_DIR"
-            if gh run download "$run_id" --name "$ARTIFACT" --dir "$TMP_DIR" >/dev/null 2>&1; then
-              rm -rf "$DEST"
-              mkdir -p "$DEST"
-              cp -R "$TMP_DIR"/. "$DEST"/
-              source="${run_name} run #${run_id}"
+          for workflow in nightly-web-screenshots.yml ci.yml; do
+            runs="$(gh run list --workflow="$workflow" --branch main --status completed --limit 30 \
+              --json databaseId,conclusion,createdAt \
+              --jq '.[] | select(.conclusion == "success") | [.databaseId, .createdAt] | @tsv' \
+              2>/dev/null | sort -k2,2r | cut -f1 || true)"
+            while IFS= read -r run_id; do
+              [ -n "$run_id" ] || continue
+              if [ "$run_id" = "${GITHUB_RUN_ID:-}" ]; then
+                continue
+              fi
+              TMP_DIR="${RUNNER_TEMP:-/tmp}/screenshot-baseline-${run_id}"
               rm -rf "$TMP_DIR"
+              if gh run download "$run_id" --name "$ARTIFACT" --dir "$TMP_DIR" >/dev/null 2>&1; then
+                png_count="$(find "$TMP_DIR" -type f -name '*.png' | wc -l | tr -d ' ')"
+                if [ "$png_count" -gt 0 ]; then
+                  rm -rf "$DEST"
+                  mkdir -p "$DEST"
+                  cp -R "$TMP_DIR"/. "$DEST"/
+                  source="${workflow} run #${run_id}"
+                  found=1
+                  rm -rf "$TMP_DIR"
+                  break
+                fi
+              fi
+              rm -rf "$TMP_DIR"
+            done <<< "$runs"
+            if [ "$found" -eq 1 ]; then
               break
             fi
-            rm -rf "$TMP_DIR"
-          done <<< "$runs"
+          done
         fi
         echo "source=$source" >> "$GITHUB_OUTPUT"
         echo "Baseline screenshots: $source"

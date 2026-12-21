@@ -55,7 +55,9 @@ dist/.playwright/screenshots/<app>/<device>/<state>.png
 
 Device directory slugs are `desktop-chrome`, `ipad-gen-7`, and `pixel-7`; states
 cover each app's primary screen plus meaningful empty, error, or unavailable
-states. Screenshots are attached to the Playwright HTML report and uploaded as
+states. One desktop-only dark-mode capture
+(`web-dashboard/desktop-chrome/populated-dark.png`) is included for theme
+review. Screenshots are attached to the Playwright HTML report and uploaded as
 the `web-screenshots` artifact.
 
 Screenshot capture runs on affected PR web E2E runs (`WEB_E2E_SCREENSHOTS=1`)
@@ -77,7 +79,7 @@ attachments, or browse `dist/.playwright/screenshots/` directly. To compare a
 local run with another screenshot directory:
 
 ```sh
-node scripts/compare-web-screenshots.mjs \
+node libs/web-lib-e2e/scripts/compare-web-screenshots.mjs \
   --current dist/.playwright/screenshots \
   --baseline /path/to/baseline/screenshots \
   --output dist/.playwright/visual-diff

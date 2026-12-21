@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
 
-const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const DEFAULT_CURRENT = join(workspaceRoot, 'dist/.playwright/screenshots');
 const DEFAULT_OUTPUT = join(workspaceRoot, 'dist/.playwright/visual-diff');
 
@@ -42,6 +42,10 @@ function formatNumber(value) {
   return new Intl.NumberFormat('en-US').format(value);
 }
 
+function compareStrings(first, second) {
+  return first.localeCompare(second);
+}
+
 function anchorFor(prefix, app, device, state) {
   return `${prefix}-${app}-${device}-${state}`.replace(/[^a-zA-Z0-9_-]+/g, '-');
 }
@@ -67,36 +71,30 @@ function collectPngs(root) {
   return files;
 }
 
-function compareImages(previousPath, currentPath) {
-  const previous = PNG.sync.read(readFileSync(previousPath));
-  const current = PNG.sync.read(readFileSync(currentPath));
-  const sameSize = previous.width === current.width && previous.height === current.height;
+function compareSameSize(previous, current) {
+  const diff = new PNG({ width: current.width, height: current.height });
+  const diffPixels = pixelmatch(
+    previous.data,
+    current.data,
+    diff.data,
+    current.width,
+    current.height,
+    {
+      threshold: 0.1,
+      includeAA: false,
+      diffColor: [220, 38, 38],
+      alpha: 0.75,
+    },
+  );
+  return {
+    changed: diffPixels > 0,
+    diffPixels,
+    diff,
+    comparisonPixels: current.width * current.height,
+  };
+}
 
-  if (sameSize) {
-    const diff = new PNG({ width: current.width, height: current.height });
-    const diffPixels = pixelmatch(
-      previous.data,
-      current.data,
-      diff.data,
-      current.width,
-      current.height,
-      {
-        threshold: 0.1,
-        includeAA: false,
-        diffColor: [220, 38, 38],
-        alpha: 0.75,
-      },
-    );
-    return {
-      changed: diffPixels > 0,
-      diffPixels,
-      diff,
-      previous: { width: previous.width, height: previous.height },
-      current: { width: current.width, height: current.height },
-      comparisonPixels: current.width * current.height,
-    };
-  }
-
+function compareDifferentSizes(previous, current) {
   const width = Math.max(previous.width, current.width);
   const height = Math.max(previous.height, current.height);
   const diff = new PNG({ width, height });
@@ -129,13 +127,20 @@ function compareImages(previousPath, currentPath) {
       }
     }
   }
+  return { changed: true, diffPixels, diff, comparisonPixels: width * height };
+}
+
+function compareImages(previousPath, currentPath) {
+  const previous = PNG.sync.read(readFileSync(previousPath));
+  const current = PNG.sync.read(readFileSync(currentPath));
+  const sameSize = previous.width === current.width && previous.height === current.height;
+  const result = sameSize
+    ? compareSameSize(previous, current)
+    : compareDifferentSizes(previous, current);
   return {
-    changed: true,
-    diffPixels,
-    diff,
+    ...result,
     previous: { width: previous.width, height: previous.height },
     current: { width: current.width, height: current.height },
-    comparisonPixels: width * height,
   };
 }
 
@@ -235,59 +240,63 @@ function renderReport(results) {
 `;
 }
 
-function renderSummary(results, reportUrl) {
-  const baseUrl = reportUrl || 'index.html';
-  const linkFor = (anchor) => `${baseUrl}${baseUrl.includes('#') ? '' : `#${anchor}`}`;
-  const lines = [];
-  lines.push('### Visual screenshot comparison');
-  lines.push('');
-  lines.push(`- Baseline: ${results.baseline.label}`);
-  lines.push(`- Changed: **${results.summary.changed}**`);
-  lines.push(`- New: **${results.summary.new}**`);
-  lines.push(`- Removed: **${results.summary.removed}**`);
-  lines.push(`- Unchanged (omitted): ${results.summary.unchanged}`);
-  lines.push(`- [Visual diff report](${baseUrl})`);
-  lines.push('');
+function renderSummary(results, reportUrl = 'index.html') {
+  const lines = [
+    '### Visual screenshot comparison',
+    '',
+    `- Baseline: ${results.baseline.label}`,
+    `- Changed: **${results.summary.changed}**`,
+    `- New: **${results.summary.new}**`,
+    `- Removed: **${results.summary.removed}**`,
+    `- Unchanged (omitted): ${results.summary.unchanged}`,
+    `- [Visual diff report](${reportUrl}) (\`web-screenshot-diff\` artifact → \`index.html\`)`,
+    '',
+  ];
 
   if (!results.changed.length && !results.newScreenshots.length && !results.removed.length) {
-    lines.push('No visual screenshot changes detected.');
-    lines.push('');
+    lines.push('No visual screenshot changes detected.', '');
     return `${lines.join('\n')}\n`;
   }
 
   if (results.changed.length) {
-    lines.push('#### Changed screenshots');
-    lines.push('');
-    lines.push('| App | Device | State | Pixel diff | Details |');
-    lines.push('| --- | --- | --- | --- | --- |');
+    lines.push(
+      '#### Changed screenshots',
+      '',
+      '| App | Device | State | Pixel diff | Details |',
+      '| --- | --- | --- | --- | --- |',
+    );
     for (const entry of results.changed) {
       const percent = ((entry.diffPixels / Math.max(entry.comparisonPixels, 1)) * 100).toFixed(2);
       lines.push(
-        `| ${entry.app} | ${entry.device} | ${entry.state} | ${formatNumber(entry.diffPixels)} px (${percent}%) | [previous / current / diff](${linkFor(entry.anchor)}) |`,
+        `| ${entry.app} | ${entry.device} | ${entry.state} | ${formatNumber(entry.diffPixels)} px (${percent}%) | [previous / current / diff](${reportUrl}) |`,
       );
     }
     lines.push('');
   }
   if (results.newScreenshots.length) {
-    lines.push('#### New screenshots');
-    lines.push('');
-    lines.push('| App | Device | State | Details |');
-    lines.push('| --- | --- | --- | --- |');
+    lines.push(
+      '#### New screenshots',
+      '',
+      '| App | Device | State | Details |',
+      '| --- | --- | --- | --- |',
+    );
     for (const entry of results.newScreenshots) {
       lines.push(
-        `| ${entry.app} | ${entry.device} | ${entry.state} | [screenshot](${linkFor(entry.anchor)}) |`,
+        `| ${entry.app} | ${entry.device} | ${entry.state} | [screenshot](${reportUrl}) |`,
       );
     }
     lines.push('');
   }
   if (results.removed.length) {
-    lines.push('#### Removed screenshots');
-    lines.push('');
-    lines.push('| App | Device | State | Details |');
-    lines.push('| --- | --- | --- | --- |');
+    lines.push(
+      '#### Removed screenshots',
+      '',
+      '| App | Device | State | Details |',
+      '| --- | --- | --- | --- |',
+    );
     for (const entry of results.removed) {
       lines.push(
-        `| ${entry.app} | ${entry.device} | ${entry.state} | [previous screenshot](${linkFor(entry.anchor)}) |`,
+        `| ${entry.app} | ${entry.device} | ${entry.state} | [previous screenshot](${reportUrl}) |`,
       );
     }
     lines.push('');
@@ -295,84 +304,114 @@ function renderSummary(results, reportUrl) {
   return `${lines.join('\n')}\n`;
 }
 
-function runComparison(args) {
-  const currentDir = resolve(args.current || DEFAULT_CURRENT);
-  const baselineDir = args.baseline ? resolve(args.baseline) : '';
-  const outputDir = resolve(args.output || DEFAULT_OUTPUT);
-  const resultsFile = resolve(args.results || join(outputDir, 'results.json'));
-  const baselineLabel =
-    args['baseline-label'] || (baselineDir ? baselineDir : 'none (no baseline found)');
+function copyAsset(sourcePath, outputDir, asset) {
+  const outputPath = join(outputDir, asset);
+  mkdirSync(dirname(outputPath), { recursive: true });
+  copyFileSync(sourcePath, outputPath);
+}
 
-  const currentFiles = collectPngs(currentDir);
-  const baselineFiles = collectPngs(baselineDir);
+function recordNewScreenshot(current, key, outputDir) {
+  const asset = posix.join('new', current.app, current.device, `${current.state}.png`);
+  copyAsset(current.path, outputDir, asset);
+  return {
+    ...keyParts(current),
+    key,
+    anchor: anchorFor('new', current.app, current.device, current.state),
+    asset,
+  };
+}
+
+function recordRemovedScreenshot(previous, key, outputDir) {
+  const asset = posix.join('removed', previous.app, previous.device, `${previous.state}.png`);
+  copyAsset(previous.path, outputDir, asset);
+  return {
+    ...keyParts(previous),
+    key,
+    anchor: anchorFor('removed', previous.app, previous.device, previous.state),
+    asset,
+  };
+}
+
+function recordChangedScreenshot(current, previous, comparison, key, outputDir) {
+  const baseAsset = posix.join('changes', current.app, current.device, current.state);
+  const previousAsset = posix.join(baseAsset, 'previous.png');
+  const currentAsset = posix.join(baseAsset, 'current.png');
+  const diffAsset = posix.join(baseAsset, 'diff.png');
+  copyAsset(previous.path, outputDir, previousAsset);
+  copyAsset(current.path, outputDir, currentAsset);
+  writeFileSync(join(outputDir, diffAsset), PNG.sync.write(comparison.diff));
+  return {
+    ...keyParts(current),
+    key,
+    anchor: anchorFor('change', current.app, current.device, current.state),
+    diffPixels: comparison.diffPixels,
+    comparisonPixels: comparison.comparisonPixels,
+    previous: comparison.previous,
+    current: comparison.current,
+    assets: { previous: previousAsset, current: currentAsset, diff: diffAsset },
+  };
+}
+
+function compareEntry(key, currentFiles, baselineFiles, currentApps, outputDir) {
+  const current = currentFiles.get(key);
+  const previous = baselineFiles.get(key);
+  if (current && !previous) {
+    return { kind: 'new', entry: recordNewScreenshot(current, key, outputDir) };
+  }
+  if (!current && previous) {
+    if (!currentApps.has(previous.app)) return null;
+    return { kind: 'removed', entry: recordRemovedScreenshot(previous, key, outputDir) };
+  }
+  if (!current || !previous) return null;
+
+  const comparison = compareImages(previous.path, current.path);
+  if (!comparison.changed) return { kind: 'unchanged' };
+  return {
+    kind: 'changed',
+    entry: recordChangedScreenshot(current, previous, comparison, key, outputDir),
+  };
+}
+
+function collectComparison(currentFiles, baselineFiles, outputDir) {
   const currentApps = new Set([...currentFiles.values()].map((entry) => entry.app));
-  const keys = [...new Set([...currentFiles.keys(), ...baselineFiles.keys()])].sort();
-
+  const keys = [...new Set([...currentFiles.keys(), ...baselineFiles.keys()])].sort(compareStrings);
   const changed = [];
   const newScreenshots = [];
   const removed = [];
   let unchanged = 0;
 
-  mkdirSync(outputDir, { recursive: true });
-
   for (const key of keys) {
-    const current = currentFiles.get(key);
-    const previous = baselineFiles.get(key);
-    if (current && !previous) {
-      const asset = posix.join('new', current.app, current.device, `${current.state}.png`);
-      const outputPath = join(outputDir, asset);
-      mkdirSync(dirname(outputPath), { recursive: true });
-      copyFileSync(current.path, outputPath);
-      newScreenshots.push({
-        ...keyParts(current),
-        key,
-        anchor: anchorFor('new', current.app, current.device, current.state),
-        asset,
-      });
-      continue;
-    }
-    if (!current && previous) {
-      if (!currentApps.has(previous.app)) {
-        continue;
-      }
-      const asset = posix.join('removed', previous.app, previous.device, `${previous.state}.png`);
-      const outputPath = join(outputDir, asset);
-      mkdirSync(dirname(outputPath), { recursive: true });
-      copyFileSync(previous.path, outputPath);
-      removed.push({
-        ...keyParts(previous),
-        key,
-        anchor: anchorFor('removed', previous.app, previous.device, previous.state),
-        asset,
-      });
-      continue;
-    }
-    if (!current || !previous) continue;
-
-    const comparison = compareImages(previous.path, current.path);
-    if (!comparison.changed) {
+    const result = compareEntry(key, currentFiles, baselineFiles, currentApps, outputDir);
+    if (!result) continue;
+    if (result.kind === 'changed') {
+      changed.push(result.entry);
+    } else if (result.kind === 'new') {
+      newScreenshots.push(result.entry);
+    } else if (result.kind === 'removed') {
+      removed.push(result.entry);
+    } else {
       unchanged += 1;
-      continue;
     }
-    const baseAsset = posix.join('changes', current.app, current.device, current.state);
-    const previousAsset = posix.join(baseAsset, 'previous.png');
-    const currentAsset = posix.join(baseAsset, 'current.png');
-    const diffAsset = posix.join(baseAsset, 'diff.png');
-    mkdirSync(join(outputDir, baseAsset), { recursive: true });
-    copyFileSync(previous.path, join(outputDir, previousAsset));
-    copyFileSync(current.path, join(outputDir, currentAsset));
-    writeFileSync(join(outputDir, diffAsset), PNG.sync.write(comparison.diff));
-    changed.push({
-      ...keyParts(current),
-      key,
-      anchor: anchorFor('change', current.app, current.device, current.state),
-      diffPixels: comparison.diffPixels,
-      comparisonPixels: comparison.comparisonPixels,
-      previous: comparison.previous,
-      current: comparison.current,
-      assets: { previous: previousAsset, current: currentAsset, diff: diffAsset },
-    });
   }
+
+  return { currentApps, changed, newScreenshots, removed, unchanged };
+}
+
+function runComparison(args) {
+  const currentDir = resolve(args.current || DEFAULT_CURRENT);
+  const baselineDir = args.baseline ? resolve(args.baseline) : '';
+  const outputDir = resolve(args.output || DEFAULT_OUTPUT);
+  const resultsFile = resolve(args.results || join(outputDir, 'results.json'));
+  const baselineLabel = args['baseline-label'] || baselineDir || 'none (no baseline found)';
+
+  const currentFiles = collectPngs(currentDir);
+  const baselineFiles = collectPngs(baselineDir);
+  mkdirSync(outputDir, { recursive: true });
+  const { currentApps, changed, newScreenshots, removed, unchanged } = collectComparison(
+    currentFiles,
+    baselineFiles,
+    outputDir,
+  );
 
   const results = {
     baseline: {
@@ -381,7 +420,7 @@ function runComparison(args) {
       screenshotCount: baselineFiles.size,
     },
     current: { directory: currentDir, screenshotCount: currentFiles.size },
-    scope: { apps: [...currentApps].sort() },
+    scope: { apps: [...currentApps].sort(compareStrings) },
     summary: {
       changed: changed.length,
       new: newScreenshots.length,
@@ -397,7 +436,7 @@ function runComparison(args) {
 
   writeFileSync(resultsFile, `${JSON.stringify(results, null, 2)}\n`);
   writeFileSync(join(outputDir, 'index.html'), renderReport(results));
-  writeFileSync(join(outputDir, 'summary.md'), renderSummary(results, null));
+  writeFileSync(join(outputDir, 'summary.md'), renderSummary(results));
 
   console.log(
     `Visual comparison complete: ${changed.length} changed, ${newScreenshots.length} new, ${removed.length} removed, ${unchanged} unchanged.`,

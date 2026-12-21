@@ -20,6 +20,17 @@ test.describe('dashboard screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-dashboard', 'populated');
   });
 
+  test('populated dark mode', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'Desktop Chrome', 'Dark mode screenshot is desktop-only.');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByText('First day at the lake')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-dashboard', 'populated-dark');
+  });
+
   test('onboarding', async ({ page }, testInfo) => {
     await stubSession(page);
     await mockBff(page, {

@@ -1,4 +1,7 @@
 import type { Page } from '@playwright/test';
+import { SCREENSHOTS_ENV } from './playwright.ts';
+
+const SCREENSHOT_FIXED_TIME = new Date('2026-12-15T12:00:00.000Z');
 
 export interface StubPrincipal {
   userId: string;
@@ -12,13 +15,21 @@ export const OWNER_PRINCIPAL: StubPrincipal = {
   userRoles: ['authenticated', 'Owner'],
 };
 
+async function freezeScreenshotClock(page: Page): Promise<void> {
+  if (process.env[SCREENSHOTS_ENV] === '1') {
+    await page.clock.setFixedTime(SCREENSHOT_FIXED_TIME);
+  }
+}
+
 export async function stubSession(page: Page, principal: StubPrincipal = OWNER_PRINCIPAL) {
+  await freezeScreenshotClock(page);
   await page.route('**/.auth/me', (route) =>
     route.fulfill({ json: { clientPrincipal: principal } }),
   );
 }
 
 export async function stubGuest(page: Page) {
+  await freezeScreenshotClock(page);
   await page.route('**/.auth/me', (route) => route.fulfill({ json: { clientPrincipal: null } }));
 }
 
