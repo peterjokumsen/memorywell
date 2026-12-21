@@ -78,6 +78,11 @@ func RunResources(ctx context.Context, opts Options) int {
 		failures += probeFailures
 		skips += probeSkips
 	}
+	for _, probe := range telemetryProbes(opts, outputs) {
+		probeFailures, probeSkips := probe.Run(ctx)
+		failures += probeFailures
+		skips += probeSkips
+	}
 
 	opts.Log.Step("Summary")
 	opts.Log.Info(fmt.Sprintf("Skipped (not yet provisioned): %d", skips))

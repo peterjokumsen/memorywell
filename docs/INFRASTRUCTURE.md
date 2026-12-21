@@ -59,7 +59,10 @@ corresponding Bicep modules; `./tools/shims/memwell publish functions` and
 ## Validation and teardown
 
 - Validate all Bicep and parameter files with `./tools/shims/validate bicep`.
-- Run read-only resource validation with `./tools/shims/validate resources`.
+- Run read-only resource validation with `./tools/shims/validate resources`
+  (includes Application Insights configuration and recent telemetry ingestion),
+  or telemetry-only probes with `./tools/shims/validate telemetry`. See
+  [`OBSERVABILITY.md`](OBSERVABILITY.md).
 - Provisioning runs preflight checks by default; use `--skip-preflight` to bypass.
 - Post-deploy smoke validation runs automatically; use `--skip-verify` to opt out.
 - `./tools/shims/teardown` deletes the environment resource group; the shared

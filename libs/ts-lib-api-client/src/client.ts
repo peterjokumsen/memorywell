@@ -1,3 +1,10 @@
+import {
+  createTraceparent,
+  emitBrowserTelemetry,
+  isTraceparent,
+  sanitizeTelemetryPath,
+} from './telemetry';
+
 export const NETWORK_ERROR_MESSAGE =
   'We could not reach the service. Please check your connection and try again.';
 
@@ -80,17 +87,39 @@ export async function apiFetch(
   const fetchFn = config.fetchImpl ?? fetch;
   const baseUrl = config.baseUrl ?? '';
   const extraHeaders = config.getHeaders ? config.getHeaders() : {};
-  const headers = {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...extraHeaders,
-    ...init.headers,
+    ...(init.headers as Record<string, string> | undefined),
   };
-
-  return fetchFn(`${baseUrl}${path}`, {
-    ...init,
-    credentials: init.credentials ?? 'include',
-    headers,
-  });
+  if (!isTraceparent(headers['traceparent'])) {
+    headers['traceparent'] = createTraceparent();
+  }
+  const method = (init.method ?? 'GET').toUpperCase();
+  const safePath = sanitizeTelemetryPath(path);
+  const startedAt = Date.now();
+  try {
+    const response = await fetchFn(`${baseUrl}${path}`, {
+      ...init,
+      credentials: init.credentials ?? 'include',
+      headers,
+    });
+    emitBrowserTelemetry('http.client', {
+      method,
+      path: safePath,
+      status: response.status,
+      duration_ms: Date.now() - startedAt,
+    });
+    return response;
+  } catch (error) {
+    emitBrowserTelemetry('http.client.error', {
+      method,
+      path: safePath,
+      status: 0,
+      duration_ms: Date.now() - startedAt,
+    });
+    throw error;
+  }
 }
 
 export async function apiJson<T>(

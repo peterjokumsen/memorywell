@@ -216,10 +216,20 @@ func warningText(outputs ...string) string {
 	var lines []string
 	for _, out := range outputs {
 		for _, line := range strings.Split(out, "\n") {
-			if strings.Contains(strings.ToLower(line), "warning") {
+			if isWarningLine(line) {
 				lines = append(lines, strings.TrimSpace(line))
 			}
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func isWarningLine(line string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(line))
+	if trimmed == "" {
+		return false
+	}
+	return strings.HasPrefix(trimmed, "warning") ||
+		strings.Contains(trimmed, "warning:") ||
+		strings.Contains(trimmed, " warning ")
 }

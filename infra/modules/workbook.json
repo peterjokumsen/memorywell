@@ -1,0 +1,98 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 3,
+      "name": "introduction",
+      "content": {
+        "version": "Notebook/1.0",
+        "items": [
+          {
+            "type": 1,
+            "content": {
+              "json": "# MemoryWell Observability\n\nCorrelated OpenTelemetry telemetry, memory safety and background delivery signals. Panels use App Insights tables; Service Bus DLQ depth is also alerted by `dlq-memwell-<env>`."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": 1,
+      "name": "flag-rate",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Guardian flag rate",
+        "query": "let flags = toscalar(customEvents | where name == \"memory.flagged\" | count);\nlet writes = toscalar(requests | where url has \"/memories\" and name has \"POST\" | count);\nprint FlagRate = todouble(flags) / max_of(1.0, todouble(writes)), Flags = flags, MemoryWrites = writes",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 1,
+      "name": "request-failures-latency",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Request failures and p95 latency",
+        "query": "requests | summarize Requests=count(), Failures=countif(success == false), P95LatencyMs=percentile(duration, 95) by bin(timestamp, 15m), cloud_RoleName, name",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 1,
+      "name": "dependency-failures",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Dependency failures",
+        "query": "dependencies | summarize Calls=count(), Failures=countif(success == false), P95DurationMs=percentile(duration, 95) by bin(timestamp, 15m), cloud_RoleName, type, target",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 1,
+      "name": "function-errors",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Function and background errors",
+        "query": "traces | where severityLevel >= 3 | summarize Errors=count() by bin(timestamp, 15m), cloud_RoleName, message | take 50",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 1,
+      "name": "dlq-depth",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Service Bus dead-letter depth",
+        "query": "AzureMetrics | where MetricName == \"DeadletteredMessages\" | summarize DLQDepth=max(Maximum) by bin(TimeGenerated, 5m), ResourceId",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 1,
+      "name": "memory-save-failures",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Failed memory saves and authorization failures",
+        "query": "requests | where success == false | where url has \"/memories\" or resultCode in (\"401\", \"403\") | summarize Failures=count() by bin(timestamp, 15m), cloud_RoleName, resultCode, name",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "timechart"
+      }
+    }
+  ]
+}

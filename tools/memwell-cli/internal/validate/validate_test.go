@@ -396,9 +396,22 @@ func (s *stubChecker) CheckGroup(_ context.Context, rg string, _ bool) int {
 	return code
 }
 
+func telemetryAbsent(cmd az.Command) bool {
+	joined := strings.Join(cmd.Args, " ")
+	return strings.Contains(joined, "app-insights") ||
+		strings.Contains(joined, "functionapp config appsettings") ||
+		strings.Contains(joined, "containerapp show") ||
+		strings.Contains(joined, "workspace show")
+}
+
 func TestRunResources(t *testing.T) {
 	t.Run("nothing deployed", func(t *testing.T) {
-		opts, buf := newValidateOptions(t, func(az.Command) az.Result { return az.Result{} })
+		opts, buf := newValidateOptions(t, func(cmd az.Command) az.Result {
+			if telemetryAbsent(cmd) {
+				return az.Result{ExitCode: 1}
+			}
+			return az.Result{}
+		})
 		opts.HTTP = fakeHTTP{handler: func(*http.Request) (*http.Response, error) { return httpResponse(500, ""), nil }}
 		if code := RunResources(context.Background(), opts); code != 0 {
 			t.Fatalf("code = %d", code)
@@ -438,6 +451,9 @@ func TestRunResources(t *testing.T) {
 			if cmd.Args[0] == "group" && cmd.Args[1] == "list" {
 				return az.Result{Stdout: "rg-mw-dev\n"}
 			}
+			if telemetryAbsent(cmd) {
+				return az.Result{ExitCode: 1}
+			}
 			return az.Result{}
 		})
 		opts.HTTP = fakeHTTP{handler: func(*http.Request) (*http.Response, error) { return httpResponse(500, ""), nil }}
@@ -445,7 +461,7 @@ func TestRunResources(t *testing.T) {
 		if code := RunResources(context.Background(), opts); code != 0 {
 			t.Fatalf("code = %d", code)
 		}
-		if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 7") {
+		if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 12") {
 			t.Fatalf("output = %s", buf.String())
 		}
 	})
