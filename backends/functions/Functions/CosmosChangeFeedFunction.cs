@@ -18,15 +18,15 @@ public sealed class CosmosChangeFeedFunction(ILogger<CosmosChangeFeedFunction> l
             StartFromBeginning = false)]
         IReadOnlyList<JObject> documents)
     {
+        if (!logger.IsEnabled(LogLevel.Information))
+            return;
+
         foreach (var document in documents)
         {
-            if (logger.IsEnabled(LogLevel.Information))
-            {
-                logger.LogInformation(
-                    "change feed: id={Id} chronicleId={ChronicleId}",
-                    document["id"]?.Value<string>(),
-                    document["chronicleId"]?.Value<string>());
-            }
+            logger.LogInformation(
+                "change feed: id={Id} chronicleId={ChronicleId}",
+                document["id"]?.Value<string>(),
+                document["chronicleId"]?.Value<string>());
         }
     }
 }

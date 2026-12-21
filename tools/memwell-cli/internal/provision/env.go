@@ -36,6 +36,22 @@ func (o *Options) ensureResourceGroup(ctx context.Context) (string, int) {
 	return state, 0
 }
 
+func (o *Options) deploymentArgs(depName, template string, extra ...string) []string {
+	cfg := o.Config
+	args := []string{
+		o.Action,
+		flagLocation, cfg.Location,
+		flagName, depName,
+		flagTemplateFile, filepath.Join(cfg.Root, "infra", template),
+		flagParameters,
+		paramLocation + cfg.Location,
+		paramBaseName + cfg.BaseName,
+		paramEnvironment + cfg.Environment,
+		paramResourceGroupName + cfg.RGName,
+	}
+	return append(args, extra...)
+}
+
 func (o *Options) postgresKeyName() string {
 	if value := o.Lookup("POSTGRES_KEY_NAME"); value != "" {
 		return value
@@ -66,20 +82,11 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 		opts.Log.Info("Skipping interactive developer Key Vault grant (non-dev environment).")
 	}
 
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		flagLocation, cfg.Location,
-		flagName, depName,
-		flagTemplateFile, filepath.Join(cfg.Root, "infra", "foundation.bicep"),
-		flagParameters,
-		paramLocation+cfg.Location,
-		paramBaseName+cfg.BaseName,
-		paramEnvironment+cfg.Environment,
-		paramResourceGroupName+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "foundation.bicep",
 		"sharedResourceGroupName="+cfg.SharedRGName,
 		"acrName="+cfg.SharedACRName,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
-	)
+	)...)
 	if rc != 0 {
 		return rc
 	}
@@ -124,16 +131,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.runAzAccountSet(ctx)
 	clientIP := opts.curlClientIP(ctx)
 
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		flagLocation, cfg.Location,
-		flagName, depName,
-		flagTemplateFile, filepath.Join(cfg.Root, "infra", "databases.bicep"),
-		flagParameters,
-		paramLocation+cfg.Location,
-		paramBaseName+cfg.BaseName,
-		paramEnvironment+cfg.Environment,
-		paramResourceGroupName+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "databases.bicep",
 		"keyVaultName="+cfg.VaultName,
 		"cosmosAccountName="+cfg.CosmosAccountName,
 		paramCosmosDatabase+cfg.CosmosDatabase,
@@ -142,7 +140,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		"postgresAdministratorPassword="+cfg.PostgresAdminPassword,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
-	)
+	)...)
 	if rc != 0 {
 		return rc
 	}
@@ -194,16 +192,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	}
 
 	opts.runAzAccountSet(ctx)
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		flagLocation, cfg.Location,
-		flagName, depName,
-		flagTemplateFile, filepath.Join(cfg.Root, "infra", "functions.bicep"),
-		flagParameters,
-		paramLocation+cfg.Location,
-		paramBaseName+cfg.BaseName,
-		paramEnvironment+cfg.Environment,
-		paramResourceGroupName+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "functions.bicep",
 		"storageAccountName="+outputs.GetString("foundation.storageAccountName"),
 		"deploymentContainerName="+outputs.GetString("foundation.deploymentContainerName"),
 		"bffDeploymentContainerName="+outputs.GetString("foundation.bffDeploymentContainerName"),
@@ -212,7 +201,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
 		"identityClientId="+outputs.GetString("foundation.identityClientId"),
 		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
-	)
+	)...)
 	if rc != 0 {
 		return rc
 	}
@@ -258,21 +247,12 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	}
 
 	opts.runAzAccountSet(ctx)
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		flagLocation, cfg.Location,
-		flagName, depName,
-		flagTemplateFile, filepath.Join(cfg.Root, "infra", "eventgrid.bicep"),
-		flagParameters,
-		paramLocation+cfg.Location,
-		paramBaseName+cfg.BaseName,
-		paramEnvironment+cfg.Environment,
-		paramResourceGroupName+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "eventgrid.bicep",
 		"storageAccountId="+outputs.GetString("foundation.storageAccountId"),
 		"dlqContainerName="+outputs.GetString("foundation.dlqContainerName"),
 		"functionLogUrl="+outputs.GetString("functions.functionLogUrl"),
 		"deployEventSubscriptions=true",
-	)
+	)...)
 	if rc != 0 {
 		return rc
 	}
@@ -324,16 +304,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	}
 
 	opts.runAzAccountSet(ctx)
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName,
-		opts.Action,
-		flagLocation, cfg.Location,
-		flagName, depName,
-		flagTemplateFile, filepath.Join(cfg.Root, "infra", "containerapp.bicep"),
-		flagParameters,
-		paramLocation+cfg.Location,
-		paramBaseName+cfg.BaseName,
-		paramEnvironment+cfg.Environment,
-		paramResourceGroupName+cfg.RGName,
+	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "containerapp.bicep",
 		"acrLoginServer="+cfg.SharedACRName+".azurecr.io",
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
 		"monitorCustomerId="+outputs.GetString("foundation.monitorCustomerId"),
@@ -345,7 +316,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 		"keyVaultUri="+outputs.GetString("databases.keyVaultUri"),
 		"postgresConnKey="+opts.postgresKeyName(),
 		"containerImage="+image,
-	)
+	)...)
 	if rc != 0 {
 		return rc
 	}

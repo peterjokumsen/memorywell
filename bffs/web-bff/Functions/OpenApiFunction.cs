@@ -5,7 +5,7 @@ using Microsoft.Azure.Functions.Worker.Http;
 
 namespace MemoryWell.WebBff.Functions;
 
-public sealed class OpenApiFunction
+public static class OpenApiFunction
 {
     [Function("openapi")]
     public static async Task<HttpResponseData> GetOpenApi(
