@@ -40,6 +40,7 @@ public sealed class MemoryChangeFeedProcessor(
 
             if (memory.Embedding is null || memory.Embedding.Count != EmbeddingDimensions.Size)
             {
+                using var scope = AiCallContext.Begin(memory.HouseholdId, "embedding");
                 var embedding = await Curator.GenerateEmbeddingAsync(
                     memory.Content,
                     embeddingClient,

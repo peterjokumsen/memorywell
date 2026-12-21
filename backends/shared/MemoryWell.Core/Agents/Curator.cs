@@ -71,6 +71,13 @@ public static class Curator
         JsonSerializer.Deserialize<Dictionary<string, object?>>(json)
         ?? new Dictionary<string, object?>();
 
+    public static IReadOnlyDictionary<string, object?> DeterministicFallbackExtraction() =>
+        new Dictionary<string, object?>
+        {
+            ["topic"] = "uncategorized",
+            ["aliasChangeRequested"] = false,
+        };
+
     public static async Task<IReadOnlyDictionary<string, object?>> ExtractMetadataAsync(
         string text,
         IChatCompletionClient completionClient,

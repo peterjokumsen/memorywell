@@ -28,7 +28,11 @@ public sealed class GuardianProcessingService(
     {
         ArgumentNullException.ThrowIfNull(memory);
         var content = memory.Content;
-        var score = await Guardian.ScoreAsync(content, chatClient, cancellationToken);
+        GuardianScore score;
+        using (AiCallContext.Begin(memory.HouseholdId, "guardian"))
+        {
+            score = await Guardian.ScoreAsync(content, chatClient, cancellationToken);
+        }
         var status = "clean";
         string? flagId = null;
 

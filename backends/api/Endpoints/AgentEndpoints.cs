@@ -88,9 +88,19 @@ public static class AgentEndpoints
             request.Mode,
             request.NewMemory,
             request.HouseholdId);
-        promptContext = await promptContextService.EnrichAsync(promptContext, cancellationToken);
-        var question = await Prompter.GenerateQuestionAsync(promptContext, completionClient, cancellationToken);
-        return TypedResults.Ok(new PromptResponse(question));
+        try
+        {
+            using var scope = AiCallContext.Begin(request.HouseholdId ?? request.ChronicleId, "prompter");
+            promptContext = await promptContextService.EnrichAsync(promptContext, cancellationToken);
+            var question = await Prompter.GenerateQuestionAsync(promptContext, completionClient, cancellationToken);
+            return TypedResults.Ok(new PromptResponse(question));
+        }
+        catch (AiQuotaExceededException)
+        {
+            return TypedResults.Json(
+                new { detail = "AI usage quota exceeded for this household; please try again later.", code = "ai_quota_exceeded" },
+                statusCode: StatusCodes.Status429TooManyRequests);
+        }
     }
 
     private static async Task<IResult> UploadFile(

@@ -29,12 +29,15 @@ public sealed class AzureOpenAiChatCompletionClient : IChatCompletionClient, IDi
     private readonly IConfiguration _configuration;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
+    private readonly AiUsageTracker? _usageTracker;
 
     public AzureOpenAiChatCompletionClient(
         IConfiguration configuration,
-        HttpClient? httpClient = null)
+        HttpClient? httpClient = null,
+        AiUsageTracker? usageTracker = null)
     {
         _configuration = configuration;
+        _usageTracker = usageTracker;
         if (httpClient is null)
         {
             _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
@@ -57,6 +60,11 @@ public sealed class AzureOpenAiChatCompletionClient : IChatCompletionClient, IDi
         if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(key))
             throw new InvalidOperationException("Azure OpenAI not configured");
 
+        var context = AiCallContext.Current;
+        using var lease = _usageTracker?.BeginCall(
+            context?.HouseholdId,
+            context?.Agent ?? "chat",
+            AiUsageKind.Chat);
         var url = $"{endpoint.TrimEnd('/')}/openai/deployments/{deployment}"
             + "/chat/completions?api-version=2024-08-01-preview";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
@@ -76,7 +84,19 @@ public sealed class AzureOpenAiChatCompletionClient : IChatCompletionClient, IDi
         response.EnsureSuccessStatusCode();
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        return document.RootElement
+        var root = document.RootElement;
+        if (lease is not null)
+        {
+            var promptTokens = 0L;
+            var completionTokens = 0L;
+            if (root.TryGetProperty("usage", out var usage))
+            {
+                promptTokens = OpenAiUsage.ReadLong(usage, "prompt_tokens");
+                completionTokens = OpenAiUsage.ReadLong(usage, "completion_tokens");
+            }
+            lease.Complete(deployment, promptTokens, completionTokens);
+        }
+        return root
             .GetProperty("choices")[0]
             .GetProperty("message")
             .GetProperty("content")
@@ -95,12 +115,15 @@ public sealed class AzureOpenAiEmbeddingClient : IEmbeddingClient, IDisposable
     private readonly IConfiguration _configuration;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
+    private readonly AiUsageTracker? _usageTracker;
 
     public AzureOpenAiEmbeddingClient(
         IConfiguration configuration,
-        HttpClient? httpClient = null)
+        HttpClient? httpClient = null,
+        AiUsageTracker? usageTracker = null)
     {
         _configuration = configuration;
+        _usageTracker = usageTracker;
         if (httpClient is null)
         {
             _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
@@ -123,6 +146,11 @@ public sealed class AzureOpenAiEmbeddingClient : IEmbeddingClient, IDisposable
         if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(key))
             throw new InvalidOperationException("Azure OpenAI embedding model not configured");
 
+        var context = AiCallContext.Current;
+        using var lease = _usageTracker?.BeginCall(
+            context?.HouseholdId,
+            context?.Agent ?? "embedding",
+            AiUsageKind.Embedding);
         var url = $"{endpoint.TrimEnd('/')}/openai/deployments/{deployment}"
             + "/embeddings?api-version=2024-08-01-preview";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
@@ -137,7 +165,8 @@ public sealed class AzureOpenAiEmbeddingClient : IEmbeddingClient, IDisposable
         response.EnsureSuccessStatusCode();
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        var embedding = document.RootElement
+        var root = document.RootElement;
+        var embedding = root
             .GetProperty("data")[0]
             .GetProperty("embedding")
             .EnumerateArray()
@@ -148,6 +177,13 @@ public sealed class AzureOpenAiEmbeddingClient : IEmbeddingClient, IDisposable
             throw new InvalidOperationException(
                 $"Embedding model returned {embedding.Length} dimensions; expected {EmbeddingDimensions.Size}.");
         }
+        if (lease is not null)
+        {
+            var promptTokens = root.TryGetProperty("usage", out var usage)
+                ? OpenAiUsage.ReadLong(usage, "prompt_tokens")
+                : 0L;
+            lease.Complete(deployment, promptTokens);
+        }
 
         return embedding;
     }
@@ -157,4 +193,14 @@ public sealed class AzureOpenAiEmbeddingClient : IEmbeddingClient, IDisposable
         if (_ownsHttpClient)
             _httpClient.Dispose();
     }
+}
+
+internal static class OpenAiUsage
+{
+    public static long ReadLong(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(property, out var value)
+        && value.TryGetInt64(out var number)
+            ? number
+            : 0L;
 }

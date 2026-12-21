@@ -46,17 +46,38 @@ public sealed class MemoryProcessingService(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var extracted = await Curator.ExtractMetadataAsync(request.Text, chatClient, cancellationToken);
+        IReadOnlyDictionary<string, object?> extracted;
+        try
+        {
+            using var scope = AiCallContext.Begin(request.HouseholdId, "curator");
+            extracted = await Curator.ExtractMetadataAsync(request.Text, chatClient, cancellationToken);
+        }
+        catch (AiQuotaExceededException)
+        {
+            extracted = Curator.DeterministicFallbackExtraction();
+        }
+
         var curated = CuratedMemory.FromExtraction(
             request.ChronicleId,
             request.ContributorId,
             request.Text,
             request.Alias,
             extracted);
-        var embedding = await Curator.GenerateEmbeddingAsync(
-            request.Text,
-            embeddingClient,
-            cancellationToken);
+        List<float>? embedding = null;
+        try
+        {
+            using var scope = AiCallContext.Begin(request.HouseholdId, "embedding");
+            embedding = (await Curator.GenerateEmbeddingAsync(
+                request.Text,
+                embeddingClient,
+                cancellationToken)).ToList();
+        }
+        catch (AiQuotaExceededException)
+        {
+            // Memory capture is durable; the missing embedding can be filled by
+            // the change-feed/retry path after quota resets.
+            embedding = null;
+        }
         var now = DateTimeOffset.UtcNow;
 
         var memory = new MemoryDocument
@@ -78,7 +99,7 @@ public sealed class MemoryProcessingService(
             Date = request.Date ?? curated.Date,
             AliasChangeRequested = request.AliasChangeRequested || curated.AliasChangeRequested,
             RequestedAlias = request.RequestedAlias ?? curated.RequestedAlias,
-            Embedding = embedding.ToList(),
+            Embedding = embedding,
             PromptId = request.PromptId,
             ParentMemoryId = request.ParentMemoryId,
             TurnCount = request.TurnCount,
@@ -109,8 +130,41 @@ public sealed class MemoryProcessingService(
         }
 
         if (guardian is not null)
-            saved = await guardian.ProcessAsync(saved, cancellationToken);
+        {
+            try
+            {
+                using var scope = AiCallContext.Begin(saved.HouseholdId, "guardian");
+                saved = await guardian.ProcessAsync(saved, cancellationToken);
+            }
+            catch (AiQuotaExceededException)
+            {
+                saved = await DeferGuardianAsync(saved, cancellationToken);
+            }
+        }
 
+        return saved;
+    }
+
+    private async Task<MemoryDocument> DeferGuardianAsync(
+        MemoryDocument memory,
+        CancellationToken cancellationToken)
+    {
+        memory.GuardianStatus = "quota-deferred";
+        memory.ChangeFeedProcessed = false;
+        memory.UpdatedAt = DateTimeOffset.UtcNow;
+        var saved = await repository.SaveAsync(memory, cancellationToken);
+        if (events is not null)
+        {
+            await events.PublishAsync(
+                Guardian.EmitMemoryFlagged(
+                    saved.Id,
+                    new GuardianScore(Safety: 1, Reasons: ["ai-quota-deferred"]),
+                    Uuid5.Create($"flag|memory|{saved.Id}").ToString(),
+                    saved.HouseholdId,
+                    saved.ChronicleId,
+                    saved.ContributorId),
+                cancellationToken);
+        }
         return saved;
     }
 }

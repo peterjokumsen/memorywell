@@ -45,6 +45,7 @@ public sealed class PromptContextService(IMemoryRetriever retriever)
         var query = string.IsNullOrWhiteSpace(context.NewMemory)
             ? "Ask a warm check-in question about a family memory"
             : context.NewMemory;
+        using var scope = AiCallContext.Begin(context.ChronicleId, "rag");
         var memories = await retriever.RetrieveAsync(
             context.ChronicleId,
             context.ContributorId,

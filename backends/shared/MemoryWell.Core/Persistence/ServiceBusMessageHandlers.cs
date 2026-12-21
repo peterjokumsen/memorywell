@@ -25,6 +25,7 @@ public sealed class MemoryWriterHandler(
         if (memory.Embedding is { Count: EmbeddingDimensions.Size })
             return;
 
+        using var scope = AiCallContext.Begin(memory.HouseholdId, "embedding");
         var embedding = await Curator.GenerateEmbeddingAsync(memory.Content, embeddingClient, cancellationToken);
         memory.Embedding = embedding.ToList();
         memory.UpdatedAt = DateTimeOffset.UtcNow;
