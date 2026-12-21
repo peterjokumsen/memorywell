@@ -170,6 +170,48 @@ func TestPullRequestBodyReportsNoChanges(t *testing.T) {
 	}
 }
 
+func TestPullRequestBodyRequiresBaseAndHead(t *testing.T) {
+	_, err := PullRequestBody(context.Background(), Options{Runner: newFakeRunner()})
+	if err == nil || !strings.Contains(err.Error(), "base and head commit SHAs are required") {
+		t.Fatalf("PullRequestBody() error = %v", err)
+	}
+}
+
+func TestPullRequestBodyPropagatesRevisionErrors(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		failRef string
+		baseSHA string
+		headSHA string
+	}{
+		{name: "base", failRef: "base^{commit}", baseSHA: "base", headSHA: "head"},
+		{name: "head", failRef: "head^{commit}", baseSHA: "base", headSHA: "head"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runner := newFakeRunner()
+			for _, ref := range []string{"base^{commit}", "head^{commit}"} {
+				if ref == test.failRef {
+					runner.handle("git", []string{"rev-parse", "--verify", ref}, Result{
+						ExitCode: 128,
+						Stderr:   "unknown revision",
+					})
+					continue
+				}
+				runner.handle("git", []string{"rev-parse", "--verify", ref}, Result{Stdout: "sha\n"})
+			}
+
+			_, err := PullRequestBody(context.Background(), Options{
+				BaseSHA: test.baseSHA,
+				HeadSHA: test.headSHA,
+				Runner:  runner,
+			})
+			if err == nil || !strings.Contains(err.Error(), "unknown revision") {
+				t.Fatalf("PullRequestBody() error = %v", err)
+			}
+		})
+	}
+}
+
 func TestPullRequestBodyPropagatesGraphErrors(t *testing.T) {
 	runner := newFakeRunner()
 	runner.handle("git", []string{"rev-parse", "--verify", "base^{commit}"}, Result{Stdout: "base\n"})

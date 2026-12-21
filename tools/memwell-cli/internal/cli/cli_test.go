@@ -113,6 +113,16 @@ func TestWorkspaceReleasePublishRequiresBaseAndHead(t *testing.T) {
 	}
 }
 
+func TestWorkspaceReleaseRequiresTarget(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"workspace-release"}); code != 2 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "Usage: memwell workspace-release publish") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
 func TestWorkspaceReleaseRejectsUnknownTarget(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{"workspace-release", "unknown"}); code != 2 {
@@ -226,6 +236,23 @@ func TestWorkspaceReleasePRBodyPrintsMarkdown(t *testing.T) {
 	}
 	if !strings.Contains(out, "Tags and GitHub Releases will be published after this PR is merged into `main`.") {
 		t.Fatalf("stdout = %q", out)
+	}
+}
+
+func TestWorkspaceReleasePRBodyReturnsBodyError(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	rc.ReleaseRunner = workspaceReleaseRunnerFunc(func(context.Context, workspace_release.Command) workspace_release.Result {
+		return workspace_release.Result{ExitCode: 1, Stderr: "invalid revision"}
+	})
+
+	code := Run(context.Background(), rc, []string{
+		"workspace-release", "pr-body", "--base-sha", "base", "--head-sha", "head",
+	})
+	if code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "invalid revision") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
