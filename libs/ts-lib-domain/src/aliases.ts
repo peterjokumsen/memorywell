@@ -1,5 +1,8 @@
 import type { Contributor, ContributorDisplayAlias } from './models';
 
+/** Stored or legacy input accepted by alias helpers. */
+export type ContributorDisplayAliasInput = ContributorDisplayAlias | string | undefined;
+
 /**
  * Key used for aliases that came from legacy plain-string documents. Keeping
  * them under a reserved key lets a chronicle-specific alias override the
@@ -43,7 +46,7 @@ export function normalizeContributor(value: unknown): Contributor {
 
 /** Read the alias in force for one chronicle from a displayAlias value. */
 export function aliasForChronicle(
-  current: ContributorDisplayAlias | string | undefined,
+  current: ContributorDisplayAliasInput,
   chronicleId?: string,
 ): string | undefined {
   const aliases = normalizeDisplayAlias(current);
@@ -58,7 +61,7 @@ export function aliasForChronicle(
  * preserving every other chronicle's alias.
  */
 export function withAlias(
-  current: ContributorDisplayAlias | string | undefined,
+  current: ContributorDisplayAliasInput,
   chronicleId: string | undefined,
   alias: string,
 ): ContributorDisplayAlias {
@@ -68,7 +71,7 @@ export function withAlias(
 
 /** Pick a single alias to show in forms: active chronicle, fallback, then first. */
 export function resolveDisplayAlias(
-  current: ContributorDisplayAlias | string | undefined,
+  current: ContributorDisplayAliasInput,
   chronicleId?: string | null,
 ): string {
   const aliases = normalizeDisplayAlias(current);
@@ -80,7 +83,7 @@ export function resolveDisplayAlias(
 
 /** Human-readable list of aliases for summaries and success messages. */
 export function displayAliasLabel(
-  current: ContributorDisplayAlias | string | undefined,
+  current: ContributorDisplayAliasInput,
   chronicleId?: string | null,
 ): string {
   const aliases = normalizeDisplayAlias(current);
