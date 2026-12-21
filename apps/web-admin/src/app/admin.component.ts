@@ -19,15 +19,18 @@ import {
   ChronicleDialogData,
   ChronicleFormDialogComponent,
   ChronicleFormPayload,
+} from './chronicle-form.dialog';
+import {
   ContributorDialogData,
   ContributorFormDialogComponent,
   ContributorFormPayload,
+} from './contributor-form.dialog';
+import {
   HouseholdDialogData,
   HouseholdFormDialogComponent,
   HouseholdFormPayload,
-  InviteFormDialogComponent,
-  InviteFormPayload,
-} from './admin.dialogs';
+} from './household-form.dialog';
+import { InviteFormDialogComponent, InviteFormPayload } from './invite-form.dialog';
 
 @Component({
   selector: 'mw-admin',
