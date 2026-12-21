@@ -125,6 +125,38 @@ describe('ReviewComponent', () => {
       expect(component.loading()).toBe(false);
     });
 
+    it('reloads the queue when the active household changes', async () => {
+      const listFlags = vi
+        .spyOn(defaultBffClient, 'listFlags')
+        .mockImplementation(async (householdId) =>
+          householdId === 'hh-2' ? [aliasFlag] : [memoryFlag],
+        );
+      await render();
+      expect(listFlags).toHaveBeenCalledTimes(1);
+      expect(component.flags().map((flag) => flag.id)).toEqual(['f1']);
+
+      session.selectHousehold('hh-2');
+      fixture.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+
+      expect(listFlags).toHaveBeenCalledTimes(2);
+      expect(listFlags).toHaveBeenLastCalledWith('hh-2');
+      expect(component.flags().map((flag) => flag.id)).toEqual(['f2']);
+    });
+
+    it('does not reload when the household remains unchanged', async () => {
+      const listFlags = vi.spyOn(defaultBffClient, 'listFlags').mockResolvedValue([memoryFlag]);
+      await render();
+      expect(listFlags).toHaveBeenCalledTimes(1);
+
+      session.selectHousehold('hh-1');
+      fixture.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve));
+
+      expect(listFlags).toHaveBeenCalledTimes(1);
+    });
+
     it('shows a friendly message without technical details for API failures', async () => {
       vi.spyOn(defaultBffClient, 'listFlags').mockRejectedValue(
         new ApiError(
