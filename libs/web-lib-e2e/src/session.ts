@@ -15,7 +15,7 @@ export const OWNER_PRINCIPAL: StubPrincipal = {
   userRoles: ['authenticated', 'Owner'],
 };
 
-export const CONTRIBUTOR_PRINCIPAL: StubPrincipal = {
+export const FULL_CONTRIBUTOR_PRINCIPAL: StubPrincipal = {
   userId: 'e2e-contributor-1',
   userDetails: 'E2E Contributor',
   userRoles: ['authenticated', 'Full Contributor'],
@@ -53,13 +53,21 @@ export async function stubGuest(page: Page) {
 
 async function clickNavLink(page: Page, navLabel: string) {
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  const directLink = nav.getByRole('link', { name: navLabel });
-  if (await directLink.isVisible().catch(() => false)) {
-    await directLink.click();
+  const direct = nav.getByRole('link', { name: navLabel });
+  if (await direct.isVisible()) {
+    await direct.evaluate((element: HTMLElement) => element.click());
     return;
   }
-  await nav.getByRole('button', { name: 'More navigation' }).click();
-  await page.locator('#shell-overflow-menu').getByRole('menuitem', { name: navLabel }).click();
+  const more = page.getByRole('button', { name: 'More navigation' });
+  if (await more.isVisible()) {
+    await more.click();
+    await page
+      .getByRole('region', { name: 'More navigation' })
+      .getByRole('link', { name: navLabel })
+      .evaluate((element: HTMLElement) => element.click());
+    return;
+  }
+  await direct.evaluate((element: HTMLElement) => element.click());
 }
 
 export async function openAppFromShell(

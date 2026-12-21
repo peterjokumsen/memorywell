@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, isDevMode } from '@angular/
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { RouterLink } from '@angular/router';
+import { canContribute, isRecipientRole } from '@memorywell/ts-lib-domain';
 import { AuthService } from '@memorywell/web-lib-auth';
 import { PageHeaderComponent } from '@memorywell/web-lib-ui';
 
@@ -29,11 +30,11 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
         </mat-card-content>
         <mat-card-actions>
           @if (auth.isAuthenticated()) {
-            @if (auth.currentRole() === 'Recipient') {
-              <a mat-flat-button color="primary" routerLink="/locked">View lock status</a>
+            @if (isRecipientRole(auth.currentRole())) {
+              <a mat-flat-button color="primary" routerLink="/locked">View chronicle status</a>
             } @else {
               <a mat-flat-button color="primary" routerLink="/dashboard">Open Dashboard</a>
-              @if (auth.currentRole() !== 'Observer') {
+              @if (canContribute(auth.currentRole())) {
                 <a mat-stroked-button routerLink="/capture">Capture a Memory</a>
               }
             }
@@ -68,7 +69,6 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
       }
       mat-card-actions {
         display: flex;
-        flex-wrap: wrap;
         gap: 0.75rem;
         padding: 1rem;
       }
@@ -78,6 +78,8 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
 export class LandingPageComponent {
   readonly auth = inject(AuthService);
   readonly showDevIdentity = isDevMode();
+  readonly canContribute = canContribute;
+  readonly isRecipientRole = isRecipientRole;
 
   useDevIdentity(): void {
     this.auth.setDevIdentity('dev-owner-1', 'Dev Parent', 'Owner');

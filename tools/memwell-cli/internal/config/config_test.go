@@ -138,6 +138,103 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestCosmosModeConfig(t *testing.T) {
+	defaults := FromEnv("/repo", map[string]string{"BASE_NAME": "mw"})
+	if defaults.CosmosMode != DefaultCosmosMode || defaults.CosmosFreeTier || defaults.CosmosSharedThroughput != DefaultCosmosThroughputRU {
+		t.Fatalf("defaults = %+v", defaults)
+	}
+	if err := defaults.ValidateCosmos(); err != nil {
+		t.Fatalf("default ValidateCosmos: %v", err)
+	}
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{name: "valid provisioned free tier", env: map[string]string{"COSMOS_MODE": "provisioned", "COSMOS_FREE_TIER": "true", "COSMOS_SHARED_THROUGHPUT": "1000"}},
+		{name: "invalid mode", env: map[string]string{"COSMOS_MODE": "magic"}, wantErr: "invalid COSMOS_MODE"},
+		{name: "free tier requires provisioned", env: map[string]string{"COSMOS_FREE_TIER": "1"}, wantErr: "requires COSMOS_MODE=provisioned"},
+		{name: "throughput below minimum", env: map[string]string{"COSMOS_MODE": "provisioned", "COSMOS_SHARED_THROUGHPUT": "100"}, wantErr: "at least 400"},
+		{name: "invalid throughput", env: map[string]string{"COSMOS_MODE": "provisioned", "COSMOS_SHARED_THROUGHPUT": "abc"}, wantErr: "at least 400"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := FromEnv("/repo", tt.env)
+			err := cfg.ValidateCosmos()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestRegistryConfig(t *testing.T) {
+	defaults := FromEnv("/repo", map[string]string{"BASE_NAME": "mw"})
+	if defaults.RegistryMode != DefaultRegistryMode || defaults.IsGHCR() {
+		t.Fatalf("defaults = %+v", defaults)
+	}
+	if got := defaults.RegistryLoginServer(); got != "acrmw.azurecr.io" {
+		t.Fatalf("RegistryLoginServer = %q", got)
+	}
+	if got := defaults.RegistryImagePrefix(); got != "acrmw.azurecr.io" {
+		t.Fatalf("RegistryImagePrefix = %q", got)
+	}
+	if err := defaults.ValidateRegistry(); err != nil {
+		t.Fatalf("default ValidateRegistry: %v", err)
+	}
+
+	ghcr := FromEnv("/repo", map[string]string{
+		"BASE_NAME": "mw", "REGISTRY": "ghcr", "GITHUB_REPOSITORY": "Owner/Repo", "GHCR_TOKEN": "secret-token",
+	})
+	if !ghcr.IsGHCR() || ghcr.GitHubOwner != "owner" || ghcr.GHCRToken != "secret-token" {
+		t.Fatalf("ghcr = %+v", ghcr)
+	}
+	if got := ghcr.RegistryLoginServer(); got != "ghcr.io" {
+		t.Fatalf("ghcr login server = %q", got)
+	}
+	if got := ghcr.RegistryImagePrefix(); got != "ghcr.io/owner" {
+		t.Fatalf("ghcr image prefix = %q", got)
+	}
+	if err := ghcr.ValidateRegistry(); err != nil {
+		t.Fatalf("ghcr ValidateRegistry: %v", err)
+	}
+	env := strings.Join(ghcr.DerivedEnv(), "\n")
+	if strings.Contains(env, "secret-token") {
+		t.Fatalf("derived env leaked GHCR token: %s", env)
+	}
+	if !strings.Contains(env, "REGISTRY=ghcr") || !strings.Contains(env, "GHCR_OWNER=owner") {
+		t.Fatalf("derived env missing registry vars: %s", env)
+	}
+	if alias := FromEnv("/repo", map[string]string{"IMAGE_REGISTRY": "ghcr", "GHCR_OWNER": "Other"}); alias.RegistryImagePrefix() != "ghcr.io/other" {
+		t.Fatalf("IMAGE_REGISTRY alias/owner = %+v", alias)
+	}
+
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{name: "invalid mode", env: map[string]string{"REGISTRY": "magic"}, wantErr: "invalid REGISTRY"},
+		{name: "missing owner", env: map[string]string{"REGISTRY": "ghcr"}, wantErr: "GHCR_OWNER or GITHUB_REPOSITORY is required"},
+		{name: "invalid owner", env: map[string]string{"REGISTRY": "ghcr", "GHCR_OWNER": "bad_owner"}, wantErr: "invalid GHCR owner"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := FromEnv("/repo", tt.env)
+			err := cfg.ValidateRegistry()
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestDerivedEnv(t *testing.T) {
 	cfg := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "test"})
 	env := strings.Join(cfg.DerivedEnv(), "\n")

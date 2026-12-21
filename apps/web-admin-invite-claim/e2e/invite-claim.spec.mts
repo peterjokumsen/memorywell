@@ -1,4 +1,5 @@
 import {
+  expectNoHorizontalPageOverflow,
   expectNoTechnicalErrorDetails,
   mockBff,
   mockBffFailure,
@@ -42,6 +43,15 @@ test.describe('invite claim', () => {
         (request) => request.method === 'POST' && request.path === '/api/invites/claim',
       ),
     ).toBe(false);
+  });
+
+  test('invite claim layout does not overflow at 320px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await stubGuest(page);
+    await mockBff(page);
+    await page.goto('/invite');
+    await expect(page.getByRole('heading', { name: 'Claim Your Family Invite' })).toBeVisible();
+    await expectNoHorizontalPageOverflow(page);
   });
 
   test('claim API failure shows a friendly error without technical details', async ({ page }) => {

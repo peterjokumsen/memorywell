@@ -29,13 +29,14 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
         min-width: 0;
       }
       .mw-page-heading {
-        flex: 1 1 260px;
+        flex: 1 1 16rem;
         min-width: 0;
       }
       .mw-page-title {
         margin: 0;
-        font-size: clamp(1.4rem, 4vw, 1.75rem);
-        font-weight: 600;
+        font-family: var(--mw-font-display, Georgia, serif);
+        font-size: var(--mw-font-size-2xl, 1.75rem);
+        font-weight: var(--mw-font-weight-semibold, 600);
         line-height: 1.2;
         color: var(--mw-text);
         overflow-wrap: anywhere;
@@ -47,7 +48,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
       }
       .mw-page-actions {
         display: flex;
-        flex: 0 1 auto;
+        flex: 1 1 auto;
         flex-wrap: wrap;
         align-items: center;
         justify-content: flex-end;
@@ -57,17 +58,9 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
       }
       .mw-page-actions > * {
         max-width: 100%;
+        min-width: 0;
       }
       @media (max-width: 640px) {
-        .mw-page-header {
-          flex-direction: column;
-          gap: 0.75rem;
-        }
-        .mw-page-heading,
-        .mw-page-actions {
-          width: 100%;
-          flex: 0 0 auto;
-        }
         .mw-page-actions {
           justify-content: flex-start;
         }

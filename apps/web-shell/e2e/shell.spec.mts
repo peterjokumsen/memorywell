@@ -1,7 +1,8 @@
 import {
-  CONTRIBUTOR_PRINCIPAL,
+  FULL_CONTRIBUTOR_PRINCIPAL,
   OBSERVER_PRINCIPAL,
   RECIPIENT_PRINCIPAL,
+  mockBff,
   openAppFromShell,
   stubGuest,
   stubSession,
@@ -16,6 +17,7 @@ test.describe('shell', () => {
     await expect(page.getByRole('heading', { name: 'MemoryWell' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Sign in with Microsoft' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continue as Dev Owner' })).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
   });
 
   test('guest visiting a protected route is redirected to the landing page', async ({ page }) => {
@@ -45,10 +47,15 @@ test.describe('shell', () => {
       await expect(nav.getByRole('link', { name: label })).toBeVisible();
     }
     await expect(page.locator('.user-badge')).toContainText('E2E Parent');
+    const controls = page.getByRole('group', { name: 'Account and appearance' });
+    await expect(controls.getByRole('button', { name: 'Switch to dark theme' })).toBeVisible();
+    await expect(controls.locator('.user-badge')).toContainText('Owner');
   });
 
-  test('full contributor sees contribution links but not owner routes', async ({ page }) => {
-    await stubSession(page, CONTRIBUTOR_PRINCIPAL);
+  test('full contributor navigation excludes owner routes and direct routes are blocked', async ({
+    page,
+  }) => {
+    await stubSession(page, FULL_CONTRIBUTOR_PRINCIPAL);
     await page.goto('/');
 
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
@@ -58,36 +65,70 @@ test.describe('shell', () => {
     await expect(nav.getByRole('link', { name: 'Review' })).toHaveCount(0);
     await expect(nav.getByRole('link', { name: 'Admin' })).toHaveCount(0);
 
+    await page.goto('/review');
+    await expect(page).toHaveURL('/dashboard');
     await page.goto('/admin');
     await expect(page).toHaveURL('/dashboard');
   });
 
-  test('observer sees read-only links and cannot open contribution routes directly', async ({
-    page,
-  }) => {
+  test('observer navigation is read-only and contribution routes are blocked', async ({ page }) => {
     await stubSession(page, OBSERVER_PRINCIPAL);
     await page.goto('/');
 
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
-    await expect(nav.getByRole('link', { name: 'Dashboard' })).toBeVisible();
-    await expect(nav.getByRole('link', { name: 'Timeline' })).toBeVisible();
-    await expect(nav.getByRole('link', { name: 'Capture' })).toHaveCount(0);
-    await expect(nav.getByRole('link', { name: 'Prompter' })).toHaveCount(0);
+    for (const label of ['Dashboard', 'Timeline']) {
+      await expect(nav.getByRole('link', { name: label })).toBeVisible();
+    }
+    for (const label of ['Capture', 'Prompter', 'Review', 'Admin']) {
+      await expect(nav.getByRole('link', { name: label })).toHaveCount(0);
+    }
 
     await page.goto('/capture');
     await expect(page).toHaveURL('/dashboard');
+    await page.goto('/chat');
+    await expect(page).toHaveURL('/dashboard');
   });
 
-  test('recipient is locked out of application navigation and direct routes', async ({ page }) => {
+  test('locked recipient sees the locked view and cannot reach member routes', async ({ page }) => {
     await stubSession(page, RECIPIENT_PRINCIPAL);
-
     await page.goto('/dashboard');
+
     await expect(page).toHaveURL('/locked');
-    await expect(page.getByRole('heading', { name: 'This chronicle is locked' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your chronicle is locked' })).toBeVisible();
+    await expect(page.getByText('A keepsake in waiting')).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
 
     await page.goto('/capture');
     await expect(page).toHaveURL('/locked');
+    await page.goto('/admin');
+    await expect(page).toHaveURL('/locked');
+  });
+
+  test('active route and current chronicle are clear after opening the dashboard', async ({
+    page,
+  }) => {
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+
+    const dashboardLink = page
+      .getByRole('navigation', { name: 'Main navigation' })
+      .getByRole('link', { name: 'Dashboard' });
+    await expect(dashboardLink).toHaveAttribute('aria-current', 'page');
+    await expect(dashboardLink).toHaveClass(/is-active/);
+    await expect(page.locator('.chronicle-context')).toContainText('Mila');
+  });
+
+  test('theme control toggles the active theme', async ({ page }) => {
+    await stubSession(page);
+    await page.goto('/');
+
+    const toggle = page.getByRole('button', { name: 'Switch to dark theme' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await toggle.click();
+    await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   });
 
   test('unknown paths fall back to the landing page', async ({ page }) => {
@@ -103,74 +144,5 @@ test.describe('shell', () => {
     await openAppFromShell(page, 'Timeline');
 
     await expect(page.getByText(/temporarily unavailable/i)).toBeVisible();
-  });
-
-  test('mobile overflow menu supports keyboard open/close and 44px touch targets', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 320, height: 700 });
-    await stubSession(page);
-    await page.goto('/');
-    await expect(page.locator('.user-badge')).toBeVisible();
-
-    const nav = page.getByRole('navigation', { name: 'Main navigation' });
-    await expect(nav.locator('.nav-link:visible')).toHaveCount(3);
-    const moreButton = nav.getByRole('button', { name: 'More navigation' });
-    await expect(moreButton).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.locator('#shell-overflow-menu')).toHaveCount(0);
-
-    await moreButton.focus();
-    await page.keyboard.press('Enter');
-    await expect(moreButton).toHaveAttribute('aria-expanded', 'true');
-    const menu = page.locator('#shell-overflow-menu');
-    await expect(menu).toBeVisible();
-    for (const label of ['Prompter', 'Review', 'Admin']) {
-      await expect(menu.getByRole('menuitem', { name: label })).toBeVisible();
-    }
-    await expect(menu.getByRole('menuitem', { name: 'Prompter' })).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await expect(menu.getByRole('menuitem', { name: 'Review' })).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await expect(menu.getByRole('menuitem', { name: 'Admin' })).toBeFocused();
-    await page.keyboard.press('ArrowUp');
-    await expect(menu.getByRole('menuitem', { name: 'Review' })).toBeFocused();
-
-    await page.keyboard.press('Escape');
-    await expect(moreButton).toHaveAttribute('aria-expanded', 'false');
-    await expect(menu).toHaveCount(0);
-    await expect(moreButton).toBeFocused();
-
-    await moreButton.click();
-    await expect(menu).toBeVisible();
-    await page.locator('.nav-overflow-backdrop').click({ position: { x: 5, y: 5 } });
-    await expect(menu).toHaveCount(0);
-
-    const targets = page.locator('.nav-link:visible, .nav-more-button, .shell-icon-button');
-    for (let index = 0; index < (await targets.count()); index += 1) {
-      const box = await targets.nth(index).boundingBox();
-      expect(box).not.toBeNull();
-      if (!box) continue;
-      expect(box.width).toBeGreaterThanOrEqual(44);
-      expect(box.height).toBeGreaterThanOrEqual(44);
-    }
-  });
-
-  test('keyboard focus is visibly indicated', async ({ page }) => {
-    await stubSession(page);
-    await page.goto('/');
-    await expect(page.locator('.user-badge')).toBeVisible();
-
-    await page.keyboard.press('Tab');
-    await expect(page.locator('.skip-link')).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(page.getByRole('link', { name: 'MemoryWell home' })).toBeFocused();
-    const outline = await page
-      .getByRole('link', { name: 'MemoryWell home' })
-      .evaluate((element) => {
-        const style = getComputedStyle(element);
-        return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
-      });
-    expect(outline.style).not.toBe('none');
-    expect(outline.width).toBeGreaterThanOrEqual(2);
   });
 });

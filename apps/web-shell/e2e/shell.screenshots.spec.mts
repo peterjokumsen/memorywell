@@ -1,5 +1,6 @@
 import {
   captureScreenshot,
+  mockBff,
   openAppFromShell,
   skipScreenshotsUnlessEnabled,
   stubGuest,
@@ -26,21 +27,29 @@ test.describe('shell screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-shell', 'signed-in');
   });
 
+  test('signed-in dashboard navigation', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'signed-in-dashboard');
+  });
+
+  test('mobile overflow menu', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'Pixel 7', 'Mobile overflow screenshot is Pixel 7 only.');
+    await stubSession(page);
+    await mockBff(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'More navigation' }).click();
+    await expect(page.getByRole('region', { name: 'More navigation' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'mobile-overflow-open');
+  });
+
   test('remote unavailable', async ({ page }, testInfo) => {
     await stubSession(page);
     await page.route('http://localhost:4202/**', (route) => route.abort());
     await openAppFromShell(page, 'Timeline');
     await expect(page.getByText(/temporarily unavailable/i)).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-shell', 'remote-unavailable');
-  });
-
-  test('mobile navigation overflow menu', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'Pixel 7', 'Mobile overflow menu is Pixel 7 only.');
-    await stubSession(page);
-    await page.goto('/');
-    await expect(page.locator('.user-badge')).toContainText('E2E Parent');
-    await page.getByRole('button', { name: 'More navigation' }).click();
-    await expect(page.locator('#shell-overflow-menu')).toBeVisible();
-    await captureScreenshot(page, testInfo, 'web-shell', 'mobile-nav-open');
   });
 });

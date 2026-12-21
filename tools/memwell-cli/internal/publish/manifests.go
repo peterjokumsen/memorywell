@@ -250,6 +250,15 @@ func orNone(value string) string {
 
 func printDryRunContainers(opts Options, set containerSet, tag, imageTag string) {
 	for _, entry := range set.Entries {
+		if opts.Config.IsGHCR() {
+			base := opts.Config.RegistryImagePrefix() + "/" + entry.Image
+			opts.Log.Info(fmt.Sprintf(
+				"  (cd %s && docker login ghcr.io -u %s --password-stdin && docker build --file %s -t %s:%s -t %s:%s . && docker push %s:%s && docker push %s:%s)",
+				entry.Context, opts.Config.GitHubOwner, entry.Dockerfile,
+				base, tag, base, imageTag, base, tag, base, imageTag,
+			))
+			continue
+		}
 		opts.Log.Info(fmt.Sprintf(
 			"  (cd %s && az acr build -r %s --file %s -t %s:%s -t %s:%s .)",
 			entry.Context, opts.Config.SharedACRName, entry.Dockerfile,

@@ -54,6 +54,7 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
   styles: [
     `
       .chat-card {
+        min-width: 0;
         border-radius: var(--mw-radius-card);
         padding: 1rem;
       }
@@ -71,8 +72,6 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
         background: var(--mw-surface-variant);
         display: flex;
         gap: 0.5rem;
-        flex-wrap: wrap;
-        overflow-wrap: anywhere;
       }
       .message--user {
         background: var(--mw-sage-100);
@@ -85,18 +84,8 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
         align-items: center;
       }
       .input-field {
-        flex: 1 1 220px;
+        flex: 1 1 12rem;
         min-width: 0;
-      }
-      @media (max-width: 640px) {
-        .chat-input {
-          flex-direction: column;
-          align-items: stretch;
-        }
-        .chat-input button {
-          align-self: flex-start;
-          min-height: 44px;
-        }
       }
     `,
   ],

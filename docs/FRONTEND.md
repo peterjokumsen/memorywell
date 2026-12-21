@@ -8,13 +8,9 @@ esbuild application builder and runtime `federation.manifest.json`.
 
 ### Host & Remotes
 
-- **`apps/web-shell`** _(Host, port 4200)_ — App frame, responsive role-aware
-  navigation (desktop sidebar, tablet rail, mobile bottom bar with overflow
-  menu), current chronicle context, grouped account/theme controls, `LandingPage`,
-  Easy Auth session bootstrap, runtime manifest loader, lazy remote routing, a
-  locked Recipient view, and remote error boundaries. Navigation and route guards
-  enforce Owner, Full Contributor, Observer, and locked Recipient permissions;
-  direct-route authorization is applied in `@memorywell/web-lib-auth`.
+- **`apps/web-shell`** _(Host, port 4200)_ — App frame, navigation, `LandingPage`,
+  Easy Auth session bootstrap, runtime manifest loader, lazy remote routing, and
+  remote error boundaries.
 - **`apps/web-dashboard`** _(Remote, port 4201)_ — Household & chronicle overview.
 - **`apps/web-timeline`** _(Remote, port 4202)_ — Chronicle timeline & filters.
 - **`apps/web-capture`** _(Remote, port 4203)_ — Memory capture & alias/cadence picker.
@@ -32,6 +28,96 @@ esbuild application builder and runtime `federation.manifest.json`.
 - **Angular-only:**
   - `libs/web-lib-auth` (`@memorywell/web-lib-auth`) — Signals-based singleton auth & session context. Roles are mapped from the Easy Auth / Static Web App principal (`userRoles` or role claims); an unauthenticated session never defaults to Owner and the dev identity button is only available in development builds.
   - `libs/web-lib-ui` (`@memorywell/web-lib-ui`) — Angular Material + SCSS theme tokens and UI primitives.
+
+## Family-keepsake design system
+
+`libs/web-lib-ui` is the single source of truth for the app shell and all
+remotes. Its Sass entry point is `src/styles/_theme.scss`; every host and remote
+`styles.scss` consumes it with `@use '../../../libs/web-lib-ui/src/styles/theme';`
+and must not define a competing theme or global palette.
+
+### Approved palette
+
+| Token                                | Light     | Dark      | Role                                 |
+| ------------------------------------ | --------- | --------- | ------------------------------------ |
+| `--mw-parchment` / `--mw-bg`         | `#F7F4ED` | `#121413` | Page background                      |
+| `--mw-surface`                       | `#FFFDF8` | `#1C1F1D` | Cards and raised panels              |
+| `--mw-forest` / `--mw-primary`       | `#315B46` | `#9CC7A9` | Primary actions, links, brand        |
+| `--mw-sage` / `--mw-surface-variant` | `#DDE7D9` | `#27322B` | Selected and secondary surfaces      |
+| `--mw-terracotta` / `--mw-accent`    | `#BC795F` | `#D99A7F` | Warm accent and milestone highlights |
+| `--mw-charcoal` / `--mw-text`        | `#292F2B` | `#EEF1EC` | Primary text                         |
+| `--mw-text-muted`                    | `#59625B` | `#B8C1B8` | Supporting copy                      |
+
+Text and interactive foreground/background pairs meet WCAG AA (4.5:1 for
+normal text): charcoal on parchment is 12.45:1, white on forest is 7.73:1, and
+the muted text tokens are 5.75:1 (light) and 10.01:1 (dark) on their page
+backgrounds. Terracotta is a surface accent; its foreground token
+`--mw-on-accent` is `#1C231F` in light mode and `#24150F` in dark mode so
+initials and labels remain AA-compliant.
+
+### Typography
+
+- Display and headings: `--mw-font-display` — Georgia with old-style serif
+  fallbacks.
+- Body and controls: `--mw-font-body` — Roboto with `Segoe UI`, system UI and
+  sans-serif fallbacks (the shared font link already loads Roboto).
+- Type scale: `--mw-font-size-xs` (0.75rem) through `--mw-font-size-3xl`
+  (2.25rem); line heights `--mw-line-height-tight` (1.2),
+  `--mw-line-height-normal` (1.5) and `--mw-line-height-relaxed` (1.65).
+- Minimum body size is 0.875rem for supporting copy and 1rem for primary copy.
+  Layouts use relative units and wrap instead of clipping so text remains
+  legible at 200% zoom.
+
+### Semantic tokens
+
+- **Spacing:** `--mw-space-1` (0.25rem) through `--mw-space-12` (3rem).
+- **Surfaces and borders:** `--mw-bg`, `--mw-surface`, `--mw-surface-variant`,
+  `--mw-surface-selected`, `--mw-border`, `--mw-border-strong`.
+- **Shape:** `--mw-radius-xs` (4px), `--mw-radius-sm` (8px),
+  `--mw-radius-md` (12px), `--mw-radius-card` (16px), `--mw-radius-lg` (24px)
+  and `--mw-radius-pill` (999px).
+- **Elevation:** `--mw-elevation-0` through `--mw-elevation-3`.
+- **Actions and state:** `--mw-action-height-sm` (2.25rem),
+  `--mw-action-height-md` and `--mw-touch-target` (2.75rem / 44px),
+  `--mw-action-radius`, plus `--mw-primary`, `--mw-primary-hover`,
+  `--mw-primary-soft`, `--mw-on-primary`, `--mw-accent`,
+  `--mw-accent-strong`, `--mw-focus-ring`, `--mw-link`, `--mw-milestone`,
+  `--mw-success`/`--mw-success-bg`, `--mw-warning`/`--mw-warning-bg`,
+  `--mw-error`/`--mw-error-bg` and `--mw-info`/`--mw-info-bg`.
+- **Responsive breakpoints:** `--mw-breakpoint-sm` (640px),
+  `--mw-breakpoint-md` (768px), `--mw-breakpoint-lg` (1024px) and
+  `--mw-breakpoint-xl` (1280px). Component media queries use the matching
+  pixel values because CSS custom properties cannot be read inside media
+  queries.
+- **Motion:** `--mw-motion-fast` (150ms), `--mw-motion-base` (200ms),
+  `--mw-motion-easing` and `prefers-reduced-motion` handling in the global
+  theme.
+
+The global theme also applies visible `:focus-visible` outlines using
+`--mw-focus-ring` and `box-sizing: border-box` for consistent focus and layout.
+Angular Material's `--mat-sys-*` color roles are bridged to the semantic tokens
+so `mat-button`, `mat-card` and form fields share the same palette. Borders use
+`--mw-border` (at least 3:1 on light and dark surfaces) for non-text UI
+boundaries.
+
+### Primitives
+
+All primitives are standalone components exported from
+`@memorywell/web-lib-ui` and use Angular Material components where suitable
+(`mat-card`, buttons, form fields):
+
+- `mw-page-header` — page title, optional subtitle and projected actions.
+- `mw-memory-card` — memory card with contributor avatar, byline, text and
+  milestone/audio/tag status badges.
+- `mw-chronicle-card` — chronicle summary card with name, age, memory count,
+  last activity and timeline/Prompter actions.
+- `mw-contributor-avatar` — deterministic initials avatar with sm/md/lg sizes.
+- `mw-status-badge` — neutral/info/success/warning/error status pill.
+- `mw-status-banner` — info/success/error feedback banner (`role="status"` for
+  info/success, `role="alert"` for errors).
+- `mw-empty-state` — empty feedback state with projected action buttons.
+
+Use these primitives before adding one-off card or badge styles in a remote.
 
 ### Commands
 

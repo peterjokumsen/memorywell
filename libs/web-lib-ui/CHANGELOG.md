@@ -1,3 +1,13 @@
+## 0.1.3 (2026-12-21)
+
+### 🚀 Features
+
+- **web-ui:** establish family-keepsake design system ([#246](https://github.com/peterjokumsen/memorywell/pull/246), [#224](https://github.com/peterjokumsen/memorywell/issues/224))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.2 (2026-12-21)
 
 This was a version bump only for web-lib-ui to align it with other projects, there were no code changes.

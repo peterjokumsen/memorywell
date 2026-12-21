@@ -1,53 +1,55 @@
-import type { Role } from '@memorywell/ts-lib-domain';
-import { canContribute, canManageCircle, canReviewFlags } from '@memorywell/ts-lib-domain';
+import { canContribute, isOwnerRole, type Role } from '@memorywell/ts-lib-domain';
 
-export type NavIcon = 'dashboard' | 'timeline' | 'capture' | 'prompter' | 'review' | 'admin';
-
-export interface NavItem {
+export interface ShellNavItem {
+  path: string;
   label: string;
-  route: string;
-  icon: NavIcon;
+  icon: string;
+  mobilePrimary: boolean;
 }
 
-export const MOBILE_PRIMARY_COUNT = 3;
+export const NAV_ICON_PATHS = {
+  dashboard: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
+  timeline:
+    'M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z',
+  capture:
+    'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
+  chat: 'M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z',
+  review:
+    'M12 2 4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3zm-2 15-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z',
+  admin:
+    'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z',
+  more: 'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+} as const;
 
-export const NAV_ICON_PATHS: Record<NavIcon, readonly string[]> = {
-  dashboard: ['M3 3h8v8H3z', 'M13 3h8v8h-8z', 'M3 13h8v8H3z', 'M13 13h8v8h-8z'],
-  timeline: ['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01'],
-  capture: ['M12 5v14', 'M5 12h14'],
-  prompter: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
-  review: ['M9 11l3 3L22 4', 'M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'],
-  admin: [
-    'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2',
-    'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
-    'M23 21v-2a4 4 0 0 0-3-3.87',
-    'M16 3.13a4 4 0 0 1 0 7.75',
-  ],
-};
+export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
+  { path: '/dashboard', label: 'Dashboard', icon: NAV_ICON_PATHS.dashboard, mobilePrimary: true },
+  { path: '/timeline', label: 'Timeline', icon: NAV_ICON_PATHS.timeline, mobilePrimary: true },
+  { path: '/capture', label: 'Capture', icon: NAV_ICON_PATHS.capture, mobilePrimary: true },
+  { path: '/chat', label: 'Prompter', icon: NAV_ICON_PATHS.chat, mobilePrimary: false },
+  { path: '/review', label: 'Review', icon: NAV_ICON_PATHS.review, mobilePrimary: false },
+  { path: '/admin', label: 'Admin', icon: NAV_ICON_PATHS.admin, mobilePrimary: false },
+];
 
-/**
- * Returns the navigation destinations permitted for a role. Recipients are
- * locked until their milestone and therefore receive no application links.
- */
-export function navItemsForRole(role?: Role): NavItem[] {
-  if (!role || role === 'Recipient') {
+const CONTRIBUTOR_PATHS = new Set(['/dashboard', '/timeline', '/capture', '/chat']);
+const OBSERVER_PATHS = new Set(['/dashboard', '/timeline']);
+
+export function navigationForRole(role?: Role): ShellNavItem[] {
+  if (isOwnerRole(role)) {
+    return [...SHELL_NAV_ITEMS];
+  }
+  if (role === 'Recipient') {
     return [];
   }
-  const items: NavItem[] = [
-    { label: 'Dashboard', route: '/dashboard', icon: 'dashboard' },
-    { label: 'Timeline', route: '/timeline', icon: 'timeline' },
-  ];
   if (canContribute(role)) {
-    items.push(
-      { label: 'Capture', route: '/capture', icon: 'capture' },
-      { label: 'Prompter', route: '/chat', icon: 'prompter' },
-    );
+    return SHELL_NAV_ITEMS.filter((item) => CONTRIBUTOR_PATHS.has(item.path));
   }
-  if (canReviewFlags(role)) {
-    items.push({ label: 'Review', route: '/review', icon: 'review' });
-  }
-  if (canManageCircle(role)) {
-    items.push({ label: 'Admin', route: '/admin', icon: 'admin' });
-  }
-  return items;
+  return SHELL_NAV_ITEMS.filter((item) => OBSERVER_PATHS.has(item.path));
+}
+
+export function mobilePrimaryItems(items: readonly ShellNavItem[]): ShellNavItem[] {
+  return items.filter((item) => item.mobilePrimary);
+}
+
+export function overflowNavItems(items: readonly ShellNavItem[]): ShellNavItem[] {
+  return items.filter((item) => !item.mobilePrimary);
 }

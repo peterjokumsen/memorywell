@@ -86,13 +86,13 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
   styles: [
     `
       .household-field {
-        min-width: min(200px, 100%);
+        min-width: 200px;
+        max-width: 100%;
       }
       .admin-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
         gap: 1.5rem;
-        min-width: 0;
       }
     `,
   ],

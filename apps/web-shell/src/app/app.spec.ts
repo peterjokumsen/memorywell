@@ -1,8 +1,8 @@
-import { type ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import type { Role } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
 
 describe('App (web-shell)', () => {
@@ -17,6 +17,7 @@ describe('App (web-shell)', () => {
     }).compileComponents();
     auth = TestBed.inject(AuthService);
     session = TestBed.inject(SessionContextService);
+    vi.spyOn(auth, 'loadSession').mockResolvedValue();
     fixture = TestBed.createComponent(App);
   });
 
@@ -25,32 +26,59 @@ describe('App (web-shell)', () => {
     fixture.detectChanges();
   }
 
+  function navLabels(): string[] {
+    return Array.from(
+      fixture.nativeElement.querySelectorAll(
+        'nav[aria-label="Main navigation"] .nav-list .nav-label',
+      ),
+      (label: Element) => label.textContent?.trim() ?? '',
+    );
+  }
+
   it('creates the shell component', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('renders MemoryWell brand link and sign-in state for guests', () => {
+  it('renders MemoryWell brand link', () => {
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.brand')?.textContent).toContain('MemoryWell');
-    expect(compiled.querySelector('.shell-sign-in')?.textContent).toContain('Sign in');
-    expect(compiled.querySelector('.chronicle-context')).toBeNull();
-    expect(fixture.componentInstance.roleLabel()).toBe('Guest');
-    expect(fixture.componentInstance.chronicleName()).toBe('No chronicle selected');
-    expect(fixture.componentInstance.themeActionLabel()).toBe('Switch to dark theme');
   });
 
-  it('renders user controls, active chronicle and theme toggle when signed in', () => {
+  it('groups account and appearance controls', () => {
     signIn('Owner');
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('.chronicle-context')?.textContent).toContain(
-      'No chronicle selected',
-    );
-    expect(compiled.querySelector('.user-badge')?.textContent).toContain('E2E Parent');
-    expect(compiled.querySelector('.user-badge')?.textContent).toContain('Owner');
-    expect(compiled.querySelector('.shell-sign-in')).toBeNull();
+    const group = fixture.nativeElement.querySelector(
+      '[role="group"][aria-label="Account and appearance"]',
+    ) as HTMLElement;
+    expect(group).not.toBeNull();
+    expect(group.querySelector('button[aria-label="Switch to dark theme"]')).not.toBeNull();
+    expect(group.querySelector('.user-badge')?.textContent).toContain('E2E Parent');
+  });
 
+  it('shows role-aware navigation for each role', () => {
+    signIn('Owner');
+    expect(navLabels()).toEqual([
+      'Dashboard',
+      'Timeline',
+      'Capture',
+      'Prompter',
+      'Review',
+      'Admin',
+    ]);
+
+    signIn('Full Contributor');
+    expect(navLabels()).toEqual(['Dashboard', 'Timeline', 'Capture', 'Prompter']);
+
+    signIn('Observer');
+    expect(navLabels()).toEqual(['Dashboard', 'Timeline']);
+
+    signIn('Recipient');
+    expect(fixture.nativeElement.querySelector('nav[aria-label="Main navigation"]')).toBeNull();
+  });
+
+  it('shows the active chronicle in the header context', () => {
+    signIn('Observer');
     session.setChronicles([
       {
         id: 'c1',
@@ -62,13 +90,59 @@ describe('App (web-shell)', () => {
       },
     ]);
     fixture.detectChanges();
-    expect(compiled.querySelector('.chronicle-context')?.textContent).toContain('Mila');
+    expect(fixture.nativeElement.querySelector('.chronicle-context')?.textContent).toContain(
+      'Mila',
+    );
+  });
 
-    const themeButton = compiled.querySelector('button.shell-icon-button') as HTMLButtonElement;
-    expect(themeButton.getAttribute('aria-label')).toBe('Switch to dark theme');
-    themeButton.click();
+  it('opens the mobile overflow menu for keyboard users and closes on Escape', () => {
+    signIn('Owner');
+    const toggle = fixture.nativeElement.querySelector(
+      'button.nav-more-toggle',
+    ) as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    toggle.click();
     fixture.detectChanges();
-    expect(fixture.componentInstance.session.theme()).toBe('dark');
-    expect(themeButton.getAttribute('aria-label')).toBe('Switch to light theme');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const panel = fixture.nativeElement.querySelector('#mobile-overflow-menu') as HTMLElement;
+    expect(panel.textContent).toContain('Prompter');
+    expect(panel.textContent).toContain('Review');
+    expect(panel.textContent).toContain('Admin');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(fixture.nativeElement.querySelector('#mobile-overflow-menu')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('closes the overflow menu when clicking outside', () => {
+    signIn('Owner');
+    const toggle = fixture.nativeElement.querySelector(
+      'button.nav-more-toggle',
+    ) as HTMLButtonElement;
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes the overflow menu when focus leaves the disclosure', () => {
+    signIn('Owner');
+    const toggle = fixture.nativeElement.querySelector(
+      'button.nav-more-toggle',
+    ) as HTMLButtonElement;
+    toggle.click();
+    fixture.detectChanges();
+    const panel = fixture.nativeElement.querySelector('.nav-overflow') as HTMLElement;
+    panel.dispatchEvent(
+      new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }),
+    );
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 });

@@ -12,8 +12,8 @@ import { routes } from './app.routes';
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
+    provideAppInitializer(() => inject(AuthService).loadSession()),
     provideRouter(routes, withComponentInputBinding()),
     provideHttpClient(),
-    provideAppInitializer(() => inject(AuthService).loadSession()),
   ],
 };

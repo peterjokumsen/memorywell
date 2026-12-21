@@ -12,32 +12,41 @@ export interface FeedbackState {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (message()) {
-      <div class="mw-banner" [class]="'mw-banner mw-banner--' + tone()" role="status">
-        {{ message() }}
-      </div>
-    }
+    <div
+      [class]="'mw-banner mw-banner--' + tone()"
+      [attr.role]="tone() === 'error' ? 'alert' : 'status'"
+      [hidden]="!message()"
+    >
+      {{ message() }}
+    </div>
   `,
   styles: [
     `
       .mw-banner {
-        padding: 0.75rem 1rem;
-        border-radius: 12px;
-        margin-bottom: 1rem;
-        font-weight: 500;
+        padding: var(--mw-space-3) var(--mw-space-4);
+        border: 1px solid transparent;
+        border-radius: var(--mw-radius-md);
+        margin-bottom: var(--mw-space-4);
+        font-weight: var(--mw-font-weight-medium);
         overflow-wrap: anywhere;
       }
+      .mw-banner[hidden] {
+        display: none;
+      }
       .mw-banner--info {
-        background: var(--mw-surface-variant);
-        color: var(--mw-text);
+        background: var(--mw-info-bg);
+        border-color: color-mix(in srgb, var(--mw-info) 25%, transparent);
+        color: var(--mw-info);
       }
       .mw-banner--success {
-        background: rgba(56, 142, 60, 0.14);
-        color: var(--mw-success, #2e7d32);
+        background: var(--mw-success-bg);
+        border-color: color-mix(in srgb, var(--mw-success) 25%, transparent);
+        color: var(--mw-success);
       }
       .mw-banner--error {
-        background: rgba(201, 74, 74, 0.14);
-        color: var(--mw-error, #c94a4a);
+        background: var(--mw-error-bg);
+        border-color: color-mix(in srgb, var(--mw-error) 25%, transparent);
+        color: var(--mw-error);
       }
     `,
   ],

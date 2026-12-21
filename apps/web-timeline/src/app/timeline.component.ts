@@ -6,8 +6,6 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { MatCardModule } from '@angular/material/card';
-import { MatChipsModule } from '@angular/material/chips';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
@@ -15,6 +13,7 @@ import type { Memory } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from '@memorywell/web-lib-auth';
 import {
   EmptyStateComponent,
+  MemoryCardComponent,
   PageHeaderComponent,
   StatusBannerComponent,
 } from '@memorywell/web-lib-ui';
@@ -23,13 +22,12 @@ import {
   selector: 'mw-timeline',
   standalone: true,
   imports: [
-    MatCardModule,
-    MatChipsModule,
     MatFormFieldModule,
     MatInputModule,
     PageHeaderComponent,
     StatusBannerComponent,
     EmptyStateComponent,
+    MemoryCardComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -60,28 +58,7 @@ import {
     } @else {
       <div class="timeline-list">
         @for (memory of filteredMemories(); track memory.id) {
-          <mat-card appearance="outlined" class="memory-card">
-            <mat-card-header>
-              <mat-card-title
-                >{{ memory.authorAlias }} ({{ memory.authorRelation }})</mat-card-title
-              >
-              <mat-card-subtitle>{{ memory.date }}</mat-card-subtitle>
-            </mat-card-header>
-            <mat-card-content>
-              <p class="memory-text">{{ memory.text }}</p>
-              <div class="badges">
-                @if (memory.milestoneChapter) {
-                  <mat-chip>{{ memory.milestoneChapter }}</mat-chip>
-                }
-                @if (memory.hasAudio) {
-                  <mat-chip>Voice {{ memory.audioDuration ?? '' }}</mat-chip>
-                }
-                @for (tag of memory.tags ?? []; track tag) {
-                  <mat-chip>{{ tag }}</mat-chip>
-                }
-              </div>
-            </mat-card-content>
-          </mat-card>
+          <mw-memory-card [memory]="memory" />
         }
       </div>
     }
@@ -91,25 +68,12 @@ import {
       .search-field {
         width: 100%;
         max-width: 420px;
-        margin-bottom: 1rem;
+        margin-bottom: var(--mw-space-4);
       }
       .timeline-list {
         display: flex;
         flex-direction: column;
-        gap: 1rem;
-      }
-      .memory-card {
-        border-radius: var(--mw-radius-card);
-      }
-      .memory-text {
-        margin: 0.75rem 0;
-        line-height: 1.5;
-        overflow-wrap: anywhere;
-      }
-      .badges {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
+        gap: var(--mw-space-4);
       }
     `,
   ],

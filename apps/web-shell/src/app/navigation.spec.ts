@@ -1,34 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import { navItemsForRole } from './navigation';
+import { mobilePrimaryItems, navigationForRole, overflowNavItems } from './navigation';
 
-const labels = (role: Parameters<typeof navItemsForRole>[0]) =>
-  navItemsForRole(role).map((item) => item.label);
-
-describe('navItemsForRole', () => {
-  it('gives guests no application navigation', () => {
-    expect(navItemsForRole(undefined)).toEqual([]);
+describe('shell navigation model', () => {
+  it('shows every destination to Owners, including review and admin', () => {
+    const labels = navigationForRole('Owner').map((item) => item.label);
+    expect(labels).toEqual(['Dashboard', 'Timeline', 'Capture', 'Prompter', 'Review', 'Admin']);
   });
 
-  it('gives owners every destination', () => {
-    expect(labels('Owner')).toEqual([
+  it('limits Full Contributors to chronicle and contribution destinations', () => {
+    const labels = navigationForRole('Full Contributor').map((item) => item.label);
+    expect(labels).toEqual(['Dashboard', 'Timeline', 'Capture', 'Prompter']);
+  });
+
+  it('limits Observers to read-only chronicle destinations', () => {
+    const labels = navigationForRole('Observer').map((item) => item.label);
+    expect(labels).toEqual(['Dashboard', 'Timeline']);
+  });
+
+  it('withholds navigation from locked Recipients', () => {
+    expect(navigationForRole('Recipient')).toEqual([]);
+  });
+
+  it('uses least privilege for an authenticated principal without a role', () => {
+    const labels = navigationForRole(undefined).map((item) => item.label);
+    expect(labels).toEqual(['Dashboard', 'Timeline']);
+  });
+
+  it('splits mobile primary destinations from overflow destinations', () => {
+    const ownerItems = navigationForRole('Owner');
+    expect(mobilePrimaryItems(ownerItems).map((item) => item.label)).toEqual([
       'Dashboard',
       'Timeline',
       'Capture',
+    ]);
+    expect(overflowNavItems(ownerItems).map((item) => item.label)).toEqual([
       'Prompter',
       'Review',
       'Admin',
     ]);
-  });
-
-  it('gives full contributors contribution routes without review or admin', () => {
-    expect(labels('Full Contributor')).toEqual(['Dashboard', 'Timeline', 'Capture', 'Prompter']);
-  });
-
-  it('gives observers read-only routes', () => {
-    expect(labels('Observer')).toEqual(['Dashboard', 'Timeline']);
-  });
-
-  it('locks recipients out of application routes', () => {
-    expect(navItemsForRole('Recipient')).toEqual([]);
+    expect(overflowNavItems(navigationForRole('Observer'))).toEqual([]);
   });
 });

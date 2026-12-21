@@ -55,12 +55,16 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
       .invite-card {
         width: 100%;
         max-width: 480px;
+        min-width: 0;
         border-radius: var(--mw-radius-card);
       }
       .invite-form {
         display: flex;
         flex-direction: column;
         gap: 1rem;
+      }
+      .invite-form mat-form-field {
+        width: 100%;
       }
     `,
   ],

@@ -38,6 +38,8 @@ type Deployment struct {
 	LastOutput string
 	// Start launches the deployment process; tests inject a fake.
 	Start StartProcess
+	// Env holds extra environment variables for deployment commands.
+	Env []string
 }
 
 // Process is a running deployment command.
@@ -100,7 +102,7 @@ func (d *Deployment) Run(ctx context.Context, rgName, deploymentName string, azA
 		return 64
 	}
 	isWhatIf := containsWhatIf(azArgs)
-	cmd := az.AZ(append([]string{"deployment", "sub"}, azArgs...)...)
+	cmd := az.AZ(append([]string{"deployment", "sub"}, azArgs...)...).WithEnv(d.Env...)
 
 	if d.Log.DryRun() {
 		return d.Az.Run(ctx, cmd).ExitCode

@@ -2,12 +2,13 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import type { Invite } from '@memorywell/ts-lib-domain';
+import { StatusBadgeComponent, type StatusBadgeTone } from '@memorywell/web-lib-ui';
 import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 
 @Component({
   selector: 'mw-invitations-card',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule],
+  imports: [MatButtonModule, MatCardModule, StatusBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-card appearance="outlined" class="admin-card">
@@ -37,8 +38,8 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
                 <div class="item-details">
                   <div class="item-title">
                     <strong>{{ invite.canonicalRelation }}</strong>
-                    <span class="badge">{{ invite.role }}</span>
-                    <span class="status status--{{ invite.status }}">{{ invite.status }}</span>
+                    <mw-status-badge [label]="invite.role" tone="info" />
+                    <mw-status-badge [label]="invite.status" [tone]="statusTone(invite.status)" />
                   </div>
                   <span class="muted">
                     @if (invite.displayAlias) {
@@ -80,4 +81,15 @@ export class InvitationsCardComponent {
   readonly busy = input(false);
   readonly create = output<void>();
   readonly revoke = output<Invite>();
+
+  statusTone(status: Invite['status']): StatusBadgeTone {
+    switch (status) {
+      case 'claimed':
+        return 'success';
+      case 'revoked':
+        return 'error';
+      default:
+        return 'warning';
+    }
+  }
 }

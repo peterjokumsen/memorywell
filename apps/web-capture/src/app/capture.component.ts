@@ -77,11 +77,11 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
     `
       .capture-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(18.75rem, 100%), 1fr));
         gap: 1.5rem;
-        min-width: 0;
       }
       .capture-card {
+        min-width: 0;
         border-radius: var(--mw-radius-card);
       }
       .capture-form {
@@ -89,6 +89,9 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
         flex-direction: column;
         gap: 1rem;
         margin-top: 0.75rem;
+      }
+      .capture-form mat-form-field {
+        width: 100%;
       }
       .full-width {
         width: 100%;

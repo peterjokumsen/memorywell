@@ -1,9 +1,8 @@
 # Event and message catalog
 
 This catalog describes the current Bicep templates, shared `MemoryWell.Core`
-processing, and Functions handlers. Event-driven flows now cover memory
-ingestion, Guardian review, cadence events, and Event Grid publishing; the
-remaining gaps are listed at the end.
+processing, and Functions handlers. Messaging topology decision and cost
+comparison: [`adr/0002-messaging-topology.md`](adr/0002-messaging-topology.md).
 
 ## Event Grid
 
@@ -20,7 +19,6 @@ topics for the active event types:
 Event Grid domain topic names use hyphens because dots are not valid in topic
 names; the dotted event type is preserved on each event and in subscription
 filters and is mapped to the topic name (`memory.recorded` → `memory-recorded`).
-
 `memory.archived` was removed from the catalog and topic list because no flow
 owns it.
 
@@ -29,7 +27,8 @@ handler route under `/api/events/{handler}`. Provisioning reads the deployed
 Function App default key and appends it as `?code=...`; the Function trigger
 uses `AuthorizationLevel.Function` and there is no anonymous `/api/log`
 catch-all. Event Grid validation handshakes return
-`{"validationResponse":"<code>"}`.
+`{"validationResponse":"<code>"}`. Event Grid subscriptions use bounded retry
+(30 attempts / 24h TTL) and blob DLQ (when storage is configured).
 
 | Handler route                 | Event type        | Action                                                                    |
 | ----------------------------- | ----------------- | ------------------------------------------------------------------------- |
@@ -78,40 +77,47 @@ Lifecycle emission points:
 ## Service Bus
 
 `infra/modules/servicebus.bicep` defines a Standard namespace, one queue, and
-four topics:
+four topics. Queue and topic subscriptions enable duplicate detection (10 min),
+dead-lettering on expiration, a maximum delivery count of 10 and a 30s lock;
+the Function App identity receives least-privilege receiver roles for every
+consumed resource.
 
-| Entity                  | Subscriptions                                       | Current handler/status                                                                                                                        |
-| ----------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `transcription` queue   | —                                                   | `sb_transcription` parses and logs the payload; it does not transcribe audio.                                                                 |
-| `memory.recorded` topic | `memory-writer`, `memory-digest`, `guardian-review` | `sb_guardian` loads the memory and runs real Guardian scoring/flag/alias processing; the other subscriptions have no registered consumer yet. |
-| `memory.flagged` topic  | none                                                | No owner-review consumer is attached.                                                                                                         |
-| `alias.requested` topic | `guardian-review`                                   | No matching trigger is registered for this topic yet.                                                                                         |
-| `alias.updated` topic   | `guardian-review`                                   | No matching trigger is registered for this topic yet.                                                                                         |
-
-The queue and topic subscriptions are configured for dead-lettering and a
-maximum delivery count of 10. The Function trigger registrations are in
-the .NET isolated worker files under `backends/functions/Functions/`.
+| Entity                  | Subscriptions                                       | Handler / status                                                                                                                                          |
+| ----------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transcription` queue   | —                                                   | `sb_transcription` parses/logs the payload; it does not transcribe audio yet.                                                                             |
+| `memory.recorded` topic | `memory-writer`, `memory-digest`, `guardian-review` | `sb_memory_writer` fills missing embeddings; `sb_memory_digest` generates idempotent digests; `sb_guardian` runs Guardian scoring/flags/alias processing. |
+| `memory.flagged` topic  | `owner-review`                                      | `sb_owner_review` upserts the review flag idempotently.                                                                                                   |
+| `alias.requested` topic | `guardian-review`                                   | `sb_alias_requested` applies alias requests; skips memories already processed with the same request.                                                      |
+| `alias.updated` topic   | `guardian-review`                                   | `sb_alias_updated` applies display alias/history idempotently.                                                                                            |
 
 ## Registered Function triggers
 
-| Trigger               | Source                                | Current behavior                                                                                            |
-| --------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `timer_cadence`       | Daily timer at 08:00 UTC              | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                        |
-| `cosmos_changefeed`   | Cosmos `memories` change feed         | Generates missing embeddings and runs Guardian processing; already processed documents are skipped.         |
-| `sb_guardian`         | `memory.recorded` / `guardian-review` | Loads the memory and runs Guardian scoring, idempotent flags, alias validation/history, and event emission. |
-| `sb_transcription`    | `transcription` queue                 | Parses and logs the payload; no speech-to-text or transcript write occurs here.                             |
-| `http_invite_claim`   | `POST /api/invites/claim`             | Requires an authenticated principal and token; returns a stub response; it does not claim an invite.        |
-| `event_grid_dispatch` | `POST /api/events/{handler}`          | Authenticated Event Grid dispatcher; validates subscriptions and runs the matching handler action.          |
+| Trigger               | Source                                | Current behavior                                                                                                                              |
+| --------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timer_cadence`       | Daily timer at 08:00 UTC              | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                                                          |
+| `cosmos_changefeed`   | Cosmos `memories` change feed         | Generates missing embeddings and runs Guardian processing; already processed documents are skipped (`ChangeFeedProcessed`/`GuardianStatus`).  |
+| `sb_guardian`         | `memory.recorded` / `guardian-review` | Loads the memory and runs Guardian scoring, idempotent flags, alias validation/history, and event emission; skips already processed memories. |
+| `sb_memory_writer`    | `memory.recorded` / `memory-writer`   | Generates the embedding when missing; skips when present.                                                                                     |
+| `sb_memory_digest`    | `memory.recorded` / `memory-digest`   | Generates an idempotent chronicle digest upsert.                                                                                              |
+| `sb_owner_review`     | `memory.flagged` / `owner-review`     | Persists the review flag idempotently.                                                                                                        |
+| `sb_alias_requested`  | `alias.requested` / `guardian-review` | Applies requested alias via Guardian; skips duplicate already-processed requests.                                                             |
+| `sb_alias_updated`    | `alias.updated` / `guardian-review`   | Applies display alias and deterministic history upsert.                                                                                       |
+| `sb_transcription`    | `transcription` queue                 | Parses and logs the payload; no speech-to-text or transcript write occurs here yet.                                                           |
+| `http_invite_claim`   | `POST /api/invites/claim`             | Requires an authenticated principal and token; returns a stub response; it does not claim an invite.                                          |
+| `event_grid_dispatch` | `POST /api/events/{handler}`          | Authenticated Event Grid dispatcher; validates subscriptions and runs the matching handler action.                                            |
 
-## Current gaps
+## Idempotency, replay and gaps
 
-- Service Bus triggers for the memory-writer, digest, and alias subscriptions
-  are not registered yet.
-- `memory.flagged` has no Service Bus owner-review subscription yet; the Event
-  Grid handler creates flags idempotently.
-- Transcription, cadence prompt delivery beyond persisted prompt records, and
-  invite claiming product flows are not implemented.
+- Duplicate delivery, worker restart, replay and out-of-order alias events are
+  handled with deterministic IDs, idempotent upserts and skip checks covered by
+  `MessagingIdempotencyTests` and existing processing tests. Cosmos change feed
+  and Service Bus Guardian consumers overlap by design; processed memories are
+  skipped so AI/flag actions are not repeated.
 - `memory.archived` is intentionally absent until a lifecycle flow is defined.
+- Transcription, cadence prompt delivery beyond persisted prompt records, and
+  invite claiming product flows remain future work (#109/#108/#110).
+- Topology decision (retain Service Bus Standard; compare Event Grid + Storage
+  Queues) is recorded in [`adr/0002-messaging-topology.md`](adr/0002-messaging-topology.md).
 
 Update this document alongside the Bicep, publisher, and handler code when
 event names, schemas, subscriptions, triggers, or routing behavior change.

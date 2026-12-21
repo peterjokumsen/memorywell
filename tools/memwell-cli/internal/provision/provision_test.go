@@ -241,6 +241,60 @@ func TestProvisionShared(t *testing.T) {
 	}
 }
 
+func TestProvisionSharedGHCRDisablesAcr(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.Config.RegistryMode = "ghcr"
+	opts.Config.GitHubOwner = "owner"
+	opts.Config.GHCRToken = "secret"
+	if code := ProvisionShared(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d", len(rec.deployments))
+	}
+	if !containsValue(rec.deployments[0].Env, "DEPLOY_ACR=false") {
+		t.Fatalf("env = %v", rec.deployments[0].Env)
+	}
+	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outputs.GetString("shared.loginServer") != "" {
+		t.Fatalf("shared outputs = %+v", outputs.Shared)
+	}
+}
+
+func TestProvisionDatabasesPassesGHCRSecret(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.Config.RegistryMode = "ghcr"
+	opts.Config.GitHubOwner = "owner"
+	opts.Config.GHCRToken = "secret"
+	opts.Config.CosmosMode = "serverless"
+	opts.SkipVerify = true
+	if code := ProvisionDatabases(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d", len(rec.deployments))
+	}
+	args := strings.Join(rec.deployments[0].Args, " ")
+	if !strings.Contains(args, "ghcrToken=secret") || !strings.Contains(args, "ghcrTokenSecretName=ghcr-token") {
+		t.Fatalf("args = %s", args)
+	}
+	if strings.Contains(rec.deployments[0].String(), "secret") {
+		t.Fatalf("token leaked into logged command: %s", rec.deployments[0].String())
+	}
+}
+
+func containsValue(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
 func TestProvisionSharedCacheHit(t *testing.T) {
 	opts, buf, rec := newProvisionOptions(t)
 	fingerprint := cache.FileFingerprint(
@@ -290,6 +344,42 @@ func TestShouldSkipDropsStaleEntry(t *testing.T) {
 		t.Fatal("stale entry not removed")
 	}
 	if !strings.Contains(buf.String(), "ignoring cache") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionDatabasesPassesCosmosMode(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.Config.CosmosMode = "provisioned"
+	opts.Config.CosmosFreeTier = true
+	opts.Config.CosmosSharedThroughput = 1000
+	opts.Only = "databases"
+	opts.SkipVerify = true
+	if code := ProvisionDatabases(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d", len(rec.deployments))
+	}
+	args := strings.Join(rec.deployments[0].Args, " ")
+	for _, want := range []string{"cosmosMode=provisioned", "enableFreeTier=true", "cosmosSharedThroughput=1000"} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("databases deployment missing %q: %s", want, args)
+		}
+	}
+}
+
+func TestProvisionDatabasesRejectsInvalidCosmosMode(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.CosmosMode = "serverless"
+	opts.Config.CosmosFreeTier = true
+	if code := ProvisionDatabases(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments should not run: %d", len(rec.deployments))
+	}
+	if !strings.Contains(buf.String(), "requires COSMOS_MODE=provisioned") {
 		t.Fatalf("output = %q", buf.String())
 	}
 }

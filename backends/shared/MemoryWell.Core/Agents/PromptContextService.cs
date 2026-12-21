@@ -9,7 +9,8 @@ public interface IMemoryRetriever
         string contributorId,
         string query,
         int topK = 5,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? householdId = null);
 }
 
 public sealed class RagMemoryRetriever(
@@ -21,7 +22,8 @@ public sealed class RagMemoryRetriever(
         string contributorId,
         string query,
         int topK = 5,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        string? householdId = null) =>
         Rag.RetrieveByTextAsync(
             repository,
             embeddingClient,
@@ -29,6 +31,7 @@ public sealed class RagMemoryRetriever(
             contributorId,
             query,
             topK,
+            householdId,
             cancellationToken);
 }
 
@@ -49,7 +52,8 @@ public sealed class PromptContextService(IMemoryRetriever retriever)
             context.ContributorId,
             query,
             5,
-            cancellationToken);
+            cancellationToken,
+            context.HouseholdId);
         return context with { Memories = memories };
     }
 }

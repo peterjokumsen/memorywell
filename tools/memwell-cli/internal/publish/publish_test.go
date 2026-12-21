@@ -245,6 +245,141 @@ func TestPublishContainersBuild(t *testing.T) {
 	}
 }
 
+func newGHCRPublishOptions(t *testing.T, h func(az.Command) az.Result) (Options, *bytes.Buffer) {
+	t.Helper()
+	opts, buf := newPublishOptions(t, h)
+	opts.Config = config.FromEnv(opts.Config.Root, map[string]string{
+		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub",
+		"REGISTRY": "ghcr", "GITHUB_REPOSITORY": "owner/repo", "GHCR_TOKEN": "super-secret-token",
+	})
+	return opts, buf
+}
+
+func TestPublishContainersGHCR(t *testing.T) {
+	opts, buf := newGHCRPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
+	writeContainer(t, opts.Config.Root, "api", `{}`)
+	if code := PublishContainers(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	var login, build, pushes int
+	for _, cmd := range opts.Az.(*az.Fake).Ran() {
+		joined := strings.Join(cmd.Args, " ")
+		if strings.Contains(joined, "super-secret-token") {
+			t.Fatalf("token leaked into command args: %v", cmd.Args)
+		}
+		switch {
+		case cmd.Name == "docker" && len(cmd.Args) > 1 && cmd.Args[0] == "login":
+			login++
+			if cmd.Stdin != "super-secret-token" || !strings.Contains(joined, "ghcr.io") || !strings.Contains(joined, "--username owner") {
+				t.Fatalf("login = %+v", cmd)
+			}
+		case cmd.Name == "docker" && len(cmd.Args) > 0 && cmd.Args[0] == "build":
+			build++
+			if !strings.Contains(joined, "-t ghcr.io/owner/api:latest") ||
+				!strings.Contains(joined, "-t ghcr.io/owner/api:dev-20261219-103000-publish") {
+				t.Fatalf("build args = %v", cmd.Args)
+			}
+			if cmd.Dir != filepath.Join(opts.Config.Root, "services", "api") {
+				t.Fatalf("build dir = %s", cmd.Dir)
+			}
+		case cmd.Name == "docker" && len(cmd.Args) > 0 && cmd.Args[0] == "push":
+			pushes++
+			if !strings.HasPrefix(cmd.Args[1], "ghcr.io/owner/api:") {
+				t.Fatalf("push args = %v", cmd.Args)
+			}
+		}
+	}
+	if login != 1 || build != 1 || pushes != 2 {
+		t.Fatalf("login=%d build=%d pushes=%d", login, build, pushes)
+	}
+	if strings.Contains(buf.String(), "super-secret-token") {
+		t.Fatalf("token leaked into logs: %s", buf.String())
+	}
+}
+
+func TestPublishContainersGHCRDryRunAndMissingToken(t *testing.T) {
+	opts, buf := newGHCRPublishOptions(t, nil)
+	writeContainer(t, opts.Config.Root, "api", `{}`)
+	opts.Log.SetDryRun(true)
+	if code := PublishContainers(context.Background(), opts); code != 0 {
+		t.Fatalf("dry-run code = %d", code)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "docker login ghcr.io -u owner --password-stdin") ||
+		!strings.Contains(out, "ghcr.io/owner/api:latest") {
+		t.Fatalf("dry-run output = %s", out)
+	}
+	if strings.Contains(out, "super-secret-token") {
+		t.Fatalf("dry-run leaked token: %s", out)
+	}
+	if len(opts.Az.(*az.Fake).Ran()) != 0 {
+		t.Fatal("dry-run executed commands")
+	}
+
+	opts.Log.SetDryRun(false)
+	opts.Config.GHCRToken = ""
+	if code := PublishContainers(context.Background(), opts); code != 1 {
+		t.Fatalf("missing token code = %d", code)
+	}
+	if !strings.Contains(buf.String(), "GHCR_TOKEN or GITHUB_TOKEN is required") {
+		t.Fatalf("output = %s", buf.String())
+	}
+}
+
+func TestUpdateContainerAppsGHCR(t *testing.T) {
+	opts, buf := newGHCRPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		switch {
+		case strings.Contains(joined, "group show"):
+			return az.Result{Stdout: "Succeeded\n"}
+		case strings.Contains(joined, "containerapp show"):
+			return az.Result{Stdout: "app.example.com\n"}
+		}
+		return az.Result{}
+	})
+	writeContainer(t, opts.Config.Root, "api", `{"appRole":"api","healthPath":"/health"}`)
+	opts.UpdateApps = true
+	if code := PublishContainers(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	var registrySet, updated bool
+	for _, cmd := range opts.Az.(*az.Fake).Ran() {
+		joined := strings.Join(cmd.Args, " ")
+		if len(cmd.Args) > 2 && cmd.Args[0] == "containerapp" && cmd.Args[1] == "registry" && cmd.Args[2] == "set" {
+			registrySet = true
+			if !strings.Contains(joined, "--server ghcr.io") || !strings.Contains(joined, "--username owner") ||
+				!strings.Contains(joined, "--password super-secret-token") {
+				t.Fatalf("registry set args = %v", cmd.Args)
+			}
+		}
+		if len(cmd.Args) > 1 && cmd.Args[0] == "containerapp" && cmd.Args[1] == "update" {
+			updated = true
+			if !strings.Contains(joined, "--image ghcr.io/owner/api:dev-20261219-103000-publish") {
+				t.Fatalf("update args = %v", cmd.Args)
+			}
+		}
+	}
+	if !registrySet || !updated {
+		t.Fatalf("registrySet=%t updated=%t", registrySet, updated)
+	}
+	if strings.Contains(buf.String(), "super-secret-token") {
+		t.Fatalf("token leaked into logs: %s", buf.String())
+	}
+}
+
+func TestFetchDeploymentInfoGHCR(t *testing.T) {
+	opts, _ := newGHCRPublishOptions(t, func(cmd az.Command) az.Result {
+		if cmd.Args[0] == "acr" {
+			t.Fatal("GHCR must not query ACR")
+		}
+		return az.Result{}
+	})
+	info, ok := fetchDeploymentInfo(context.Background(), opts)
+	if !ok || info != "ghcr.io/owner" {
+		t.Fatalf("info=%q ok=%t", info, ok)
+	}
+}
+
 func TestPublishContainersBuildFailure(t *testing.T) {
 	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
 		if len(cmd.Args) > 1 && cmd.Args[0] == "acr" {

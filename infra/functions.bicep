@@ -14,6 +14,7 @@ param cosmosAccountEndpoint string
 param cosmosDatabase string
 param identityId string
 param identityClientId string
+param identityPrincipalId string
 param appInsightsConnectionString string
 param corsAllowedOrigins string = ''
 param keyVaultUri string
@@ -42,7 +43,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: r
 module serviceBus './modules/servicebus.bicep' = {
   name: '${deployment().name}-sb'
   scope: rg
-  params: { inputs: inputs, identityPrincipalIds: [] }
+  params: { inputs: inputs, identityPrincipalIds: [identityPrincipalId] }
 }
 
 module coreFunctions './modules/functions.bicep' = {

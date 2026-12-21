@@ -1,326 +1,248 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { RouterLink, RouterOutlet } from '@angular/router';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  type ElementRef,
+  HostListener,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { MatButtonModule } from '@angular/material/button';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { isRecipientRole } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
-import { ShellNavComponent } from './shell-nav.component';
+import { filter, map, startWith } from 'rxjs';
+import { NAV_ICON_PATHS, navigationForRole, overflowNavItems } from './navigation';
+
+function initialsFor(name: string): string {
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  if (words.length === 0) return '?';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
+}
+
+const MOON_ICON = 'M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.4 5.4 0 0 1-8.9-7.64Z';
+const SUN_ICON =
+  'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-5h0v3h0V2zm0 17h0v3h0v-3zM2 12h3v0H2zm17 0h3v0h-3zM4.93 4.93l2.12 2.12-2.12-2.12zm12.02 12.02 2.12 2.12-2.12-2.12zM4.93 19.07l2.12-2.12-2.12 2.12zm12.02-12.02 2.12-2.12-2.12 2.12z';
 
 @Component({
   selector: 'mw-root',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, ShellNavComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatButtonModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <a class="skip-link" href="#main-content">Skip to main content</a>
-    <div class="shell-layout">
+
+    <div class="shell-layout" [class.shell-layout--member]="showNavigation()">
       <header class="shell-header">
         <a routerLink="/" class="brand" aria-label="MemoryWell home">MemoryWell</a>
 
-        @if (auth.isAuthenticated()) {
-          <div
-            class="chronicle-context"
-            [attr.aria-label]="'Current chronicle: ' + chronicleName()"
-          >
-            <span class="chronicle-context__label">Chronicle</span>
-            <span class="chronicle-context__name" [attr.title]="chronicleName()">{{
-              chronicleName()
-            }}</span>
+        @if (showNavigation()) {
+          <div class="chronicle-context" [attr.title]="'Current chronicle: ' + chronicleName()">
+            <span class="chronicle-label">Chronicle</span>
+            <span class="chronicle-name">{{ chronicleName() }}</span>
           </div>
         } @else {
-          <span class="shell-header__spacer"></span>
+          <span class="header-spacer"></span>
         }
 
         <div class="shell-controls" role="group" aria-label="Account and appearance">
           <button
             type="button"
-            class="shell-icon-button"
-            [attr.aria-label]="themeActionLabel()"
-            [attr.title]="themeActionLabel()"
+            class="theme-toggle"
+            [attr.aria-label]="themeToggleLabel()"
             (click)="session.toggleTheme()"
           >
-            @if (session.theme() === 'light') {
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            } @else {
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2" />
-                <path d="M12 20v2" />
-                <path d="M4.93 4.93l1.41 1.41" />
-                <path d="M17.66 17.66l1.41 1.41" />
-                <path d="M2 12h2" />
-                <path d="M20 12h2" />
-                <path d="M6.34 17.66l-1.41 1.41" />
-                <path d="M19.07 4.93l-1.41 1.41" />
-              </svg>
-            }
+            <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path [attr.d]="themeIcon()" />
+            </svg>
+            <span class="control-label">{{ themeToggleText() }}</span>
           </button>
 
           @if (auth.principal(); as user) {
-            <span
-              class="user-badge"
-              [attr.title]="user.userDetails + ' (' + roleLabel() + ')'"
-              [attr.aria-label]="user.userDetails + ', ' + roleLabel()"
-            >
-              <span class="user-badge__name">{{ user.userDetails }}</span>
-              <span class="user-badge__role">{{ roleLabel() }}</span>
-            </span>
+            <div class="user-badge" [attr.title]="user.userDetails + ' (' + roleLabel() + ')'">
+              <span class="user-avatar" aria-hidden="true">{{ userInitials() }}</span>
+              <span class="user-meta">
+                <span class="user-name">{{ user.userDetails }}</span>
+                <span class="user-role">{{ roleLabel() }}</span>
+              </span>
+            </div>
           } @else {
-            <a class="shell-sign-in" href="/.auth/login/aad?post_login_redirect_uri=/dashboard">
+            <a
+              mat-flat-button
+              color="primary"
+              class="sign-in-button"
+              href="/.auth/login/aad?post_login_redirect_uri=/dashboard"
+            >
               Sign in
             </a>
           }
         </div>
       </header>
 
-      <div class="shell-body">
-        <mw-shell-nav />
-        <main class="shell-main" id="main-content" role="main" tabindex="-1">
-          <router-outlet />
-        </main>
-      </div>
-    </div>
-  `,
-  styles: [
-    `
-      :host {
-        display: block;
-        min-height: 100%;
-      }
-      .skip-link {
-        position: absolute;
-        left: 0.75rem;
-        top: -100px;
-        z-index: 100;
-        padding: 0.5rem 0.75rem;
-        border-radius: 8px;
-        background: var(--mw-primary);
-        color: var(--mw-surface);
-        font-weight: 600;
-      }
-      .skip-link:focus {
-        top: 0.75rem;
-      }
-      .shell-layout {
-        min-height: 100vh;
-        min-height: 100dvh;
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-      }
-      .shell-header {
-        position: sticky;
-        top: 0;
-        z-index: 30;
-        display: flex;
-        align-items: center;
-        gap: 0.75rem 1rem;
-        min-height: 64px;
-        padding: 0.5rem 1.25rem;
-        box-sizing: border-box;
-        background: var(--mw-surface);
-        border-bottom: 1px solid var(--mw-border);
-        min-width: 0;
-      }
-      .brand {
-        flex: 0 0 auto;
-        font-weight: 700;
-        font-size: 1.2rem;
-        color: var(--mw-primary);
-        text-decoration: none;
-        border-radius: 6px;
-      }
-      .brand:focus-visible {
-        outline: 3px solid var(--mw-primary);
-        outline-offset: 3px;
-      }
-      .shell-header__spacer {
-        flex: 1 1 auto;
-      }
-      .chronicle-context {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        min-width: 0;
-        flex: 1 1 auto;
-        overflow: hidden;
-      }
-      .chronicle-context__label {
-        flex: 0 0 auto;
-        font-size: 0.72rem;
-        font-weight: 600;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        color: var(--mw-text-muted);
-      }
-      .chronicle-context__name {
-        min-width: 0;
-        font-weight: 600;
-        color: var(--mw-text);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .shell-controls {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        flex: 0 0 auto;
-        margin-left: auto;
-        padding: 0.25rem;
-        border: 1px solid var(--mw-border);
-        border-radius: 999px;
-        background: var(--mw-bg);
-        min-width: 0;
-      }
-      .shell-icon-button {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 40px;
-        height: 40px;
-        flex: 0 0 auto;
-        padding: 0;
-        border: 0;
-        border-radius: 999px;
-        background: transparent;
-        color: var(--mw-text);
-        cursor: pointer;
-      }
-      .shell-icon-button svg {
-        width: 20px;
-        height: 20px;
-      }
-      .shell-icon-button:hover {
-        background: var(--mw-surface-variant);
-      }
-      .shell-icon-button:focus-visible,
-      .shell-sign-in:focus-visible {
-        outline: 3px solid var(--mw-primary);
-        outline-offset: 2px;
-      }
-      .user-badge {
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        min-width: 0;
-        max-width: 180px;
-        padding: 0 0.5rem;
-        line-height: 1.15;
-      }
-      .user-badge__name {
-        font-size: 0.82rem;
-        font-weight: 600;
-        color: var(--mw-text);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .user-badge__role {
-        font-size: 0.68rem;
-        color: var(--mw-text-muted);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .shell-sign-in {
-        display: inline-flex;
-        align-items: center;
-        min-height: 40px;
-        padding: 0 0.75rem;
-        border-radius: 999px;
-        color: var(--mw-primary);
-        font-weight: 600;
-        text-decoration: none;
-        white-space: nowrap;
-      }
-      .shell-body {
-        flex: 1 1 auto;
-        display: flex;
-        align-items: flex-start;
-        min-width: 0;
-      }
-      .shell-main {
-        flex: 1 1 auto;
-        width: 100%;
-        min-width: 0;
-        max-width: 1120px;
-        margin: 0 auto;
-        padding: 1.5rem;
-        box-sizing: border-box;
-      }
-      .shell-main:focus {
-        outline: none;
+      @if (showNavigation()) {
+        <aside class="shell-sidebar" aria-label="Application navigation">
+          <nav class="shell-nav" aria-label="Main navigation">
+            <ul class="nav-list">
+              @for (item of navItems(); track item.path) {
+                <li class="nav-item" [class.nav-item--secondary]="!item.mobilePrimary">
+                  <a
+                    class="nav-link"
+                    [routerLink]="item.path"
+                    routerLinkActive="is-active"
+                    ariaCurrentWhenActive="page"
+                    (click)="closeOverflow()"
+                  >
+                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                      <path [attr.d]="item.icon" />
+                    </svg>
+                    <span class="nav-label">{{ item.label }}</span>
+                  </a>
+                </li>
+              }
+            </ul>
+
+            @if (hasOverflow()) {
+              <div class="nav-overflow" (focusout)="onOverflowFocusOut($event)">
+                <button
+                  #overflowToggle
+                  type="button"
+                  class="nav-more-toggle"
+                  [class.is-active]="moreActive()"
+                  aria-label="More navigation"
+                  [attr.aria-controls]="overflowOpen() ? 'mobile-overflow-menu' : null"
+                  [attr.aria-expanded]="overflowOpen()"
+                  (click)="toggleOverflow()"
+                >
+                  <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path [attr.d]="moreIcon" />
+                  </svg>
+                  <span class="nav-label">More</span>
+                </button>
+
+                @if (overflowOpen()) {
+                  <div
+                    id="mobile-overflow-menu"
+                    class="nav-overflow-panel"
+                    role="region"
+                    aria-label="More navigation"
+                  >
+                    <ul class="overflow-list">
+                      @for (item of overflowItems(); track item.path) {
+                        <li>
+                          <a
+                            class="nav-link"
+                            [routerLink]="item.path"
+                            routerLinkActive="is-active"
+                            ariaCurrentWhenActive="page"
+                            (click)="closeOverflow()"
+                          >
+                            <svg
+                              class="nav-icon"
+                              viewBox="0 0 24 24"
+                              aria-hidden="true"
+                              focusable="false"
+                            >
+                              <path [attr.d]="item.icon" />
+                            </svg>
+                            <span class="nav-label">{{ item.label }}</span>
+                          </a>
+                        </li>
+                      }
+                    </ul>
+                  </div>
+                }
+              </div>
+            }
+          </nav>
+        </aside>
       }
 
-      @media (max-width: 767px) {
-        .shell-header {
-          position: static;
-          flex-wrap: wrap;
-          gap: 0.5rem;
-          min-height: 56px;
-          padding: 0.5rem 0.75rem;
-        }
-        .brand {
-          font-size: 1.1rem;
-        }
-        .chronicle-context {
-          order: 3;
-          flex: 1 0 100%;
-          max-width: 100%;
-        }
-        .shell-controls {
-          gap: 0.25rem;
-        }
-        .shell-icon-button {
-          width: 44px;
-          height: 44px;
-        }
-        .user-badge {
-          max-width: 28vw;
-          padding: 0 0.35rem;
-        }
-        .user-badge__role {
-          display: none;
-        }
-        .shell-sign-in {
-          min-height: 44px;
-          padding: 0 0.65rem;
-        }
-        .shell-body {
-          flex-direction: column;
-        }
-        .shell-main {
-          padding: 1rem 1rem calc(88px + env(safe-area-inset-bottom));
-        }
-      }
-    `,
-  ],
+      <main id="main-content" class="shell-main" tabindex="-1">
+        <router-outlet />
+      </main>
+    </div>
+  `,
 })
 export class App {
   readonly auth = inject(AuthService);
   readonly session = inject(SessionContextService);
+  private readonly router = inject(Router);
+  private readonly overflowToggle = viewChild<ElementRef<HTMLButtonElement>>('overflowToggle');
 
-  readonly roleLabel = computed(() => this.auth.currentRole() ?? 'Guest');
-  readonly chronicleName = computed(
-    () => this.session.activeChronicle()?.name ?? 'No chronicle selected',
+  readonly overflowOpen = signal(false);
+  readonly moreIcon = NAV_ICON_PATHS.more;
+
+  readonly isLockedRecipient = computed(
+    () => this.auth.isAuthenticated() && isRecipientRole(this.auth.currentRole()),
   );
-  readonly themeActionLabel = computed(() =>
+  readonly showNavigation = computed(
+    () => this.auth.isAuthenticated() && !this.isLockedRecipient(),
+  );
+  readonly navItems = computed(() =>
+    this.showNavigation() ? navigationForRole(this.auth.currentRole()) : [],
+  );
+  readonly overflowItems = computed(() => overflowNavItems(this.navItems()));
+  readonly hasOverflow = computed(() => this.overflowItems().length > 0);
+  readonly roleLabel = computed(() => this.auth.currentRole() ?? 'Guest');
+  readonly chronicleName = computed(() => this.session.activeChronicle()?.name ?? 'Not selected');
+  readonly userInitials = computed(() => initialsFor(this.auth.principal()?.userDetails ?? ''));
+  readonly themeToggleLabel = computed(() =>
     this.session.theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme',
   );
+  readonly themeToggleText = computed(() => (this.session.theme() === 'light' ? 'Dark' : 'Light'));
+  readonly themeIcon = computed(() => (this.session.theme() === 'light' ? MOON_ICON : SUN_ICON));
+
+  private readonly currentUrl = toSignal(
+    this.router.events.pipe(
+      filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+      map((event) => event.urlAfterRedirects),
+      startWith(this.router.url),
+    ),
+    { initialValue: this.router.url },
+  );
+
+  readonly moreActive = computed(() =>
+    this.overflowItems().some((item) => this.currentUrl().startsWith(item.path)),
+  );
+
+  toggleOverflow(): void {
+    this.overflowOpen.update((open) => !open);
+  }
+
+  closeOverflow(): void {
+    this.overflowOpen.set(false);
+  }
+
+  onOverflowFocusOut(event: FocusEvent): void {
+    if (!this.overflowOpen()) return;
+    const container = event.currentTarget as HTMLElement | null;
+    const next = event.relatedTarget;
+    if (container && next instanceof Node && container.contains(next)) {
+      return;
+    }
+    this.closeOverflow();
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscape(): void {
+    if (!this.overflowOpen()) return;
+    this.closeOverflow();
+    this.overflowToggle()?.nativeElement.focus();
+  }
+
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent): void {
+    if (!this.overflowOpen()) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest('.nav-overflow')) {
+      return;
+    }
+    this.closeOverflow();
+  }
 }

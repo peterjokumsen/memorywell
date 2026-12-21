@@ -1,4 +1,5 @@
 import {
+  expectNoHorizontalPageOverflow,
   expectNoTechnicalErrorDetails,
   mockBff,
   mockBffFailure,
@@ -30,6 +31,15 @@ test.describe('timeline', () => {
     await openAppFromShell(page, 'Timeline', { viaDashboard: true });
 
     await expect(page.getByText('No memories found')).toBeVisible();
+  });
+
+  test('timeline layout does not overflow at 320px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Timeline', { viaDashboard: true });
+    await expect(page.getByRole('heading', { name: 'Chronicle Timeline' })).toBeVisible();
+    await expectNoHorizontalPageOverflow(page);
   });
 
   test('memory API failure shows a friendly error without technical details', async ({ page }) => {

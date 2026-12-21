@@ -8,7 +8,8 @@ public sealed record PromptContext(
     string Persona = Persona.DefaultName,
     IReadOnlyList<string>? Memories = null,
     string Mode = "checkin",
-    string? NewMemory = null);
+    string? NewMemory = null,
+    string? HouseholdId = null);
 
 public sealed record ChatMessage(string Role, string Content);
 

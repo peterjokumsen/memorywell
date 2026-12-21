@@ -1,4 +1,5 @@
 import {
+  expectNoHorizontalPageOverflow,
   expectNoTechnicalErrorDetails,
   mockBff,
   mockBffFailure,
@@ -15,7 +16,7 @@ test.describe('dashboard', () => {
 
     await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
     await expect(page.getByText('The Jokumsen Family')).toBeVisible();
-    await expect(page.locator('#main-content').getByText('Mila')).toBeVisible();
+    await expect(page.locator('mw-chronicle-card').getByText('Mila')).toBeVisible();
     await expect(page.getByText('First day at the lake')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Pending reviews (1)' })).toBeVisible();
   });
@@ -99,6 +100,15 @@ test.describe('dashboard', () => {
       'Something went wrong on our end. Please try again in a moment.',
     );
     await expectNoTechnicalErrorDetails(banner);
+  });
+
+  test('dashboard layout does not overflow at 320px', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expectNoHorizontalPageOverflow(page);
   });
 
   test('network failure shows a friendly connection error', async ({ page }) => {

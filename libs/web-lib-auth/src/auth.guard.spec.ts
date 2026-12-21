@@ -3,7 +3,7 @@ import { Injector, runInInjectionContext } from '@angular/core';
 import { Router, type CanActivateFn } from '@angular/router';
 import type { Role } from '@memorywell/ts-lib-domain';
 import { describe, expect, it, vi } from 'vitest';
-import { authGuard, contributorGuard, ownerGuard, signedInGuard } from './auth.guard';
+import { authGuard, contributorGuard, lockedRecipientGuard, ownerGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 
 interface AccessState {
@@ -36,13 +36,6 @@ describe('web-lib-auth route guards', () => {
       commands: ['/locked'],
     });
     expect(runGuard(authGuard, { authenticated: true, role: 'Observer' })).toBe(true);
-    expect(runGuard(authGuard, { authenticated: true, role: 'Owner' })).toBe(true);
-  });
-
-  it('allows only signed-in users through signedInGuard', () => {
-    expect(runGuard(signedInGuard, { authenticated: false })).toEqual({ commands: ['/'] });
-    expect(runGuard(signedInGuard, { authenticated: true, role: 'Recipient' })).toBe(true);
-    expect(runGuard(signedInGuard, { authenticated: true, role: 'Owner' })).toBe(true);
   });
 
   it('allows contributors only and redirects observers, guests, and recipients', () => {
@@ -71,5 +64,13 @@ describe('web-lib-auth route guards', () => {
       commands: ['/dashboard'],
     });
     expect(runGuard(ownerGuard, { authenticated: true, role: 'Owner' })).toBe(true);
+  });
+
+  it('allows only locked recipients to open the locked view', () => {
+    expect(runGuard(lockedRecipientGuard, { authenticated: false })).toEqual({ commands: ['/'] });
+    expect(runGuard(lockedRecipientGuard, { authenticated: true, role: 'Owner' })).toEqual({
+      commands: ['/dashboard'],
+    });
+    expect(runGuard(lockedRecipientGuard, { authenticated: true, role: 'Recipient' })).toBe(true);
   });
 });

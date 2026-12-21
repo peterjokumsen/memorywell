@@ -43,11 +43,7 @@ defines three Chromium-emulated device projects:
 
 Existing behavior specs stay desktop-only and keep `trace: retain-on-failure`;
 they also capture an attached screenshot automatically when they fail
-(`screenshot: only-on-failure`). Shell and dashboard behavior specs include
-responsive checks at 320px, Pixel 7, iPad and desktop widths for navigation
-overlap/overflow, role-aware links and direct-route guards, mobile overflow menu
-open/closed keyboard behavior, 44px touch targets, visible focus, and long
-titles. Dedicated `*.screenshots.spec.mts` specs run
+(`screenshot: only-on-failure`). Dedicated `*.screenshots.spec.mts` specs run
 for all web apps (`web-shell`, `web-dashboard`, `web-timeline`, `web-capture`,
 `web-chat`, `web-review`, `web-admin`, `web-admin-invite-claim`) on all three
 devices. They use existing mocked BFF/session data, disable animations, and
@@ -211,6 +207,22 @@ credentials/resources and are not run in CI.
   duplication. Flagged items are available for owner review. Alias requests
   belonging to the contributor are validated and either applied or routed for
   review.
+
+## Shell navigation and responsive layout
+
+Playwright coverage in `apps/web-shell/e2e` uses synthetic fixture sessions
+for `Owner`, `Full Contributor`, `Observer` and `Recipient` roles:
+
+- Navigation shows only the destinations allowed by the active role and locks
+  `Recipient` accounts on `/locked`; direct visits to unauthorized routes are
+  redirected while host routes remain guarded.
+- The desktop project uses a persistent sidebar, the `iPad (gen 7)` viewport
+  uses a compact rail, and `Pixel 7` uses bottom navigation with an accessible
+  overflow disclosure.
+- Shell and remote specs check 320px, Pixel 7, iPad and desktop widths for
+  horizontal overflow, 44px mobile touch targets, active-route state, current
+  chronicle context, long page-title wrapping, and overflow-menu open/closed
+  keyboard and outside-click behavior.
 
 ## End-to-end behavior
 

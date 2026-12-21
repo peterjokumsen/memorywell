@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
@@ -86,6 +87,7 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "foundation.bicep",
 		"sharedResourceGroupName="+cfg.SharedRGName,
 		"acrName="+cfg.SharedACRName,
+		"registryType="+cfg.RegistryMode,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
 	)...)
 	if rc != 0 {
@@ -129,6 +131,14 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	}
 	fid := outputs.GetString(outputFoundationIdentityPrincipalID)
 
+	if err := cfg.ValidateCosmos(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if cfg.IsGHCR() && strings.TrimSpace(cfg.GHCRToken) == "" {
+		opts.Log.Error("GHCR_TOKEN or GITHUB_TOKEN is required when REGISTRY=ghcr.")
+		return 1
+	}
 	opts.runAzAccountSet(ctx)
 	clientIP := opts.curlClientIP(ctx)
 
@@ -136,11 +146,16 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		"keyVaultName="+cfg.VaultName,
 		"cosmosAccountName="+cfg.CosmosAccountName,
 		paramCosmosDatabase+cfg.CosmosDatabase,
+		"cosmosMode="+cfg.CosmosMode,
+		fmt.Sprintf("enableFreeTier=%t", cfg.CosmosFreeTier),
+		fmt.Sprintf("cosmosSharedThroughput=%d", cfg.CosmosSharedThroughput),
 		"postgresKeyName="+opts.postgresKeyName(),
 		"postgresClientIp="+clientIP,
 		"postgresAdministratorPassword="+cfg.PostgresAdminPassword,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
+		"ghcrTokenSecretName="+cfg.GHCRTokenSecretName,
+		"ghcrToken="+cfg.GHCRToken,
 	)...)
 	if rc != 0 {
 		return rc
@@ -180,6 +195,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			outputFoundationIdentityID,
 			outputFoundationIdentityClientID,
+			outputFoundationIdentityPrincipalID,
 			"foundation.storageAccountName",
 			"foundation.deploymentContainerName",
 			"foundation.bffDeploymentContainerName",
@@ -201,6 +217,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		paramCosmosDatabase+outputs.GetString(outputDatabasesCosmosDatabaseName),
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
 		"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
+		"identityPrincipalId="+outputs.GetString(outputFoundationIdentityPrincipalID),
 		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
@@ -364,8 +381,15 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	}
 
 	opts.runAzAccountSet(ctx)
+	ghcrSecret := outputs.GetString("databases.ghcrTokenSecretName")
+	if ghcrSecret == "" {
+		ghcrSecret = cfg.GHCRTokenSecretName
+	}
 	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "containerapp.bicep",
-		"acrLoginServer="+cfg.SharedACRName+".azurecr.io",
+		"acrLoginServer="+cfg.RegistryLoginServer(),
+		"registryType="+cfg.RegistryMode,
+		"ghcrUsername="+cfg.GitHubOwner,
+		"ghcrTokenSecretName="+ghcrSecret,
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
 		"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
 		"monitorCustomerId="+outputs.GetString("foundation.monitorCustomerId"),

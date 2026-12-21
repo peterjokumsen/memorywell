@@ -64,22 +64,36 @@ public static class Rag
             cancellationToken);
     }
 
-    public static async Task<IReadOnlyList<string>> RetrieveByTextAsync(
+    public static Task<IReadOnlyList<string>> RetrieveByTextAsync(
         IMemoryRepository repository,
         IEmbeddingClient embeddingClient,
         string chronicleId,
         string contributorId,
         string text,
         int topK = 5,
+        CancellationToken cancellationToken = default) =>
+        RetrieveByTextAsync(
+            repository,
+            embeddingClient,
+            chronicleId,
+            contributorId,
+            text,
+            topK,
+            householdId: null,
+            cancellationToken);
+
+    public static async Task<IReadOnlyList<string>> RetrieveByTextAsync(
+        IMemoryRepository repository,
+        IEmbeddingClient embeddingClient,
+        string chronicleId,
+        string contributorId,
+        string text,
+        int topK,
+        string? householdId,
         CancellationToken cancellationToken = default)
     {
         var memories = await repository.ListAsync(chronicleId, cancellationToken);
-        var candidates = memories
-            .Where(memory => !memory.IsDeleted)
-            .Where(memory => string.IsNullOrWhiteSpace(contributorId)
-                || memory.ContributorId == contributorId)
-            .Where(memory => memory.Embedding is { Count: > 0 })
-            .ToArray();
+        var candidates = ScopeCandidates(memories, chronicleId, contributorId, householdId).ToArray();
         if (candidates.Length == 0)
             return [];
 
@@ -94,6 +108,28 @@ public static class Rag
             .Take(topK)
             .Select(item => item.Content)
             .ToArray();
+    }
+
+    /// <summary>
+    /// Applies household, chronicle, contributor and visibility constraints
+    /// before any vector ranking so candidates from another tenant can never
+    /// enter the scoring set.
+    /// </summary>
+    public static IEnumerable<MemoryDocument> ScopeCandidates(
+        IEnumerable<MemoryDocument> memories,
+        string chronicleId,
+        string contributorId,
+        string? householdId)
+    {
+        ArgumentNullException.ThrowIfNull(memories);
+        return memories
+            .Where(memory => string.Equals(memory.ChronicleId, chronicleId, StringComparison.Ordinal))
+            .Where(memory => !memory.IsDeleted)
+            .Where(memory => string.IsNullOrWhiteSpace(householdId)
+                || string.Equals(memory.HouseholdId, householdId, StringComparison.Ordinal))
+            .Where(memory => string.IsNullOrWhiteSpace(contributorId)
+                || string.Equals(memory.ContributorId, contributorId, StringComparison.Ordinal))
+            .Where(memory => memory.Embedding is { Count: EmbeddingDimensions.Size });
     }
 
     public static Task<IReadOnlyList<string>> RetrieveMemoriesAsync(
