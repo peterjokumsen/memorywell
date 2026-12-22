@@ -1,3 +1,4 @@
+// Stacked PR validation marker for the disposable child branch.
 import { ChangeDetectionStrategy, Component, OnInit, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
