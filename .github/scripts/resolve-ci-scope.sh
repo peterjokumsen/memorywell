@@ -65,12 +65,15 @@ if [[ -z "$event_name" ]]; then
 fi
 
 emit() {
-  printf '%s=%s\n' "$1" "$2"
+  local key="$1"
+  local value="$2"
+  printf '%s=%s\n' "$key" "$value"
 }
 
 finish_full() {
+  local reason="$1"
   emit mode full
-  emit reason "$1"
+  emit reason "$reason"
   emit base ""
   emit head "${resolved_head:-$head_sha}"
   emit incremental_base ""
