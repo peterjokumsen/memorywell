@@ -867,10 +867,11 @@ jobs:
       - name: End SonarCloud analysis
         env:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
-          METADATA_FILE: ${{ github.workspace }}/.sonarqube/report-task.txt
         run: |
           set -euo pipefail
-          dotnet sonarscanner end /d:sonar.scanner.metadataFilePath="$METADATA_FILE"
+          # Only token/auth may be passed to end; metadata path set during
+          # begin is persisted on disk and reused in the end phase.
+          dotnet sonarscanner end
 
       - name: Verify SonarCloud quality gate
         env:
