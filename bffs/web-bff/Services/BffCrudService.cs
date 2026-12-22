@@ -378,18 +378,7 @@ public sealed class BffCrudService
 
         var existing = await store.FindAsync(entityName, id, null, cancellationToken);
         if (existing is null)
-        {
-            var missingDecision = await authorization.AuthorizeAsync(
-                principal,
-                entityName,
-                method,
-                householdId,
-                body,
-                cancellationToken);
-            if (!missingDecision.Allowed)
-                return BffResult.Text(missingDecision.StatusCode, missingDecision.Message);
-            return BffResult.Text(404, "Not found");
-        }
+            return await MissingItemAsync(principal, entityName, method, householdId, body, cancellationToken);
 
         var decision = await authorization.AuthorizeAsync(
             principal,
@@ -405,11 +394,61 @@ public sealed class BffCrudService
             return await DeleteItemAsync(entityName, existing, cancellationToken);
 
         body ??= new JObject();
+        var bodyResult = await AuthorizeBodyAsync(
+            principal,
+            entityName,
+            method,
+            householdId,
+            body,
+            decision.Role,
+            cancellationToken);
+        if (bodyResult is not null)
+            return bodyResult;
+
+        if (method == "PUT")
+            return await PutItemAsync(entityName, id, entity, body, existing, cancellationToken);
+
+        foreach (var pair in body.Properties().Where(pair => pair.Name is not ("id" or CreatedAtField)))
+            existing[pair.Name] = pair.Value?.DeepClone();
+
+        await store.UpsertAsync(entityName, existing, cancellationToken);
+        return BffResult.Json(200, existing.ToString());
+    }
+
+    private async Task<BffResult> MissingItemAsync(
+        AuthenticatedPrincipal principal,
+        string entityName,
+        string method,
+        string? householdId,
+        JObject? body,
+        CancellationToken cancellationToken)
+    {
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entityName,
+            method,
+            householdId,
+            body,
+            cancellationToken);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
+        return BffResult.Text(404, "Not found");
+    }
+
+    private async Task<BffResult?> AuthorizeBodyAsync(
+        AuthenticatedPrincipal principal,
+        string entityName,
+        string method,
+        string? householdId,
+        JObject body,
+        MemoryWellRole? role,
+        CancellationToken cancellationToken)
+    {
         if (entityName == MemoriesEntity
             && (body[IsPrivateField]?.Type == JTokenType.Boolean
                 || body[IsPrivateSnakeField]?.Type == JTokenType.Boolean))
         {
-            if (decision.Role != MemoryWellRole.Owner)
+            if (role != MemoryWellRole.Owner)
                 return BffResult.Text(403, "Forbidden");
             if (body[IsPrivateSnakeField]?.Type == JTokenType.Boolean && body[IsPrivateField] is null)
                 body[IsPrivateField] = body[IsPrivateSnakeField]!.DeepClone();
@@ -426,15 +465,7 @@ public sealed class BffCrudService
             if (!bodyDecision.Allowed)
                 return BffResult.Text(bodyDecision.StatusCode, bodyDecision.Message);
         }
-
-        if (method == "PUT")
-            return await PutItemAsync(entityName, id, entity, body, existing, cancellationToken);
-
-        foreach (var pair in body.Properties().Where(pair => pair.Name is not ("id" or CreatedAtField)))
-            existing[pair.Name] = pair.Value?.DeepClone();
-
-        await store.UpsertAsync(entityName, existing, cancellationToken);
-        return BffResult.Json(200, existing.ToString());
+        return null;
     }
 
     private async Task<BffResult> GetItemAsync(

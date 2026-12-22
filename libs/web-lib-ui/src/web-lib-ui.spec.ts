@@ -9,6 +9,7 @@ import {
   PageHeaderComponent,
   StatusBadgeComponent,
   StatusBannerComponent,
+  avatarTone,
   contributorInitials,
 } from './index';
 
@@ -28,6 +29,13 @@ describe('web-lib-ui exports', () => {
     expect(contributorInitials('  Grandma   June  ')).toBe('GJ');
     expect(contributorInitials('Nana')).toBe('NA');
     expect(contributorInitials('')).toBe('?');
+  });
+
+  it('derives deterministic avatar tones', () => {
+    expect(avatarTone('A')).toBe('terracotta');
+    expect(avatarTone('B')).toBe('forest');
+    expect(avatarTone('C')).toBe('sage');
+    expect(avatarTone('😀')).toBe('sage');
   });
 });
 

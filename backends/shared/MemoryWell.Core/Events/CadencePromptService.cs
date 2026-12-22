@@ -28,21 +28,17 @@ public sealed class CadencePromptService(
         if (string.IsNullOrWhiteSpace(chronicleId) || string.IsNullOrWhiteSpace(contributorId))
             return null;
 
-        JObject? contributor = null;
-        if (!string.IsNullOrWhiteSpace(contributorId))
+        var contributor = await documents.GetAsync(
+            "contributors",
+            contributorId,
+            null,
+            cancellationToken);
+        if (contributor is null)
         {
-            contributor = await documents.GetAsync(
-                "contributors",
-                contributorId,
-                null,
-                cancellationToken);
-            if (contributor is null)
-            {
-                var matches = await documents.ListAsync("contributors", null, cancellationToken);
-                contributor = matches.FirstOrDefault(candidate =>
-                    candidate["id"]?.Value<string>() == contributorId
-                    || candidate["userId"]?.Value<string>() == contributorId);
-            }
+            var matches = await documents.ListAsync("contributors", null, cancellationToken);
+            contributor = matches.FirstOrDefault(candidate =>
+                candidate["id"]?.Value<string>() == contributorId
+                || candidate["userId"]?.Value<string>() == contributorId);
         }
 
         var cadence = ReadCadence(contributor, chronicleId)

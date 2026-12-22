@@ -9,13 +9,13 @@ export function contributorInitials(name: string): string {
     .filter((word) => word.length > 0);
   if (words.length === 0) return '?';
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
+  return `${words[0][0]}${words.at(-1)?.[0] ?? ''}`.toUpperCase();
 }
 
-function avatarTone(name: string): 'forest' | 'sage' | 'terracotta' {
+export function avatarTone(name: string): 'forest' | 'sage' | 'terracotta' {
   let hash = 0;
   for (const char of name) {
-    hash = (hash * 31 + char.charCodeAt(0)) % 3;
+    hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 3;
   }
   return (['forest', 'sage', 'terracotta'] as const)[Math.abs(hash) % 3];
 }

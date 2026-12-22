@@ -23,7 +23,7 @@ function initialsFor(name: string): string {
     .filter((word) => word.length > 0);
   if (words.length === 0) return '?';
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
+  return `${words[0][0]}${words.at(-1)?.[0] ?? ''}`.toUpperCase();
 }
 
 const MOON_ICON = 'M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.4 5.4 0 0 1-8.9-7.64Z';

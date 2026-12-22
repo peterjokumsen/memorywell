@@ -23,27 +23,6 @@ param env {
   eventGridDomainEndpoint: string
 }
 
-resource managedEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' = {
-  name: 'managed-env-${inputs.global.baseName}-${inputs.global.environment}'
-  location: inputs.global.location
-  tags: inputs.tags
-  properties: {
-    vnetConfiguration: empty(containerAppsSubnetId)
-      ? null
-      : {
-          infrastructureSubnetId: containerAppsSubnetId
-          internal: false
-        }
-    appLogsConfiguration: {
-      destination: 'log-analytics'
-      logAnalyticsConfiguration: {
-        customerId: monitorCustomerId
-        sharedKey: listKeys(monitorWorkspaceId, monitorApiVersion).primarySharedKey
-      }
-    }
-  }
-}
-
 var postgresSecrets = inputs.global.mode == 'container-apps'
   ? []
   : [
@@ -103,6 +82,27 @@ var environmentVariables = inputs.global.mode == 'container-apps'
         secretRef: env.postgresConnKey
       }
     ]
+
+resource managedEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' = {
+  name: 'managed-env-${inputs.global.baseName}-${inputs.global.environment}'
+  location: inputs.global.location
+  tags: inputs.tags
+  properties: {
+    vnetConfiguration: empty(containerAppsSubnetId)
+      ? null
+      : {
+          infrastructureSubnetId: containerAppsSubnetId
+          internal: false
+        }
+    appLogsConfiguration: {
+      destination: 'log-analytics'
+      logAnalyticsConfiguration: {
+        customerId: monitorCustomerId
+        sharedKey: listKeys(monitorWorkspaceId, monitorApiVersion).primarySharedKey
+      }
+    }
+  }
+}
 
 resource containerApp 'Microsoft.App/containerApps@2025-07-01' = {
   name: 'ca-${inputs.global.baseName}-${inputs.global.environment}'
