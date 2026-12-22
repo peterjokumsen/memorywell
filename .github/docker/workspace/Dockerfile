@@ -46,7 +46,8 @@ RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/* \
     && corepack enable \
-    && npm install -g "pnpm@${PNPM_VERSION}" \
+    && corepack install --global "pnpm@${PNPM_VERSION}" \
+    && pnpm --version \
     && npm cache clean --force
 
 # .NET 10 SDK via the official install script.
