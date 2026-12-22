@@ -1,11 +1,14 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   HostListener,
+  OnDestroy,
   OnInit,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import {
   summarizeEntries,
@@ -25,11 +28,24 @@ import {
   type StatusFilter,
 } from './report-filters';
 
-interface SelectedImage {
-  src: string;
-  caption: string;
-  alt: string;
+type ViewerMode = 'side-by-side' | 'overlay' | 'diff' | 'blink' | 'current' | 'baseline';
+type ImageKind = 'previous' | 'current' | 'diff';
+
+interface ImageDimensions {
+  width: number;
+  height: number;
 }
+
+const VIEWER_MODES: readonly ViewerMode[] = [
+  'side-by-side',
+  'overlay',
+  'diff',
+  'blink',
+  'current',
+  'baseline',
+];
+
+const BLINK_INTERVAL_MS = 700;
 
 @Component({
   selector: 'mw-screenshot-report-root',
@@ -38,15 +54,27 @@ interface SelectedImage {
   styleUrl: './app.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class AppComponent implements OnInit {
+export class AppComponent implements OnInit, OnDestroy {
   private readonly reportData = inject(ReportDataService);
+  private readonly viewerDialog = viewChild<ElementRef<HTMLElement>>('viewerDialog');
 
   readonly allFilter = ALL_FILTER;
+  readonly viewerModes = VIEWER_MODES;
   readonly manifest = signal<ScreenshotManifest | null>(null);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
   readonly filters = signal<ReportFilters>(defaultFilters());
-  readonly selectedImage = signal<SelectedImage | null>(null);
+  readonly viewerEntry = signal<ScreenshotManifestEntry | null>(null);
+  readonly viewerMode = signal<ViewerMode>('side-by-side');
+  readonly overlayPosition = signal(50);
+  readonly zoom = signal(1);
+  readonly pan = signal({ x: 0, y: 0 });
+  readonly actualSize = signal(false);
+  readonly blinkOn = signal(false);
+  readonly blinkShowCurrent = signal(false);
+  readonly reducedMotion = signal(false);
+  readonly failedImages = signal<ReadonlySet<string>>(new Set());
+  readonly imageDimensions = signal<Readonly<Record<string, ImageDimensions>>>({});
 
   readonly entries = computed(() => this.manifest()?.entries ?? []);
   readonly summary = computed(() => summarizeEntries(this.entries()));
@@ -54,14 +82,40 @@ export class AppComponent implements OnInit {
   readonly filteredEntries = computed(() => filterEntries(this.entries(), this.filters()));
   readonly groups = computed(() => groupEntries(this.filteredEntries()));
   readonly hasActiveFilters = computed(() => hasActiveFilters(this.filters()));
+  readonly viewerIndex = computed(() => {
+    const entry = this.viewerEntry();
+    if (!entry) return -1;
+    return this.filteredEntries().findIndex((candidate) => this.sameEntry(candidate, entry));
+  });
+  readonly canNavigate = computed(() => this.filteredEntries().length > 1);
+  readonly viewerTransform = computed(
+    () => `translate(${this.pan().x}px, ${this.pan().y}px) scale(${this.zoom()})`,
+  );
+  readonly overlayClipPath = computed(
+    () => `inset(0 0 0 ${Math.min(100, Math.max(0, this.overlayPosition()))}%)`,
+  );
+
+  private lastFocusedElement: HTMLElement | null = null;
+  private blinkTimer: ReturnType<typeof setInterval> | null = null;
+  private panPointerId: number | null = null;
+  private panOrigin = { x: 0, y: 0, panX: 0, panY: 0 };
 
   ngOnInit(): void {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      this.reducedMotion.set(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    }
     void this.load();
   }
 
+  ngOnDestroy(): void {
+    this.stopBlink();
+  }
+
   @HostListener('document:keydown.escape')
-  closeImage(): void {
-    this.selectedImage.set(null);
+  onEscape(): void {
+    if (this.viewerEntry()) {
+      this.closeViewer();
+    }
   }
 
   updateFilter(field: FilterField, value: string): void {
@@ -85,11 +139,230 @@ export class AppComponent implements OnInit {
     this.filters.set(defaultFilters());
   }
 
-  openImage(src: string | undefined, caption: string, alt: string): void {
-    if (!src) {
+  openEntry(entry: ScreenshotManifestEntry, preferredMode?: ViewerMode): void {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    this.lastFocusedElement = active instanceof HTMLElement ? active : null;
+    this.showEntry(entry, preferredMode);
+  }
+
+  closeViewer(): void {
+    this.stopBlink();
+    this.viewerEntry.set(null);
+    this.failedImages.set(new Set());
+    this.imageDimensions.set({});
+    const target = this.lastFocusedElement;
+    this.lastFocusedElement = null;
+    if (target) {
+      queueMicrotask(() => target.focus());
+    }
+  }
+
+  stepViewer(delta: number): void {
+    const entries = this.filteredEntries();
+    if (entries.length < 2) return;
+    const current = this.viewerEntry();
+    const currentIndex = current
+      ? entries.findIndex((candidate) => this.sameEntry(candidate, current))
+      : -1;
+    const nextIndex = (currentIndex + delta + entries.length) % entries.length;
+    this.showEntry(entries[nextIndex]);
+  }
+
+  setViewerMode(mode: ViewerMode): void {
+    const entry = this.viewerEntry();
+    if (!entry || !this.isModeAvailable(entry, mode)) return;
+    if (mode !== 'blink') this.stopBlink();
+    this.viewerMode.set(mode);
+  }
+
+  toggleBlink(): void {
+    const entry = this.viewerEntry();
+    if (!entry || !this.isModeAvailable(entry, 'blink') || this.reducedMotion()) return;
+    if (this.blinkOn()) {
+      this.stopBlink();
       return;
     }
-    this.selectedImage.set({ src, caption, alt });
+    this.viewerMode.set('blink');
+    this.blinkOn.set(true);
+    this.blinkShowCurrent.set(false);
+    this.blinkTimer = setInterval(() => {
+      this.blinkShowCurrent.update((value) => !value);
+    }, BLINK_INTERVAL_MS);
+  }
+
+  stopBlink(): void {
+    if (this.blinkTimer !== null) {
+      clearInterval(this.blinkTimer);
+      this.blinkTimer = null;
+    }
+    this.blinkOn.set(false);
+    this.blinkShowCurrent.set(false);
+  }
+
+  setOverlayPosition(value: string | number): void {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return;
+    this.overlayPosition.set(Math.min(100, Math.max(0, parsed)));
+  }
+
+  zoomIn(): void {
+    this.actualSize.set(false);
+    this.zoom.update((value) => Math.min(4, Math.round((value + 0.25) * 100) / 100));
+  }
+
+  zoomOut(): void {
+    this.actualSize.set(false);
+    this.zoom.update((value) => Math.max(0.25, Math.round((value - 0.25) * 100) / 100));
+  }
+
+  resetZoom(): void {
+    this.actualSize.set(false);
+    this.zoom.set(1);
+    this.pan.set({ x: 0, y: 0 });
+  }
+
+  toggleActualSize(): void {
+    this.actualSize.update((value) => !value);
+    this.zoom.set(1);
+    this.pan.set({ x: 0, y: 0 });
+  }
+
+  requestFullScreen(): void {
+    const element = this.viewerDialog()?.nativeElement;
+    if (element?.requestFullscreen) {
+      void element.requestFullscreen().catch(() => undefined);
+    }
+  }
+
+  startPan(event: PointerEvent): void {
+    if (event.button !== 0 || this.zoom() <= 1) return;
+    this.panPointerId = event.pointerId;
+    this.panOrigin = {
+      x: event.clientX,
+      y: event.clientY,
+      panX: this.pan().x,
+      panY: this.pan().y,
+    };
+    (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId);
+  }
+
+  movePan(event: PointerEvent): void {
+    if (this.panPointerId !== event.pointerId) return;
+    this.pan.set({
+      x: this.panOrigin.panX + event.clientX - this.panOrigin.x,
+      y: this.panOrigin.panY + event.clientY - this.panOrigin.y,
+    });
+  }
+
+  endPan(event: PointerEvent): void {
+    if (this.panPointerId !== event.pointerId) return;
+    this.panPointerId = null;
+  }
+
+  onImageLoad(entry: ScreenshotManifestEntry, kind: ImageKind, event: Event): void {
+    const img = event.target as HTMLImageElement | null;
+    if (!img) return;
+    const key = this.imageKey(entry, kind);
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      this.imageDimensions.update((dimensions) => ({
+        ...dimensions,
+        [key]: { width: img.naturalWidth, height: img.naturalHeight },
+      }));
+    }
+    this.clearImageFailure(key);
+  }
+
+  onImageError(entry: ScreenshotManifestEntry, kind: ImageKind): void {
+    this.markImageFailure(this.imageKey(entry, kind));
+  }
+
+  isImageFailed(entry: ScreenshotManifestEntry, kind: ImageKind): boolean {
+    return this.failedImages().has(this.imageKey(entry, kind));
+  }
+
+  effectiveViewerMode(entry: ScreenshotManifestEntry): ViewerMode {
+    const mode = this.viewerMode();
+    if (this.isModeAvailable(entry, mode)) return mode;
+    return this.defaultMode(entry);
+  }
+
+  isModeAvailable(entry: ScreenshotManifestEntry, mode: ViewerMode): boolean {
+    const images = entry.images;
+    switch (mode) {
+      case 'side-by-side':
+      case 'overlay':
+        return Boolean(images.previous && images.current);
+      case 'blink':
+        return Boolean(images.previous && images.current) && !this.reducedMotion();
+      case 'diff':
+        return Boolean(images.diff);
+      case 'current':
+        return Boolean(images.current);
+      case 'baseline':
+        return Boolean(images.previous);
+    }
+  }
+
+  modeUnavailableReason(entry: ScreenshotManifestEntry, mode: ViewerMode): string | null {
+    if (this.isModeAvailable(entry, mode)) return null;
+    if (mode === 'blink' && entry.images.previous && entry.images.current && this.reducedMotion()) {
+      return 'Blink is disabled because reduced motion is preferred.';
+    }
+    if (mode === 'diff') return 'Pixel-diff image is unavailable for this entry.';
+    if (mode === 'current') return 'Current image is unavailable for this entry.';
+    if (mode === 'baseline') return 'Baseline image is unavailable for this entry.';
+    return 'Both baseline and current images are required for this comparison mode.';
+  }
+
+  disabledModeReasons(entry: ScreenshotManifestEntry): string[] {
+    return VIEWER_MODES.filter((mode) => !this.isModeAvailable(entry, mode))
+      .map((mode) => this.modeUnavailableReason(entry, mode))
+      .filter((reason): reason is string => Boolean(reason));
+  }
+
+  modeLabel(mode: ViewerMode): string {
+    switch (mode) {
+      case 'side-by-side':
+        return 'Side by side';
+      case 'overlay':
+        return 'Overlay slider';
+      case 'diff':
+        return 'Pixel diff';
+      case 'blink':
+        return 'Blink';
+      case 'current':
+        return 'Current only';
+      case 'baseline':
+        return 'Baseline only';
+    }
+  }
+
+  dimensionMismatch(entry: ScreenshotManifestEntry): string | null {
+    const previous = this.imageDimensions()[this.imageKey(entry, 'previous')];
+    const current = this.imageDimensions()[this.imageKey(entry, 'current')];
+    if (!previous || !current) return null;
+    if (previous.width === current.width && previous.height === current.height) return null;
+    return `Previous ${previous.width}×${previous.height}px · Current ${current.width}×${current.height}px`;
+  }
+
+  onViewerKeydown(event: KeyboardEvent): void {
+    if (!this.viewerEntry()) return;
+    const target = event.target;
+    const isFormControl =
+      target instanceof HTMLElement &&
+      (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA');
+    if (!isFormControl && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      this.stepViewer(event.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
+    if (event.key === 'Tab') {
+      this.trapFocus(event);
+    }
+  }
+
+  downloadName(entry: ScreenshotManifestEntry, kind: ImageKind): string {
+    return `${entry.app}-${entry.device}-${entry.state}-${kind}.png`;
   }
 
   imageCaption(entry: ScreenshotManifestEntry, kind: string): string {
@@ -103,10 +376,92 @@ export class AppComponent implements OnInit {
   diffPercent(entry: ScreenshotManifestEntry): string {
     const total = entry.comparisonPixels ?? 0;
     const diff = entry.diffPixels ?? 0;
-    if (total <= 0) {
-      return '0.00%';
+    if (total <= 0 || entry.status !== 'changed') {
+      return 'n/a';
     }
     return `${((diff / total) * 100).toFixed(2)}%`;
+  }
+
+  private showEntry(entry: ScreenshotManifestEntry, preferredMode?: ViewerMode): void {
+    this.stopBlink();
+    this.viewerEntry.set(entry);
+    this.failedImages.set(new Set());
+    this.imageDimensions.set({});
+    this.overlayPosition.set(50);
+    this.zoom.set(1);
+    this.pan.set({ x: 0, y: 0 });
+    this.actualSize.set(false);
+    const mode =
+      preferredMode && this.isModeAvailable(entry, preferredMode)
+        ? preferredMode
+        : this.defaultMode(entry);
+    this.viewerMode.set(mode);
+    queueMicrotask(() => this.viewerDialog()?.nativeElement.focus());
+  }
+
+  private defaultMode(entry: ScreenshotManifestEntry): ViewerMode {
+    if (entry.status === 'changed') {
+      if (entry.images.previous && entry.images.current) return 'side-by-side';
+      if (entry.images.diff) return 'diff';
+    }
+    if (entry.images.current) return 'current';
+    if (entry.images.previous) return 'baseline';
+    return 'diff';
+  }
+
+  private trapFocus(event: KeyboardEvent): void {
+    const dialog = this.viewerDialog()?.nativeElement;
+    if (!dialog) return;
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (focusables.length === 0) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || active === dialog)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  private imageKey(entry: ScreenshotManifestEntry, kind: ImageKind): string {
+    return `${entry.platform}/${entry.app}/${entry.device}/${entry.state}/${kind}`;
+  }
+
+  private markImageFailure(key: string): void {
+    this.failedImages.update((failed) => {
+      const next = new Set(failed);
+      next.add(key);
+      return next;
+    });
+  }
+
+  private clearImageFailure(key: string): void {
+    if (!this.failedImages().has(key)) return;
+    this.failedImages.update((failed) => {
+      const next = new Set(failed);
+      next.delete(key);
+      return next;
+    });
+  }
+
+  private sameEntry(left: ScreenshotManifestEntry, right: ScreenshotManifestEntry): boolean {
+    return (
+      left.platform === right.platform &&
+      left.app === right.app &&
+      left.device === right.device &&
+      left.state === right.state
+    );
   }
 
   private async load(): Promise<void> {
