@@ -46,10 +46,11 @@ git, curl, jq, and a headless Playwright Chromium launch.
 Publishing updates `vars.WORKSPACE_IMAGE` with the full immutable image ref
 (for example `ghcr.io/peterjokumsen/memorywell-workspace:2026-12-22-abc1234`)
 using a token minted for the release GitHub App (`RELEASE_APP_ID` /
-`RELEASE_APP_PRIVATE_KEY`). The App must have **Variables: read and write**
-repository permission (see [`RELEASE.md`](RELEASE.md)). The workflow requests
-the `variables: write` token permission and sets the variable with
-`gh variable set WORKSPACE_IMAGE`; it prints the stored value back as
+`RELEASE_APP_PRIVATE_KEY`). The App installation must have **Variables:
+read and write** repository permission approved (see
+[`RELEASE.md`](RELEASE.md)); the workflow does not narrow the token
+permissions, so it inherits that permission. It then sets the variable with
+`gh variable set WORKSPACE_IMAGE` and prints the stored value back as
 verification.
 
 ## Bootstrap before workflow migration (PR 2)
@@ -60,7 +61,8 @@ verification.
 3. If needed, make the GHCR package `ghcr.io/peterjokumsen/memorywell-workspace`
    public so CI jobs can pull it without registry credentials.
 4. Grant the release GitHub App **Variables: read and write** repository
-   permission and verify the variable-update step succeeds.
+   permission, approve the updated permission for its installation, and verify
+   the variable-update step succeeds.
 5. Only after those owner/verification steps, migrate `ci.yml`, `release.yml`,
    and `teardown.yml` to job-level `container: image: ${{ vars.WORKSPACE_IMAGE }}`,
    remove redundant toolchain install steps and delete
