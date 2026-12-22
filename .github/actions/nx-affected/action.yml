@@ -35,7 +35,7 @@ runs:
         INPUT_TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
-        scope="$(bash .github/scripts/resolve-ci-scope.sh \
+        scope="$(./tools/shims/ci_resolve-scope \
           --event-name "$EVENT_NAME" \
           --base-sha "$BASE_SHA" \
           --head-sha "$HEAD_SHA")"

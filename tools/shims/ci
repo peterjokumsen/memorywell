@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# MemoryWell CI automation CLI (tools/ci-cli Python package).
+set -euo pipefail
+BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$BIN_DIR/../.." && pwd)"
+export PYTHONPATH="$ROOT/tools/ci-cli"
+exec python3 -m memwell_ci "$@"

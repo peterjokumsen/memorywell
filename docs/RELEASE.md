@@ -12,7 +12,7 @@ Conventional Commits to version projects independently.
   GitHub Releases after release PRs merge.
 - `./tools/shims/workspace-release pr-body --base-sha <base> --head-sha <head>`
   renders the release PR description from the version changes between commits.
-- `.github/scripts/release.sh` runs first releases at `0.1.0` for untagged
+- `./tools/shims/ci_release` runs first releases at `0.1.0` for untagged
   projects and conventional releases for tagged projects. It passes
   `--git-push=false` to Nx Release so the workflow decides when to push.
 - Each releasable project has a `package.json` with a `version` field that Nx
@@ -31,7 +31,7 @@ pending releases:
 2. **Batch updates:** On a push to `main` (or a non-dry-run manual dispatch),
    the release job checks out a local `release/next` branch at the latest
    `origin/main`, then regenerates version and changelog changes with
-   `.github/scripts/release.sh`.
+   `./tools/shims/ci_release`.
 3. **Non-releasable pushes:** If Nx produced no commit, the job exits without
    pushing or modifying the remote `release/next` branch or its PR.
 4. **Releasable pushes:** Changelogs are formatted, the job force-pushes

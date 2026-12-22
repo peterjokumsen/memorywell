@@ -49,6 +49,12 @@ authoritative document rather than duplicating rules here.
 - **Go CLI (`tools/memwell-cli`):** `pnpm exec nx build memwell-cli`,
   `pnpm exec nx test memwell-cli`, `pnpm exec nx lint memwell-cli`,
   `pnpm exec nx run memwell-cli:test:coverage`
+- **CI CLI (`tools/ci-cli`):** `pnpm exec nx run ci-cli:test`,
+  `pnpm exec nx run ci-cli:test:coverage`, `pnpm exec nx run ci-cli:lint`;
+  workflow and PR validation helpers live here, not under `.github/scripts`;
+  use the shims `./tools/shims/ci_pr-watch --pr <n>`,
+  `./tools/shims/ci_pr-diagnose --pr <n>`, and
+  `./tools/shims/ci_attempts status|record --pr <n>`.
 - **Infra, Shell & Docs:** `./tools/shims/validate bicep`, `./tools/shims/check logging`,
   `./tools/shims/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
 - **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`, `dev:api`,
@@ -82,6 +88,18 @@ authoritative document rather than duplicating rules here.
   `nx:run-commands`).
 - **Do not edit/commit:** generated types, `__pycache__`, build artifacts,
   `.env` / secrets, or lockfile changes unrelated to a dependency change.
+- **PR validation & CI remediation:** the implementing agent remains
+  responsible for its PR until required CI checks and the explicit SonarCloud
+  quality gate pass on the latest candidate commit. Use blocking
+  `./tools/shims/ci_pr-watch --pr <n>` (wraps
+  `gh pr checks --watch --fail-fast`) or `gh run watch <run> --exit-status`;
+  retrieve actionable failure logs with `./tools/shims/ci_pr-diagnose`, fix
+  root causes, push and revalidate. Limit remediation to three attempts per PR
+  across commits and session handovers with `./tools/shims/ci_attempts`; stop
+  and hand over with evidence when exhausted. No additional AI API keys, GitHub Apps, secrets or
+  remediation workflows are required or allowed. Preserve quality gates and
+  human review/merge; see [`docs/REMEDIATION.md`](docs/REMEDIATION.md) and the
+  `agent-ci-validation` skill.
 
 ## Sub-Agent Delegation (OpenCode)
 

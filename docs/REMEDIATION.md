@@ -1,0 +1,146 @@
+# Agent-driven PR validation and CI remediation
+
+Implementation agents remain responsible for their pull request until the
+required CI checks and the explicit SonarCloud quality gate pass on the latest
+candidate commit. This workflow uses the existing authenticated `gh` CLI and
+blocking CI watch commands; it requires no additional AI API keys, GitHub Apps,
+secrets, or remediation workflows. Existing quality gates and human review and
+merge approval remain unchanged.
+
+## Validation loop
+
+1. Push the candidate commit and confirm the PR is open.
+2. Run the blocking watcher, which verifies the current PR head/base and waits
+   for checks to register on that candidate before watching:
+
+   ```sh
+   ./tools/shims/ci_pr-watch \
+     --pr <number> [--repo owner/name] \
+     [--require-check "Tests (tools)"] [--timeout 1800] [--json]
+   ```
+
+   `pr-watch` captures `headRefOid`, `headRefName`, `baseRefName`,
+   `baseRefOid` and PR state, rejects closed PRs, waits a bounded time
+   (`--registration-grace`, default 120s) for reported checks to appear on the
+   current head, and then runs the blocking
+   `gh pr checks <pr> --watch --fail-fast` command. Use `--required-only` to
+   watch only branch-protection required checks; by default all reported CI
+   and SonarCloud checks are watched. `--require-check NAME` can ensure named
+   checks (for example stacked/cumulative CI jobs) registered before watching.
+   If `gh run watch` is preferred for one run, use
+   `gh run watch <run-id> --exit-status` as the blocking equivalent.
+
+3. A passing watch returns exit code 0. On failure it automatically runs
+   `pr-diagnose` (disable with `--no-diagnose`) and prints a concise summary
+   with failed check names, links, sanitized actionable error lines and log
+   excerpts. The standalone diagnostic command is:
+
+   ```sh
+   ./tools/shims/ci_pr-diagnose \
+     --pr <number> [--repo owner/name] [--max-log-chars 6000] \
+     [--max-total-chars 24000] [--output diagnostics.json]
+   ```
+
+   The JSON result includes PR/head/base identity, pass/fail/pending summary,
+   and per-failure sanitized logs retrieved with
+   `gh run view <run-id> --job <job-id> --log-failed`. External checks such as
+   `SonarCloud Code Analysis` have no Actions job log; their check link and
+   description are included for direct inspection.
+
+4. Fix root causes on the affected files, run relevant local checks, push, and
+   revalidate the new candidate with `pr-watch`. Never weaken CI/Sonar gates,
+   add suppressions or exclusions, reduce coverage, or skip tests to obtain
+   green results.
+
+### Exit codes and failure handling
+
+| Code | Meaning                                                    | Action                                                                  |
+| ---- | ---------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 0    | All watched checks passed on the current candidate         | Stop; human review/merge remains                                        |
+| 1    | Checks failed on the current candidate                     | Read diagnostics, fix root cause, push, revalidate                      |
+| 2    | Invalid input, `gh` error or malformed response            | Fix environment/arguments; do not assume green                          |
+| 3    | PR closed/merged                                           | Stop; do not remediate a closed PR                                      |
+| 4    | Head SHA changed during validation (stale checks)          | Rerun against the latest head candidate                                 |
+| 5    | Base branch/commit changed (retarget/restack/stale base)   | Restack/retarget and rerun validation                                   |
+| 6    | Expected checks did not register within registration grace | Verify CI triggered for the head; inspect workflow/registration blocker |
+| 7    | Three remediation attempts exhausted for this PR           | Stop automatic fixes and hand over with evidence                        |
+| 124  | Watch timeout or cancellation via timeout                  | Inspect latest candidate/run status and continue with a bounded budget  |
+| 130  | Watch cancelled (Ctrl-C/signal)                            | Resume with any remaining attempt budget                                |
+
+Stacked child PRs target supported stack parent branches; `pr-watch` does not
+assume `main`. Always validate against the candidate's current head and base,
+because stacked cumulative checks change after parent updates, rebases,
+retargeting, or stale-run cancellation. Do not reuse check results from an
+earlier head or base.
+
+## Attempt limit and resumable handover
+
+Remediation is limited to **three attempts per PR**, including across new
+commits and session handovers. Record each attempted remediation before making
+changes and stop when the limit is reached:
+
+```sh
+./tools/shims/ci_attempts status --pr <number>
+./tools/shims/ci_attempts record --pr <number> \
+  --head-sha <40-char-head-sha> --outcome failed --note "short evidence"
+```
+
+`attempts record` exits with code 7 once three attempts exist and refuses to
+record a fourth. State is stored atomically per `repo#PR` under
+`.git/memorywell-ci/attempts.json` in the git common directory (shared across
+linked worktrees), keyed only by PR so attempts survive new commits. Override
+the location with `--state-file` or `MEMWELL_CI_STATE_FILE` for a shared
+handover path; state is never committed. Do not reset the count automatically;
+clearing it requires owner authorization.
+
+### Resumable handover procedure
+
+1. Run `attempts status --pr <number>` and the PR snapshot via `pr-watch` or
+   `gh pr view <number> --json headRefOid,baseRefName,baseRefOid,state`.
+2. Record the attempt outcome (for example `failed` or `handover`) with the
+   current head SHA and a short note.
+3. In the issue/PR handover comment, record: PR URL/number, branch/stack
+   position, current head and base SHAs, attempt count/remaining budget, last
+   failed check names/run links, diagnostic artifact path or key error lines,
+   and the next concrete action.
+4. The next session or worktree reads this document, uses the same state file
+   (or shared `MEMWELL_CI_STATE_FILE`), rechecks the latest candidate, and
+   continues only if attempts remain. Never replay stale failure logs against a
+   newer head/base.
+
+## Execution environment limitations and fallback
+
+- Requires an authenticated `gh` CLI with network/API access, a git checkout,
+  and Python 3.11. If `gh` is unavailable/unauthenticated or the environment
+  cannot reach GitHub, `pr-watch`/`pr-diagnose` cannot observe checks; no new
+  secrets or workflow automation may be added to work around this.
+- Check registration depends on CI being triggered for the candidate. If
+  checks never register, verify the PR head event/workflow permissions rather
+  than treating missing checks as passing.
+- Actions job logs can be unavailable (permissions, expiry, or external
+  checks); inspect the check link directly. Logs are sanitized and truncated to
+  bound context and avoid credential leakage.
+- Without the helper tooling, use the blocking manual fallback:
+
+  ```sh
+  gh pr checks <number> --watch --fail-fast
+  gh run watch <run-id> --exit-status
+  gh run view <run-id> --job <job-id> --log-failed
+  ```
+
+  Track attempts manually in the handover comment (maximum three per PR),
+  preserve required CI/Sonar gates, and leave review/merge to humans.
+
+## Verification
+
+```sh
+pnpm exec nx run ci-cli:lint
+pnpm exec nx run ci-cli:test
+pnpm exec nx run ci-cli:test:coverage
+```
+
+Tests cover blocking watch invocation, check-registration waiting, stale head
+and changed-base detection, closed/cancelled/timeout handling, sanitized log
+retrieval, external-check passthrough, persisted attempt limits across commits
+and handovers, and the CI scope/Sonar/release tooling. No workflow, secret, App
+or AI provider configuration is added by this process.
