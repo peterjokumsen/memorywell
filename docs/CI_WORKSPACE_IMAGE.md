@@ -17,8 +17,9 @@ The image includes toolchains only (no project dependencies):
 - Azure Functions Core Tools 4.16.1 (trimmed to .NET isolated assets; unused
   in-process hosts and non-.NET language workers are removed)
 - Azure CLI, GitHub CLI, ShellCheck, git, curl, jq
-- Playwright Chromium headless shell and its OS dependencies (installed under
-  `/ms-playwright` with `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`)
+- Chromium OS runtime/font dependencies for Playwright (browsers are not baked
+  into the image; browser-test jobs install and cache the Chromium headless
+  shell at runtime)
 
 The image runs as non-root user `runner` (UID 1001, matching GitHub-hosted
 runner workspaces) with `/workspace` writable.
@@ -40,7 +41,7 @@ on manual `workflow_dispatch`:
 
 The smoke test runs inside the built image and checks Node, pnpm, .NET, Go,
 Python 3.11, Bicep, Functions Core Tools, Azure CLI, GitHub CLI, ShellCheck,
-git, curl, jq, and a headless Playwright Chromium launch.
+git, curl, and jq.
 
 ## Repository variable update
 
@@ -65,8 +66,9 @@ container:
   image: ${{ vars.WORKSPACE_IMAGE }}
 ```
 
-The image supplies the toolchains and Playwright Chromium, so workflows no
-longer install those tools or maintain a browser cache. Jobs still run
+The image supplies the toolchains and Chromium OS dependencies; browser-test
+jobs (`ci.yml` web and `nightly-web-screenshots.yml`) install and cache the
+Playwright Chromium headless shell at runtime. Jobs still run
 `pnpm install --frozen-lockfile`, `dotnet restore`, and Go module downloads
 against the checked-out commit, and retain pnpm/Go caches where useful.
 `actions/setup-java` remains in `dotnet-format` and `sonar`, and
