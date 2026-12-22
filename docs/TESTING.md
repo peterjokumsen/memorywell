@@ -24,7 +24,8 @@ bases (`main`, `feat/**`, `fix/**`, `chore/*`) and on pushes to `main`:
 PR jobs check out the actual head commit and validate the cumulative affected
 scope against current `main` (covering stacked parent + child changes), with a
 full platform fallback when git ancestry/base resolution is unavailable or
-ambiguous. Stack branch rules, scope fallback, and required-check details live
+ambiguous. Stack creation, linking, and restacking use the `gh stack`
+extension; stack branch rules, scope fallback, and required-check details live
 in [`STACKED_PRS.md`](STACKED_PRS.md). Sonar analysis and gate verification run
 after the test jobs and are documented in [`SONAR.md`](SONAR.md).
 
