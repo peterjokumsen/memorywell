@@ -1,4 +1,7 @@
 import {
+  SAMPLE_CHRONICLE,
+  SAMPLE_HOUSEHOLD,
+  SAMPLE_MEMORIES,
   captureScreenshot,
   mockBff,
   mockBffFailure,
@@ -21,7 +24,6 @@ test.describe('dashboard screenshots', () => {
   });
 
   test('populated dark mode', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'Desktop Chrome', 'Dark mode screenshot is desktop-only.');
     await page.emulateMedia({ colorScheme: 'dark' });
     await stubSession(page);
     await mockBff(page);
@@ -52,6 +54,71 @@ test.describe('dashboard screenshots', () => {
     await openAppFromShell(page, 'Dashboard');
     await expect(page.getByText('No chronicles yet')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-dashboard', 'empty-chronicles');
+  });
+
+  test('multi-chronicle', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page, {
+      chronicles: [
+        SAMPLE_CHRONICLE,
+        {
+          ...SAMPLE_CHRONICLE,
+          id: 'chronicle-2',
+          name: 'Theo',
+          age: '1 year',
+          memoryCount: 1,
+          lastActivity: '2026-12-02',
+        },
+      ],
+      memories: [
+        ...SAMPLE_MEMORIES,
+        {
+          ...SAMPLE_MEMORIES[0],
+          id: 'theo-memory-1',
+          chronicleId: 'chronicle-2',
+          text: 'First smile for Theo',
+          date: '2026-12-02',
+        },
+      ],
+    });
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.locator('mw-chronicle-card').filter({ hasText: 'Mila' })).toBeVisible();
+    await expect(page.locator('mw-chronicle-card').filter({ hasText: 'Theo' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-dashboard', 'multi-chronicle');
+  });
+
+  test('long content', async ({ page }, testInfo) => {
+    await stubSession(page, {
+      userId: 'e2e-long-owner',
+      userDetails: 'Alexandria Montgomery Family Archivist',
+      userRoles: ['authenticated', 'Owner'],
+    });
+    await mockBff(page, {
+      households: [
+        {
+          ...SAMPLE_HOUSEHOLD,
+          name: 'The Jokumsen and Montgomery Extended Family Archive Household',
+        },
+      ],
+      chronicles: [
+        {
+          ...SAMPLE_CHRONICLE,
+          name: 'The very long chronicle name for Mila and the whole family keepsake',
+        },
+      ],
+      memories: [
+        {
+          ...SAMPLE_MEMORIES[0],
+          authorAlias: 'Grandma June with a very long family display alias',
+          milestoneChapter: 'Autumn adventures and first steps',
+          text: 'A deliberately long synthetic memory describing a family walk through the park, collecting leaves, watching ducks, and sharing a picnic while every detail wraps cleanly without causing page overflow.',
+        },
+      ],
+    });
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByText(/deliberately long synthetic memory/)).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Capture Memory' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-dashboard', 'long-content');
   });
 
   test('error', async ({ page }, testInfo) => {

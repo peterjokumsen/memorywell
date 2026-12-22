@@ -30,6 +30,17 @@ test.describe('chat screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-chat', 'conversation');
   });
 
+  test('conversation dark mode', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Prompter', { viaDashboard: true });
+    await page.getByPlaceholder('Tell me about...').fill('We went to the zoo.');
+    await page.getByRole('button', { name: 'Send' }).click();
+    await expect(page.getByText('Thank you for sharing that memory.')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-chat', 'conversation-dark');
+  });
+
   test('error', async ({ page }, testInfo) => {
     await stubSession(page);
     await mockBff(page);

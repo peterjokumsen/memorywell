@@ -49,6 +49,36 @@ the JUnit XML as a GitHub check run, and append a concise pass/fail summary to
 
 ### Web screenshot matrix
 
+Expected screenshot coverage is declared as optional manifest `expected`
+metadata separate from actual image entries; it never alters summary counts or
+manufactures entries. The inventory covers all eight web apps on the three
+emulated devices (`desktop-chrome`, `ipad-gen-7`, `pixel-7`) with:
+
+| App                      | Representative states                                                                       | Dark state                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `web-shell`              | guest landing, signed-in landing/dashboard, remote unavailable, mobile overflow open/closed | signed-in dashboard dark, mobile overflow dark (Pixel 7) |
+| `web-dashboard`          | populated, onboarding, empty chronicles, multi-chronicle, long content, error               | populated dark                                           |
+| `web-timeline`           | populated, empty, varied memories (audio/photo/milestone/tags), no-match search, error      | populated dark                                           |
+| `web-capture`            | ready, saved, validation, error                                                             | ready dark                                               |
+| `web-chat`               | ready, conversation, error                                                                  | conversation dark                                        |
+| `web-review`             | pending, all clear, error                                                                   | pending dark                                             |
+| `web-admin`              | populated, empty contributors, empty households, error                                      | populated dark                                           |
+| `web-admin-invite-claim` | ready, claimed, validation, error                                                           | ready dark                                               |
+
+Mobile overflow captures are intentionally Pixel 7 only; expected metadata
+marks them `not-applicable` for the other devices. Both full nightly runs and
+affected-only PR runs use the same capture specs; the manifest's capture scope
+and apps metadata distinguish full coverage from affected-only coverage, and
+full-nightly expected coverage is not claimed when only affected apps ran. The
+report adapter resolves expected cells separately from actual entries as
+captured, expected-but-missing, failed, unsupported, not-applicable, not-run or
+unknown without manufacturing screenshots. Synthetic fixtures use no real
+family data, freeze the clock, and disable animations; every screenshot capture
+also asserts no horizontal document overflow, no header/main overlap and that
+critical controls remain in viewport. Limitations: nightly baseline provenance
+depends on #225; delayed loading/saving states are covered by component tests
+and only a subset is captured as static screenshots.
+
 The shared web Playwright config in `libs/web-lib-e2e/src/playwright.ts`
 defines three Chromium-emulated device projects:
 

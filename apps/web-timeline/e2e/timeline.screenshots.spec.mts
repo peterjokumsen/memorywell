@@ -1,4 +1,5 @@
 import {
+  SAMPLE_VARIED_MEMORIES,
   captureScreenshot,
   mockBff,
   mockBffFailure,
@@ -21,7 +22,6 @@ test.describe('timeline screenshots', () => {
   });
 
   test('populated dark mode', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'Desktop Chrome', 'Dark mode screenshot is desktop-only.');
     await page.emulateMedia({ colorScheme: 'dark' });
     await stubSession(page);
     await mockBff(page);
@@ -37,6 +37,26 @@ test.describe('timeline screenshots', () => {
     await openAppFromShell(page, 'Timeline', { viaDashboard: true });
     await expect(page.getByText('No memories found')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-timeline', 'empty');
+  });
+
+  test('varied memories', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page, { memories: SAMPLE_VARIED_MEMORIES });
+    await openAppFromShell(page, 'Timeline', { viaDashboard: true });
+    await expect(page.getByText('First numbers')).toBeVisible();
+    await expect(page.getByText('Voice 0:42')).toBeVisible();
+    await expect(page.getByText('outdoors')).toBeVisible();
+    await expect(page.getByText('Autumn adventures')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-timeline', 'varied-memories');
+  });
+
+  test('no match search state', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Timeline', { viaDashboard: true });
+    await page.getByPlaceholder('Search by text, alias, or milestone...').fill('no-such-memory');
+    await expect(page.getByText('No memories match your search')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-timeline', 'no-match');
   });
 
   test('error', async ({ page }, testInfo) => {

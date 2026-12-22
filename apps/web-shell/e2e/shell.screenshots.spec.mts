@@ -35,6 +35,16 @@ test.describe('shell screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-shell', 'signed-in-dashboard');
   });
 
+  test('signed-in dashboard navigation dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'signed-in-dashboard-dark');
+  });
+
   test('mobile overflow menu', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'Pixel 7', 'Mobile overflow screenshot is Pixel 7 only.');
     await stubSession(page);
@@ -43,6 +53,17 @@ test.describe('shell screenshots', () => {
     await page.getByRole('button', { name: 'More navigation' }).click();
     await expect(page.getByRole('region', { name: 'More navigation' })).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-shell', 'mobile-overflow-open');
+  });
+
+  test('mobile overflow menu dark', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'Pixel 7', 'Mobile overflow screenshot is Pixel 7 only.');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'More navigation' }).click();
+    await expect(page.getByRole('region', { name: 'More navigation' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'mobile-overflow-open-dark');
   });
 
   test('remote unavailable', async ({ page }, testInfo) => {

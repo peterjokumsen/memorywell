@@ -20,6 +20,16 @@ test.describe('review screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-review', 'pending');
   });
 
+  test('pending dark mode', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Review');
+    await expect(page.getByRole('heading', { name: 'Owner & Guardian Review' })).toBeVisible();
+    await expect(page.getByText('1 pending.')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-review', 'pending-dark');
+  });
+
   test('all clear', async ({ page }, testInfo) => {
     await stubSession(page);
     await mockBff(page, { flags: [] });
