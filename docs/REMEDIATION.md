@@ -38,7 +38,7 @@ merge approval remain unchanged.
    ```sh
    PYTHONPATH=tools/ci-cli python3 -m memwell_ci pr-diagnose \
      --pr <number> [--repo owner/name] [--max-log-chars 6000] \
-     [--max-total-chars 24000] [--output pathology.json]
+     [--max-total-chars 24000] [--output diagnostics.json]
    ```
 
    The JSON result includes PR/head/base identity, pass/fail/pending summary,
