@@ -115,3 +115,22 @@ export function hasActiveFilters(filters: ReportFilters): boolean {
     filters.status !== ALL_FILTER
   );
 }
+
+export function groupEntriesInOrder(entries: readonly ScreenshotManifestEntry[]): ReportGroup[] {
+  const groups = new Map<string, ReportGroup>();
+  for (const entry of entries) {
+    const key = `${entry.platform}/${entry.app}/${entry.device}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.entries.push(entry);
+    } else {
+      groups.set(key, {
+        platform: entry.platform,
+        app: entry.app,
+        device: entry.device,
+        entries: [entry],
+      });
+    }
+  }
+  return [...groups.values()];
+}
