@@ -12,6 +12,15 @@ concurrency:
   group: nightly-web-screenshots
   cancel-in-progress: false
 
+env:
+  # Keep the pnpm store at a stable path that actions/cache can restore inside
+  # the job container, independent of the runner's HOME override.
+  pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   web-screenshots:
     name: Web E2E and screenshots
@@ -31,7 +40,7 @@ jobs:
       - name: Restore pnpm store
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ~/.local/share/pnpm/store
+          path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Restore Go caches
@@ -191,7 +200,7 @@ jobs:
       - name: Restore pnpm store
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ~/.local/share/pnpm/store
+          path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Restore Go caches

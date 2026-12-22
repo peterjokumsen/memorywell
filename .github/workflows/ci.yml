@@ -24,6 +24,15 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Keep the pnpm store at a stable path that actions/cache can restore inside
+  # the job container, independent of the runner's HOME override.
+  pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   lint:
     name: Lint & formatting
@@ -42,7 +51,7 @@ jobs:
       - name: Restore pnpm store
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ~/.local/share/pnpm/store
+          path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install workspace dependencies
@@ -109,7 +118,7 @@ jobs:
       - name: Restore pnpm store
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ~/.local/share/pnpm/store
+          path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install workspace dependencies
@@ -305,7 +314,7 @@ jobs:
       - name: Restore pnpm store
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ~/.local/share/pnpm/store
+          path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Restore Go caches
@@ -506,7 +515,7 @@ jobs:
       - name: Restore pnpm store
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ~/.local/share/pnpm/store
+          path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install workspace dependencies
@@ -565,7 +574,7 @@ jobs:
       - name: Restore pnpm store
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ~/.local/share/pnpm/store
+          path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Restore Go caches
@@ -749,7 +758,7 @@ jobs:
       - name: Restore pnpm store
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ~/.local/share/pnpm/store
+          path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install workspace dependencies
@@ -771,7 +780,7 @@ jobs:
       - name: Restore pnpm store
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ~/.local/share/pnpm/store
+          path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
