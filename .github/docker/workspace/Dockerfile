@@ -1,0 +1,97 @@
+# CI-only workspace container with the repository toolchains preinstalled.
+# Project dependencies (pnpm, NuGet, Go modules) are restored from the checked
+# out commit during CI and are intentionally not baked into this image.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-sdk
+FROM golang:1.27.5 AS go-toolchain
+
+FROM ubuntu:24.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG NODE_MAJOR=24
+ARG PNPM_VERSION=12.21.0
+ARG PYTHON_VERSION=3.11
+ARG BICEP_VERSION=0.48.1
+ARG FUNCTIONS_VERSION=4.16.1
+ARG PLAYWRIGHT_VERSION=1.66.1
+
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    DOTNET_ROOT=/usr/local/share/dotnet \
+    NUGET_XMLDOC_MODE=skip \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    HOME=/home/runner \
+    PATH="/usr/local/go/bin:/usr/local/share/dotnet:/usr/local/bin:${PATH}"
+
+ADD https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key /tmp/nodesource.asc
+ADD https://packages.microsoft.com/keys/microsoft.asc /tmp/microsoft.asc
+ADD https://cli.github.com/packages/githubcli-archive-keyring.gpg /tmp/githubcli.gpg
+ADD --chmod=755 https://github.com/Azure/bicep/releases/download/v0.48.1/bicep-linux-x64 /usr/local/bin/bicep
+
+COPY --from=dotnet-sdk /usr/share/dotnet /usr/local/share/dotnet
+COPY --from=go-toolchain /usr/local/go /usr/local/go
+
+RUN set -eux \
+    && mkdir -p /etc/apt/keyrings /usr/local/bin /ms-playwright /workspace \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates gnupg \
+    && gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.asc \
+    && gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg /tmp/microsoft.asc \
+    && install -m 0644 /tmp/githubcli.gpg /etc/apt/keyrings/githubcli.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" > /etc/apt/sources.list.d/nodesource.list \
+    && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli/ noble main" > /etc/apt/sources.list.d/azure-cli.list \
+    && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        apt-transport-https \
+        azure-cli \
+        ca-certificates \
+        curl \
+        gh \
+        git \
+        gnupg \
+        jq \
+        libasound2t64 \
+        libgbm1 \
+        libicu74 \
+        libnss3 \
+        lsb-release \
+        nodejs \
+        python3 \
+        python3-pip \
+        shellcheck \
+        software-properties-common \
+        unzip \
+        xz-utils \
+        zip \
+    && add-apt-repository -y ppa:deadsnakes/ppa \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-venv" \
+    && ln -sf "/usr/bin/python${PYTHON_VERSION}" /usr/local/bin/python3.11 \
+    && ln -sf /usr/local/share/dotnet/dotnet /usr/local/bin/dotnet \
+    && corepack enable \
+    && rm -f /usr/bin/pnpm /usr/bin/pnpx \
+    && npm install -g "pnpm@${PNPM_VERSION}" --ignore-scripts \
+    && npm install -g "azure-functions-core-tools@${FUNCTIONS_VERSION}" --ignore-scripts \
+    && npm install -g "playwright@${PLAYWRIGHT_VERSION}" --ignore-scripts \
+    && playwright install --with-deps chromium \
+    && mkdir -p /home/runner \
+    && npm cache clean --force \
+    && rm -rf /var/lib/apt/lists/* /tmp/* /root/.npm/_cacache \
+    && node --version \
+    && pnpm --version \
+    && corepack --version \
+    && dotnet --version \
+    && go version \
+    && python3.11 --version \
+    && func --version \
+    && az version \
+    && gh --version \
+    && shellcheck --version \
+    && git --version \
+    && curl --version \
+    && jq --version \
+    && useradd --create-home --uid 1001 --shell /bin/bash runner \
+    && chown -R runner:runner /workspace /ms-playwright /home/runner
+
+USER runner
+WORKDIR /workspace
