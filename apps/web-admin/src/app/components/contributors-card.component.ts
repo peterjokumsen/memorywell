@@ -2,13 +2,23 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { displayAliasLabel, formatCadenceLabel, type Contributor } from '@memorywell/ts-lib-domain';
-import { ContributorAvatarComponent, StatusBadgeComponent } from '@memorywell/web-lib-ui';
+import {
+  ContributorAvatarComponent,
+  EmptyStateComponent,
+  StatusBadgeComponent,
+} from '@memorywell/web-lib-ui';
 import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 
 @Component({
   selector: 'mw-contributors-card',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule, ContributorAvatarComponent, StatusBadgeComponent],
+  imports: [
+    MatButtonModule,
+    MatCardModule,
+    ContributorAvatarComponent,
+    StatusBadgeComponent,
+    EmptyStateComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-card appearance="outlined" class="admin-card">
@@ -28,9 +38,17 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
           </button>
         </div>
         @if (!hasActiveHousehold()) {
-          <p class="muted">Select or create a household to manage contributors.</p>
+          <mw-empty-state
+            [compact]="true"
+            title="Select a household"
+            description="Select or create a household to manage contributors."
+          />
         } @else if (contributors().length === 0) {
-          <p class="muted">No contributors loaded for the active household.</p>
+          <mw-empty-state
+            [compact]="true"
+            title="No contributors yet"
+            description="Add a contributor to this household to start sharing memories."
+          />
         } @else {
           <ul class="admin-list" aria-label="Contributors">
             @for (contributor of contributors(); track contributor.id) {

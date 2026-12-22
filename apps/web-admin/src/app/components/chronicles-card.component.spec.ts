@@ -75,7 +75,9 @@ describe('ChroniclesCardComponent', () => {
   it('renders the empty state for an active household without chronicles', () => {
     render({ chronicles: [] });
 
-    expect(fixture.nativeElement.textContent).toContain('No chronicles yet for this household.');
+    expect(fixture.nativeElement.textContent).toContain(
+      'Create a chronicle for this household to begin collecting memories.',
+    );
   });
 
   it('emits create and edit events', () => {

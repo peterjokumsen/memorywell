@@ -2,13 +2,13 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import type { Household } from '@memorywell/ts-lib-domain';
-import { StatusBadgeComponent } from '@memorywell/web-lib-ui';
+import { EmptyStateComponent, StatusBadgeComponent } from '@memorywell/web-lib-ui';
 import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 
 @Component({
   selector: 'mw-households-card',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule, StatusBadgeComponent],
+  imports: [MatButtonModule, MatCardModule, StatusBadgeComponent, EmptyStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-card appearance="outlined" class="admin-card">
@@ -28,7 +28,11 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
           </button>
         </div>
         @if (households().length === 0) {
-          <p class="muted">No households yet. Create one to start organizing chronicles.</p>
+          <mw-empty-state
+            [compact]="true"
+            title="No households yet"
+            description="Create a household to start organizing chronicles."
+          />
         } @else {
           <ul class="admin-list" aria-label="Households">
             @for (household of households(); track household.id) {

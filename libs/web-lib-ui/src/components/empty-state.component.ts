@@ -7,11 +7,19 @@ import { MatCardModule } from '@angular/material/card';
   imports: [MatCardModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <mat-card appearance="outlined" class="mw-empty-card">
+    <mat-card
+      appearance="outlined"
+      class="mw-empty-card"
+      [class.mw-empty-card--compact]="compact()"
+      role="status"
+      aria-live="polite"
+    >
       <mat-card-content>
         <h2 class="mw-empty-title">{{ title() }}</h2>
         <p class="mw-empty-description">{{ description() }}</p>
-        <ng-content />
+        <div class="mw-empty-actions">
+          <ng-content />
+        </div>
       </mat-card-content>
     </mat-card>
   `,
@@ -31,9 +39,26 @@ import { MatCardModule } from '@angular/material/card';
         font-size: var(--mw-font-size-xl);
         color: var(--mw-text);
       }
+      .mw-empty-card--compact {
+        padding: var(--mw-space-3);
+        box-shadow: none;
+      }
+      .mw-empty-card--compact .mw-empty-title {
+        font-size: var(--mw-font-size-md);
+      }
       .mw-empty-description {
-        margin: 0 0 var(--mw-space-4);
+        margin: 0;
         color: var(--mw-text-muted);
+      }
+      .mw-empty-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: var(--mw-space-2);
+        margin-top: var(--mw-space-4);
+      }
+      .mw-empty-actions:empty {
+        display: none;
       }
     `,
   ],
@@ -41,4 +66,5 @@ import { MatCardModule } from '@angular/material/card';
 export class EmptyStateComponent {
   readonly title = input.required<string>();
   readonly description = input<string>('');
+  readonly compact = input(false);
 }

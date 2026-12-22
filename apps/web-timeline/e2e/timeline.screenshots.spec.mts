@@ -44,7 +44,7 @@ test.describe('timeline screenshots', () => {
     await mockBff(page);
     await mockBffFailure(page, '/api/memories', { status: 404 });
     await openAppFromShell(page, 'Timeline', { viaDashboard: true });
-    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    await expect(page.locator('.mw-error-state')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-timeline', 'error');
   });
 });

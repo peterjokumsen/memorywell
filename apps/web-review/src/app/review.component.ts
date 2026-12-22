@@ -8,12 +8,15 @@ import {
   OnInit,
   signal,
 } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import type { ReviewFlag } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from '@memorywell/web-lib-auth';
 import {
   EmptyStateComponent,
+  ErrorStateComponent,
+  LoadingStateComponent,
   PageHeaderComponent,
   StatusBannerComponent,
 } from '@memorywell/web-lib-ui';
@@ -33,9 +36,12 @@ const DESTRUCTIVE_MEMORY_STATUSES: ReadonlySet<FlagStatus> = new Set(['hidden', 
   selector: 'mw-review',
   standalone: true,
   imports: [
+    MatButtonModule,
     PageHeaderComponent,
     StatusBannerComponent,
     EmptyStateComponent,
+    ErrorStateComponent,
+    LoadingStateComponent,
     ReviewFlagCardComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -47,13 +53,26 @@ const DESTRUCTIVE_MEMORY_STATUSES: ReadonlySet<FlagStatus> = new Set(['hidden', 
     <p class="sr-only" role="status" aria-live="polite">{{ announcement() }}</p>
 
     @if (loading()) {
-      <p data-review-focus-anchor tabindex="-1">Loading review queue…</p>
+      <div data-review-focus-anchor tabindex="-1">
+        <mw-loading-state title="Loading review queue…" />
+      </div>
+    } @else if (loadError()) {
+      <div data-review-focus-anchor tabindex="-1">
+        <mw-error-state
+          title="Review queue unavailable"
+          [description]="loadError() ?? ''"
+          [retryable]="true"
+          (retry)="loadQueue()"
+        />
+      </div>
     } @else if (flags().length === 0) {
       <div data-review-focus-anchor tabindex="-1">
         <mw-empty-state
           title="All clear"
           description="There are no pending Guardian flags or alias reviews."
-        />
+        >
+          <button mat-stroked-button type="button" (click)="loadQueue()">Refresh queue</button>
+        </mw-empty-state>
       </div>
     } @else {
       <ul class="flag-list" aria-label="Pending review items">
@@ -111,6 +130,7 @@ export class ReviewComponent implements OnInit {
   readonly flags = signal<ReviewFlagDocument[]>([]);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  readonly loadError = signal<string | null>(null);
   readonly announcement = signal('');
   readonly busyIds = signal<ReadonlySet<string>>(new Set());
 
@@ -144,6 +164,7 @@ export class ReviewComponent implements OnInit {
     const householdId = this.session.activeHouseholdId() ?? undefined;
     this.loading.set(true);
     this.error.set(null);
+    this.loadError.set(null);
     try {
       const docs = await defaultBffClient.listFlags(householdId);
       if (requestId !== this.loadRequestId) {
@@ -154,7 +175,7 @@ export class ReviewComponent implements OnInit {
       if (requestId !== this.loadRequestId) {
         return;
       }
-      this.error.set(
+      this.loadError.set(
         toUserFacingMessage(err, 'We could not load the review queue. Please try again.'),
       );
     } finally {

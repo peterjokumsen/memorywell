@@ -95,7 +95,7 @@ test.describe('dashboard', () => {
     await mockBffFailure(page, '/api/households');
     await openAppFromShell(page, 'Dashboard');
 
-    const banner = page.locator('.mw-banner--error');
+    const banner = page.locator('.mw-error-state');
     await expect(banner).toContainText(
       'Something went wrong on our end. Please try again in a moment.',
     );
@@ -116,7 +116,7 @@ test.describe('dashboard', () => {
     await page.route('**/api/households**', (route) => route.abort());
     await openAppFromShell(page, 'Dashboard');
 
-    const banner = page.locator('.mw-banner--error');
+    const banner = page.locator('.mw-error-state');
     await expect(banner).toContainText(
       'We could not reach the service. Please check your connection and try again.',
     );

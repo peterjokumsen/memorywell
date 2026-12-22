@@ -120,8 +120,8 @@ describe('ReviewComponent', () => {
     it('sets a friendly fallback when loading fails with an unknown error', async () => {
       vi.spyOn(defaultBffClient, 'listFlags').mockRejectedValue(new Error('boom'));
       await component.ngOnInit();
-      expect(component.error()).toBe('We could not load the review queue. Please try again.');
-      expect(component.error()).not.toContain('boom');
+      expect(component.loadError()).toBe('We could not load the review queue. Please try again.');
+      expect(component.loadError()).not.toContain('boom');
       expect(component.loading()).toBe(false);
     });
 
@@ -170,10 +170,10 @@ describe('ReviewComponent', () => {
         ),
       );
       await component.ngOnInit();
-      expect(component.error()).toBe(
+      expect(component.loadError()).toBe(
         'Something went wrong on our end. Please try again in a moment.',
       );
-      expect(component.error()).not.toMatch(/BFF request failed|503|\/api\/flags/);
+      expect(component.loadError()).not.toMatch(/BFF request failed|503|\/api\/flags/);
     });
   });
 
@@ -364,6 +364,34 @@ describe('ReviewComponent', () => {
       approve.click();
       await new Promise((resolve) => setTimeout(resolve));
       expect(update).toHaveBeenCalledWith('f1', 'approved');
+    });
+  });
+
+  describe('state rendering', () => {
+    it('renders a distinct load error state and retries loading', async () => {
+      const listFlags = vi
+        .spyOn(defaultBffClient, 'listFlags')
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockResolvedValue([]);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const element = fixture.nativeElement as HTMLElement;
+      expect(element.querySelector('mw-error-state')?.textContent).toContain(
+        'Review queue unavailable',
+      );
+      const retry = element.querySelector('mw-error-state button') as HTMLButtonElement;
+      retry.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(element.textContent).toContain('All clear');
+      const refresh = Array.from(element.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === 'Refresh queue',
+      ) as HTMLButtonElement;
+      const callsBeforeRefresh = listFlags.mock.calls.length;
+      refresh.click();
+      await fixture.whenStable();
+      expect(listFlags.mock.calls.length).toBeGreaterThan(callsBeforeRefresh);
     });
   });
 });

@@ -84,7 +84,9 @@ describe('InvitationsCardComponent', () => {
   it('renders the empty state for an active household without invitations', () => {
     render({ invites: [] });
 
-    expect(fixture.nativeElement.textContent).toContain('No invitations yet for this household.');
+    expect(fixture.nativeElement.textContent).toContain(
+      'Create an invitation to welcome a contributor to this household.',
+    );
   });
 
   it('emits create and revoke events', () => {

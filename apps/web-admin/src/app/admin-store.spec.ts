@@ -401,4 +401,19 @@ describe('AdminStore', () => {
     expect(store.feedback().message).toBe('We could not create the chronicle. Please try again.');
     expect(store.feedback().message).not.toContain('boom');
   });
+
+  it('clears household details when no household is selected', async () => {
+    await store.loadHousehold(null);
+    expect(store.chronicles()).toEqual([]);
+    expect(store.contributors()).toEqual([]);
+    expect(store.invites()).toEqual([]);
+  });
+
+  it('reports initial load errors through loadError and retry state', async () => {
+    const api = TestBed.inject(AdminApiService);
+    vi.spyOn(api, 'listHouseholds').mockRejectedValueOnce(new Error('boom'));
+    await store.init();
+    expect(store.loadError()).toBe('We could not load administration. Please try again.');
+    expect(store.loading()).toBe(false);
+  });
 });

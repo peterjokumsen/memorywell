@@ -59,7 +59,7 @@ test.describe('dashboard screenshots', () => {
     await mockBff(page);
     await mockBffFailure(page, '/api/households');
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    await expect(page.locator('.mw-error-state')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-dashboard', 'error');
   });
 });

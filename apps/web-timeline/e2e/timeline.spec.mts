@@ -48,7 +48,7 @@ test.describe('timeline', () => {
     await mockBffFailure(page, '/api/memories', { status: 404 });
     await openAppFromShell(page, 'Timeline', { viaDashboard: true });
 
-    const banner = page.locator('.mw-banner--error');
+    const banner = page.locator('.mw-error-state');
     await expect(banner).toContainText(
       'We could not find what you were looking for. It may have been moved or removed.',
     );

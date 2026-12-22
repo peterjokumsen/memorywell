@@ -130,7 +130,16 @@ All primitives are standalone components exported from
 - `mw-status-badge` — neutral/info/success/warning/error status pill.
 - `mw-status-banner` — info/success/error feedback banner (`role="status"` for
   info/success, `role="alert"` for errors).
-- `mw-empty-state` — empty feedback state with projected action buttons.
+- `mw-empty-state` — empty feedback state with projected action buttons and a
+  compact variant for admin cards.
+- `mw-loading-state` — accessible loading panel (`role="status"`) with a
+  reduced-motion-safe indicator.
+- `mw-error-state` — accessible error panel (`role="alert"`) with optional
+  retry action, never used for legitimate empty data.
+
+Dashboard, timeline, review, admin and remote-unavailable views use these
+primitives for contextual load/empty/error behavior with retry and permitted
+next actions.
 
 Use these primitives before adding one-off card or badge styles in a remote.
 

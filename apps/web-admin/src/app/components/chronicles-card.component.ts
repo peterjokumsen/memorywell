@@ -2,12 +2,13 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import type { ChildChronicle, Household } from '@memorywell/ts-lib-domain';
+import { EmptyStateComponent } from '@memorywell/web-lib-ui';
 import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 
 @Component({
   selector: 'mw-chronicles-card',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule],
+  imports: [MatButtonModule, MatCardModule, EmptyStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-card appearance="outlined" class="admin-card">
@@ -33,9 +34,17 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
           </button>
         </div>
         @if (!activeHousehold()) {
-          <p class="muted">Select or create a household to manage chronicles.</p>
+          <mw-empty-state
+            [compact]="true"
+            title="Select a household"
+            description="Select or create a household to manage chronicles."
+          />
         } @else if (chronicles().length === 0) {
-          <p class="muted">No chronicles yet for this household.</p>
+          <mw-empty-state
+            [compact]="true"
+            title="No chronicles yet"
+            description="Create a chronicle for this household to begin collecting memories."
+          />
         } @else {
           <ul class="admin-list" aria-label="Chronicles">
             @for (chronicle of chronicles(); track chronicle.id) {

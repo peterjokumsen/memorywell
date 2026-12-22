@@ -2,13 +2,17 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import type { Invite } from '@memorywell/ts-lib-domain';
-import { StatusBadgeComponent, type StatusBadgeTone } from '@memorywell/web-lib-ui';
+import {
+  EmptyStateComponent,
+  StatusBadgeComponent,
+  type StatusBadgeTone,
+} from '@memorywell/web-lib-ui';
 import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 
 @Component({
   selector: 'mw-invitations-card',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule, StatusBadgeComponent],
+  imports: [MatButtonModule, MatCardModule, StatusBadgeComponent, EmptyStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-card appearance="outlined" class="admin-card">
@@ -28,9 +32,17 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
           </button>
         </div>
         @if (!hasActiveHousehold()) {
-          <p class="muted">Select or create a household to manage invitations.</p>
+          <mw-empty-state
+            [compact]="true"
+            title="Select a household"
+            description="Select or create a household to manage invitations."
+          />
         } @else if (invites().length === 0) {
-          <p class="muted">No invitations yet for this household.</p>
+          <mw-empty-state
+            [compact]="true"
+            title="No invitations yet"
+            description="Create an invitation to welcome a contributor to this household."
+          />
         } @else {
           <ul class="admin-list" aria-label="Invitations">
             @for (invite of invites(); track invite.id) {
