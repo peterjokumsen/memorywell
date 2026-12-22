@@ -26,6 +26,12 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader) int {
 		fmt.Fprintln(stderr, "error: "+err.Error())
 		return 1
 	}
+	if cfg.BaseName != "" {
+		if err := cfg.ExportDerivedEnv(); err != nil {
+			fmt.Fprintln(stderr, "error: "+err.Error())
+			return 1
+		}
+	}
 
 	logger := log.NewFromEnv(cfg.Root, stderr, stdout)
 	logger.SetVerbose(hasFlag(args, "--verbose"))

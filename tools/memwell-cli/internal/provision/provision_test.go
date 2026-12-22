@@ -134,6 +134,9 @@ func TestPreflight(t *testing.T) {
 		wantMsg string
 	}{
 		{name: "missing base", mutate: func(o *Options) { o.Config.BaseName = "" }, want: 1, wantMsg: "BASE_NAME is not set"},
+		{name: "invalid base name", mutate: func(o *Options) { o.Config.BaseName = "Bad Name" }, want: 1, wantMsg: "invalid BASE_NAME"},
+		{name: "blank shared rg", mutate: func(o *Options) { o.Config.SharedRGName = "  " }, want: 1, wantMsg: "SHARED_RG_NAME must not be empty or whitespace"},
+		{name: "blank environment rg", mutate: func(o *Options) { o.Config.RGName = "" }, want: 1, wantMsg: "RG_NAME must not be empty or whitespace"},
 		{name: "missing subscription", mutate: func(o *Options) { o.Config.SubscriptionID = "" }, want: 1, wantMsg: "SUBSCRIPTION_ID is not set"},
 		{name: "missing az", mutate: func(o *Options) { o.LookPath = func(string) bool { return false } }, want: 1, wantMsg: "Required tool not found"},
 		{
@@ -306,6 +309,14 @@ func TestProvisionShared(t *testing.T) {
 	if len(rec.deployments) != 1 {
 		t.Fatalf("deployments = %d", len(rec.deployments))
 	}
+	for _, want := range []string{
+		"BASE_NAME=mw", "LOCATION=westeurope", "SHARED_RG_NAME=rg-mw-shared",
+		"RG_NAME=rg-mw-dev", "DEPLOY_ACR=true",
+	} {
+		if !containsValue(rec.deployments[0].Env, want) {
+			t.Fatalf("deployment env missing %q: %v", want, rec.deployments[0].Env)
+		}
+	}
 	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
 	if err != nil {
 		t.Fatal(err)
@@ -315,6 +326,67 @@ func TestProvisionShared(t *testing.T) {
 	}
 	if entries := cache.Load(opts.Config.ProvisionCachePath()); !entries["shared"].Success {
 		t.Fatalf("cache = %+v", entries)
+	}
+}
+
+func TestProvisionSharedPassesConfiguredNamesToBicepParams(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.Config = config.FromEnv(opts.Config.Root, map[string]string{
+		"BASE_NAME": "myapp", "ENVIRONMENT": "test", "LOCATION": "northeurope", "SUBSCRIPTION_ID": "sub",
+	})
+	opts.BicepOnly = true
+	if code := ProvisionShared(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d", len(rec.deployments))
+	}
+	for _, want := range []string{
+		"BASE_NAME=myapp", "LOCATION=northeurope", "SHARED_RG_NAME=rg-myapp-shared",
+	} {
+		if !containsValue(rec.deployments[0].Env, want) {
+			t.Fatalf("deployment env missing %q: %v", want, rec.deployments[0].Env)
+		}
+	}
+}
+
+func TestProvisionSharedRejectsBlankResourceGroupBeforeMutation(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.SharedRGName = "  "
+	if code := ProvisionShared(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want none", len(rec.deployments))
+	}
+	if ran := opts.Az.(*az.Fake).Ran(); len(ran) != 0 {
+		t.Fatalf("az commands = %d, want none", len(ran))
+	}
+	if !strings.Contains(buf.String(), "SHARED_RG_NAME must not be empty or whitespace") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionSharedIgnoreCacheStillPassesDerivedEnv(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	fingerprint := cache.FileFingerprint(
+		filepath.Join(opts.Config.Root, "infra", "shared.bicep"),
+		filepath.Join(opts.Config.Root, "infra", "shared.bicepparam"),
+	)
+	entries := map[string]cache.Entry{}
+	cache.Record(entries, "shared", fingerprint, "")
+	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	opts.IgnoreCache = true
+	if code := ProvisionShared(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d, want 1", len(rec.deployments))
+	}
+	if !containsValue(rec.deployments[0].Env, "SHARED_RG_NAME=rg-mw-shared") {
+		t.Fatalf("env = %v", rec.deployments[0].Env)
 	}
 }
 
@@ -700,6 +772,40 @@ func TestProvisionAllAbortsWhenSharedFails(t *testing.T) {
 		t.Fatalf("deployments = %d, want only shared", len(rec.deployments))
 	}
 	if !strings.Contains(buf.String(), "aborting before environment deployment") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionEnvRejectsBlankResourceGroupBeforeMutation(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.RGName = "\t"
+	if code := ProvisionEnv(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want none", len(rec.deployments))
+	}
+	if ran := opts.Az.(*az.Fake).Ran(); len(ran) != 0 {
+		t.Fatalf("az commands = %d, want none", len(ran))
+	}
+	if !strings.Contains(buf.String(), "RG_NAME must not be empty or whitespace") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionAllRejectsMissingBaseNameBeforeMutation(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.BaseName = ""
+	if code := ProvisionAll(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want none", len(rec.deployments))
+	}
+	if ran := opts.Az.(*az.Fake).Ran(); len(ran) != 0 {
+		t.Fatalf("az commands = %d, want none", len(ran))
+	}
+	if !strings.Contains(buf.String(), "BASE_NAME is not set") {
 		t.Fatalf("output = %q", buf.String())
 	}
 }

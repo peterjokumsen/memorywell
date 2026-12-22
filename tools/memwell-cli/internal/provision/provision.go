@@ -162,11 +162,10 @@ func Run(ctx context.Context, opts Options, target string) int {
 func Preflight(ctx context.Context, opts *Options, _ string) int {
 	opts.setDefaults()
 	cfg := opts.Config
-	if cfg.BaseName == "" {
-		opts.Log.Error("BASE_NAME is not set. Copy .env.example to .env and fill it in.")
-		return 1
+	if rc := validateDeploymentNames(*opts); rc != 0 {
+		return rc
 	}
-	if cfg.SubscriptionID == "" {
+	if strings.TrimSpace(cfg.SubscriptionID) == "" {
 		opts.Log.Error("SUBSCRIPTION_ID is not set.")
 		return 1
 	}
@@ -187,6 +186,25 @@ func Preflight(ctx context.Context, opts *Options, _ string) int {
 		return 1
 	}
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", cfg.SubscriptionID))
+	return 0
+}
+
+// validateDeploymentNames ensures required names are resolved before any
+// Azure command can mutate resources.
+func validateDeploymentNames(opts Options) int {
+	cfg := opts.Config
+	if strings.TrimSpace(cfg.BaseName) == "" {
+		opts.Log.Error("BASE_NAME is not set. Copy .env.example to .env and fill it in.")
+		return 1
+	}
+	if err := cfg.ValidateBaseName(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if err := cfg.ValidateResourceGroupNames(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
 	return 0
 }
 
