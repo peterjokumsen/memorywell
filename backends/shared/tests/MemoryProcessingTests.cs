@@ -370,7 +370,7 @@ public sealed class MemoryProcessingTests
         var harness = CreateHarness();
         var saved = await harness.Processor.ProcessAsync(new MemoryWriteRequest("c1", "u1", "Nana", "garden sunset"));
         await harness.Processor.ProcessAsync(new MemoryWriteRequest("c1", "u1", "Nana", "bedtime story"));
-        var timestamp = new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero);
+        var timestamp = DateTimeOffset.UtcNow;
 
         var first = await harness.Digest.GenerateAsync("c1", "h1", timestamp);
         await harness.Digest.GenerateAsync("c1", "h1", timestamp);
