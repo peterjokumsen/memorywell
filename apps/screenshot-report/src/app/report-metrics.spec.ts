@@ -32,6 +32,16 @@ describe('change magnitude metrics', () => {
     );
   });
 
+  it('never renders a valid positive change as zero for large full-HD comparisons', () => {
+    const fullHd = entry({ diffPixels: 1, comparisonPixels: 8_294_400 });
+    expect(changePercent(fullHd)).toBeCloseTo(100 / 8_294_400, 12);
+    expect(formatChangePercent(fullHd)).toBe('0.000012%');
+    expect(formatChangePercent(fullHd)).not.toContain('0.0000%');
+    expect(metricLabel(fullHd)).toBe('1 of 8,294,400 pixels changed (0.000012%)');
+    const extremelyTiny = entry({ diffPixels: 1, comparisonPixels: 1e23 });
+    expect(formatChangePercent(extremelyTiny)).toBe('>0% (below 0.00000000000000000001%)');
+  });
+
   it('never divides by zero or presents missing/invalid metrics as zero', () => {
     for (const value of [
       entry({ diffPixels: 0, comparisonPixels: 100 }),
