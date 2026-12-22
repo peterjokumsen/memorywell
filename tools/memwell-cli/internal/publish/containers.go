@@ -176,7 +176,7 @@ func updateOneApp(ctx context.Context, opts Options, entry containerEntry, image
 	}
 	appName := opts.appNameForRole(entry.AppRole)
 	result := opts.Az.Capture(ctx, az.AZ(
-		"containerapp", "show", flagName, appName, "--resource-group", opts.Config.RGName,
+		"containerapp", "show", flagName, appName, flagResourceGroup, opts.Config.RGName,
 		flagQuery, "properties.configuration.ingress.fqdn", "-o", "tsv",
 	), true)
 	fqdn := strings.TrimSpace(result.Stdout)
@@ -192,14 +192,14 @@ func updateOneApp(ctx context.Context, opts Options, entry containerEntry, image
 		opts.Az.Run(ctx, az.AZ(
 			"containerapp", "registry", "set",
 			flagName, appName,
-			"--resource-group", opts.Config.RGName,
+			flagResourceGroup, opts.Config.RGName,
 			"--server", "ghcr.io",
 			"--username", opts.Config.GitHubOwner,
 			"--password", opts.Config.GHCRToken,
 		))
 	}
 	opts.Az.Run(ctx, az.AZ(
-		"containerapp", "update", flagName, appName, "--resource-group", opts.Config.RGName,
+		"containerapp", "update", flagName, appName, flagResourceGroup, opts.Config.RGName,
 		"--image", imageRef,
 	))
 	if entry.HealthPath != "" {

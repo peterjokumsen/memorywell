@@ -73,14 +73,12 @@ public sealed class RagRetrievalTests
             Memory("no-embedding", "c1", "u1", "h1", "planted memory without vector", withEmbedding: false));
         var embedding = new QueryEmbedding();
 
-        var results = await Rag.RetrieveByTextAsync(
+        var results = await Rag.RetrieveScopedByTextAsync(
             repository,
             embedding,
-            "c1",
-            "u1",
+            new RagScope("c1", "u1", "h1"),
             "planted",
-            topK: 10,
-            householdId: "h1");
+            topK: 10);
 
         Assert.Equal(["planted memory"], results);
 
@@ -115,7 +113,12 @@ public sealed class RagRetrievalTests
         for (var attempt = 0; attempt < 5; attempt++)
         {
             var watch = Stopwatch.StartNew();
-            retrieved = await Rag.RetrieveByTextAsync(repository, embedding, "c1", "u1", "planted", topK: 5, householdId: "h1");
+            retrieved = await Rag.RetrieveScopedByTextAsync(
+                repository,
+                embedding,
+                new RagScope("c1", "u1", "h1"),
+                "planted",
+                topK: 5);
             watch.Stop();
             elapsed.Add(watch.Elapsed.TotalMilliseconds);
         }
