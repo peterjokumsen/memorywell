@@ -8,6 +8,9 @@ param baseName string
 param sharedResourceGroupName string
 param budgetAmount int = 50
 param budgetContactEmails array = []
+param budgetContactRoles array = []
+param budgetThresholds array = [50, 80, 100]
+param budgetForecastThresholds array = [100]
 param deployAcr bool = true
 
 var tags = {
@@ -41,6 +44,9 @@ module budget './modules/budget.bicep' = {
     name: 'budget-${baseName}-shared'
     amount: budgetAmount
     contactEmails: budgetContactEmails
+    contactRoles: budgetContactRoles
+    thresholds: budgetThresholds
+    forecastThresholds: budgetForecastThresholds
   }
 }
 

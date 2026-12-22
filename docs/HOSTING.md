@@ -1,16 +1,20 @@
-# Hosting & Cost (Phase 9)
+# Hosting & Cost
 
 ## Goal
 
-Reduce idle hosting cost while keeping the application available; some compute
-may scale to zero.
+Reduce idle hosting cost and variable cost per active household while keeping
+the application available, private and recoverable. Idle compute should
+approach zero, excluding durable data and necessary safeguards.
 
 ## Hosting configuration
 
 - `infra/containerapp.bicep` defines the Static Web App and Container App. The
-  Container App scales from zero to one replica.
-- `infra/functions.bicep` deploys Functions on Flex Consumption.
-- The Log Analytics workspace has a 1 GB daily ingestion quota.
+  Container App scales from zero to one replica (`minReplicas: 0`).
+- `infra/functions.bicep` deploys the Functions and BFF apps on Flex
+  Consumption with no always-ready instances.
+- The Log Analytics workspace has a configurable daily ingestion cap (default
+  1 GB/day) and retention (30 days dev / 90 days non-dev where configured);
+  keep it aligned with measured telemetry.
 - Cosmos DB defaults to **serverless**; `COSMOS_MODE=provisioned` with optional
   `COSMOS_FREE_TIER=true` / `COSMOS_SHARED_THROUGHPUT` (>= 400 RU/s) is
   parameterized for eligible deployments. See
@@ -23,12 +27,13 @@ may scale to zero.
   [ADR 0004](adr/0004-cosmos-only-persistence.md).
 - The current Bicep deployment does not define Redis. The Phase 2 roadmap's
   Redis entry was not implemented in the current templates.
-- Budget-related modules exist, but verify whether the active deployment entry
-  point invokes them before assuming an alert is deployed.
+- Budget notifications are deployed by `infra/shared.bicep` through
+  `infra/modules/budget.bicep`.
 
 The templates describe configuration, not the live state of every Azure
-environment. `./tools/shims/memwell publish web` deploys the frontend to Static Web Apps;
-`./tools/shims/memwell provision env` applies the environment Bicep templates.
+environment. `./tools/shims/memwell publish web` deploys the frontend to Static
+Web Apps; `./tools/shims/memwell provision env` applies the environment Bicep
+templates.
 
 ## Container image registry (GHCR migration, #128)
 
@@ -73,19 +78,117 @@ environment. `./tools/shims/memwell publish web` deploys the frontend to Static 
   as observed.
 - The earlier **~$50–90/month while running** figure is a planning estimate,
   not measured or guaranteed current spend. Use Azure cost data and the budget
-  alert for current estimates.
-- `./tools/shims/memwell teardown` is the teardown path between study sessions; follow
-  `INFRASTRUCTURE.md` for its behavior and Key Vault purge options.
+  alerts for current estimates.
+- `./tools/shims/memwell teardown` is the teardown path between study sessions;
+  teardown is allowlisted, classification-gated and fail-closed. See
+  [CI_TEARDOWN.md](CI_TEARDOWN.md).
 - Keep secrets out of the repository. Use ignored local environment files and
   the configured Azure secret-management path for deployed resources.
 - Configure explicit CORS origins with `CORS_ALLOWED_ORIGINS` (for example the
   Static Web App URL). The API and BFF reject or omit wildcard/any-origin CORS
   policies.
 - ACR is optional (`deployAcr` param, default `true`) and teardownable via
-  `teardown --shared`; idle cost target is $0 when removed.
-- Budget notifications are wired via `infra/modules/budget.bicep` with
-  configurable `budgetAmount` and `budgetContactEmails`.
-- Key Vault and Storage now deny public network access by default (Azure
-  services bypass), restricting public ingress.
-- Interactive developer Key Vault grants apply only in dev environments.
-- Use `./tools/shims/memwell cost` for month-to-date cost visibility.
+  `teardown --shared --allow-shared-delete`; idle cost target is $0 when
+  removed. See #128 for the GHCR migration.
+- Key Vault and Storage deny public network access by default where supported
+  (Azure services bypass), restricting public ingress.
+
+## Read-only cost workflow
+
+`./tools/shims/memwell cost` is read-only and requires only the Azure
+**Cost Management Reader** role. It queries `az consumption usage list` for the
+configured subscription and reports spend by environment, resource,
+service/meter, period and recurring vs usage cost type:
+
+```bash
+./tools/shims/memwell cost --days 30
+./tools/shims/memwell cost --days 30 --format json > /tmp/cost.json
+./tools/shims/memwell cost --days 30 --format markdown
+```
+
+- Environment grouping derives the suffix from resource groups matching
+  `rg-<base>-<env>` (for example `dev`, `test`, `shared`); resources outside
+  that convention are reported as `unknown` with their resource group retained
+  in the resource grouping.
+- **Unavailable data is never fabricated as zero**: rows missing a usable
+  `pretaxCost` are counted as unavailable and excluded from totals; if every
+  row lacks cost the command exits non-zero. An empty result reports a
+  zero-usage/delayed-data warning. Results whose latest usage is older than 48
+  hours are marked stale/delayed and the latest usage timestamp is shown.
+- Currencies are reported as returned by Azure; missing currency is shown as
+  `unavailable`.
+- The command does not deploy, delete or modify Azure resources.
+
+## Baseline, targets and methodology
+
+No live Azure billing baseline is available in this repository; do not
+fabricate one. Capture the baseline with the read-only command above and record
+it in the report template below before/after changes. Assumptions to record
+with every report:
+
+| Field           | Value / requirement                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| Region          | Configured `LOCATION` (default `westeurope`)                                               |
+| Currency        | Billing currency returned by Azure; `USD` default display only when returned/empty         |
+| Tax/credits     | Pretax cost only; exclude taxes, credits and refunds unless stated                         |
+| Period          | Representative 30-day window, or available shorter period with reason                      |
+| Methodology     | Same subscription, date window, filters and `cost --format json` grouping before and after |
+| Baseline status | Pending owner capture with a Cost Management Reader identity                               |
+
+Target budgets are hypotheses to validate, not guarantees: idle target **$0**
+when no environment is deployed and the optional ACR is removed; small active
+household target **$10–20/month** excluding durable data and safeguards where
+possible. Keep durable data, backups, monitoring and security safeguards.
+
+## Resource inventory and retention classes
+
+Inventory deployed resources with `./tools/shims/validate resources` (read-only
+probes) and inspect the teardown dry-run inventory with
+`./tools/shims/teardown --dry-run --purge-vault` (requires classification tags).
+"Read-only cost workflow" script:
+
+1. Confirm no orphaned/always-on resources: Container App `minReplicas: 0`,
+   Flex Consumption without always-ready instances, no unused shared ACR or
+   stale storage, and no extra revisions/replicas.
+2. Classify each resource before cleanup: disposable dev fixtures
+   (`Lifecycle=disposable`, `DataClass=synthetic`) vs persistent family data,
+   shared dependencies and backups (`Lifecycle=persistent`).
+3. Never delete or expire family memories, original media or required backups
+   to hit a budget; verify backups/restoration (#88) before destructive changes.
+
+## Budget alerts (not a spending cap)
+
+`infra/shared.bicep` deploys a monthly budget (`budgetAmount`, default 50;
+default alert thresholds **50% / 80% / 100%** actual and **100%** forecasted)
+through `infra/modules/budget.bicep`. Configure recipients with
+`budgetContactEmails` and/or `budgetContactRoles`; Azure requires at least one
+recipient, otherwise the deployment omits notifications. Verify deployed
+notifications with:
+
+```bash
+az consumption budget list --query "[?contains(name, 'budget-')].{name:name,amount:properties.amount,notifications:properties.notifications}"
+```
+
+Budgets are **alerts, not a spending cap**: they do not block or stop spend.
+Confirm at least one recipient receives test notifications in your tenant.
+
+## Before/after report template
+
+Copy this table into the #237 follow-up comment or PR description after
+capturing matching windows:
+
+```markdown
+| Field                               | Baseline | After |
+| ----------------------------------- | -------- | ----- |
+| Period (start–end)                  |          |       |
+| Days covered                        |          |       |
+| Region / currency / tax basis       |          |       |
+| Total known cost                    |          |       |
+| Idle vs active usage                |          |       |
+| By environment (dev/shared)         |          |       |
+| By resource (top drivers)           |          |       |
+| Recurring vs usage totals           |          |       |
+| Unavailable/stale rows              |          |       |
+| Retained cost drivers and tradeoffs |          |       |
+| Baseline/target comparison          |          |       |
+```
