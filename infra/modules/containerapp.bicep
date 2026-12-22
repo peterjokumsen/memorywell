@@ -2,6 +2,7 @@ import { ResourceGroupInputs } from './_types.bicep'
 
 param inputs ResourceGroupInputs
 param managedEnvironmentId string
+param containerAppsSubnetId string = ''
 param identityId string
 param identityClientId string
 param acrLoginServer string
@@ -27,6 +28,12 @@ resource managedEnvironment 'Microsoft.App/managedEnvironments@2025-07-01' = {
   location: inputs.global.location
   tags: inputs.tags
   properties: {
+    vnetConfiguration: empty(containerAppsSubnetId)
+      ? null
+      : {
+          infrastructureSubnetId: containerAppsSubnetId
+          internal: false
+        }
     appLogsConfiguration: {
       destination: 'log-analytics'
       logAnalyticsConfiguration: {

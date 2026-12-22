@@ -14,6 +14,7 @@ param corsAllowedOrigins string = ''
 param keyVaultUri string
 param postgresConnKey string
 param eventGridDomainEndpoint string = ''
+param functionsSubnetId string = ''
 
 var planName = 'plan-bff-${inputs.global.baseName}-${inputs.global.environment}'
 var appName = 'bff-${inputs.global.baseName}-${inputs.global.environment}'
@@ -93,6 +94,7 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
     serverFarmId: plan.id
     httpsOnly: true
     publicNetworkAccess: 'Enabled'
+    virtualNetworkSubnetId: empty(functionsSubnetId) ? null : functionsSubnetId
     siteConfig: {
       minTlsVersion: '1.2'
       publicNetworkAccess: 'Enabled'

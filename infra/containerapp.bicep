@@ -25,6 +25,7 @@ param eventGridDomainEndpoint string = ''
 param registryType string = 'acr'
 param ghcrUsername string = ''
 param ghcrTokenSecretName string = 'ghcr-token'
+param containerAppsSubnetId string = ''
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -56,6 +57,7 @@ module managedEnv './modules/managed-environment.bicep' = {
   params: {
     inputs: inputs
     monitor: { apiVersion: monitorApiVersion, customerId: monitorCustomerId, workspaceId: monitorWorkspaceId }
+    subnetId: containerAppsSubnetId
   }
 }
 
@@ -75,6 +77,7 @@ module containerApp './modules/containerapp.bicep' = {
     monitorApiVersion: monitorApiVersion
     appInsightsConnectionString: appInsightsConnectionString
     managedEnvironmentId: managedEnv.outputs.id
+    containerAppsSubnetId: containerAppsSubnetId
     env: {
       cosmosDatabase: cosmosDatabase
       cosmosEndpoint: cosmosEndpoint

@@ -4,11 +4,23 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+)
+
+const (
+	paramPrivateEndpointsSubnetID   = "foundation.privateEndpointsSubnetId"
+	paramCoreFunctionsSubnetID      = "foundation.coreFunctionsSubnetId"
+	paramBffFunctionsSubnetID       = "foundation.bffFunctionsSubnetId"
+	paramServiceBusPrivateDnsZoneID = "foundation.serviceBusPrivateDnsZoneId"
+	paramContainerAppsSubnetID      = "foundation.containerAppsSubnetId"
+	paramCosmosPrivateDnsZoneID     = "foundation.cosmosPrivateDnsZoneId"
+	paramPostgresPrivateDnsZoneID   = "foundation.postgresPrivateDnsZoneId"
+	paramKeyVaultPrivateDnsZoneID   = "foundation.keyVaultPrivateDnsZoneId"
 )
 
 // ensureResourceGroup reports the group state and creates it when absent.
@@ -79,6 +91,18 @@ func (o *Options) deploymentArgs(depName, template string, extra ...string) []st
 		paramResourceGroupName + cfg.RGName,
 	}
 	return append(args, extra...)
+}
+
+func (o *Options) envBool(name string, fallback bool) bool {
+	value := strings.TrimSpace(o.Lookup(name))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 func (o *Options) postgresKeyName() string {
@@ -152,7 +176,11 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	depName := opts.deploymentName(ctx) + "-databases"
 	outputs := opts.loadOutputs()
 	if opts.Action == actionWhatIf {
-		if missing := opts.missingWhatIfOutputs(outputs, []string{outputFoundationIdentityPrincipalID}); len(missing) > 0 {
+		if missing := opts.missingWhatIfOutputs(outputs, []string{
+			outputFoundationIdentityPrincipalID,
+			paramPrivateEndpointsSubnetID,
+			paramCosmosPrivateDnsZoneID,
+		}); len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
 		}
 	}
@@ -183,6 +211,13 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
 		"ghcrTokenSecretName="+cfg.GHCRTokenSecretName,
 		"ghcrToken="+cfg.GHCRToken,
+		"privateEndpointsSubnetId="+outputs.GetString(paramPrivateEndpointsSubnetID),
+		"cosmosPrivateDnsZoneId="+outputs.GetString(paramCosmosPrivateDnsZoneID),
+		"postgresPrivateDnsZoneId="+outputs.GetString(paramPostgresPrivateDnsZoneID),
+		"keyVaultPrivateDnsZoneId="+outputs.GetString(paramKeyVaultPrivateDnsZoneID),
+		fmt.Sprintf("disableCosmosPublicNetworkAccess=%t", opts.envBool("DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS", true)),
+		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)),
+		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", opts.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)),
 	)...)
 	if rc != 0 {
 		return rc
@@ -229,6 +264,10 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 			outputFoundationAppInsightsConnectionString,
 			outputDatabasesCosmosAccountEndpoint,
 			outputDatabasesCosmosDatabaseName,
+			paramPrivateEndpointsSubnetID,
+			paramCoreFunctionsSubnetID,
+			paramBffFunctionsSubnetID,
+			paramServiceBusPrivateDnsZoneID,
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -250,6 +289,11 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
 		"postgresConnKey="+opts.postgresKeyName(),
 		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
+		"privateEndpointsSubnetId="+outputs.GetString(paramPrivateEndpointsSubnetID),
+		"coreFunctionsSubnetId="+outputs.GetString(paramCoreFunctionsSubnetID),
+		"bffFunctionsSubnetId="+outputs.GetString(paramBffFunctionsSubnetID),
+		"serviceBusPrivateDnsZoneId="+outputs.GetString(paramServiceBusPrivateDnsZoneID),
+		fmt.Sprintf("enableServiceBusPrivateEndpoint=%t", opts.envBool("ENABLE_SERVICEBUS_PRIVATE_ENDPOINT", false)),
 	)...)
 	if rc != 0 {
 		return rc
@@ -397,6 +441,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 			outputDatabasesKeyVaultUri,
 			outputDatabasesCosmosAccountEndpoint,
 			outputDatabasesCosmosDatabaseName,
+			paramContainerAppsSubnetID,
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -430,6 +475,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 		"containerImage="+image,
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
+		"containerAppsSubnetId="+outputs.GetString(paramContainerAppsSubnetID),
 	)...)
 	if rc != 0 {
 		return rc

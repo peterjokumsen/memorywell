@@ -2,6 +2,11 @@ import { ResourceGroupInputs } from './_types.bicep'
 
 param inputs ResourceGroupInputs
 param identityPrincipalIds string[]
+param privateEndpointsSubnetId string = ''
+param keyVaultPrivateDnsZoneId string = ''
+param enablePrivateEndpoint bool = false
+
+var usePrivateEndpoint = enablePrivateEndpoint && !empty(privateEndpointsSubnetId) && !empty(keyVaultPrivateDnsZoneId)
 
 resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   // Vault name provided from input so that it has a single source of truth, for soft-delete checks etc.
@@ -17,6 +22,7 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
     tenantId: subscription().tenantId
     enableSoftDelete: true
     enablePurgeProtection: inputs.global.environment == 'prod' ? true : null
+    publicNetworkAccess: usePrivateEndpoint ? 'Disabled' : 'Enabled'
   }
 }
 
@@ -33,6 +39,21 @@ resource secretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   }
 ]
 
+module privateEndpoint './private-endpoint.bicep' = if (usePrivateEndpoint) {
+  name: '${deployment().name}-keyvault-pe'
+  params: {
+    name: 'pe-${keyVault.name}'
+    location: inputs.global.location
+    tags: inputs.tags
+    subnetId: privateEndpointsSubnetId
+    privateDnsZoneId: keyVaultPrivateDnsZoneId
+    serviceId: keyVault.id
+    groupId: 'vault'
+  }
+}
+
 output keyVaultId string = keyVault.id
 output keyVaultUri string = keyVault.properties.vaultUri
 output keyVaultName string = keyVault.name
+
+output publicNetworkAccess string = usePrivateEndpoint ? 'Disabled' : 'Enabled'

@@ -17,6 +17,11 @@ param continuousBackupTier string = 'Continuous7Days'
 param periodicBackupRetentionHours int = 168
 @minValue(60)
 param periodicBackupIntervalMinutes int = 240
+param privateEndpointsSubnetId string = ''
+param cosmosPrivateDnsZoneId string = ''
+param disablePublicNetworkAccess bool = true
+
+var usePrivateEndpoint = !empty(privateEndpointsSubnetId) && !empty(cosmosPrivateDnsZoneId)
 
 resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
   name: inputs.global.cosmosAccountName
@@ -50,6 +55,7 @@ resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
     // data-plane role below. Without this the account key still works and
     // nothing actually forces clients off keys.
     disableLocalAuth: true
+    publicNetworkAccess: usePrivateEndpoint && disablePublicNetworkAccess ? 'Disabled' : 'Enabled'
     locations: [{ locationName: inputs.global.location, failoverPriority: 0 }]
   }
 }
@@ -159,6 +165,19 @@ resource dataRoles 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@202
   }
 ]
 
+module privateEndpoint './private-endpoint.bicep' = if (usePrivateEndpoint) {
+  name: '${deployment().name}-cosmos-pe'
+  params: {
+    name: 'pe-${account.name}'
+    location: inputs.global.location
+    tags: inputs.tags
+    subnetId: privateEndpointsSubnetId
+    privateDnsZoneId: cosmosPrivateDnsZoneId
+    serviceId: account.id
+    groupId: 'Sql'
+  }
+}
+
 output accountName string = account.name
 output accountEndpoint string = account.properties.documentEndpoint
 output databaseName string = database.name
@@ -168,3 +187,4 @@ output freeTierEnabled bool = cosmosMode == 'provisioned' && enableFreeTier
 output sharedThroughput int = cosmosMode == 'provisioned' ? sharedThroughput : 0
 output backupPolicyType string = backupPolicyType
 output continuousBackupTier string = backupPolicyType == 'Continuous' ? continuousBackupTier : ''
+output publicNetworkAccess string = usePrivateEndpoint && disablePublicNetworkAccess ? 'Disabled' : 'Enabled'

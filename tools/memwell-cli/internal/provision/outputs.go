@@ -189,7 +189,7 @@ func (o *Options) saveSingleUnit(
 }
 
 func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	return o.saveSingleUnit(ctx, depName, "foundation", existingOnly,
+	if code := o.saveSingleUnit(ctx, depName, "foundation", existingOnly,
 		"identityId",
 		"identityClientId",
 		"identityPrincipalId",
@@ -202,7 +202,35 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 		"monitorWorkspaceId",
 		"monitorApiVersion",
 		"appInsightsConnectionString",
+	); code != 0 {
+		return code
+	}
+	networkFields := sameFields(
+		"vnetId",
+		"vnetName",
+		"containerAppsSubnetId",
+		"privateEndpointsSubnetId",
+		"coreFunctionsSubnetId",
+		"bffFunctionsSubnetId",
+		"cosmosPrivateDnsZoneId",
+		"postgresPrivateDnsZoneId",
+		"serviceBusPrivateDnsZoneId",
+		"keyVaultPrivateDnsZoneId",
+		"blobPrivateDnsZoneId",
 	)
+	values, err := o.fetchOutputFields(ctx, depName, existingOnly, networkFields)
+	if err != nil {
+		return 1
+	}
+	outputs := o.loadOutputs()
+	if outputs.Foundation == nil {
+		outputs.Foundation = map[string]any{}
+	}
+	for i, field := range networkFields {
+		outputs.Foundation[field.key] = values[i]
+	}
+	o.saveOutputs(outputs)
+	return 0
 }
 
 func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, existingOnly bool) int {

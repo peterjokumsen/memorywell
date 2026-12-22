@@ -30,6 +30,13 @@ param postgresBackupRetentionDays int = 7
 param cosmosBackupPolicyType string = 'Continuous'
 @allowed(['Continuous7Days', 'Continuous30Days'])
 param cosmosContinuousBackupTier string = 'Continuous7Days'
+param privateEndpointsSubnetId string = ''
+param cosmosPrivateDnsZoneId string = ''
+param postgresPrivateDnsZoneId string = ''
+param keyVaultPrivateDnsZoneId string = ''
+param disableCosmosPublicNetworkAccess bool = true
+param enablePostgresPrivateEndpoint bool = false
+param enableKeyVaultPrivateEndpoint bool = false
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -61,7 +68,13 @@ param identityPrincipalIds array
 module keyVault './modules/key-vault.bicep' = {
   name: '${deployment().name}-keyvault'
   scope: rg
-  params: { inputs: inputs, identityPrincipalIds: identityPrincipalIds }
+  params: {
+    inputs: inputs
+    identityPrincipalIds: identityPrincipalIds
+    privateEndpointsSubnetId: privateEndpointsSubnetId
+    keyVaultPrivateDnsZoneId: keyVaultPrivateDnsZoneId
+    enablePrivateEndpoint: enableKeyVaultPrivateEndpoint
+  }
 }
 
 module cosmos './modules/cosmos.bicep' = {
@@ -75,6 +88,9 @@ module cosmos './modules/cosmos.bicep' = {
     sharedThroughput: cosmosSharedThroughput
     backupPolicyType: cosmosBackupPolicyType
     continuousBackupTier: cosmosContinuousBackupTier
+    privateEndpointsSubnetId: privateEndpointsSubnetId
+    cosmosPrivateDnsZoneId: cosmosPrivateDnsZoneId
+    disablePublicNetworkAccess: disableCosmosPublicNetworkAccess
   }
 }
 
@@ -86,6 +102,9 @@ module postgres './modules/postgres.bicep' = {
     administratorPassword: postgresAdministratorPassword
     administratorLogin: 'memwelladmin'
     backupRetentionDays: postgresBackupRetentionDays
+    privateEndpointsSubnetId: privateEndpointsSubnetId
+    postgresPrivateDnsZoneId: postgresPrivateDnsZoneId
+    enablePrivateEndpoint: enablePostgresPrivateEndpoint
   }
 }
 
@@ -112,3 +131,6 @@ output cosmosSharedThroughput int = cosmos.outputs.sharedThroughput
 output ghcrTokenSecretName string = ghcrTokenSecretName
 output cosmosBackupPolicyType string = cosmos.outputs.backupPolicyType
 output cosmosContinuousBackupTier string = cosmos.outputs.continuousBackupTier
+output cosmosPublicNetworkAccess string = cosmos.outputs.publicNetworkAccess
+output postgresPublicNetworkAccess string = postgres.outputs.publicNetworkAccess
+output keyVaultPublicNetworkAccess string = keyVault.outputs.publicNetworkAccess
