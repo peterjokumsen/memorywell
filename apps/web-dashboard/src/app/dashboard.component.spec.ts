@@ -172,4 +172,25 @@ describe('DashboardComponent', () => {
       'We could not load your dashboard. Please try again.',
     );
   });
+
+  it('renders a distinct error state with retry for dashboard load failures', () => {
+    component.store.loadError.set('We could not load your dashboard. Please try again.');
+    render();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.mw-error-state')?.textContent).toContain(
+      'Dashboard unavailable',
+    );
+    expect(element.querySelector('.mw-empty-state')).toBeNull();
+    expect(element.querySelector('mw-error-state button')).not.toBeNull();
+  });
+
+  it('renders a shared loading state while loading', () => {
+    component.store.loading.set(true);
+    render();
+
+    expect(fixture.nativeElement.querySelector('mw-loading-state')?.textContent).toContain(
+      'Loading dashboard',
+    );
+  });
 });

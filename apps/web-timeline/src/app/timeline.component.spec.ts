@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import {
   ApiError,
   defaultBffClient,
@@ -9,6 +10,12 @@ import { vi } from 'vitest';
 import { TimelineComponent } from './timeline.component';
 
 describe('TimelineComponent', () => {
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [TimelineComponent],
+      providers: [provideRouter([])],
+    }).compileComponents();
+  });
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -122,5 +129,45 @@ describe('TimelineComponent', () => {
     auth.setCurrentRole('Full Contributor');
     await comp.toggleMemoryPrivacy(comp.memories()[0]);
     expect(update).toHaveBeenCalledTimes(3);
+  });
+
+  it('distinguishes a search with no matches from an empty chronicle', () => {
+    const fixture = TestBed.createComponent(TimelineComponent);
+    const comp = fixture.componentInstance;
+    comp.memories.set([
+      {
+        id: '1',
+        chronicleId: 'c1',
+        authorName: 'Alice',
+        authorAlias: 'Nana',
+        authorRelation: 'Grandmother',
+        date: '2026-01-01',
+        text: 'First steps in the garden',
+      },
+    ]);
+    comp.query.set('beach');
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('No memories match your search');
+    expect(text).toContain('Clear search');
+    expect(text).not.toContain('No memories found');
+  });
+
+  it('renders a distinct error state with retry when loading fails', async () => {
+    vi.spyOn(defaultBffClient, 'listMemories').mockRejectedValue(
+      new ApiError(503, friendlyMessageForStatus(503), undefined, {
+        path: '/api/memories?chronicleId=c1',
+        technicalMessage: 'BFF request failed (503): /api/memories?chronicleId=c1',
+      }),
+    );
+    const fixture = TestBed.createComponent(TimelineComponent);
+    TestBed.inject(SessionContextService).selectChronicle('c1');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.mw-error-state')?.textContent).toContain('Timeline unavailable');
+    expect(element.querySelector('.mw-empty-state')).toBeNull();
+    expect(element.querySelector('mw-error-state button')).not.toBeNull();
   });
 });

@@ -74,6 +74,25 @@ child's future experience is a read-only archive unlocked at a milestone.
 - Make ownership, access scope, aliases, and review decisions understandable.
 - Treat the chronicle as a durable family keepsake, not a general social feed.
 
+## Shared states and feedback
+
+Empty, loading and error states use the shared `@memorywell/web-lib-ui`
+primitives so families see clear next steps instead of blank panels:
+
+- Loading states announce progress with `role="status"` and a reduced-motion
+  friendly indicator.
+- Errors are distinct from legitimate empty data, appear as `role="alert"`
+  with a safe retry action where the action can be repeated, and never expose
+  raw technical details. Load errors replace the content area rather than
+  showing an empty state.
+- Empty states explain what is missing and offer permitted next actions
+  (create a household/chronicle, capture a memory, clear a search, refresh a
+  queue, return to the dashboard). When a contributor cannot capture, the
+  capture action is hidden.
+- Dashboard onboarding, timeline empty/no-match, review all-clear, admin card
+  empties and unavailable remotes all use these primitives with accessible
+  focus and responsive/dark-mode styling.
+
 For the original concept and early ideas, see
 [`INITIAL_IDEA.md`](INITIAL_IDEA.md).
 For current frontend implementation notes, see [`FRONTEND.md`](FRONTEND.md).

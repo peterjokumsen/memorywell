@@ -153,7 +153,9 @@ test.describe('admin', () => {
     await mockBff(page, { contributors: [] });
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
 
-    await expect(page.getByText('No contributors loaded for the active household.')).toBeVisible();
+    await expect(
+      page.getByText('Add a contributor to this household to start sharing memories.'),
+    ).toBeVisible();
   });
 
   test('admin layout does not overflow at 320px', async ({ page }) => {
@@ -173,7 +175,7 @@ test.describe('admin', () => {
     await mockBffFailure(page, '/api/contributors', { method: 'GET', status: 503 });
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
 
-    const banner = page.locator('.mw-banner--error');
+    const banner = page.locator('.mw-error-state');
     await expect(banner).toContainText(
       'Something went wrong on our end. Please try again in a moment.',
     );

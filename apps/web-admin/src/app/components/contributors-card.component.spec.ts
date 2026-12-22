@@ -88,7 +88,7 @@ describe('ContributorsCardComponent', () => {
     render({ contributors: [] });
 
     expect(fixture.nativeElement.textContent).toContain(
-      'No contributors loaded for the active household.',
+      'Add a contributor to this household to start sharing memories.',
     );
   });
 

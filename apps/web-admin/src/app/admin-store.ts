@@ -21,6 +21,7 @@ export class AdminStore {
   readonly contributors = signal<Contributor[]>([]);
   readonly invites = signal<Invite[]>([]);
   readonly loading = signal(false);
+  readonly loadError = signal<string | null>(null);
   readonly busy = signal(false);
   readonly feedback = signal<FeedbackState>({ message: null, tone: 'info' });
 
@@ -28,12 +29,18 @@ export class AdminStore {
 
   async init(): Promise<void> {
     this.loading.set(true);
+    this.loadError.set(null);
     try {
       const households = await this.api.listHouseholds();
       this.session.setHouseholds(households);
       await this.loadHousehold(this.session.activeHouseholdId());
     } catch (err) {
-      this.fail(toUserFacingMessage(err, 'We could not load administration. Please try again.'));
+      const message = toUserFacingMessage(
+        err,
+        'We could not load administration. Please try again.',
+      );
+      this.loadError.set(message);
+      this.fail(message);
     } finally {
       this.loading.set(false);
     }

@@ -6,6 +6,7 @@ export interface HouseholdOverview {
   chronicles: ChildChronicle[];
   pendingReviews: number;
   memories: Memory[];
+  memoriesUnavailable?: boolean;
 }
 
 @Injectable({ providedIn: 'root' })

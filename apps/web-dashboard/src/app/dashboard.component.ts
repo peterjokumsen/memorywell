@@ -5,6 +5,8 @@ import { MatSelectModule } from '@angular/material/select';
 import { RouterLink } from '@angular/router';
 import {
   EmptyStateComponent,
+  ErrorStateComponent,
+  LoadingStateComponent,
   PageHeaderComponent,
   StatusBannerComponent,
 } from '@memorywell/web-lib-ui';
@@ -24,6 +26,8 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
     PageHeaderComponent,
     StatusBannerComponent,
     EmptyStateComponent,
+    ErrorStateComponent,
+    LoadingStateComponent,
     ChronicleCardComponent,
     RecentActivityFeedComponent,
   ],
@@ -75,7 +79,14 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
     <mw-status-banner [message]="store.feedback().message" [tone]="store.feedback().tone" />
 
     @if (store.loading()) {
-      <p>Loading…</p>
+      <mw-loading-state title="Loading dashboard…" />
+    } @else if (store.loadError()) {
+      <mw-error-state
+        title="Dashboard unavailable"
+        [description]="store.loadError() ?? ''"
+        [retryable]="true"
+        (retry)="store.init()"
+      />
     } @else if (store.households().length === 0) {
       <mw-empty-state
         title="No households yet"

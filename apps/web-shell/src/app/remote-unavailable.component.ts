@@ -1,20 +1,21 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute } from '@angular/router';
-import { EmptyStateComponent } from '@memorywell/web-lib-ui';
+import { ErrorStateComponent } from '@memorywell/web-lib-ui';
 
 @Component({
   selector: 'mw-remote-unavailable',
   standalone: true,
-  imports: [MatButtonModule, EmptyStateComponent],
+  imports: [MatButtonModule, ErrorStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <mw-empty-state
+    <mw-error-state
       title="Module temporarily unavailable"
       [description]="'Could not load the ' + remoteName + ' micro-frontend. Please try again.'"
-    >
-      <button mat-flat-button color="primary" (click)="reload()">Reload</button>
-    </mw-empty-state>
+      [retryable]="true"
+      retryLabel="Reload"
+      (retry)="reload()"
+    />
   `,
 })
 export class RemoteUnavailableComponent {

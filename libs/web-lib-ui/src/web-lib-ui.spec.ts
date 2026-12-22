@@ -6,6 +6,8 @@ import {
   ChronicleCardComponent,
   ContributorAvatarComponent,
   EmptyStateComponent,
+  ErrorStateComponent,
+  LoadingStateComponent,
   MemoryCardComponent,
   PageHeaderComponent,
   StatusBadgeComponent,
@@ -19,6 +21,8 @@ describe('web-lib-ui exports', () => {
     expect(PageHeaderComponent).toBeDefined();
     expect(StatusBannerComponent).toBeDefined();
     expect(EmptyStateComponent).toBeDefined();
+    expect(LoadingStateComponent).toBeDefined();
+    expect(ErrorStateComponent).toBeDefined();
     expect(MemoryCardComponent).toBeDefined();
     expect(ChronicleCardComponent).toBeDefined();
     expect(ContributorAvatarComponent).toBeDefined();

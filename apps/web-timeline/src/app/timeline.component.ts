@@ -6,13 +6,17 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { RouterLink } from '@angular/router';
 import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
-import { filterVisibleMemories, type Memory } from '@memorywell/ts-lib-domain';
+import { canContribute, filterVisibleMemories, type Memory } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
 import {
   EmptyStateComponent,
+  ErrorStateComponent,
+  LoadingStateComponent,
   MemoryCardComponent,
   PageHeaderComponent,
   StatusBannerComponent,
@@ -22,11 +26,15 @@ import {
   selector: 'mw-timeline',
   standalone: true,
   imports: [
+    MatButtonModule,
     MatFormFieldModule,
     MatInputModule,
+    RouterLink,
     PageHeaderComponent,
     StatusBannerComponent,
     EmptyStateComponent,
+    ErrorStateComponent,
+    LoadingStateComponent,
     MemoryCardComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -36,7 +44,6 @@ import {
       [subtitle]="'Memories for ' + (session.activeChronicle()?.name ?? 'your chronicle')"
     />
 
-    <mw-status-banner [message]="error()" tone="error" />
     <mw-status-banner [message]="feedback()" tone="success" />
 
     <mat-form-field appearance="outline" class="search-field">
@@ -50,12 +57,32 @@ import {
     </mat-form-field>
 
     @if (loading()) {
-      <p>Loading timeline…</p>
-    } @else if (filteredMemories().length === 0) {
-      <mw-empty-state
-        title="No memories found"
-        description="Capture a text, photo, or voice memory to begin this chronicle."
+      <mw-loading-state title="Loading timeline…" />
+    } @else if (error()) {
+      <mw-error-state
+        title="Timeline unavailable"
+        [description]="error() ?? ''"
+        [retryable]="true"
+        (retry)="loadMemories()"
       />
+    } @else if (filteredMemories().length === 0) {
+      @if (query().trim()) {
+        <mw-empty-state
+          title="No memories match your search"
+          description="Try a different name, word, or milestone."
+        >
+          <button mat-stroked-button type="button" (click)="query.set('')">Clear search</button>
+        </mw-empty-state>
+      } @else {
+        <mw-empty-state
+          title="No memories found"
+          description="Capture a text, photo, or voice memory to begin this chronicle."
+        >
+          @if (canContribute(auth.currentRole())) {
+            <a mat-flat-button color="primary" routerLink="/capture">Capture a memory</a>
+          }
+        </mw-empty-state>
+      }
     } @else {
       <div class="timeline-list">
         @for (memory of filteredMemories(); track memory.id) {
@@ -93,6 +120,7 @@ export class TimelineComponent implements OnInit {
   readonly feedback = signal<string | null>(null);
   readonly canManagePrivacy = this.auth.isOwner;
 
+  readonly canContribute = canContribute;
   readonly filteredMemories = computed(() => {
     const visible = filterVisibleMemories(
       this.memories(),
@@ -130,9 +158,14 @@ export class TimelineComponent implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
+    await this.loadMemories();
+  }
+
+  async loadMemories(): Promise<void> {
     const chronicleId = this.session.activeChronicleId();
     if (!chronicleId) return;
     this.loading.set(true);
+    this.error.set(null);
     try {
       this.memories.set(await defaultBffClient.listMemories(chronicleId));
     } catch (err) {

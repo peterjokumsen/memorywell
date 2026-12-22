@@ -24,7 +24,9 @@ test.describe('admin screenshots', () => {
     await stubSession(page);
     await mockBff(page, { contributors: [] });
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
-    await expect(page.getByText('No contributors loaded for the active household.')).toBeVisible();
+    await expect(
+      page.getByText('Add a contributor to this household to start sharing memories.'),
+    ).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-admin', 'empty-contributors');
   });
 
@@ -33,7 +35,7 @@ test.describe('admin screenshots', () => {
     await mockBff(page);
     await mockBffFailure(page, '/api/contributors', { method: 'GET', status: 503 });
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
-    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    await expect(page.locator('mw-error-state')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-admin', 'error');
   });
 });

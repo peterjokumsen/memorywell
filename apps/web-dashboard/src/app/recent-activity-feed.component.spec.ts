@@ -73,4 +73,19 @@ describe('RecentActivityFeedComponent', () => {
       expect(emitted).toBe(1);
     });
   });
+
+  it('shows a distinct error state with retry instead of the empty state', () => {
+    fixture.componentRef.setInput('error', 'We could not load recent activity.');
+    fixture.componentRef.setInput('memories', []);
+    fixture.componentRef.setInput('loading', false);
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Recent activity unavailable');
+    expect(text).not.toContain('No memories yet');
+    expect(fixture.nativeElement.querySelector('mw-error-state [role="alert"]')).not.toBeNull();
+    let retried = 0;
+    component.retry.subscribe(() => retried++);
+    (fixture.nativeElement.querySelector('mw-error-state button') as HTMLButtonElement).click();
+    expect(retried).toBe(1);
+  });
 });

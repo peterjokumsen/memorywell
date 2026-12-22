@@ -120,8 +120,8 @@ describe('ReviewComponent', () => {
     it('sets a friendly fallback when loading fails with an unknown error', async () => {
       vi.spyOn(defaultBffClient, 'listFlags').mockRejectedValue(new Error('boom'));
       await component.ngOnInit();
-      expect(component.error()).toBe('We could not load the review queue. Please try again.');
-      expect(component.error()).not.toContain('boom');
+      expect(component.loadError()).toBe('We could not load the review queue. Please try again.');
+      expect(component.loadError()).not.toContain('boom');
       expect(component.loading()).toBe(false);
     });
 
@@ -170,10 +170,10 @@ describe('ReviewComponent', () => {
         ),
       );
       await component.ngOnInit();
-      expect(component.error()).toBe(
+      expect(component.loadError()).toBe(
         'Something went wrong on our end. Please try again in a moment.',
       );
-      expect(component.error()).not.toMatch(/BFF request failed|503|\/api\/flags/);
+      expect(component.loadError()).not.toMatch(/BFF request failed|503|\/api\/flags/);
     });
   });
 

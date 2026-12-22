@@ -1,7 +1,12 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject } from '@angular/core';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
-import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
+import {
+  ErrorStateComponent,
+  LoadingStateComponent,
+  PageHeaderComponent,
+  StatusBannerComponent,
+} from '@memorywell/web-lib-ui';
 import { AdminStore } from './admin-store';
 import { ChroniclesCardComponent } from './components/chronicles-card.component';
 import { ContributorsCardComponent } from './components/contributors-card.component';
@@ -17,6 +22,8 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
     MatSelectModule,
     PageHeaderComponent,
     StatusBannerComponent,
+    LoadingStateComponent,
+    ErrorStateComponent,
     HouseholdsCardComponent,
     ChroniclesCardComponent,
     ContributorsCardComponent,
@@ -47,7 +54,14 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
     <mw-status-banner [message]="store.feedback().message" [tone]="store.feedback().tone" />
 
     @if (store.loading()) {
-      <p role="status">Loading administration…</p>
+      <mw-loading-state title="Loading administration…" />
+    } @else if (store.loadError()) {
+      <mw-error-state
+        title="Administration unavailable"
+        [description]="store.loadError() ?? ''"
+        [retryable]="true"
+        (retry)="store.init()"
+      />
     } @else {
       <div class="admin-grid">
         <mw-households-card

@@ -28,6 +28,8 @@ export class DashboardStore {
   readonly activeHouseholdId = this.session.activeHouseholdId;
   readonly isOwner = this.auth.isOwner;
   readonly loading = signal(false);
+  readonly loadError = signal<string | null>(null);
+  readonly activityError = signal<string | null>(null);
   readonly busy = signal(false);
   readonly feedback = signal<FeedbackState>({ message: null, tone: 'info' });
   readonly pendingReviews = signal(0);
@@ -42,6 +44,7 @@ export class DashboardStore {
 
   async init(): Promise<void> {
     this.loading.set(true);
+    this.loadError.set(null);
     this.feedback.set({ message: null, tone: 'info' });
     try {
       const households = await this.api.listHouseholds();
@@ -51,7 +54,12 @@ export class DashboardStore {
         await this.loadHousehold(householdId);
       }
     } catch (err) {
-      this.fail(toUserFacingMessage(err, 'We could not load your dashboard. Please try again.'));
+      const message = toUserFacingMessage(
+        err,
+        'We could not load your dashboard. Please try again.',
+      );
+      this.loadError.set(message);
+      this.fail(message);
     } finally {
       this.loading.set(false);
     }
@@ -170,6 +178,13 @@ export class DashboardStore {
       this.succeed(updated.isPrivate ? 'Memory marked private.' : 'Memory made public.');
     } catch (err) {
       this.fail(toUserFacingMessage(err, 'We could not update this memory. Please try again.'));
+    }
+  }
+
+  async reloadActivity(): Promise<void> {
+    const householdId = this.session.activeHouseholdId();
+    if (householdId) {
+      await this.loadHousehold(householdId);
     }
   }
 

@@ -62,7 +62,7 @@ describe('HouseholdsCardComponent', () => {
 
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Households (0)');
-    expect(text).toContain('No households yet. Create one to start organizing chronicles.');
+    expect(text).toContain('Create a household to start organizing chronicles.');
   });
 
   it('emits create, selectHousehold, and edit events', () => {
