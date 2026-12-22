@@ -11,7 +11,7 @@ import type {
   ScreenshotPlatform,
   ScreenshotStatus,
 } from './manifest';
-import { ALL_FILTER, entryTheme, filterEntries, type ReportFilters } from './report-filters';
+import { entryTheme, filterEntries, matchesSearch, type ReportFilters } from './report-filters';
 
 export type MatrixOutcome =
   ScreenshotStatus | Exclude<ExpectedCoverageOutcome, 'captured'> | 'not-present';
@@ -119,19 +119,20 @@ export function buildMatrixGroups(
     (left, right) =>
       left.platform.localeCompare(right.platform) || left.app.localeCompare(right.app),
   );
-  const statusFiltered = filters.status !== ALL_FILTER;
+  const statusFiltered = filters.statuses.length > 0;
   return groups
     .map((group) => buildMatrixGroup(group, filters, coverage, actualByKey, statusFiltered))
     .filter((group): group is MatrixGroup => group !== null);
 }
 
 function matchesGroupFilters(
-  item: { platform: ScreenshotPlatform; app: string },
+  item: { platform: ScreenshotPlatform; app: string; device: string; state: string },
   filters: ReportFilters,
 ): boolean {
   return (
-    (filters.platform === ALL_FILTER || item.platform === filters.platform) &&
-    (filters.app === ALL_FILTER || item.app === filters.app)
+    matchesSearch(item, filters.search) &&
+    (filters.platforms.length === 0 || filters.platforms.includes(item.platform)) &&
+    (filters.apps.length === 0 || filters.apps.includes(item.app))
   );
 }
 
@@ -161,13 +162,13 @@ function buildMatrixGroup(
 }
 
 function buildFilteredMatrixGroup(group: GroupSource, filters: ReportFilters): MatrixGroup | null {
-  const entries = filterEntries(group.entries, filters);
+  const entries = filterEntries(group.entries, filters, group.expected);
   if (entries.length === 0) return null;
   const devices = uniqueSorted(entries.map((entry) => entry.device));
   const states = uniqueSorted(entries.map((entry) => entry.state));
   const rows = states.map((state) => ({
     state,
-    theme: resolveRowTheme([], entries, state),
+    theme: resolveRowTheme(group.expected ?? [], entries, state),
     cells: devices.map((device) => {
       const entry =
         entries.find((candidate) => candidate.device === device && candidate.state === state) ??
@@ -196,9 +197,25 @@ function orderedDevices(
   };
   for (const scenario of expected ?? []) add(scenario.device);
   for (const device of uniqueSorted(entries.map((entry) => entry.device))) add(device);
-  return filters.device === ALL_FILTER
-    ? devices
-    : devices.filter((device) => device === filters.device);
+  const selected = devices.filter((device) => {
+    if (filters.devices.length > 0 && !filters.devices.includes(device)) return false;
+    return deviceMatchesSearch(device, expected, entries, filters.search);
+  });
+  return selected;
+}
+
+function deviceMatchesSearch(
+  device: string,
+  expected: ScreenshotManifest['expected'],
+  entries: ScreenshotManifestEntry[],
+  search: string,
+): boolean {
+  if (!search.trim()) return true;
+  return (
+    (expected ?? []).some(
+      (scenario) => scenario.device === device && matchesSearch(scenario, search),
+    ) || entries.some((entry) => entry.device === device && matchesSearch(entry, search))
+  );
 }
 
 function orderedStates(
@@ -213,11 +230,31 @@ function orderedStates(
   for (const scenario of expected ?? []) add(scenario.state);
   for (const state of uniqueSorted(entries.map((entry) => entry.state))) add(state);
   return states.filter((state) => {
-    if (filters.state !== ALL_FILTER && state !== filters.state) return false;
-    if (filters.theme === ALL_FILTER) return true;
-    const theme = resolveRowTheme(expected ?? [], entries, state);
-    return theme === 'both' || theme === 'any' || theme === filters.theme;
+    if (filters.states.length > 0 && !filters.states.includes(state)) return false;
+    if (filters.themes.length > 0) {
+      const theme = resolveRowTheme(expected ?? [], entries, state);
+      const matchesTheme =
+        theme === 'both' ||
+        theme === 'any' ||
+        (filters.themes as readonly string[]).includes(theme);
+      if (!matchesTheme) return false;
+    }
+    return stateMatchesSearch(state, expected, entries, filters.search);
   });
+}
+
+function stateMatchesSearch(
+  state: string,
+  expected: ScreenshotManifest['expected'],
+  entries: ScreenshotManifestEntry[],
+  search: string,
+): boolean {
+  if (!search.trim()) return true;
+  return (
+    (expected ?? []).some(
+      (scenario) => scenario.state === state && matchesSearch(scenario, search),
+    ) || entries.some((entry) => entry.state === state && matchesSearch(entry, search))
+  );
 }
 
 function resolveRowTheme(

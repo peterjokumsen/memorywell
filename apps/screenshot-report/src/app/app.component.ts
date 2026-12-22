@@ -11,6 +11,7 @@ import {
   viewChild,
 } from '@angular/core';
 import {
+  SCREENSHOT_STATUSES,
   summarizeEntries,
   type ScreenshotManifest,
   type ScreenshotManifestEntry,
@@ -19,15 +20,20 @@ import {
 import { ReportDataService } from './report-data.service';
 import {
   ALL_FILTER,
+  SCREENSHOT_THEMES,
+  activeFilterChips,
   defaultFilters,
   filterEntries,
   filterOptions,
+  filteredAppCounts,
   groupEntries,
-  groupEntriesInOrder,
+  groupEntriesByApp,
   hasActiveFilters,
+  type ActiveFilterChip,
+  type AppCount,
   type FilterField,
   type ReportFilters,
-  type StatusFilter,
+  type ScreenshotTheme,
 } from './report-filters';
 import { buildMatrixGroups, isMatrixSuitable, type MatrixGroup } from './report-matrix';
 import {
@@ -83,6 +89,7 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly viewerModes = VIEWER_MODES;
   readonly reportViews = REPORT_VIEWS;
   readonly themePreferences = REPORT_THEME_PREFERENCES;
+  readonly screenshotStatuses = SCREENSHOT_STATUSES;
   readonly sortOptions = REPORT_SORT_OPTIONS;
   readonly safeRunUrl = safeRunUrl;
   readonly displayRunValue = displayRunValue;
@@ -94,6 +101,8 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly filters = signal<ReportFilters>(defaultFilters());
   readonly sortKey = signal<ReportSortKey>('default');
   readonly reportView = signal<ReportView>('gallery');
+  readonly showUnchangedInChanges = signal(false);
+  readonly collapsedGroups = signal<ReadonlySet<string>>(new Set());
   readonly urlNotices = signal<readonly string[]>([]);
   readonly copyStatus = signal<string | null>(null);
   readonly copyFallbackUrl = signal<string | null>(null);
@@ -115,27 +124,39 @@ export class AppComponent implements OnInit, OnDestroy {
     const current = this.manifest();
     return current ? resolveReportOverview(current) : null;
   });
-  readonly options = computed(() => filterOptions(this.entries()));
-  readonly filteredEntries = computed(() => filterEntries(this.entries(), this.filters()));
+  readonly options = computed(() => filterOptions(this.entries(), this.manifest()?.expected));
+  readonly filteredEntries = computed(() =>
+    filterEntries(this.entries(), this.filters(), this.manifest()?.expected),
+  );
   readonly visibleEntries = computed(() => sortEntries(this.filteredEntries(), this.sortKey()));
-  readonly listEntries = computed(() =>
-    this.reportView() === 'changes'
-      ? this.visibleEntries().filter((entry) => entry.status !== 'unchanged')
+  readonly changeEntries = computed(() =>
+    this.visibleEntries().filter((entry) => entry.status !== 'unchanged'),
+  );
+  readonly unchangedEntries = computed(() =>
+    this.visibleEntries().filter((entry) => entry.status === 'unchanged'),
+  );
+  readonly viewEntries = computed(() =>
+    this.reportView() === 'changes' && !this.showUnchangedInChanges()
+      ? this.changeEntries()
       : this.visibleEntries(),
   );
-  readonly displayedCount = computed(() => this.listEntries().length);
-  readonly groups = computed(() =>
-    this.sortKey() === 'default'
-      ? groupEntries(this.listEntries())
-      : groupEntriesInOrder(this.listEntries()),
+  readonly orderedGalleryEntries = computed(() => {
+    if (this.sortKey() !== 'default') return this.viewEntries();
+    return groupEntries(this.viewEntries()).flatMap((group) => group.entries);
+  });
+  readonly galleryGroups = computed(() => groupEntriesByApp(this.orderedGalleryEntries()));
+  readonly displayedCount = computed(() => this.filteredEntries().length);
+  readonly appCounts = computed<AppCount[]>(() =>
+    filteredAppCounts(this.entries(), this.filters(), this.manifest()?.expected),
   );
+  readonly activeChips = computed<ActiveFilterChip[]>(() => activeFilterChips(this.filters()));
   readonly matrixGroups = computed<MatrixGroup[]>(() => {
     const manifest = this.manifest();
     return manifest ? buildMatrixGroups(manifest, this.filters()) : [];
   });
   readonly viewerEntries = computed(() =>
-    this.reportView() === 'changes'
-      ? this.visibleEntries().filter((entry) => entry.status !== 'unchanged')
+    this.reportView() === 'changes' && !this.showUnchangedInChanges()
+      ? this.changeEntries()
       : this.visibleEntries(),
   );
   readonly hasActiveFilters = computed(() => hasActiveFilters(this.filters()));
@@ -249,27 +270,177 @@ export class AppComponent implements OnInit, OnDestroy {
 
   updateFilter(field: FilterField, value: string): void {
     this.filters.update((current) => {
+      const normalized = value.trim();
       switch (field) {
         case 'platform':
-          return { ...current, platform: value };
+          return {
+            ...current,
+            platforms: normalized === ALL_FILTER ? [] : [normalized],
+          };
         case 'app':
-          return { ...current, app: value };
+          return { ...current, apps: normalized === ALL_FILTER ? [] : [normalized] };
         case 'device':
-          return { ...current, device: value };
+          return { ...current, devices: normalized === ALL_FILTER ? [] : [normalized] };
         case 'state':
-          return { ...current, state: value };
-        case 'theme':
-          return { ...current, theme: value };
-        case 'status':
-          return { ...current, status: value as StatusFilter };
+          return { ...current, states: normalized === ALL_FILTER ? [] : [normalized] };
+        case 'theme': {
+          if (normalized === ALL_FILTER) return { ...current, themes: [] };
+          if (!(SCREENSHOT_THEMES as readonly string[]).includes(normalized)) return current;
+          return { ...current, themes: [normalized as ScreenshotTheme] };
+        }
+        case 'status': {
+          if (normalized === ALL_FILTER) return { ...current, statuses: [] };
+          if (normalized === 'attention') {
+            return { ...current, statuses: ['changed', 'new', 'removed'] };
+          }
+          if (!(SCREENSHOT_STATUSES as readonly string[]).includes(normalized)) return current;
+          return { ...current, statuses: [normalized as ScreenshotStatus] };
+        }
       }
     });
     this.syncUrl('push');
   }
 
+  toggleFilter(field: FilterField, value: string): void {
+    this.filters.update((current) => {
+      switch (field) {
+        case 'platform':
+          return { ...current, platforms: this.toggleValue(current.platforms, value) };
+        case 'app':
+          return { ...current, apps: this.toggleValue(current.apps, value) };
+        case 'device':
+          return { ...current, devices: this.toggleValue(current.devices, value) };
+        case 'state':
+          return { ...current, states: this.toggleValue(current.states, value) };
+        case 'theme': {
+          if (!(SCREENSHOT_THEMES as readonly string[]).includes(value)) return current;
+          return {
+            ...current,
+            themes: this.toggleValue(current.themes, value as ScreenshotTheme),
+          };
+        }
+        case 'status': {
+          if (!(SCREENSHOT_STATUSES as readonly string[]).includes(value)) return current;
+          return {
+            ...current,
+            statuses: this.toggleValue(current.statuses, value as ScreenshotStatus),
+          };
+        }
+      }
+    });
+    this.syncUrl('push');
+  }
+
+  updateSearch(value: string): void {
+    this.filters.update((current) => ({ ...current, search: value }));
+    this.syncUrl('replace');
+  }
+
+  removeActiveFilter(chip: ActiveFilterChip): void {
+    if (chip.field === 'search') {
+      this.filters.update((current) => ({ ...current, search: '' }));
+    } else {
+      this.filters.update((current) => this.removeFilterValue(current, chip.field, chip.value));
+    }
+    this.syncUrl('push');
+  }
+
+  isFilterSelected(field: FilterField, value: string): boolean {
+    return this.filterFieldValues(field).includes(value);
+  }
+
+  filterSelectionLabel(field: FilterField): string {
+    const values = this.filterFieldValues(field);
+    if (values.length === 0) return 'All';
+    if (values.length === 1) return values[0];
+    return `${values.length} selected`;
+  }
+
+  appCountForApp(app: string): number {
+    return this.appCounts()
+      .filter((item) => item.app === app)
+      .reduce((total, item) => total + item.count, 0);
+  }
+
+  groupKey(platform: string, app: string): string {
+    return `${platform}/${app}`;
+  }
+
+  groupPanelId(platform: string, app: string): string {
+    return `report-group-${`${platform}-${app}`.replace(/[^a-z0-9-]+/gi, '-').toLowerCase()}`;
+  }
+
+  toggleGroup(platform: string, app: string): void {
+    const key = this.groupKey(platform, app);
+    this.collapsedGroups.update((current) => {
+      const next = new Set(current);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }
+
+  isGroupCollapsed(platform: string, app: string): boolean {
+    return this.collapsedGroups().has(this.groupKey(platform, app));
+  }
+
+  toggleUnchangedInChanges(): void {
+    this.showUnchangedInChanges.update((value) => !value);
+  }
+
   resetFilters(): void {
     this.filters.set(defaultFilters());
     this.syncUrl('push');
+  }
+
+  private toggleValue<T extends string>(values: readonly T[], value: T): T[] {
+    return values.includes(value)
+      ? values.filter((candidate) => candidate !== value)
+      : [...values, value];
+  }
+
+  private removeFilterValue(filters: ReportFilters, field: FilterField, value: string) {
+    switch (field) {
+      case 'platform':
+        return { ...filters, platforms: filters.platforms.filter((item) => item !== value) };
+      case 'app':
+        return { ...filters, apps: filters.apps.filter((item) => item !== value) };
+      case 'device':
+        return { ...filters, devices: filters.devices.filter((item) => item !== value) };
+      case 'state':
+        return { ...filters, states: filters.states.filter((item) => item !== value) };
+      case 'theme':
+        return {
+          ...filters,
+          themes: filters.themes.filter((item) => item !== value),
+        };
+      case 'status':
+        return {
+          ...filters,
+          statuses: filters.statuses.filter((item) => item !== value),
+        };
+    }
+  }
+
+  private filterFieldValues(field: FilterField): readonly string[] {
+    const current = this.filters();
+    switch (field) {
+      case 'platform':
+        return current.platforms;
+      case 'app':
+        return current.apps;
+      case 'device':
+        return current.devices;
+      case 'state':
+        return current.states;
+      case 'theme':
+        return current.themes;
+      case 'status':
+        return current.statuses;
+    }
   }
 
   updateSort(value: string): void {
@@ -297,24 +468,24 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   toggleStatusFilter(status: ScreenshotStatus): void {
-    this.filters.update((current) => ({
-      ...current,
-      status: current.status === status ? 'all' : status,
-    }));
+    this.filters.update((current) => {
+      const isOnlySelected = current.statuses.length === 1 && current.statuses[0] === status;
+      return { ...current, statuses: isOnlySelected ? [] : [status] };
+    });
     this.syncUrl('push');
   }
 
   selectTotalFilter(): void {
-    this.filters.update((current) => ({ ...current, status: 'all' }));
+    this.filters.update((current) => ({ ...current, statuses: [] }));
     this.syncUrl('push');
   }
 
   isStatusSelected(status: ScreenshotStatus): boolean {
-    return this.filters().status === status;
+    return this.filters().statuses.includes(status);
   }
 
   isTotalSelected(): boolean {
-    return this.filters().status === 'all';
+    return this.filters().statuses.length === 0;
   }
 
   metricText(entry: ScreenshotManifestEntry): string {

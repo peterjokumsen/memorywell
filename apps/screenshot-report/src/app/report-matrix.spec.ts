@@ -134,19 +134,19 @@ describe('matrix view builder', () => {
       expected,
     );
 
-    const dark = buildMatrixGroups(input, filters({ theme: 'dark' }));
+    const dark = buildMatrixGroups(input, filters({ themes: ['dark'] }));
     expect(dark).toHaveLength(1);
     expect(dark[0].rows.map((row) => row.state)).toEqual(['populated-dark']);
     expect(dark[0].rows[0].cells).toHaveLength(2);
 
-    const tablet = buildMatrixGroups(input, filters({ device: 'tablet' }));
+    const tablet = buildMatrixGroups(input, filters({ devices: ['tablet'] }));
     expect(tablet[0].devices).toEqual(['tablet']);
     expect(tablet[0].rows.every((row) => row.cells.length === 1)).toBe(true);
 
-    const stateFiltered = buildMatrixGroups(input, filters({ state: 'populated' }));
+    const stateFiltered = buildMatrixGroups(input, filters({ states: ['populated'] }));
     expect(stateFiltered[0].rows.map((row) => row.state)).toEqual(['populated']);
 
-    const changedOnly = buildMatrixGroups(input, filters({ status: 'changed' }));
+    const changedOnly = buildMatrixGroups(input, filters({ statuses: ['changed'] }));
     expect(changedOnly[0].devices).toEqual(['desk']);
     expect(changedOnly[0].rows).toHaveLength(1);
     expect(changedOnly[0].rows[0].cells[0].label).toBe('Changed');
@@ -156,8 +156,8 @@ describe('matrix view builder', () => {
       ),
     ).toBe(true);
 
-    expect(buildMatrixGroups(input, filters({ app: 'missing-app' }))).toEqual([]);
-    expect(buildMatrixGroups(input, filters({ platform: 'web' }))).toEqual([]);
+    expect(buildMatrixGroups(input, filters({ apps: ['missing-app'] }))).toEqual([]);
+    expect(buildMatrixGroups(input, filters({ platforms: ['web'] }))).toEqual([]);
   });
 
   it('handles affected-only PR coverage and keeps not-run distinct from missing', () => {

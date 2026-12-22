@@ -246,14 +246,29 @@ Gallery behavior:
   not-applicable, unsupported, unknown, removed and not-present cells remain
   distinct; not-present is used when no explicit expected capture contract
   exists, and affected-only PR coverage marks unexecuted apps as not-run.
-- Gallery groups screenshots by platform/app/device, with state cards and
-  changed/new/removed/unchanged badges. Changes shows only
-  changed/new/removed entries using the active filters and deterministic sort
-  order while preserving the filter state and result counts.
-- Filters cover platform, app, device, state, and status, including
-  "Only changed/new/removed".
-- Thumbnails open a full-size lightbox, and changed cards show previous,
-  current, and highlighted pixel diff side by side.
+- Gallery groups screenshots into collapsible platform/app application groups
+  with device subsections, state cards and changed/new/removed/unchanged
+  badges. Collapsing keeps group counts visible via accessible
+  `aria-expanded`/`aria-controls` toggles. Changes shows changed/new/removed
+  screenshots using active filters and deterministic sort order while
+  preserving filter state, result counts, and unchanged screenshots in an
+  explicit Show/Hide unchanged disclosure collapsed by default. Gallery and
+  Matrix never silently hide unchanged screenshots.
+- A sticky accessible filter toolbar provides search, multi-select platform,
+  app, device, state, screenshot-content theme and status filters, removable
+  active-filter chips, Clear all, filtered counts and per-app counts. Empty
+  results show an explicit empty state and clear action. Search is
+  whitespace-tokenized: terms are ANDed, each matching case-insensitively
+  against any identity field or the full `platform/app/device/state` identity.
+  Fields are ANDed together; selected values within one field are ORed; empty
+  selections mean All. Screenshot content theme uses expected/capture theme
+  metadata when present and otherwise the documented legacy mapping (states
+  ending in `-dark` are dark captures); this remains separate from the report
+  theme control. Mobile layouts keep the toolbar compact/scrollable without
+  occluding scrollable content.
+- Thumbnails are lazy-loaded, preserve aspect ratio and open a full-size
+  lightbox, and changed cards show previous, current, and highlighted pixel
+  diff side by side.
 - The viewer opens per entry (changed, new, removed, unchanged) with
   side-by-side, draggable overlay slider, pixel-diff, blink, current-only and
   baseline-only modes. Modes that need missing assets are disabled with a
@@ -283,10 +298,12 @@ Gallery behavior:
   numbers and source run links only when supplied by manifest metadata; absent
   fields render as Unknown rather than Failed. Optional provenance fields are
   backward-compatible with legacy manifests.
-- Shareable report URLs use query parameters for platform/app/device/state/
-  theme/status filters, sort, view, viewer mode and a stable
-  `platform/app/device/state` screenshot identity (never array indexes). Opening
-  a copied URL restores the filtered view, theme and selected screenshot on
+- Shareable report URLs use query parameters for `q` search plus repeated
+  multi-select platform/app/device/state/theme/status filters in deterministic
+  order, sort, view, viewer mode and a stable `platform/app/device/state`
+  screenshot identity (never array indexes). Legacy single-value filter links
+  and `status=attention` (changed/new/removed) remain readable. Opening a copied
+  URL restores the filtered view, report theme and selected screenshot on
   refresh under local, `/nightly/` and `/pr/<number>/` paths without SPA
   fallback; browser back/forward uses `popstate` to restore state. Invalid,
   missing or ambiguous screenshot links and unknown filter values fall back

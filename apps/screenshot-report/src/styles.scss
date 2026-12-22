@@ -103,9 +103,19 @@
   @include dark-theme-tokens;
 }
 
+html {
+  scroll-padding-top: 14rem;
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-report-theme]) {
     @include dark-theme-tokens;
+  }
+}
+
+@media (max-width: 760px) {
+  html {
+    scroll-padding-top: 18rem;
   }
 }
 
@@ -142,4 +152,279 @@ a {
 
 img {
   max-width: 100%;
+}
+
+.filters {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  margin-bottom: var(--report-space-5);
+  padding: var(--report-space-3) var(--report-space-4);
+  border: var(--report-border-width) solid var(--report-border-strong);
+  border-radius: 0 0 var(--report-radius-lg) var(--report-radius-lg);
+  background: var(--report-surface);
+  box-shadow: 0 4px 16px rgb(15 23 42 / 14%);
+}
+
+.toolbar-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--report-space-3);
+}
+
+.view-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  .reset-button.is-active,
+  .reset-button[aria-pressed='true'] {
+    border-color: var(--report-primary);
+    background: var(--report-primary);
+    color: var(--report-primary-contrast);
+  }
+}
+
+.sort-field {
+  display: flex;
+  align-items: center;
+  gap: var(--report-space-2);
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-sm);
+  font-weight: 600;
+
+  select {
+    padding: 0.35rem 0.45rem;
+    border: var(--report-border-width) solid var(--report-border-strong);
+    border-radius: var(--report-radius-sm);
+    background: var(--report-surface);
+    color: var(--report-text);
+  }
+}
+
+.search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--report-space-3);
+  margin-top: var(--report-space-3);
+}
+
+.search-field {
+  display: flex;
+  flex: 1 1 18rem;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  font-size: var(--report-font-size-sm);
+  font-weight: 600;
+
+  input {
+    width: 100%;
+    padding: 0.5rem 0.6rem;
+    border: var(--report-border-width) solid var(--report-border-strong);
+    border-radius: var(--report-radius-sm);
+    background: var(--report-surface);
+    color: var(--report-text);
+  }
+}
+
+.filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--report-space-3);
+  margin-top: 0;
+}
+
+.filter-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--report-space-2);
+}
+
+.filter-menu-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--report-space-2);
+  margin-top: var(--report-space-3);
+}
+
+.filter-menu {
+  position: relative;
+}
+
+.filter-menu-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.7rem;
+  border: var(--report-border-width) solid var(--report-border-strong);
+  border-radius: var(--report-radius-sm);
+  background: var(--report-surface-variant);
+  color: var(--report-text);
+  font-size: var(--report-font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+
+  &::-webkit-details-marker {
+    display: none;
+  }
+}
+
+.filter-selection {
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-options {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 14rem;
+  max-width: min(22rem, 85vw);
+  max-height: 18rem;
+  margin: 0;
+  padding: var(--report-space-3);
+  overflow: auto;
+  border: var(--report-border-width) solid var(--report-border-strong);
+  border-radius: var(--report-radius-md);
+  background: var(--report-surface);
+  color: var(--report-text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+
+  legend {
+    padding: 0;
+    margin-bottom: 0.25rem;
+    color: var(--report-text-muted);
+    font-size: var(--report-font-size-xs);
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+}
+
+.filter-options--wide {
+  min-width: min(20rem, 85vw);
+}
+
+.filter-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.15rem 0;
+  font-size: var(--report-font-size-sm);
+  font-weight: 500;
+  cursor: pointer;
+
+  input {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--report-primary);
+  }
+}
+
+.filter-option-count {
+  margin-left: auto;
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-options-empty {
+  margin: 0;
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-sm);
+}
+
+.app-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: var(--report-space-3);
+}
+
+.app-count-chip,
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border: var(--report-border-width) solid var(--report-border-strong);
+  border-radius: var(--report-radius-pill);
+  background: var(--report-surface);
+  color: var(--report-text);
+  font-size: var(--report-font-size-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-count-chip.is-active {
+  border-color: var(--report-primary);
+  background: var(--report-surface-variant);
+}
+
+.app-count-value {
+  color: var(--report-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: var(--report-space-3);
+}
+
+.active-filters-label {
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.filter-chip {
+  background: var(--report-surface-variant);
+}
+
+.result-count {
+  margin: 0;
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .filters {
+    padding: var(--report-space-3);
+  }
+
+  .filter-menu:nth-last-child(-n + 2) .filter-options {
+    right: 0;
+    left: auto;
+  }
+
+  .filter-options {
+    max-width: calc(100vw - 2rem);
+  }
+
+  .filter-actions {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }
