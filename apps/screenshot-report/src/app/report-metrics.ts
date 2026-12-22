@@ -32,10 +32,16 @@ export function changePercent(entry: ScreenshotManifestEntry): number | null {
 export function formatChangePercent(entry: ScreenshotManifestEntry): string {
   const percent = changePercent(entry);
   if (percent === null) return 'Unavailable';
-  if (percent > 0 && percent < 0.01) {
-    return `${percent.toFixed(4)}%`;
+  if (percent >= 0.01) {
+    return `${percent.toFixed(2)}%`;
   }
-  return `${percent.toFixed(2)}%`;
+  for (let decimals = 4; decimals <= 20; decimals += 2) {
+    const formatted = percent.toFixed(decimals);
+    if (Number(formatted) > 0) {
+      return `${formatted}%`;
+    }
+  }
+  return '>0% (below 0.00000000000000000001%)';
 }
 
 export function formatInteger(value: number): string {
