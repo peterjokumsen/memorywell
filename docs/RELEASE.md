@@ -107,6 +107,10 @@ create/edit, auto-merge, and branch deletion:
 3. Generate a private key for the app and add repository secrets:
    - `RELEASE_APP_ID`: the GitHub App ID.
    - `RELEASE_APP_PRIVATE_KEY`: the full PEM private key contents.
+4. After changing the App's permissions, approve the updated permission
+   request for the installation (GitHub **Settings → Applications → Installed
+   GitHub Apps → Configure**). The installation keeps the old permissions
+   until the update is approved.
 
 The workflow uses the pinned `actions/create-github-app-token` action to mint an
 installation token from those secrets. That token is passed to
