@@ -32,6 +32,8 @@ COPY --from=go-toolchain /usr/local/go /usr/local/go
 
 RUN set -eux \
     && mkdir -p /etc/apt/keyrings /usr/local/bin /ms-playwright /workspace \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates gnupg \
     && gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.asc \
     && gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg /tmp/microsoft.asc \
     && install -m 0644 /tmp/githubcli.gpg /etc/apt/keyrings/githubcli.gpg \
