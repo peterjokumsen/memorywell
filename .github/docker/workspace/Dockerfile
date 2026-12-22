@@ -74,8 +74,7 @@ RUN set -eux \
     && npm install -g "azure-functions-core-tools@${FUNCTIONS_VERSION}" --ignore-scripts \
     && npm install -g "playwright@${PLAYWRIGHT_VERSION}" --ignore-scripts \
     && playwright install --with-deps chromium \
-    && useradd --create-home --uid 1001 --shell /bin/bash runner \
-    && chown -R runner:runner /workspace /ms-playwright /home/runner \
+    && mkdir -p /home/runner \
     && npm cache clean --force \
     && rm -rf /var/lib/apt/lists/* /tmp/* /root/.npm/_cacache \
     && node --version \
@@ -90,7 +89,9 @@ RUN set -eux \
     && shellcheck --version \
     && git --version \
     && curl --version \
-    && jq --version
+    && jq --version \
+    && useradd --create-home --uid 1001 --shell /bin/bash runner \
+    && chown -R runner:runner /workspace /ms-playwright /home/runner
 
 USER runner
 WORKDIR /workspace
