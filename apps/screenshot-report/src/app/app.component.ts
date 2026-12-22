@@ -74,6 +74,50 @@ interface ImageDimensions {
 
 const BLINK_INTERVAL_MS = 700;
 
+function singleListPatch(
+  field: 'platform' | 'app' | 'device' | 'state',
+  value: string,
+): Partial<ReportFilters> {
+  const values = value === ALL_FILTER ? [] : [value];
+  switch (field) {
+    case 'platform':
+      return { platforms: values };
+    case 'app':
+      return { apps: values };
+    case 'device':
+      return { devices: values };
+    case 'state':
+      return { states: values };
+  }
+}
+
+function singleThemePatch(value: string): Partial<ReportFilters> | null {
+  if (value === ALL_FILTER) return { themes: [] };
+  if (!(SCREENSHOT_THEMES as readonly string[]).includes(value)) return null;
+  return { themes: [value as ScreenshotTheme] };
+}
+
+function singleStatusPatch(value: string): Partial<ReportFilters> | null {
+  if (value === ALL_FILTER) return { statuses: [] };
+  if (value === 'attention') return { statuses: ['changed', 'new', 'removed'] };
+  if (!(SCREENSHOT_STATUSES as readonly string[]).includes(value)) return null;
+  return { statuses: [value as ScreenshotStatus] };
+}
+
+function singleFilterPatch(field: FilterField, value: string): Partial<ReportFilters> | null {
+  switch (field) {
+    case 'platform':
+    case 'app':
+    case 'device':
+    case 'state':
+      return singleListPatch(field, value);
+    case 'theme':
+      return singleThemePatch(value);
+    case 'status':
+      return singleStatusPatch(value);
+  }
+}
+
 @Component({
   selector: 'mw-screenshot-report-root',
   standalone: true,
@@ -269,35 +313,10 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   updateFilter(field: FilterField, value: string): void {
-    this.filters.update((current) => {
-      const normalized = value.trim();
-      switch (field) {
-        case 'platform':
-          return {
-            ...current,
-            platforms: normalized === ALL_FILTER ? [] : [normalized],
-          };
-        case 'app':
-          return { ...current, apps: normalized === ALL_FILTER ? [] : [normalized] };
-        case 'device':
-          return { ...current, devices: normalized === ALL_FILTER ? [] : [normalized] };
-        case 'state':
-          return { ...current, states: normalized === ALL_FILTER ? [] : [normalized] };
-        case 'theme': {
-          if (normalized === ALL_FILTER) return { ...current, themes: [] };
-          if (!(SCREENSHOT_THEMES as readonly string[]).includes(normalized)) return current;
-          return { ...current, themes: [normalized as ScreenshotTheme] };
-        }
-        case 'status': {
-          if (normalized === ALL_FILTER) return { ...current, statuses: [] };
-          if (normalized === 'attention') {
-            return { ...current, statuses: ['changed', 'new', 'removed'] };
-          }
-          if (!(SCREENSHOT_STATUSES as readonly string[]).includes(normalized)) return current;
-          return { ...current, statuses: [normalized as ScreenshotStatus] };
-        }
-      }
-    });
+    const patch = singleFilterPatch(field, value.trim());
+    if (patch) {
+      this.filters.update((current) => ({ ...current, ...patch }));
+    }
     this.syncUrl('push');
   }
 
@@ -367,7 +386,8 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   groupPanelId(platform: string, app: string): string {
-    return `report-group-${`${platform}-${app}`.replace(/[^a-z0-9-]+/gi, '-').toLowerCase()}`;
+    const slug = `${platform}-${app}`.replace(/[^a-z0-9-]+/gi, '-').toLowerCase();
+    return `report-group-${slug}`;
   }
 
   toggleGroup(platform: string, app: string): void {
