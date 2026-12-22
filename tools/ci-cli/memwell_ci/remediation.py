@@ -330,6 +330,20 @@ def committed_cost(state: dict[str, Any]) -> float:
     )
 
 
+def _quote_segment(value: Any) -> str:
+    return urllib.parse.quote(str(value), safe="")
+
+
+def _safe_int(value: Any) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as error:
+        raise RemediationError("Invalid numeric identifier") from error
+    if parsed < 0:
+        raise RemediationError("Invalid numeric identifier")
+    return parsed
+
+
 class GitHubClient:
     def __init__(
         self,
@@ -347,7 +361,8 @@ class GitHubClient:
     def _repo_path(self) -> str:
         if not REPO_RE.fullmatch(self.repo):
             raise RemediationError("Invalid GitHub repository identifier")
-        return self.repo
+        owner, name = self.repo.split("/", 1)
+        return f"{_quote_segment(owner)}/{_quote_segment(name)}"
 
     def _api_path(self, path: str) -> str:
         parsed = urllib.parse.urlsplit(path)
@@ -355,7 +370,7 @@ class GitHubClient:
             raise RemediationError("GitHub API path must be relative")
         if ".." in parsed.path.split("/"):
             raise RemediationError("GitHub API path must not traverse directories")
-        return path
+        return urllib.parse.quote(path, safe="/?=&:%")
 
     def _request(self, method: str, path: str, body: Any = None, raw: bool = False) -> Any:
         url = f"{self.api_url}{self._api_path(path)}"
@@ -410,19 +425,19 @@ class GitHubClient:
         return self._repo_owner
 
     def get_pull(self, number: int) -> dict[str, Any]:
-        return self._request("GET", f"/repos/{self._repo_path()}/pulls/{number}")
+        return self._request("GET", f"/repos/{self._repo_path()}/pulls/{_quote_segment(_safe_int(number))}")
 
     def find_pulls_for_commit(self, sha: str) -> list[dict[str, Any]]:
         if not SHA_RE.fullmatch(sha):
             raise RemediationError("Invalid commit SHA for pull request lookup")
-        result = self._request("GET", f"/repos/{self._repo_path()}/commits/{sha}/pulls")
+        result = self._request("GET", f"/repos/{self._repo_path()}/commits/{_quote_segment(sha)}/pulls")
         return result if isinstance(result, list) else []
 
     def list_issue_comments(self, number: int) -> list[dict[str, Any]]:
-        return self._paged(f"/repos/{self._repo_path()}/issues/{number}/comments")
+        return self._paged(f"/repos/{self._repo_path()}/issues/{_quote_segment(_safe_int(number))}/comments")
 
     def list_timeline_events(self, number: int) -> list[dict[str, Any]]:
-        return self._paged(f"/repos/{self._repo_path()}/issues/{number}/timeline")
+        return self._paged(f"/repos/{self._repo_path()}/issues/{_quote_segment(_safe_int(number))}/timeline")
 
     def get_collaborator_permission(self, username: str) -> str:
         if not USERNAME_RE.fullmatch(username):
@@ -430,7 +445,7 @@ class GitHubClient:
         try:
             payload = self._request(
                 "GET",
-                f"/repos/{self._repo_path()}/collaborators/{urllib.parse.quote(username, safe='')}/permission",
+                f"/repos/{self._repo_path()}/collaborators/{_quote_segment(username)}/permission",
             )
         except GitHubHttpError as error:
             if error.status in {403, 404}:
@@ -440,7 +455,7 @@ class GitHubClient:
 
     def get_issue(self, number: int) -> dict[str, Any] | None:
         try:
-            payload = self._request("GET", f"/repos/{self._repo_path()}/issues/{number}")
+            payload = self._request("GET", f"/repos/{self._repo_path()}/issues/{_quote_segment(_safe_int(number))}")
         except GitHubHttpError as error:
             if error.status == 404:
                 return None
@@ -448,13 +463,13 @@ class GitHubClient:
         return payload if isinstance(payload, dict) else None
 
     def get_run_jobs(self, run_id: int) -> list[dict[str, Any]]:
-        jobs = self._paged(f"/repos/{self._repo_path()}/actions/runs/{run_id}/jobs", "jobs")
+        jobs = self._paged(f"/repos/{self._repo_path()}/actions/runs/{_quote_segment(_safe_int(run_id))}/jobs", "jobs")
         return jobs
 
     def get_job_log(self, job_id: int) -> str:
         try:
             return self._request(
-                "GET", f"/repos/{self._repo_path()}/actions/jobs/{job_id}/logs", raw=True
+                "GET", f"/repos/{self._repo_path()}/actions/jobs/{_quote_segment(_safe_int(job_id))}/logs", raw=True
             )
         except GitHubHttpError as error:
             if error.status in {404, 410, 422}:
@@ -463,12 +478,12 @@ class GitHubClient:
 
     def create_comment(self, number: int, body: str) -> dict[str, Any]:
         return self._request(
-            "POST", f"/repos/{self._repo_path()}/issues/{number}/comments", {"body": body}
+            "POST", f"/repos/{self._repo_path()}/issues/{_quote_segment(_safe_int(number))}/comments", {"body": body}
         )
 
     def update_comment(self, comment_id: int, body: str) -> dict[str, Any]:
         return self._request(
-            "PATCH", f"/repos/{self._repo_path()}/issues/comments/{comment_id}", {"body": body}
+            "PATCH", f"/repos/{self._repo_path()}/issues/comments/{_quote_segment(_safe_int(comment_id))}", {"body": body}
         )
 
 
