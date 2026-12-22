@@ -895,6 +895,7 @@ jobs:
           METADATA_FILE: ${{ github.workspace }}/.sonarqube/report-task.txt
         run: |
           set -euo pipefail
+          export PATH="$HOME/.dotnet/tools:$PATH"
           mkdir -p "$(dirname "$METADATA_FILE")"
           BEGIN_ARGS=(
             dotnet sonarscanner begin
@@ -956,6 +957,7 @@ jobs:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
         run: |
           set -euo pipefail
+          export PATH="$HOME/.dotnet/tools:$PATH"
           # Only token/auth may be passed to end; metadata path set during
           # begin is persisted on disk and reused in the end phase.
           dotnet sonarscanner end
