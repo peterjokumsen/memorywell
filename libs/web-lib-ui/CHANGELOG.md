@@ -1,3 +1,13 @@
+## 0.1.7 (2026-12-22)
+
+### 🚀 Features
+
+- **web-ui:** standardize meaningful empty loading and error states ([#296](https://github.com/peterjokumsen/memorywell/pull/296))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.6 (2026-12-22)
 
 ### 🩹 Fixes
