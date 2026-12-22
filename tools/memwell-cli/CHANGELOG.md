@@ -1,3 +1,13 @@
+## 0.1.13 (2026-12-22)
+
+### 🩹 Fixes
+
+- **data:** add durability verification, backups and restore runbook ([#265](https://github.com/peterjokumsen/memorywell/pull/265), [#88](https://github.com/peterjokumsen/memorywell/issues/88))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.12 (2026-12-22)
 
 ### 🚀 Features
