@@ -12,13 +12,11 @@ ARG PNPM_VERSION=12.21.0
 ARG PYTHON_VERSION=3.11
 ARG BICEP_VERSION=0.48.1
 ARG FUNCTIONS_VERSION=4.16.1
-ARG PLAYWRIGHT_VERSION=1.66.1
 
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
     DOTNET_ROOT=/usr/local/share/dotnet \
     NUGET_XMLDOC_MODE=skip \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     HOME=/home/runner \
     PATH="/usr/local/go/bin:/usr/local/share/dotnet:/usr/local/bin:${PATH}"
 
@@ -35,9 +33,10 @@ COPY --from=go-toolchain /usr/local/go /usr/local/go
 # native executable that Python subprocesses can exec directly.
 # Azure Functions Core Tools is trimmed to .NET isolated assets after the
 # func --version check extracts its payload (unused in-process hosts and
-# non-.NET language workers are over 1 GB).
+# non-.NET language workers are over 1 GB). Chromium OS dependencies are baked
+# in so browser-test jobs can install Playwright browsers at runtime.
 RUN set -eux \
-    && mkdir -p /etc/apt/keyrings /usr/local/bin /ms-playwright /workspace \
+    && mkdir -p /etc/apt/keyrings /usr/local/bin /workspace \
     && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates gnupg \
     && gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.asc \
@@ -52,14 +51,41 @@ RUN set -eux \
         azure-cli \
         ca-certificates \
         curl \
+        fonts-freefont-ttf \
+        fonts-ipafont-gothic \
+        fonts-liberation \
+        fonts-noto-color-emoji \
+        fonts-tlwg-loma-otf \
+        fonts-unifont \
+        fonts-wqy-zenhei \
         gh \
         git \
         gnupg \
         jq \
         libasound2t64 \
+        libatk-bridge2.0-0t64 \
+        libatk1.0-0t64 \
+        libatspi2.0-0t64 \
+        libcairo2 \
+        libcups2t64 \
+        libdbus-1-3 \
+        libdrm2 \
+        libfontconfig1 \
+        libfreetype6 \
         libgbm1 \
+        libglib2.0-0t64 \
         libicu74 \
+        libnspr4 \
         libnss3 \
+        libpango-1.0-0 \
+        libx11-6 \
+        libxcb1 \
+        libxcomposite1 \
+        libxdamage1 \
+        libxext6 \
+        libxfixes3 \
+        libxkbcommon0 \
+        libxrandr2 \
         lsb-release \
         nodejs \
         python3 \
@@ -67,6 +93,9 @@ RUN set -eux \
         shellcheck \
         software-properties-common \
         unzip \
+        xfonts-cyrillic \
+        xfonts-scalable \
+        xvfb \
         xz-utils \
         zip \
     && add-apt-repository -y ppa:deadsnakes/ppa \
@@ -79,8 +108,6 @@ RUN set -eux \
     && npm install -g "pnpm@${PNPM_VERSION}" --ignore-scripts \
     && node /usr/lib/node_modules/pnpm/install.js \
     && npm install -g "azure-functions-core-tools@${FUNCTIONS_VERSION}" --ignore-scripts \
-    && npm install -g "playwright@${PLAYWRIGHT_VERSION}" --ignore-scripts \
-    && playwright install --with-deps --only-shell chromium \
     && rm -rf \
         /usr/local/go/api \
         /usr/local/go/doc \
@@ -111,7 +138,7 @@ RUN set -eux \
     && curl --version \
     && jq --version \
     && useradd --create-home --uid 1001 --shell /bin/bash runner \
-    && chown -R runner:runner /workspace /ms-playwright /home/runner
+    && chown -R runner:runner /workspace /home/runner
 
 USER runner
 WORKDIR /workspace

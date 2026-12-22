@@ -25,13 +25,4 @@ git --version >/dev/null
 curl --version >/dev/null
 jq --version >/dev/null
 
-chrome_bin="$(find /ms-playwright -type f \( -name chrome -o -name chrome-headless-shell -o -name headless_shell \) -perm -111 | sort | head -n 1)"
-[[ -n "$chrome_bin" ]] || { echo "Playwright Chromium binary not found under /ms-playwright" >&2; exit 1; }
-"$chrome_bin" --version
-if [[ "$(basename "$chrome_bin")" == "chrome" ]]; then
-  "$chrome_bin" --headless=new --no-sandbox --disable-gpu --dump-dom about:blank | grep -qi '<html'
-else
-  "$chrome_bin" --no-sandbox --disable-gpu --dump-dom about:blank | grep -qi '<html'
-fi
-
-echo "Workspace image smoke test passed: Node $(node --version), pnpm $(pnpm --version), .NET $dotnet_version, $go_version, Python $(python3.11 --version), Bicep $(bicep --version), Functions $(func --version), Chromium $("$chrome_bin" --version)."
+echo "Workspace image smoke test passed: Node $(node --version), pnpm $(pnpm --version), .NET $dotnet_version, $go_version, Python $(python3.11 --version), Bicep $(bicep --version), Functions $(func --version)."
