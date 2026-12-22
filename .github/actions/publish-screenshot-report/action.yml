@@ -45,12 +45,17 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        metadata_args=()
+        if [[ -f dist/.playwright/visual-diff/report-metadata.json ]]; then
+          metadata_args+=(--metadata dist/.playwright/visual-diff/report-metadata.json)
+        fi
         ./tools/shims/memwell screenshot-report build \
           --current dist/.playwright/screenshots \
           --diff-dir dist/.playwright/visual-diff \
           --results dist/.playwright/visual-diff/results.json \
           --app-dir dist/apps/screenshot-report/browser \
-          --output dist/screenshot-report/report
+          --output dist/screenshot-report/report \
+          "${metadata_args[@]}"
 
     - name: Assemble screenshot report site
       shell: bash

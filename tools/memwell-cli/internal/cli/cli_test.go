@@ -591,6 +591,8 @@ func TestScreenshotReportCommand(t *testing.T) {
 		{"screenshot-report"},
 		{"screenshot-report", "bogus"},
 		{"screenshot-report", "build", "unexpected"},
+		{"screenshot-report", "baseline", "unexpected"},
+		{"screenshot-report", "baseline", "--workflows", ","},
 		{"screenshot-report", "assemble"},
 		{"screenshot-report", "assemble", "--report", "r", "--output", "o", "--updated-at", "nope"},
 	} {
@@ -600,6 +602,16 @@ func TestScreenshotReportCommand(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	metadataFile := filepath.Join(root, "metadata.json")
+	metadata := `{
+		"baseline": {"label": "nightly run #10", "run": {"runId": 10, "commit": "base123"}},
+		"current": {"runId": 11, "commit": "head456", "branch": "feat/x", "pullRequest": 42},
+		"capture": {"status": "succeeded", "scope": "affected"},
+		"comparison": {"status": "compared", "complete": true}
+	}`
+	if err := os.WriteFile(metadataFile, []byte(metadata), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	reportDir := filepath.Join(root, "report")
 	rc, stdout, _ := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{
@@ -607,11 +619,32 @@ func TestScreenshotReportCommand(t *testing.T) {
 		"--current", filepath.Join(root, "missing-current"),
 		"--results", filepath.Join(root, "missing-results.json"),
 		"--output", reportDir,
+		"--metadata", metadataFile,
 	}); code != 0 {
 		t.Fatalf("build code = %d", code)
 	}
 	if !strings.Contains(stdout.String(), "Screenshot report manifest written") {
 		t.Fatalf("stdout = %q", stdout.String())
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(reportDir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(manifestBytes), `"commit": "head456"`) ||
+		!strings.Contains(string(manifestBytes), `"label": "nightly run #10"`) {
+		t.Fatalf("manifest missing metadata: %s", manifestBytes)
+	}
+
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"screenshot-report", "build",
+		"--output", filepath.Join(root, "missing-meta-report"),
+		"--metadata", filepath.Join(root, "missing-metadata.json"),
+	}); code != 1 {
+		t.Fatalf("missing metadata code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "no such file") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 
 	siteDir := filepath.Join(root, "site")
@@ -633,7 +666,7 @@ func TestScreenshotReportCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rc, _, stderr := newRunContext(t)
+	rc, _, stderr = newRunContext(t)
 	if code := Run(context.Background(), rc, []string{
 		"screenshot-report", "assemble",
 		"--report", filepath.Join(root, "missing-report"),

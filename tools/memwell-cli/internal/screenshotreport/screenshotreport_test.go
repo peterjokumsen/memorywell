@@ -549,3 +549,195 @@ func TestBuildWebReportWritesExpectedCoverageSeparately(t *testing.T) {
 		t.Fatal("manifest JSON missing expected coverage")
 	}
 }
+
+func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
+	expected := []ExpectedScenario{{
+		Platform: PlatformWeb,
+		App:      "web-shell",
+		Device:   "desktop-chrome",
+		State:    "ready",
+		Theme:    "light",
+	}}
+	cases := []struct {
+		name           string
+		files          map[string]bool
+		metadata       *ReportMetadata
+		wantBaseline   string
+		wantCapture    string
+		wantComplete   bool
+		wantComparison string
+		wantCompareAll bool
+	}{
+		{
+			name:  "valid baseline with current and previous run provenance",
+			files: map[string]bool{"web-shell/desktop-chrome/ready.png": true},
+			metadata: &ReportMetadata{
+				Baseline: &Baseline{
+					Label: "nightly-web-screenshots.yml run #100",
+					Run: &RunProvenance{
+						RunID:      100,
+						RunURL:     "https://github.com/org/repo/actions/runs/100",
+						Commit:     "base123",
+						Branch:     "main",
+						CapturedAt: "2026-12-21T03:00:00Z",
+						Status:     "succeeded",
+						Scope:      "full",
+					},
+				},
+				Current: &RunProvenance{
+					RunID:       101,
+					RunURL:      "https://github.com/org/repo/actions/runs/101",
+					Commit:      "head456",
+					Branch:      "feat/x",
+					PullRequest: 42,
+					CapturedAt:  "2026-12-22T03:00:00Z",
+					Status:      "succeeded",
+					Scope:       "affected",
+				},
+				Capture:    &CaptureInfo{Status: "succeeded", Scope: "affected"},
+				Comparison: &ComparisonInfo{Status: "compared", Complete: boolPointer(true)},
+			},
+			wantBaseline:   "nightly-web-screenshots.yml run #100",
+			wantCapture:    "succeeded",
+			wantComplete:   true,
+			wantComparison: "compared",
+			wantCompareAll: true,
+		},
+		{
+			name:  "first run awaiting baseline",
+			files: map[string]bool{"web-shell/desktop-chrome/ready.png": true},
+			metadata: &ReportMetadata{
+				Baseline: &Baseline{Label: baselineAwaitingLabel},
+				Current: &RunProvenance{
+					RunID:  101,
+					RunURL: "https://github.com/org/repo/actions/runs/101",
+					Commit: "head456",
+					Branch: "main",
+					Status: "succeeded",
+					Scope:  "full",
+				},
+				Capture:    &CaptureInfo{Status: "succeeded", Scope: "full"},
+				Comparison: &ComparisonInfo{Status: "awaiting-baseline", Complete: boolPointer(false)},
+			},
+			wantBaseline:   baselineAwaitingLabel,
+			wantCapture:    "succeeded",
+			wantComplete:   true,
+			wantComparison: "awaiting-baseline",
+		},
+		{
+			name:  "partial capture reports missing expected scenarios",
+			files: map[string]bool{"web-shell/desktop-chrome/ready.png": true},
+			metadata: &ReportMetadata{
+				Baseline:   &Baseline{Label: "nightly-web-screenshots.yml run #100"},
+				Capture:    &CaptureInfo{Status: "succeeded", Scope: "full"},
+				Comparison: &ComparisonInfo{Status: "compared", Complete: boolPointer(true)},
+				Current:    &RunProvenance{RunID: 101, Status: "succeeded", Scope: "full"},
+			},
+			wantBaseline:   "nightly-web-screenshots.yml run #100",
+			wantCapture:    "partial",
+			wantComplete:   false,
+			wantComparison: "compared",
+		},
+		{
+			name:  "failed capture with unavailable baseline",
+			files: map[string]bool{},
+			metadata: &ReportMetadata{
+				Baseline:   &Baseline{Label: baselineUnavailableLabel},
+				Capture:    &CaptureInfo{Status: "failed", Scope: "full"},
+				Comparison: &ComparisonInfo{Status: "unavailable", Complete: boolPointer(false)},
+				Current:    &RunProvenance{RunID: 101, Status: "failed", Scope: "full"},
+			},
+			wantBaseline:   baselineUnavailableLabel,
+			wantCapture:    "failed",
+			wantComplete:   false,
+			wantComparison: "unavailable",
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			current := filepath.Join(root, "current")
+			for relative := range test.files {
+				writePNG(t, filepath.Join(current, filepath.FromSlash(relative)), testWhite)
+			}
+			if test.name == "partial capture reports missing expected scenarios" {
+				expected = []ExpectedScenario{
+					{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "ready", Theme: "light"},
+					{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "missing", Theme: "light"},
+				}
+			}
+			manifest, err := BuildWebReport(BuildOptions{
+				Current:     current,
+				Output:      filepath.Join(root, "report"),
+				Expected:    expected,
+				Metadata:    test.metadata,
+				GeneratedAt: time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if manifest.Baseline == nil || manifest.Baseline.Label != test.wantBaseline {
+				t.Fatalf("baseline = %+v", manifest.Baseline)
+			}
+			if manifest.Capture == nil || manifest.Capture.Status != test.wantCapture ||
+				manifest.Capture.Complete == nil || *manifest.Capture.Complete != test.wantComplete {
+				t.Fatalf("capture = %+v", manifest.Capture)
+			}
+			if manifest.Comparison == nil || manifest.Comparison.Status != test.wantComparison {
+				t.Fatalf("comparison = %+v", manifest.Comparison)
+			}
+			if test.wantCompareAll {
+				if manifest.Current == nil || manifest.Current.Commit != "head456" ||
+					manifest.Current.PullRequest != 42 ||
+					manifest.Baseline.Run == nil || manifest.Baseline.Run.Commit != "base123" {
+					t.Fatalf("provenance missing: current=%+v baseline=%+v", manifest.Current, manifest.Baseline)
+				}
+				if len(manifest.Capture.Apps) != 1 || manifest.Capture.Apps[0] != "web-shell" {
+					t.Fatalf("capture apps = %+v", manifest.Capture.Apps)
+				}
+			}
+			raw, err := os.ReadFile(filepath.Join(root, "report", ManifestFileName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(raw)
+			if !strings.Contains(text, `"capture"`) || !strings.Contains(text, `"comparison"`) {
+				t.Fatalf("metadata missing from manifest: %s", text)
+			}
+		})
+	}
+}
+
+func TestLoadReportMetadata(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "metadata.json")
+	data := `{
+		"baseline": {"label": "nightly run #1", "run": {"runId": 1, "commit": "abc"}},
+		"current": {"runId": 2, "pullRequest": 9},
+		"capture": {"status": "partial", "scope": "affected"},
+		"comparison": {"status": "unavailable", "complete": false}
+	}`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := LoadReportMetadata(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.Baseline == nil || metadata.Baseline.Run == nil || metadata.Baseline.Run.Commit != "abc" ||
+		metadata.Current == nil || metadata.Current.PullRequest != 9 ||
+		metadata.Capture == nil || metadata.Capture.Status != "partial" ||
+		metadata.Comparison == nil || metadata.Comparison.Status != "unavailable" {
+		t.Fatalf("metadata = %+v", metadata)
+	}
+	if _, err := LoadReportMetadata(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Fatal("expected missing metadata error")
+	}
+	if err := os.WriteFile(path, []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadReportMetadata(path); err == nil {
+		t.Fatal("expected invalid metadata error")
+	}
+}
+
+func boolPointer(value bool) *bool { return &value }

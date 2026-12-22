@@ -208,6 +208,61 @@ describe('validateManifest', () => {
     }
   });
 
+  it('validates first-run, partial/failed captures and unavailable baseline provenance fixtures', () => {
+    const shared = {
+      ...makeManifest([makeEntry()]),
+      current: {
+        runId: 101,
+        runUrl: 'https://github.com/org/repo/actions/runs/101',
+        commit: 'head456',
+        branch: 'feat/x',
+        pullRequest: 42,
+        capturedAt: '2026-12-22T03:00:00Z',
+        status: 'succeeded',
+        scope: 'affected',
+      },
+      capture: { status: 'partial', scope: 'affected', complete: false, apps: ['web-dashboard'] },
+      comparison: { status: 'compared', complete: true },
+    };
+    const valid = validateManifest({
+      ...shared,
+      baseline: {
+        label: 'nightly-web-screenshots.yml run #100',
+        run: {
+          runId: 100,
+          runUrl: 'https://github.com/org/repo/actions/runs/100',
+          commit: 'base123',
+          branch: 'main',
+          capturedAt: '2026-12-21T03:00:00Z',
+          status: 'succeeded',
+          scope: 'full',
+        },
+      },
+    });
+    expect(valid.valid).toBe(true);
+    expect(valid.manifest?.current?.pullRequest).toBe(42);
+    expect(valid.manifest?.baseline?.run?.commit).toBe('base123');
+
+    const firstRun = validateManifest({
+      ...makeManifest([]),
+      baseline: { label: 'none (first run - no baseline yet)' },
+      current: shared.current,
+      capture: { status: 'succeeded', scope: 'full', complete: true },
+      comparison: { status: 'awaiting-baseline', complete: false },
+    });
+    expect(firstRun.valid).toBe(true);
+
+    const failed = validateManifest({
+      ...makeManifest([]),
+      baseline: { label: 'unavailable (baseline artifact missing or expired)' },
+      current: { ...shared.current, status: 'failed' },
+      capture: { status: 'failed', scope: 'full', complete: false },
+      comparison: { status: 'unavailable', complete: false },
+    });
+    expect(failed.valid).toBe(true);
+    expect(failed.summary.total).toBe(0);
+  });
+
   it('validates optional expected coverage metadata separately from entries and summary', () => {
     const scenarios = [
       {

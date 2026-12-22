@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -518,6 +519,7 @@ Commands:
   visual-diff compare  Compare screenshot directories and render an HTML diff report
   visual-diff summary  Append a visual diff summary from results JSON
   screenshot-report build  Build a generic manifest and assets from screenshots
+  screenshot-report baseline  Select and download a baseline screenshot artifact
   screenshot-report assemble  Assemble a Pages site snapshot with report pruning
   version         Print the version
   help            Show this help
@@ -800,16 +802,18 @@ func visualDiffSummaryCommand(rc *RunContext, args []string) int {
 
 func screenshotReportCommand(rc *RunContext, args []string) int {
 	if len(args) == 0 {
-		rc.Logger.Error("Usage: memwell screenshot-report build|assemble [options]")
+		rc.Logger.Error("Usage: memwell screenshot-report build|baseline|assemble [options]")
 		return 2
 	}
 	switch args[0] {
 	case "build":
 		return screenshotReportBuildCommand(rc, args[1:])
+	case "baseline":
+		return screenshotReportBaselineCommand(rc, args[1:])
 	case "assemble":
 		return screenshotReportAssembleCommand(rc, args[1:])
 	default:
-		rc.Logger.Error("Usage: memwell screenshot-report build|assemble [options]")
+		rc.Logger.Error("Usage: memwell screenshot-report build|baseline|assemble [options]")
 		return 2
 	}
 }
@@ -823,12 +827,22 @@ func screenshotReportBuildCommand(rc *RunContext, args []string) int {
 	appDir := fs.String("app-dir", "", "built screenshot report app directory")
 	output := fs.String("output", "dist/screenshot-report/report", "report output directory")
 	baselineLabel := fs.String("baseline-label", "", "human-readable baseline description")
+	metadataFile := fs.String("metadata", "", "optional report provenance metadata JSON")
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
 	}
 	if fs.NArg() != 0 {
 		rc.Logger.Error("screenshot-report build does not accept positional arguments")
 		return 2
+	}
+	var metadata *screenshotreport.ReportMetadata
+	if *metadataFile != "" {
+		loaded, err := screenshotreport.LoadReportMetadata(*metadataFile)
+		if err != nil {
+			rc.Logger.Error(err.Error())
+			return 1
+		}
+		metadata = loaded
 	}
 	if _, err := screenshotreport.BuildWebReport(screenshotreport.BuildOptions{
 		Current:       *current,
@@ -837,12 +851,76 @@ func screenshotReportBuildCommand(rc *RunContext, args []string) int {
 		AppDir:        *appDir,
 		Output:        *output,
 		BaselineLabel: *baselineLabel,
+		Metadata:      metadata,
 		Out:           rc.Stdout,
 	}); err != nil {
 		rc.Logger.Error(err.Error())
 		return 1
 	}
 	return 0
+}
+
+func screenshotReportBaselineCommand(rc *RunContext, args []string) int {
+	fs := flag.NewFlagSet("screenshot-report baseline", flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	workflows := fs.String("workflows", "nightly-web-screenshots.yml,ci.yml", "comma-separated workflows to inspect")
+	branch := fs.String("branch", "main", "baseline branch")
+	artifact := fs.String("artifact", "web-screenshots", "artifact name containing screenshots")
+	destination := fs.String("destination", "dist/.playwright/baseline-screenshots", "baseline destination directory")
+	repository := fs.String("repository", os.Getenv("GITHUB_REPOSITORY"), "owner/repo used for GitHub API requests")
+	excludeRunID := fs.Int64("exclude-run-id", envInt64("GITHUB_RUN_ID"), "current run ID to skip")
+	maxRuns := fs.Int("max-runs", 30, "maximum completed runs to inspect per workflow")
+	outputJSON := fs.String("output-json", "", "write baseline selection JSON to this file")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		rc.Logger.Error("screenshot-report baseline does not accept positional arguments")
+		return 2
+	}
+	var workflowList []string
+	for _, value := range strings.Split(*workflows, ",") {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			workflowList = append(workflowList, trimmed)
+		}
+	}
+	if len(workflowList) == 0 {
+		rc.Logger.Error("screenshot-report baseline requires at least one --workflows entry")
+		return 2
+	}
+	selection, err := screenshotreport.SelectBaseline(context.Background(), screenshotreport.BaselineOptions{
+		Workflows:    workflowList,
+		Branch:       *branch,
+		ArtifactName: *artifact,
+		Destination:  *destination,
+		Repository:   *repository,
+		ExcludeRunID: *excludeRunID,
+		MaxRuns:      *maxRuns,
+	})
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	if *outputJSON != "" {
+		if err := screenshotreport.WriteBaselineSelection(*outputJSON, selection); err != nil {
+			rc.Logger.Error(err.Error())
+			return 1
+		}
+	}
+	fmt.Fprintf(rc.Stdout, "Baseline screenshots: %s (%s)\n", selection.Label, selection.Status)
+	return 0
+}
+
+func envInt64(name string) int64 {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return 0
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return parsed
 }
 
 func screenshotReportAssembleCommand(rc *RunContext, args []string) int {

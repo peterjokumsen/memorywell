@@ -10,11 +10,43 @@ inputs:
     description: Directory to extract baseline screenshots into
     required: false
     default: dist/.playwright/baseline-screenshots
+  workflows:
+    description: Comma-separated workflow files eligible to provide a baseline
+    required: false
+    default: nightly-web-screenshots.yml,ci.yml
+  branch:
+    description: Branch whose successful runs may provide a baseline
+    required: false
+    default: main
 
 outputs:
+  status:
+    description: Baseline selection status (available, awaiting-baseline or unavailable)
+    value: ${{ steps.fetch.outputs.status }}
   source:
-    description: Human-readable label for the baseline run (or "none ...")
+    description: Human-readable baseline label
     value: ${{ steps.fetch.outputs.source }}
+  reason:
+    description: Machine-readable reason for the baseline status
+    value: ${{ steps.fetch.outputs.reason }}
+  metadata:
+    description: Path to the baseline selection JSON metadata
+    value: ${{ steps.fetch.outputs.metadata }}
+  run-id:
+    description: Selected baseline workflow run ID when available
+    value: ${{ steps.fetch.outputs.run-id }}
+  run-url:
+    description: Selected baseline workflow run URL when available
+    value: ${{ steps.fetch.outputs.run-url }}
+  commit:
+    description: Selected baseline commit SHA when available
+    value: ${{ steps.fetch.outputs.commit }}
+  branch:
+    description: Selected baseline branch when available
+    value: ${{ steps.fetch.outputs.branch }}
+  captured-at:
+    description: Selected baseline capture timestamp when available
+    value: ${{ steps.fetch.outputs.captured-at }}
 
 runs:
   using: composite
@@ -26,43 +58,43 @@ runs:
         GH_TOKEN: ${{ github.token }}
         DEST: ${{ inputs.destination }}
         ARTIFACT: ${{ inputs.artifact-name }}
+        WORKFLOWS: ${{ inputs.workflows }}
+        BRANCH: ${{ inputs.branch }}
+        REPOSITORY: ${{ github.repository }}
+        CURRENT_RUN_ID: ${{ github.run_id }}
       run: |
         set -euo pipefail
         rm -rf "$DEST"
-        mkdir -p "$DEST"
-        source="none (no successful baseline run found)"
-        found=0
-        if command -v gh >/dev/null 2>&1; then
-          for workflow in nightly-web-screenshots.yml ci.yml; do
-            runs="$(gh run list --workflow="$workflow" --branch main --status completed --limit 30 \
-              --json databaseId,conclusion,createdAt \
-              --jq '.[] | select(.conclusion == "success") | [.databaseId, .createdAt] | @tsv' \
-              2>/dev/null | sort -k2,2r | cut -f1 || true)"
-            while IFS= read -r run_id; do
-              [ -n "$run_id" ] || continue
-              if [ "$run_id" = "${GITHUB_RUN_ID:-}" ]; then
-                continue
-              fi
-              TMP_DIR="${RUNNER_TEMP:-/tmp}/screenshot-baseline-${run_id}"
-              rm -rf "$TMP_DIR"
-              if gh run download "$run_id" --name "$ARTIFACT" --dir "$TMP_DIR" >/dev/null 2>&1; then
-                png_count="$(find "$TMP_DIR" -type f -name '*.png' | wc -l | tr -d ' ')"
-                if [ "$png_count" -gt 0 ]; then
-                  rm -rf "$DEST"
-                  mkdir -p "$DEST"
-                  cp -R "$TMP_DIR"/. "$DEST"/
-                  source="${workflow} run #${run_id}"
-                  found=1
-                  rm -rf "$TMP_DIR"
-                  break
-                fi
-              fi
-              rm -rf "$TMP_DIR"
-            done <<< "$runs"
-            if [ "$found" -eq 1 ]; then
-              break
-            fi
-          done
+        result="${RUNNER_TEMP:-/tmp}/screenshot-baseline-${CURRENT_RUN_ID:-current}.json"
+        rm -f "$result"
+        if ! ./tools/shims/memwell screenshot-report baseline \
+          --workflows "$WORKFLOWS" \
+          --branch "$BRANCH" \
+          --artifact "$ARTIFACT" \
+          --destination "$DEST" \
+          --repository "$REPOSITORY" \
+          --exclude-run-id "${CURRENT_RUN_ID:-0}" \
+          --output-json "$result"; then
+          printf '{"status":"unavailable","label":"unavailable (baseline selection failed)","reason":"selection-error"}\n' > "$result"
         fi
-        echo "source=$source" >> "$GITHUB_OUTPUT"
+        status="$(jq -r '.status // "unavailable"' "$result")"
+        source="$(jq -r '.label // "unavailable (baseline selection failed)"' "$result")"
+        reason="$(jq -r '.reason // ""' "$result")"
+        run_id="$(jq -r '.run.runId // ""' "$result")"
+        run_url="$(jq -r '.run.runUrl // ""' "$result")"
+        commit="$(jq -r '.run.commit // ""' "$result")"
+        branch="$(jq -r '.run.branch // ""' "$result")"
+        captured_at="$(jq -r '.run.capturedAt // ""' "$result")"
+        {
+          echo "status=$status"
+          echo "source=$source"
+          echo "reason=$reason"
+          echo "metadata=$result"
+          echo "run-id=$run_id"
+          echo "run-url=$run_url"
+          echo "commit=$commit"
+          echo "branch=$branch"
+          echo "captured-at=$captured_at"
+        } >> "$GITHUB_OUTPUT"
+        echo "Baseline status: $status ($reason)"
         echo "Baseline screenshots: $source"

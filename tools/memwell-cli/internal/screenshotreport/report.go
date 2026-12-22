@@ -36,6 +36,7 @@ type BuildOptions struct {
 	Capture       *CaptureInfo
 	Comparison    *ComparisonInfo
 	Expected      []ExpectedScenario
+	Metadata      *ReportMetadata
 }
 
 type screenshotFile struct {
@@ -92,24 +93,49 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 	if generatedAt.IsZero() {
 		generatedAt = time.Now().UTC()
 	}
-	baselineLabel := opts.BaselineLabel
-	if baselineLabel == "" && results != nil {
+	expected := opts.Expected
+	if expected == nil {
+		expected = DefaultWebExpectedCoverage()
+	}
+	metadata := opts.Metadata
+	currentRun := opts.CurrentRun
+	capture := opts.Capture
+	comparison := opts.Comparison
+	if metadata != nil {
+		if currentRun == nil {
+			currentRun = metadata.Current
+		}
+		if capture == nil {
+			capture = metadata.Capture
+		}
+		if comparison == nil {
+			comparison = metadata.Comparison
+		}
+	}
+	if capture != nil {
+		capture = normalizeCaptureInfo(capture, expected, currentFiles)
+	}
+	var baselineLabel string
+	var baselineRun *RunProvenance
+	if metadata != nil && metadata.Baseline != nil {
+		baselineLabel = metadata.Baseline.Label
+		baselineRun = metadata.Baseline.Run
+	}
+	if opts.BaselineLabel != "" {
+		baselineLabel = opts.BaselineLabel
+	} else if baselineLabel == "" && results != nil {
 		baselineLabel = results.Baseline.Label
 	}
 	if baselineLabel == "" {
 		baselineLabel = "none (no baseline found)"
 	}
-	expected := opts.Expected
-	if expected == nil {
-		expected = DefaultWebExpectedCoverage()
-	}
 	manifest := Manifest{
 		SchemaVersion: SchemaVersion,
 		GeneratedAt:   generatedAt.UTC().Format(time.RFC3339),
-		Baseline:      &Baseline{Label: baselineLabel},
-		Current:       opts.CurrentRun,
-		Capture:       opts.Capture,
-		Comparison:    opts.Comparison,
+		Baseline:      &Baseline{Label: baselineLabel, Run: baselineRun},
+		Current:       currentRun,
+		Capture:       capture,
+		Comparison:    comparison,
 		Expected:      expected,
 		Summary:       SummaryForEntries(entries),
 		Entries:       entries,
@@ -364,6 +390,72 @@ func copyResultAsset(outputDir, resultsDir, relative, category string, file scre
 		return "", err
 	}
 	return asset, nil
+}
+
+func scenarioRequiresCapture(scenario ExpectedScenario) bool {
+	switch scenario.Outcome {
+	case "not-applicable", "unsupported", "not-run", "unknown":
+		return false
+	default:
+		return true
+	}
+}
+
+func normalizeCaptureInfo(
+	capture *CaptureInfo,
+	expected []ExpectedScenario,
+	files map[string]screenshotFile,
+) *CaptureInfo {
+	result := *capture
+	if capture.Apps != nil {
+		result.Apps = append([]string(nil), capture.Apps...)
+	}
+	if result.Scope == "" {
+		result.Scope = "unknown"
+	}
+	if result.Status == "" {
+		result.Status = "unknown"
+	}
+	actualApps := map[string]bool{}
+	actualKeys := map[string]bool{}
+	for _, file := range files {
+		actualApps[file.app] = true
+		actualKeys[file.app+"/"+file.device+"/"+file.state] = true
+	}
+	if len(result.Apps) == 0 {
+		result.Apps = sortedKeys(actualApps)
+	}
+	if result.Complete != nil {
+		if result.Status == "succeeded" && !*result.Complete {
+			result.Status = "partial"
+		}
+		return &result
+	}
+	appFilter := map[string]bool{}
+	for _, app := range result.Apps {
+		appFilter[app] = true
+	}
+	missing := 0
+	for _, scenario := range expected {
+		if !scenarioRequiresCapture(scenario) {
+			continue
+		}
+		if result.Scope == "affected" && !appFilter[scenario.App] {
+			continue
+		}
+		if !actualKeys[scenario.App+"/"+scenario.Device+"/"+scenario.State] {
+			missing++
+		}
+	}
+	if result.Status == "unknown" {
+		return &result
+	}
+	complete := result.Status == "succeeded" && missing == 0
+	if result.Status == "succeeded" && !complete {
+		result.Status = "partial"
+	}
+	result.Complete = &complete
+	return &result
 }
 
 func copyTree(source, target string) error {
