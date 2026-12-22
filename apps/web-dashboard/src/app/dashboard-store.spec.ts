@@ -291,6 +291,7 @@ describe('DashboardStore', () => {
     expect(store.recentMemories()).toHaveLength(6);
     expect(store.hasMore()).toBe(false);
   });
+
   it('toggles memory privacy for owners and updates the visible list', async () => {
     api.updateMemoryPrivacy.mockResolvedValue({ ...memory, isPrivate: true });
     await store.loadHousehold('h1');
