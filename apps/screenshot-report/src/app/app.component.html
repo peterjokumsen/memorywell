@@ -7,8 +7,8 @@
         <p class="baseline">Baseline: {{ baseline.label }}</p>
       }
     </div>
-    <div class="report-theme" role="group" aria-labelledby="report-theme-label">
-      <span id="report-theme-label" class="report-theme-label">Report theme</span>
+    <fieldset class="report-theme" aria-labelledby="report-theme-label">
+      <legend id="report-theme-label" class="report-theme-label">Report theme</legend>
       <div class="report-theme-options">
         @for (preference of themePreferences; track preference) {
           <button
@@ -23,7 +23,7 @@
           </button>
         }
       </div>
-    </div>
+    </fieldset>
     @if (manifest()) {
       <fieldset class="summary" aria-label="Screenshot summary filters">
         <button
