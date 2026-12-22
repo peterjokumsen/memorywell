@@ -1,3 +1,18 @@
+## 0.1.7 (2026-12-22)
+
+### 🚀 Features
+
+- **api:** add household-scoped memories query ([#290](https://github.com/peterjokumsen/memorywell/pull/290))
+- **web:** enforce role and privacy visibility for memories ([#289](https://github.com/peterjokumsen/memorywell/pull/289), [#129](https://github.com/peterjokumsen/memorywell/issues/129))
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-domain to 0.1.4
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.6 (2026-12-22)
 
 ### 🚀 Features
