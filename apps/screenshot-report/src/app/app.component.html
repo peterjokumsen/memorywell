@@ -217,6 +217,20 @@
     </section>
   } @else {
     <section class="filters" aria-label="Screenshot filters">
+      <fieldset class="view-switcher" aria-label="Report view">
+        @for (view of reportViews; track view) {
+          <button
+            type="button"
+            class="reset-button"
+            [class.is-active]="reportView() === view"
+            [attr.aria-pressed]="reportView() === view"
+            [attr.data-testid]="'view-' + view"
+            (click)="updateView(view)"
+          >
+            {{ viewLabel(view) }}
+          </button>
+        }
+      </fieldset>
       <div class="filter-grid">
         <label class="filter-field">
           <span>Platform</span>
@@ -319,7 +333,7 @@
       </div>
       <div class="filter-actions">
         <p class="result-count" aria-live="polite">
-          Showing {{ formatInteger(visibleEntries().length) }} of
+          Showing {{ formatInteger(displayedCount()) }} of
           {{ formatInteger(entries().length) }} screenshots
         </p>
         <div class="filter-buttons">
@@ -341,12 +355,6 @@
           </button>
         </div>
       </div>
-      @if (reportView() !== 'gallery') {
-        <output class="view-note">
-          The {{ reportView() }} view is requested in this URL; this report build only renders the
-          Gallery view.
-        </output>
-      }
       <p class="url-mutability-note">
         <strong>Latest report link — mutable:</strong> copied links point at the latest published
         report for this path and are not an immutable historical snapshot. Current run context:
@@ -362,8 +370,90 @@
       }
     </section>
 
-    @if (groups().length === 0) {
-      <p class="state-message">No screenshots match the current filters.</p>
+    @if (reportView() === 'matrix') {
+      @if (matrixGroups().length === 0) {
+        <p class="state-message">No screenshots or expected coverage match the current filters.</p>
+      } @else {
+        <div class="report-groups">
+          @for (group of matrixGroups(); track group.platform + '/' + group.app) {
+            <section
+              class="report-group matrix-group"
+              [attr.data-platform]="group.platform"
+              [attr.data-app]="group.app"
+            >
+              <header class="group-header">
+                <h2>{{ group.app }}</h2>
+                <span class="platform-chip">{{ group.platform }}</span>
+              </header>
+              <section
+                class="matrix-scroll"
+                [attr.aria-label]="'Comparison matrix for ' + group.app"
+              >
+                <table class="matrix-table">
+                  <caption class="matrix-caption">
+                    {{
+                      group.app
+                    }}
+                    comparison matrix by state and device
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">State</th>
+                      @for (device of group.devices; track device) {
+                        <th scope="col">{{ device }}</th>
+                      }
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (row of group.rows; track row.state) {
+                      <tr>
+                        <th scope="row">
+                          <span class="matrix-state">{{ row.state }}</span>
+                          <span class="theme-chip">{{ row.theme }}</span>
+                        </th>
+                        @for (cell of row.cells; track cell.key) {
+                          <td>
+                            @if (cell.entry; as entry) {
+                              <button
+                                type="button"
+                                [class]="'matrix-cell status-badge ' + cell.cssClass"
+                                [attr.aria-label]="
+                                  'Open ' +
+                                  entry.state +
+                                  ' on ' +
+                                  cell.device +
+                                  ' (' +
+                                  cell.label +
+                                  ')'
+                                "
+                                (click)="openEntry(entry)"
+                              >
+                                {{ cell.label }}
+                              </button>
+                            } @else {
+                              <span [class]="'matrix-cell matrix-cell--static ' + cell.cssClass">
+                                {{ cell.label }}
+                              </span>
+                            }
+                          </td>
+                        }
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </section>
+            </section>
+          }
+        </div>
+      }
+    } @else if (groups().length === 0) {
+      <p class="state-message">
+        {{
+          reportView() === 'changes'
+            ? 'No changed, new or removed screenshots match the current filters.'
+            : 'No screenshots match the current filters.'
+        }}
+      </p>
     } @else {
       <div class="report-groups">
         @for (group of groups(); track group.platform + '/' + group.app + '/' + group.device) {
@@ -508,7 +598,7 @@
               Previous
             </button>
             <span class="viewer-position" aria-live="polite">
-              {{ viewerIndex() + 1 }} / {{ visibleEntries().length }}
+              {{ viewerIndex() + 1 }} / {{ viewerEntries().length }}
             </span>
             <button
               type="button"

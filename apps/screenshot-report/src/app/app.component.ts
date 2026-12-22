@@ -29,6 +29,7 @@ import {
   type ReportFilters,
   type StatusFilter,
 } from './report-filters';
+import { buildMatrixGroups, isMatrixSuitable, type MatrixGroup } from './report-matrix';
 import {
   REPORT_SORT_OPTIONS,
   metricLabel,
@@ -69,6 +70,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
   readonly allFilter = ALL_FILTER;
   readonly viewerModes = VIEWER_MODES;
+  readonly reportViews = REPORT_VIEWS;
   readonly sortOptions = REPORT_SORT_OPTIONS;
   readonly safeRunUrl = safeRunUrl;
   readonly displayRunValue = displayRunValue;
@@ -102,18 +104,33 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly options = computed(() => filterOptions(this.entries()));
   readonly filteredEntries = computed(() => filterEntries(this.entries(), this.filters()));
   readonly visibleEntries = computed(() => sortEntries(this.filteredEntries(), this.sortKey()));
+  readonly listEntries = computed(() =>
+    this.reportView() === 'changes'
+      ? this.visibleEntries().filter((entry) => entry.status !== 'unchanged')
+      : this.visibleEntries(),
+  );
+  readonly displayedCount = computed(() => this.listEntries().length);
   readonly groups = computed(() =>
     this.sortKey() === 'default'
-      ? groupEntries(this.visibleEntries())
-      : groupEntriesInOrder(this.visibleEntries()),
+      ? groupEntries(this.listEntries())
+      : groupEntriesInOrder(this.listEntries()),
+  );
+  readonly matrixGroups = computed<MatrixGroup[]>(() => {
+    const manifest = this.manifest();
+    return manifest ? buildMatrixGroups(manifest, this.filters()) : [];
+  });
+  readonly viewerEntries = computed(() =>
+    this.reportView() === 'changes'
+      ? this.visibleEntries().filter((entry) => entry.status !== 'unchanged')
+      : this.visibleEntries(),
   );
   readonly hasActiveFilters = computed(() => hasActiveFilters(this.filters()));
   readonly viewerIndex = computed(() => {
     const entry = this.viewerEntry();
     if (!entry) return -1;
-    return this.visibleEntries().findIndex((candidate) => this.sameEntry(candidate, entry));
+    return this.viewerEntries().findIndex((candidate) => this.sameEntry(candidate, entry));
   });
-  readonly canNavigate = computed(() => this.visibleEntries().length > 1);
+  readonly canNavigate = computed(() => this.viewerEntries().length > 1);
   readonly viewerTransform = computed(
     () => `translate(${this.pan().x}px, ${this.pan().y}px) scale(${this.zoom()})`,
   );
@@ -202,6 +219,17 @@ export class AppComponent implements OnInit, OnDestroy {
     this.syncUrl('push');
   }
 
+  viewLabel(view: ReportView): string {
+    switch (view) {
+      case 'matrix':
+        return 'Matrix';
+      case 'gallery':
+        return 'Gallery';
+      case 'changes':
+        return 'Changes';
+    }
+  }
+
   toggleStatusFilter(status: ScreenshotStatus): void {
     this.filters.update((current) => ({
       ...current,
@@ -248,7 +276,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   stepViewer(delta: number): void {
-    const entries = this.visibleEntries();
+    const entries = this.viewerEntries();
     if (entries.length < 2) return;
     const current = this.viewerEntry();
     const currentIndex = current
@@ -549,14 +577,14 @@ export class AppComponent implements OnInit, OnDestroy {
   private buildShareableUrl(includeScreenshot: boolean): string {
     if (typeof window === 'undefined') return '';
     const url = new URL(window.location.href);
-    url.search = serializeReportUrlState(this.urlSnapshot(includeScreenshot));
+    url.search = serializeReportUrlState(this.urlSnapshot(includeScreenshot), this.defaultView());
     url.hash = '';
     return url.toString();
   }
 
   private syncUrl(mode: 'push' | 'replace'): void {
     if (typeof window === 'undefined' || typeof window.history?.pushState !== 'function') return;
-    const search = serializeReportUrlState(this.urlSnapshot(true));
+    const search = serializeReportUrlState(this.urlSnapshot(true), this.defaultView());
     if (window.location.search === search) return;
     const url = new URL(window.location.href);
     url.search = search;
@@ -570,20 +598,25 @@ export class AppComponent implements OnInit, OnDestroy {
     this.urlNotices.set([]);
   }
 
+  private defaultView(): ReportView {
+    return isMatrixSuitable(this.manifest()) ? 'matrix' : 'gallery';
+  }
+
   private restoreFromLocation(): void {
     if (typeof window === 'undefined') return;
+    const hasViewParam = new URLSearchParams(window.location.search).has('view');
     const parsed = parseReportUrlState(window.location.search, {
       entries: this.entries(),
       options: this.options(),
     });
     this.filters.set(parsed.filters);
     this.sortKey.set(parsed.sortKey);
-    this.reportView.set(parsed.view);
+    this.reportView.set(hasViewParam ? parsed.view : this.defaultView());
     const notices = [...parsed.notices];
     if (parsed.screenshotEntry) {
       const selected = parsed.screenshotEntry;
-      if (!this.visibleEntries().some((entry) => this.sameEntry(entry, selected))) {
-        notices.push('Linked screenshot is hidden by the active filters.');
+      if (!this.viewerEntries().some((entry) => this.sameEntry(entry, selected))) {
+        notices.push('Linked screenshot is hidden by the active filters or view.');
       }
       let mode = parsed.viewerMode ?? undefined;
       if (parsed.viewerMode && !this.isModeAvailable(selected, parsed.viewerMode)) {

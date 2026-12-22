@@ -91,6 +91,17 @@ describe('report URL state', () => {
     expect(parsed.viewerMode).toBe('overlay');
     expect(parsed.screenshot).toEqual(snapshot.screenshot);
     expect(parsed.screenshotEntry).toBe(weirdEntry);
+
+    const galleryForMatrixDefault = serializeReportUrlState(
+      { ...snapshot, view: 'gallery', screenshot: null, viewerMode: null },
+      'matrix',
+    );
+    expect(galleryForMatrixDefault).toContain('view=gallery');
+    const matrixForMatrixDefault = serializeReportUrlState(
+      { ...snapshot, view: 'matrix', screenshot: null, viewerMode: null },
+      'matrix',
+    );
+    expect(matrixForMatrixDefault).not.toContain('view=');
   });
 
   it('restores legacy filter-only links and ignores unknown query fields', () => {
