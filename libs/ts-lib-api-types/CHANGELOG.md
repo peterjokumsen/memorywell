@@ -1,3 +1,13 @@
+## 0.1.2 (2026-12-22)
+
+### 🚀 Features
+
+- **api:** add household-scoped memories query ([#290](https://github.com/peterjokumsen/memorywell/pull/290))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.1 (2026-12-21)
 
 This was a version bump only for @memorywell/ts-lib-api-types to align it with other projects, there were no code changes.

@@ -1,3 +1,13 @@
+## 0.1.4 (2026-12-22)
+
+### 🚀 Features
+
+- **web:** enforce role and privacy visibility for memories ([#289](https://github.com/peterjokumsen/memorywell/pull/289), [#129](https://github.com/peterjokumsen/memorywell/issues/129))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.3 (2026-12-21)
 
 ### 🩹 Fixes
