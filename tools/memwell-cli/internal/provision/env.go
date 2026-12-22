@@ -12,6 +12,17 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
 )
 
+const (
+	paramPrivateEndpointsSubnetID   = "foundation.privateEndpointsSubnetId"
+	paramCoreFunctionsSubnetID      = "foundation.coreFunctionsSubnetId"
+	paramBffFunctionsSubnetID       = "foundation.bffFunctionsSubnetId"
+	paramServiceBusPrivateDnsZoneID = "foundation.serviceBusPrivateDnsZoneId"
+	paramContainerAppsSubnetID      = "foundation.containerAppsSubnetId"
+	paramCosmosPrivateDnsZoneID     = "foundation.cosmosPrivateDnsZoneId"
+	paramPostgresPrivateDnsZoneID   = "foundation.postgresPrivateDnsZoneId"
+	paramKeyVaultPrivateDnsZoneID   = "foundation.keyVaultPrivateDnsZoneId"
+)
+
 // ensureResourceGroup reports the group state and creates it when absent.
 func (o *Options) ensureResourceGroup(ctx context.Context) (string, int) {
 	cfg := o.Config
@@ -167,8 +178,8 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	if opts.Action == actionWhatIf {
 		if missing := opts.missingWhatIfOutputs(outputs, []string{
 			outputFoundationIdentityPrincipalID,
-			"foundation.privateEndpointsSubnetId",
-			"foundation.cosmosPrivateDnsZoneId",
+			paramPrivateEndpointsSubnetID,
+			paramCosmosPrivateDnsZoneID,
 		}); len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
 		}
@@ -200,10 +211,10 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
 		"ghcrTokenSecretName="+cfg.GHCRTokenSecretName,
 		"ghcrToken="+cfg.GHCRToken,
-		"privateEndpointsSubnetId="+outputs.GetString("foundation.privateEndpointsSubnetId"),
-		"cosmosPrivateDnsZoneId="+outputs.GetString("foundation.cosmosPrivateDnsZoneId"),
-		"postgresPrivateDnsZoneId="+outputs.GetString("foundation.postgresPrivateDnsZoneId"),
-		"keyVaultPrivateDnsZoneId="+outputs.GetString("foundation.keyVaultPrivateDnsZoneId"),
+		"privateEndpointsSubnetId="+outputs.GetString(paramPrivateEndpointsSubnetID),
+		"cosmosPrivateDnsZoneId="+outputs.GetString(paramCosmosPrivateDnsZoneID),
+		"postgresPrivateDnsZoneId="+outputs.GetString(paramPostgresPrivateDnsZoneID),
+		"keyVaultPrivateDnsZoneId="+outputs.GetString(paramKeyVaultPrivateDnsZoneID),
 		fmt.Sprintf("disableCosmosPublicNetworkAccess=%t", opts.envBool("DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS", true)),
 		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)),
 		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", opts.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)),
@@ -253,10 +264,10 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 			outputFoundationAppInsightsConnectionString,
 			outputDatabasesCosmosAccountEndpoint,
 			outputDatabasesCosmosDatabaseName,
-			"foundation.privateEndpointsSubnetId",
-			"foundation.coreFunctionsSubnetId",
-			"foundation.bffFunctionsSubnetId",
-			"foundation.serviceBusPrivateDnsZoneId",
+			paramPrivateEndpointsSubnetID,
+			paramCoreFunctionsSubnetID,
+			paramBffFunctionsSubnetID,
+			paramServiceBusPrivateDnsZoneID,
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -278,10 +289,10 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
 		"postgresConnKey="+opts.postgresKeyName(),
 		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
-		"privateEndpointsSubnetId="+outputs.GetString("foundation.privateEndpointsSubnetId"),
-		"coreFunctionsSubnetId="+outputs.GetString("foundation.coreFunctionsSubnetId"),
-		"bffFunctionsSubnetId="+outputs.GetString("foundation.bffFunctionsSubnetId"),
-		"serviceBusPrivateDnsZoneId="+outputs.GetString("foundation.serviceBusPrivateDnsZoneId"),
+		"privateEndpointsSubnetId="+outputs.GetString(paramPrivateEndpointsSubnetID),
+		"coreFunctionsSubnetId="+outputs.GetString(paramCoreFunctionsSubnetID),
+		"bffFunctionsSubnetId="+outputs.GetString(paramBffFunctionsSubnetID),
+		"serviceBusPrivateDnsZoneId="+outputs.GetString(paramServiceBusPrivateDnsZoneID),
 		fmt.Sprintf("enableServiceBusPrivateEndpoint=%t", opts.envBool("ENABLE_SERVICEBUS_PRIVATE_ENDPOINT", false)),
 	)...)
 	if rc != 0 {
@@ -430,7 +441,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 			outputDatabasesKeyVaultUri,
 			outputDatabasesCosmosAccountEndpoint,
 			outputDatabasesCosmosDatabaseName,
-			"foundation.containerAppsSubnetId",
+			paramContainerAppsSubnetID,
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -464,7 +475,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 		"containerImage="+image,
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
-		"containerAppsSubnetId="+outputs.GetString("foundation.containerAppsSubnetId"),
+		"containerAppsSubnetId="+outputs.GetString(paramContainerAppsSubnetID),
 	)...)
 	if rc != 0 {
 		return rc
