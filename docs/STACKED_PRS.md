@@ -5,6 +5,20 @@ CI/Sonar checks that gate them. `AGENTS.md`, `docs/PLAN.md`,
 `docs/TESTING.md`, and `docs/SONAR.md` link here rather than copying these
 rules.
 
+## Prerequisites
+
+Stack creation, linking, and restacking use GitHub's official `gh stack` CLI
+extension:
+
+```sh
+gh extension install github/gh-stack
+gh extension upgrade stack
+```
+
+This requires GitHub CLI 2.90.0+, Git 2.36+, an authenticated `gh auth login`,
+and stacked pull requests enabled for the repository. Stack tracking is stored
+per clone and works across linked worktrees.
+
 ## Stack model and branch convention
 
 - **Root PR:** `feat/<issue>-<slug>` or `fix/<issue>-<slug>` targeting `main`.
@@ -28,16 +42,95 @@ rules.
   main-targeted stack (one PR to `main` at a time, descendants restacked after
   each merge) remains a supported fallback.
 
+## Creating and updating stacks with `gh stack`
+
+Start from the latest trunk and initialize or adopt the root branch:
+
+```sh
+git fetch origin --prune
+git switch main
+git pull --ff-only
+gh stack init --base main feat/<root-issue>-<slug>
+```
+
+`gh stack init` adopts branches that already exist and creates missing ones.
+To adopt an existing stack of branches in order, pass all of them:
+
+```sh
+gh stack init --base main feat/<root-issue>-<slug> feat/<child-issue>-<slug>
+```
+
+Commit the root work, then add each child on top of the current stack head:
+
+```sh
+gh stack add feat/<child-issue>-<slug>
+# commit child work; repeat `gh stack add` for deeper layers
+```
+
+Push branches and create/update the pull requests and GitHub stack together:
+
+```sh
+gh stack submit
+```
+
+`gh stack submit` uses an interactive editor to draft PR titles/descriptions.
+In non-interactive or agent runs use `gh stack submit --auto --open` (then
+update each PR with `gh pr edit` so the required stack metadata and references
+are present), or push/PR manually and link the existing PRs:
+
+```sh
+gh stack push
+gh pr create --base main ...
+gh pr create --base feat/<root-issue>-<slug> ...
+gh stack link <root-pr> <child-pr>
+```
+
+`gh stack link` takes PR numbers, URLs, or branches from bottom to top,
+corrects their base chain, and creates/updates the GitHub stack without
+changing local tracking. Append to an existing stack with
+`gh stack link <stack-number> <new-pr-or-branch>`.
+
+Inspect and navigate the stack with:
+
+```sh
+gh stack view
+gh stack view --short
+gh stack view --json
+gh stack checkout <stack-number|pr-number|branch>
+gh stack up | down | top | bottom | trunk | switch
+```
+
+`gh stack checkout <stack-number>` fetches a remote stack and reconstructs
+local tracking/branches when they are not checked out locally.
+
 ## Restacking, retargeting, and conflicts
 
-1. Fetch `origin` before updating any stack PR.
-2. When a parent branch changes, rebase each child onto the new parent head,
-   resolve conflicts, rerun the affected checks, and push with
-   `--force-with-lease`.
-3. When a parent merges, retarget its child PR to `main` (or to the next
-   surviving ancestor), rebase onto the latest `origin/main`, update the stack
-   metadata in the description, and push with `--force-with-lease`.
-4. Never use plain `--force`; never merge the parent on the owner's behalf.
+Use `gh stack` instead of manual force-pushes:
+
+1. Run `gh stack sync` for the normal update path: it fetches `origin`,
+   fast-forwards trunk, cascade-rebases when trunk moved, pushes active
+   branches atomically with per-branch `--force-with-lease`, syncs PR/stack
+   state, and can prune merged branches (`--prune`). In non-interactive runs
+   use `gh stack sync --accept-base-change` when a merged/retargeted base
+   requires rebasing onto the new base; otherwise it aborts safely.
+2. For an explicit cascade rebase use `gh stack rebase` (options
+   `--downstack`, `--upstack`, `--no-trunk`). Resolve conflicts, stage with
+   `git add`, then run `gh stack rebase --continue`; `gh stack rebase --abort`
+   restores all branches.
+3. After updating a parent or retargeting a child, use `gh stack push` to push
+   active branches atomically with per-branch `--force-with-lease`. Avoid
+   `--no-atomic` unless partial updates are explicitly needed; never use plain
+   `git push --force`.
+4. Update the child PR's stack metadata (dependency, stack position, base/head
+   SHA, verification evidence) after syncing/retargeting. Retrieve a remote
+   stack locally with `gh stack checkout <stack-number>` when needed.
+5. Restructure with `gh stack modify` (interactive), or unstack with
+   `gh stack unstack [--local]` and recreate with `gh stack init`/`submit`.
+   Resolve diverged stacks by reconciling remote/local state before pushing.
+6. Never run `gh stack merge` or merge stacked PRs on the owner's behalf.
+   Agents never merge or bypass protection; the owner merges after
+   verification. For a rolling main-targeted stack, run `gh stack sync` after
+   each parent merge.
 
 CI runs on `opened`, `synchronize`, `reopened`, and `edited` pull request
 events, so pushing a rebased head, retargeting the base branch, or reopening a

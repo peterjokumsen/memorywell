@@ -35,19 +35,20 @@ product experience and architecture live in their focused documents.
    issue, and proceeds immediately unless blocked.
 3. Agent fetches `origin` and creates branch `feat/<n>-<slug>` or
    `fix/<n>-<slug>` from the latest `origin/main` (or from the parent head for
-   a genuine stack dependency), then implements only the issue's documented
-   scope.
+   a genuine stack dependency), using `gh stack` (`init --base main`, `add`)
+   for stack layers, then implements only the issue's documented scope.
 4. Agent runs applicable local gates (affected tests/builds, Ruff, Bicep,
    shell checks, `pnpm docs:dup`, `pre-commit`) and resolves failures before
    opening a PR.
-5. Before opening or updating a PR, agent fetches `origin`, rebases onto the
-   chosen base head (latest `origin/main` or parent head), resolves conflicts,
-   reruns affected checks, and pushes with `--force-with-lease`.
+5. Before opening or updating a PR or stack, agent fetches `origin`, uses
+   `gh stack sync`/`rebase` (or rebases onto the chosen base head for a
+   non-stack branch), resolves conflicts, reruns affected checks, and pushes
+   with per-branch `--force-with-lease`.
 6. Agent opens one PR per issue or documented stack phase for human validation
    and merge. Use `Refs #<n>` on intermediate stack PRs and `Closes #<n>` only
-   when the work reaches the default branch. The agent never merges or bypasses
-   protection. Stack creation, ordering, restacking/retargeting, CI scope,
-   Sonar gates, and fallback rules live in
+   when the work reaches the default branch. The agent never merges, runs
+   `gh stack merge`, or bypasses protection. Stack creation, ordering,
+   restacking/retargeting, CI scope, Sonar gates, and fallback rules live in
    [`STACKED_PRS.md`](STACKED_PRS.md).
 
 ## Active Roadmap (GitHub Issues)
