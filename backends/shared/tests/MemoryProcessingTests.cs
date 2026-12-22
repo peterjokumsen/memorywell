@@ -1,12 +1,28 @@
 using MemoryWell.Core.Agents;
 using MemoryWell.Core.Events;
 using MemoryWell.Core.Persistence;
+using Microsoft.Extensions.Logging;
 using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Core.Tests;
 
 public sealed class MemoryProcessingTests
 {
+    private sealed class EnablingLogger<T> : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+        }
+    }
     private sealed class FakeChat(Func<string, string, string> respond) : IChatCompletionClient
     {
         public Task<string> CompleteAsync(
@@ -411,6 +427,24 @@ public sealed class MemoryProcessingTests
         Assert.Equal(EmbeddingDimensions.Size, stored.Embedding!.Count);
         Assert.True(stored.ChangeFeedProcessed);
         Assert.Equal("clean", stored.GuardianStatus);
+    }
+
+    [Fact]
+    public async Task ChangeFeedSkipsMalformedAndUnidentifiedDocuments()
+    {
+        var harness = CreateHarness();
+        var processor = new MemoryChangeFeedProcessor(
+            new FakeEmbedding(),
+            harness.Guardian,
+            new EnablingLogger<MemoryChangeFeedProcessor>());
+
+        var processed = await processor.ProcessAsync(
+        [
+            new JObject { ["id"] = "" },
+            new JObject { ["id"] = new JObject() },
+        ]);
+
+        Assert.Equal(0, processed);
     }
 
     [Fact]

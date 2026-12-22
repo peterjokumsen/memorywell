@@ -16,53 +16,58 @@ public sealed class MemoryChangeFeedProcessor(
     {
         var processed = 0;
         foreach (var document in documents)
-        {
-            MemoryDocument? memory;
-            try
-            {
-                memory = document.ToObject<MemoryDocument>();
-            }
-            catch (Exception exception)
-            {
-                if (logger?.IsEnabled(LogLevel.Warning) == true)
-                    logger.LogWarning(exception, "Skipping malformed memory change feed document");
-                continue;
-            }
-
-            if (memory is null || string.IsNullOrWhiteSpace(memory.Id))
-                continue;
-            if (memory.ChangeFeedProcessed
-                && !string.IsNullOrWhiteSpace(memory.GuardianStatus)
-                && memory.Embedding is { Count: EmbeddingDimensions.Size })
-            {
-                continue;
-            }
-
-            try
-            {
-                if (memory.Embedding is null || memory.Embedding.Count != EmbeddingDimensions.Size)
-                {
-                    using var scope = AiCallContext.Begin(memory.HouseholdId, "embedding");
-                    var embedding = await Curator.GenerateEmbeddingAsync(
-                        memory.Content,
-                        embeddingClient,
-                        cancellationToken);
-                    memory.Embedding = embedding.ToList();
-                }
-
-                await guardian.ProcessAsync(memory, cancellationToken);
-                processed++;
-            }
-            catch (AiQuotaExceededException exception)
-            {
-                if (logger?.IsEnabled(LogLevel.Warning) == true)
-                    logger.LogWarning(exception, "AI quota exceeded while processing change feed memory {MemoryId}; deferring", memory.Id);
-                await guardian.DeferForQuotaAsync(memory, cancellationToken);
-                processed++;
-            }
-        }
+            processed += await ProcessDocumentAsync(document, cancellationToken);
 
         return processed;
+    }
+
+    private async Task<int> ProcessDocumentAsync(
+        JObject document,
+        CancellationToken cancellationToken)
+    {
+        MemoryDocument? memory;
+        try
+        {
+            memory = document.ToObject<MemoryDocument>();
+        }
+        catch (Exception exception)
+        {
+            if (logger?.IsEnabled(LogLevel.Warning) == true)
+                logger.LogWarning(exception, "Skipping malformed memory change feed document");
+            return 0;
+        }
+
+        if (memory is null || string.IsNullOrWhiteSpace(memory.Id))
+            return 0;
+        if (memory.ChangeFeedProcessed
+            && !string.IsNullOrWhiteSpace(memory.GuardianStatus)
+            && memory.Embedding is { Count: EmbeddingDimensions.Size })
+        {
+            return 0;
+        }
+
+        try
+        {
+            if (memory.Embedding is null || memory.Embedding.Count != EmbeddingDimensions.Size)
+            {
+                using var scope = AiCallContext.Begin(memory.HouseholdId, "embedding");
+                var embedding = await Curator.GenerateEmbeddingAsync(
+                    memory.Content,
+                    embeddingClient,
+                    cancellationToken);
+                memory.Embedding = embedding.ToList();
+            }
+
+            await guardian.ProcessAsync(memory, cancellationToken);
+            return 1;
+        }
+        catch (AiQuotaExceededException exception)
+        {
+            if (logger?.IsEnabled(LogLevel.Warning) == true)
+                logger.LogWarning(exception, "AI quota exceeded while processing change feed memory {MemoryId}; deferring", memory.Id);
+            await guardian.DeferForQuotaAsync(memory, cancellationToken);
+            return 1;
+        }
     }
 }
 

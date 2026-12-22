@@ -226,6 +226,35 @@ public sealed class BffCrudParityTests
     }
 
     [Fact]
+    public async Task MissingItemMutationAuthorizesBeforeReturningNotFound()
+    {
+        var store = new InMemoryBffCosmosStore();
+        var service = new BffCrudService(store);
+
+        var missing = await service.ItemAsync(
+            Owner,
+            "chronicles",
+            "missing",
+            "PATCH",
+            new Dictionary<string, string>(),
+            new JObject { ["name"] = "Updated" },
+            CancellationToken.None);
+        var forbidden = await service.ItemAsync(
+            Observer,
+            "chronicles",
+            "missing",
+            "PATCH",
+            new Dictionary<string, string>(),
+            new JObject { ["name"] = "Updated" },
+            CancellationToken.None);
+
+        Assert.Equal(404, missing.StatusCode);
+        Assert.Equal("Not found", missing.Body);
+        Assert.Equal(403, forbidden.StatusCode);
+        Assert.Equal("Forbidden", forbidden.Body);
+    }
+
+    [Fact]
     public async Task OptionsSucceedsWithoutCosmosConfigurationAndAllowsCors()
     {
         var store = new InMemoryCosmosStore { IsConfigured = false };
