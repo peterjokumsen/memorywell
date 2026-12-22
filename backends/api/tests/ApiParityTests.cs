@@ -313,6 +313,26 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     }
 
     [Fact]
+    public async Task ProxyForwardsHouseholdMemoryQueryWithoutChangingRoute()
+    {
+        using var factory = _unauthenticatedFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IUpstreamProxy>();
+                services.AddSingleton<IUpstreamProxy, StubUpstreamProxy>();
+            }));
+        using var owner = AuthenticatedClient(factory, "Owner");
+
+        var response = await owner.GetAsync("/memories?householdId=h1&limit=5&since=2026-01-01");
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("services", body.GetProperty("destination").GetString());
+        Assert.Equal("/memories", body.GetProperty("path").GetString());
+        Assert.Contains("householdId=h1", body.GetProperty("query").GetString());
+    }
+
+    [Fact]
     public async Task ObserverCannotWriteButCanReadMemories()
     {
         using var owner = AuthenticatedClient(_factory, "Owner");
@@ -407,7 +427,13 @@ public sealed class StubUpstreamProxy : IUpstreamProxy
         HttpRequest request,
         CancellationToken cancellationToken,
         QueryString? queryOverride = null) =>
-        Task.FromResult(Results.Ok(new { destination, path, method = method.Method }));
+        Task.FromResult(Results.Ok(new
+        {
+            destination,
+            path,
+            method = method.Method,
+            query = (queryOverride ?? request.QueryString).Value,
+        }));
 }
 
 public sealed class StubEmbeddingClient : IEmbeddingClient

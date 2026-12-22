@@ -223,11 +223,29 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
     }
     if (method === 'GET' && path === '/api/memories') {
       const chronicleId = url.searchParams.get('chronicleId');
-      return route.fulfill({
-        json: chronicleId
-          ? memories.filter((memory) => memory.chronicleId === chronicleId)
-          : memories,
+      const householdId = url.searchParams.get('householdId');
+      const since = url.searchParams.get('since');
+      const limit = Number(url.searchParams.get('limit') ?? '0');
+      const offset = Number(url.searchParams.get('offset') ?? '0');
+      const householdChronicles = householdId
+        ? new Set(
+            chronicles
+              .filter((chronicle) => chronicle.householdId === householdId)
+              .map((chronicle) => chronicle.id),
+          )
+        : null;
+      let filtered = memories.filter((memory) => {
+        if (chronicleId && memory.chronicleId !== chronicleId) return false;
+        if (householdChronicles && !householdChronicles.has(memory.chronicleId)) return false;
+        if (since && (memory.date ?? '') < since) return false;
+        return true;
       });
+      filtered = [...filtered].sort((left, right) =>
+        (right.date ?? '').localeCompare(left.date ?? ''),
+      );
+      if (offset > 0) filtered = filtered.slice(offset);
+      if (limit > 0) filtered = filtered.slice(0, limit);
+      return route.fulfill({ json: filtered });
     }
     if (method === 'GET' && path === '/api/flags') {
       return route.fulfill({ json: flags });

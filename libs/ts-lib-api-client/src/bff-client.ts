@@ -172,6 +172,17 @@ export class BffClient {
     return this.list<Memory>('memories', { chronicleId });
   }
 
+  listMemoriesByHousehold(
+    householdId: string,
+    options: { limit?: number; offset?: number; since?: string } = {},
+  ): Promise<Memory[]> {
+    const params: Record<string, string> = { householdId };
+    if (options.limit !== undefined) params['limit'] = String(options.limit);
+    if (options.offset !== undefined) params['offset'] = String(options.offset);
+    if (options.since !== undefined) params['since'] = options.since;
+    return this.list<Memory>('memories', params);
+  }
+
   createMemory(payload: {
     chronicleId: string;
     contributorId: string;

@@ -18,6 +18,9 @@ export interface paths {
                     chronicleId?: string;
                     contributorId?: string;
                     includeDeleted?: string;
+                    limit?: string;
+                    offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path?: never;
@@ -218,6 +221,9 @@ export interface paths {
                     chronicleId?: string;
                     contributorId?: string;
                     includeDeleted?: string;
+                    limit?: string;
+                    offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path?: never;
@@ -418,6 +424,9 @@ export interface paths {
                     chronicleId?: string;
                     contributorId?: string;
                     includeDeleted?: string;
+                    limit?: string;
+                    offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path?: never;
@@ -618,6 +627,9 @@ export interface paths {
                     chronicleId?: string;
                     contributorId?: string;
                     includeDeleted?: string;
+                    limit?: string;
+                    offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path?: never;
@@ -818,6 +830,9 @@ export interface paths {
                     chronicleId?: string;
                     contributorId?: string;
                     includeDeleted?: string;
+                    limit?: string;
+                    offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path?: never;
@@ -1018,6 +1033,9 @@ export interface paths {
                     chronicleId?: string;
                     contributorId?: string;
                     includeDeleted?: string;
+                    limit?: string;
+                    offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path?: never;
@@ -1218,6 +1236,9 @@ export interface paths {
                     chronicleId?: string;
                     contributorId?: string;
                     includeDeleted?: string;
+                    limit?: string;
+                    offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path?: never;
@@ -1418,6 +1439,9 @@ export interface paths {
                     chronicleId?: string;
                     contributorId?: string;
                     includeDeleted?: string;
+                    limit?: string;
+                    offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path?: never;
@@ -1618,6 +1642,9 @@ export interface paths {
                     chronicleId?: string;
                     contributorId?: string;
                     includeDeleted?: string;
+                    limit?: string;
+                    offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path?: never;
