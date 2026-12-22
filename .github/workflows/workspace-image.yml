@@ -85,13 +85,15 @@ jobs:
           push_with_retry() {
             local ref="$1"
             local attempt
+            local delay
             for attempt in 1 2 3; do
               if docker push "$ref"; then
                 return 0
               fi
               if [ "$attempt" -lt 3 ]; then
-                echo "Push failed for ${ref} (attempt ${attempt}/3); retrying in 15s..." >&2
-                sleep 15
+                delay=$((attempt * 15))
+                echo "Push failed for ${ref} (attempt ${attempt}/3); retrying in ${delay}s..." >&2
+                sleep "$delay"
               fi
             done
             return 1
@@ -106,6 +108,7 @@ jobs:
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-variables: write
 
       - name: Update WORKSPACE_IMAGE repository variable
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
