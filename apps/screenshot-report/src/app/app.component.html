@@ -183,6 +183,14 @@
     </section>
   }
 
+  @if (urlNotices().length > 0) {
+    <section class="url-notices" role="status" aria-live="polite" aria-label="URL restoration notices">
+      @for (notice of urlNotices(); track notice) {
+        <p class="url-notice">{{ notice }}</p>
+      }
+    </section>
+  }
+
   @if (loading()) {
     <output class="state-message">Loading screenshot report…</output>
   } @else if (error()) {
@@ -267,6 +275,20 @@
         </label>
 
         <label class="filter-field">
+          <span>Theme</span>
+          <select
+            data-testid="filter-theme"
+            [value]="filters().theme"
+            (change)="updateFilter('theme', $any($event.target).value)"
+          >
+            <option [value]="allFilter">All themes</option>
+            @for (theme of options().themes; track theme) {
+              <option [value]="theme">{{ theme }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="filter-field">
           <span>Sort</span>
           <select
             data-testid="sort-order"
@@ -300,15 +322,42 @@
           Showing {{ formatInteger(visibleEntries().length) }} of
           {{ formatInteger(entries().length) }} screenshots
         </p>
-        <button
-          type="button"
-          class="reset-button"
-          [disabled]="!hasActiveFilters()"
-          (click)="resetFilters()"
-        >
-          Reset filters
-        </button>
+        <div class="filter-buttons">
+          <button
+            type="button"
+            class="reset-button"
+            data-testid="copy-view-link"
+            (click)="copyFilteredViewLink()"
+          >
+            Copy view link
+          </button>
+          <button
+            type="button"
+            class="reset-button"
+            [disabled]="!hasActiveFilters()"
+            (click)="resetFilters()"
+          >
+            Reset filters
+          </button>
+        </div>
       </div>
+      @if (reportView() !== 'gallery') {
+        <p class="view-note" role="status">
+          The {{ reportView() }} view is requested in this URL; this report build only renders the
+          Gallery view.
+        </p>
+      }
+      <p class="url-mutability-note">
+        <strong>Latest report link — mutable:</strong> copied links point at the latest published
+        report for this path and are not an immutable historical snapshot. Current run context:
+        {{ runContextLabel() }}.
+      </p>
+      @if (!viewerEntry() && copyStatus()) {
+        <output class="copy-status" role="status">{{ copyStatus() }}</output>
+      }
+      @if (!viewerEntry() && copyFallbackUrl(); as fallbackUrl) {
+        <p class="copy-fallback">Copy manually: <code>{{ fallbackUrl }}</code></p>
+      }
     </section>
 
     @if (groups().length === 0) {
@@ -466,6 +515,14 @@
               (click)="stepViewer(1)"
             >
               Next
+            </button>
+            <button
+              type="button"
+              class="reset-button"
+              data-testid="copy-screenshot-link"
+              (click)="copyScreenshotLink()"
+            >
+              Copy link
             </button>
             <button
               type="button"
@@ -740,6 +797,17 @@
             </a>
           }
         </div>
+        @if (copyStatus()) {
+          <output class="copy-status" role="status">{{ copyStatus() }}</output>
+        }
+        @if (copyFallbackUrl(); as fallbackUrl) {
+          <p class="copy-fallback">Copy manually: <code>{{ fallbackUrl }}</code></p>
+        }
+        <p class="url-mutability-note">
+          <strong>Latest report link — mutable:</strong> this link tracks the latest published
+          report and is not an immutable historical snapshot. Current run context:
+          {{ runContextLabel() }}.
+        </p>
       </div>
     </dialog>
   }

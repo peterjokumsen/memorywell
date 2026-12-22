@@ -2,13 +2,15 @@ import type { ScreenshotManifestEntry, ScreenshotPlatform, ScreenshotStatus } fr
 
 export const ALL_FILTER = 'all';
 export type StatusFilter = typeof ALL_FILTER | ScreenshotStatus | 'attention';
-export type FilterField = 'platform' | 'app' | 'device' | 'state' | 'status';
+export type ThemeFilter = typeof ALL_FILTER | 'light' | 'dark';
+export type FilterField = 'platform' | 'app' | 'device' | 'state' | 'theme' | 'status';
 
 export interface ReportFilters {
   platform: string;
   app: string;
   device: string;
   state: string;
+  theme: string;
   status: StatusFilter;
 }
 
@@ -24,6 +26,7 @@ export interface FilterOptions {
   apps: string[];
   devices: string[];
   states: string[];
+  themes: string[];
 }
 
 export function defaultFilters(): ReportFilters {
@@ -32,6 +35,7 @@ export function defaultFilters(): ReportFilters {
     app: ALL_FILTER,
     device: ALL_FILTER,
     state: ALL_FILTER,
+    theme: ALL_FILTER,
     status: 'all',
   };
 }
@@ -46,12 +50,17 @@ export function matchesStatus(status: ScreenshotStatus, filter: StatusFilter): b
   return status === filter;
 }
 
+export function entryTheme(entry: ScreenshotManifestEntry): 'light' | 'dark' {
+  return entry.state.toLowerCase().endsWith('-dark') ? 'dark' : 'light';
+}
+
 export function matchesFilters(entry: ScreenshotManifestEntry, filters: ReportFilters): boolean {
   return (
     (filters.platform === ALL_FILTER || entry.platform === filters.platform) &&
     (filters.app === ALL_FILTER || entry.app === filters.app) &&
     (filters.device === ALL_FILTER || entry.device === filters.device) &&
     (filters.state === ALL_FILTER || entry.state === filters.state) &&
+    (filters.theme === ALL_FILTER || entryTheme(entry) === filters.theme) &&
     matchesStatus(entry.status, filters.status)
   );
 }
@@ -103,6 +112,7 @@ export function filterOptions(entries: readonly ScreenshotManifestEntry[]): Filt
     apps: unique(entries.map((entry) => entry.app)),
     devices: unique(entries.map((entry) => entry.device)),
     states: unique(entries.map((entry) => entry.state)),
+    themes: unique(entries.map((entry) => entryTheme(entry))),
   };
 }
 
@@ -112,6 +122,7 @@ export function hasActiveFilters(filters: ReportFilters): boolean {
     filters.app !== ALL_FILTER ||
     filters.device !== ALL_FILTER ||
     filters.state !== ALL_FILTER ||
+    filters.theme !== ALL_FILTER ||
     filters.status !== ALL_FILTER
   );
 }

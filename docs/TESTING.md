@@ -258,6 +258,18 @@ Gallery behavior:
   numbers and source run links only when supplied by manifest metadata; absent
   fields render as Unknown rather than Failed. Optional provenance fields are
   backward-compatible with legacy manifests.
+- Shareable report URLs use query parameters for platform/app/device/state/
+  theme/status filters, sort, view, viewer mode and a stable
+  `platform/app/device/state` screenshot identity (never array indexes). Opening
+  a copied URL restores the filtered view, theme and selected screenshot on
+  refresh under local, `/nightly/` and `/pr/<number>/` paths without SPA
+  fallback; browser back/forward uses `popstate` to restore state. Invalid,
+  missing or ambiguous screenshot links and unknown filter values fall back
+  with visible notices and leave relative image paths intact. Copy view link
+  and Copy link viewer actions label every copied URL as a mutable latest-report
+  link, include current run/commit context when available, never claim it is an
+  immutable historical snapshot, and show a manual-copy fallback when the
+  Clipboard API is unavailable.
 - First-run/missing/expired baseline states show prominent Awaiting baseline or
   Comparison unavailable notices (new entries are not presented as
   regressions). Affected-only PR scope is labeled as not full app coverage,
