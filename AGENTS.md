@@ -51,7 +51,9 @@ authoritative document rather than duplicating rules here.
   `pnpm exec nx run memwell-cli:test:coverage`
 - **CI CLI (`tools/ci-cli`):** `pnpm exec nx run ci-cli:test`,
   `pnpm exec nx run ci-cli:test:coverage`, `pnpm exec nx run ci-cli:lint`;
-  workflow helpers live here, not under `.github/scripts`.
+  workflow and PR validation helpers live here, not under `.github/scripts`:
+  `PYTHONPATH=tools/ci-cli python3 -m memwell_ci pr-watch --pr <n>`,
+  `pr-diagnose --pr <n>`, and `attempts status|record --pr <n>`.
 - **Infra, Shell & Docs:** `./tools/shims/validate bicep`, `./tools/shims/check logging`,
   `./tools/shims/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
 - **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`, `dev:api`,
@@ -85,13 +87,18 @@ authoritative document rather than duplicating rules here.
   `nx:run-commands`).
 - **Do not edit/commit:** generated types, `__pycache__`, build artifacts,
   `.env` / secrets, or lockfile changes unrelated to a dependency change.
-- **CI remediation:** implementation agents can stop after pushing and handing
-  over the current head; event-driven remediation (default disabled, owner
-  opt-in label and budget) is documented in
-  [`docs/REMEDIATION.md`](docs/REMEDIATION.md). Never enable live automation,
-  change provider credentials/secrets, or weaken quality gates without owner
-  approval; manual fixes and human review/merge remain the fallback and final
-  authority.
+- **PR validation & CI remediation:** the implementing agent remains
+  responsible for its PR until required CI checks and the explicit SonarCloud
+  quality gate pass on the latest candidate commit. Use blocking
+  `PYTHONPATH=tools/ci-cli python3 -m memwell_ci pr-watch --pr <n>` (wraps
+  `gh pr checks --watch --fail-fast`) or `gh run watch <run> --exit-status`;
+  retrieve actionable failure logs with `pr-diagnose`, fix root causes, push
+  and revalidate. Limit remediation to three attempts per PR across commits
+  and session handovers with `memwell_ci attempts`; stop and hand over with
+  evidence when exhausted. No additional AI API keys, GitHub Apps, secrets or
+  remediation workflows are required or allowed. Preserve quality gates and
+  human review/merge; see [`docs/REMEDIATION.md`](docs/REMEDIATION.md) and the
+  `agent-ci-validation` skill.
 
 ## Sub-Agent Delegation (OpenCode)
 

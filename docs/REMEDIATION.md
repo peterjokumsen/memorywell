@@ -1,156 +1,137 @@
-# Event-driven AI remediation for failed PR checks
+# Agent-driven PR validation and CI remediation
 
-`.github/workflows/ai-remediation.yml` reacts to completed `ci` workflow runs
-for same-repository pull requests. There is no resident agent, scheduled scan,
-webhook service or wait/poll loop: a failed `ci` run is the only event trigger.
-Successful, cancelled, skipped, non-PR, fork, stale-head, ambiguous, duplicate
-and unapproved runs are skipped (or escalated where appropriate) without
-starting an agent.
+Implementation agents remain responsible for their pull request until the
+required CI checks and the explicit SonarCloud quality gate pass on the latest
+candidate commit. This workflow uses the existing authenticated `gh` CLI and
+blocking CI watch commands; it requires no additional AI API keys, GitHub Apps,
+secrets, or remediation workflows. Existing quality gates and human review and
+merge approval remain unchanged.
 
-## Ownership, opt-in and kill switch
+## Validation loop
 
-The workflow is **disabled by default**. `AI_REMEDIATION_MODE` must be set by
-the repository owner before anything runs:
+1. Push the candidate commit and confirm the PR is open.
+2. Run the blocking watcher, which verifies the current PR head/base and waits
+   for checks to register on that candidate before watching:
 
-| Repository variable                             | Values / default                      | Purpose                                                                                     |
-| ----------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `AI_REMEDIATION_MODE`                           | `off` (default), `diagnose`, `fix`    | `off` skips; `diagnose` proposes/validates a patch without publishing;                      |
-|                                                 |                                       | `fix` publishes a validated patch when the separate App is configured.                      |
-| `AI_REMEDIATION_KILL_SWITCH`                    | `true`/`false`, default `false`       | Immediately skips all remediation runs when `true`.                                         |
-| `AI_REMEDIATION_MODEL`                          | required in `diagnose`/`fix`          | Pinned OpenCode `provider/model` (optionally `#variant`).                                   |
-| `AI_REMEDIATION_MAX_ATTEMPTS`                   | `1`-`3`, default `3`                  | Per-PR automated attempt ceiling; values above 3 are clamped to 3.                          |
-| `AI_REMEDIATION_MAX_COST_USD`                   | required when enabled; must be `> 0`  | Per-PR reserved/reported cost ceiling enforced before claiming an attempt.                  |
-| `AI_REMEDIATION_ESTIMATED_COST_PER_ATTEMPT_USD` | default `0.50`                        | Conservative reservation per attempt; actual reported cost is tracked.                      |
-| `AI_REMEDIATION_MAX_RUNTIME_MINUTES`            | `1`-`45`, default `15`                | Wall-clock timeout around the agent invocation.                                             |
-| `AI_REMEDIATION_ALLOWED_ACTORS`                 | comma-separated logins, default empty | Additional trusted label/reset actors besides owner and write/maintain/admin collaborators. |
-| `AI_REMEDIATION_OPT_IN_LABEL`                   | default `ai-remediation`              | Per-PR opt-in label.                                                                        |
+   ```sh
+   PYTHONPATH=tools/ci-cli python3 -m memwell_ci pr-watch \
+     --pr <number> [--repo owner/name] \
+     [--require-check "Tests (tools)"] [--timeout 1800] [--json]
+   ```
 
-Owner-only setup (repository code cannot and does not create these):
+   `pr-watch` captures `headRefOid`, `headRefName`, `baseRefName`,
+   `baseRefOid` and PR state, rejects closed PRs, waits a bounded time
+   (`--registration-grace`, default 120s) for reported checks to appear on the
+   current head, and then runs the blocking
+   `gh pr checks <pr> --watch --fail-fast` command. Use `--required-only` to
+   watch only branch-protection required checks; by default all reported CI
+   and SonarCloud checks are watched. `--require-check NAME` can ensure named
+   checks (for example stacked/cumulative CI jobs) registered before watching.
+   If `gh run watch` is preferred for one run, use
+   `gh run watch <run-id> --exit-status` as the blocking equivalent.
 
-1. Create the label `ai-remediation` (or configure `AI_REMEDIATION_OPT_IN_LABEL`).
-2. Add the provider credential as secret `AI_REMEDIATION_OPENCODE_AUTH_JSON`.
-   The value is the output of `opencode auth export` from a **dedicated
-   low-privilege provider account**, verified with the pinned OpenCode CLI
-   `2.5.1` and `opencode auth import` in an isolated `HOME`/`XDG_*` config
-   directory. The credential is imported only in the agent job and is never
-   available to `validate`, `publish`, repository lifecycle scripts, or shell
-   commands. Do not use a personal interactive credential.
-3. For `fix` mode only, create and install a dedicated GitHub App with
-   **Contents: read/write** and **Pull requests: read** permissions, then store
-   `AI_REMEDIATION_APP_ID` and `AI_REMEDIATION_APP_PRIVATE_KEY`. The App token
-   is created only in the `publish` job and pushes with an expected-head
-   `--force-with-lease` so the existing PR triggers normal CI; it cannot merge,
-   change branch protection, or approve checks. If these secrets are absent,
-   validated patches are kept as workflow artifacts and the PR receives a
-   blocker comment instead of publishing.
-4. Set the mode/model/budget variables above. Restrict the provider account
-   with its own hard spend limit as defense in depth; the workflow reservation
-   and timeout are conservative controls, not a substitute for provider billing
-   limits.
+3. A passing watch returns exit code 0. On failure it automatically runs
+   `pr-diagnose` (disable with `--no-diagnose`) and prints a concise summary
+   with failed check names, links, sanitized actionable error lines and log
+   excerpts. The standalone diagnostic command is:
 
-Estimated incremental cost: no cost while `off` or for skipped events. A live
-attempt costs GitHub-hosted runner minutes for the agent and validation jobs
-(the validation job installs candidate dependencies and runs affected
-lint/test/build; expect several minutes) plus provider tokens for one fresh
-agent session. There is no idle-running agent compute. The exact token/cost
-depends on the chosen model and failure size; use a low-cost model, keep the
-default 15-minute runtime ceiling, and set `AI_REMEDIATION_MAX_COST_USD` based
-on current provider pricing before enabling. The workflow records reserved and
-reported cost in the per-PR state comment.
+   ```sh
+   PYTHONPATH=tools/ci-cli python3 -m memwell_ci pr-diagnose \
+     --pr <number> [--repo owner/name] [--max-log-chars 6000] \
+     [--max-total-chars 24000] [--output pathology.json]
+   ```
 
-## Trusted opt-in and event validation
+   The JSON result includes PR/head/base identity, pass/fail/pending summary,
+   and per-failure sanitized logs retrieved with
+   `gh run view <run-id> --job <job-id> --log-failed`. External checks such as
+   `SonarCloud Code Analysis` have no Actions job log; their check link and
+   description are included for direct inspection.
 
-A run is accepted only when all of these hold:
+4. Fix root causes on the affected files, run relevant local checks, push, and
+   revalidate the new candidate with `pr-watch`. Never weaken CI/Sonar gates,
+   add suppressions or exclusions, reduce coverage, or skip tests to obtain
+   green results.
 
-- the completed workflow run is `ci` for a `pull_request` event with
-  conclusion `failure`; successful runs never trigger repair;
-- the PR is open, same-repository (not a fork), resolves unambiguously, and its
-  current head SHA equals the completed run's `head_sha`;
-- head branch matches `feat/<issue>-<slug>` or `fix/<issue>-<slug>` and base is
-  `main`, `feat/**`, `fix/**`, or `chore/*` (stacked child PRs are supported);
-- the opt-in label is present and its latest `labeled` timeline event was
-  performed by the repository owner, an allowlisted actor, or a collaborator
-  with `write`/`maintain`/`admin` permission;
-- failed jobs/steps are actionable (setup/checkout/install, billing,
-  permission and infrastructure failures are escalated without invoking an
-  agent).
+### Exit codes and failure handling
 
-PR titles, bodies, comments, source code, issue text, logs and scanner output
-are untrusted data. They are sanitized (ANSI/control stripping, secret/token
-redaction, bounded length), wrapped with an explicit untrusted-data boundary,
-and passed to a fresh restricted OpenCode session. The session runs with a
-trusted config (project config/instruction files removed and
-`OPENCODE_DISABLE_PROJECT_CONFIG=true`), shell/shell-aliases denied, web fetch,
-web search and external-directory access denied, and edit access restricted
-from CI/Sonar/dependency/secret/generated paths. The agent has no GitHub write
-token and cannot run repository commands; validation runs separately without
-provider credentials.
+| Code | Meaning                                                    | Action                                                                  |
+| ---- | ---------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 0    | All watched checks passed on the current candidate         | Stop; human review/merge remains                                        |
+| 1    | Checks failed on the current candidate                     | Read diagnostics, fix root cause, push, revalidate                      |
+| 2    | Invalid input, `gh` error or malformed response            | Fix environment/arguments; do not assume green                          |
+| 3    | PR closed/merged                                           | Stop; do not remediate a closed PR                                      |
+| 4    | Head SHA changed during validation (stale checks)          | Rerun against the latest head candidate                                 |
+| 5    | Base branch/commit changed (retarget/restack/stale base)   | Restack/retarget and rerun validation                                   |
+| 6    | Expected checks did not register within registration grace | Verify CI triggered for the head; inspect workflow/registration blocker |
+| 7    | Three remediation attempts exhausted for this PR           | Stop automatic fixes and hand over with evidence                        |
+| 124  | Watch timeout or cancellation via timeout                  | Inspect latest candidate/run status and continue with a bounded budget  |
+| 130  | Watch cancelled (Ctrl-C/signal)                            | Resume with any remaining attempt budget                                |
 
-## Jobs, artifact flow and publishing
+Stacked child PRs target supported stack parent branches; `pr-watch` does not
+assume `main`. Always validate against the candidate's current head and base,
+because stacked cumulative checks change after parent updates, rebases,
+retargeting, or stale-run cancellation. Do not reuse check results from an
+earlier head or base.
 
-1. **prepare** (read-only GitHub API + PR comments state; no agent): validates
-   event/opt-in/head, deduplicates by PR + candidate SHA + failed run/check +
-   run attempt, enforces persisted attempt and cost ceilings, collects
-   sanitized context and uploads it. It reserves an attempt in a single
-   trusted bot comment state record before the agent job starts. Failures that
-   are non-actionable, over budget or at the three-attempt cap are escalated
-   with evidence and no further automatic fix.
-2. **agent** (no GitHub write permission; provider secret only here): downloads
-   the context, runs pinned OpenCode `2.5.1` noninteractively
-   (`opencode run --agent ci-remediator --model ... --format json --archived`)
-   with a timeout, summarizes the diagnosis/cost, and uploads the candidate
-   patch. Credentials are unavailable in this job's validation or other jobs.
-3. **validate** (no secrets): parses patch paths/content against a strict
-   policy (allowed roots, protected CI/Sonar/dependency/secret/generated
-   paths, no binary/mode changes/test deletions/new suppressions, bounded
-   file/line/patch size), applies the patch to a clean PR-head checkout, and
-   runs local affected lint/test/build plus formatting checks. Paths such as
-   `infra/`, deployment scripts, project manifests, and auth/security-related
-   files are marked sensitive and require separate human approval instead of
-   automatic publishing.
-4. **publish** (`fix` mode only; validated non-sensitive patches only): creates
-   a short-lived dedicated App token, re-checks that the PR is still open at
-   the expected head/branch, applies the patch, commits it, and pushes with
-   `--force-with-lease=<branch>:<expected-head>`. The normal `ci` workflow then
-   runs on the new SHA. The remediation workflow never treats its own result as
-   CI/Sonar approval and never merges or bypasses protection.
-5. **record**: updates the persisted state comment and upserts one concise PR
-   result comment with outcome, diagnosis, changed files, new SHA/run link (if
-   published), and remaining blocker. On success, required CI checks and the
-   explicit SonarCloud quality gate on the new commit remain authoritative. In
-   `diagnose` mode the validated patch is only an artifact for human review.
+## Attempt limit and resumable handover
 
-State is persisted per PR in one bot-authored comment (`github-actions[bot]`)
-containing a base64 JSON state marker. Workflow concurrency
-`ai-remediation-<PR>` is non-cancelling, giving one active remediation per PR;
-queued events re-check current head and skip stale/superseded work. Every
-attempt counts toward the hard maximum of three, including remediation-created
-commits. Only an authorized owner/collaborator (or allowlisted actor) comment
-`/ai-remediation reset` clears attempts and escalation. The comment id is
-recorded so the reset is applied once; rerun CI afterward to create a fresh
-event key if the old failed event was already processed.
+Remediation is limited to **three attempts per PR**, including across new
+commits and session handovers. Record each attempted remediation before making
+changes and stop when the limit is reached:
 
-## Failure handling, disable and manual fallback
+```sh
+PYTHONPATH=tools/ci-cli python3 -m memwell_ci attempts status --pr <number>
+PYTHONPATH=tools/ci-cli python3 -m memwell_ci attempts record --pr <number> \
+  --head-sha <40-char-head-sha> --outcome failed --note "short evidence"
+```
 
-- Disable immediately with `AI_REMEDIATION_MODE=off` or
-  `AI_REMEDIATION_KILL_SWITCH=true`; cancel the remediation workflow run in
-  GitHub if active.
-- Opt a PR out by removing the `ai-remediation` label (or never adding it).
-- A failed/blocked attempt gets a PR comment/status with the diagnosis, changed
-  files, attempted/published SHA or blocker; after three attempts or a budget
-  stop the workflow escalates and stops automatically.
-- If remediation is disabled/unavailable or publishing credentials are absent,
-  implement the fix manually using the normal branch/PR workflow and the
-  failure artifacts. The agent job also uploads its raw/result artifacts for
-  review; validated patches are attached to the workflow run.
-- Do not weaken CI/Sonar gates, add suppressions/exclusions, reduce coverage, or
-  let automated changes modify workflows/quality rules to get green. Sensitive
-  patches require human review and manual application.
+`attempts record` exits with code 7 once three attempts exist and refuses to
+record a fourth. State is stored atomically per `repo#PR` under
+`.git/memorywell-ci/attempts.json` in the git common directory (shared across
+linked worktrees), keyed only by PR so attempts survive new commits. Override
+the location with `--state-file` or `MEMWELL_CI_STATE_FILE` for a shared
+handover path; state is never committed. Do not reset the count automatically;
+clearing it requires owner authorization.
 
-## Verification evidence and fixtures
+### Resumable handover procedure
 
-The `ci-cli` tests and workflow fixtures cover the behavior without enabling
-paid automation:
+1. Run `attempts status --pr <number>` and the PR snapshot via `pr-watch` or
+   `gh pr view <number> --json headRefOid,baseRefName,baseRefOid,state`.
+2. Record the attempt outcome (for example `failed` or `handover`) with the
+   current head SHA and a short note.
+3. In the issue/PR handover comment, record: PR URL/number, branch/stack
+   position, current head and base SHAs, attempt count/remaining budget, last
+   failed check names/run links, diagnostic artifact path or key error lines,
+   and the next concrete action.
+4. The next session or worktree reads this document, uses the same state file
+   (or shared `MEMWELL_CI_STATE_FILE`), rechecks the latest candidate, and
+   continues only if attempts remain. Never replay stale failure logs against a
+   newer head/base.
+
+## Execution environment limitations and fallback
+
+- Requires an authenticated `gh` CLI with network/API access, a git checkout,
+  and Python 3.11. If `gh` is unavailable/unauthenticated or the environment
+  cannot reach GitHub, `pr-watch`/`pr-diagnose` cannot observe checks; no new
+  secrets or workflow automation may be added to work around this.
+- Check registration depends on CI being triggered for the candidate. If
+  checks never register, verify the PR head event/workflow permissions rather
+  than treating missing checks as passing.
+- Actions job logs can be unavailable (permissions, expiry, or external
+  checks); inspect the check link directly. Logs are sanitized and truncated to
+  bound context and avoid credential leakage.
+- Without the helper tooling, use the blocking manual fallback:
+
+  ```sh
+  gh pr checks <number> --watch --fail-fast
+  gh run watch <run-id> --exit-status
+  gh run view <run-id> --job <job-id> --log-failed
+  ```
+
+  Track attempts manually in the handover comment (maximum three per PR),
+  preserve required CI/Sonar gates, and leave review/merge to humans.
+
+## Verification
 
 ```sh
 pnpm exec nx run ci-cli:lint
@@ -158,11 +139,8 @@ pnpm exec nx run ci-cli:test
 pnpm exec nx run ci-cli:test:coverage
 ```
 
-Fixtures cover accepted root and stacked-child failure events (including
-failed CI and Sonar quality-gate jobs), disabled/kill-switch/config checks,
-fork/closed/ambiguous/stale/duplicate/untrusted/canceled rejection, sanitized
-logs and linked issue context, concurrency/attempt-cap/budget/reset behavior,
-patch policy/sensitive-path/suppression rejection, publish expected-head guard,
-and credential separation in the workflow definition. Live disposable-PR
-trigger evidence requires owner approval of provider credentials, budget and
-the remediation App; record those PR/run links here when enabled.
+Tests cover blocking watch invocation, check-registration waiting, stale head
+and changed-base detection, closed/cancelled/timeout handling, sanitized log
+retrieval, external-check passthrough, persisted attempt limits across commits
+and handovers, and the CI scope/Sonar/release tooling. No workflow, secret, App
+or AI provider configuration is added by this process.

@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest import mock
 
-from memwell_ci import cli, release, remediation, scope, sonar
+from memwell_ci import cli, release, scope, sonar, validation
 
 
 class ReleaseTests(unittest.TestCase):
@@ -63,21 +63,20 @@ class ReleaseTests(unittest.TestCase):
             release._cmd_release = lambda args: 7
             self.assertEqual(cli.main(["release"]), 7)
 
-            original_runner = remediation.RemediationConfig.from_env
-            remediation.RemediationConfig.from_env = lambda env: (_ for _ in ()).throw(
-                remediation.RemediationError("bad config")
-            )
             try:
-                self.assertEqual(cli.main(["prepare", "--event", "x", "--output-dir", "y"]), 1)
+                release._cmd_release = lambda args: (_ for _ in ()).throw(
+                    RuntimeError("bad release")
+                )
+                self.assertEqual(cli.main(["release"]), 1)
             finally:
-                remediation.RemediationConfig.from_env = original_runner
+                release._cmd_release = original_func
         finally:
             release._cmd_release = original_func
 
     def test_module_commands_exposed_and_main_module(self):
         self.assertTrue(callable(scope.resolve_scope))
         self.assertTrue(callable(sonar.verify_sonar_gate))
-        self.assertTrue(callable(remediation.prepare))
+        self.assertTrue(callable(validation.watch_pr))
         with mock.patch.object(sys, "argv", ["memwell_ci", "--help"]):
             with self.assertRaises(SystemExit) as raised:
                 runpy.run_module("memwell_ci", run_name="__main__")

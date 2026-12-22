@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import release, remediation, scope, sonar
+from . import release, scope, sonar, validation
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,7 +14,7 @@ def build_parser() -> argparse.ArgumentParser:
     scope.configure_parser(subparsers)
     sonar.configure_parser(subparsers)
     release.configure_parser(subparsers)
-    remediation.configure_parser(subparsers)
+    validation.configure_parser(subparsers)
     return parser
 
 
@@ -23,6 +23,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
+    except validation.ValidationError as error:
+        print(f"::error::{error}", file=sys.stderr)
+        return error.exit_code
     except (RuntimeError, OSError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1

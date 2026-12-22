@@ -1,1 +1,1 @@
-"""MemoryWell CI automation CLI (workflow scope, Sonar, release and remediation)."""
+"""MemoryWell CI automation CLI (scope, Sonar, release and PR validation)."""

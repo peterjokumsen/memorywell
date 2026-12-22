@@ -135,10 +135,11 @@ Use `gh stack` instead of manual force-pushes:
 CI runs on `opened`, `synchronize`, `reopened`, and `edited` pull request
 events, so pushing a rebased head, retargeting the base branch, or reopening a
 PR starts a fresh run on the current base/head pair. Previous green statuses
-are not treated as evidence for the new candidate. Optional event-driven
-automated remediation for failed PR checks is separate, default-disabled and
-documented in [`REMEDIATION.md`](REMEDIATION.md); it never replaces CI/Sonar
-evidence or human review.
+are not treated as evidence for the new candidate. Agent-driven PR validation
+and blocking CI remediation are documented in
+[`REMEDIATION.md`](REMEDIATION.md): the implementing agent stays responsible
+until required checks and the explicit Sonar pass on the latest head and base,
+without additional workflows, secrets or GitHub Apps.
 
 ## CI scope resolution and fallback
 
