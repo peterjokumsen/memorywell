@@ -65,6 +65,17 @@ The archive is a chronological timeline for each child. It should support
 finding memories by contributor and milestone, and playing voice notes. The
 child's future experience is a read-only archive unlocked at a milestone.
 
+### Family dashboard
+
+The household dashboard is a chronicle-first hub: children's chronicles occupy
+the primary content area with name, age, memory count and last activity, and
+wrap responsively for multiple chronicles. Recent moments from across the
+household sit below with memory content first, then contributor and a readable
+date. Capture Memory is the primary action where the role and available data
+allow it; household/chronicle creation and review stay discoverable for Owners,
+and contributors get a contextual Prompter entry. Observers remain read-only
+and privacy filtering is unchanged.
+
 ## Experience principles
 
 - Keep invitations and contribution flows approachable for non-technical

@@ -54,16 +54,16 @@ metadata separate from actual image entries; it never alters summary counts or
 manufactures entries. The inventory covers all eight web apps on the three
 emulated devices (`desktop-chrome`, `ipad-gen-7`, `pixel-7`) with:
 
-| App                      | Representative states                                                                       | Dark state                                               |
-| ------------------------ | ------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `web-shell`              | guest landing, signed-in landing/dashboard, remote unavailable, mobile overflow open/closed | signed-in dashboard dark, mobile overflow dark (Pixel 7) |
-| `web-dashboard`          | populated, onboarding, empty chronicles, multi-chronicle, long content, error               | populated dark                                           |
-| `web-timeline`           | populated, empty, varied memories (audio/photo/milestone/tags), no-match search, error      | populated dark                                           |
-| `web-capture`            | ready, saved, validation, error                                                             | ready dark                                               |
-| `web-chat`               | ready, conversation, error                                                                  | conversation dark                                        |
-| `web-review`             | pending, all clear, error                                                                   | pending dark                                             |
-| `web-admin`              | populated, empty contributors, empty households, error                                      | populated dark                                           |
-| `web-admin-invite-claim` | ready, claimed, validation, error                                                           | ready dark                                               |
+| App                      | Representative states                                                                                         | Dark state                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `web-shell`              | guest landing, signed-in landing/dashboard, remote unavailable, mobile overflow open/closed                   | signed-in dashboard dark, mobile overflow dark (Pixel 7) |
+| `web-dashboard`          | populated, onboarding, empty chronicles, empty memories, multi-chronicle, long content, error, activity error | populated dark, multi-chronicle dark                     |
+| `web-timeline`           | populated, empty, varied memories (audio/photo/milestone/tags), no-match search, error                        | populated dark                                           |
+| `web-capture`            | ready, saved, validation, error                                                                               | ready dark                                               |
+| `web-chat`               | ready, conversation, error                                                                                    | conversation dark                                        |
+| `web-review`             | pending, all clear, error                                                                                     | pending dark                                             |
+| `web-admin`              | populated, empty contributors, empty households, error                                                        | populated dark                                           |
+| `web-admin-invite-claim` | ready, claimed, validation, error                                                                             | ready dark                                               |
 
 Mobile overflow captures are intentionally Pixel 7 only; expected metadata
 marks them `not-applicable` for the other devices. Both full nightly runs and
@@ -100,8 +100,8 @@ dist/.playwright/screenshots/<app>/<device>/<state>.png
 
 Device directory slugs are `desktop-chrome`, `ipad-gen-7`, and `pixel-7`; states
 cover each app's primary screen plus meaningful empty, error, or unavailable
-states. One desktop-only dark-mode capture
-(`web-dashboard/desktop-chrome/populated-dark.png`) is included for theme
+states. Representative dark-mode captures such as `populated-dark` and
+`multi-chronicle-dark` are included across the device projects for theme
 review. Screenshots are attached to the Playwright HTML report and uploaded as
 the `web-screenshots` artifact.
 

@@ -55,6 +55,13 @@ describe('ChronicleCardComponent', () => {
       expect(text).toContain('Last activity: today');
     });
 
+    it('uses singular memory wording for a single memory', () => {
+      fixture.componentRef.setInput('chronicle', { ...chronicle, memoryCount: 1 });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('1 memory');
+      expect(fixture.nativeElement.textContent).not.toContain('1 memories');
+    });
+
     it('emits selectChronicle when View Timeline is clicked', () => {
       const emitted: string[] = [];
       component.selectChronicle.subscribe((id) => emitted.push(id));

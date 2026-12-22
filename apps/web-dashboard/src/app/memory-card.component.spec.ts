@@ -4,7 +4,7 @@ import { MemoryCardComponent } from '@memorywell/web-lib-ui';
 import { describe, expect, it } from 'vitest';
 
 describe('MemoryCardComponent', () => {
-  function render(memory: Partial<Memory>, canTogglePrivacy = false) {
+  function render(memory: Partial<Memory>, canTogglePrivacy = false, contentFirst = false) {
     TestBed.configureTestingModule({ imports: [MemoryCardComponent] });
     const fixture: ComponentFixture<MemoryCardComponent> =
       TestBed.createComponent(MemoryCardComponent);
@@ -19,6 +19,7 @@ describe('MemoryCardComponent', () => {
       ...memory,
     } satisfies Memory);
     fixture.componentRef.setInput('canTogglePrivacy', canTogglePrivacy);
+    fixture.componentRef.setInput('contentFirst', contentFirst);
     fixture.detectChanges();
     return fixture;
   }
@@ -45,5 +46,15 @@ describe('MemoryCardComponent', () => {
   it('hides the privacy action for non-owners', () => {
     const fixture = render({ isPrivate: true }, false);
     expect(fixture.nativeElement.querySelector('.mw-memory-card__privacy')).toBeNull();
+  });
+
+  it('renders a readable date and places content before the contributor in content-first mode', () => {
+    const fixture = render({ date: '2026-12-01' }, false, true);
+    const card = fixture.nativeElement.querySelector('.mw-memory-card') as HTMLElement;
+    const text = card.querySelector('.mw-memory-card__text') as HTMLElement;
+    const author = card.querySelector('.mw-memory-card__author') as HTMLElement;
+    expect(card.textContent).toContain('Dec 1, 2026');
+    expect(card.textContent).not.toContain('2026-12-01');
+    expect(text.compareDocumentPosition(author) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

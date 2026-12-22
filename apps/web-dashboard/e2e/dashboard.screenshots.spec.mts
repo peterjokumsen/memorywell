@@ -11,6 +11,30 @@ import {
 } from '@memorywell/web-lib-e2e';
 import { expect, test } from '@playwright/test';
 
+const MULTI_CHRONICLE_FIXTURE = {
+  chronicles: [
+    SAMPLE_CHRONICLE,
+    {
+      ...SAMPLE_CHRONICLE,
+      id: 'chronicle-2',
+      name: 'Theo',
+      age: '1 year',
+      memoryCount: 1,
+      lastActivity: '2026-12-02',
+    },
+  ],
+  memories: [
+    ...SAMPLE_MEMORIES,
+    {
+      ...SAMPLE_MEMORIES[0],
+      id: 'theo-memory-1',
+      chronicleId: 'chronicle-2',
+      text: 'First smile for Theo',
+      date: '2026-12-02',
+    },
+  ],
+};
+
 test.describe('dashboard screenshots', () => {
   skipScreenshotsUnlessEnabled();
 
@@ -56,35 +80,32 @@ test.describe('dashboard screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-dashboard', 'empty-chronicles');
   });
 
+  test('empty memories', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page, { memories: [] });
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByText('No memories yet')).toBeVisible();
+    await expect(page.locator('mw-recent-activity-feed .mw-empty-card')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-dashboard', 'empty-memories');
+  });
+
   test('multi-chronicle', async ({ page }, testInfo) => {
     await stubSession(page);
-    await mockBff(page, {
-      chronicles: [
-        SAMPLE_CHRONICLE,
-        {
-          ...SAMPLE_CHRONICLE,
-          id: 'chronicle-2',
-          name: 'Theo',
-          age: '1 year',
-          memoryCount: 1,
-          lastActivity: '2026-12-02',
-        },
-      ],
-      memories: [
-        ...SAMPLE_MEMORIES,
-        {
-          ...SAMPLE_MEMORIES[0],
-          id: 'theo-memory-1',
-          chronicleId: 'chronicle-2',
-          text: 'First smile for Theo',
-          date: '2026-12-02',
-        },
-      ],
-    });
+    await mockBff(page, MULTI_CHRONICLE_FIXTURE);
     await openAppFromShell(page, 'Dashboard');
     await expect(page.locator('mw-chronicle-card').filter({ hasText: 'Mila' })).toBeVisible();
     await expect(page.locator('mw-chronicle-card').filter({ hasText: 'Theo' })).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-dashboard', 'multi-chronicle');
+  });
+
+  test('multi-chronicle dark mode', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page, MULTI_CHRONICLE_FIXTURE);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.locator('mw-chronicle-card').filter({ hasText: 'Mila' })).toBeVisible();
+    await expect(page.locator('mw-chronicle-card').filter({ hasText: 'Theo' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-dashboard', 'multi-chronicle-dark');
   });
 
   test('long content', async ({ page }, testInfo) => {
@@ -128,5 +149,16 @@ test.describe('dashboard screenshots', () => {
     await openAppFromShell(page, 'Dashboard');
     await expect(page.locator('.mw-error-state')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-dashboard', 'error');
+  });
+
+  test('activity error', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/memories', { method: 'GET' });
+    await openAppFromShell(page, 'Dashboard');
+    const activity = page.locator('mw-recent-activity-feed');
+    await expect(activity.locator('.mw-error-state')).toContainText('Recent activity unavailable');
+    await expect(activity.locator('.mw-empty-state')).toHaveCount(0);
+    await captureScreenshot(page, testInfo, 'web-dashboard', 'activity-error');
   });
 });

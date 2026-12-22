@@ -14,6 +14,7 @@ import {
   StatusBannerComponent,
   avatarTone,
   contributorInitials,
+  formatReadableDate,
 } from './index';
 
 describe('web-lib-ui exports', () => {
@@ -41,6 +42,13 @@ describe('web-lib-ui exports', () => {
     expect(avatarTone('B')).toBe('forest');
     expect(avatarTone('C')).toBe('sage');
     expect(avatarTone('😀')).toBe('sage');
+  });
+
+  it('formats ISO calendar dates as readable labels without timezone drift', () => {
+    expect(formatReadableDate('2026-12-01')).toBe('Dec 1, 2026');
+    expect(formatReadableDate('2026-01-02T10:00:00.000Z')).toBe('Jan 2, 2026');
+    expect(formatReadableDate('today')).toBe('today');
+    expect(formatReadableDate('2026-13-40')).toBe('2026-13-40');
   });
 });
 
