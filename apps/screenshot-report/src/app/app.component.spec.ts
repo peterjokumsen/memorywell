@@ -685,7 +685,9 @@ describe('AppComponent viewer', () => {
     expect(fixture.componentInstance.reportView()).toBe('changes');
     expect(fixture.componentInstance.viewerEntry()?.state).toBe('populated');
     expect(fixture.componentInstance.viewerMode()).toBe('overlay');
-    expect(element.textContent).toContain('only renders the Gallery view');
+    expect(
+      element.querySelector('[data-testid="view-changes"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
     const dialog = viewer(element);
     expect(dialog.querySelector('.viewer-image')?.getAttribute('src')).toBe(
       'images/previous/web-dashboard/desktop-chrome/populated.png',
@@ -848,5 +850,145 @@ describe('AppComponent viewer', () => {
     expect(fixture.componentInstance.filters().theme).toBe('light');
     expect(window.location.search).toContain('theme=light');
     expect(element.textContent).not.toContain('Unknown theme filter');
+  });
+
+  it('defaults to Matrix when expected coverage exists, renders coverage statuses and opens exact cells', async () => {
+    const expected = [
+      {
+        platform: 'web' as const,
+        app: 'web-dashboard',
+        device: 'desktop-chrome',
+        state: 'populated',
+        theme: 'light' as const,
+      },
+      {
+        platform: 'web' as const,
+        app: 'web-dashboard',
+        device: 'pixel-7',
+        state: 'populated',
+        theme: 'light' as const,
+      },
+      {
+        platform: 'web' as const,
+        app: 'web-dashboard',
+        device: 'desktop-chrome',
+        state: 'populated-dark',
+        theme: 'dark' as const,
+      },
+      {
+        platform: 'web' as const,
+        app: 'web-dashboard',
+        device: 'pixel-7',
+        state: 'populated-dark',
+        theme: 'dark' as const,
+      },
+    ];
+    const darkEntry: ScreenshotManifestEntry = {
+      ...changed,
+      state: 'populated-dark',
+      status: 'unchanged',
+      images: {
+        current: 'images/current/web-dashboard/desktop-chrome/populated-dark.png',
+      },
+      diffPixels: undefined,
+      comparisonPixels: undefined,
+    };
+    visit('/nightly/');
+    const fixture = await render(async () =>
+      makeManifest({
+        entries: [changed, darkEntry],
+        summary: summarizeEntries([changed, darkEntry]),
+        expected,
+        capture: { status: 'succeeded', scope: 'full', complete: true },
+      }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    expect(fixture.componentInstance.reportView()).toBe('matrix');
+    const matrixScroll = element.querySelector<HTMLElement>('.matrix-scroll');
+    expect(matrixScroll?.getAttribute('tabindex')).toBe('0');
+    expect(matrixScroll?.getAttribute('role')).toBe('region');
+    expect(matrixScroll?.getAttribute('aria-label')).toContain('web-dashboard');
+    const headers = Array.from(element.querySelectorAll('.matrix-table thead th')).map((header) =>
+      header.textContent?.trim(),
+    );
+    expect(headers).toEqual(['State', 'desktop-chrome', 'pixel-7']);
+    expect(element.textContent).toContain('populated-dark');
+    expect(element.textContent).toContain('dark');
+    expect(element.textContent).toContain('Missing');
+
+    const populatedRow = Array.from(element.querySelectorAll('.matrix-table tbody tr')).find(
+      (row) =>
+        row.querySelector('th')?.textContent?.includes('populated') &&
+        !row.querySelector('th')?.textContent?.includes('dark'),
+    );
+    const openButton = populatedRow?.querySelector<HTMLButtonElement>('button.matrix-cell');
+    expect(openButton?.textContent).toContain('Changed');
+    expect(openButton?.getAttribute('aria-label')).toContain('Open populated on desktop-chrome');
+    openButton!.click();
+    fixture.detectChanges();
+    expect(viewer(element).textContent).toContain('web-dashboard');
+    expect(fixture.componentInstance.viewerEntry()).toBe(changed);
+
+    fixture.componentInstance.updateView('gallery');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.viewerEntry()).toBe(changed);
+    expect(window.location.search).toContain('view=gallery');
+    expect(element.querySelector('.gallery-grid')).not.toBeNull();
+  });
+
+  it('switches Gallery and Changes views while preserving filters and filtered counts', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    fixture.componentInstance.updateFilter('device', 'desktop-chrome');
+    fixture.detectChanges();
+    expect(element.textContent).toContain('Showing 2 of 4 screenshots');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
+
+    element.querySelector<HTMLButtonElement>('[data-testid="view-gallery"]')!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.reportView()).toBe('gallery');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
+
+    element.querySelector<HTMLButtonElement>('[data-testid="view-changes"]')!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.reportView()).toBe('changes');
+    expect(fixture.componentInstance.filters().device).toBe('desktop-chrome');
+    expect(element.textContent).toContain('Showing 1 of 4 screenshots');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
+    expect(element.querySelector('.entry-card')?.getAttribute('data-status')).toBe('changed');
+    const deviceSelect = element.querySelector<HTMLSelectElement>('[data-testid="filter-device"]');
+    expect(deviceSelect?.value).toBe('desktop-chrome');
+
+    fixture.componentInstance.updateFilter('device', 'iphone-15');
+    fixture.componentInstance.updateFilter('device', 'desktop-chrome');
+    fixture.detectChanges();
+    element.querySelector<HTMLButtonElement>('[data-testid="view-gallery"]')!.click();
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
+  });
+
+  it('keeps legacy manifests without expected coverage in Gallery and renders no false missing cells', async () => {
+    const second: ScreenshotManifestEntry = {
+      ...changed,
+      device: 'pixel-7',
+      state: 'onboarding',
+      status: 'new',
+      images: { current: 'images/current/web-dashboard/pixel-7/onboarding.png' },
+      diffPixels: undefined,
+      comparisonPixels: undefined,
+    };
+    const all = [changed, second];
+    const fixture = await render(async () =>
+      makeManifest({ entries: all, summary: summarizeEntries(all) }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    expect(fixture.componentInstance.reportView()).toBe('gallery');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
+    expect(element.textContent).not.toContain('Missing');
+    fixture.componentInstance.updateView('matrix');
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.matrix-table').length).toBeGreaterThan(0);
+    expect(element.textContent).toContain('Not present');
+    expect(element.textContent).not.toContain('Missing');
   });
 });

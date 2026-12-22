@@ -223,8 +223,22 @@ and writes the validated manifest without changing `web-lib-e2e` capture logic.
 
 Gallery behavior:
 
-- Screenshots are grouped by platform/app/device, with state cards and
-  changed/new/removed/unchanged badges.
+- The report provides Matrix, Gallery and Changes views with a keyboard-accessible
+  view switcher that preserves filters, counts and any open selected entry.
+  Matrix is the default when manifest `expected` coverage metadata exists;
+  legacy manifests without expected coverage default to Gallery. Matrix groups
+  by platform/application, rows by state and columns by declared devices from
+  the manifest/expected metadata (no hardcoded device list), shows a theme chip
+  for each row, and horizontally scrolls in a keyboard-focusable region. Each
+  cell displays its status and actual-entry cells open the exact screenshot
+  viewer entry. Missing (`expected-missing`), failed capture, not-run,
+  not-applicable, unsupported, unknown, removed and not-present cells remain
+  distinct; not-present is used when no explicit expected capture contract
+  exists, and affected-only PR coverage marks unexecuted apps as not-run.
+- Gallery groups screenshots by platform/app/device, with state cards and
+  changed/new/removed/unchanged badges. Changes shows only
+  changed/new/removed entries using the active filters and deterministic sort
+  order while preserving the filter state and result counts.
 - Filters cover platform, app, device, state, and status, including
   "Only changed/new/removed".
 - Thumbnails open a full-size lightbox, and changed cards show previous,

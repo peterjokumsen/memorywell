@@ -114,6 +114,20 @@
   background: var(--report-surface);
 }
 
+.view-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.85rem;
+
+  .reset-button.is-active,
+  .reset-button[aria-pressed='true'] {
+    border-color: var(--report-primary);
+    background: var(--report-primary);
+    color: #fff;
+  }
+}
+
 .filter-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
@@ -226,6 +240,132 @@
   border: 1px solid var(--report-border);
   border-radius: 16px;
   background: var(--report-surface);
+}
+
+.matrix-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--report-border);
+  border-radius: 10px;
+
+  &:focus-visible {
+    outline: 3px solid var(--report-primary);
+    outline-offset: 2px;
+  }
+}
+
+.matrix-table {
+  width: 100%;
+  min-width: max-content;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+
+  th,
+  td {
+    padding: 0.45rem 0.6rem;
+    border-bottom: 1px solid var(--report-border);
+    text-align: left;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+
+  thead th {
+    background: var(--report-surface-variant);
+    color: var(--report-text-muted);
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  tbody th {
+    font-weight: 600;
+  }
+
+  tbody tr:last-child th,
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+}
+
+.matrix-caption {
+  padding: 0.5rem 0.6rem;
+  color: var(--report-text-muted);
+  font-size: 0.78rem;
+  text-align: left;
+}
+
+.matrix-state {
+  font-weight: 700;
+}
+
+.theme-chip {
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: var(--report-surface-variant);
+  color: var(--report-text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.matrix-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 5.5rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+button.matrix-cell {
+  cursor: pointer;
+
+  &:hover {
+    filter: brightness(0.96);
+  }
+
+  &:focus-visible {
+    outline: 3px solid var(--report-primary);
+    outline-offset: 2px;
+  }
+}
+
+.matrix-cell--static {
+  font-weight: 600;
+}
+
+.matrix-status-missing {
+  background: #fbe4e4;
+  color: var(--report-danger);
+}
+
+.matrix-status-failed {
+  background: #f7dfd7;
+  color: #7f2424;
+}
+
+.matrix-status-not-run {
+  background: var(--report-surface-variant);
+  color: var(--report-text-muted);
+}
+
+.matrix-status-not-applicable,
+.matrix-status-unsupported,
+.matrix-status-not-present {
+  background: transparent;
+  border-color: var(--report-border);
+  color: var(--report-text-muted);
+}
+
+.matrix-status-unknown {
+  background: #fbf1e8;
+  color: var(--report-warning);
 }
 
 .group-header {

@@ -80,7 +80,10 @@ export function decodeScreenshotIdentity(value: string): ScreenshotIdentity | nu
   return { platform, app, device, state };
 }
 
-export function serializeReportUrlState(state: ReportUrlSnapshot): string {
+export function serializeReportUrlState(
+  state: ReportUrlSnapshot,
+  defaultView: ReportView = 'gallery',
+): string {
   const params = new URLSearchParams();
   appendFilter(params, 'platform', state.filters.platform);
   appendFilter(params, 'app', state.filters.app);
@@ -93,7 +96,7 @@ export function serializeReportUrlState(state: ReportUrlSnapshot): string {
   if (state.sortKey !== 'default') {
     params.set('sort', state.sortKey);
   }
-  if (state.view !== 'gallery') {
+  if (state.view !== defaultView) {
     params.set('view', state.view);
   }
   if (state.screenshot) {
