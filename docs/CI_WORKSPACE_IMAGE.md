@@ -19,6 +19,9 @@ The image includes toolchains only (no project dependencies):
 - Playwright Chromium and its OS dependencies (installed under
   `/ms-playwright` with `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`)
 
+The image runs as non-root user `runner` (UID 1001, matching GitHub-hosted
+runner workspaces) with `/workspace` writable.
+
 JDK 21 is intentionally not baked in; jobs that format .NET or run SonarCloud
 keep using `actions/setup-java`.
 
