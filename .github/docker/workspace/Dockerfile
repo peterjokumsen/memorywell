@@ -33,6 +33,8 @@ COPY --from=go-toolchain /usr/local/go /usr/local/go
 # Keep lifecycle scripts disabled for npm install, then run pnpm's pinned
 # installer explicitly so the shebang-less placeholder is replaced by the
 # native executable that Python subprocesses can exec directly.
+# Azure Functions Core Tools is trimmed to .NET isolated assets only (unused
+# in-process hosts and non-.NET language workers are over 1 GB).
 RUN set -eux \
     && mkdir -p /etc/apt/keyrings /usr/local/bin /ms-playwright /workspace \
     && apt-get update \
@@ -76,8 +78,21 @@ RUN set -eux \
     && npm install -g "pnpm@${PNPM_VERSION}" --ignore-scripts \
     && node /usr/lib/node_modules/pnpm/install.js \
     && npm install -g "azure-functions-core-tools@${FUNCTIONS_VERSION}" --ignore-scripts \
+    && rm -rf \
+        /usr/lib/node_modules/azure-functions-core-tools/bin/in-proc6 \
+        /usr/lib/node_modules/azure-functions-core-tools/bin/in-proc8 \
+        /usr/lib/node_modules/azure-functions-core-tools/bin/workers/java \
+        /usr/lib/node_modules/azure-functions-core-tools/bin/workers/node \
+        /usr/lib/node_modules/azure-functions-core-tools/bin/workers/powershell \
+        /usr/lib/node_modules/azure-functions-core-tools/bin/workers/python \
     && npm install -g "playwright@${PLAYWRIGHT_VERSION}" --ignore-scripts \
-    && playwright install --with-deps chromium \
+    && playwright install --with-deps --only-shell chromium \
+    && rm -rf \
+        /usr/local/go/api \
+        /usr/local/go/doc \
+        /usr/local/go/misc \
+        /usr/local/go/test \
+        /usr/local/share/dotnet/templates \
     && mkdir -p /home/runner \
     && npm cache clean --force \
     && rm -rf /var/lib/apt/lists/* /tmp/* /root/.npm/_cacache \

@@ -14,9 +14,10 @@ The image includes toolchains only (no project dependencies):
 - Go 1.27.x matching `tools/memwell-cli/go.mod` (module download still runs in CI)
 - Python 3.11
 - Bicep CLI v0.48.1
-- Azure Functions Core Tools 4.16.1
+- Azure Functions Core Tools 4.16.1 (trimmed to .NET isolated assets; unused
+  in-process hosts and non-.NET language workers are removed)
 - Azure CLI, GitHub CLI, ShellCheck, git, curl, jq
-- Playwright Chromium and its OS dependencies (installed under
+- Playwright Chromium headless shell and its OS dependencies (installed under
   `/ms-playwright` with `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`)
 
 The image runs as non-root user `runner` (UID 1001, matching GitHub-hosted
