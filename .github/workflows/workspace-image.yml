@@ -82,8 +82,24 @@ jobs:
           image="${{ steps.tags.outputs.image }}"
           immutable_ref="${{ steps.tags.outputs.immutable_ref }}"
           docker tag "$immutable_ref" "${image}:latest"
-          docker push "$immutable_ref"
-          docker push "${image}:latest"
+          push_with_retry() {
+            local ref="$1"
+            local attempt
+            local delay
+            for attempt in 1 2 3; do
+              if docker push "$ref"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                delay=$((attempt * 15))
+                echo "Push failed for ${ref} (attempt ${attempt}/3); retrying in ${delay}s..." >&2
+                sleep "$delay"
+              fi
+            done
+            return 1
+          }
+          push_with_retry "$immutable_ref"
+          push_with_retry "${image}:latest"
 
       - name: Create release GitHub App token
         id: app-token
@@ -92,6 +108,7 @@ jobs:
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-variables: write
 
       - name: Update WORKSPACE_IMAGE repository variable
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
