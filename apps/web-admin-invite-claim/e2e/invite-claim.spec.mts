@@ -23,7 +23,7 @@ test.describe('invite claim', () => {
       (request) => request.method === 'POST' && request.path === '/api/invites/claim',
     );
     expect(claimRequest?.body).toMatchObject({
-      code: 'FAMILY-123',
+      token: 'FAMILY-123',
       displayAlias: 'Nana',
     });
   });

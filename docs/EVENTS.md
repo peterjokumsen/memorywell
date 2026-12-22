@@ -15,6 +15,7 @@ topics for the active event types:
 - `memory-flagged`
 - `alias-requested`
 - `alias-updated`
+- `invite-claimed`
 
 Event Grid domain topic names use hyphens because dots are not valid in topic
 names; the dotted event type is preserved on each event and in subscription
@@ -63,6 +64,7 @@ memory, alias, and flag events).
 | `memory.flagged`  | `memories/{memoryId}`                                   | `memory_id`, `flag_id`, `household_id`, `chronicle_id`, `contributor_id`, `reason`, `score`, `status`   |
 | `alias.requested` | `contributors/{contributorId}/aliases/{chronicleId}`    | `memory_id`, `contributor_id`, `chronicle_id`, `household_id`, `requested_alias`, `alias_at_write_time` |
 | `alias.updated`   | `contributors/{contributorId}/aliases/{chronicleId}`    | `memory_id`, `contributor_id`, `chronicle_id`, `household_id`, `previous_alias`, `display_alias`        |
+| `invite.claimed`  | `invites/{inviteId}`                                    | `invite_id`, `household_id`, `contributor_id`, `role`, `claimed_by`, `claimed_at`                       |
 | `checkin.due`     | `chronicles/{chronicleId}/contributors/{contributorId}` | `chronicle_id`, `contributor_id`, `household_id`, `alias`, `cadence`                                    |
 | `voice.received`  | `uploads/{memoryId}`                                    | `memory_id`, `chronicle_id`, `contributor_id`, `filename`, `size`, `content_type`                       |
 
@@ -70,7 +72,8 @@ Lifecycle emission points:
 
 - `memory.recorded` — shared memory processing after Cosmos/Postgres persistence.
 - `memory.flagged` — Guardian when a score crosses a review threshold.
-- `alias.requested` / `alias.updated` — Guardian alias validation, applied on success.
+- `alias.requested` / `alias.updated` — Guardian alias validation, applied on success, and invite claim alias assignment.
+- `invite.claimed` — invite claim after invite status, contributor membership, and alias history are persisted.
 - `checkin.due` — daily timer cadence sweep for contributors whose cadence is due.
 - `voice.received` — API `POST /uploads` after accepting a voice upload.
 
@@ -92,19 +95,19 @@ consumed resource.
 
 ## Registered Function triggers
 
-| Trigger               | Source                                | Current behavior                                                                                                                              |
-| --------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timer_cadence`       | Daily timer at 08:00 UTC              | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                                                          |
-| `cosmos_changefeed`   | Cosmos `memories` change feed         | Generates missing embeddings and runs Guardian processing; already processed documents are skipped (`ChangeFeedProcessed`/`GuardianStatus`).  |
-| `sb_guardian`         | `memory.recorded` / `guardian-review` | Loads the memory and runs Guardian scoring, idempotent flags, alias validation/history, and event emission; skips already processed memories. |
-| `sb_memory_writer`    | `memory.recorded` / `memory-writer`   | Generates the embedding when missing; skips when present.                                                                                     |
-| `sb_memory_digest`    | `memory.recorded` / `memory-digest`   | Generates an idempotent chronicle digest upsert.                                                                                              |
-| `sb_owner_review`     | `memory.flagged` / `owner-review`     | Persists the review flag idempotently.                                                                                                        |
-| `sb_alias_requested`  | `alias.requested` / `guardian-review` | Applies requested alias via Guardian; skips duplicate already-processed requests.                                                             |
-| `sb_alias_updated`    | `alias.updated` / `guardian-review`   | Applies display alias and deterministic history upsert.                                                                                       |
-| `sb_transcription`    | `transcription` queue                 | Parses and logs the payload; no speech-to-text or transcript write occurs here yet.                                                           |
-| `http_invite_claim`   | `POST /api/invites/claim`             | Requires an authenticated principal and token; returns a stub response; it does not claim an invite.                                          |
-| `event_grid_dispatch` | `POST /api/events/{handler}`          | Authenticated Event Grid dispatcher; validates subscriptions and runs the matching handler action.                                            |
+| Trigger               | Source                                | Current behavior                                                                                                                                                                                                                                                                                                                                     |
+| --------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timer_cadence`       | Daily timer at 08:00 UTC              | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                                                                                                                                                                                                                                                                 |
+| `cosmos_changefeed`   | Cosmos `memories` change feed         | Generates missing embeddings and runs Guardian processing; already processed documents are skipped (`ChangeFeedProcessed`/`GuardianStatus`).                                                                                                                                                                                                         |
+| `sb_guardian`         | `memory.recorded` / `guardian-review` | Loads the memory and runs Guardian scoring, idempotent flags, alias validation/history, and event emission; skips already processed memories.                                                                                                                                                                                                        |
+| `sb_memory_writer`    | `memory.recorded` / `memory-writer`   | Generates the embedding when missing; skips when present.                                                                                                                                                                                                                                                                                            |
+| `sb_memory_digest`    | `memory.recorded` / `memory-digest`   | Generates an idempotent chronicle digest upsert.                                                                                                                                                                                                                                                                                                     |
+| `sb_owner_review`     | `memory.flagged` / `owner-review`     | Persists the review flag idempotently.                                                                                                                                                                                                                                                                                                               |
+| `sb_alias_requested`  | `alias.requested` / `guardian-review` | Applies requested alias via Guardian; skips duplicate already-processed requests.                                                                                                                                                                                                                                                                    |
+| `sb_alias_updated`    | `alias.updated` / `guardian-review`   | Applies display alias and deterministic history upsert.                                                                                                                                                                                                                                                                                              |
+| `sb_transcription`    | `transcription` queue                 | Parses and logs the payload; no speech-to-text or transcript write occurs here yet.                                                                                                                                                                                                                                                                  |
+| `http_invite_claim`   | `POST /api/invites/claim`             | Requires an authenticated principal and an invite token (JSON `{ token, displayAlias }` or query); validates hashed single-use token expiry/revocation, rate-limits attempts, and atomically claims the invite, creates/updates the contributor membership, records alias history, and emits invite/alias events. Tokens are never logged or echoed. |
+| `event_grid_dispatch` | `POST /api/events/{handler}`          | Authenticated Event Grid dispatcher; validates subscriptions and runs the matching handler action.                                                                                                                                                                                                                                                   |
 
 ## Idempotency, replay and gaps
 
@@ -114,8 +117,7 @@ consumed resource.
   and Service Bus Guardian consumers overlap by design; processed memories are
   skipped so AI/flag actions are not repeated.
 - `memory.archived` is intentionally absent until a lifecycle flow is defined.
-- Transcription, cadence prompt delivery beyond persisted prompt records, and
-  invite claiming product flows remain future work (#109/#108/#110).
+- Transcription and cadence prompt delivery beyond persisted prompt records remain future work (#109/#108).
 - Topology decision (retain Service Bus Standard; compare Event Grid + Storage
   Queues) is recorded in [`adr/0002-messaging-topology.md`](adr/0002-messaging-topology.md).
 

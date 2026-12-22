@@ -87,31 +87,54 @@ public static class ProxyEndpoints
         if (request.HttpContext.GetPrincipal() is null)
             return PrincipalContextExtensions.Forbidden();
 
+        request.EnableBuffering();
         string? token = null;
+        string? displayAlias = null;
         if (request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true)
         {
             try
             {
-                using var body = await JsonDocument.ParseAsync(request.Body, cancellationToken: cancellationToken);
-                if (body.RootElement.ValueKind == JsonValueKind.Object
-                    && body.RootElement.TryGetProperty("token", out var value))
+                using (var body = await JsonDocument.ParseAsync(
+                    request.Body,
+                    cancellationToken: cancellationToken))
                 {
-                    token = value.GetString();
+                    if (body.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        token = ReadString(body.RootElement, "token")
+                            ?? ReadString(body.RootElement, "code");
+                        displayAlias = ReadString(body.RootElement, "displayAlias");
+                    }
                 }
             }
             catch (JsonException)
             {
-                // FastAPI treats an invalid body as empty and falls back to the query string.
+                // Treat an invalid body as empty and fall back to the query string.
+            }
+            finally
+            {
+                if (request.Body.CanSeek)
+                    request.Body.Position = 0;
             }
         }
 
-        token ??= request.Query["token"].FirstOrDefault() ?? "";
+        token ??= request.Query["token"].FirstOrDefault()
+            ?? request.Query["code"].FirstOrDefault()
+            ?? "";
+        displayAlias ??= request.Query["displayAlias"].FirstOrDefault();
+        var query = new QueryString().Add("token", token);
+        if (!string.IsNullOrWhiteSpace(displayAlias))
+            query = query.Add("displayAlias", displayAlias);
         return await proxy.ForwardAsync(
             "functions",
             "/api/invites/claim",
             HttpMethod.Post,
             request,
             cancellationToken,
-            new QueryString().Add("token", token));
+            query);
     }
+
+    private static string? ReadString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 }

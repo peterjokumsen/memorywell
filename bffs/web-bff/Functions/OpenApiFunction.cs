@@ -133,6 +133,41 @@ public static class OpenApiContract
             };
         }
 
+        paths["/api/invites/claim"] = new Dictionary<string, object>
+        {
+            ["post"] = new
+            {
+                requestBody = new
+                {
+                    required = true,
+                    content = new Dictionary<string, object>
+                    {
+                        ["application/json"] = new
+                        {
+                            schema = new
+                            {
+                                type = "object",
+                                properties = new Dictionary<string, object>
+                                {
+                                    ["token"] = new { type = StringType },
+                                    ["displayAlias"] = new { type = StringType },
+                                },
+                                required = new[] { "token", "displayAlias" },
+                            },
+                        },
+                    },
+                },
+                responses = Responses(
+                    ("200", "OK"),
+                    ("400", "Bad Request"),
+                    ("401", "Unauthorized"),
+                    ("409", "Conflict"),
+                    ("410", "Gone"),
+                    ("429", "Too Many Requests")),
+            },
+            ["options"] = new { responses = Responses(("204", NoContentDescription)) },
+        };
+
         paths["/api/review/alias/{flagId}/apply"] = new Dictionary<string, object>
         {
             ["post"] = new

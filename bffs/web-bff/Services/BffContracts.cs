@@ -29,7 +29,11 @@ public static class BffEntities
         ?? throw new ArgumentOutOfRangeException(nameof(name), name, "Unknown entity");
 }
 
-public sealed record BffResult(int StatusCode, string Body = "", string ContentType = "text/plain")
+public sealed record BffResult(
+    int StatusCode,
+    string Body = "",
+    string ContentType = "text/plain",
+    int? RetryAfterSeconds = null)
 {
     public static BffResult Json(int status, string body) =>
         new(status, body, "application/json");

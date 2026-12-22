@@ -1,4 +1,5 @@
 using System.Globalization;
+using MemoryWell.Core.Invites;
 using MemoryWell.Core.Persistence;
 using MemoryWell.Core.Security;
 using Newtonsoft.Json;
@@ -13,12 +14,26 @@ public sealed class BffCrudService
     private const string ChronicleIdField = "chronicleId";
     private const string ContributorIdField = "contributorId";
     private const string MemoriesEntity = "memories";
+    private const string InvitesEntity = "invites";
     private const string IsPrivateField = "isPrivate";
     private const string IsPrivateSnakeField = "is_private";
     private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, ContributorIdField];
+    private static readonly HashSet<string> InviteProfiles = new(StringComparer.Ordinal)
+    {
+        InviteToken.TokenHashField,
+        "codeHash",
+        "code",
+        "token",
+        "claimedAt",
+        "claimedBy",
+        ContributorIdField,
+        "updatedAt",
+    };
     private readonly IBffCosmosStore store;
     private readonly BffAuthorizationService authorization;
     private readonly IMemoryWriter? memoryWriter;
+
+    internal IBffCosmosStore Store => store;
 
     public BffCrudService(
         IBffCosmosStore store,
@@ -75,9 +90,80 @@ public sealed class BffCrudService
         if (validation is not null)
             return validation;
 
+        if (entityName == InvitesEntity && method == "POST")
+            return await CreateInviteAsync(principal, body, cancellationToken);
+
         var created = BuildCreatedDocument(entity, body);
         await store.UpsertAsync(entityName, created, cancellationToken);
         return BffResult.Json(201, created.ToString());
+    }
+
+    private async Task<BffResult> CreateInviteAsync(
+        AuthenticatedPrincipal principal,
+        JObject? body,
+        CancellationToken cancellationToken)
+    {
+        body ??= new JObject();
+        var roleRaw = body["role"]?.Type == JTokenType.String
+            ? body["role"]!.Value<string>()
+            : null;
+        var role = string.IsNullOrWhiteSpace(roleRaw)
+            ? MemoryWellRole.FullContributor
+            : MemoryWellRoleExtensions.Parse(roleRaw);
+        if (role is null)
+            return BffResult.Text(400, "Invalid role");
+
+        var expiresRaw = body["expiresAt"]?.Type == JTokenType.String
+            ? body["expiresAt"]!.Value<string>()
+            : null;
+        if (!InviteToken.TryResolveExpiry(expiresRaw, DateTimeOffset.UtcNow, out _, out var expiresAt))
+            return BffResult.Text(400, "Invalid expiresAt");
+
+        var created = new JObject
+        {
+            ["id"] = Guid.NewGuid().ToString(),
+            [CreatedAtField] = UtcNowString(),
+            [HouseholdIdField] = body[HouseholdIdField]?.DeepClone(),
+            ["status"] = "pending",
+            ["role"] = role.Value.ToDisplayName(),
+            ["expiresAt"] = expiresAt,
+            ["createdBy"] = principal.UserId,
+        };
+        foreach (var pair in body.Properties().Where(pair =>
+            pair.Name is not ("id" or CreatedAtField or HouseholdIdField or "status" or "role" or "expiresAt" or "createdBy")
+            && !InviteProfiles.Contains(pair.Name)))
+        {
+            created[pair.Name] = pair.Value?.DeepClone();
+        }
+        if (created["canonicalRelation"]?.Type == JTokenType.String)
+        {
+            created["canonicalRelation"] =
+                created["canonicalRelation"]!.Value<string>()?.Trim() ?? "";
+        }
+        if (created["displayAlias"]?.Type == JTokenType.String)
+        {
+            var displayAlias = created["displayAlias"]!.Value<string>()?.Trim();
+            if (string.IsNullOrWhiteSpace(displayAlias))
+                created.Remove("displayAlias");
+            else
+                created["displayAlias"] = displayAlias;
+        }
+        var token = InviteToken.Generate();
+        created[InviteToken.TokenHashField] = InviteToken.Hash(token);
+        await store.UpsertAsync(InvitesEntity, created, cancellationToken);
+        var response = SanitizeInviteDocument(created);
+        response["token"] = token;
+        return BffResult.Json(201, response.ToString());
+    }
+
+    private static JObject SanitizeInviteDocument(JObject document)
+    {
+        var sanitized = (JObject)document.DeepClone();
+        sanitized.Remove(InviteToken.TokenHashField);
+        sanitized.Remove("codeHash");
+        sanitized.Remove("code");
+        sanitized.Remove("token");
+        return sanitized;
     }
 
     private async Task<BffResult> CreateMemoryAsync(
@@ -178,6 +264,8 @@ public sealed class BffCrudService
                 return BffResult.Text(400, paged.Error);
             documents = paged.Documents;
         }
+        if (entity.Name == InvitesEntity)
+            documents = documents.Select(SanitizeInviteDocument).ToArray();
         return BffResult.Json(200, JsonConvert.SerializeObject(documents));
     }
 
@@ -408,11 +496,15 @@ public sealed class BffCrudService
         if (method == "PUT")
             return await PutItemAsync(entityName, id, entity, body, existing, cancellationToken);
 
-        foreach (var pair in body.Properties().Where(pair => pair.Name is not ("id" or CreatedAtField)))
+        foreach (var pair in body.Properties().Where(pair =>
+            pair.Name is not ("id" or CreatedAtField)
+            && !(entityName == InvitesEntity && InviteProfiles.Contains(pair.Name))))
             existing[pair.Name] = pair.Value?.DeepClone();
 
         await store.UpsertAsync(entityName, existing, cancellationToken);
-        return BffResult.Json(200, existing.ToString());
+        return BffResult.Json(
+            200,
+            (entityName == InvitesEntity ? SanitizeInviteDocument(existing) : existing).ToString());
     }
 
     private async Task<BffResult> MissingItemAsync(
@@ -488,7 +580,10 @@ public sealed class BffCrudService
             return BffResult.Text(decision.StatusCode, decision.Message);
         if (document is null || (IsDeleted(document) && !IncludeDeleted(query)))
             return BffResult.Text(404, "Not found");
-        return BffResult.Json(200, document.ToString());
+        var result = entityName == InvitesEntity
+            ? SanitizeInviteDocument(document)
+            : document;
+        return BffResult.Json(200, result.ToString());
     }
 
     private async Task<BffResult> DeleteItemAsync(
@@ -515,14 +610,22 @@ public sealed class BffCrudService
             ["id"] = id,
             [CreatedAtField] = existing[CreatedAtField]?.DeepClone() ?? JValue.CreateString(UtcNowString()),
         };
-        foreach (var pair in body.Properties().Where(pair => pair.Name is not ("id" or CreatedAtField)))
+        foreach (var pair in body.Properties().Where(pair =>
+            pair.Name is not ("id" or CreatedAtField)
+            && !(entityName == InvitesEntity && InviteProfiles.Contains(pair.Name))))
             replacement[pair.Name] = pair.Value?.DeepClone();
+
+        if (entityName == InvitesEntity && existing[InviteToken.TokenHashField] is not null)
+            replacement[InviteToken.TokenHashField] = existing[InviteToken.TokenHashField]!.DeepClone();
 
         if (entity.PartitionKeyField != "id" && replacement[entity.PartitionKeyField] is null)
             replacement[entity.PartitionKeyField] = existing[entity.PartitionKeyField]?.DeepClone();
 
         await store.UpsertAsync(entityName, replacement, cancellationToken);
-        return BffResult.Json(200, replacement.ToString());
+        var response = entityName == InvitesEntity
+            ? SanitizeInviteDocument(replacement)
+            : replacement;
+        return BffResult.Json(200, response.ToString());
     }
 
     public static bool IsDeleted(JObject document) =>
