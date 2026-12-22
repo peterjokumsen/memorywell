@@ -1,3 +1,13 @@
+## 0.1.2 (2026-12-22)
+
+### 🚀 Features
+
+- **bff:** add atomic alias apply endpoint ([#323](https://github.com/peterjokumsen/memorywell/pull/323), [#148](https://github.com/peterjokumsen/memorywell/issues/148))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.1 (2026-12-21)
 
 This was a version bump only for @memorywell/api-plugin to align it with other projects, there were no code changes.
