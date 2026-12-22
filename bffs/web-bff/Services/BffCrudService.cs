@@ -11,9 +11,11 @@ public sealed class BffCrudService
     private const string CreatedAtField = "createdAt";
     private const string HouseholdIdField = "householdId";
     private const string ChronicleIdField = "chronicleId";
+    private const string ContributorIdField = "contributorId";
+    private const string MemoriesEntity = "memories";
     private const string IsPrivateField = "isPrivate";
     private const string IsPrivateSnakeField = "is_private";
-    private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, "contributorId"];
+    private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, ContributorIdField];
     private readonly IBffCosmosStore store;
     private readonly BffAuthorizationService authorization;
     private readonly IMemoryWriter? memoryWriter;
@@ -66,7 +68,7 @@ public sealed class BffCrudService
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
-        if (entityName == "memories" && method == "POST" && memoryWriter is not null)
+        if (entityName == MemoriesEntity && method == "POST" && memoryWriter is not null)
             return await CreateMemoryAsync(principal, body, decision.Role, cancellationToken);
 
         var validation = ValidateRequiredFields(entity, body);
@@ -99,7 +101,7 @@ public sealed class BffCrudService
             householdId = chronicle?[HouseholdIdField]?.Value<string>();
         }
 
-        var contributorId = ReadString(body, "contributorId")
+        var contributorId = ReadString(body, ContributorIdField)
             ?? ReadString(body, "contributor_id")
             ?? principal.UserId;
         var alias = ReadString(body, "alias")
@@ -156,12 +158,143 @@ public sealed class BffCrudService
         var filters = FilterFields
             .Where(field => query.TryGetValue(field, out var value) && !string.IsNullOrEmpty(value))
             .ToDictionary(field => field, field => query[field]);
-        var documents = await store.ListAsync(entity.Name, filters, cancellationToken);
+        IReadOnlyList<JObject> documents;
+        if (entity.Name == MemoriesEntity && !string.IsNullOrWhiteSpace(householdId))
+        {
+            documents = await ListHouseholdMemoriesAsync(householdId, query, cancellationToken);
+        }
+        else
+        {
+            documents = await store.ListAsync(entity.Name, filters, cancellationToken);
+        }
         if (!query.TryGetValue("includeDeleted", out var includeDeleted) || includeDeleted != "true")
             documents = documents.Where(document => !IsDeleted(document)).ToArray();
 
         documents = await FilterVisibleAsync(principal, entity, documents, decision.Role, cancellationToken);
+        if (entity.Name == MemoriesEntity)
+        {
+            var paged = ApplyMemoryPaging(documents, query);
+            if (paged.Error is not null)
+                return BffResult.Text(400, paged.Error);
+            documents = paged.Documents;
+        }
         return BffResult.Json(200, JsonConvert.SerializeObject(documents));
+    }
+
+    private async Task<IReadOnlyList<JObject>> ListHouseholdMemoriesAsync(
+        string householdId,
+        IReadOnlyDictionary<string, string> query,
+        CancellationToken cancellationToken)
+    {
+        var chronicles = await store.ListAsync(
+            "chronicles",
+            new Dictionary<string, string> { [HouseholdIdField] = householdId },
+            cancellationToken);
+        var requestedChronicle = query.TryGetValue(ChronicleIdField, out var chronicleFilter)
+            && !string.IsNullOrWhiteSpace(chronicleFilter)
+            ? chronicleFilter
+            : null;
+        var chronicleIds = chronicles
+            .Select(chronicle => chronicle["id"]?.Value<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Where(id => requestedChronicle is null || id == requestedChronicle)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var documents = new Dictionary<string, JObject>(StringComparer.Ordinal);
+        foreach (var chronicleId in chronicleIds)
+        {
+            var items = await store.ListAsync(
+                MemoriesEntity,
+                new Dictionary<string, string> { [ChronicleIdField] = chronicleId! },
+                cancellationToken);
+            foreach (var item in items)
+            {
+                var id = item["id"]?.Value<string>();
+                if (!string.IsNullOrWhiteSpace(id))
+                    documents[id] = item;
+            }
+        }
+
+        var direct = await store.ListAsync(
+            MemoriesEntity,
+            new Dictionary<string, string> { [HouseholdIdField] = householdId },
+            cancellationToken);
+        foreach (var item in direct)
+        {
+            var id = item["id"]?.Value<string>();
+            if (!string.IsNullOrWhiteSpace(id))
+                documents[id] = item;
+        }
+
+        if (query.TryGetValue(ContributorIdField, out var contributorId)
+            && !string.IsNullOrWhiteSpace(contributorId))
+        {
+            return documents.Values
+                .Where(item => item[ContributorIdField]?.Value<string>() == contributorId)
+                .ToArray();
+        }
+        return documents.Values.ToArray();
+    }
+
+    private static (IReadOnlyList<JObject> Documents, string? Error) ApplyMemoryPaging(
+        IReadOnlyList<JObject> documents,
+        IReadOnlyDictionary<string, string> query)
+    {
+        IEnumerable<JObject> result = documents;
+        if (query.TryGetValue("since", out var since) && !string.IsNullOrWhiteSpace(since))
+        {
+            if (!DateTimeOffset.TryParse(
+                since,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal,
+                out var sinceTime))
+            {
+                if (!DateOnly.TryParse(since, CultureInfo.InvariantCulture, out var sinceDate))
+                    return ([], "Invalid since");
+                sinceTime = new DateTimeOffset(sinceDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+            }
+            result = result.Where(document => MemoryTimestamp(document) >= sinceTime);
+        }
+
+        var sorted = result
+            .OrderByDescending(MemoryTimestamp)
+            .ThenByDescending(document => document["id"]?.Value<string>() ?? "", StringComparer.Ordinal)
+            .ToArray();
+
+        var offset = 0;
+        if (query.TryGetValue("offset", out var offsetValue)
+            && !string.IsNullOrWhiteSpace(offsetValue)
+            && (!int.TryParse(offsetValue, NumberStyles.None, CultureInfo.InvariantCulture, out offset) || offset < 0))
+        {
+            return ([], "Invalid offset");
+        }
+
+        var limit = int.MaxValue;
+        if (query.TryGetValue("limit", out var limitValue)
+            && !string.IsNullOrWhiteSpace(limitValue)
+            && (!int.TryParse(limitValue, NumberStyles.None, CultureInfo.InvariantCulture, out limit) || limit <= 0))
+        {
+            return ([], "Invalid limit");
+        }
+
+        return (sorted.Skip(offset).Take(limit).ToArray(), null);
+    }
+
+    private static DateTimeOffset MemoryTimestamp(JObject document)
+    {
+        var createdAt = document["createdAt"]?.Value<string>();
+        if (!string.IsNullOrWhiteSpace(createdAt)
+            && DateTimeOffset.TryParse(createdAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var created))
+        {
+            return created;
+        }
+        var date = document["date"]?.Value<string>();
+        if (!string.IsNullOrWhiteSpace(date)
+            && DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return parsed;
+        }
+        return DateTimeOffset.MinValue;
     }
 
     private async Task<IReadOnlyList<JObject>> FilterVisibleAsync(
@@ -171,7 +304,7 @@ public sealed class BffCrudService
         MemoryWellRole? role,
         CancellationToken cancellationToken)
     {
-        if (entity.Name != "memories" && HasGlobalRead(principal, role))
+        if (entity.Name != MemoriesEntity && HasGlobalRead(principal, role))
             return documents;
 
         var visible = new List<JObject>();
@@ -272,7 +405,7 @@ public sealed class BffCrudService
             return await DeleteItemAsync(entityName, existing, cancellationToken);
 
         body ??= new JObject();
-        if (entityName == "memories"
+        if (entityName == MemoriesEntity
             && (body[IsPrivateField]?.Type == JTokenType.Boolean
                 || body[IsPrivateSnakeField]?.Type == JTokenType.Boolean))
         {

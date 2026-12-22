@@ -174,4 +174,25 @@ describe('BffClient', () => {
       expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ status: 'revoked' }) }),
     );
   });
+
+  it('lists memories by household with paging and since options', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([{ id: 'm1', chronicleId: 'c1' }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const client = new BffClient({ fetchImpl: fetchMock });
+
+    await client.listMemoriesByHousehold('h 1', {
+      limit: 10,
+      offset: 5,
+      since: '2026-12-01',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/memories?householdId=h+1&limit=10&offset=5&since=2026-12-01',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+  });
 });

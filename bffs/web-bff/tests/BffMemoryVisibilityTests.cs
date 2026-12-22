@@ -137,4 +137,62 @@ public sealed class BffMemoryVisibilityTests
         Assert.False(MemoryVisibility.CanView(true, MemoryWellRole.Observer, false));
         Assert.True(MemoryVisibility.CanView(false, MemoryWellRole.Observer, false));
     }
+
+    [Fact]
+    public async Task HouseholdMemoryQueryScopesSupportsPagingAndRejectsInvalidLimits()
+    {
+        var store = await SeedAsync();
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject { ["id"] = "c2", ["householdId"] = "h1", ["name"] = "Theo" },
+            CancellationToken.None);
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject { ["id"] = "c3", ["householdId"] = "h2", ["name"] = "Other" },
+            CancellationToken.None);
+        await store.UpsertAsync(
+            "memories",
+            new JObject { ["id"] = "m-older", ["householdId"] = "h1", ["chronicleId"] = "c2", ["contributorId"] = "owner-1", ["text"] = "Older", ["date"] = "2026-11-01" },
+            CancellationToken.None);
+        await store.UpsertAsync(
+            "memories",
+            new JObject { ["id"] = "m-mid", ["householdId"] = "h1", ["chronicleId"] = "c2", ["contributorId"] = "owner-1", ["text"] = "Mid", ["date"] = "2026-12-01" },
+            CancellationToken.None);
+        await store.UpsertAsync(
+            "memories",
+            new JObject { ["id"] = "m-newer", ["householdId"] = "h1", ["chronicleId"] = "c2", ["contributorId"] = "owner-1", ["text"] = "Newer", ["date"] = "2026-12-15" },
+            CancellationToken.None);
+        await store.UpsertAsync(
+            "memories",
+            new JObject { ["id"] = "m-other-house", ["householdId"] = "h2", ["chronicleId"] = "c3", ["contributorId"] = "owner-1", ["text"] = "Other house", ["date"] = "2026-12-20" },
+            CancellationToken.None);
+        var service = new BffCrudService(store);
+
+        var results = await service.CollectionAsync(
+            Principal("owner-1", "Owner"),
+            "memories",
+            "GET",
+            new Dictionary<string, string>
+            {
+                ["householdId"] = "h1",
+                ["limit"] = "2",
+                ["offset"] = "1",
+                ["since"] = "2026-10-01",
+            },
+            null,
+            CancellationToken.None);
+        var invalid = await service.CollectionAsync(
+            Principal("owner-1", "Owner"),
+            "memories",
+            "GET",
+            new Dictionary<string, string> { ["householdId"] = "h1", ["limit"] = "0" },
+            null,
+            CancellationToken.None);
+
+        Assert.Equal(200, results.StatusCode);
+        var ids = JArray.Parse(results.Body).Select(item => item["id"]?.Value<string>() ?? "").ToArray();
+        Assert.DoesNotContain("m-other-house", ids);
+        Assert.Equal(["m-mid", "m-older"], ids);
+        Assert.Equal(400, invalid.StatusCode);
+    }
 }

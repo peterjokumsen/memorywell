@@ -28,6 +28,13 @@ export class DashboardApiService {
     return defaultBffClient.listMemories(chronicleId);
   }
 
+  listMemoriesByHousehold(
+    householdId: string,
+    options: { limit?: number; offset?: number; since?: string } = {},
+  ): Promise<Memory[]> {
+    return defaultBffClient.listMemoriesByHousehold(householdId, options);
+  }
+
   updateMemoryPrivacy(id: string, isPrivate: boolean): Promise<Memory> {
     return defaultBffClient.updateMemoryPrivacy(id, isPrivate);
   }

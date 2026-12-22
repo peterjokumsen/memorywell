@@ -9,6 +9,7 @@ function createMockApi() {
     listChronicles: vi.fn(),
     listFlags: vi.fn(),
     listMemories: vi.fn(),
+    listMemoriesByHousehold: vi.fn(),
   };
 }
 
@@ -58,17 +59,17 @@ describe('HouseholdOverviewService', () => {
     vi.restoreAllMocks();
   });
 
-  it('loads chronicles, pending flags for owners, and memories', async () => {
+  it('loads chronicles, pending flags for owners, and memories in one household request', async () => {
     api.listChronicles.mockResolvedValue([chronicle, chronicle2]);
     api.listFlags.mockResolvedValue([flag, { ...flag, id: 'f2', status: 'approved' }]);
-    api.listMemories.mockResolvedValueOnce([memory]).mockResolvedValueOnce([]);
+    api.listMemoriesByHousehold.mockResolvedValue([memory]);
 
     const result = await service.load('h1', true);
 
     expect(api.listChronicles).toHaveBeenCalledWith('h1');
     expect(api.listFlags).toHaveBeenCalledWith('h1');
-    expect(api.listMemories).toHaveBeenCalledWith('c1');
-    expect(api.listMemories).toHaveBeenCalledWith('c2');
+    expect(api.listMemoriesByHousehold).toHaveBeenCalledWith('h1', { limit: 20 });
+    expect(api.listMemories).not.toHaveBeenCalled();
     expect(result.chronicles).toEqual([chronicle, chronicle2]);
     expect(result.pendingReviews).toBe(1);
     expect(result.memories).toEqual([memory]);
@@ -76,7 +77,7 @@ describe('HouseholdOverviewService', () => {
 
   it('does not request flags for non-owners', async () => {
     api.listChronicles.mockResolvedValue([chronicle]);
-    api.listMemories.mockResolvedValue([memory]);
+    api.listMemoriesByHousehold.mockResolvedValue([memory]);
 
     const result = await service.load('h1', false);
 
@@ -84,16 +85,14 @@ describe('HouseholdOverviewService', () => {
     expect(result.pendingReviews).toBe(0);
   });
 
-  it('falls back to an empty list when one chronicle memory request fails', async () => {
+  it('falls back to an empty memory list when the household memory request fails', async () => {
     api.listChronicles.mockResolvedValue([chronicle, chronicle2]);
     api.listFlags.mockResolvedValue([]);
-    api.listMemories
-      .mockRejectedValueOnce(new Error('boom'))
-      .mockResolvedValueOnce([{ ...memory, id: 'm2', chronicleId: 'c2' }]);
+    api.listMemoriesByHousehold.mockRejectedValue(new Error('boom'));
 
     const result = await service.load('h1', true);
 
-    expect(result.memories).toHaveLength(1);
-    expect(result.memories[0].id).toBe('m2');
+    expect(result.memories).toEqual([]);
+    expect(result.chronicles).toEqual([chronicle, chronicle2]);
   });
 });

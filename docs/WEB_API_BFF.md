@@ -21,8 +21,11 @@ With the default Functions `/api` route prefix, each entity supports:
 - `PATCH /api/{entity}/{id}` — partial update
 - `DELETE /api/{entity}/{id}` — soft delete
 
-`OPTIONS` is supported for CORS. Deleted records are excluded unless
-`includeDeleted=true`. The implementation uses Cosmos DB through
+`GET /api/memories` also accepts `householdId` to return memories across
+all chronicles in that household in one request, with optional `limit`,
+`offset`, and `since` (ISO date/timestamp) parameters for recent-activity
+pagination. `OPTIONS` is supported for CORS. Deleted records are excluded
+unless `includeDeleted=true`. The implementation uses Cosmos DB through
 `bffs/web-bff/Services/CosmosEntityStore.cs`. Responses are raw Cosmos
 documents, so the typed web client (`libs/ts-lib-api-client`) normalises
 untyped fields on read, including legacy plain-string contributor

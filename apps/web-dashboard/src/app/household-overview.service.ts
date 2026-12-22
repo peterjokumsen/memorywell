@@ -17,11 +17,9 @@ export class HouseholdOverviewService {
     const pendingReviews = isOwner
       ? (await this.api.listFlags(householdId)).filter((flag) => flag.status === 'pending').length
       : 0;
-    const memoryArrays = await Promise.all(
-      chronicles.map((chronicle) =>
-        this.api.listMemories(chronicle.id).catch(() => [] as Memory[]),
-      ),
-    );
-    return { chronicles, pendingReviews, memories: memoryArrays.flat() };
+    const memories = await this.api
+      .listMemoriesByHousehold(householdId, { limit: 20 })
+      .catch(() => [] as Memory[]);
+    return { chronicles, pendingReviews, memories };
   }
 }

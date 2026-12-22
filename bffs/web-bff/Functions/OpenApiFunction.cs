@@ -160,6 +160,9 @@ public static class OpenApiContract
         QueryParameter(ChronicleIdField),
         QueryParameter("contributorId"),
         QueryParameter("includeDeleted"),
+        QueryParameter("limit"),
+        QueryParameter("offset"),
+        QueryParameter("since"),
     ];
 
     private static object QueryParameter(string name) =>
