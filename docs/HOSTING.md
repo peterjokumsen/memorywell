@@ -99,6 +99,11 @@ templates.
   keeps versioning/soft delete. Verify with
   `./tools/shims/memwell backup verify`; see
   [`BACKUP_RESTORE.md`](BACKUP_RESTORE.md).
+- AI model calls are measured by pseudonymous household/agent with versioned
+  cost estimates, configurable household/agent quotas and embedding/
+  transcription caches; see [`AI_USAGE.md`](AI_USAGE.md). Quota exhaustion
+  preserves memory capture and flags deferred safety review rather than
+  dropping data.
 - Configure explicit CORS origins with `CORS_ALLOWED_ORIGINS` (for example the
   Static Web App URL). The API and BFF reject or omit wildcard/any-origin CORS
   policies.

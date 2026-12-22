@@ -17,8 +17,21 @@ public static class MemoryWellServiceRegistration
         Func<IServiceProvider, IMemoryMirror>? mirrorFactory = null)
     {
         services.AddSingleton(configuration);
-        services.AddSingleton<IChatCompletionClient>(_ => new AzureOpenAiChatCompletionClient(configuration));
-        services.AddSingleton<IEmbeddingClient>(_ => new AzureOpenAiEmbeddingClient(configuration));
+        services.AddSingleton(_ => AiQuotaOptions.FromConfiguration(configuration));
+        services.AddSingleton(sp => new AiUsageTracker(
+            sp.GetRequiredService<AiQuotaOptions>(),
+            sp.GetService<ILogger<AiUsageTracker>>()));
+        services.AddSingleton<IChatCompletionClient>(sp =>
+            new AzureOpenAiChatCompletionClient(configuration, null, sp.GetRequiredService<AiUsageTracker>()));
+        services.AddSingleton<IEmbeddingClient>(sp =>
+        {
+            var inner = new AzureOpenAiEmbeddingClient(configuration, null, sp.GetRequiredService<AiUsageTracker>());
+            var modelVersion = configuration["AZURE_OPENAI_EMBEDDING_MODEL_VERSION"]
+                ?? configuration["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"]
+                ?? "text-embedding-3-small";
+            return new CachingEmbeddingClient(inner, modelVersion);
+        });
+        services.AddSingleton<TranscriptionResultCache>();
         services.AddSingleton<EventGridEventPublisher>();
         services.AddSingleton<IEventPublisher>(sp => new ConfigurableEventPublisher(
             sp.GetRequiredService<EventGridEventPublisher>(),

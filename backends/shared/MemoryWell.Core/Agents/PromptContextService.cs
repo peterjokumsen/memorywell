@@ -9,8 +9,8 @@ public interface IMemoryRetriever
         string contributorId,
         string query,
         int topK = 5,
-        CancellationToken cancellationToken = default,
-        string? householdId = null);
+        string? householdId = null,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class RagMemoryRetriever(
@@ -22,8 +22,8 @@ public sealed class RagMemoryRetriever(
         string contributorId,
         string query,
         int topK = 5,
-        CancellationToken cancellationToken = default,
-        string? householdId = null) =>
+        string? householdId = null,
+        CancellationToken cancellationToken = default) =>
         Rag.RetrieveScopedByTextAsync(
             repository,
             embeddingClient,
@@ -45,13 +45,14 @@ public sealed class PromptContextService(IMemoryRetriever retriever)
         var query = string.IsNullOrWhiteSpace(context.NewMemory)
             ? "Ask a warm check-in question about a family memory"
             : context.NewMemory;
+        using var scope = AiCallContext.Begin(context.ChronicleId, "rag");
         var memories = await retriever.RetrieveAsync(
             context.ChronicleId,
             context.ContributorId,
             query,
             5,
-            cancellationToken,
-            context.HouseholdId);
+            context.HouseholdId,
+            cancellationToken);
         return context with { Memories = memories };
     }
 }

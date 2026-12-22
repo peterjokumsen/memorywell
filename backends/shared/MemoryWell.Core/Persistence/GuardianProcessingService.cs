@@ -28,7 +28,11 @@ public sealed class GuardianProcessingService(
     {
         ArgumentNullException.ThrowIfNull(memory);
         var content = memory.Content;
-        var score = await Guardian.ScoreAsync(content, chatClient, cancellationToken);
+        GuardianScore score;
+        using (AiCallContext.Begin(memory.HouseholdId, "guardian"))
+        {
+            score = await Guardian.ScoreAsync(content, chatClient, cancellationToken);
+        }
         var status = "clean";
         string? flagId = null;
 
@@ -107,6 +111,27 @@ public sealed class GuardianProcessingService(
             GuardianFlagId = flagId,
         };
         return await repository.SaveAsync(updated, cancellationToken);
+    }
+
+    public async Task<MemoryDocument> DeferForQuotaAsync(
+        MemoryDocument memory,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(memory);
+        memory.GuardianStatus = "quota-deferred";
+        memory.ChangeFeedProcessed = false;
+        memory.UpdatedAt = DateTimeOffset.UtcNow;
+        var saved = await repository.SaveAsync(memory, cancellationToken);
+        await events.PublishAsync(
+            Guardian.EmitMemoryFlagged(
+                saved.Id,
+                new GuardianScore(Safety: 1, Reasons: ["ai-quota-deferred"]),
+                Uuid5.Create($"flag|memory|{saved.Id}").ToString(),
+                saved.HouseholdId,
+                saved.ChronicleId,
+                saved.ContributorId),
+            cancellationToken);
+        return saved;
     }
 
     private async Task<AliasProcessingResult> ProcessAliasAsync(

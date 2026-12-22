@@ -58,16 +58,31 @@ public sealed class CadencePromptService(
         var householdId = contributor?["householdId"]?.Value<string>()
             ?? ReadString(data, "household_id")
             ?? ReadString(data, "householdId");
-        var memories = await retriever.RetrieveAsync(
-            chronicleId,
-            contributorId,
-            "Ask a warm check-in question about a family memory",
-            5,
-            cancellationToken,
-            householdId);
+        IReadOnlyList<string> memories;
+        try
+        {
+            using (AiCallContext.Begin(householdId ?? chronicleId, "rag"))
+            {
+                memories = await retriever.RetrieveAsync(
+                    chronicleId,
+                    contributorId,
+                    "Ask a warm check-in question about a family memory",
+                    5,
+                    householdId,
+                    cancellationToken);
+            }
+        }
+        catch (AiQuotaExceededException exception)
+        {
+            memories = [];
+            if (logger?.IsEnabled(LogLevel.Warning) == true)
+                logger.LogWarning(exception, "RAG retrieval quota deferred for {ChronicleId}/{ContributorId}; continuing without memories",
+                    chronicleId, contributorId);
+        }
         string? question = null;
         try
         {
+            using var promptScope = AiCallContext.Begin(householdId ?? chronicleId, "prompter");
             question = await Prompter.GenerateQuestionAsync(
                 new PromptContext(chronicleId, contributorId, alias, Memories: memories, HouseholdId: householdId),
                 chatClient,
@@ -77,6 +92,12 @@ public sealed class CadencePromptService(
         {
             if (logger?.IsEnabled(LogLevel.Warning) == true)
                 logger.LogWarning(exception, "Prompt model is not configured; persisting prompt without question");
+        }
+        catch (AiQuotaExceededException exception)
+        {
+            if (logger?.IsEnabled(LogLevel.Warning) == true)
+                logger.LogWarning(exception, "Prompt quota deferred for {ChronicleId}/{ContributorId}; persisting prompt without question",
+                    chronicleId, contributorId);
         }
 
         var promptId = $"prompt-{chronicleId}-{contributorId}-{timestamp:yyyyMMdd}";
