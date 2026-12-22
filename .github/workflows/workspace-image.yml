@@ -82,8 +82,22 @@ jobs:
           image="${{ steps.tags.outputs.image }}"
           immutable_ref="${{ steps.tags.outputs.immutable_ref }}"
           docker tag "$immutable_ref" "${image}:latest"
-          docker push "$immutable_ref"
-          docker push "${image}:latest"
+          push_with_retry() {
+            local ref="$1"
+            local attempt
+            for attempt in 1 2 3; do
+              if docker push "$ref"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "Push failed for ${ref} (attempt ${attempt}/3); retrying in 15s..." >&2
+                sleep 15
+              fi
+            done
+            return 1
+          }
+          push_with_retry "$immutable_ref"
+          push_with_retry "${image}:latest"
 
       - name: Create release GitHub App token
         id: app-token

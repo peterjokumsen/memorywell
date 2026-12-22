@@ -29,6 +29,7 @@ class WorkflowContractTests(unittest.TestCase):
                 "publish-pr-screenshot-report.yml",
                 "release.yml",
                 "teardown.yml",
+                "workspace-image.yml",
             ],
         )
         for path in WORKFLOWS.glob("*.yml"):
