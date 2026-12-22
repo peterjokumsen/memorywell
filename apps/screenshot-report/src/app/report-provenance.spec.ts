@@ -81,9 +81,9 @@ describe('report provenance overview', () => {
     expect(failed.comparisonStatusLabel).toBe('Failed');
     expect(failed.notices.map((notice) => notice.title)).toEqual([
       'Incomplete capture',
+      'Affected apps only',
       'Comparison failed',
       'Incomplete comparison',
-      'Affected apps only',
       'Capture failed',
     ]);
 

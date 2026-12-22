@@ -6,7 +6,7 @@
       <p class="baseline">Baseline: {{ baseline.label }}</p>
     }
     @if (manifest()) {
-      <div class="summary" role="group" aria-label="Screenshot summary filters">
+      <fieldset class="summary" aria-label="Screenshot summary filters">
         <button
           type="button"
           class="summary-item summary-changed"
@@ -57,7 +57,7 @@
           <span class="summary-label">Total</span>
           <span class="summary-value">{{ formatInteger(summary().total) }}</span>
         </button>
-      </div>
+      </fieldset>
     }
   </header>
 
@@ -191,7 +191,7 @@
       <p>{{ error() }}</p>
     </div>
   } @else if (entries().length === 0) {
-    <section class="state-message report-empty" role="status">
+    <section class="state-message report-empty">
       <h2>
         {{
           overview()?.captureStatus === 'failed'

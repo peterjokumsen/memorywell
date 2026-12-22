@@ -52,17 +52,49 @@ const CAPTURE_SCOPE_LABELS: Record<CaptureScope, string> = {
   unknown: 'Unknown',
 };
 
-export function resolveReportOverview(manifest: ScreenshotManifest): ReportOverview {
-  const baselineLabel = manifest.baseline?.label?.trim() || null;
-  const baselineMissing = !baselineLabel || /none|no baseline|missing/i.test(baselineLabel);
-  const captureStatus = manifest.capture?.status ?? 'unknown';
-  const captureScope = manifest.capture?.scope ?? 'unknown';
-  const comparisonStatus =
-    manifest.comparison?.status ?? (baselineMissing ? 'awaiting-baseline' : 'unknown');
-  const currentRun = manifest.current ?? manifest.capture?.run ?? manifest.comparison?.run ?? null;
-  const baselineRun = manifest.baseline?.run ?? null;
-  const notices: ReportNotice[] = [];
+const COMPARISON_NOTICES: Partial<Record<ComparisonStatus, ReportNotice>> = {
+  'awaiting-baseline': {
+    tone: 'warning',
+    title: 'Awaiting baseline',
+    body: 'No successful baseline was found yet. New screenshots are not regressions.',
+  },
+  unavailable: {
+    tone: 'warning',
+    title: 'Comparison unavailable',
+    body: 'The baseline artifact was missing or expired, so screenshot differences were not compared.',
+  },
+  failed: {
+    tone: 'error',
+    title: 'Comparison failed',
+    body: 'Screenshot comparison could not complete for this run.',
+  },
+  'not-run': {
+    tone: 'info',
+    title: 'Comparison not run',
+    body: 'Screenshot comparison did not run for this report.',
+  },
+};
 
+function baselineLabelFor(manifest: ScreenshotManifest): string | null {
+  return manifest.baseline?.label?.trim() || null;
+}
+
+function resolveComparisonStatus(
+  manifest: ScreenshotManifest,
+  baselineLabel: string | null,
+): ComparisonStatus {
+  if (manifest.comparison?.status) return manifest.comparison.status;
+  if (!baselineLabel || /none|no baseline|missing/i.test(baselineLabel)) {
+    return 'awaiting-baseline';
+  }
+  return 'unknown';
+}
+
+function captureNotices(
+  manifest: ScreenshotManifest,
+  captureStatus: CaptureStatus,
+): ReportNotice[] {
+  const notices: ReportNotice[] = [];
   if (captureStatus === 'failed' && manifest.entries.length > 0) {
     notices.push({
       tone: 'error',
@@ -77,31 +109,23 @@ export function resolveReportOverview(manifest: ScreenshotManifest): ReportOverv
       body: 'Some expected screenshots were not captured or failed; this report is partial.',
     });
   }
-  if (comparisonStatus === 'awaiting-baseline') {
-    notices.push({
-      tone: 'warning',
-      title: 'Awaiting baseline',
-      body: 'No successful baseline was found yet. New screenshots are not regressions.',
-    });
-  } else if (comparisonStatus === 'unavailable') {
-    notices.push({
-      tone: 'warning',
-      title: 'Comparison unavailable',
-      body: 'The baseline artifact was missing or expired, so screenshot differences were not compared.',
-    });
-  } else if (comparisonStatus === 'failed') {
-    notices.push({
-      tone: 'error',
-      title: 'Comparison failed',
-      body: 'Screenshot comparison could not complete for this run.',
-    });
-  } else if (comparisonStatus === 'not-run') {
+  if (manifest.capture?.scope === 'affected') {
     notices.push({
       tone: 'info',
-      title: 'Comparison not run',
-      body: 'Screenshot comparison did not run for this report.',
+      title: 'Affected apps only',
+      body: 'This run covers affected apps only and does not claim full app coverage.',
     });
   }
+  return notices;
+}
+
+function comparisonNotices(
+  manifest: ScreenshotManifest,
+  comparisonStatus: ComparisonStatus,
+): ReportNotice[] {
+  const notices: ReportNotice[] = [];
+  const notice = COMPARISON_NOTICES[comparisonStatus];
+  if (notice) notices.push(notice);
   if (comparisonStatus !== 'compared' && manifest.comparison?.complete === false) {
     notices.push({
       tone: 'info',
@@ -109,31 +133,41 @@ export function resolveReportOverview(manifest: ScreenshotManifest): ReportOverv
       body: 'Comparison completeness is reported separately from capture completeness.',
     });
   }
-  if (captureScope === 'affected') {
-    notices.push({
-      tone: 'info',
-      title: 'Affected apps only',
-      body: 'This run covers affected apps only and does not claim full app coverage.',
-    });
+  return notices;
+}
+
+function emptyReportNotice(
+  manifest: ScreenshotManifest,
+  captureStatus: CaptureStatus,
+): ReportNotice | null {
+  if (manifest.entries.length > 0) return null;
+  if (captureStatus === 'failed') {
+    return {
+      tone: 'error',
+      title: 'Capture failed',
+      body: 'The capture job failed and produced zero screenshots.',
+    };
   }
-  if (manifest.entries.length === 0) {
-    if (captureStatus === 'failed') {
-      notices.push({
-        tone: 'error',
-        title: 'Capture failed',
-        body: 'The capture job failed and produced zero screenshots.',
-      });
-    } else {
-      notices.push({
-        tone: 'info',
-        title: 'No screenshot entries',
-        body:
-          captureStatus === 'not-run'
-            ? 'Capture was not run for this report.'
-            : 'This report contains zero screenshot entries; capture outcome is unknown unless metadata says otherwise.',
-      });
-    }
-  }
+  return {
+    tone: 'info',
+    title: 'No screenshot entries',
+    body:
+      captureStatus === 'not-run'
+        ? 'Capture was not run for this report.'
+        : 'This report contains zero screenshot entries; capture outcome is unknown unless metadata says otherwise.',
+  };
+}
+
+export function resolveReportOverview(manifest: ScreenshotManifest): ReportOverview {
+  const baselineLabel = baselineLabelFor(manifest);
+  const captureStatus = manifest.capture?.status ?? 'unknown';
+  const captureScope = manifest.capture?.scope ?? 'unknown';
+  const comparisonStatus = resolveComparisonStatus(manifest, baselineLabel);
+  const notices = [
+    ...captureNotices(manifest, captureStatus),
+    ...comparisonNotices(manifest, comparisonStatus),
+    emptyReportNotice(manifest, captureStatus),
+  ].filter((notice): notice is ReportNotice => notice !== null);
 
   return {
     captureStatus,
@@ -144,8 +178,8 @@ export function resolveReportOverview(manifest: ScreenshotManifest): ReportOverv
     comparisonStatus,
     comparisonStatusLabel: COMPARISON_STATUS_LABELS[comparisonStatus],
     comparisonCompleteLabel: completenessLabel(manifest.comparison?.complete),
-    currentRun,
-    baselineRun,
+    currentRun: manifest.current ?? manifest.capture?.run ?? manifest.comparison?.run ?? null,
+    baselineRun: manifest.baseline?.run ?? null,
     baselineLabel,
     notices,
   };

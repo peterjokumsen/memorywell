@@ -219,31 +219,38 @@ var comparisonStatuses = map[string]bool{
 
 var captureScopes = map[string]bool{"full": true, "affected": true, "unknown": true}
 
+func validRunID(value any) bool {
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed) != ""
+	case int:
+		return typed >= 0
+	case int64:
+		return typed >= 0
+	case float64:
+		return typed >= 0 && typed == float64(int64(typed))
+	default:
+		return false
+	}
+}
+
+func validHTTPURL(value string) bool {
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return false
+	}
+	return (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != ""
+}
+
 func validateRunProvenance(prefix string, run *RunProvenance, add func(string, ...any)) {
 	if run == nil {
 		return
 	}
-	if run.RunID != nil {
-		valid := false
-		switch value := run.RunID.(type) {
-		case string:
-			valid = strings.TrimSpace(value) != ""
-		case int:
-			valid = value >= 0
-		case int64:
-			valid = value >= 0
-		case float64:
-			valid = value >= 0 && value == float64(int64(value))
-		}
-		if !valid {
-			add("%s.runId must be a non-empty string or non-negative integer", prefix)
-		}
+	if run.RunID != nil && !validRunID(run.RunID) {
+		add("%s.runId must be a non-empty string or non-negative integer", prefix)
 	}
-	if run.RunURL != "" {
-		parsed, err := url.Parse(run.RunURL)
-		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
-			add("%s.runUrl must be an http(s) URL", prefix)
-		}
+	if run.RunURL != "" && !validHTTPURL(run.RunURL) {
+		add("%s.runUrl must be an http(s) URL", prefix)
 	}
 	if run.CapturedAt != "" {
 		if _, err := time.Parse(time.RFC3339, run.CapturedAt); err != nil {
