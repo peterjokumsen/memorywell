@@ -223,6 +223,17 @@ and writes the validated manifest without changing `web-lib-e2e` capture logic.
 
 Gallery behavior:
 
+- The report uses standalone report-local semantic tokens for typography,
+  spacing, borders, neutral light/dark surfaces, focus rings and
+  changed/new/removed/unchanged/missing statuses with WCAG AA contrast in both
+  themes. A System/Light/Dark **Report theme** control honors the OS
+  `prefers-color-scheme` initially, follows OS changes while System is active,
+  and persists explicit selections locally under `mw-screenshot-report-theme`.
+  Report theme styling is applied only to report chrome (`data-report-theme`);
+  it never filters or tints screenshot pixels and never changes the separate
+  screenshot-content theme filter. Status badges and matrix cells include both
+  text and shape icons in addition to color. Cards are compact, responsive and
+  preserve image aspect ratio, with thumbnails lazy-loaded.
 - The report provides Matrix, Gallery and Changes views with a keyboard-accessible
   view switcher that preserves filters, counts and any open selected entry.
   Matrix is the default when manifest `expected` coverage metadata exists;

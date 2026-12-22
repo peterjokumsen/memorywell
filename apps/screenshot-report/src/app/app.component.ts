@@ -39,6 +39,17 @@ import {
 } from './report-metrics';
 import { displayRunValue, resolveReportOverview, safeRunUrl } from './report-provenance';
 import {
+  REPORT_THEME_PREFERENCES,
+  applyReportTheme,
+  getSystemReportTheme,
+  persistReportTheme,
+  readStoredReportTheme,
+  resolveReportTheme,
+  watchSystemReportTheme,
+  type ReportThemePreference,
+  type ResolvedReportTheme,
+} from './report-theme';
+import {
   REPORT_VIEWS,
   VIEWER_MODES,
   parseReportUrlState,
@@ -71,12 +82,15 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly allFilter = ALL_FILTER;
   readonly viewerModes = VIEWER_MODES;
   readonly reportViews = REPORT_VIEWS;
+  readonly themePreferences = REPORT_THEME_PREFERENCES;
   readonly sortOptions = REPORT_SORT_OPTIONS;
   readonly safeRunUrl = safeRunUrl;
   readonly displayRunValue = displayRunValue;
   readonly manifest = signal<ScreenshotManifest | null>(null);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
+  readonly themePreference = signal<ReportThemePreference>('system');
+  readonly resolvedReportTheme = signal<ResolvedReportTheme>('light');
   readonly filters = signal<ReportFilters>(defaultFilters());
   readonly sortKey = signal<ReportSortKey>('default');
   readonly reportView = signal<ReportView>('gallery');
@@ -151,6 +165,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private blinkTimer: ReturnType<typeof setInterval> | null = null;
   private panPointerId: number | null = null;
   private panOrigin = { x: 0, y: 0, panX: 0, panY: 0 };
+  private stopThemeWatch: (() => void) | null = null;
   private readonly handlePopState = (): void => {
     if (this.manifest()) {
       this.restoreFromLocation();
@@ -161,6 +176,7 @@ export class AppComponent implements OnInit, OnDestroy {
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       this.reducedMotion.set(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     }
+    this.initializeTheme();
     if (typeof window !== 'undefined') {
       window.addEventListener('popstate', this.handlePopState);
     }
@@ -169,8 +185,58 @@ export class AppComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.stopBlink();
+    this.stopThemeWatch?.();
+    this.stopThemeWatch = null;
     if (typeof window !== 'undefined') {
       window.removeEventListener('popstate', this.handlePopState);
+    }
+  }
+
+  setThemePreference(preference: ReportThemePreference): void {
+    if (!(REPORT_THEME_PREFERENCES as readonly string[]).includes(preference)) return;
+    this.themePreference.set(preference);
+    persistReportTheme(preference);
+    this.applyCurrentTheme();
+  }
+
+  themePreferenceLabel(preference: ReportThemePreference): string {
+    switch (preference) {
+      case 'system':
+        return 'System';
+      case 'light':
+        return 'Light';
+      case 'dark':
+        return 'Dark';
+    }
+  }
+
+  statusIcon(status: string): string {
+    switch (status) {
+      case 'changed':
+        return 'Δ';
+      case 'new':
+        return '+';
+      case 'removed':
+        return '−';
+      case 'unchanged':
+        return '=';
+      case 'expected-missing':
+      case 'missing':
+        return '?';
+      case 'failed':
+        return '!';
+      case 'not-run':
+        return '·';
+      case 'not-applicable':
+        return '—';
+      case 'unsupported':
+        return '×';
+      case 'unknown':
+        return '?';
+      case 'not-present':
+        return '○';
+      default:
+        return '•';
     }
   }
 
@@ -631,6 +697,26 @@ export class AppComponent implements OnInit, OnDestroy {
       this.lastFocusedElement = null;
     }
     this.urlNotices.set(notices);
+  }
+
+  private initializeTheme(): void {
+    this.themePreference.set(readStoredReportTheme());
+    this.applyCurrentTheme();
+    this.stopThemeWatch?.();
+    this.stopThemeWatch = watchSystemReportTheme((systemTheme) => {
+      if (this.themePreference() === 'system') {
+        this.applyResolvedTheme(resolveReportTheme('system', systemTheme));
+      }
+    });
+  }
+
+  private applyCurrentTheme(): void {
+    this.applyResolvedTheme(resolveReportTheme(this.themePreference(), getSystemReportTheme()));
+  }
+
+  private applyResolvedTheme(theme: ResolvedReportTheme): void {
+    this.resolvedReportTheme.set(theme);
+    applyReportTheme(theme);
   }
 
   private defaultMode(entry: ScreenshotManifestEntry): ViewerMode {
