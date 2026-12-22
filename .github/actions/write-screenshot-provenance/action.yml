@@ -72,17 +72,18 @@ runs:
       run: |
         set -euo pipefail
         mkdir -p "$(dirname "$OUTPUT")"
-        if [[ -z "${BASELINE_STATUS:-}" ]]; then BASELINE_STATUS="unknown"; fi
+        unknown_status="unknown"
+        if [[ -z "${BASELINE_STATUS:-}" ]]; then BASELINE_STATUS="$unknown_status"; fi
         if [[ -z "${BASELINE_LABEL:-}" ]]; then BASELINE_LABEL="unavailable (baseline selection failed)"; fi
         captured_at="${CAPTURED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-        capture_status="unknown"
+        capture_status="$unknown_status"
         case "$CAPTURE_OUTCOME" in
           success) capture_status="succeeded" ;;
           failure) capture_status="failed" ;;
           cancelled|skipped) capture_status="not-run" ;;
-          *) capture_status="unknown" ;;
+          *) capture_status="$unknown_status" ;;
         esac
-        comparison_status="unknown"
+        comparison_status="$unknown_status"
         comparison_complete="false"
         case "$BASELINE_STATUS" in
           available)
@@ -93,12 +94,12 @@ runs:
                 ;;
               failure) comparison_status="failed" ;;
               cancelled|skipped) comparison_status="not-run" ;;
-              *) comparison_status="unknown" ;;
+              *) comparison_status="$unknown_status" ;;
             esac
             ;;
           awaiting-baseline) comparison_status="awaiting-baseline" ;;
           unavailable) comparison_status="unavailable" ;;
-          *) comparison_status="unknown" ;;
+          *) comparison_status="$unknown_status" ;;
         esac
         baseline_json="${BASELINE_METADATA:-}"
         temp_baseline=""
