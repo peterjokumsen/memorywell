@@ -1,15 +1,19 @@
 name: ci
 
-# Gate for merging into main and phase branches: everything here must pass on
-# the PR head. Mirrors .pre-commit-config.yaml plus the real test/lint/build
-# steps that pre-commit cannot run (Go CLI tests and Bicep compilation).
-# Deploys are separate — see teardown.yml and
-# docs/CI_TEARDOWN.md.
+# Gate for merging into main and supported stack parents (feat/fix/chore):
+# everything here must pass on the actual PR head commit. Mirrors
+# .pre-commit-config.yaml plus the real test/lint/build steps that pre-commit
+# cannot run (Go CLI tests and Bicep compilation). Deploys are separate — see
+# teardown.yml and docs/CI_TEARDOWN.md; stacked PR rules live in
+# docs/STACKED_PRS.md.
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, 'phase-*']
+    branches: [main, 'feat/**', 'fix/**', 'chore/*']
+    # edited is required so retargeting a PR to another base branch reruns CI
+    # on the current head/base pair. Title/body edits also trigger a fresh run.
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +33,9 @@ jobs:
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
 
       # Python is pinned literally, not via .python-version: that file is
       # git-ignored, so it does not exist on the runner.
@@ -52,18 +59,24 @@ jobs:
           python -m pip install --only-binary :all: 'pre-commit==4.7.0'
           pre-commit run --show-diff-on-failure --color=always --all-files
 
-      # Format check: affected files on PRs, all files on main/dispatch.
+      # Format check: resolved affected range on PRs, all files on main/dispatch.
       - name: Check formatting (nx)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"
-            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-              pnpm exec nx format:check --all
-            else
-              echo "Running: pnpm exec nx format:check --base=... --head=..."
-              pnpm exec nx format:check --base="$BASE" --head="${{ github.event.pull_request.head.sha }}"
-            fi
+          scope="$(bash .github/scripts/resolve-ci-scope.sh \
+            --event-name "$EVENT_NAME" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA")"
+          mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"
+          base="$(printf '%s\n' "$scope" | sed -n 's/^base=//p')"
+          head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
+          if [[ "$mode" == "affected" ]]; then
+            echo "Running: pnpm exec nx format:check --base=$base --head=$head"
+            pnpm exec nx format:check --base="$base" --head="$head"
           else
             pnpm exec nx format:check --all
           fi
@@ -81,6 +94,7 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-workspace
@@ -215,6 +229,7 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - name: Set up JDK 21
@@ -239,16 +254,27 @@ jobs:
         run: dotnet restore MemoryWell.slnx
 
       - name: Check .NET formatting
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+          scope="$(bash .github/scripts/resolve-ci-scope.sh \
+            --event-name "$EVENT_NAME" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA")"
+          mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"
+          base="$(printf '%s\n' "$scope" | sed -n 's/^base=//p')"
+          head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
+          if [[ "$mode" != "affected" ]]; then
             dotnet format MemoryWell.slnx --verify-no-changes --no-restore
           else
-            mapfile -t changed < <(git diff --name-only "$BASE" HEAD -- '*.cs' '*.csproj')
-            if [ "${#changed[@]}" -eq 0 ]; then
+            diff_out="$(git diff --name-only --diff-filter=d "$base" "$head" -- '*.cs' '*.csproj')"
+            if [ -z "$diff_out" ]; then
               echo "No .NET files changed; skipping format check."
             else
+              mapfile -t changed <<<"$diff_out"
               dotnet format MemoryWell.slnx --verify-no-changes --no-restore --include "${changed[@]}"
             fi
           fi
@@ -266,6 +292,7 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-workspace
@@ -460,6 +487,7 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-workspace
@@ -509,6 +537,7 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-workspace
@@ -557,6 +586,8 @@ jobs:
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: ./.github/actions/setup-workspace
         with:
@@ -611,6 +642,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: ./.github/actions/setup-workspace
         with:
@@ -621,9 +654,9 @@ jobs:
       - name: bash -n
         run: |
           set -euo pipefail
-          # Remaining bash: the cosmos emulator launcher and the
-          # extensionless shims that exec the Go CLI.
-          for file in scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env; do
+          # Remaining bash: the cosmos emulator launcher, the
+          # extensionless shims that exec the Go CLI and CI scripts.
+          for file in scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env .github/scripts/resolve-ci-scope.sh .github/scripts/verify-sonar-gate.sh; do
             echo "::group::bash -n $file"
             bash -n "$file"
             echo "::endgroup::"
@@ -633,7 +666,7 @@ jobs:
       - name: shellcheck
         run: |
           set -euo pipefail
-          shellcheck --severity=warning scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env
+          shellcheck --severity=warning scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env .github/scripts/resolve-ci-scope.sh .github/scripts/verify-sonar-gate.sh
 
       # Logging self-check (Go CLI).
       - name: Logging self-check
@@ -647,6 +680,8 @@ jobs:
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: ./.github/actions/setup-workspace
 
@@ -659,6 +694,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: ./.github/actions/setup-workspace
         with:
           install-args: --ignore-scripts
@@ -679,6 +716,7 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       # The Go analyzer needs a Go toolchain, and the Sonar scanner needs .NET.
@@ -759,9 +797,27 @@ jobs:
       - name: Begin SonarCloud analysis
         env:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PROJECT_KEY: ${{ steps.auth.outputs.project-key }}
+          ORGANIZATION: ${{ steps.auth.outputs.organization }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REPOSITORY: ${{ github.repository }}
+          METADATA_FILE: ${{ github.workspace }}/.sonarqube/report-task.txt
         run: |
           set -euo pipefail
-          BEGIN_ARGS=(dotnet sonarscanner begin /k:"${{ steps.auth.outputs.project-key }}" /o:"${{ steps.auth.outputs.organization }}" /d:sonar.host.url="https://sonarcloud.io")
+          mkdir -p "$(dirname "$METADATA_FILE")"
+          BEGIN_ARGS=(
+            dotnet sonarscanner begin
+            /k:"$PROJECT_KEY"
+            /o:"$ORGANIZATION"
+            /d:sonar.host.url="https://sonarcloud.io"
+            /d:sonar.scanner.metadataFilePath="$METADATA_FILE"
+            /d:sonar.qualitygate.wait=true
+            /d:sonar.qualitygate.timeout=300
+          )
           while IFS='=' read -r key value; do
             [ -z "$key" ] && continue
             case "$key" in
@@ -771,6 +827,37 @@ jobs:
             [ -z "$value" ] && continue
             BEGIN_ARGS+=(/d:"$key=$value")
           done < sonar-project.properties
+          if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid candidate head SHA: $HEAD_SHA" >&2
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid pull request number: $PR_NUMBER" >&2
+              exit 1
+            fi
+            if ! [[ "$PR_HEAD_REF" =~ ^[A-Za-z0-9._/-]+$ && "$PR_BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "::error::Invalid pull request branch name." >&2
+              exit 1
+            fi
+            # SonarCloud pull request analysis is not reliable when targeting
+            # short-lived stack parents. Child/stack PRs are therefore
+            # evaluated cumulatively against main (parent + child changes).
+            SONAR_PR_BASE="main"
+            if [[ "$PR_BASE_REF" != "main" ]]; then
+              echo "PR base '$PR_BASE_REF' is not main; using cumulative SonarCloud base 'main'."
+            fi
+            BEGIN_ARGS+=(
+              /d:sonar.pullrequest.key="$PR_NUMBER"
+              /d:sonar.pullrequest.branch="$PR_HEAD_REF"
+              /d:sonar.pullrequest.base="$SONAR_PR_BASE"
+              /d:sonar.pullrequest.provider=github
+              /d:sonar.pullrequest.github.repository="$REPOSITORY"
+              /d:sonar.scm.revision="$HEAD_SHA"
+            )
+          else
+            BEGIN_ARGS+=(/d:sonar.scm.revision="$HEAD_SHA")
+          fi
           echo "Running: ${BEGIN_ARGS[*]}"
           "${BEGIN_ARGS[@]}"
 
@@ -780,4 +867,16 @@ jobs:
       - name: End SonarCloud analysis
         env:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
-        run: dotnet sonarscanner end
+          METADATA_FILE: ${{ github.workspace }}/.sonarqube/report-task.txt
+        run: |
+          set -euo pipefail
+          dotnet sonarscanner end /d:sonar.scanner.metadataFilePath="$METADATA_FILE"
+
+      - name: Verify SonarCloud quality gate
+        env:
+          SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/verify-sonar-gate.sh \
+            --metadata .sonarqube/report-task.txt \
+            --timeout 600
