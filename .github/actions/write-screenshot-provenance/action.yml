@@ -80,6 +80,7 @@ runs:
           success) capture_status="succeeded" ;;
           failure) capture_status="failed" ;;
           cancelled|skipped) capture_status="not-run" ;;
+          *) capture_status="unknown" ;;
         esac
         comparison_status="unknown"
         comparison_complete="false"
@@ -92,10 +93,12 @@ runs:
                 ;;
               failure) comparison_status="failed" ;;
               cancelled|skipped) comparison_status="not-run" ;;
+              *) comparison_status="unknown" ;;
             esac
             ;;
           awaiting-baseline) comparison_status="awaiting-baseline" ;;
           unavailable) comparison_status="unavailable" ;;
+          *) comparison_status="unknown" ;;
         esac
         baseline_json="${BASELINE_METADATA:-}"
         temp_baseline=""

@@ -377,6 +377,31 @@ func TestSelectBaselineIgnoresMainCiRunsWithoutScreenshotArtifacts(t *testing.T)
 	}
 }
 
+func TestGhCommandRunnerUsesResolvedGhAndPreservesErrors(t *testing.T) {
+	binDir := t.TempDir()
+	ghPath := filepath.Join(binDir, "gh")
+	script := "#!/bin/sh\nif [ \"$1\" = \"fail\" ]; then echo boom >&2; exit 2; fi\nprintf '{\"ok\":true}'\n"
+	if err := os.WriteFile(ghPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	output, err := GhCommandRunner(context.Background(), "api", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(output) != `{"ok":true}` {
+		t.Fatalf("output = %q", output)
+	}
+	if _, err := GhCommandRunner(context.Background(), "fail"); err == nil ||
+		!strings.Contains(err.Error(), "boom") {
+		t.Fatalf("error = %v", err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := GhCommandRunner(context.Background(), "api"); err == nil {
+		t.Fatal("expected missing gh error")
+	}
+}
+
 func TestWriteBaselineSelection(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "baseline.json")
 	selection := BaselineSelection{

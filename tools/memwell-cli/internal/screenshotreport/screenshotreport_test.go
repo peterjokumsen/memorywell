@@ -708,6 +708,34 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 	}
 }
 
+func TestNormalizeCaptureInfoExplicitAndUnknownStates(t *testing.T) {
+	files := map[string]screenshotFile{
+		"web-shell/desktop-chrome/ready": {
+			app: "web-shell", device: "desktop-chrome", state: "ready", path: "ready.png",
+		},
+	}
+	expected := []ExpectedScenario{
+		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "ready"},
+		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "unsupported", Outcome: "unsupported"},
+		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "na", Outcome: "not-applicable"},
+		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "not-run", Outcome: "not-run"},
+		{Platform: PlatformWeb, App: "web-shell", Device: "desktop-chrome", State: "unknown", Outcome: "unknown"},
+	}
+	complete := false
+	partial := normalizeCaptureInfo(&CaptureInfo{Status: "succeeded", Scope: "full", Complete: &complete}, expected, files)
+	if partial.Status != "partial" || partial.Complete == nil || *partial.Complete {
+		t.Fatalf("partial = %+v", partial)
+	}
+	unknown := normalizeCaptureInfo(&CaptureInfo{Status: "unknown"}, expected, files)
+	if unknown.Status != "unknown" || unknown.Complete != nil || unknown.Scope != "unknown" {
+		t.Fatalf("unknown = %+v", unknown)
+	}
+	affected := normalizeCaptureInfo(&CaptureInfo{Status: "succeeded", Scope: "affected", Apps: []string{"web-shell"}}, expected, files)
+	if affected.Status != "succeeded" || affected.Complete == nil || !*affected.Complete {
+		t.Fatalf("affected = %+v", affected)
+	}
+}
+
 func TestLoadReportMetadata(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metadata.json")
 	data := `{

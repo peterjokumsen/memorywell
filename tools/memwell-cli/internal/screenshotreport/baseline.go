@@ -30,6 +30,16 @@ const (
 	baselineQueryFailedLabel     = "unavailable (baseline selection failed)"
 )
 
+const (
+	baselineOutcomeSelected       = "selected"
+	baselineOutcomeSkipped        = "skipped"
+	baselineOutcomeMissing        = "missing"
+	baselineOutcomeExpired        = "expired"
+	baselineOutcomeDownloadFailed = "download-failed"
+	baselineOutcomeEmpty          = "empty"
+	baselineOutcomeQueryFailed    = "query-failed"
+)
+
 // CommandRunner executes gh with the provided arguments and returns stdout.
 type CommandRunner func(ctx context.Context, args ...string) ([]byte, error)
 
@@ -77,9 +87,25 @@ type ghArtifactResponse struct {
 	Artifacts []ghArtifact `json:"artifacts"`
 }
 
+type baselineOutcomes struct {
+	missing        bool
+	expired        bool
+	downloadFailed bool
+	empty          bool
+	queryFailed    bool
+}
+
 // GhCommandRunner executes the GitHub CLI and preserves useful stderr in errors.
 func GhCommandRunner(ctx context.Context, args ...string) ([]byte, error) {
-	command := exec.CommandContext(ctx, "gh", args...)
+	executable, err := exec.LookPath("gh")
+	if err != nil {
+		return nil, err
+	}
+	return runGhCommand(ctx, executable, args...)
+}
+
+func runGhCommand(ctx context.Context, executable string, args ...string) ([]byte, error) {
+	command := exec.CommandContext(ctx, executable, args...)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
@@ -96,11 +122,38 @@ func GhCommandRunner(ctx context.Context, args ...string) ([]byte, error) {
 // SelectBaseline chooses the latest successful main-branch screenshot artifact,
 // skipping expired/missing/unreadable artifacts and the current run.
 func SelectBaseline(ctx context.Context, opts BaselineOptions) (BaselineSelection, error) {
+	opts, err := normalizeBaselineOptions(opts)
+	if err != nil {
+		return BaselineSelection{}, err
+	}
+	destination, err := filepath.Abs(opts.Destination)
+	if err != nil {
+		return BaselineSelection{}, err
+	}
+	if err := prepareBaselineDestination(destination); err != nil {
+		return BaselineSelection{}, err
+	}
+	runs, queryFailed := listBaselineRuns(ctx, opts)
+	outcomes := baselineOutcomes{queryFailed: queryFailed}
+	for _, run := range runs {
+		selection, outcome, err := tryBaselineRun(ctx, opts, run, destination)
+		if err != nil {
+			return BaselineSelection{}, err
+		}
+		if selection != nil {
+			return *selection, nil
+		}
+		outcomes.record(outcome)
+	}
+	return outcomes.selection(destination), nil
+}
+
+func normalizeBaselineOptions(opts BaselineOptions) (BaselineOptions, error) {
 	if opts.Runner == nil {
 		opts.Runner = GhCommandRunner
 	}
 	if len(opts.Workflows) == 0 {
-		return BaselineSelection{}, errors.New("baseline selection requires at least one workflow")
+		return opts, errors.New("baseline selection requires at least one workflow")
 	}
 	if opts.Branch == "" {
 		opts.Branch = "main"
@@ -109,130 +162,150 @@ func SelectBaseline(ctx context.Context, opts BaselineOptions) (BaselineSelectio
 		opts.ArtifactName = "web-screenshots"
 	}
 	if opts.Destination == "" {
-		return BaselineSelection{}, errors.New("baseline selection requires a destination directory")
+		return opts, errors.New("baseline selection requires a destination directory")
 	}
 	if opts.Repository == "" {
-		return BaselineSelection{}, errors.New("baseline selection requires a repository")
+		return opts, errors.New("baseline selection requires a repository")
 	}
 	if opts.MaxRuns <= 0 {
 		opts.MaxRuns = 30
 	}
-	destination, err := filepath.Abs(opts.Destination)
-	if err != nil {
-		return BaselineSelection{}, err
-	}
+	return opts, nil
+}
+
+func prepareBaselineDestination(destination string) error {
 	if err := os.RemoveAll(destination); err != nil {
-		return BaselineSelection{}, err
+		return err
 	}
-	if err := os.MkdirAll(destination, 0o755); err != nil {
-		return BaselineSelection{}, err
-	}
+	return os.MkdirAll(destination, 0o755)
+}
 
-	runs, queryFailed := listBaselineRuns(ctx, opts)
-	sawMissing := false
-	sawExpired := false
-	sawDownloadFailure := false
-	sawEmpty := false
-	for _, run := range runs {
-		if run.DatabaseID == opts.ExcludeRunID {
-			continue
-		}
-		artifacts, err := listRunArtifacts(ctx, opts, run.DatabaseID)
-		if err != nil {
-			queryFailed = true
-			continue
-		}
-		artifact, found := findArtifact(artifacts, opts.ArtifactName)
-		if !found {
-			// Main CI runs do not upload screenshot artifacts. Ignore those
-			// non-producer runs so first-run detection only reflects actual
-			// screenshot workflows, while still selecting a main run that does
-			// carry the artifact.
-			if run.workflow != "ci.yml" {
-				sawMissing = true
-			}
-			continue
-		}
-		if artifact.Expired {
-			sawExpired = true
-			continue
-		}
-		tempDir, err := os.MkdirTemp("", "memwell-screenshot-baseline-*")
-		if err != nil {
-			return BaselineSelection{}, err
-		}
-		downloadErr := downloadArtifact(ctx, opts, run.DatabaseID, tempDir)
-		if downloadErr != nil {
-			removeAll(tempDir)
-			sawDownloadFailure = true
-			continue
-		}
-		pngCount, countErr := countValidScreenshots(tempDir)
-		if countErr != nil || pngCount == 0 {
-			removeAll(tempDir)
-			sawEmpty = true
-			continue
-		}
-		if err := copyTree(tempDir, destination); err != nil {
-			removeAll(tempDir)
-			return BaselineSelection{}, err
-		}
-		removeAll(tempDir)
-		provenance := &RunProvenance{
-			RunID:  run.DatabaseID,
-			RunURL: run.URL,
-			Commit: run.HeadSha,
-			Branch: opts.Branch,
-			Status: "succeeded",
-			Scope:  "full",
-		}
-		capturedAt := artifact.CreatedAt
-		if capturedAt == "" {
-			capturedAt = run.CreatedAt
-		}
-		if isValidRFC3339(capturedAt) {
-			provenance.CapturedAt = capturedAt
-		}
-		return BaselineSelection{
-			Status:      BaselineStatusAvailable,
-			Label:       fmt.Sprintf("%s run #%d", run.workflow, run.DatabaseID),
-			Reason:      BaselineReasonAvailable,
-			Workflow:    run.workflow,
-			Run:         provenance,
-			PNGCount:    pngCount,
-			Destination: destination,
-		}, nil
+func tryBaselineRun(
+	ctx context.Context,
+	opts BaselineOptions,
+	run ghRun,
+	destination string,
+) (*BaselineSelection, string, error) {
+	if run.DatabaseID == opts.ExcludeRunID {
+		return nil, baselineOutcomeSkipped, nil
 	}
+	artifacts, err := listRunArtifacts(ctx, opts, run.DatabaseID)
+	if err != nil {
+		return nil, baselineOutcomeQueryFailed, nil
+	}
+	artifact, found := findArtifact(artifacts, opts.ArtifactName)
+	if !found {
+		// Main CI runs do not upload screenshot artifacts. Ignore those
+		// non-producer runs so first-run detection only reflects actual
+		// screenshot workflows, while still selecting a main run that does
+		// carry the artifact.
+		if run.workflow == "ci.yml" {
+			return nil, baselineOutcomeSkipped, nil
+		}
+		return nil, baselineOutcomeMissing, nil
+	}
+	if artifact.Expired {
+		return nil, baselineOutcomeExpired, nil
+	}
+	tempDir, err := os.MkdirTemp("", "memwell-screenshot-baseline-*")
+	if err != nil {
+		return nil, "", err
+	}
+	defer removeAll(tempDir)
+	if err := downloadArtifact(ctx, opts, run.DatabaseID, tempDir); err != nil {
+		return nil, baselineOutcomeDownloadFailed, nil
+	}
+	pngCount, err := countValidScreenshots(tempDir)
+	if err != nil || pngCount == 0 {
+		return nil, baselineOutcomeEmpty, nil
+	}
+	if err := copyTree(tempDir, destination); err != nil {
+		return nil, "", err
+	}
+	selection := buildBaselineSelection(opts, run, artifact, pngCount, destination)
+	return &selection, baselineOutcomeSelected, nil
+}
 
+func buildBaselineSelection(
+	opts BaselineOptions,
+	run ghRun,
+	artifact ghArtifact,
+	pngCount int,
+	destination string,
+) BaselineSelection {
+	provenance := &RunProvenance{
+		RunID:  run.DatabaseID,
+		RunURL: run.URL,
+		Commit: run.HeadSha,
+		Branch: opts.Branch,
+		Status: "succeeded",
+		Scope:  "full",
+	}
+	capturedAt := artifact.CreatedAt
+	if capturedAt == "" {
+		capturedAt = run.CreatedAt
+	}
+	if isValidRFC3339(capturedAt) {
+		provenance.CapturedAt = capturedAt
+	}
+	return BaselineSelection{
+		Status:      BaselineStatusAvailable,
+		Label:       fmt.Sprintf("%s run #%d", run.workflow, run.DatabaseID),
+		Reason:      BaselineReasonAvailable,
+		Workflow:    run.workflow,
+		Run:         provenance,
+		PNGCount:    pngCount,
+		Destination: destination,
+	}
+}
+
+func (outcomes *baselineOutcomes) record(outcome string) {
+	switch outcome {
+	case baselineOutcomeMissing:
+		outcomes.missing = true
+	case baselineOutcomeExpired:
+		outcomes.expired = true
+	case baselineOutcomeDownloadFailed:
+		outcomes.downloadFailed = true
+	case baselineOutcomeEmpty:
+		outcomes.empty = true
+	case baselineOutcomeQueryFailed:
+		outcomes.queryFailed = true
+	}
+}
+
+func (outcomes baselineOutcomes) selection(destination string) BaselineSelection {
 	selection := BaselineSelection{
 		Status:      BaselineStatusAwaiting,
 		Label:       baselineAwaitingLabel,
 		Reason:      BaselineReasonNoBaseline,
 		Destination: destination,
 	}
-	switch {
-	case sawExpired:
-		selection.Status = BaselineStatusUnavailable
-		selection.Reason = BaselineReasonExpired
-		selection.Label = baselineUnavailableLabel
-	case sawMissing:
-		selection.Status = BaselineStatusUnavailable
-		selection.Reason = BaselineReasonMissing
-		selection.Label = baselineUnavailableLabel
-	case sawDownloadFailure:
-		selection.Status = BaselineStatusUnavailable
-		selection.Reason = BaselineReasonDownloadFailed
-		selection.Label = baselineUnavailableLabel
-	case sawEmpty:
-		selection.Status = BaselineStatusUnavailable
-		selection.Reason = BaselineReasonEmpty
-		selection.Label = baselineUnavailableLabel
-	case queryFailed:
-		selection.Status = BaselineStatusUnavailable
-		selection.Reason = BaselineReasonQueryFailed
-		selection.Label = baselineQueryFailedLabel
+	reason, label := outcomes.unavailableReason()
+	if reason == "" {
+		return selection
 	}
-	return selection, nil
+	selection.Status = BaselineStatusUnavailable
+	selection.Reason = reason
+	selection.Label = label
+	return selection
+}
+
+func (outcomes baselineOutcomes) unavailableReason() (string, string) {
+	switch {
+	case outcomes.expired:
+		return BaselineReasonExpired, baselineUnavailableLabel
+	case outcomes.missing:
+		return BaselineReasonMissing, baselineUnavailableLabel
+	case outcomes.downloadFailed:
+		return BaselineReasonDownloadFailed, baselineUnavailableLabel
+	case outcomes.empty:
+		return BaselineReasonEmpty, baselineUnavailableLabel
+	case outcomes.queryFailed:
+		return BaselineReasonQueryFailed, baselineQueryFailedLabel
+	default:
+		return "", ""
+	}
 }
 
 // WriteBaselineSelection writes a baseline selection JSON report.
@@ -254,31 +327,11 @@ func listBaselineRuns(ctx context.Context, opts BaselineOptions) ([]ghRun, bool)
 	workflows := append([]string(nil), opts.Workflows...)
 	sort.Strings(workflows)
 	for _, workflow := range workflows {
-		output, err := opts.Runner(
-			ctx,
-			"run", "list",
-			"--workflow", workflow,
-			"--branch", opts.Branch,
-			"--status", "completed",
-			"--limit", fmt.Sprintf("%d", opts.MaxRuns),
-			"--json", "databaseId,conclusion,createdAt,headSha,url",
-		)
-		if err != nil {
+		listed, failed := listWorkflowRuns(ctx, opts, workflow)
+		if failed {
 			queryFailed = true
-			continue
 		}
-		var listed []ghRun
-		if err := json.Unmarshal(output, &listed); err != nil {
-			queryFailed = true
-			continue
-		}
-		for _, run := range listed {
-			if run.Conclusion != "success" {
-				continue
-			}
-			run.workflow = workflow
-			runs = append(runs, run)
-		}
+		runs = append(runs, listed...)
 	}
 	sort.Slice(runs, func(left, right int) bool {
 		leftTime, _ := time.Parse(time.RFC3339, runs[left].CreatedAt)
@@ -289,6 +342,33 @@ func listBaselineRuns(ctx context.Context, opts BaselineOptions) ([]ghRun, bool)
 		return runs[left].DatabaseID > runs[right].DatabaseID
 	})
 	return runs, queryFailed
+}
+
+func listWorkflowRuns(ctx context.Context, opts BaselineOptions, workflow string) ([]ghRun, bool) {
+	output, err := opts.Runner(
+		ctx,
+		"run", "list",
+		"--workflow", workflow,
+		"--branch", opts.Branch,
+		"--status", "completed",
+		"--limit", fmt.Sprintf("%d", opts.MaxRuns),
+		"--json", "databaseId,conclusion,createdAt,headSha,url",
+	)
+	if err != nil {
+		return nil, true
+	}
+	var listed []ghRun
+	if err := json.Unmarshal(output, &listed); err != nil {
+		return nil, true
+	}
+	runs := make([]ghRun, 0, len(listed))
+	for _, run := range listed {
+		if run.Conclusion == "success" {
+			run.workflow = workflow
+			runs = append(runs, run)
+		}
+	}
+	return runs, false
 }
 
 func listRunArtifacts(ctx context.Context, opts BaselineOptions, runID int64) ([]ghArtifact, error) {
