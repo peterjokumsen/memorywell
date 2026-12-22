@@ -37,10 +37,12 @@ DOCS_ROOT = "docs/"
 HEAD_BRANCH_RE = re.compile(r"^(feat|fix)/\d+-[a-z0-9-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._:-]+(?:#[A-Za-z0-9._-]+)?$")
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+USERNAME_RE = re.compile(r"^[A-Za-z0-9-]{1,100}$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 SECRET_PATTERNS = (
-    re.compile(r"(?i)bearer\s+[A-Za-z0-9._~/+-]+=*"),
+    re.compile(r"(?i)bearer\s+[a-z0-9._~/+-]+=*"),
     re.compile(r"\b(?:ghs|ghp|gho|ghu|ghr)_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_\w{20,}\b"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
@@ -342,8 +344,21 @@ class GitHubClient:
         self.timeout = timeout
         self._repo_owner: str | None = None
 
+    def _repo_path(self) -> str:
+        if not REPO_RE.fullmatch(self.repo):
+            raise RemediationError("Invalid GitHub repository identifier")
+        return self.repo
+
+    def _api_path(self, path: str) -> str:
+        parsed = urllib.parse.urlsplit(path)
+        if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
+            raise RemediationError("GitHub API path must be relative")
+        if ".." in parsed.path.split("/"):
+            raise RemediationError("GitHub API path must not traverse directories")
+        return path
+
     def _request(self, method: str, path: str, body: Any = None, raw: bool = False) -> Any:
-        url = path if path.startswith("http") else f"{self.api_url}{path}"
+        url = f"{self.api_url}{self._api_path(path)}"
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
@@ -387,7 +402,7 @@ class GitHubClient:
         return items
 
     def get_repo(self) -> dict[str, Any]:
-        return self._request("GET", f"/repos/{self.repo}")
+        return self._request("GET", f"/repos/{self._repo_path()}")
 
     def repo_owner(self) -> str:
         if self._repo_owner is None:
@@ -395,23 +410,27 @@ class GitHubClient:
         return self._repo_owner
 
     def get_pull(self, number: int) -> dict[str, Any]:
-        return self._request("GET", f"/repos/{self.repo}/pulls/{number}")
+        return self._request("GET", f"/repos/{self._repo_path()}/pulls/{number}")
 
     def find_pulls_for_commit(self, sha: str) -> list[dict[str, Any]]:
-        result = self._request("GET", f"/repos/{self.repo}/commits/{sha}/pulls")
+        if not SHA_RE.fullmatch(sha):
+            raise RemediationError("Invalid commit SHA for pull request lookup")
+        result = self._request("GET", f"/repos/{self._repo_path()}/commits/{sha}/pulls")
         return result if isinstance(result, list) else []
 
     def list_issue_comments(self, number: int) -> list[dict[str, Any]]:
-        return self._paged(f"/repos/{self.repo}/issues/{number}/comments")
+        return self._paged(f"/repos/{self._repo_path()}/issues/{number}/comments")
 
     def list_timeline_events(self, number: int) -> list[dict[str, Any]]:
-        return self._paged(f"/repos/{self.repo}/issues/{number}/timeline")
+        return self._paged(f"/repos/{self._repo_path()}/issues/{number}/timeline")
 
     def get_collaborator_permission(self, username: str) -> str:
+        if not USERNAME_RE.fullmatch(username):
+            return "none"
         try:
             payload = self._request(
                 "GET",
-                f"/repos/{self.repo}/collaborators/{urllib.parse.quote(username)}/permission",
+                f"/repos/{self._repo_path()}/collaborators/{urllib.parse.quote(username, safe='')}/permission",
             )
         except GitHubHttpError as error:
             if error.status in {403, 404}:
@@ -421,7 +440,7 @@ class GitHubClient:
 
     def get_issue(self, number: int) -> dict[str, Any] | None:
         try:
-            payload = self._request("GET", f"/repos/{self.repo}/issues/{number}")
+            payload = self._request("GET", f"/repos/{self._repo_path()}/issues/{number}")
         except GitHubHttpError as error:
             if error.status == 404:
                 return None
@@ -429,13 +448,13 @@ class GitHubClient:
         return payload if isinstance(payload, dict) else None
 
     def get_run_jobs(self, run_id: int) -> list[dict[str, Any]]:
-        jobs = self._paged(f"/repos/{self.repo}/actions/runs/{run_id}/jobs", "jobs")
+        jobs = self._paged(f"/repos/{self._repo_path()}/actions/runs/{run_id}/jobs", "jobs")
         return jobs
 
     def get_job_log(self, job_id: int) -> str:
         try:
             return self._request(
-                "GET", f"/repos/{self.repo}/actions/jobs/{job_id}/logs", raw=True
+                "GET", f"/repos/{self._repo_path()}/actions/jobs/{job_id}/logs", raw=True
             )
         except GitHubHttpError as error:
             if error.status in {404, 410, 422}:
@@ -444,12 +463,12 @@ class GitHubClient:
 
     def create_comment(self, number: int, body: str) -> dict[str, Any]:
         return self._request(
-            "POST", f"/repos/{self.repo}/issues/{number}/comments", {"body": body}
+            "POST", f"/repos/{self._repo_path()}/issues/{number}/comments", {"body": body}
         )
 
     def update_comment(self, comment_id: int, body: str) -> dict[str, Any]:
         return self._request(
-            "PATCH", f"/repos/{self.repo}/issues/comments/{comment_id}", {"body": body}
+            "PATCH", f"/repos/{self._repo_path()}/issues/comments/{comment_id}", {"body": body}
         )
 
 
@@ -1591,6 +1610,21 @@ _PUBLISH_OUTCOMES = {
 }
 
 
+def _agent_outcome(agent_result: dict[str, Any] | None) -> tuple[str, str]:
+    status = "missing-agent-result"
+    if agent_result is not None:
+        status = str(agent_result.get("status") or "missing-agent-result")
+    if status == "ok":
+        return "", ""
+    return f"agent-{status}", f"Agent status: {status}"
+
+
+def _validation_status_summary(validation: dict[str, Any] | None) -> tuple[str, str]:
+    if validation is None:
+        return "missing-validation", ""
+    return str(validation.get("status") or "missing-validation"), str(validation.get("summary") or "")
+
+
 def derive_outcome(
     mode: str,
     agent_result: dict[str, Any] | None,
@@ -1598,23 +1632,23 @@ def derive_outcome(
     publish_status: str,
     publish_detail: str = "",
 ) -> tuple[str, str]:
-    if not agent_result or agent_result.get("status") != "ok":
-        status = (agent_result or {}).get("status") or "missing-agent-result"
-        return f"agent-{status}", f"Agent status: {status}"
-    validation_status = (validation or {}).get("status") or "missing-validation"
-    if validation_status != "ok":
-        mapped = _VALIDATION_OUTCOMES.get(validation_status)
-        if mapped is None:
-            return validation_status, str((validation or {}).get("summary") or "")
-        outcome, fixed_detail = mapped
-        detail = fixed_detail if fixed_detail is not None else str((validation or {}).get("summary") or "")
-        return outcome, detail
-    if mode == "diagnose":
-        return "diagnosed", str((validation or {}).get("summary") or "Dry-run only.")
-    mapped_publish = _PUBLISH_OUTCOMES.get(publish_status)
-    if mapped_publish is not None:
-        return mapped_publish
-    return "publish-failed", publish_detail or f"publish status: {publish_status or 'unknown'}"
+    agent_outcome, agent_detail = _agent_outcome(agent_result)
+    if agent_outcome:
+        return agent_outcome, agent_detail
+    validation_status, validation_summary = _validation_status_summary(validation)
+    if validation_status == "ok":
+        if mode == "diagnose":
+            return "diagnosed", validation_summary or "Dry-run only."
+        mapped_publish = _PUBLISH_OUTCOMES.get(publish_status)
+        if mapped_publish is not None:
+            return mapped_publish
+        return "publish-failed", publish_detail or f"publish status: {publish_status or 'unknown'}"
+    mapped_validation = _VALIDATION_OUTCOMES.get(validation_status)
+    if mapped_validation is None:
+        return validation_status, validation_summary
+    outcome, fixed_detail = mapped_validation
+    return outcome, validation_summary if fixed_detail is None else fixed_detail
+
 def outcome_comment(
     outcome: str,
     attempt: int,

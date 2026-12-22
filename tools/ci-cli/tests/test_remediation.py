@@ -517,6 +517,18 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(rem.allowed_branch_base("release/x"))
         self.assertEqual(rem.extract_linked_issue_numbers(make_pr(body="Refs #5 #5 #6")), [5, 6])
 
+    def test_github_client_path_safety(self):
+        client = rem.GitHubClient(REPO, "tok")
+        self.assertEqual(client._api_path("/repos/x/y/pulls/1?per_page=1"), "/repos/x/y/pulls/1?per_page=1")
+        for bad in ["https://evil.test/repos/x", "//evil.test/x", "/repos/../admin"]:
+            with self.assertRaises(rem.RemediationError):
+                client._api_path(bad)
+        with self.assertRaises(rem.RemediationError):
+            rem.GitHubClient("invalid repo", "tok")._repo_path()
+        self.assertEqual(client.get_collaborator_permission("bad/name"), "none")
+        with self.assertRaises(rem.RemediationError):
+            client.find_pulls_for_commit("not-a-sha")
+
     def test_event_key_publish_guard_and_outcomes(self):
         fake = FakeGitHub()
         fake.pulls[286] = make_pr(286)
