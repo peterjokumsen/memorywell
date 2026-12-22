@@ -99,6 +99,19 @@
         </label>
 
         <label class="filter-field">
+          <span>Sort</span>
+          <select
+            data-testid="sort-order"
+            [value]="sortKey()"
+            (change)="updateSort($any($event.target).value)"
+          >
+            @for (option of sortOptions; track option) {
+              <option [value]="option">{{ sortLabel(option) }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="filter-field">
           <span>Status</span>
           <select
             data-testid="filter-status"
@@ -116,7 +129,7 @@
       </div>
       <div class="filter-actions">
         <p class="result-count" aria-live="polite">
-          Showing {{ formatInteger(filteredEntries().length) }} of
+          Showing {{ formatInteger(visibleEntries().length) }} of
           {{ formatInteger(entries().length) }} screenshots
         </p>
         <button
@@ -208,11 +221,7 @@
                         </figure>
                       }
                     </div>
-                    <p class="diff-stats">
-                      {{ formatInteger(entry.diffPixels ?? 0) }} changed pixels ({{
-                        diffPercent(entry)
-                      }})
-                    </p>
+                    <p class="diff-stats">{{ metricText(entry) }}</p>
                     <button
                       type="button"
                       class="reset-button inspect-button"
@@ -236,6 +245,7 @@
                         />
                       </button>
                     }
+                    <p class="diff-stats">{{ metricText(entry) }}</p>
                   }
                 </article>
               }
@@ -279,7 +289,7 @@
               Previous
             </button>
             <span class="viewer-position" aria-live="polite">
-              {{ viewerIndex() + 1 }} / {{ filteredEntries().length }}
+              {{ viewerIndex() + 1 }} / {{ visibleEntries().length }}
             </span>
             <button
               type="button"

@@ -22,11 +22,19 @@ import {
   filterEntries,
   filterOptions,
   groupEntries,
+  groupEntriesInOrder,
   hasActiveFilters,
   type FilterField,
   type ReportFilters,
   type StatusFilter,
 } from './report-filters';
+import {
+  REPORT_SORT_OPTIONS,
+  metricLabel,
+  sortEntries,
+  sortOptionLabel,
+  type ReportSortKey,
+} from './report-metrics';
 
 type ViewerMode = 'side-by-side' | 'overlay' | 'diff' | 'blink' | 'current' | 'baseline';
 type ImageKind = 'previous' | 'current' | 'diff';
@@ -60,10 +68,12 @@ export class AppComponent implements OnInit, OnDestroy {
 
   readonly allFilter = ALL_FILTER;
   readonly viewerModes = VIEWER_MODES;
+  readonly sortOptions = REPORT_SORT_OPTIONS;
   readonly manifest = signal<ScreenshotManifest | null>(null);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
   readonly filters = signal<ReportFilters>(defaultFilters());
+  readonly sortKey = signal<ReportSortKey>('default');
   readonly viewerEntry = signal<ScreenshotManifestEntry | null>(null);
   readonly viewerMode = signal<ViewerMode>('side-by-side');
   readonly overlayPosition = signal(50);
@@ -80,14 +90,19 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly summary = computed(() => summarizeEntries(this.entries()));
   readonly options = computed(() => filterOptions(this.entries()));
   readonly filteredEntries = computed(() => filterEntries(this.entries(), this.filters()));
-  readonly groups = computed(() => groupEntries(this.filteredEntries()));
+  readonly visibleEntries = computed(() => sortEntries(this.filteredEntries(), this.sortKey()));
+  readonly groups = computed(() =>
+    this.sortKey() === 'default'
+      ? groupEntries(this.visibleEntries())
+      : groupEntriesInOrder(this.visibleEntries()),
+  );
   readonly hasActiveFilters = computed(() => hasActiveFilters(this.filters()));
   readonly viewerIndex = computed(() => {
     const entry = this.viewerEntry();
     if (!entry) return -1;
-    return this.filteredEntries().findIndex((candidate) => this.sameEntry(candidate, entry));
+    return this.visibleEntries().findIndex((candidate) => this.sameEntry(candidate, entry));
   });
-  readonly canNavigate = computed(() => this.filteredEntries().length > 1);
+  readonly canNavigate = computed(() => this.visibleEntries().length > 1);
   readonly viewerTransform = computed(
     () => `translate(${this.pan().x}px, ${this.pan().y}px) scale(${this.zoom()})`,
   );
@@ -139,6 +154,20 @@ export class AppComponent implements OnInit, OnDestroy {
     this.filters.set(defaultFilters());
   }
 
+  updateSort(value: string): void {
+    if ((REPORT_SORT_OPTIONS as readonly string[]).includes(value)) {
+      this.sortKey.set(value as ReportSortKey);
+    }
+  }
+
+  metricText(entry: ScreenshotManifestEntry): string {
+    return metricLabel(entry);
+  }
+
+  sortLabel(sortKey: ReportSortKey): string {
+    return sortOptionLabel(sortKey);
+  }
+
   openEntry(entry: ScreenshotManifestEntry, preferredMode?: ViewerMode): void {
     const active = typeof document !== 'undefined' ? document.activeElement : null;
     this.lastFocusedElement = active instanceof HTMLElement ? active : null;
@@ -158,7 +187,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   stepViewer(delta: number): void {
-    const entries = this.filteredEntries();
+    const entries = this.visibleEntries();
     if (entries.length < 2) return;
     const current = this.viewerEntry();
     const currentIndex = current
@@ -371,15 +400,6 @@ export class AppComponent implements OnInit, OnDestroy {
 
   formatInteger(value: number): string {
     return new Intl.NumberFormat('en-US').format(value);
-  }
-
-  diffPercent(entry: ScreenshotManifestEntry): string {
-    const total = entry.comparisonPixels ?? 0;
-    const diff = entry.diffPixels ?? 0;
-    if (total <= 0 || entry.status !== 'changed') {
-      return 'n/a';
-    }
-    return `${((diff / total) * 100).toFixed(2)}%`;
   }
 
   private showEntry(entry: ScreenshotManifestEntry, preferredMode?: ViewerMode): void {

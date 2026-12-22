@@ -184,6 +184,14 @@ Gallery behavior:
   dialog, and focus returns to the trigger on close. Broken/missing images show
   fallbacks. Blink is explicitly user-controlled and disabled when reduced
   motion is preferred.
+- Change magnitude shows both pixel counts and a percentage derived only from
+  valid positive `diffPixels`/`comparisonPixels` (never dividing by zero or
+  showing unavailable metrics as `0%`), with extra precision for very small
+  nonzero changes. Percentages are magnitude only, not severity or approval.
+- The report can be sorted deterministically by largest/smallest change, app,
+  device, or status while preserving filters and result counts. New, removed
+  and unavailable-metric entries are labeled separately and sort predictably;
+  changed entries retain direct viewer access.
 
 CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
 

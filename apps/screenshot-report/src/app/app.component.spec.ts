@@ -106,7 +106,7 @@ describe('AppComponent viewer', () => {
     expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
     const changedCard = element.querySelector('[data-status="changed"]');
     expect(changedCard?.querySelectorAll('.compare-figure')).toHaveLength(3);
-    expect(changedCard?.textContent).toContain('25 changed pixels (25.00%)');
+    expect(changedCard?.textContent).toContain('25 of 100 pixels changed (25.00%)');
     expect(changedCard?.textContent).toContain('Inspect comparison');
   });
 
@@ -349,6 +349,42 @@ describe('AppComponent viewer', () => {
     fixture.detectChanges();
     expect(element.querySelectorAll('.entry-card')).toHaveLength(3);
     expect(element.textContent).toContain('Showing 3 of 4 screenshots');
+  });
+
+  it('sorts change magnitude while preserving filters, result counts and direct viewer access', async () => {
+    const small = {
+      ...changed,
+      state: 'small-change',
+      app: 'web-timeline',
+      diffPixels: 1,
+      comparisonPixels: 100,
+    };
+    const all = [...entries, small];
+    const fixture = await render(async () =>
+      makeManifest({ entries: all, summary: summarizeEntries(all) }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    fixture.componentInstance.updateFilter('status', 'attention');
+    fixture.detectChanges();
+    expect(element.textContent).toContain('Showing 4 of 5 screenshots');
+
+    const sortSelect = element.querySelector<HTMLSelectElement>('[data-testid="sort-order"]');
+    expect(sortSelect).not.toBeNull();
+    sortSelect!.value = 'smallest-change';
+    sortSelect!.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.sortKey()).toBe('smallest-change');
+    expect(element.textContent).toContain('Showing 4 of 5 screenshots');
+    const cardsAfter = Array.from(element.querySelectorAll<HTMLElement>('.entry-card h3')).map(
+      (heading) => heading.textContent?.trim(),
+    );
+    expect(cardsAfter[0]).toBe('small-change');
+    expect(element.querySelector('[data-status="changed"] .inspect-button')?.textContent).toContain(
+      'Inspect comparison',
+    );
+    expect(element.textContent).toContain('1 of 100 pixels changed (1.00%)');
+    expect(element.textContent).not.toContain('0.00%');
   });
 
   it('shows an error when the manifest cannot be loaded', async () => {
