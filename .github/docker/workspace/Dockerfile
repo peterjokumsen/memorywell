@@ -55,8 +55,6 @@ RUN set -eux \
         lsb-release \
         nodejs \
         python3 \
-        "python${PYTHON_VERSION}" \
-        "python${PYTHON_VERSION}-venv" \
         python3-pip \
         shellcheck \
         software-properties-common \
