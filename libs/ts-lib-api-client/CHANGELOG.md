@@ -1,3 +1,13 @@
+## 0.1.6 (2026-12-22)
+
+### 🚀 Features
+
+- **observability:** add end-to-end OpenTelemetry, workbook, and telemetry verification ([#271](https://github.com/peterjokumsen/memorywell/pull/271), [#100](https://github.com/peterjokumsen/memorywell/issues/100))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.5 (2026-12-21)
 
 ### 🧱 Updated Dependencies

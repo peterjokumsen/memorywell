@@ -1,3 +1,19 @@
+## 0.1.12 (2026-12-22)
+
+### 🚀 Features
+
+- **finops:** measure Azure spend and enforce cost guardrails ([#260](https://github.com/peterjokumsen/memorywell/pull/260), [#239](https://github.com/peterjokumsen/memorywell/issues/239))
+- **observability:** add end-to-end OpenTelemetry, workbook, and telemetry verification ([#271](https://github.com/peterjokumsen/memorywell/pull/271), [#100](https://github.com/peterjokumsen/memorywell/issues/100))
+
+### 🩹 Fixes
+
+- **infra:** protect persistent archive from development teardown ([#259](https://github.com/peterjokumsen/memorywell/pull/259), [#240](https://github.com/peterjokumsen/memorywell/issues/240))
+- **quality:** resolve post-merge Sonar findings ([#273](https://github.com/peterjokumsen/memorywell/pull/273))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.11 (2026-12-21)
 
 ### 🚀 Features
