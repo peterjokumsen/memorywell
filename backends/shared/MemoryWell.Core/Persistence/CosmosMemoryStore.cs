@@ -36,25 +36,28 @@ public static class CosmosConfiguration
     public static bool IsConfigured(IConfiguration configuration) =>
         !string.IsNullOrWhiteSpace(Endpoint(configuration));
 
+    public static CosmosClientOptions CreateClientOptions(IConfiguration configuration)
+    {
+        var options = new CosmosClientOptions();
+        var endpoint = Endpoint(configuration);
+        if (Uri.TryCreate(endpoint, UriKind.Absolute, out var endpointUri)
+            && endpointUri.IsLoopback)
+        {
+            // The Linux Cosmos emulator's direct TCP endpoints fail TLS negotiation;
+            // Gateway mode uses its HTTPS endpoint with normal certificate validation.
+            options.ConnectionMode = ConnectionMode.Gateway;
+        }
+
+        return options;
+    }
+
     public static CosmosClient? CreateClient(IConfiguration configuration)
     {
         var endpoint = Endpoint(configuration);
         if (string.IsNullOrWhiteSpace(endpoint))
             return null;
 
-        var options = new CosmosClientOptions();
-        if (endpoint.Contains("localhost", StringComparison.OrdinalIgnoreCase)
-            || configuration["COSMOS_DISABLE_SSL_VERIFY"] == "1")
-        {
-            options.ConnectionMode = ConnectionMode.Gateway;
-#pragma warning disable S4830
-            options.HttpClientFactory = () => new HttpClient(new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
-            });
-#pragma warning restore S4830
-        }
-
+        var options = CreateClientOptions(configuration);
         var key = Key(configuration);
         if (!string.IsNullOrWhiteSpace(key))
             return new CosmosClient(endpoint, key, options);
