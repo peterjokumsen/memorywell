@@ -135,14 +135,17 @@ Use `gh stack` instead of manual force-pushes:
 CI runs on `opened`, `synchronize`, `reopened`, and `edited` pull request
 events, so pushing a rebased head, retargeting the base branch, or reopening a
 PR starts a fresh run on the current base/head pair. Previous green statuses
-are not treated as evidence for the new candidate.
+are not treated as evidence for the new candidate. Optional event-driven
+automated remediation for failed PR checks is separate, default-disabled and
+documented in [`REMEDIATION.md`](REMEDIATION.md); it never replaces CI/Sonar
+evidence or human review.
 
 ## CI scope resolution and fallback
 
 `.github/workflows/ci.yml` checks out the actual pull request head commit
 (`github.event.pull_request.head.sha`), not the synthetic merge commit. Every
 platform job resolves its range through
-`.github/scripts/resolve-ci-scope.sh` via `.github/actions/nx-affected`:
+`tools/ci-cli` (`memwell_ci resolve-scope`) via `.github/actions/nx-affected`:
 
 - **Incremental range:** merge-base of the immediate PR base (`base.sha`) and
   the candidate head.
@@ -173,7 +176,7 @@ sets, and coverage configurations are preserved.
   evaluates parent and child changes together. The job log records when the
   fallback is used.
 - CI waits for the quality gate (`sonar.qualitygate.wait=true`) and then runs
-  `.github/scripts/verify-sonar-gate.sh`. That script resolves the current
+  `tools/ci-cli` (`memwell_ci verify-sonar-gate`). The command resolves the current
   Compute Engine task, requires `SUCCESS`, takes its `analysisId`, and fails
   unless `api/qualitygates/project_status` returns `OK` for that exact
   analysis. Missing metadata, a failed/cancelled task, timeout, or a

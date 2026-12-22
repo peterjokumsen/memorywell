@@ -32,6 +32,11 @@ after the test jobs and are documented in [`SONAR.md`](SONAR.md).
 Coverage runs publish GitHub Actions artifacts (`coverage-*`) and write a
 Markdown summary to the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is
 collected for affected projects only and does not enforce minimum thresholds.
+`tools/ci-cli` (`memwell_ci` CLI) contains the workflow scope resolver, Sonar
+gate verifier, release orchestrator and remediation orchestrator with unit and
+fixture tests (`pnpm exec nx run ci-cli:test` / `test:coverage`). Event-driven
+failed-PR remediation and its fixture-only opt-in verification scenarios are
+documented in [`REMEDIATION.md`](REMEDIATION.md).
 
 In CI the Playwright configs add `github` and `junit` reporters to the Nx
 preset's HTML (and CI blob) reporters. Reports and traces stay under

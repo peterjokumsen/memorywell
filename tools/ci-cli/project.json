@@ -1,0 +1,36 @@
+{
+  "name": "ci-cli",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "tools/ci-cli/memwell_ci",
+  "tags": ["scope:shared", "platform:tools", "type:tool"],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "python3 -m unittest discover -s tools/ci-cli/tests -t tools/ci-cli -p 'test_*.py'"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "dependsOn": ["ensure-coverage-dir"],
+      "outputs": ["{workspaceRoot}/coverage/tools/ci-cli"],
+      "options": {
+        "command": "PYTHONPATH=tools/ci-cli COVERAGE_FILE=coverage/tools/ci-cli/.coverage python3 -m coverage run --source=memwell_ci -m unittest discover -s tools/ci-cli/tests -t tools/ci-cli -p 'test_*.py' && COVERAGE_FILE=coverage/tools/ci-cli/.coverage python3 -m coverage xml -o coverage/tools/ci-cli/coverage.xml"
+      }
+    },
+    "ensure-coverage-dir": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "mkdir -p coverage/tools/ci-cli"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "python3 -c \"import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8')) for p in pathlib.Path('tools/ci-cli').rglob('*.py')]\""
+      }
+    }
+  }
+}

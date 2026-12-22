@@ -15,6 +15,7 @@ The current project list is:
 - `MemoryWell.WebBff` / `MemoryWell.WebBff.Tests` — isolated Functions BFF and tests
 - `MemoryWell.Functions` / `MemoryWell.Functions.Tests` — background Functions and tests
 - `memwell-cli` — Go automation CLI in `tools/memwell-cli` with `build`, `test`, `test:coverage`, `lint`, `serve`, and `tidy` targets
+- `ci-cli` — Python CI automation CLI in `tools/ci-cli` with `test`, `test:coverage`, and `lint` targets (scope resolution, Sonar gate verification, release orchestration, and event-driven remediation)
 - `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, `test`, and `check-web-deps` executors
 
 The official `@nx/dotnet` plugin discovers `.csproj` files, infers .NET targets,
@@ -31,7 +32,7 @@ has build, test, and lint targets.
 - `bffs/` — .NET isolated Azure Functions backend-for-frontend
 - `backends/` — ASP.NET Core API and .NET isolated Azure Functions
 - `scripts/` — Cosmos emulator launcher
-- `tools/` — Go automation CLI and workspace-local Nx plugins
+- `tools/` — Go/Python automation CLIs, workspace-local Nx plugins, and shims
 - `infra/` — Bicep templates
 
 Package manager and Nx target defaults are configured in the root

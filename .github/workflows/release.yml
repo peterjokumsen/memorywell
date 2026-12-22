@@ -48,7 +48,7 @@ jobs:
           install-args: '--frozen-lockfile'
 
       - name: Run Nx Release dry-run
-        run: bash .github/scripts/release.sh --dry-run
+        run: PYTHONPATH=tools/ci-cli python3 -m memwell_ci release --dry-run
 
   release:
     name: Nx Release
@@ -101,7 +101,7 @@ jobs:
           BEFORE=$(git rev-parse origin/main)
           git checkout -B release/next "$BEFORE"
 
-          bash .github/scripts/release.sh
+          PYTHONPATH=tools/ci-cli python3 -m memwell_ci release
 
           AFTER=$(git rev-parse HEAD)
           if [ "$BEFORE" = "$AFTER" ]; then

@@ -49,6 +49,9 @@ authoritative document rather than duplicating rules here.
 - **Go CLI (`tools/memwell-cli`):** `pnpm exec nx build memwell-cli`,
   `pnpm exec nx test memwell-cli`, `pnpm exec nx lint memwell-cli`,
   `pnpm exec nx run memwell-cli:test:coverage`
+- **CI CLI (`tools/ci-cli`):** `pnpm exec nx run ci-cli:test`,
+  `pnpm exec nx run ci-cli:test:coverage`, `pnpm exec nx run ci-cli:lint`;
+  workflow helpers live here, not under `.github/scripts`.
 - **Infra, Shell & Docs:** `./tools/shims/validate bicep`, `./tools/shims/check logging`,
   `./tools/shims/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
 - **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`, `dev:api`,
@@ -82,6 +85,13 @@ authoritative document rather than duplicating rules here.
   `nx:run-commands`).
 - **Do not edit/commit:** generated types, `__pycache__`, build artifacts,
   `.env` / secrets, or lockfile changes unrelated to a dependency change.
+- **CI remediation:** implementation agents can stop after pushing and handing
+  over the current head; event-driven remediation (default disabled, owner
+  opt-in label and budget) is documented in
+  [`docs/REMEDIATION.md`](docs/REMEDIATION.md). Never enable live automation,
+  change provider credentials/secrets, or weaken quality gates without owner
+  approval; manual fixes and human review/merge remain the fallback and final
+  authority.
 
 ## Sub-Agent Delegation (OpenCode)
 
