@@ -127,6 +127,34 @@ public sealed class BffMemoryVisibilityTests
     }
 
     [Fact]
+    public async Task ItemPatchAuthorizesHouseholdAndSnakeCasePrivacyChanges()
+    {
+        var store = await SeedAsync();
+        var service = new BffCrudService(store);
+
+        var allowed = await service.ItemAsync(
+            Principal("owner-1", "Owner"),
+            "memories",
+            "public-contributor",
+            "PATCH",
+            new Dictionary<string, string>(),
+            new JObject { ["is_private"] = true, ["householdId"] = "h1" },
+            CancellationToken.None);
+        var denied = await service.ItemAsync(
+            Principal("user-2", "Full Contributor"),
+            "memories",
+            "public-contributor",
+            "PATCH",
+            new Dictionary<string, string>(),
+            new JObject { ["householdId"] = "h1" },
+            CancellationToken.None);
+
+        Assert.Equal(200, allowed.StatusCode);
+        Assert.True(JObject.Parse(allowed.Body)["isPrivate"]?.Value<bool>());
+        Assert.Equal(403, denied.StatusCode);
+    }
+
+    [Fact]
     public void MemoryVisibilityRulesMatchDocumentedRoles()
     {
         Assert.True(MemoryVisibility.CanView(true, MemoryWellRole.Owner, false, authorIsOwner: false));

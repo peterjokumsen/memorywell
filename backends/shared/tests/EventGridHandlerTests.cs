@@ -108,6 +108,36 @@ public sealed class EventGridHandlerTests
     }
 
     [Fact]
+    public async Task CheckinDueResolvesContributorByUserIdFallback()
+    {
+        var (service, _, documents) = Create();
+        await documents.UpsertAsync(
+            "contributors",
+            new JObject
+            {
+                ["id"] = "contrib-1",
+                ["userId"] = "user-1",
+                ["householdId"] = "h1",
+                ["displayAlias"] = new JObject { ["c1"] = "Nana" },
+                ["promptCadence"] = new JObject { ["c1"] = "weekly" },
+            });
+
+        await service.HandleAsync(
+            "checkin-due",
+            Event("checkin.due", new
+            {
+                chronicle_id = "c1",
+                contributor_id = "user-1",
+                household_id = "h1",
+            }));
+
+        var prompts = await documents.ListAsync("prompts");
+        var prompt = Assert.Single(prompts);
+        Assert.Equal("Nana", prompt["alias"]?.Value<string>());
+        Assert.Equal("h1", prompt["householdId"]?.Value<string>());
+    }
+
+    [Fact]
     public async Task CheckinDueSkipsSuppressedOrNotDueCadences()
     {
         var (service, _, documents) = Create();
