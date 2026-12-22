@@ -27,6 +27,8 @@ const (
 	StatusRemoved   = "removed"
 	StatusUnchanged = "unchanged"
 
+	statusNotRun = "not-run"
+
 	ManifestFileName = "manifest.json"
 	MetaFileName     = "meta.json"
 	DefaultMaxPRs    = 5
@@ -212,11 +214,11 @@ func (baseline *Baseline) RunOrNil() *RunProvenance {
 }
 
 var captureStatuses = map[string]bool{
-	"succeeded": true, "failed": true, "partial": true, "not-run": true, "unknown": true,
+	"succeeded": true, "failed": true, "partial": true, statusNotRun: true, "unknown": true,
 }
 
 var comparisonStatuses = map[string]bool{
-	"compared": true, "awaiting-baseline": true, "unavailable": true, "failed": true, "not-run": true, "unknown": true,
+	"compared": true, "awaiting-baseline": true, "unavailable": true, "failed": true, statusNotRun: true, "unknown": true,
 }
 
 var captureScopes = map[string]bool{"full": true, "affected": true, "unknown": true}
@@ -302,7 +304,7 @@ func validateComparisonInfo(comparison *ComparisonInfo, add func(string, ...any)
 var expectedThemes = map[string]bool{"light": true, "dark": true, "both": true, "any": true}
 
 var expectedOutcomes = map[string]bool{
-	"expected": true, "unsupported": true, "not-applicable": true, "not-run": true, "unknown": true,
+	"expected": true, "unsupported": true, "not-applicable": true, statusNotRun: true, "unknown": true,
 }
 
 func validateExpectedScenario(prefix string, scenario ExpectedScenario, add func(string, ...any)) {
