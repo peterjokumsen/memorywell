@@ -70,9 +70,9 @@ RUN set -eux \
     && ln -sf /usr/local/share/dotnet/dotnet /usr/local/bin/dotnet \
     && corepack enable \
     && rm -f /usr/bin/pnpm /usr/bin/pnpx \
-    && npm install -g "pnpm@${PNPM_VERSION}" \
+    && npm install -g "pnpm@${PNPM_VERSION}" --ignore-scripts \
     && npm install -g "azure-functions-core-tools@${FUNCTIONS_VERSION}" --ignore-scripts \
-    && npm install -g "playwright@${PLAYWRIGHT_VERSION}" \
+    && npm install -g "playwright@${PLAYWRIGHT_VERSION}" --ignore-scripts \
     && playwright install --with-deps chromium \
     && useradd --create-home --uid 1001 --shell /bin/bash runner \
     && chown -R runner:runner /workspace /ms-playwright /home/runner \
