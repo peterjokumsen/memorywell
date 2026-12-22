@@ -365,6 +365,7 @@ jobs:
         run: pnpm exec playwright install --only-shell chromium
 
       - name: Run affected web e2e tests
+        id: web-e2e-pr
         if: github.event_name == 'pull_request'
         uses: ./.github/actions/nx-affected
         env:
@@ -413,6 +414,7 @@ jobs:
         uses: ./.github/actions/download-screenshot-baseline
 
       - name: Compare web screenshots with baseline
+        id: visual-diff-compare
         if: always() && github.event_name == 'pull_request'
         continue-on-error: true
         env:
@@ -425,6 +427,20 @@ jobs:
             --output dist/.playwright/visual-diff \
             --results dist/.playwright/visual-diff/results.json \
             --baseline-label "$BASELINE_LABEL"
+
+      - name: Write screenshot report provenance
+        if: always() && github.event_name == 'pull_request'
+        uses: ./.github/actions/write-screenshot-provenance
+        with:
+          capture-outcome: ${{ steps.web-e2e-pr.outcome }}
+          baseline-status: ${{ steps.screenshot-baseline.outputs.status }}
+          baseline-label: ${{ steps.screenshot-baseline.outputs.source }}
+          baseline-metadata: ${{ steps.screenshot-baseline.outputs.metadata }}
+          comparison-outcome: ${{ steps.visual-diff-compare.outcome }}
+          scope: affected
+          commit: ${{ github.event.pull_request.head.sha }}
+          branch: ${{ github.event.pull_request.head.ref }}
+          pull-request: ${{ github.event.pull_request.number }}
 
       - name: Upload web visual diff artifacts
         id: visual-diff

@@ -68,6 +68,28 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("./tools/shims/ci_resolve-scope", NX_ACTION.read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_release", (WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
 
+    def test_screenshot_workflows_emit_baseline_and_provenance_metadata(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        nightly_text = (WORKFLOWS / "nightly-web-screenshots.yml").read_text(encoding="utf-8")
+        publish_action = (
+            ROOT / ".github" / "actions" / "publish-screenshot-report" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("WEB_E2E_SCREENSHOTS: '1'", ci_text)
+        for text in [ci_text, nightly_text]:
+            self.assertIn("write-screenshot-provenance", text)
+            self.assertIn("screenshot-baseline", text)
+        self.assertIn("report-metadata.json", publish_action)
+        baseline_action = (
+            ROOT / ".github" / "actions" / "download-screenshot-baseline" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("screenshot-report baseline", baseline_action)
+        self.assertIn("--output-json", baseline_action)
+        provenance_action = (
+            ROOT / ".github" / "actions" / "write-screenshot-provenance" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("comparison_status", provenance_action)
+        self.assertIn("baselineSelection", provenance_action)
+
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [
             "ci",

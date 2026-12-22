@@ -75,9 +75,9 @@ captured, expected-but-missing, failed, unsupported, not-applicable, not-run or
 unknown without manufacturing screenshots. Synthetic fixtures use no real
 family data, freeze the clock, and disable animations; every screenshot capture
 also asserts no horizontal document overflow, no header/main overlap and that
-critical controls remain in viewport. Limitations: nightly baseline provenance
-depends on #225; delayed loading/saving states are covered by component tests
-and only a subset is captured as static screenshots.
+critical controls remain in viewport. Limitations: delayed loading/saving
+states are covered by component tests and only a subset is captured as static
+screenshots.
 
 The shared web Playwright config in `libs/web-lib-e2e/src/playwright.ts`
 defines three Chromium-emulated device projects:
@@ -133,9 +133,36 @@ local run with another screenshot directory:
 `visual-diff` is implemented in `tools/memwell-cli/internal/visualdiff`; the
 shim builds the CLI on first use when Go is installed.
 
-Comparison runs after PR and nightly screenshot capture against the latest
-successful screenshot artifact from `main`/nightly (the `nightly-web-screenshots`
-workflow or a successful `main` run carrying the `web-screenshots` artifact).
+Comparison runs after PR screenshot capture and during nightly publication
+against the latest successful main-branch `web-screenshots` artifact from
+`nightly-web-screenshots.yml` (or any successful `main` run that carries the
+artifact). Baseline selection is implemented
+by `memwell screenshot-report baseline` and:
+
+- inspects successful completed runs on `main`, excluding the current run, in
+  newest-first order across the configured workflows;
+- verifies the expected artifact exists and is not expired before downloading,
+  then requires at least one valid `<app>/<device>/<state>.png` screenshot;
+- falls back to older runs when an artifact is missing, expired, unreadable or
+  empty, and reports `awaiting-baseline` when no prior successful baseline run
+  exists versus `unavailable` when a prior run has no usable artifact.
+
+First-run behavior is explicit: with no prior successful baseline, the report
+is marked `awaiting-baseline` and every current screenshot is `new` (not a
+regression). Missing/expired baseline artifacts are reported as
+`comparison.status=unavailable` and never fail the build; both cases are
+informational only. Two successive successful nightly/main captures with
+identical fixture/render state produce `unchanged` entries instead of `new`,
+and changed fixtures produce previous/current/diff assets. The capture jobs
+write current/baseline run provenance (run ID/URL, commit, branch or PR,
+capture time, status and scope), capture completeness and comparison
+completeness into the uploaded `web-screenshot-diff` artifact metadata, which
+`memwell screenshot-report build --metadata` consumes. Capture scope is
+`full` for nightly/main runs and `affected` for PR runs; expected-coverage
+completeness is computed from captured files without manufacturing entries,
+and unexecuted apps are never reported as removed. Legacy manifests without
+provenance remain valid and render unknown metadata rather than failed.
+
 Changed entries include `previous.png`, `current.png`, and a highlighted
 `diff.png` under `dist/.playwright/visual-diff/changes/<app>/<device>/<state>/`,
 displayed side by side in `index.html`. Screenshots with no baseline are

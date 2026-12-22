@@ -475,6 +475,35 @@ describe('AppComponent viewer', () => {
     expect(awaitingElement.textContent).toContain('No screenshots in this report');
   });
 
+  it('shows an unavailable baseline notice for missing or expired artifacts', async () => {
+    const unavailable = await render(async () =>
+      makeManifest({
+        baseline: { label: 'unavailable (baseline artifact missing or expired)' },
+        current: {
+          runId: 101,
+          runUrl: 'https://github.com/org/repo/actions/runs/101',
+          commit: 'head456',
+          branch: 'feat/x',
+          pullRequest: 42,
+          status: 'succeeded',
+          scope: 'affected',
+        },
+        capture: {
+          status: 'succeeded',
+          scope: 'affected',
+          complete: true,
+          apps: ['web-dashboard'],
+        },
+        comparison: { status: 'unavailable', complete: false },
+      }),
+    );
+    const element = unavailable.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Comparison unavailable');
+    expect(element.textContent).toContain('missing or expired');
+    expect(element.textContent).toContain('Affected apps only');
+    expect(element.textContent).toContain('head456');
+  });
+
   it('shows failed capture prominently for failed zero-entry capture runs', async () => {
     const failed = await render(async () =>
       makeManifest({

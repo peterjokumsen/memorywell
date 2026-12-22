@@ -109,6 +109,28 @@ type Manifest struct {
 	Entries       []Entry            `json:"entries"`
 }
 
+// ReportMetadata carries optional capture-job provenance consumed by the
+// manifest builder without changing the manifest contract.
+type ReportMetadata struct {
+	Baseline   *Baseline       `json:"baseline,omitempty"`
+	Current    *RunProvenance  `json:"current,omitempty"`
+	Capture    *CaptureInfo    `json:"capture,omitempty"`
+	Comparison *ComparisonInfo `json:"comparison,omitempty"`
+}
+
+// LoadReportMetadata reads an optional provenance metadata file.
+func LoadReportMetadata(file string) (*ReportMetadata, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	var metadata ReportMetadata
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		return nil, fmt.Errorf("parse report metadata %s: %w", file, err)
+	}
+	return &metadata, nil
+}
+
 // SummaryForEntries computes manifest counts from a list of entries.
 func SummaryForEntries(entries []Entry) Summary {
 	var summary Summary

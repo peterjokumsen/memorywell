@@ -36,6 +36,7 @@ type BuildOptions struct {
 	Capture       *CaptureInfo
 	Comparison    *ComparisonInfo
 	Expected      []ExpectedScenario
+	Metadata      *ReportMetadata
 }
 
 type screenshotFile struct {
@@ -74,42 +75,24 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	sort.Slice(entries, func(left, right int) bool {
-		a, b := entries[left], entries[right]
-		if a.Platform != b.Platform {
-			return a.Platform < b.Platform
-		}
-		if a.App != b.App {
-			return a.App < b.App
-		}
-		if a.Device != b.Device {
-			return a.Device < b.Device
-		}
-		return a.State < b.State
-	})
+	sortManifestEntries(entries)
 
 	generatedAt := opts.GeneratedAt
 	if generatedAt.IsZero() {
 		generatedAt = time.Now().UTC()
 	}
-	baselineLabel := opts.BaselineLabel
-	if baselineLabel == "" && results != nil {
-		baselineLabel = results.Baseline.Label
-	}
-	if baselineLabel == "" {
-		baselineLabel = "none (no baseline found)"
-	}
 	expected := opts.Expected
 	if expected == nil {
 		expected = DefaultWebExpectedCoverage()
 	}
+	provenance := resolveBuildProvenance(opts, results, expected, currentFiles)
 	manifest := Manifest{
 		SchemaVersion: SchemaVersion,
 		GeneratedAt:   generatedAt.UTC().Format(time.RFC3339),
-		Baseline:      &Baseline{Label: baselineLabel},
-		Current:       opts.CurrentRun,
-		Capture:       opts.Capture,
-		Comparison:    opts.Comparison,
+		Baseline:      &Baseline{Label: provenance.baselineLabel, Run: provenance.baselineRun},
+		Current:       provenance.current,
+		Capture:       provenance.capture,
+		Comparison:    provenance.comparison,
 		Expected:      expected,
 		Summary:       SummaryForEntries(entries),
 		Entries:       entries,
@@ -133,6 +116,79 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 		)
 	}
 	return manifest, nil
+}
+
+type buildProvenance struct {
+	baselineLabel string
+	baselineRun   *RunProvenance
+	current       *RunProvenance
+	capture       *CaptureInfo
+	comparison    *ComparisonInfo
+}
+
+func sortManifestEntries(entries []Entry) {
+	sort.Slice(entries, func(left, right int) bool {
+		a, b := entries[left], entries[right]
+		if a.Platform != b.Platform {
+			return a.Platform < b.Platform
+		}
+		if a.App != b.App {
+			return a.App < b.App
+		}
+		if a.Device != b.Device {
+			return a.Device < b.Device
+		}
+		return a.State < b.State
+	})
+}
+
+func resolveBuildProvenance(
+	opts BuildOptions,
+	results *visualdiff.Results,
+	expected []ExpectedScenario,
+	currentFiles map[string]screenshotFile,
+) buildProvenance {
+	baselineLabel, baselineRun := resolveBaseline(opts, results)
+	provenance := buildProvenance{
+		baselineLabel: baselineLabel,
+		baselineRun:   baselineRun,
+		current:       opts.CurrentRun,
+		capture:       opts.Capture,
+		comparison:    opts.Comparison,
+	}
+	if opts.Metadata != nil {
+		if provenance.current == nil {
+			provenance.current = opts.Metadata.Current
+		}
+		if provenance.capture == nil {
+			provenance.capture = opts.Metadata.Capture
+		}
+		if provenance.comparison == nil {
+			provenance.comparison = opts.Metadata.Comparison
+		}
+	}
+	if provenance.capture != nil {
+		provenance.capture = normalizeCaptureInfo(provenance.capture, expected, currentFiles)
+	}
+	return provenance
+}
+
+func resolveBaseline(opts BuildOptions, results *visualdiff.Results) (string, *RunProvenance) {
+	var label string
+	var run *RunProvenance
+	if opts.Metadata != nil && opts.Metadata.Baseline != nil {
+		label = opts.Metadata.Baseline.Label
+		run = opts.Metadata.Baseline.Run
+	}
+	if opts.BaselineLabel != "" {
+		label = opts.BaselineLabel
+	} else if label == "" && results != nil {
+		label = results.Baseline.Label
+	}
+	if label == "" {
+		label = "none (no baseline found)"
+	}
+	return label, run
 }
 
 func absolutePath(value, fallback string) (string, error) {
@@ -364,6 +420,85 @@ func copyResultAsset(outputDir, resultsDir, relative, category string, file scre
 		return "", err
 	}
 	return asset, nil
+}
+
+func scenarioRequiresCapture(scenario ExpectedScenario) bool {
+	switch scenario.Outcome {
+	case "not-applicable", "unsupported", "not-run", "unknown":
+		return false
+	default:
+		return true
+	}
+}
+
+func normalizeCaptureInfo(
+	capture *CaptureInfo,
+	expected []ExpectedScenario,
+	files map[string]screenshotFile,
+) *CaptureInfo {
+	result := *capture
+	if capture.Apps != nil {
+		result.Apps = append([]string(nil), capture.Apps...)
+	}
+	if result.Scope == "" {
+		result.Scope = "unknown"
+	}
+	if result.Status == "" {
+		result.Status = "unknown"
+	}
+	actualApps, actualKeys := collectCaptureActuals(files)
+	if len(result.Apps) == 0 {
+		result.Apps = sortedKeys(actualApps)
+	}
+	if result.Complete != nil {
+		if result.Status == "succeeded" && !*result.Complete {
+			result.Status = "partial"
+		}
+		return &result
+	}
+	if result.Status == "unknown" {
+		return &result
+	}
+	complete := result.Status == "succeeded" &&
+		!hasMissingExpectedScenario(&result, expected, actualKeys)
+	if result.Status == "succeeded" && !complete {
+		result.Status = "partial"
+	}
+	result.Complete = &complete
+	return &result
+}
+
+func collectCaptureActuals(files map[string]screenshotFile) (map[string]bool, map[string]bool) {
+	actualApps := map[string]bool{}
+	actualKeys := map[string]bool{}
+	for _, file := range files {
+		actualApps[file.app] = true
+		actualKeys[file.app+"/"+file.device+"/"+file.state] = true
+	}
+	return actualApps, actualKeys
+}
+
+func hasMissingExpectedScenario(
+	capture *CaptureInfo,
+	expected []ExpectedScenario,
+	actualKeys map[string]bool,
+) bool {
+	appFilter := map[string]bool{}
+	for _, app := range capture.Apps {
+		appFilter[app] = true
+	}
+	for _, scenario := range expected {
+		if !scenarioRequiresCapture(scenario) {
+			continue
+		}
+		if capture.Scope == "affected" && !appFilter[scenario.App] {
+			continue
+		}
+		if !actualKeys[scenario.App+"/"+scenario.Device+"/"+scenario.State] {
+			return true
+		}
+	}
+	return false
 }
 
 func copyTree(source, target string) error {

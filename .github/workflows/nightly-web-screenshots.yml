@@ -67,6 +67,7 @@ jobs:
         run: pnpm exec playwright install --only-shell chromium
 
       - name: Run all web e2e and screenshot tests
+        id: web-e2e
         env:
           WEB_E2E_SCREENSHOTS: '1'
         run: |
@@ -144,6 +145,7 @@ jobs:
         uses: ./.github/actions/download-screenshot-baseline
 
       - name: Compare web screenshots with baseline
+        id: visual-diff-compare
         if: always()
         continue-on-error: true
         env:
@@ -156,6 +158,17 @@ jobs:
             --output dist/.playwright/visual-diff \
             --results dist/.playwright/visual-diff/results.json \
             --baseline-label "$BASELINE_LABEL"
+
+      - name: Write screenshot report provenance
+        if: always()
+        uses: ./.github/actions/write-screenshot-provenance
+        with:
+          capture-outcome: ${{ steps.web-e2e.outcome }}
+          baseline-status: ${{ steps.screenshot-baseline.outputs.status }}
+          baseline-label: ${{ steps.screenshot-baseline.outputs.source }}
+          baseline-metadata: ${{ steps.screenshot-baseline.outputs.metadata }}
+          comparison-outcome: ${{ steps.visual-diff-compare.outcome }}
+          scope: full
 
       - name: Upload web visual diff artifacts
         id: visual-diff

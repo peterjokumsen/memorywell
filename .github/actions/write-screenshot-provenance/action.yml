@@ -1,0 +1,154 @@
+name: Write screenshot provenance metadata
+description: Write capture, comparison and run provenance inside the visual-diff artifact.
+
+inputs:
+  capture-outcome:
+    description: Outcome of the screenshot capture step
+    required: true
+  baseline-status:
+    description: Baseline selection status from download-screenshot-baseline
+    required: true
+  baseline-label:
+    description: Human-readable baseline label
+    required: true
+  baseline-metadata:
+    description: Path to baseline selection JSON from download-screenshot-baseline
+    required: false
+    default: ''
+  comparison-outcome:
+    description: Outcome of the visual-diff compare step
+    required: true
+  scope:
+    description: Capture scope (full or affected)
+    required: true
+  output:
+    description: Destination metadata JSON path
+    required: false
+    default: dist/.playwright/visual-diff/report-metadata.json
+  run-id:
+    description: Current workflow run ID
+    required: false
+    default: ${{ github.run_id }}
+  run-url:
+    description: Current workflow run URL
+    required: false
+    default: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  commit:
+    description: Current commit SHA
+    required: false
+    default: ${{ github.sha }}
+  branch:
+    description: Current branch or ref name
+    required: false
+    default: ${{ github.ref_name }}
+  pull-request:
+    description: Pull request number when this is a PR run
+    required: false
+    default: ''
+  captured-at:
+    description: Capture timestamp (RFC3339); defaults to the current UTC time
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Write screenshot report provenance metadata
+      shell: bash
+      env:
+        CAPTURE_OUTCOME: ${{ inputs.capture-outcome }}
+        BASELINE_STATUS: ${{ inputs.baseline-status }}
+        BASELINE_LABEL: ${{ inputs.baseline-label }}
+        BASELINE_METADATA: ${{ inputs.baseline-metadata }}
+        COMPARISON_OUTCOME: ${{ inputs.comparison-outcome }}
+        CAPTURE_SCOPE: ${{ inputs.scope }}
+        OUTPUT: ${{ inputs.output }}
+        RUN_ID: ${{ inputs.run-id }}
+        RUN_URL: ${{ inputs.run-url }}
+        COMMIT: ${{ inputs.commit }}
+        BRANCH: ${{ inputs.branch }}
+        PULL_REQUEST: ${{ inputs.pull-request }}
+        CAPTURED_AT: ${{ inputs.captured-at }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$(dirname "$OUTPUT")"
+        unknown_status="unknown"
+        if [[ -z "${BASELINE_STATUS:-}" ]]; then BASELINE_STATUS="$unknown_status"; fi
+        if [[ -z "${BASELINE_LABEL:-}" ]]; then BASELINE_LABEL="unavailable (baseline selection failed)"; fi
+        captured_at="${CAPTURED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+        capture_status="$unknown_status"
+        case "$CAPTURE_OUTCOME" in
+          success) capture_status="succeeded" ;;
+          failure) capture_status="failed" ;;
+          cancelled|skipped) capture_status="not-run" ;;
+          *) capture_status="$unknown_status" ;;
+        esac
+        comparison_status="$unknown_status"
+        comparison_complete="false"
+        case "$BASELINE_STATUS" in
+          available)
+            case "$COMPARISON_OUTCOME" in
+              success)
+                comparison_status="compared"
+                comparison_complete="true"
+                ;;
+              failure) comparison_status="failed" ;;
+              cancelled|skipped) comparison_status="not-run" ;;
+              *) comparison_status="$unknown_status" ;;
+            esac
+            ;;
+          awaiting-baseline) comparison_status="awaiting-baseline" ;;
+          unavailable) comparison_status="unavailable" ;;
+          *) comparison_status="$unknown_status" ;;
+        esac
+        baseline_json="${BASELINE_METADATA:-}"
+        temp_baseline=""
+        if [[ -z "$baseline_json" || ! -f "$baseline_json" ]]; then
+          temp_baseline="$(mktemp)"
+          jq -n --arg status "$BASELINE_STATUS" --arg label "$BASELINE_LABEL" \
+            '{status: $status, label: $label}' > "$temp_baseline"
+          baseline_json="$temp_baseline"
+        fi
+        if [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+          run_id_json="$RUN_ID"
+        else
+          run_id_json="$(jq -Rn --arg value "$RUN_ID" '$value')"
+        fi
+        jq -n \
+          --argjson runId "$run_id_json" \
+          --arg runUrl "$RUN_URL" \
+          --arg commit "$COMMIT" \
+          --arg branch "$BRANCH" \
+          --arg capturedAt "$captured_at" \
+          --arg captureStatus "$capture_status" \
+          --arg scope "$CAPTURE_SCOPE" \
+          --arg pullRequest "$PULL_REQUEST" \
+          --arg baselineStatus "$BASELINE_STATUS" \
+          --arg baselineLabel "$BASELINE_LABEL" \
+          --slurpfile baselineSelection "$baseline_json" \
+          --arg comparisonStatus "$comparison_status" \
+          --argjson comparisonComplete "$comparison_complete" \
+          '{
+            current: ({
+              runId: $runId,
+              runUrl: $runUrl,
+              commit: $commit,
+              branch: $branch,
+              capturedAt: $capturedAt,
+              status: $captureStatus,
+              scope: $scope
+            } + (if (($pullRequest // "") == "" or $pullRequest == "null")
+                 then {} else {pullRequest: ($pullRequest | tonumber)} end)),
+            baseline: (
+              if $baselineStatus == "available" and ($baselineSelection[0].run // null) != null
+              then {label: $baselineLabel, run: $baselineSelection[0].run}
+              else {label: $baselineLabel}
+              end
+            ),
+            capture: {status: $captureStatus, scope: $scope},
+            comparison: {status: $comparisonStatus, complete: $comparisonComplete}
+          }' > "$OUTPUT"
+        if [[ -n "$temp_baseline" ]]; then
+          rm -f "$temp_baseline"
+        fi
+        echo "Screenshot provenance metadata written to $OUTPUT"

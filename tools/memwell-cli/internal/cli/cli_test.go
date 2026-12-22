@@ -591,6 +591,8 @@ func TestScreenshotReportCommand(t *testing.T) {
 		{"screenshot-report"},
 		{"screenshot-report", "bogus"},
 		{"screenshot-report", "build", "unexpected"},
+		{"screenshot-report", "baseline", "unexpected"},
+		{"screenshot-report", "baseline", "--workflows", ","},
 		{"screenshot-report", "assemble"},
 		{"screenshot-report", "assemble", "--report", "r", "--output", "o", "--updated-at", "nope"},
 	} {
@@ -600,6 +602,16 @@ func TestScreenshotReportCommand(t *testing.T) {
 	}
 
 	root := t.TempDir()
+	metadataFile := filepath.Join(root, "metadata.json")
+	metadata := `{
+		"baseline": {"label": "nightly run #10", "run": {"runId": 10, "commit": "base123"}},
+		"current": {"runId": 11, "commit": "head456", "branch": "feat/x", "pullRequest": 42},
+		"capture": {"status": "succeeded", "scope": "affected"},
+		"comparison": {"status": "compared", "complete": true}
+	}`
+	if err := os.WriteFile(metadataFile, []byte(metadata), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	reportDir := filepath.Join(root, "report")
 	rc, stdout, _ := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{
@@ -607,11 +619,32 @@ func TestScreenshotReportCommand(t *testing.T) {
 		"--current", filepath.Join(root, "missing-current"),
 		"--results", filepath.Join(root, "missing-results.json"),
 		"--output", reportDir,
+		"--metadata", metadataFile,
 	}); code != 0 {
 		t.Fatalf("build code = %d", code)
 	}
 	if !strings.Contains(stdout.String(), "Screenshot report manifest written") {
 		t.Fatalf("stdout = %q", stdout.String())
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(reportDir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(manifestBytes), `"commit": "head456"`) ||
+		!strings.Contains(string(manifestBytes), `"label": "nightly run #10"`) {
+		t.Fatalf("manifest missing metadata: %s", manifestBytes)
+	}
+
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"screenshot-report", "build",
+		"--output", filepath.Join(root, "missing-meta-report"),
+		"--metadata", filepath.Join(root, "missing-metadata.json"),
+	}); code != 1 {
+		t.Fatalf("missing metadata code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "no such file") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 
 	siteDir := filepath.Join(root, "site")
@@ -633,7 +666,7 @@ func TestScreenshotReportCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rc, _, stderr := newRunContext(t)
+	rc, _, stderr = newRunContext(t)
 	if code := Run(context.Background(), rc, []string{
 		"screenshot-report", "assemble",
 		"--report", filepath.Join(root, "missing-report"),
@@ -644,6 +677,91 @@ func TestScreenshotReportCommand(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "invalid report manifest") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestScreenshotReportBaselineCommand(t *testing.T) {
+	binDir := t.TempDir()
+	script := `#!/usr/bin/env bash
+set -euo pipefail
+case "$1 $2" in
+  "run list")
+    printf '%s' '[{"databaseId":10,"conclusion":"success","createdAt":"2026-12-22T03:00:00Z","headSha":"abc123","url":"https://github.com/org/repo/actions/runs/10"}]'
+    ;;
+  "api "*)
+    printf '%s' '{"artifacts":[{"id":1,"name":"web-screenshots","expired":false,"created_at":"2026-12-22T03:01:00Z"}]}'
+    ;;
+  "run download")
+    dir=""
+    previous=""
+    for arg in "$@"; do
+      if [[ "$previous" == "--dir" ]]; then dir="$arg"; fi
+      previous="$arg"
+    done
+    mkdir -p "$dir/web-dashboard/desktop-chrome"
+    printf png > "$dir/web-dashboard/desktop-chrome/populated.png"
+    ;;
+  *)
+    echo "unexpected gh args: $*" >&2
+    exit 2
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GITHUB_RUN_ID", "42")
+	root := t.TempDir()
+	outputJSON := filepath.Join(root, "baseline.json")
+	destination := filepath.Join(root, "baseline")
+	rc, stdout, _ := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"screenshot-report", "baseline",
+		"--workflows", "nightly-web-screenshots.yml",
+		"--branch", "main",
+		"--artifact", "web-screenshots",
+		"--destination", destination,
+		"--repository", "org/repo",
+		"--exclude-run-id", "99",
+		"--output-json", outputJSON,
+	}); code != 0 {
+		t.Fatalf("baseline code = %d", code)
+	}
+	if !strings.Contains(stdout.String(), "nightly-web-screenshots.yml run #10") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+	raw, err := os.ReadFile(outputJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"status": "available"`, `"runId": 10`, `"label": "nightly-web-screenshots.yml run #10"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("baseline JSON missing %q: %s", want, raw)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(destination, "web-dashboard", "desktop-chrome", "populated.png")); err != nil {
+		t.Fatalf("baseline download missing: %v", err)
+	}
+
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{
+		"screenshot-report", "baseline",
+		"--workflows", "nightly-web-screenshots.yml",
+		"--destination", filepath.Join(root, "bad-baseline"),
+		"--repository", "",
+	}); code != 1 {
+		t.Fatalf("missing repository code = %d", code)
+	}
+	if !strings.Contains(stderr.String(), "requires a repository") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+	if envInt64("UNSET_TEST_VALUE") != 0 || envInt64("GITHUB_RUN_ID") != 42 {
+		t.Fatal("envInt64 did not parse expected values")
+	}
+	t.Setenv("GITHUB_RUN_ID", "not-a-number")
+	if envInt64("GITHUB_RUN_ID") != 0 {
+		t.Fatal("invalid envInt64 should default to zero")
 	}
 }
 
