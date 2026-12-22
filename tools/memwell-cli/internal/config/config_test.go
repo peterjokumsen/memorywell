@@ -252,6 +252,54 @@ func TestDerivedEnv(t *testing.T) {
 	}
 }
 
+func TestExportDerivedEnv(t *testing.T) {
+	cfg := FromEnv("/repo", map[string]string{
+		"BASE_NAME": "mw", "ENVIRONMENT": "test", "LOCATION": "northeurope", "SUBSCRIPTION_ID": "sub",
+	})
+	for _, entry := range cfg.DerivedEnv() {
+		key, _, _ := strings.Cut(entry, "=")
+		t.Setenv(key, "")
+	}
+	if err := cfg.ExportDerivedEnv(); err != nil {
+		t.Fatalf("ExportDerivedEnv: %v", err)
+	}
+	for _, entry := range cfg.DerivedEnv() {
+		key, want, _ := strings.Cut(entry, "=")
+		if got := os.Getenv(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestValidateResourceGroupNames(t *testing.T) {
+	valid := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "dev"})
+	tests := []struct {
+		name    string
+		cfg     Config
+		wantErr string
+	}{
+		{name: "valid", cfg: valid},
+		{name: "empty env rg", cfg: Config{SharedRGName: "rg-mw-shared"}, wantErr: "RG_NAME must not be empty"},
+		{name: "whitespace shared rg", cfg: Config{RGName: "rg-mw-dev", SharedRGName: "  \t"}, wantErr: "SHARED_RG_NAME must not be empty"},
+		{name: "padded rg", cfg: Config{RGName: "rg-mw-dev ", SharedRGName: "rg-mw-shared"}, wantErr: "RG_NAME must not have leading or trailing whitespace"},
+		{name: "invalid prefix", cfg: Config{RGName: "mw-dev", SharedRGName: "rg-mw-shared"}, wantErr: "RG_NAME must be a resource group name starting with rg-"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.cfg.ValidateResourceGroupNames()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestProvisionCachePathOverride(t *testing.T) {
 	t.Setenv("PROVISION_CACHE_FILE", "/tmp/custom-cache.json")
 	cfg := Config{CacheDir: "/tmp/cache"}

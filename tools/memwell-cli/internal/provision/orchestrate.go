@@ -9,6 +9,9 @@ import (
 func ProvisionEnv(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-env")
+	if rc := validateDeploymentNames(opts); rc != 0 {
+		return rc
+	}
 	if rc := validateEnvArgs(opts); rc != 0 {
 		return rc
 	}

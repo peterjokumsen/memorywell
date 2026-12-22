@@ -15,6 +15,9 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-shared")
+	if rc := validateDeploymentNames(opts); rc != 0 {
+		return rc
+	}
 	fingerprint := cache.FileFingerprint(
 		filepath.Join(cfg.Root, "infra", "shared.bicep"),
 		filepath.Join(cfg.Root, "infra", "shared.bicepparam"),
@@ -42,7 +45,7 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 		"Deployment="+sharedDeployment,
 	)
 
-	opts.Sub.Env = []string{fmt.Sprintf("DEPLOY_ACR=%t", !cfg.IsGHCR())}
+	opts.Sub.Env = append(cfg.DerivedEnv(), fmt.Sprintf("DEPLOY_ACR=%t", !cfg.IsGHCR()))
 	rc := opts.Sub.Run(ctx, cfg.SharedRGName, sharedDeployment,
 		opts.Action,
 		"--location", cfg.Location,

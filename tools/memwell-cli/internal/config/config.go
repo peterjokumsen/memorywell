@@ -254,6 +254,27 @@ func (c Config) ValidateBaseName() error {
 	return nil
 }
 
+// ValidateResourceGroupNames checks required derived resource group names
+// before any deployment is submitted.
+func (c Config) ValidateResourceGroupNames() error {
+	checks := []struct{ field, value string }{
+		{"RG_NAME", c.RGName},
+		{"SHARED_RG_NAME", c.SharedRGName},
+	}
+	for _, check := range checks {
+		value := strings.TrimSpace(check.value)
+		switch {
+		case value == "":
+			return fmt.Errorf("%s must not be empty or whitespace (check BASE_NAME and ENVIRONMENT)", check.field)
+		case value != check.value:
+			return fmt.Errorf("%s must not have leading or trailing whitespace", check.field)
+		case !strings.HasPrefix(value, "rg-") || len(value) <= len("rg-"):
+			return fmt.Errorf("%s must be a resource group name starting with rg-", check.field)
+		}
+	}
+	return nil
+}
+
 // Validate reports the configuration a mutating command cannot run without.
 func (c Config) Validate() error {
 	var missing []string
@@ -299,6 +320,21 @@ func (c Config) DerivedEnv() []string {
 		env = append(env, pair.name+"="+pair.value)
 	}
 	return env
+}
+
+// ExportDerivedEnv applies DerivedEnv to this process so child processes and
+// Bicep parameter files see the same resolved names as the CLI.
+func (c Config) ExportDerivedEnv() error {
+	for _, entry := range c.DerivedEnv() {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if err := os.Setenv(key, value); err != nil {
+			return fmt.Errorf("export %s: %w", key, err)
+		}
+	}
+	return nil
 }
 
 // EnsureCacheDir creates the per-user cache directory with owner-only

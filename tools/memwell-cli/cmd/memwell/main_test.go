@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -53,5 +55,46 @@ func TestRunUnknownCommand(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "Unknown command: nope") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestRunExportsDerivedEnv(t *testing.T) {
+	root := t.TempDir()
+	dotEnv := "BASE_NAME=mw\nENVIRONMENT=dev\nLOCATION=westeurope\nSUBSCRIPTION_ID=sub\n"
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte(dotEnv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		"BASE_NAME", "ENVIRONMENT", "LOCATION", "SUBSCRIPTION_ID", "RG_NAME",
+		"SHARED_RG_NAME", "SHARED_ACR_NAME", "VAULT_NAME", "COSMOS_ACCOUNT_NAME",
+		"COSMOS_DATABASE", "COSMOS_ENDPOINT", "COSMOS_MODE", "FUNCTION_APP_NAME",
+		"POSTGRES_CONNECTION_STRING_KEY", "REGISTRY", "GHCR_OWNER", "GHCR_TOKEN_SECRET_NAME",
+	}
+	for _, key := range keys {
+		old, existed := os.LookupEnv(key)
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if existed {
+				_ = os.Setenv(key, old)
+			} else {
+				_ = os.Unsetenv(key)
+			}
+		})
+	}
+	t.Setenv("MEMWELL_ROOT", root)
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	if code := run([]string{"version"}, stdout, stderr, strings.NewReader("")); code != 0 {
+		t.Fatalf("code = %d, stderr = %s", code, stderr.String())
+	}
+	if got := os.Getenv("SHARED_RG_NAME"); got != "rg-mw-shared" {
+		t.Fatalf("SHARED_RG_NAME = %q, want rg-mw-shared", got)
+	}
+	if got := os.Getenv("RG_NAME"); got != "rg-mw-dev" {
+		t.Fatalf("RG_NAME = %q, want rg-mw-dev", got)
+	}
+	if got := os.Getenv("LOCATION"); got != "westeurope" {
+		t.Fatalf("LOCATION = %q, want westeurope", got)
 	}
 }
