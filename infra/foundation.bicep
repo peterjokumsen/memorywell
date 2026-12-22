@@ -39,6 +39,12 @@ var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: reso
 
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }
 
+module network './modules/network.bicep' = {
+  name: '${deployment().name}-network'
+  scope: rg
+  params: { inputs: inputs }
+}
+
 module identity './modules/identity.bicep' = {
   name: '${deployment().name}-identity'
   scope: rg
@@ -99,3 +105,14 @@ output monitorApiVersion string = monitoring.outputs.apiVersion
 output appInsightsConnectionString string = appInsights.outputs.connectionString
 output appInsightsId string = appInsights.outputs.id
 output workbookId string = workbook.outputs.id
+output vnetId string = network.outputs.vnetId
+output vnetName string = network.outputs.vnetName
+output containerAppsSubnetId string = network.outputs.containerAppsSubnetId
+output privateEndpointsSubnetId string = network.outputs.privateEndpointsSubnetId
+output coreFunctionsSubnetId string = network.outputs.coreFunctionsSubnetId
+output bffFunctionsSubnetId string = network.outputs.bffFunctionsSubnetId
+output cosmosPrivateDnsZoneId string = network.outputs.cosmosPrivateDnsZoneId
+output postgresPrivateDnsZoneId string = network.outputs.postgresPrivateDnsZoneId
+output serviceBusPrivateDnsZoneId string = network.outputs.serviceBusPrivateDnsZoneId
+output keyVaultPrivateDnsZoneId string = network.outputs.keyVaultPrivateDnsZoneId
+output blobPrivateDnsZoneId string = network.outputs.blobPrivateDnsZoneId

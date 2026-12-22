@@ -761,6 +761,10 @@ func TestProvisionEnvWhatIf(t *testing.T) {
 		"bffDeploymentContainerName": "bd", "appInsightsConnectionString": "a",
 		"storageAccountId": "sid", "dlqContainerName": "dlq",
 		"monitorCustomerId": "mc", "monitorWorkspaceId": "mw", "monitorApiVersion": "ma",
+		"privateEndpointsSubnetId": "pe-subnet", "cosmosPrivateDnsZoneId": "cosmos-dns",
+		"postgresPrivateDnsZoneId": "pg-dns", "keyVaultPrivateDnsZoneId": "kv-dns",
+		"coreFunctionsSubnetId": "fn-subnet", "bffFunctionsSubnetId": "bff-subnet",
+		"serviceBusPrivateDnsZoneId": "sb-dns", "containerAppsSubnetId": "aca-subnet",
 	})
 	outputs.SetUnit("databases", map[string]any{
 		"cosmosAccountEndpoint": "e", "cosmosDatabaseName": "db",

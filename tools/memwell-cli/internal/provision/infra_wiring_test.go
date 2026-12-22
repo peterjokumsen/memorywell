@@ -80,3 +80,51 @@ func TestEventGridPublisherRoleWiringAndTopics(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateNetworkingWiring(t *testing.T) {
+	foundation := readRepoFile(t, "infra/foundation.bicep")
+	for _, want := range []string{
+		"./modules/network.bicep",
+		"containerAppsSubnetId",
+		"privateEndpointsSubnetId",
+		"cosmosPrivateDnsZoneId",
+	} {
+		if !strings.Contains(foundation, want) {
+			t.Errorf("foundation.bicep missing private networking output/module %s", want)
+		}
+	}
+	network := readRepoFile(t, "infra/modules/network.bicep")
+	for _, want := range []string{
+		"Microsoft.Network/virtualNetworks",
+		"Microsoft.App/environments",
+		"snet-private-endpoints",
+		"privatelink.documents.azure.com",
+		"privatelink.postgres.database.azure.com",
+		"privatelink.servicebus.windows.net",
+		"privatelink.vaultcore.azure.net",
+	} {
+		if !strings.Contains(network, want) {
+			t.Errorf("network.bicep missing %s", want)
+		}
+	}
+	cosmos := readRepoFile(t, "infra/modules/cosmos.bicep")
+	for _, want := range []string{
+		"./private-endpoint.bicep",
+		"groupId: 'Sql'",
+		"publicNetworkAccess: usePrivateEndpoint && disablePublicNetworkAccess ? 'Disabled' : 'Enabled'",
+	} {
+		if !strings.Contains(cosmos, want) {
+			t.Errorf("cosmos.bicep missing private networking wiring %s", want)
+		}
+	}
+	managedEnv := readRepoFile(t, "infra/modules/managed-environment.bicep")
+	if !strings.Contains(managedEnv, "vnetConfiguration") ||
+		!strings.Contains(managedEnv, "infrastructureSubnetId") {
+		t.Error("managed-environment.bicep must integrate the Container Apps environment with the VNet")
+	}
+	for _, file := range []string{"infra/modules/functions.bicep", "infra/modules/bff-function.bicep"} {
+		if !strings.Contains(readRepoFile(t, file), "virtualNetworkSubnetId") {
+			t.Errorf("%s must integrate the Function App with the VNet", file)
+		}
+	}
+}

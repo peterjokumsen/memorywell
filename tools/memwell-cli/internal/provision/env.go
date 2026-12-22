@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
@@ -81,6 +82,18 @@ func (o *Options) deploymentArgs(depName, template string, extra ...string) []st
 	return append(args, extra...)
 }
 
+func (o *Options) envBool(name string, fallback bool) bool {
+	value := strings.TrimSpace(o.Lookup(name))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
 func (o *Options) postgresKeyName() string {
 	if value := o.Lookup("POSTGRES_KEY_NAME"); value != "" {
 		return value
@@ -152,7 +165,11 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	depName := opts.deploymentName(ctx) + "-databases"
 	outputs := opts.loadOutputs()
 	if opts.Action == actionWhatIf {
-		if missing := opts.missingWhatIfOutputs(outputs, []string{outputFoundationIdentityPrincipalID}); len(missing) > 0 {
+		if missing := opts.missingWhatIfOutputs(outputs, []string{
+			outputFoundationIdentityPrincipalID,
+			"foundation.privateEndpointsSubnetId",
+			"foundation.cosmosPrivateDnsZoneId",
+		}); len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
 		}
 	}
@@ -183,6 +200,13 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
 		"ghcrTokenSecretName="+cfg.GHCRTokenSecretName,
 		"ghcrToken="+cfg.GHCRToken,
+		"privateEndpointsSubnetId="+outputs.GetString("foundation.privateEndpointsSubnetId"),
+		"cosmosPrivateDnsZoneId="+outputs.GetString("foundation.cosmosPrivateDnsZoneId"),
+		"postgresPrivateDnsZoneId="+outputs.GetString("foundation.postgresPrivateDnsZoneId"),
+		"keyVaultPrivateDnsZoneId="+outputs.GetString("foundation.keyVaultPrivateDnsZoneId"),
+		fmt.Sprintf("disableCosmosPublicNetworkAccess=%t", opts.envBool("DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS", true)),
+		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)),
+		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", opts.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)),
 	)...)
 	if rc != 0 {
 		return rc
@@ -229,6 +253,10 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 			outputFoundationAppInsightsConnectionString,
 			outputDatabasesCosmosAccountEndpoint,
 			outputDatabasesCosmosDatabaseName,
+			"foundation.privateEndpointsSubnetId",
+			"foundation.coreFunctionsSubnetId",
+			"foundation.bffFunctionsSubnetId",
+			"foundation.serviceBusPrivateDnsZoneId",
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -250,6 +278,11 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
 		"postgresConnKey="+opts.postgresKeyName(),
 		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
+		"privateEndpointsSubnetId="+outputs.GetString("foundation.privateEndpointsSubnetId"),
+		"coreFunctionsSubnetId="+outputs.GetString("foundation.coreFunctionsSubnetId"),
+		"bffFunctionsSubnetId="+outputs.GetString("foundation.bffFunctionsSubnetId"),
+		"serviceBusPrivateDnsZoneId="+outputs.GetString("foundation.serviceBusPrivateDnsZoneId"),
+		fmt.Sprintf("enableServiceBusPrivateEndpoint=%t", opts.envBool("ENABLE_SERVICEBUS_PRIVATE_ENDPOINT", false)),
 	)...)
 	if rc != 0 {
 		return rc
@@ -397,6 +430,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 			outputDatabasesKeyVaultUri,
 			outputDatabasesCosmosAccountEndpoint,
 			outputDatabasesCosmosDatabaseName,
+			"foundation.containerAppsSubnetId",
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -430,6 +464,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 		"containerImage="+image,
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
+		"containerAppsSubnetId="+outputs.GetString("foundation.containerAppsSubnetId"),
 	)...)
 	if rc != 0 {
 		return rc

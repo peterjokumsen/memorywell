@@ -110,8 +110,12 @@ templates.
 - ACR is optional (`deployAcr` param, default `true`) and teardownable via
   `teardown --shared --allow-shared-delete`; idle cost target is $0 when
   removed. See #128 for the GHCR migration.
-- Key Vault and Storage deny public network access by default where supported
-  (Azure services bypass), restricting public ingress.
+- Foundation creates a VNet with Container Apps, Function App integration and
+  private endpoint subnets plus private DNS zones. Cosmos DB uses a private
+  endpoint and has public network access disabled by default. Postgres,
+  Service Bus and Key Vault private endpoints are parameterized opt-ins; see
+  [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) for topology and ~$7.30/month per
+  endpoint cost notes. Live changes require owner approval.
 
 ## Read-only cost workflow
 

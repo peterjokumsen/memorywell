@@ -7,6 +7,11 @@ param administratorPassword string
 @minValue(7)
 @maxValue(35)
 param backupRetentionDays int = 7
+param privateEndpointsSubnetId string = ''
+param postgresPrivateDnsZoneId string = ''
+param enablePrivateEndpoint bool = false
+
+var usePrivateEndpoint = enablePrivateEndpoint && !empty(privateEndpointsSubnetId) && !empty(postgresPrivateDnsZoneId)
 
 // Flexible Server built-in pooler on PG14+, small max_connections on a 2-vCPU B1ms, Phase 3 opening one pool per agent container
 resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
@@ -35,7 +40,7 @@ resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
       backupRetentionDays: backupRetentionDays
     }
     network: {
-      publicNetworkAccess: 'Enabled'
+      publicNetworkAccess: usePrivateEndpoint ? 'Disabled' : 'Enabled'
     }
   }
 }
@@ -59,7 +64,7 @@ resource azureExtensions 'Microsoft.DBforPostgreSQL/flexibleServers/configuratio
   }
 }
 
-resource clientFirewallRule 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2025-08-01' = {
+resource clientFirewallRule 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2025-08-01' = if (!usePrivateEndpoint) {
   parent: server
   name: 'allow-client'
   properties: {
@@ -68,9 +73,23 @@ resource clientFirewallRule 'Microsoft.DBforPostgreSQL/flexibleServers/firewallR
   }
 }
 
+module privateEndpoint './private-endpoint.bicep' = if (usePrivateEndpoint) {
+  name: '${deployment().name}-postgres-pe'
+  params: {
+    name: 'pe-${server.name}'
+    location: inputs.global.location
+    tags: inputs.tags
+    subnetId: privateEndpointsSubnetId
+    privateDnsZoneId: postgresPrivateDnsZoneId
+    serviceId: server.id
+    groupId: 'postgresqlServer'
+  }
+}
+
 output serverName string = server.name
 output serverFqdn string = server.properties.fullyQualifiedDomainName
 output databaseName string = database.name
+output publicNetworkAccess string = usePrivateEndpoint ? 'Disabled' : 'Enabled'
 
 // A postgresql:// URL, not the ADO.NET `Host=…;Port=…` form. psycopg3 accepts
 // only a URI or libpq keyword/value conninfo (`host=`, `dbname=`, …); handed the

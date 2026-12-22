@@ -20,6 +20,11 @@ param corsAllowedOrigins string = ''
 param keyVaultUri string
 param postgresConnKey string
 param eventGridDomainEndpoint string = ''
+param privateEndpointsSubnetId string = ''
+param coreFunctionsSubnetId string = ''
+param bffFunctionsSubnetId string = ''
+param serviceBusPrivateDnsZoneId string = ''
+param enableServiceBusPrivateEndpoint bool = false
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -48,7 +53,13 @@ resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: r
 module serviceBus './modules/servicebus.bicep' = {
   name: '${deployment().name}-sb'
   scope: rg
-  params: { inputs: inputs, identityPrincipalIds: [identityPrincipalId] }
+  params: {
+    inputs: inputs
+    identityPrincipalIds: [identityPrincipalId]
+    privateEndpointsSubnetId: privateEndpointsSubnetId
+    serviceBusPrivateDnsZoneId: serviceBusPrivateDnsZoneId
+    enablePrivateEndpoint: enableServiceBusPrivateEndpoint
+  }
 }
 
 module coreFunctions './modules/functions.bicep' = {
@@ -68,6 +79,7 @@ module coreFunctions './modules/functions.bicep' = {
     keyVaultUri: keyVaultUri
     postgresConnKey: postgresConnKey
     eventGridDomainEndpoint: eventGridDomainEndpoint
+    functionsSubnetId: coreFunctionsSubnetId
   }
 }
 
@@ -96,6 +108,7 @@ module bffFunction './modules/bff-function.bicep' = {
     keyVaultUri: keyVaultUri
     postgresConnKey: postgresConnKey
     eventGridDomainEndpoint: eventGridDomainEndpoint
+    functionsSubnetId: bffFunctionsSubnetId
   }
 }
 

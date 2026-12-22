@@ -2,6 +2,11 @@ import { ResourceGroupInputs, ServiceBusTopics } from './_types.bicep'
 
 param inputs ResourceGroupInputs
 param identityPrincipalIds string[]
+param privateEndpointsSubnetId string = ''
+param serviceBusPrivateDnsZoneId string = ''
+param enablePrivateEndpoint bool = false
+
+var usePrivateEndpoint = enablePrivateEndpoint && !empty(privateEndpointsSubnetId) && !empty(serviceBusPrivateDnsZoneId)
 
 resource ns 'Microsoft.ServiceBus/namespaces@2024-01-01' = {
   name: 'sb-${inputs.global.baseName}-${inputs.global.environment}'
@@ -14,7 +19,9 @@ resource ns 'Microsoft.ServiceBus/namespaces@2024-01-01' = {
   identity: {
     type: 'SystemAssigned'
   }
-  properties: {}
+  properties: {
+    publicNetworkAccess: usePrivateEndpoint ? 'Disabled' : 'Enabled'
+  }
 }
 
 resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {
@@ -83,6 +90,19 @@ module receiverRoles 'servicebus-roles.bicep' = {
     ]
   }
   dependsOn: subs
+}
+
+module privateEndpoint './private-endpoint.bicep' = if (usePrivateEndpoint) {
+  name: '${deployment().name}-servicebus-pe'
+  params: {
+    name: 'pe-${ns.name}'
+    location: inputs.global.location
+    tags: inputs.tags
+    subnetId: privateEndpointsSubnetId
+    privateDnsZoneId: serviceBusPrivateDnsZoneId
+    serviceId: ns.id
+    groupId: 'namespace'
+  }
 }
 
 output namespaceName string = ns.name

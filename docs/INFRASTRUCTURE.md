@@ -7,8 +7,8 @@ Azure resource definitions live in the subscription-scoped Bicep files under
 ## Bicep entry points
 
 - `infra/shared.bicep` — shared resource group and Azure Container Registry
-- `infra/foundation.bicep` — environment identity, storage, and monitoring
-  foundation
+- `infra/foundation.bicep` — environment identity, VNet/subnets/private DNS,
+  storage, and monitoring foundation
 - `infra/databases.bicep` — Key Vault, Cosmos DB, and PostgreSQL
 - `infra/functions.bicep` — Service Bus, background Functions, and the web BFF
 - `infra/eventgrid.bicep` — Event Grid domain and event subscriptions
@@ -18,12 +18,64 @@ Reusable resource definitions are in `infra/modules/`. The deployment commands
 create the environment resource group before deploying templates that declare
 it as an existing group.
 
+## Private networking topology
+
+`infra/modules/network.bicep` (deployed by `foundation.bicep`) creates one VNet
+per environment with parameterized address prefixes and three subnets:
+
+- `snet-containerapps` (`/23`, delegated to `Microsoft.App/environments`) for
+  the Container Apps environment.
+- `snet-private-endpoints` (`/24`) for private endpoints.
+- `snet-functions` and `snet-bff-functions` (`/24` each, delegated to
+  `Microsoft.Web/serverFarms`) for the core Functions and BFF VNet integration.
+
+Private DNS zones for Cosmos DB (`privatelink.documents.azure.com`),
+PostgreSQL (`privatelink.postgres.database.azure.com`), Service Bus
+(`privatelink.servicebus.windows.net`), Key Vault
+(`privatelink.vaultcore.azure.net`) and Blob storage
+(`privatelink.blob.core.windows.net`) are linked to the VNet.
+
+- Cosmos DB gets a private endpoint (`Sql` group) by default and its
+  `publicNetworkAccess` is disabled when the private endpoint is configured
+  (`DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS`, default `true`).
+- PostgreSQL, Service Bus and Key Vault private endpoints are implemented with
+  the same reusable `infra/modules/private-endpoint.bicep` module but are
+  opt-in (`ENABLE_POSTGRES_PRIVATE_ENDPOINT`,
+  `ENABLE_SERVICEBUS_PRIVATE_ENDPOINT`, `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
+  default `false`) so existing public firewall/managed-identity paths and cost
+  stay controlled until an owner approves the extra endpoints. Enabling a
+  service's private endpoint disables its public network access.
+- The Container Apps environment uses the infrastructure subnet; the API and
+  both Function Apps use their delegated subnets for outbound private endpoint
+  resolution.
+
+### Private network cost notes
+
+Planning estimates vary by region; validate current Azure pricing before
+enabling optional endpoints:
+
+| Item                                              | Approximate monthly cost                | Notes                                                                                 |
+| ------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
+| VNet, subnets, DNS links                          | $0                                      | Azure does not charge for the VNet/subnet resources                                   |
+| Private endpoint                                  | ~$0.01/hour (~$7.30/month) per endpoint | Billed hourly plus data processed (~$0.01/GB)                                         |
+| Private DNS zone                                  | ~$0.50/month per zone                   | Plus a small query charge; five zones are created                                     |
+| Cosmos DB private endpoint                        | ~$7.30/month                            | Required for the default private Cosmos topology                                      |
+| Postgres/Service Bus/Key Vault optional endpoints | ~$7.30/month each                       | Enable only when the service must be isolated; keep RBAC/Entra auth and TLS otherwise |
+
+The chosen default keeps only the Cosmos DB endpoint (the data store flagged
+by Sonar) always enabled, retains independent authorization/CORS/TLS on all
+services, and makes the other endpoints configurable for stricter network
+isolation. Live changes require owner approval; no deployment is run by
+validation checks.
+
 ## Provisioning flow
 
 1. Copy `.env.example` to the ignored `.env` and fill in the required
    subscription, environment, and location values. `tools/memwell-cli/internal/config` owns
    resource naming and loads this file.
 2. Run `./tools/shims/provision all` for the shared and environment resources.
+   Foundation outputs include the VNet/subnet and private DNS zone IDs passed
+   to databases, Functions/BFF, and Container Apps templates.
    The environment-only entry point is `./tools/shims/provision env` when the
    shared ACR already exists.
 3. Use `--action what-if` to preview Bicep deployments without publishing code
