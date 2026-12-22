@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Core.Tests;
 
@@ -85,6 +86,28 @@ public sealed class AiUsageTests
             string text,
             CancellationToken cancellationToken = default) =>
             throw new AiQuotaExceededException("hh-test", "embedding", "household-cost");
+    }
+
+    private sealed class QuotaForTextEmbedding : IEmbeddingClient
+    {
+        public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
+            string text,
+            CancellationToken cancellationToken = default)
+        {
+            if (text.Contains("quota", StringComparison.Ordinal))
+                throw new AiQuotaExceededException("hh-test", "embedding", "household-cost");
+            return Task.FromResult<IReadOnlyList<float>>(
+                Enumerable.Repeat(0.1f, EmbeddingDimensions.Size).ToArray());
+        }
+    }
+
+    private sealed class DelegateEmbedding(
+        Func<string, CancellationToken, Task<IReadOnlyList<float>>> run) : IEmbeddingClient
+    {
+        public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
+            string text,
+            CancellationToken cancellationToken = default) =>
+            run(text, cancellationToken);
     }
 
     private sealed class EnabledLogger : ILogger<AiUsageTracker>
@@ -517,6 +540,201 @@ public sealed class AiUsageTests
         }
         Assert.Equal(3, transcriptionCalls);
         Assert.Equal(1, smallTranscriptionCache.Count);
+    }
+
+    [Fact]
+    public async Task CadencePromptQuotaDuringRetrievalStillPersistsPrompt()
+    {
+        var documents = new InMemoryDocumentStore();
+        await documents.UpsertAsync(
+            "contributors",
+            new Newtonsoft.Json.Linq.JObject
+            {
+                ["id"] = "contrib-1",
+                ["householdId"] = "h1",
+                ["displayAlias"] = new Newtonsoft.Json.Linq.JObject { ["c1"] = "Nana" },
+                ["promptCadence"] = new Newtonsoft.Json.Linq.JObject { ["c1"] = "weekly" },
+            });
+        var repository = new MemoryRepository(
+            new InMemoryMemoryStore(),
+            new InMemoryMemoryMirror(),
+            attempts: 1,
+            retryDelay: TimeSpan.Zero);
+        await repository.SaveAsync(new MemoryDocument
+        {
+            Id = "rag-memory",
+            HouseholdId = "h1",
+            ChronicleId = "c1",
+            ContributorId = "contrib-1",
+            AliasAtWriteTime = "Nana",
+            AuthorAlias = "Nana",
+            Text = "garden memory",
+            Body = "garden memory",
+            Embedding = Enumerable.Repeat(0.1f, EmbeddingDimensions.Size).ToList(),
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
+        var service = new CadencePromptService(
+            documents,
+            new RagMemoryRetriever(repository, new ThrowingEmbedding()),
+            new StubChat((_, _) => "How are you?"));
+        var data = JsonElement.Parse("""{"chronicle_id":"c1","contributor_id":"contrib-1"}""");
+
+        var prompt = await service.HandleAsync(data, new DateTimeOffset(2026, 12, 21, 8, 0, 0, TimeSpan.Zero));
+
+        Assert.NotNull(prompt);
+        Assert.Equal("How are you?", prompt!["question"]?.Value<string>());
+        Assert.Single(await documents.ListAsync("prompts"));
+    }
+
+    [Fact]
+    public async Task ChangeFeedDefersQuotaBlockedDocumentAndContinuesBatch()
+    {
+        var repository = new MemoryRepository(
+            new InMemoryMemoryStore(),
+            new InMemoryMemoryMirror(),
+            attempts: 1,
+            retryDelay: TimeSpan.Zero);
+        var documents = new InMemoryDocumentStore();
+        var events = new RecordingPublisher();
+        var guardian = new GuardianProcessingService(
+            repository,
+            documents,
+            new StubChat((_, _) => """{"safety":0,"sensitivity":0,"quality":1,"duplicate":0,"reasons":[]}"""),
+            events);
+        var processor = new MemoryChangeFeedProcessor(new QuotaForTextEmbedding(), guardian);
+        var blocked = new MemoryDocument
+        {
+            Id = "feed-quota",
+            HouseholdId = "h1",
+            ChronicleId = "c1",
+            ContributorId = "u1",
+            AliasAtWriteTime = "Nana",
+            AuthorAlias = "Nana",
+            Text = "quota memory",
+            Body = "quota memory",
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        var healthy = new MemoryDocument
+        {
+            Id = "feed-healthy",
+            HouseholdId = "h2",
+            ChronicleId = "c2",
+            ContributorId = "u2",
+            AliasAtWriteTime = "Papa",
+            AuthorAlias = "Papa",
+            Text = "garden memory",
+            Body = "garden memory",
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        await repository.SaveAsync(blocked);
+        await repository.SaveAsync(healthy);
+
+        var processed = await processor.ProcessAsync(
+            [Newtonsoft.Json.Linq.JObject.FromObject(blocked), Newtonsoft.Json.Linq.JObject.FromObject(healthy)]);
+
+        Assert.Equal(2, processed);
+        var deferred = await repository.GetAsync("feed-quota", "c1");
+        Assert.NotNull(deferred);
+        Assert.Equal("quota-deferred", deferred!.GuardianStatus);
+        Assert.False(deferred.ChangeFeedProcessed);
+        Assert.Null(deferred.Embedding);
+        var storedHealthy = await repository.GetAsync("feed-healthy", "c2");
+        Assert.NotNull(storedHealthy);
+        Assert.Equal("clean", storedHealthy!.GuardianStatus);
+        Assert.True(storedHealthy.ChangeFeedProcessed);
+        Assert.NotNull(storedHealthy.Embedding);
+        var flagged = Assert.Single(events.Events, item => item.EventType == "memory.flagged");
+        Assert.Equal("ai-quota-deferred", flagged.Data["reason"]);
+    }
+
+    [Fact]
+    public async Task GuardianMessageHandlerDefersQuotaBlockedMemory()
+    {
+        var repository = new MemoryRepository(
+            new InMemoryMemoryStore(),
+            new InMemoryMemoryMirror(),
+            attempts: 1,
+            retryDelay: TimeSpan.Zero);
+        var documents = new InMemoryDocumentStore();
+        var events = new RecordingPublisher();
+        var guardian = new GuardianProcessingService(repository, documents, new ThrowingChat(), events);
+        var memory = new MemoryDocument
+        {
+            Id = "msg-quota",
+            HouseholdId = "h1",
+            ChronicleId = "c1",
+            ContributorId = "u1",
+            AliasAtWriteTime = "Nana",
+            AuthorAlias = "Nana",
+            Text = "memory",
+            Body = "memory",
+            Embedding = Enumerable.Repeat(0.1f, EmbeddingDimensions.Size).ToList(),
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        await repository.SaveAsync(memory);
+        var handler = new GuardianMessageHandler(repository, guardian);
+
+        await handler.HandleAsync("""{"memory_id":"msg-quota","chronicle_id":"c1"}""");
+
+        var stored = await repository.GetAsync("msg-quota", "c1");
+        Assert.NotNull(stored);
+        Assert.Equal("quota-deferred", stored!.GuardianStatus);
+        Assert.False(stored.ChangeFeedProcessed);
+        Assert.Single(events.Events, item => item.EventType == "memory.flagged");
+    }
+
+    [Fact]
+    public async Task SharedCachesSurviveFirstCallerCancellation()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<IReadOnlyList<float>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var embeddingCache = new CachingEmbeddingClient(
+            new DelegateEmbedding((_, _) =>
+            {
+                started.TrySetResult();
+                return release.Task;
+            }),
+            "v1");
+        using (AiCallContext.Begin("h-cache", "embedding"))
+        {
+            using var canceled = new CancellationTokenSource();
+            var first = embeddingCache.GenerateEmbeddingAsync("shared", canceled.Token);
+            await started.Task;
+            canceled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            var second = embeddingCache.GenerateEmbeddingAsync("shared");
+            release.SetResult(Enumerable.Repeat(0.2f, EmbeddingDimensions.Size).ToArray());
+            var result = await second;
+            Assert.Equal(EmbeddingDimensions.Size, result.Count);
+            Assert.Equal(0.2f, result[0]);
+        }
+
+        var transcriptionStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transcriptionRelease = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transcriptionCache = new TranscriptionResultCache();
+        using (AiCallContext.Begin("h-cache", "transcription"))
+        {
+            using var canceled = new CancellationTokenSource();
+            var first = transcriptionCache.GetOrAddAsync(
+                "hash",
+                "v1",
+                token =>
+                {
+                    Assert.Equal(CancellationToken.None, token);
+                    transcriptionStarted.TrySetResult();
+                    return transcriptionRelease.Task;
+                },
+                canceled.Token);
+            await transcriptionStarted.Task;
+            canceled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+            var second = transcriptionCache.GetOrAddAsync(
+                "hash",
+                "v1",
+                _ => Task.FromResult("unused"));
+            transcriptionRelease.SetResult("transcribed");
+            Assert.Equal("transcribed", await second);
+        }
     }
 
     [Fact]

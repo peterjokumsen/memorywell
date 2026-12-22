@@ -83,8 +83,9 @@ Behavior when exceeded:
 - Prompts remain curated (`Curator.ExtractionSystem`, `Guardian.ScoringSystem`,
   `Persona` options) with deterministic alias validation (`Guardian.ValidateAlias`)
   and deterministic fallback only for quota/degraded model availability.
-- RAG retrieval is scoped to chronicle + contributor and excludes deleted or
-  unembedded memories before ranking; prompts use top-5 relevant memories
+- RAG retrieval is scoped to chronicle + contributor (and household when
+  provided) and excludes deleted or unembedded memories before ranking;
+  prompts use top-5 relevant memories
   (`PromptContextService`) and do not include raw household/prompt secrets.
 - Model choices should be benchmarked against representative synthetic family
   memory/Guardian/alias/transcription fixtures before changing deployments;

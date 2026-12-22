@@ -138,33 +138,10 @@ public sealed class MemoryProcessingService(
             }
             catch (AiQuotaExceededException)
             {
-                saved = await DeferGuardianAsync(saved, cancellationToken);
+                saved = await guardian.DeferForQuotaAsync(saved, cancellationToken);
             }
         }
 
-        return saved;
-    }
-
-    private async Task<MemoryDocument> DeferGuardianAsync(
-        MemoryDocument memory,
-        CancellationToken cancellationToken)
-    {
-        memory.GuardianStatus = "quota-deferred";
-        memory.ChangeFeedProcessed = false;
-        memory.UpdatedAt = DateTimeOffset.UtcNow;
-        var saved = await repository.SaveAsync(memory, cancellationToken);
-        if (events is not null)
-        {
-            await events.PublishAsync(
-                Guardian.EmitMemoryFlagged(
-                    saved.Id,
-                    new GuardianScore(Safety: 1, Reasons: ["ai-quota-deferred"]),
-                    Uuid5.Create($"flag|memory|{saved.Id}").ToString(),
-                    saved.HouseholdId,
-                    saved.ChronicleId,
-                    saved.ContributorId),
-                cancellationToken);
-        }
         return saved;
     }
 }

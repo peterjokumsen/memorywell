@@ -59,15 +59,25 @@ public sealed class CadencePromptService(
             ?? ReadString(data, "household_id")
             ?? ReadString(data, "householdId");
         IReadOnlyList<string> memories;
-        using (AiCallContext.Begin(householdId ?? chronicleId, "rag"))
+        try
         {
-            memories = await retriever.RetrieveAsync(
-                chronicleId,
-                contributorId,
-                "Ask a warm check-in question about a family memory",
-                5,
-                householdId,
-                cancellationToken);
+            using (AiCallContext.Begin(householdId ?? chronicleId, "rag"))
+            {
+                memories = await retriever.RetrieveAsync(
+                    chronicleId,
+                    contributorId,
+                    "Ask a warm check-in question about a family memory",
+                    5,
+                    householdId,
+                    cancellationToken);
+            }
+        }
+        catch (AiQuotaExceededException exception)
+        {
+            memories = [];
+            if (logger?.IsEnabled(LogLevel.Warning) == true)
+                logger.LogWarning(exception, "RAG retrieval quota deferred for {ChronicleId}/{ContributorId}; continuing without memories",
+                    chronicleId, contributorId);
         }
         string? question = null;
         try

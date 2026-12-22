@@ -34,15 +34,22 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
 
     private static HttpClient AuthenticatedClient(
         WebApplicationFactory<Program> factory,
-        params string[] roles)
+        params string[] roles) =>
+        ScopedAuthenticatedClient(factory, roles, [], []);
+
+    private static HttpClient ScopedAuthenticatedClient(
+        WebApplicationFactory<Program> factory,
+        string[] roles,
+        string[] householdIds,
+        string[] chronicleIds)
     {
         var client = factory.CreateClient();
         var principal = new AuthenticatedPrincipal(
             "user-1",
             "Nana",
             roles.Select(role => MemoryWellRoleExtensions.Parse(role)!.Value).ToHashSet(),
-            new HashSet<string>(),
-            new HashSet<string>());
+            householdIds.ToHashSet(),
+            chronicleIds.ToHashSet());
         client.DefaultRequestHeaders.Add(
             PrincipalParser.ClientPrincipalHeader,
             PrincipalParser.Serialize(principal));
@@ -80,6 +87,36 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
         Assert.Equal(
             "How are you?",
             (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("question").GetString());
+    }
+
+    [Fact]
+    public async Task PromptEndpointRejectsHouseholdOutsidePrincipalScope()
+    {
+        using var client = ScopedAuthenticatedClient(_factory, ["Owner"], ["h-allowed"], []);
+
+        var forbidden = await client.PostAsJsonAsync(
+            "/prompts",
+            new
+            {
+                chronicle_id = "chronicle-1",
+                contributor_id = "contributor-1",
+                alias = "Nana",
+                memories = PromptMemories,
+                household_id = "h-other",
+            });
+        var allowed = await client.PostAsJsonAsync(
+            "/prompts",
+            new
+            {
+                chronicle_id = "chronicle-1",
+                contributor_id = "contributor-1",
+                alias = "Nana",
+                memories = PromptMemories,
+                household_id = "h-allowed",
+            });
+
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
     }
 
     [Fact]

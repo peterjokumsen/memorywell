@@ -38,18 +38,28 @@ public sealed class MemoryChangeFeedProcessor(
                 continue;
             }
 
-            if (memory.Embedding is null || memory.Embedding.Count != EmbeddingDimensions.Size)
+            try
             {
-                using var scope = AiCallContext.Begin(memory.HouseholdId, "embedding");
-                var embedding = await Curator.GenerateEmbeddingAsync(
-                    memory.Content,
-                    embeddingClient,
-                    cancellationToken);
-                memory.Embedding = embedding.ToList();
-            }
+                if (memory.Embedding is null || memory.Embedding.Count != EmbeddingDimensions.Size)
+                {
+                    using var scope = AiCallContext.Begin(memory.HouseholdId, "embedding");
+                    var embedding = await Curator.GenerateEmbeddingAsync(
+                        memory.Content,
+                        embeddingClient,
+                        cancellationToken);
+                    memory.Embedding = embedding.ToList();
+                }
 
-            await guardian.ProcessAsync(memory, cancellationToken);
-            processed++;
+                await guardian.ProcessAsync(memory, cancellationToken);
+                processed++;
+            }
+            catch (AiQuotaExceededException exception)
+            {
+                if (logger?.IsEnabled(LogLevel.Warning) == true)
+                    logger.LogWarning(exception, "AI quota exceeded while processing change feed memory {MemoryId}; deferring", memory.Id);
+                await guardian.DeferForQuotaAsync(memory, cancellationToken);
+                processed++;
+            }
         }
 
         return processed;
@@ -90,7 +100,16 @@ public sealed class GuardianMessageHandler(
             return;
         }
 
-        await guardian.ProcessAsync(memory, cancellationToken);
+        try
+        {
+            await guardian.ProcessAsync(memory, cancellationToken);
+        }
+        catch (AiQuotaExceededException exception)
+        {
+            if (logger?.IsEnabled(LogLevel.Warning) == true)
+                logger.LogWarning(exception, "AI quota exceeded for guardian message {MemoryId}; deferring", memoryId);
+            await guardian.DeferForQuotaAsync(memory, cancellationToken);
+        }
     }
 
     private static string? ReadString(JsonElement element, string property) =>

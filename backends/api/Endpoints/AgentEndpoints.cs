@@ -78,6 +78,8 @@ public static class AgentEndpoints
 
         if (!ApiAuthorization.CanAccessChronicle(context, request.ChronicleId))
             return PrincipalContextExtensions.Forbidden();
+        if (!ApiAuthorization.CanAccessHousehold(context, request.HouseholdId))
+            return PrincipalContextExtensions.Forbidden();
 
         var promptContext = new PromptContext(
             request.ChronicleId,

@@ -462,7 +462,7 @@ public sealed class CachingEmbeddingClient(
             entry = _cache.GetOrAdd(
                 key,
                 cacheKey => new Lazy<Task<IReadOnlyList<float>>>(
-                    () => GenerateAsync(cacheKey, text, cancellationToken),
+                    () => GenerateAsync(cacheKey, text, CancellationToken.None),
                     LazyThreadSafetyMode.ExecutionAndPublication));
         }
 
@@ -522,7 +522,7 @@ public sealed class TranscriptionResultCache
             entry = _cache.GetOrAdd(
                 key,
                 cacheKey => new Lazy<Task<string>>(
-                    () => RunAsync(cacheKey, factory, cancellationToken),
+                    () => RunAsync(cacheKey, factory, CancellationToken.None),
                     LazyThreadSafetyMode.ExecutionAndPublication));
         }
         return await entry.Value.WaitAsync(cancellationToken);
