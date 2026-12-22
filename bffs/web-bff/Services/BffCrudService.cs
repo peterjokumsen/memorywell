@@ -11,9 +11,11 @@ public sealed class BffCrudService
     private const string CreatedAtField = "createdAt";
     private const string HouseholdIdField = "householdId";
     private const string ChronicleIdField = "chronicleId";
+    private const string ContributorIdField = "contributorId";
+    private const string MemoriesEntity = "memories";
     private const string IsPrivateField = "isPrivate";
     private const string IsPrivateSnakeField = "is_private";
-    private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, "contributorId"];
+    private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, ContributorIdField];
     private readonly IBffCosmosStore store;
     private readonly BffAuthorizationService authorization;
     private readonly IMemoryWriter? memoryWriter;
@@ -66,7 +68,7 @@ public sealed class BffCrudService
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
-        if (entityName == "memories" && method == "POST" && memoryWriter is not null)
+        if (entityName == MemoriesEntity && method == "POST" && memoryWriter is not null)
             return await CreateMemoryAsync(principal, body, decision.Role, cancellationToken);
 
         var validation = ValidateRequiredFields(entity, body);
@@ -99,7 +101,7 @@ public sealed class BffCrudService
             householdId = chronicle?[HouseholdIdField]?.Value<string>();
         }
 
-        var contributorId = ReadString(body, "contributorId")
+        var contributorId = ReadString(body, ContributorIdField)
             ?? ReadString(body, "contributor_id")
             ?? principal.UserId;
         var alias = ReadString(body, "alias")
@@ -157,7 +159,7 @@ public sealed class BffCrudService
             .Where(field => query.TryGetValue(field, out var value) && !string.IsNullOrEmpty(value))
             .ToDictionary(field => field, field => query[field]);
         IReadOnlyList<JObject> documents;
-        if (entity.Name == "memories" && !string.IsNullOrWhiteSpace(householdId))
+        if (entity.Name == MemoriesEntity && !string.IsNullOrWhiteSpace(householdId))
         {
             documents = await ListHouseholdMemoriesAsync(householdId, query, cancellationToken);
         }
@@ -169,7 +171,7 @@ public sealed class BffCrudService
             documents = documents.Where(document => !IsDeleted(document)).ToArray();
 
         documents = await FilterVisibleAsync(principal, entity, documents, decision.Role, cancellationToken);
-        if (entity.Name == "memories")
+        if (entity.Name == MemoriesEntity)
         {
             var paged = ApplyMemoryPaging(documents, query);
             if (paged.Error is not null)
@@ -202,7 +204,7 @@ public sealed class BffCrudService
         foreach (var chronicleId in chronicleIds)
         {
             var items = await store.ListAsync(
-                "memories",
+                MemoriesEntity,
                 new Dictionary<string, string> { [ChronicleIdField] = chronicleId! },
                 cancellationToken);
             foreach (var item in items)
@@ -214,7 +216,7 @@ public sealed class BffCrudService
         }
 
         var direct = await store.ListAsync(
-            "memories",
+            MemoriesEntity,
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
             cancellationToken);
         foreach (var item in direct)
@@ -224,11 +226,11 @@ public sealed class BffCrudService
                 documents[id] = item;
         }
 
-        if (query.TryGetValue("contributorId", out var contributorId)
+        if (query.TryGetValue(ContributorIdField, out var contributorId)
             && !string.IsNullOrWhiteSpace(contributorId))
         {
             return documents.Values
-                .Where(item => item["contributorId"]?.Value<string>() == contributorId)
+                .Where(item => item[ContributorIdField]?.Value<string>() == contributorId)
                 .ToArray();
         }
         return documents.Values.ToArray();
@@ -302,7 +304,7 @@ public sealed class BffCrudService
         MemoryWellRole? role,
         CancellationToken cancellationToken)
     {
-        if (entity.Name != "memories" && HasGlobalRead(principal, role))
+        if (entity.Name != MemoriesEntity && HasGlobalRead(principal, role))
             return documents;
 
         var visible = new List<JObject>();
@@ -403,7 +405,7 @@ public sealed class BffCrudService
             return await DeleteItemAsync(entityName, existing, cancellationToken);
 
         body ??= new JObject();
-        if (entityName == "memories"
+        if (entityName == MemoriesEntity
             && (body[IsPrivateField]?.Type == JTokenType.Boolean
                 || body[IsPrivateSnakeField]?.Type == JTokenType.Boolean))
         {
