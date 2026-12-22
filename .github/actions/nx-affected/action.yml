@@ -1,5 +1,5 @@
 name: Run affected Nx targets
-description: Run an Nx affected target for a platform tag with base/head handling.
+description: Run an Nx affected target for a platform tag with base/head and full-fallback handling.
 
 inputs:
   target:
@@ -9,7 +9,11 @@ inputs:
     description: Platform tag (dotnet, angular, agnostic, tools)
     required: true
   base-sha:
-    description: Base commit SHA for affected comparison
+    description: Immediate base commit SHA (PR base or push event.before)
+    required: false
+    default: ''
+  head-sha:
+    description: Candidate head commit SHA (defaults to PR head or github.sha)
     required: false
     default: ''
   configuration:
@@ -20,17 +24,60 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Run affected
+    - name: Resolve CI scope
+      id: scope
       shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ inputs.base-sha }}
+        HEAD_SHA: ${{ inputs.head-sha || github.event.pull_request.head.sha || github.sha }}
+        INPUT_PLATFORM: ${{ inputs.platform }}
+        INPUT_TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
-        BASE="${{ inputs.base-sha }}"
-        if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-          BASE="HEAD~1"
+        scope="$(bash .github/scripts/resolve-ci-scope.sh \
+          --event-name "$EVENT_NAME" \
+          --base-sha "$BASE_SHA" \
+          --head-sha "$HEAD_SHA")"
+        printf '%s\n' "$scope" >>"$GITHUB_OUTPUT"
+        mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"
+        reason="$(printf '%s\n' "$scope" | sed -n 's/^reason=//p')"
+        head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
+        incremental_base="$(printf '%s\n' "$scope" | sed -n 's/^incremental_base=//p')"
+        cumulative_base="$(printf '%s\n' "$scope" | sed -n 's/^cumulative_base=//p')"
+        echo "CI scope (${INPUT_PLATFORM} / ${INPUT_TARGET}): mode=${mode} reason=${reason} head=${head:-unavailable} incremental_base=${incremental_base:-n/a} cumulative_base=${cumulative_base:-n/a}"
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          {
+            echo "### CI scope: ${INPUT_PLATFORM} / ${INPUT_TARGET}"
+            echo "- Mode: **${mode}** (${reason})"
+            echo "- Head: \`${head:-unavailable}\`"
+            echo "- Incremental base: \`${incremental_base:-n/a}\`"
+            echo "- Cumulative base: \`${cumulative_base:-n/a}\`"
+          } >>"$GITHUB_STEP_SUMMARY"
         fi
-        ARGS=(pnpm exec nx affected -t ${{ inputs.target }} --base="$BASE" --head=HEAD --exclude="*,!tag:platform:${{ inputs.platform }}" --parallel=3)
-        if [ -n "${{ inputs.configuration }}" ]; then
-          ARGS+=(--configuration="${{ inputs.configuration }}")
+
+    - name: Run Nx target(s)
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.target }}
+        PLATFORM: ${{ inputs.platform }}
+        CONFIGURATION: ${{ inputs.configuration }}
+        SCOPE_MODE: ${{ steps.scope.outputs.mode }}
+        SCOPE_BASE: ${{ steps.scope.outputs.base }}
+        SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+      run: |
+        set -euo pipefail
+        read -r -a target_args <<<"$TARGETS"
+        args=(pnpm exec nx)
+        if [[ "$SCOPE_MODE" == "full" ]]; then
+          args+=(run-many -t "${target_args[@]}" --projects="tag:platform:${PLATFORM}" --parallel=3)
+        else
+          args+=(affected -t "${target_args[@]}" --base="$SCOPE_BASE" --head="$SCOPE_HEAD" --exclude="*,!tag:platform:${PLATFORM}" --parallel=3)
         fi
-        echo "Running: ${ARGS[*]}"
-        "${ARGS[@]}"
+        if [[ -n "$CONFIGURATION" ]]; then
+          args+=(--configuration="$CONFIGURATION")
+        fi
+        # Never trust a cached green result for a CI candidate.
+        args+=(--skip-nx-cache)
+        echo "Running: ${args[*]}"
+        "${args[@]}"

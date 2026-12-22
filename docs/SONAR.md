@@ -23,8 +23,36 @@ The live-Azure Go adapters (`internal/seed/readers.go`,
 `sonar.coverage.exclusions`: they are thin wrappers around the Cosmos, Key Vault
 and PostgreSQL SDKs and cannot be exercised without deployed resources.
 
+## Pull request attribution on stack branches
+
+Same-repository pull requests pass explicit current-PR scanner parameters and
+the candidate head revision. SonarCloud does not reliably support pull request
+analysis targeting a short-lived branch, so any PR whose base is not `main`
+(`feat/**`, `fix/**`, `chore/*`) analyzes cumulatively against `main` instead;
+the job log states when this fallback is active. Coverage comes from the
+cumulative affected test run. See [`STACKED_PRS.md`](STACKED_PRS.md) for stack
+scope and owner configuration.
+
+## Explicit quality gate verification
+
+CI configures the scanner to wait for the quality gate and then runs
+`.github/scripts/verify-sonar-gate.sh`. The script reads
+`.sonarqube/report-task.txt`, requires the current Compute Engine task to
+finish with `SUCCESS`, obtains its `analysisId`, and fails unless SonarCloud's
+`api/qualitygates/project_status` reports `OK` for that exact analysis. A
+missing metadata file, failed/cancelled task, timeout, or non-`OK` status fails
+the job; unverified results are never treated as passing.
+
+The project's owner-managed quality gate must enforce New Code conditions
+without adding suppressions, exclusions, relaxed rules, or thresholds:
+zero new actionable issues and review of new security hotspots. Verify the
+GitHub binding/decorations keep posting the SonarCloud required check for
+stacked child PRs; if attribution fails, the job fails closed and the owner
+must resolve the SonarCloud configuration. Existing debt remains tracked by
+#212/#123.
+
 ## Fork pull requests
 
 Secretless authentication requires `id-token: write`, which GitHub does not grant to
 workflows triggered by pull requests from forks. The `sonar` job is skipped for
-those runs.
+those runs, preserving the existing fork safety behavior.

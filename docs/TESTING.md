@@ -8,7 +8,8 @@ commands are listed in the repository's `AGENTS.md`.
 
 ## Continuous integration coverage
 
-`.github/workflows/ci.yml` currently runs:
+`.github/workflows/ci.yml` currently runs on PRs targeting the supported stack
+bases (`main`, `feat/**`, `fix/**`, `chore/*`) and on pushes to `main`:
 
 - pre-commit hooks across all files
 - Nx-discovered .NET 10 lint, build, and affected tests with Coverlet coverage
@@ -19,6 +20,13 @@ commands are listed in the repository's `AGENTS.md`.
 - Go tests for the automation CLI with coverage
 - Bicep build and formatting checks
 - Bash syntax, ShellCheck, shell logging self-checks, and docs duplication
+
+PR jobs check out the actual head commit and validate the cumulative affected
+scope against current `main` (covering stacked parent + child changes), with a
+full platform fallback when git ancestry/base resolution is unavailable or
+ambiguous. Stack branch rules, scope fallback, and required-check details live
+in [`STACKED_PRS.md`](STACKED_PRS.md). Sonar analysis and gate verification run
+after the test jobs and are documented in [`SONAR.md`](SONAR.md).
 
 Coverage runs publish GitHub Actions artifacts (`coverage-*`) and write a
 Markdown summary to the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is
@@ -163,11 +171,13 @@ CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
 - `/nightly/` holds the latest nightly report, `/pr/<number>/` holds the latest
   report for each PR, and the root index links the latest nightly and the last
   five PR reports. Older PR directories are pruned on publish.
-- Same-repo PR screenshot runs and `nightly-web-screenshots` publish; fork PRs
-  skip Pages and keep the `web-screenshot-diff` artifact-only behavior. PR
-  reports deploy from `publish-pr-screenshot-report.yml` via `workflow_run` on
-  `main`, so the `github-pages` environment can stay restricted to `main`.
-  Report publishing and visual differences never fail the build.
+- Screenshot report Pages publishing is limited to same-repo PRs targeting
+  `main` (plus `nightly-web-screenshots`); fork PRs and stacked
+  `feat/**`/`fix/**`/`chore/*` PRs skip Pages and keep the `web-screenshot-diff`
+  artifact-only behavior. PR reports deploy from
+  `publish-pr-screenshot-report.yml` via `workflow_run` on `main`, so the
+  `github-pages` environment can stay restricted to `main`. Report publishing
+  and visual differences never fail the build.
 - The visual-diff job summary links to the gallery, and same-repo PRs get one
   sticky PR comment (marker `<!-- memorywell-screenshot-report -->`) updated
   with the gallery link and changed/new/removed/unchanged counts.

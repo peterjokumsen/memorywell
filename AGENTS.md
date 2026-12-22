@@ -62,11 +62,16 @@ authoritative document rather than duplicating rules here.
 - **Formatting:** Go uses gofmt; TS/JS/Markdown/JSON use Prettier (100 cols,
   2-space indent, LF).
 - **Branching & PRs:** Never commit to `main`. Fetch the latest base branch and
-  create `feat/<n>-<slug>` or `fix/<n>-<slug>` from `origin/main`. Before
-  opening or updating a PR, fetch again, rebase onto the latest `origin/main`,
-  resolve conflicts, rerun affected checks, and push with `--force-with-lease`.
-  Open one PR (`Closes #<n>`) for human validation and merge. Never merge PRs
-  yourself.
+  create `feat/<n>-<slug>` or `fix/<n>-<slug>` from the latest `origin/main`
+  for independent work, or from the parent branch head for a genuine stack
+  dependency. Record dependency, stack position, base/head SHA and verification
+  evidence in the PR description. Intermediate stack PRs use `Refs #<n>`;
+  closing references (`Closes #<n>`) apply only when work reaches the default
+  branch. Rebase/restack descendants after parent changes or merges, retarget as
+  needed, and push with `--force-with-lease`. Open one issue-scoped PR per
+  documented phase/stack step for human validation and merge. Never merge PRs
+  yourself or bypass protection. Full stack, CI, Sonar, and owner-config rules
+  live in [`docs/STACKED_PRS.md`](docs/STACKED_PRS.md).
 - **Commits:** Conventional Commits, imperative, max 72 chars.
 - **Dependencies:** Install packages with the package manager (`pnpm add`,
   `pnpm add -D`, `nx add <plugin>`) and commit `package.json` with the resulting
