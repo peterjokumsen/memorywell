@@ -358,4 +358,116 @@ describe('AppComponent viewer', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(element.querySelector('[role="alert"]')?.textContent).toContain('manifest missing');
   });
+
+  it('traps keyboard focus inside the viewer and ignores invalid pan/slider inputs', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    const dialog = viewer(element);
+    const focusable = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled])',
+      ),
+    );
+    const first = focusable[0];
+    const last = focusable.at(-1) as HTMLElement;
+    last.focus();
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    last.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+    first.focus();
+    const shiftTab = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    first.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(last);
+
+    const stage = dialog.querySelector<HTMLElement>('.viewer-stage') as HTMLElement;
+    stage.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 1,
+        button: 0,
+        clientX: 1,
+        clientY: 1,
+        bubbles: true,
+      }),
+    );
+    stage.dispatchEvent(
+      new PointerEvent('pointermove', { pointerId: 1, clientX: 10, clientY: 10, bubbles: true }),
+    );
+    stage.dispatchEvent(
+      new PointerEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10, bubbles: true }),
+    );
+    expect(fixture.componentInstance.pan()).toEqual({ x: 0, y: 0 });
+    fixture.componentInstance.setOverlayPosition('not-a-number');
+    expect(fixture.componentInstance.overlayPosition()).toBe(50);
+  });
+
+  it('handles missing-mode fallbacks, unchanged entries and focus restoration', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    const unchangedCard = element.querySelector('[data-status="unchanged"]') as HTMLElement;
+    clickButton(
+      unchangedCard,
+      unchangedCard.querySelector('button')?.getAttribute('aria-label') ?? '',
+    );
+    fixture.detectChanges();
+    let dialog = viewer(element);
+    expect(dialog.textContent).toContain('No visual change detected against the baseline.');
+    fixture.componentInstance.setViewerMode('overlay');
+    fixture.componentInstance.onViewerKeydown(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    fixture.detectChanges();
+    expect(viewer(element).querySelector('.viewer-image')?.getAttribute('src')).toContain(
+      'previous/',
+    );
+    fixture.componentInstance.onImageLoad(changed, 'current', {
+      target: { naturalWidth: 0, naturalHeight: 0 },
+    } as unknown as Event);
+    fixture.componentInstance.onImageError(changed, 'current');
+    fixture.componentInstance.onImageLoad(changed, 'current', {
+      target: { naturalWidth: 100, naturalHeight: 100 },
+    } as unknown as Event);
+    expect(fixture.componentInstance.isImageFailed(changed, 'current')).toBe(false);
+    fixture.componentInstance.reducedMotion.set(true);
+    fixture.componentInstance.toggleBlink();
+    expect(fixture.componentInstance.blinkOn()).toBe(false);
+    clickButton(viewer(element), 'Close');
+    fixture.detectChanges();
+    expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
+  });
+
+  it('handles fullscreen errors and single-entry navigation guards', async () => {
+    const requestFullscreen = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+      configurable: true,
+      value: requestFullscreen,
+    });
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    fixture.componentInstance.updateFilter('status', 'changed');
+    fixture.detectChanges();
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    clickButton(viewer(element), 'Next');
+    expect(viewer(element).textContent).toContain('web-dashboard');
+    clickButton(viewer(element), 'Full screen');
+    await Promise.resolve();
+    expect(requestFullscreen).toHaveBeenCalled();
+    clickButton(viewer(element), 'Close');
+    fixture.detectChanges();
+    const afterClose = fixture.componentInstance.viewerEntry;
+    expect(afterClose()).toBeNull();
+  });
 });
