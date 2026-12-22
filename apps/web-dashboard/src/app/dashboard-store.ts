@@ -1,7 +1,11 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { toUserFacingMessage } from '@memorywell/ts-lib-api-client';
-import { filterVisibleMemories, type Memory } from '@memorywell/ts-lib-domain';
+import {
+  canContribute as canContributeRole,
+  filterVisibleMemories,
+  type Memory,
+} from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
 import { openDialog, type FeedbackState } from '@memorywell/web-lib-ui';
 import { DashboardApiService } from './dashboard-api.service';
@@ -34,6 +38,7 @@ export class DashboardStore {
   readonly feedback = signal<FeedbackState>({ message: null, tone: 'info' });
   readonly pendingReviews = signal(0);
   readonly loadingActivity = signal(false);
+  readonly canContribute = computed(() => canContributeRole(this.auth.currentRole()));
   readonly canManagePrivacy = this.auth.isOwner;
   readonly recentMemories = computed(() =>
     selectRecentMemories(this.allMemories(), this.visibleCount()),
@@ -45,6 +50,7 @@ export class DashboardStore {
   async init(): Promise<void> {
     this.loading.set(true);
     this.loadError.set(null);
+    this.activityError.set(null);
     this.feedback.set({ message: null, tone: 'info' });
     try {
       const households = await this.api.listHouseholds();
@@ -75,6 +81,8 @@ export class DashboardStore {
     const loadId = ++this.activeLoadId;
     this.loading.set(true);
     this.loadingActivity.set(true);
+    this.loadError.set(null);
+    this.activityError.set(null);
     this.feedback.set({ message: null, tone: 'info' });
     this.allMemories.set([]);
     this.visibleCount.set(RECENT_PAGE_SIZE);
@@ -90,10 +98,20 @@ export class DashboardStore {
           this.auth.principal()?.userId,
         ),
       );
+      this.activityError.set(
+        overview.memoriesUnavailable
+          ? 'We could not load recent activity. Please try again.'
+          : null,
+      );
       return true;
     } catch (err) {
       if (loadId !== this.activeLoadId) return false;
-      this.fail(toUserFacingMessage(err, 'We could not load this household. Please try again.'));
+      const message = toUserFacingMessage(
+        err,
+        'We could not load this household. Please try again.',
+      );
+      this.loadError.set(message);
+      this.fail(message);
       return false;
     } finally {
       if (loadId === this.activeLoadId) {
@@ -104,6 +122,10 @@ export class DashboardStore {
   }
 
   async createHousehold(): Promise<void> {
+    if (!this.auth.isOwner()) {
+      this.fail('Only household owners can create a household.');
+      return;
+    }
     if (this.busy()) return;
     const name = await this.promptForName({
       title: 'New household',
@@ -131,6 +153,10 @@ export class DashboardStore {
   }
 
   async createChronicle(): Promise<void> {
+    if (!this.auth.isOwner()) {
+      this.fail('Only household owners can create a chronicle.');
+      return;
+    }
     if (this.busy()) return;
     const householdId = this.session.activeHouseholdId();
     if (!householdId) {

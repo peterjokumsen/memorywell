@@ -34,9 +34,11 @@ import { ContributorAvatarComponent } from './contributor-avatar.component';
         >
           View Timeline
         </a>
-        <a mat-stroked-button routerLink="/chat" (click)="selectChronicle.emit(chronicle().id)">
-          Ask Prompter
-        </a>
+        @if (canPrompt()) {
+          <a mat-stroked-button routerLink="/chat" (click)="selectChronicle.emit(chronicle().id)">
+            Ask Prompter
+          </a>
+        }
       </mat-card-actions>
     </mat-card>
   `,
@@ -83,5 +85,6 @@ import { ContributorAvatarComponent } from './contributor-avatar.component';
 })
 export class ChronicleCardComponent {
   readonly chronicle = input.required<ChildChronicle>();
+  readonly canPrompt = input(true);
   readonly selectChronicle = output<string>();
 }

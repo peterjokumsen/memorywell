@@ -70,5 +70,12 @@ describe('ChronicleCardComponent', () => {
       links[1].click();
       expect(emitted).toEqual(['c1']);
     });
+
+    it('hides the Ask Prompter action when the role cannot use Prompter', () => {
+      fixture.componentRef.setInput('canPrompt', false);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain('Ask Prompter');
+      expect(fixture.nativeElement.textContent).toContain('View Timeline');
+    });
   });
 });

@@ -316,10 +316,61 @@ describe('DashboardStore', () => {
     expect(store.recentMemories().map((item) => item.id)).toEqual(['m1']);
   });
 
+  it('sets activity errors for failed household memory requests and clears them on retry', async () => {
+    session.setHouseholds([household]);
+    overview.load.mockResolvedValueOnce({
+      chronicles: [chronicle],
+      pendingReviews: 0,
+      memories: [],
+      memoriesUnavailable: true,
+    });
+
+    await store.loadHousehold('h1');
+
+    expect(store.recentMemories()).toEqual([]);
+    expect(store.activityError()).toBe('We could not load recent activity. Please try again.');
+
+    overview.load.mockResolvedValue({
+      chronicles: [chronicle],
+      pendingReviews: 0,
+      memories: [memory],
+    });
+    await store.reloadActivity();
+
+    expect(store.activityError()).toBeNull();
+    expect(store.recentMemories()).toEqual([memory]);
+    expect(overview.load).toHaveBeenLastCalledWith('h1', true);
+  });
+
+  it('keeps a successful empty memory response distinct from a failed request', async () => {
+    session.setHouseholds([household]);
+    overview.load.mockResolvedValue({
+      chronicles: [chronicle],
+      pendingReviews: 0,
+      memories: [],
+    });
+
+    await store.loadHousehold('h1');
+
+    expect(store.recentMemories()).toEqual([]);
+    expect(store.activityError()).toBeNull();
+  });
+
+  it('blocks household and chronicle creation for non-owner roles', async () => {
+    auth.setCurrentRole('Full Contributor');
+
+    await store.createHousehold();
+    await store.createChronicle();
+
+    expect(dialog.open).not.toHaveBeenCalled();
+    expect(store.feedback().tone).toBe('error');
+  });
+
   it('reports household load failures and supports retrying recent activity', async () => {
     overview.load.mockRejectedValueOnce(new Error('boom'));
     const failed = await store.loadHousehold('h1');
     expect(failed).toBe(false);
+    expect(store.loadError()).toBe('We could not load this household. Please try again.');
     expect(store.feedback().tone).toBe('error');
     expect(store.feedback().message).toBe('We could not load this household. Please try again.');
 
@@ -330,6 +381,7 @@ describe('DashboardStore', () => {
       memories: [memory],
     });
     await store.reloadActivity();
+    expect(store.loadError()).toBeNull();
     expect(overview.load).toHaveBeenLastCalledWith('h1', true);
     expect(store.recentMemories()).toEqual([memory]);
 
