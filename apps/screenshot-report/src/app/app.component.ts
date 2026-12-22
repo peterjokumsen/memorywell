@@ -14,6 +14,7 @@ import {
   summarizeEntries,
   type ScreenshotManifest,
   type ScreenshotManifestEntry,
+  type ScreenshotStatus,
 } from './manifest';
 import { ReportDataService } from './report-data.service';
 import {
@@ -35,6 +36,7 @@ import {
   sortOptionLabel,
   type ReportSortKey,
 } from './report-metrics';
+import { displayRunValue, resolveReportOverview, safeRunUrl } from './report-provenance';
 
 type ViewerMode = 'side-by-side' | 'overlay' | 'diff' | 'blink' | 'current' | 'baseline';
 type ImageKind = 'previous' | 'current' | 'diff';
@@ -69,6 +71,8 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly allFilter = ALL_FILTER;
   readonly viewerModes = VIEWER_MODES;
   readonly sortOptions = REPORT_SORT_OPTIONS;
+  readonly safeRunUrl = safeRunUrl;
+  readonly displayRunValue = displayRunValue;
   readonly manifest = signal<ScreenshotManifest | null>(null);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
@@ -88,6 +92,10 @@ export class AppComponent implements OnInit, OnDestroy {
 
   readonly entries = computed(() => this.manifest()?.entries ?? []);
   readonly summary = computed(() => summarizeEntries(this.entries()));
+  readonly overview = computed(() => {
+    const current = this.manifest();
+    return current ? resolveReportOverview(current) : null;
+  });
   readonly options = computed(() => filterOptions(this.entries()));
   readonly filteredEntries = computed(() => filterEntries(this.entries(), this.filters()));
   readonly visibleEntries = computed(() => sortEntries(this.filteredEntries(), this.sortKey()));
@@ -158,6 +166,25 @@ export class AppComponent implements OnInit, OnDestroy {
     if ((REPORT_SORT_OPTIONS as readonly string[]).includes(value)) {
       this.sortKey.set(value as ReportSortKey);
     }
+  }
+
+  toggleStatusFilter(status: ScreenshotStatus): void {
+    this.filters.update((current) => ({
+      ...current,
+      status: current.status === status ? 'all' : status,
+    }));
+  }
+
+  selectTotalFilter(): void {
+    this.filters.update((current) => ({ ...current, status: 'all' }));
+  }
+
+  isStatusSelected(status: ScreenshotStatus): boolean {
+    return this.filters().status === status;
+  }
+
+  isTotalSelected(): boolean {
+    return this.filters().status === 'all';
   }
 
   metricText(entry: ScreenshotManifestEntry): string {

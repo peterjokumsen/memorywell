@@ -367,3 +367,100 @@ func TestAssembleSiteErrors(t *testing.T) {
 		t.Fatal("expected invalid manifest error")
 	}
 }
+
+func TestManifestProvenanceMetadataValidation(t *testing.T) {
+	complete := true
+	manifest := validManifest()
+	manifest.Current = &RunProvenance{
+		RunID:       123,
+		RunURL:      "https://github.com/org/repo/actions/runs/123",
+		Commit:      "abc1234",
+		Branch:      "main",
+		PullRequest: 42,
+		CapturedAt:  "2026-12-21T03:00:00Z",
+		Status:      "succeeded",
+		Scope:       "full",
+	}
+	manifest.Baseline = &Baseline{
+		Label: "nightly run #100",
+		Run:   &RunProvenance{RunID: "100", Commit: "def5678"},
+	}
+	manifest.Capture = &CaptureInfo{Status: "succeeded", Scope: "full", Complete: &complete}
+	manifest.Comparison = &ComparisonInfo{Status: "compared", Complete: &complete}
+	if err := manifest.Validate(); err != nil {
+		t.Fatalf("valid metadata rejected: %v", err)
+	}
+
+	cases := map[string]func(*Manifest){
+		"unsafe url":            func(m *Manifest) { m.Current.RunURL = "javascript:alert(1)" },
+		"bad run id":            func(m *Manifest) { m.Current.RunID = -1 },
+		"bad captured at":       func(m *Manifest) { m.Current.CapturedAt = "yesterday" },
+		"bad capture status":    func(m *Manifest) { m.Capture.Status = "weird" },
+		"bad capture scope":     func(m *Manifest) { m.Capture.Scope = "partial" },
+		"bad comparison status": func(m *Manifest) { m.Comparison.Status = "maybe" },
+		"empty capture app":     func(m *Manifest) { m.Capture.Apps = []string{" "} },
+		"bad baseline run":      func(m *Manifest) { m.Baseline.Run.RunURL = "ftp://example.test" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			copy := manifest
+			copy.Current = &RunProvenance{}
+			copy.Baseline = &Baseline{Label: manifest.Baseline.Label, Run: &RunProvenance{}}
+			copy.Capture = &CaptureInfo{}
+			copy.Comparison = &ComparisonInfo{}
+			if manifest.Current != nil {
+				*copy.Current = *manifest.Current
+			}
+			if manifest.Baseline.Run != nil {
+				*copy.Baseline.Run = *manifest.Baseline.Run
+			}
+			*copy.Capture = *manifest.Capture
+			*copy.Comparison = *manifest.Comparison
+			mutate(&copy)
+			if err := copy.Validate(); err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
+	}
+}
+
+func TestBuildWebReportIncludesOptionalProvenance(t *testing.T) {
+	root := t.TempDir()
+	current := filepath.Join(root, "current")
+	writePNG(t, filepath.Join(current, "web-shell", "desktop-chrome", "ready.png"), testWhite)
+	complete := true
+	runURL := "https://github.com/org/repo/actions/runs/123"
+	manifest, err := BuildWebReport(BuildOptions{
+		Current: current,
+		Output:  filepath.Join(root, "report"),
+		CurrentRun: &RunProvenance{
+			RunID:  123,
+			RunURL: runURL,
+			Commit: "abc1234",
+			Status: "succeeded",
+			Scope:  "full",
+		},
+		Capture:     &CaptureInfo{Status: "succeeded", Scope: "full", Complete: &complete},
+		Comparison:  &ComparisonInfo{Status: "compared", Complete: &complete},
+		GeneratedAt: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Current == nil || manifest.Current.Commit != "abc1234" {
+		t.Fatalf("current = %+v", manifest.Current)
+	}
+	if manifest.Capture == nil || manifest.Capture.Status != "succeeded" {
+		t.Fatalf("capture = %+v", manifest.Capture)
+	}
+	if manifest.Comparison == nil || manifest.Comparison.Status != "compared" {
+		t.Fatalf("comparison = %+v", manifest.Comparison)
+	}
+	loaded, err := LoadManifest(filepath.Join(root, "report", ManifestFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Current == nil || loaded.Capture == nil || loaded.Comparison == nil {
+		t.Fatalf("loaded manifest missing provenance: %+v", loaded)
+	}
+}

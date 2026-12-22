@@ -192,6 +192,18 @@ Gallery behavior:
   device, or status while preserving filters and result counts. New, removed
   and unavailable-metric entries are labeled separately and sort predictably;
   changed entries retain direct viewer access.
+- Summary cards for changed/new/removed/unchanged/total are keyboard-accessible
+  status filter buttons with pressed/cleared states and accurate filtered
+  counts. The overview displays generated time, capture/comparison status and
+  completeness separately, and current/baseline run IDs, commits, branches, PR
+  numbers and source run links only when supplied by manifest metadata; absent
+  fields render as Unknown rather than Failed. Optional provenance fields are
+  backward-compatible with legacy manifests.
+- First-run/missing/expired baseline states show prominent Awaiting baseline or
+  Comparison unavailable notices (new entries are not presented as
+  regressions). Affected-only PR scope is labeled as not full app coverage,
+  partial/failed capture is explicit, and zero-entry manifests explain whether
+  capture failed, did not run, or the outcome is unknown.
 
 CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
 

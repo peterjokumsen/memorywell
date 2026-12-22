@@ -4,6 +4,52 @@ export type ScreenshotPlatform = (typeof SCREENSHOT_PLATFORMS)[number];
 export const SCREENSHOT_STATUSES = ['changed', 'new', 'removed', 'unchanged'] as const;
 export type ScreenshotStatus = (typeof SCREENSHOT_STATUSES)[number];
 
+export const CAPTURE_STATUSES = ['succeeded', 'failed', 'partial', 'not-run', 'unknown'] as const;
+export type CaptureStatus = (typeof CAPTURE_STATUSES)[number];
+
+export const COMPARISON_STATUSES = [
+  'compared',
+  'awaiting-baseline',
+  'unavailable',
+  'failed',
+  'not-run',
+  'unknown',
+] as const;
+export type ComparisonStatus = (typeof COMPARISON_STATUSES)[number];
+
+export const CAPTURE_SCOPES = ['full', 'affected', 'unknown'] as const;
+export type CaptureScope = (typeof CAPTURE_SCOPES)[number];
+
+export interface ScreenshotRunProvenance {
+  runId?: string | number;
+  runUrl?: string;
+  commit?: string;
+  branch?: string;
+  pullRequest?: number;
+  capturedAt?: string;
+  status?: CaptureStatus;
+  scope?: CaptureScope;
+}
+
+export interface ScreenshotCaptureInfo {
+  status?: CaptureStatus;
+  scope?: CaptureScope;
+  complete?: boolean;
+  apps?: string[];
+  run?: ScreenshotRunProvenance;
+}
+
+export interface ScreenshotComparisonInfo {
+  status?: ComparisonStatus;
+  complete?: boolean;
+  run?: ScreenshotRunProvenance;
+}
+
+export interface ScreenshotBaseline {
+  label: string;
+  run?: ScreenshotRunProvenance;
+}
+
 export interface ScreenshotImages {
   current?: string;
   previous?: string;
@@ -32,7 +78,10 @@ export interface ScreenshotManifestSummary {
 export interface ScreenshotManifest {
   schemaVersion: 1;
   generatedAt: string;
-  baseline?: { label: string };
+  baseline?: ScreenshotBaseline;
+  current?: ScreenshotRunProvenance;
+  capture?: ScreenshotCaptureInfo;
+  comparison?: ScreenshotComparisonInfo;
   summary: ScreenshotManifestSummary;
   entries: ScreenshotManifestEntry[];
 }
@@ -265,11 +314,299 @@ function validateSummary(
   return summary;
 }
 
+function isAllowedValue<T extends string>(value: unknown, allowed: readonly T[]): value is T {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value);
+}
+
+function isCaptureStatus(value: unknown): value is CaptureStatus {
+  return isAllowedValue(value, CAPTURE_STATUSES);
+}
+
+function isComparisonStatus(value: unknown): value is ComparisonStatus {
+  return isAllowedValue(value, COMPARISON_STATUSES);
+}
+
+function isCaptureScope(value: unknown): value is CaptureScope {
+  return isAllowedValue(value, CAPTURE_SCOPES);
+}
+
+function isBooleanValue(value: unknown): value is boolean {
+  return typeof value === 'boolean';
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isNonEmptyString);
+}
+
+function isSafeUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isRunIdValue(value: unknown): value is string | number {
+  return (
+    (typeof value === 'string' && value.trim().length > 0) ||
+    (typeof value === 'number' && Number.isInteger(value) && value >= 0)
+  );
+}
+
+function isSafeRunUrl(value: unknown): value is string {
+  return typeof value === 'string' && isSafeUrl(value);
+}
+
+function isIsoTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+function readOptional<T>(
+  record: Record<string, unknown>,
+  field: string,
+  prefix: string,
+  predicate: (value: unknown) => value is T,
+  message: string,
+  errors: string[],
+): T | undefined {
+  const value = record[field];
+  if (value === undefined) return undefined;
+  if (predicate(value)) return value;
+  errors.push(`${prefix}.${message}`);
+  return undefined;
+}
+
+function validateRunProvenance(
+  prefix: string,
+  value: unknown,
+  errors: string[],
+): ScreenshotRunProvenance | null {
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object`);
+    return null;
+  }
+  const before = errors.length;
+  const result: ScreenshotRunProvenance = {};
+  const runId = readOptional(
+    value,
+    'runId',
+    prefix,
+    isRunIdValue,
+    'runId must be a non-empty string or non-negative integer',
+    errors,
+  );
+  if (runId !== undefined) result.runId = runId;
+  const runUrl = readOptional(
+    value,
+    'runUrl',
+    prefix,
+    isSafeRunUrl,
+    'runUrl must be an http(s) URL',
+    errors,
+  );
+  if (runUrl !== undefined) result.runUrl = runUrl;
+  const commit = readOptional(
+    value,
+    'commit',
+    prefix,
+    isNonEmptyString,
+    'commit must be a non-empty string',
+    errors,
+  );
+  if (commit !== undefined) result.commit = commit;
+  const branch = readOptional(
+    value,
+    'branch',
+    prefix,
+    isNonEmptyString,
+    'branch must be a non-empty string',
+    errors,
+  );
+  if (branch !== undefined) result.branch = branch;
+  const pullRequest = readOptional(
+    value,
+    'pullRequest',
+    prefix,
+    isPositiveInteger,
+    'pullRequest must be a positive integer',
+    errors,
+  );
+  if (pullRequest !== undefined) result.pullRequest = pullRequest;
+  const capturedAt = readOptional(
+    value,
+    'capturedAt',
+    prefix,
+    isIsoTimestamp,
+    'capturedAt must be an ISO timestamp',
+    errors,
+  );
+  if (capturedAt !== undefined) result.capturedAt = capturedAt;
+  const status = readOptional(
+    value,
+    'status',
+    prefix,
+    isCaptureStatus,
+    'status is not a supported run status',
+    errors,
+  );
+  if (status !== undefined) result.status = status;
+  const scope = readOptional(
+    value,
+    'scope',
+    prefix,
+    isCaptureScope,
+    'scope is not a supported capture scope',
+    errors,
+  );
+  if (scope !== undefined) result.scope = scope;
+  return errors.length === before ? result : null;
+}
+
+function validateCaptureInfo(value: unknown, errors: string[]): ScreenshotCaptureInfo | null {
+  if (!isRecord(value)) {
+    errors.push('capture must be an object');
+    return null;
+  }
+  const before = errors.length;
+  const result: ScreenshotCaptureInfo = {};
+  const status = readOptional(
+    value,
+    'status',
+    'capture',
+    isCaptureStatus,
+    'status is not a supported capture status',
+    errors,
+  );
+  if (status !== undefined) result.status = status;
+  const scope = readOptional(
+    value,
+    'scope',
+    'capture',
+    isCaptureScope,
+    'scope is not a supported capture scope',
+    errors,
+  );
+  if (scope !== undefined) result.scope = scope;
+  const complete = readOptional(
+    value,
+    'complete',
+    'capture',
+    isBooleanValue,
+    'complete must be a boolean',
+    errors,
+  );
+  if (complete !== undefined) result.complete = complete;
+  const apps = readOptional(
+    value,
+    'apps',
+    'capture',
+    isStringArray,
+    'apps must be an array of non-empty strings',
+    errors,
+  );
+  if (apps !== undefined) result.apps = [...apps];
+  if (value['run'] !== undefined) {
+    const run = validateRunProvenance('capture.run', value['run'], errors);
+    if (run) result.run = run;
+  }
+  return errors.length === before ? result : null;
+}
+
+function validateComparisonInfo(value: unknown, errors: string[]): ScreenshotComparisonInfo | null {
+  if (!isRecord(value)) {
+    errors.push('comparison must be an object');
+    return null;
+  }
+  const before = errors.length;
+  const result: ScreenshotComparisonInfo = {};
+  const status = readOptional(
+    value,
+    'status',
+    'comparison',
+    isComparisonStatus,
+    'status is not a supported comparison status',
+    errors,
+  );
+  if (status !== undefined) result.status = status;
+  const complete = readOptional(
+    value,
+    'complete',
+    'comparison',
+    isBooleanValue,
+    'complete must be a boolean',
+    errors,
+  );
+  if (complete !== undefined) result.complete = complete;
+  if (value['run'] !== undefined) {
+    const run = validateRunProvenance('comparison.run', value['run'], errors);
+    if (run) result.run = run;
+  }
+  return errors.length === before ? result : null;
+}
+
+function validateBaseline(value: unknown, errors: string[]): ScreenshotBaseline | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || !isNonEmptyString(value['label'])) {
+    errors.push('baseline.label must be a non-empty string');
+    return undefined;
+  }
+  const baseline: ScreenshotBaseline = { label: value['label'] };
+  if (value['run'] !== undefined) {
+    const run = validateRunProvenance('baseline.run', value['run'], errors);
+    if (run) baseline.run = run;
+  }
+  return baseline;
+}
+
+function validateOptionalRun(
+  value: unknown,
+  prefix: string,
+  errors: string[],
+): ScreenshotRunProvenance | undefined {
+  if (value === undefined) return undefined;
+  return validateRunProvenance(prefix, value, errors) ?? undefined;
+}
+
+function validateOptionalCapture(
+  value: unknown,
+  errors: string[],
+): ScreenshotCaptureInfo | undefined {
+  if (value === undefined) return undefined;
+  return validateCaptureInfo(value, errors) ?? undefined;
+}
+
+function validateOptionalComparison(
+  value: unknown,
+  errors: string[],
+): ScreenshotComparisonInfo | undefined {
+  if (value === undefined) return undefined;
+  return validateComparisonInfo(value, errors) ?? undefined;
+}
+
+function validateEntries(value: unknown, errors: string[]): ScreenshotManifestEntry[] {
+  const entries: ScreenshotManifestEntry[] = [];
+  if (!Array.isArray(value)) {
+    errors.push('entries must be an array');
+    return entries;
+  }
+  const seen = new Set<string>();
+  value.forEach((entryValue, index) => {
+    const entry = validateEntry(entryValue, index, seen, errors);
+    if (entry) entries.push(entry);
+  });
+  return entries;
+}
+
 /**
  * Runtime validator for the platform-agnostic screenshot manifest contract.
  */
+
 export function validateManifest(value: unknown): ManifestValidationResult {
-  const errors: string[] = [];
   if (!isRecord(value)) {
     return {
       valid: false,
@@ -278,45 +615,32 @@ export function validateManifest(value: unknown): ManifestValidationResult {
       summary: emptySummary(),
     };
   }
-  if (value['schemaVersion'] !== 1) {
-    errors.push('schemaVersion must be 1');
-  }
-  const generatedAt = value['generatedAt'];
-  if (typeof generatedAt !== 'string' || Number.isNaN(Date.parse(generatedAt))) {
-    errors.push('generatedAt must be an ISO timestamp');
-  }
-  const baselineValue = value['baseline'];
-  if (baselineValue !== undefined) {
-    if (!isRecord(baselineValue) || !isNonEmptyString(baselineValue['label'])) {
-      errors.push('baseline.label must be a non-empty string');
-    }
-  }
-  const entriesValue = value['entries'];
-  const entries: ScreenshotManifestEntry[] = [];
-  if (!Array.isArray(entriesValue)) {
-    errors.push('entries must be an array');
-  } else {
-    const seen = new Set<string>();
-    entriesValue.forEach((entryValue, index) => {
-      const entry = validateEntry(entryValue, index, seen, errors);
-      if (entry) {
-        entries.push(entry);
-      }
-    });
-  }
+  const errors: string[] = [];
+  if (value['schemaVersion'] !== 1) errors.push('schemaVersion must be 1');
+  if (!isIsoTimestamp(value['generatedAt'])) errors.push('generatedAt must be an ISO timestamp');
+  const baseline = validateBaseline(value['baseline'], errors);
+  const current = validateOptionalRun(value['current'], 'current', errors);
+  const capture = validateOptionalCapture(value['capture'], errors);
+  const comparison = validateOptionalComparison(value['comparison'], errors);
+  const entries = validateEntries(value['entries'], errors);
   const expected = summarizeEntries(entries);
   const summary = validateSummary(value['summary'], expected, errors);
   if (errors.length > 0) {
     return { valid: false, errors, manifest: null, summary: expected };
   }
-  const manifest: ScreenshotManifest = {
-    schemaVersion: 1,
-    generatedAt: generatedAt as string,
+  return {
+    valid: true,
+    errors: [],
+    manifest: {
+      schemaVersion: 1,
+      generatedAt: value['generatedAt'] as string,
+      ...(baseline ? { baseline } : {}),
+      ...(current ? { current } : {}),
+      ...(capture ? { capture } : {}),
+      ...(comparison ? { comparison } : {}),
+      summary,
+      entries,
+    },
     summary,
-    entries,
   };
-  if (baselineValue !== undefined) {
-    manifest.baseline = { label: (baselineValue as Record<string, unknown>)['label'] as string };
-  }
-  return { valid: true, errors: [], manifest, summary };
 }

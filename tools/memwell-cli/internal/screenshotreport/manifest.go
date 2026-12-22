@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -33,7 +34,36 @@ const (
 
 // Baseline describes the comparison baseline used for a manifest.
 type Baseline struct {
-	Label string `json:"label"`
+	Label string         `json:"label"`
+	Run   *RunProvenance `json:"run,omitempty"`
+}
+
+// RunProvenance records verified source-run identifiers when available.
+type RunProvenance struct {
+	RunID       any    `json:"runId,omitempty"`
+	RunURL      string `json:"runUrl,omitempty"`
+	Commit      string `json:"commit,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	PullRequest int    `json:"pullRequest,omitempty"`
+	CapturedAt  string `json:"capturedAt,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+}
+
+// CaptureInfo records capture completeness separately from comparison data.
+type CaptureInfo struct {
+	Status   string         `json:"status,omitempty"`
+	Scope    string         `json:"scope,omitempty"`
+	Complete *bool          `json:"complete,omitempty"`
+	Apps     []string       `json:"apps,omitempty"`
+	Run      *RunProvenance `json:"run,omitempty"`
+}
+
+// ComparisonInfo records comparison completeness separately from capture data.
+type ComparisonInfo struct {
+	Status   string         `json:"status,omitempty"`
+	Complete *bool          `json:"complete,omitempty"`
+	Run      *RunProvenance `json:"run,omitempty"`
 }
 
 // Summary counts entries by status.
@@ -66,11 +96,14 @@ type Entry struct {
 
 // Manifest is the platform-agnostic screenshot report contract.
 type Manifest struct {
-	SchemaVersion int       `json:"schemaVersion"`
-	GeneratedAt   string    `json:"generatedAt"`
-	Baseline      *Baseline `json:"baseline,omitempty"`
-	Summary       Summary   `json:"summary"`
-	Entries       []Entry   `json:"entries"`
+	SchemaVersion int             `json:"schemaVersion"`
+	GeneratedAt   string          `json:"generatedAt"`
+	Baseline      *Baseline       `json:"baseline,omitempty"`
+	Current       *RunProvenance  `json:"current,omitempty"`
+	Capture       *CaptureInfo    `json:"capture,omitempty"`
+	Comparison    *ComparisonInfo `json:"comparison,omitempty"`
+	Summary       Summary         `json:"summary"`
+	Entries       []Entry         `json:"entries"`
 }
 
 // SummaryForEntries computes manifest counts from a list of entries.
@@ -115,6 +148,10 @@ func manifestProblems(manifest Manifest) []string {
 	if manifest.Baseline != nil && strings.TrimSpace(manifest.Baseline.Label) == "" {
 		add("baseline.label must not be empty")
 	}
+	validateRunProvenance("current", manifest.Current, add)
+	validateRunProvenance("baseline.run", manifest.Baseline.RunOrNil(), add)
+	validateCaptureInfo(manifest.Capture, add)
+	validateComparisonInfo(manifest.Comparison, add)
 	if manifest.Entries == nil {
 		add("entries must be an array")
 	}
@@ -163,6 +200,101 @@ func manifestEntryProblems(index int, entry Entry, seen map[string]bool, add fun
 			add("%s.comparisonPixels must be greater than 0 for changed entries", prefix)
 		}
 	}
+}
+
+func (baseline *Baseline) RunOrNil() *RunProvenance {
+	if baseline == nil {
+		return nil
+	}
+	return baseline.Run
+}
+
+var captureStatuses = map[string]bool{
+	"succeeded": true, "failed": true, "partial": true, "not-run": true, "unknown": true,
+}
+
+var comparisonStatuses = map[string]bool{
+	"compared": true, "awaiting-baseline": true, "unavailable": true, "failed": true, "not-run": true, "unknown": true,
+}
+
+var captureScopes = map[string]bool{"full": true, "affected": true, "unknown": true}
+
+func validRunID(value any) bool {
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed) != ""
+	case int:
+		return typed >= 0
+	case int64:
+		return typed >= 0
+	case float64:
+		return typed >= 0 && typed == float64(int64(typed))
+	default:
+		return false
+	}
+}
+
+func validHTTPURL(value string) bool {
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return false
+	}
+	return (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != ""
+}
+
+func validateRunProvenance(prefix string, run *RunProvenance, add func(string, ...any)) {
+	if run == nil {
+		return
+	}
+	if run.RunID != nil && !validRunID(run.RunID) {
+		add("%s.runId must be a non-empty string or non-negative integer", prefix)
+	}
+	if run.RunURL != "" && !validHTTPURL(run.RunURL) {
+		add("%s.runUrl must be an http(s) URL", prefix)
+	}
+	if run.CapturedAt != "" {
+		if _, err := time.Parse(time.RFC3339, run.CapturedAt); err != nil {
+			add("%s.capturedAt must be an RFC3339 timestamp", prefix)
+		}
+	}
+	if run.PullRequest < 0 {
+		add("%s.pullRequest must be a positive integer", prefix)
+	}
+	if run.Status != "" && !captureStatuses[run.Status] {
+		add("%s.status is not a supported run status", prefix)
+	}
+	if run.Scope != "" && !captureScopes[run.Scope] {
+		add("%s.scope is not a supported capture scope", prefix)
+	}
+}
+
+func validateCaptureInfo(capture *CaptureInfo, add func(string, ...any)) {
+	if capture == nil {
+		return
+	}
+	if capture.Status != "" && !captureStatuses[capture.Status] {
+		add("capture.status is not a supported capture status")
+	}
+	if capture.Scope != "" && !captureScopes[capture.Scope] {
+		add("capture.scope is not a supported capture scope")
+	}
+	for _, app := range capture.Apps {
+		if strings.TrimSpace(app) == "" {
+			add("capture.apps must contain non-empty strings")
+			break
+		}
+	}
+	validateRunProvenance("capture.run", capture.Run, add)
+}
+
+func validateComparisonInfo(comparison *ComparisonInfo, add func(string, ...any)) {
+	if comparison == nil {
+		return
+	}
+	if comparison.Status != "" && !comparisonStatuses[comparison.Status] {
+		add("comparison.status is not a supported comparison status")
+	}
+	validateRunProvenance("comparison.run", comparison.Run, add)
 }
 
 func validStatus(status string) bool {

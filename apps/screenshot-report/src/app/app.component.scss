@@ -33,39 +33,60 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
+  min-width: 0;
   margin: 1rem 0 0;
+  padding: 0;
+  border: 0;
 }
 
 .summary-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   min-width: 7rem;
   padding: 0.65rem 0.9rem;
   border: 1px solid var(--report-border);
   border-radius: 12px;
   background: var(--report-surface);
+  color: var(--report-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 
-  dt {
-    color: var(--report-text-muted);
-    font-size: 0.78rem;
-    font-weight: 600;
-    text-transform: uppercase;
+  &:focus-visible {
+    outline: 3px solid var(--report-primary);
+    outline-offset: 2px;
   }
 
-  dd {
-    margin: 0.2rem 0 0;
-    font-size: 1.35rem;
-    font-weight: 700;
+  &.is-active {
+    border-color: var(--report-primary);
+    box-shadow: inset 0 0 0 1px var(--report-primary);
+    background: var(--report-surface-variant);
   }
 }
 
-.summary-changed dd {
+.summary-label {
+  color: var(--report-text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.summary-value {
+  margin-top: 0.2rem;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.summary-changed .summary-value {
   color: var(--report-danger);
 }
 
-.summary-new dd {
+.summary-new .summary-value {
   color: var(--report-success);
 }
 
-.summary-removed dd {
+.summary-removed .summary-value {
   color: var(--report-warning);
 }
 
@@ -564,5 +585,114 @@
 
   .viewer-stage {
     max-height: 52vh;
+  }
+}
+
+.provenance {
+  margin-bottom: 1.5rem;
+}
+
+.provenance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+
+.provenance-card {
+  min-width: 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--report-border);
+  border-radius: 12px;
+  background: var(--report-surface);
+
+  h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1rem;
+  }
+
+  dl {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0;
+  }
+
+  dl > div {
+    display: grid;
+    grid-template-columns: minmax(6rem, auto) minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  dt {
+    color: var(--report-text-muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+  }
+
+  a {
+    color: var(--report-primary);
+    font-weight: 600;
+  }
+}
+
+.overview-notices {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+}
+
+.overview-notice {
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--report-border);
+  border-radius: 10px;
+  background: var(--report-surface);
+
+  h2 {
+    margin: 0 0 0.25rem;
+    font-size: 0.95rem;
+  }
+
+  p {
+    margin: 0;
+    font-size: 0.85rem;
+  }
+}
+
+.overview-notice--warning {
+  border-color: var(--report-warning);
+  background: #fbf1e8;
+  color: #6b3b1f;
+}
+
+.overview-notice--error {
+  border-color: var(--report-danger);
+  background: #fbe9e9;
+  color: #7f2424;
+}
+
+.overview-notice--info {
+  border-color: var(--report-primary);
+  background: var(--report-surface-variant);
+}
+
+.report-empty h2 {
+  margin-top: 0;
+}
+
+@media (max-width: 520px) {
+  .provenance-card dl > div {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+
+  .filter-actions {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
