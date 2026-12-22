@@ -1,3 +1,13 @@
+## 0.1.6 (2026-12-22)
+
+### 🩹 Fixes
+
+- **quality:** resolve open SonarCloud findings ([#312](https://github.com/peterjokumsen/memorywell/pull/312), [#212](https://github.com/peterjokumsen/memorywell/issues/212))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.5 (2026-12-22)
 
 ### 🚀 Features
