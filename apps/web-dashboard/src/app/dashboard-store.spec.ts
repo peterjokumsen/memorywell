@@ -28,6 +28,7 @@ describe('DashboardStore', () => {
     createChronicle: ReturnType<typeof vi.fn>;
     listFlags: ReturnType<typeof vi.fn>;
     listMemories: ReturnType<typeof vi.fn>;
+    updateMemoryPrivacy: ReturnType<typeof vi.fn>;
   };
   let overview: { load: ReturnType<typeof vi.fn> };
   let dialog: { open: ReturnType<typeof vi.fn> };
@@ -63,6 +64,7 @@ describe('DashboardStore', () => {
       createChronicle: vi.fn(),
       listFlags: vi.fn().mockResolvedValue([] as ReviewFlag[]),
       listMemories: vi.fn().mockResolvedValue([memory]),
+      updateMemoryPrivacy: vi.fn(),
     };
     overview = {
       load: vi.fn().mockResolvedValue({
@@ -288,5 +290,28 @@ describe('DashboardStore', () => {
 
     expect(store.recentMemories()).toHaveLength(6);
     expect(store.hasMore()).toBe(false);
+  });
+  it('toggles memory privacy for owners and updates the visible list', async () => {
+    api.updateMemoryPrivacy.mockResolvedValue({ ...memory, isPrivate: true });
+    await store.loadHousehold('h1');
+
+    await store.toggleMemoryPrivacy(memory);
+
+    expect(api.updateMemoryPrivacy).toHaveBeenCalledWith('m1', true);
+    expect(store.recentMemories()[0].isPrivate).toBe(true);
+    expect(store.feedback().message).toBe('Memory marked private.');
+  });
+
+  it('filters memories according to the signed-in role', async () => {
+    auth.setCurrentRole('Observer');
+    overview.load.mockResolvedValue({
+      chronicles: [chronicle],
+      pendingReviews: 0,
+      memories: [memory, { ...memory, id: 'm2', isPrivate: true }],
+    });
+
+    await store.loadHousehold('h1');
+
+    expect(store.recentMemories().map((item) => item.id)).toEqual(['m1']);
   });
 });

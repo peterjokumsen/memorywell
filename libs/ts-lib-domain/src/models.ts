@@ -52,6 +52,7 @@ export interface Memory {
   tags?: string[];
   milestoneChapter?: string;
   flagged?: boolean;
+  isPrivate?: boolean;
 }
 
 export interface ReviewFlag {

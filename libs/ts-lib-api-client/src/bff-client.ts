@@ -178,8 +178,13 @@ export class BffClient {
     alias: string;
     text: string;
     tags?: string[];
+    isPrivate?: boolean;
   }): Promise<Memory> {
     return this.create<Memory>('memories', payload);
+  }
+
+  updateMemoryPrivacy(id: string, isPrivate: boolean): Promise<Memory> {
+    return this.patch<Memory>('memories', id, { isPrivate });
   }
 
   listFlags(householdId?: string): Promise<ReviewFlag[]> {

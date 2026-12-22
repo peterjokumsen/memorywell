@@ -61,6 +61,10 @@ Do not edit generated files by hand.
   preflight `OPTIONS`) are reachable without one. Hosting must terminate Easy
   Auth / SWA authentication at the trusted edge before forwarding these
   headers to the API or BFF.
+- Memory reads enforce role/privacy visibility: Full Contributors see only
+  their own memories, Observers see non-private memories, and Owners see all
+  except memories marked private by another Owner/Admin. Only Owners may set
+  `isPrivate` on memory create/update.
 - Roles are derived server-side from verified role claims and, when present,
   the household contributor membership document. Owners manage households,
   chronicles, contributors, invites, and flags; Owners and Full Contributors

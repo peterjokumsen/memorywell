@@ -1,7 +1,7 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { toUserFacingMessage } from '@memorywell/ts-lib-api-client';
-import type { Memory } from '@memorywell/ts-lib-domain';
+import { filterVisibleMemories, type Memory } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
 import { openDialog, type FeedbackState } from '@memorywell/web-lib-ui';
 import { DashboardApiService } from './dashboard-api.service';
@@ -32,6 +32,7 @@ export class DashboardStore {
   readonly feedback = signal<FeedbackState>({ message: null, tone: 'info' });
   readonly pendingReviews = signal(0);
   readonly loadingActivity = signal(false);
+  readonly canManagePrivacy = this.auth.isOwner;
   readonly recentMemories = computed(() =>
     selectRecentMemories(this.allMemories(), this.visibleCount()),
   );
@@ -74,7 +75,13 @@ export class DashboardStore {
       if (loadId !== this.activeLoadId) return false;
       this.session.setChronicles(overview.chronicles);
       this.pendingReviews.set(overview.pendingReviews);
-      this.allMemories.set(overview.memories);
+      this.allMemories.set(
+        filterVisibleMemories(
+          overview.memories,
+          this.auth.currentRole(),
+          this.auth.principal()?.userId,
+        ),
+      );
       return true;
     } catch (err) {
       if (loadId !== this.activeLoadId) return false;
@@ -150,6 +157,20 @@ export class DashboardStore {
 
   showMore(): void {
     this.visibleCount.update((count) => count + RECENT_PAGE_SIZE);
+  }
+
+  async toggleMemoryPrivacy(memory: Memory): Promise<void> {
+    if (!this.auth.isOwner()) return;
+    const next = !(memory.isPrivate ?? false);
+    try {
+      const updated = await this.api.updateMemoryPrivacy(memory.id, next);
+      this.allMemories.update((items) =>
+        items.map((item) => (item.id === memory.id ? { ...item, ...updated } : item)),
+      );
+      this.succeed(updated.isPrivate ? 'Memory marked private.' : 'Memory made public.');
+    } catch (err) {
+      this.fail(toUserFacingMessage(err, 'We could not update this memory. Please try again.'));
+    }
   }
 
   private async promptForName(data: CreateEntityDialogData): Promise<string | null> {

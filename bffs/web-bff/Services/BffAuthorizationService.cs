@@ -68,6 +68,31 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
                 return BffAccessDecision.Forbidden();
         }
 
+        if (read && entity == "memories" && document is not null)
+        {
+            var contributorId = document["contributorId"]?.Value<string>();
+            var isAuthor = IsPrincipalContributor(principal, contributorId, membership);
+            bool? authorIsOwner = null;
+            if (isAuthor)
+            {
+                authorIsOwner = role == MemoryWellRole.Owner;
+            }
+            else if (!string.IsNullOrWhiteSpace(contributorId)
+                && !string.IsNullOrWhiteSpace(targetHouseholdId))
+            {
+                var author = await FindContributorAsync(
+                    targetHouseholdId,
+                    contributorId,
+                    cancellationToken);
+                if (author is not null)
+                    authorIsOwner = MemoryWellRoleExtensions.Parse(author["role"]?.Value<string>()) == MemoryWellRole.Owner;
+            }
+
+            var isPrivate = document["isPrivate"]?.Value<bool>() ?? false;
+            if (!MemoryVisibility.CanView(isPrivate, role, isAuthor, authorIsOwner))
+                return BffAccessDecision.Forbidden();
+        }
+
         return BffAccessDecision.Allow(role);
     }
 
@@ -139,6 +164,22 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         };
     }
 
+    private async Task<JObject?> FindContributorAsync(
+        string householdId,
+        string contributorId,
+        CancellationToken cancellationToken)
+    {
+        var contributors = await store.ListAsync(
+            "contributors",
+            new Dictionary<string, string> { ["householdId"] = householdId },
+            cancellationToken);
+        return contributors.FirstOrDefault(candidate =>
+            contributorId.Equals(candidate["id"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
+            || contributorId.Equals(candidate["userId"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
+            || contributorId.Equals(candidate["contact"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
+            || contributorId.Equals(candidate["email"]?.Value<string>(), StringComparison.OrdinalIgnoreCase));
+    }
+
     private static bool MatchesPrincipal(AuthenticatedPrincipal principal, JObject contributor)
     {
         var values = new[]
@@ -156,9 +197,14 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
 
     private static bool IsPrincipalContributor(
         AuthenticatedPrincipal principal,
-        string contributorId,
-        JObject? membership) =>
-        contributorId.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
-        || contributorId.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase)
-        || (membership?["id"]?.Value<string>()?.Equals(contributorId, StringComparison.OrdinalIgnoreCase) ?? false);
+        string? contributorId,
+        JObject? membership)
+    {
+        if (string.IsNullOrWhiteSpace(contributorId))
+            return false;
+        return contributorId.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
+            || contributorId.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase)
+            || (membership?["id"]?.Value<string>()?.Equals(contributorId, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (membership?["userId"]?.Value<string>()?.Equals(contributorId, StringComparison.OrdinalIgnoreCase) ?? false);
+    }
 }

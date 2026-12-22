@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import type { Memory } from '@memorywell/ts-lib-domain';
 import { ContributorAvatarComponent } from './contributor-avatar.component';
@@ -7,7 +8,7 @@ import { StatusBadgeComponent } from './status-badge.component';
 @Component({
   selector: 'mw-memory-card',
   standalone: true,
-  imports: [MatCardModule, ContributorAvatarComponent, StatusBadgeComponent],
+  imports: [MatButtonModule, MatCardModule, ContributorAvatarComponent, StatusBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-card appearance="outlined" class="mw-memory-card">
@@ -32,10 +33,28 @@ import { StatusBadgeComponent } from './status-badge.component';
                 <mw-status-badge label="Voice note" tone="info" />
               }
             }
+            @if (memory().isPrivate) {
+              <mw-status-badge label="Private" tone="warning" />
+            }
             @for (tag of memory().tags ?? []; track tag) {
               <mw-status-badge [label]="tag" tone="neutral" />
             }
           </div>
+        } @else if (memory().isPrivate) {
+          <div class="mw-memory-card__badges">
+            <mw-status-badge label="Private" tone="warning" />
+          </div>
+        }
+        @if (canTogglePrivacy()) {
+          <button
+            mat-stroked-button
+            type="button"
+            class="mw-memory-card__privacy"
+            [attr.aria-pressed]="memory().isPrivate ?? false"
+            (click)="togglePrivacy.emit(memory())"
+          >
+            {{ memory().isPrivate ? 'Make public' : 'Mark private' }}
+          </button>
         }
         <ng-content />
       </mat-card-content>
@@ -82,9 +101,14 @@ import { StatusBadgeComponent } from './status-badge.component';
         gap: var(--mw-space-2);
         margin-top: var(--mw-space-3);
       }
+      .mw-memory-card__privacy {
+        margin-top: var(--mw-space-3);
+      }
     `,
   ],
 })
 export class MemoryCardComponent {
   readonly memory = input.required<Memory>();
+  readonly canTogglePrivacy = input<boolean>(false);
+  readonly togglePrivacy = output<Memory>();
 }

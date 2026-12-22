@@ -173,6 +173,46 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     }
 
     [Fact]
+    public async Task MemoryEndpointsRespectRoleAndPrivateVisibility()
+    {
+        using var owner = AuthenticatedClient(_factory, "Owner");
+        var chronicleId = Guid.NewGuid().ToString();
+        var privateMemory = await owner.PostAsJsonAsync(
+            "/memories",
+            new
+            {
+                chronicle_id = chronicleId,
+                contributor_id = "user-1",
+                alias = "Nana",
+                text = "Private note",
+                is_private = true,
+            });
+        var observer = await owner.GetFromJsonAsync<JsonElement>($"/memories/{chronicleId}");
+
+        Assert.Equal(HttpStatusCode.OK, privateMemory.StatusCode);
+        Assert.True(observer[0].GetProperty("is_private").GetBoolean());
+        using var observerClient = AuthenticatedClient(_factory, "Observer");
+        var hidden = await observerClient.GetFromJsonAsync<JsonElement>($"/memories/{chronicleId}");
+        Assert.Equal(0, hidden.GetArrayLength());
+
+        using var contributorClient = AuthenticatedClient(_factory, "Full Contributor");
+        await contributorClient.PostAsJsonAsync(
+            "/memories",
+            new
+            {
+                chronicle_id = chronicleId,
+                contributor_id = "user-1",
+                alias = "Nana",
+                text = "Contributor note",
+            });
+        var contributorView = await contributorClient.GetFromJsonAsync<JsonElement>($"/memories/{chronicleId}");
+        Assert.Equal(2, contributorView.GetArrayLength());
+        Assert.Contains(
+            contributorView.EnumerateArray(),
+            memory => memory.GetProperty("text").GetString() == "Contributor note");
+    }
+
+    [Fact]
     public async Task UploadReturnsFilenameSizeAndQueuedStatus()
     {
         using var client = AuthenticatedClient(_factory, "Owner");

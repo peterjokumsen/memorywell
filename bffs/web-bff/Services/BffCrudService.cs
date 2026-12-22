@@ -65,7 +65,7 @@ public sealed class BffCrudService
             return BffResult.Text(decision.StatusCode, decision.Message);
 
         if (entityName == "memories" && method == "POST" && memoryWriter is not null)
-            return await CreateMemoryAsync(principal, body, cancellationToken);
+            return await CreateMemoryAsync(principal, body, decision.Role, cancellationToken);
 
         var validation = ValidateRequiredFields(entity, body);
         if (validation is not null)
@@ -79,12 +79,23 @@ public sealed class BffCrudService
     private async Task<BffResult> CreateMemoryAsync(
         AuthenticatedPrincipal principal,
         JObject? body,
+        MemoryWellRole? role,
         CancellationToken cancellationToken)
     {
         body ??= new JObject();
+        var isPrivate = ReadBool(body, "isPrivate") ?? ReadBool(body, "is_private") ?? false;
+        if (isPrivate && role != MemoryWellRole.Owner)
+            return BffResult.Text(403, "Forbidden");
         var chronicleId = ReadString(body, "chronicleId") ?? ReadString(body, "chronicle_id");
         if (string.IsNullOrWhiteSpace(chronicleId))
             return BffResult.Text(400, "Missing chronicleId");
+
+        var householdId = ReadString(body, "householdId") ?? ReadString(body, "household_id");
+        if (string.IsNullOrWhiteSpace(householdId))
+        {
+            var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
+            householdId = chronicle?[HouseholdIdField]?.Value<string>();
+        }
 
         var contributorId = ReadString(body, "contributorId")
             ?? ReadString(body, "contributor_id")
@@ -100,7 +111,7 @@ public sealed class BffCrudService
                 contributorId,
                 alias,
                 text,
-                HouseholdId: ReadString(body, "householdId") ?? ReadString(body, "household_id"),
+                HouseholdId: householdId,
                 Date: ReadString(body, "date"),
                 Topic: ReadString(body, "topic"),
                 Milestone: ReadString(body, "milestone") ?? ReadString(body, "milestoneChapter"),
@@ -111,13 +122,17 @@ public sealed class BffCrudService
                 PromptId: ReadString(body, "promptId"),
                 ParentMemoryId: ReadString(body, "parentMemoryId"),
                 TurnCount: body["turnCount"]?.Value<int>() ?? 0,
-                ConversationId: ReadString(body, "conversationId")),
+                ConversationId: ReadString(body, "conversationId"),
+                IsPrivate: isPrivate),
             cancellationToken);
         return BffResult.Json(201, JObject.FromObject(saved).ToString());
     }
 
     private static string? ReadString(JObject body, string property) =>
         body[property]?.Type == JTokenType.String ? body[property]!.Value<string>() : null;
+
+    private static bool? ReadBool(JObject body, string property) =>
+        body[property]?.Type == JTokenType.Boolean ? body[property]!.Value<bool>() : null;
 
     private async Task<BffResult> GetCollectionAsync(
         AuthenticatedPrincipal principal,
@@ -154,7 +169,7 @@ public sealed class BffCrudService
         MemoryWellRole? role,
         CancellationToken cancellationToken)
     {
-        if (HasGlobalRead(principal, role))
+        if (entity.Name != "memories" && HasGlobalRead(principal, role))
             return documents;
 
         var visible = new List<JObject>();
@@ -255,6 +270,14 @@ public sealed class BffCrudService
             return await DeleteItemAsync(entityName, existing, cancellationToken);
 
         body ??= new JObject();
+        if (entityName == "memories"
+            && (body["isPrivate"]?.Type == JTokenType.Boolean || body["is_private"]?.Type == JTokenType.Boolean))
+        {
+            if (decision.Role != MemoryWellRole.Owner)
+                return BffResult.Text(403, "Forbidden");
+            if (body["is_private"]?.Type == JTokenType.Boolean && body["isPrivate"] is null)
+                body["isPrivate"] = body["is_private"]!.DeepClone();
+        }
         if (body[HouseholdIdField] is not null || body[ChronicleIdField] is not null)
         {
             var bodyDecision = await authorization.AuthorizeAsync(

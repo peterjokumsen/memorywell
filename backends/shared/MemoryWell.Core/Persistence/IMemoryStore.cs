@@ -118,6 +118,7 @@ public sealed class InMemoryMemoryStore : IMemoryStore
             TurnCount = memory.TurnCount,
             ConversationId = memory.ConversationId,
             IsDeleted = memory.IsDeleted,
+            IsPrivate = memory.IsPrivate,
             CreatedAt = memory.CreatedAt,
             UpdatedAt = memory.UpdatedAt,
             ChangeFeedProcessed = memory.ChangeFeedProcessed,

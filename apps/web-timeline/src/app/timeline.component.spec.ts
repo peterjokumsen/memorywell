@@ -4,7 +4,7 @@ import {
   defaultBffClient,
   friendlyMessageForStatus,
 } from '@memorywell/ts-lib-api-client';
-import { SessionContextService } from '@memorywell/web-lib-auth';
+import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
 import { vi } from 'vitest';
 import { TimelineComponent } from './timeline.component';
 
@@ -16,6 +16,7 @@ describe('TimelineComponent', () => {
   it('filters memories by query signal', () => {
     const fixture = TestBed.createComponent(TimelineComponent);
     const comp = fixture.componentInstance;
+    TestBed.inject(AuthService).setCurrentRole('Owner');
     comp.memories.set([
       {
         id: '1',
@@ -39,6 +40,37 @@ describe('TimelineComponent', () => {
     comp.query.set('garden');
     expect(comp.filteredMemories()).toHaveLength(1);
     expect(comp.filteredMemories()[0].id).toBe('1');
+  });
+
+  it('hides other contributors memories from contributors', () => {
+    const fixture = TestBed.createComponent(TimelineComponent);
+    const comp = fixture.componentInstance;
+    const auth = TestBed.inject(AuthService);
+    auth.setCurrentRole('Full Contributor');
+    comp.memories.set([
+      {
+        id: '1',
+        chronicleId: 'c1',
+        contributorId: 'someone-else',
+        authorName: 'Alice',
+        authorAlias: 'Nana',
+        authorRelation: 'Grandmother',
+        date: '2026-01-01',
+        text: 'Other memory',
+      },
+      {
+        id: '2',
+        chronicleId: 'c1',
+        contributorId: 'e2e-contributor-1',
+        authorName: 'Bob',
+        authorAlias: 'Pop',
+        authorRelation: 'Grandfather',
+        date: '2026-01-02',
+        text: 'Own memory',
+      },
+    ]);
+    auth.setDevIdentity('e2e-contributor-1', 'Contributor', 'Full Contributor');
+    expect(comp.filteredMemories().map((memory) => memory.id)).toEqual(['2']);
   });
 
   it('shows a friendly API error without technical details when loading fails', async () => {

@@ -104,6 +104,7 @@ public sealed class GuardianProcessingService(
             TurnCount = memory.TurnCount,
             ConversationId = memory.ConversationId,
             IsDeleted = memory.IsDeleted,
+            IsPrivate = memory.IsPrivate,
             CreatedAt = memory.CreatedAt,
             UpdatedAt = DateTimeOffset.UtcNow,
             ChangeFeedProcessed = true,

@@ -20,7 +20,8 @@ public sealed record MemoryWriteRequest(
     string? PromptId = null,
     string? ParentMemoryId = null,
     int TurnCount = 0,
-    string? ConversationId = null);
+    string? ConversationId = null,
+    bool IsPrivate = false);
 
 public interface IMemoryWriter
 {
@@ -104,6 +105,7 @@ public sealed class MemoryProcessingService(
             ParentMemoryId = request.ParentMemoryId,
             TurnCount = request.TurnCount,
             ConversationId = request.ConversationId,
+            IsPrivate = request.IsPrivate,
             CreatedAt = now,
             UpdatedAt = now,
         };

@@ -66,6 +66,7 @@ public sealed class PostgresMemoryMirror : IMemoryMirror, IDisposable
             date = memory.Date,
             topic = memory.Topic,
             milestone = memory.Milestone,
+            is_private = memory.IsPrivate,
         });
         command.Parameters.AddWithValue(NpgsqlDbType.Jsonb, metadata);
         await command.ExecuteNonQueryAsync(cancellationToken);
