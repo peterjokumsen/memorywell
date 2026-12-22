@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -45,10 +47,34 @@ class WorkflowContractTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(".github/scripts", text)
         ci_text = CI.read_text(encoding="utf-8")
-        self.assertIn("memwell_ci resolve-scope", ci_text)
-        self.assertIn("memwell_ci verify-sonar-gate", ci_text)
+        self.assertIn("./tools/shims/ci_resolve-scope", ci_text)
+        self.assertIn("./tools/shims/ci_verify-sonar-gate", ci_text)
         self.assertIn("coverage==7.18.0", ci_text)
-        self.assertIn("memwell_ci resolve-scope", NX_ACTION.read_text(encoding="utf-8"))
+        self.assertIn("./tools/shims/ci_resolve-scope", NX_ACTION.read_text(encoding="utf-8"))
+        self.assertIn("./tools/shims/ci_release", (WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+
+    def test_ci_cli_shims_exist_and_forward_help(self):
+        shims = [
+            "ci",
+            "ci_resolve-scope",
+            "ci_verify-sonar-gate",
+            "ci_release",
+            "ci_pr-watch",
+            "ci_pr-diagnose",
+            "ci_attempts",
+        ]
+        for name in shims:
+            path = ROOT / "tools" / "shims" / name
+            self.assertTrue(path.is_file(), name)
+            self.assertTrue(os.access(path, os.X_OK), name)
+            completed = subprocess.run(
+                [str(path), "--help"],
+                cwd="/tmp",
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, f"{name}: {completed.stderr}")
 
 
 if __name__ == "__main__":

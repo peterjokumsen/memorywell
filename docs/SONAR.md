@@ -38,7 +38,7 @@ scope and owner configuration.
 ## Explicit quality gate verification
 
 CI configures the scanner to wait for the quality gate and then runs
-`tools/ci-cli` (`memwell_ci verify-sonar-gate`). The command reads
+`./tools/shims/ci_verify-sonar-gate`. The command reads
 `.sonarqube/report-task.txt`, requires the current Compute Engine task to
 finish with `SUCCESS`, obtains its `analysisId`, and fails unless SonarCloud's
 `api/qualitygates/project_status` reports `OK` for that exact analysis. A

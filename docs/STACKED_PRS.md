@@ -146,7 +146,7 @@ without additional workflows, secrets or GitHub Apps.
 `.github/workflows/ci.yml` checks out the actual pull request head commit
 (`github.event.pull_request.head.sha`), not the synthetic merge commit. Every
 platform job resolves its range through
-`tools/ci-cli` (`memwell_ci resolve-scope`) via `.github/actions/nx-affected`:
+`./tools/shims/ci_resolve-scope` via `.github/actions/nx-affected`:
 
 - **Incremental range:** merge-base of the immediate PR base (`base.sha`) and
   the candidate head.
@@ -177,7 +177,7 @@ sets, and coverage configurations are preserved.
   evaluates parent and child changes together. The job log records when the
   fallback is used.
 - CI waits for the quality gate (`sonar.qualitygate.wait=true`) and then runs
-  `tools/ci-cli` (`memwell_ci verify-sonar-gate`). The command resolves the current
+  `./tools/shims/ci_verify-sonar-gate`. The command resolves the current
   Compute Engine task, requires `SUCCESS`, takes its `analysisId`, and fails
   unless `api/qualitygates/project_status` returns `OK` for that exact
   analysis. Missing metadata, a failed/cancelled task, timeout, or a

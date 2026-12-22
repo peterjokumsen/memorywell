@@ -32,7 +32,7 @@ after the test jobs and are documented in [`SONAR.md`](SONAR.md).
 Coverage runs publish GitHub Actions artifacts (`coverage-*`) and write a
 Markdown summary to the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is
 collected for affected projects only and does not enforce minimum thresholds.
-`tools/ci-cli` (`memwell_ci` CLI) contains the workflow scope resolver, Sonar
+`tools/ci-cli` (`memwell_ci` CLI, exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, Sonar
 gate verifier, release orchestrator, and agent-driven PR validation tooling
 (`pr-watch`, `pr-diagnose`, persisted `attempts` budget) with unit/fixture
 tests (`pnpm exec nx run ci-cli:test` / `test:coverage`). The agent validation

@@ -14,7 +14,7 @@ merge approval remain unchanged.
    for checks to register on that candidate before watching:
 
    ```sh
-   PYTHONPATH=tools/ci-cli python3 -m memwell_ci pr-watch \
+   ./tools/shims/ci_pr-watch \
      --pr <number> [--repo owner/name] \
      [--require-check "Tests (tools)"] [--timeout 1800] [--json]
    ```
@@ -36,7 +36,7 @@ merge approval remain unchanged.
    excerpts. The standalone diagnostic command is:
 
    ```sh
-   PYTHONPATH=tools/ci-cli python3 -m memwell_ci pr-diagnose \
+   ./tools/shims/ci_pr-diagnose \
      --pr <number> [--repo owner/name] [--max-log-chars 6000] \
      [--max-total-chars 24000] [--output diagnostics.json]
    ```
@@ -80,8 +80,8 @@ commits and session handovers. Record each attempted remediation before making
 changes and stop when the limit is reached:
 
 ```sh
-PYTHONPATH=tools/ci-cli python3 -m memwell_ci attempts status --pr <number>
-PYTHONPATH=tools/ci-cli python3 -m memwell_ci attempts record --pr <number> \
+./tools/shims/ci_attempts status --pr <number>
+./tools/shims/ci_attempts record --pr <number> \
   --head-sha <40-char-head-sha> --outcome failed --note "short evidence"
 ```
 

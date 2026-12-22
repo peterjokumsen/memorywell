@@ -35,7 +35,7 @@ runs:
         INPUT_TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
-        scope="$(PYTHONPATH=tools/ci-cli python3 -m memwell_ci resolve-scope \
+        scope="$(./tools/shims/ci_resolve-scope \
           --event-name "$EVENT_NAME" \
           --base-sha "$BASE_SHA" \
           --head-sha "$HEAD_SHA")"

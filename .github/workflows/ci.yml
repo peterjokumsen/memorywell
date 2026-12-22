@@ -67,7 +67,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          scope="$(PYTHONPATH=tools/ci-cli python3 -m memwell_ci resolve-scope \
+          scope="$(./tools/shims/ci_resolve-scope \
             --event-name "$EVENT_NAME" \
             --base-sha "$BASE_SHA" \
             --head-sha "$HEAD_SHA")"
@@ -260,7 +260,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          scope="$(PYTHONPATH=tools/ci-cli python3 -m memwell_ci resolve-scope \
+          scope="$(./tools/shims/ci_resolve-scope \
             --event-name "$EVENT_NAME" \
             --base-sha "$BASE_SHA" \
             --head-sha "$HEAD_SHA")"
@@ -665,9 +665,9 @@ jobs:
       - name: bash -n
         run: |
           set -euo pipefail
-          # Remaining bash: the cosmos emulator launcher, the
-          # extensionless shims that exec the Go CLI and CI scripts.
-          for file in scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env; do
+          # Remaining bash: the cosmos emulator launcher and the
+          # extensionless shims that exec the Go and CI CLIs.
+          for file in scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env tools/shims/ci tools/shims/ci_resolve-scope tools/shims/ci_verify-sonar-gate tools/shims/ci_release tools/shims/ci_pr-watch tools/shims/ci_pr-diagnose tools/shims/ci_attempts; do
             echo "::group::bash -n $file"
             bash -n "$file"
             echo "::endgroup::"
@@ -677,7 +677,7 @@ jobs:
       - name: shellcheck
         run: |
           set -euo pipefail
-          shellcheck --severity=warning scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env
+          shellcheck --severity=warning scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env tools/shims/ci tools/shims/ci_resolve-scope tools/shims/ci_verify-sonar-gate tools/shims/ci_release tools/shims/ci_pr-watch tools/shims/ci_pr-diagnose tools/shims/ci_attempts
 
       # Logging self-check (Go CLI).
       - name: Logging self-check
@@ -889,6 +889,6 @@ jobs:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
         run: |
           set -euo pipefail
-          PYTHONPATH=tools/ci-cli python3 -m memwell_ci verify-sonar-gate \
+          ./tools/shims/ci_verify-sonar-gate \
             --metadata .sonarqube/report-task.txt \
             --timeout 600
