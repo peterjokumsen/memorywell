@@ -117,7 +117,7 @@ test.describe('dashboard screenshots', () => {
     });
     await openAppFromShell(page, 'Dashboard');
     await expect(page.getByText(/deliberately long synthetic memory/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Capture Memory' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Capture Memory' })).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-dashboard', 'long-content');
   });
 
