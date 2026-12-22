@@ -421,7 +421,7 @@ describe('AppComponent viewer', () => {
       unchangedCard.querySelector('button')?.getAttribute('aria-label') ?? '',
     );
     fixture.detectChanges();
-    let dialog = viewer(element);
+    const dialog = viewer(element);
     expect(dialog.textContent).toContain('No visual change detected against the baseline.');
     fixture.componentInstance.setViewerMode('overlay');
     fixture.componentInstance.onViewerKeydown(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
