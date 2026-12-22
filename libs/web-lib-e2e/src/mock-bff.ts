@@ -313,6 +313,14 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
       return route.fulfill({ json: invite });
     }
 
+    const memoryItemMatch = path.match(/^\/api\/memories\/([^/]+)$/);
+    if (method === 'PATCH' && memoryItemMatch) {
+      const updated = patchItem(memories, decodeURIComponent(memoryItemMatch[1]), body ?? {});
+      return updated
+        ? route.fulfill({ json: updated })
+        : route.fulfill({ status: 404, json: { error: 'Not found' } });
+    }
+
     const itemMatch = path.match(/^\/api\/(households|chronicles|contributors|invites)\/([^/]+)$/);
     if (method === 'PATCH' && itemMatch) {
       const id = decodeURIComponent(itemMatch[2]);

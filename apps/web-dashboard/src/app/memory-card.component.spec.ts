@@ -1,0 +1,49 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import type { Memory } from '@memorywell/ts-lib-domain';
+import { MemoryCardComponent } from '@memorywell/web-lib-ui';
+import { describe, expect, it } from 'vitest';
+
+describe('MemoryCardComponent', () => {
+  function render(memory: Partial<Memory>, canTogglePrivacy = false) {
+    TestBed.configureTestingModule({ imports: [MemoryCardComponent] });
+    const fixture: ComponentFixture<MemoryCardComponent> =
+      TestBed.createComponent(MemoryCardComponent);
+    fixture.componentRef.setInput('memory', {
+      id: 'm1',
+      chronicleId: 'c1',
+      authorName: 'June',
+      authorAlias: 'Nana',
+      authorRelation: 'Grandmother',
+      date: '2026-12-01',
+      text: 'A memory',
+      ...memory,
+    } satisfies Memory);
+    fixture.componentRef.setInput('canTogglePrivacy', canTogglePrivacy);
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  it('shows a private badge and owner toggle label', () => {
+    const fixture = render({ isPrivate: true }, true);
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Private');
+    expect(text).toContain('Make public');
+  });
+
+  it('emits togglePrivacy when the owner action is clicked', () => {
+    const fixture = render({ isPrivate: false }, true);
+    let emitted = 0;
+    fixture.componentInstance.togglePrivacy.subscribe(() => emitted++);
+    const button: HTMLButtonElement = fixture.nativeElement.querySelector(
+      '.mw-memory-card__privacy',
+    );
+    expect(button.textContent).toContain('Mark private');
+    button.click();
+    expect(emitted).toBe(1);
+  });
+
+  it('hides the privacy action for non-owners', () => {
+    const fixture = render({ isPrivate: true }, false);
+    expect(fixture.nativeElement.querySelector('.mw-memory-card__privacy')).toBeNull();
+  });
+});

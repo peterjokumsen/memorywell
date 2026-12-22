@@ -61,14 +61,62 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         if (!IsOperationAllowed(entity, read, role.Value))
             return BffAccessDecision.Forbidden();
 
-        if (!read && role == MemoryWellRole.FullContributor && entity == "memories")
+        if (entity == "memories"
+            && !await IsMemoryOperationAllowedAsync(
+                principal,
+                role.Value,
+                read,
+                targetHouseholdId,
+                membership,
+                document,
+                cancellationToken))
         {
-            var ownerId = document?["contributorId"]?.Value<string>();
-            if (!string.IsNullOrWhiteSpace(ownerId) && !IsPrincipalContributor(principal, ownerId, membership))
-                return BffAccessDecision.Forbidden();
+            return BffAccessDecision.Forbidden();
         }
 
         return BffAccessDecision.Allow(role);
+    }
+
+    private async Task<bool> IsMemoryOperationAllowedAsync(
+        AuthenticatedPrincipal principal,
+        MemoryWellRole role,
+        bool read,
+        string? targetHouseholdId,
+        JObject? membership,
+        JObject? document,
+        CancellationToken cancellationToken)
+    {
+        if (document is null)
+            return true;
+
+        var contributorId = document["contributorId"]?.Value<string>();
+        var isAuthor = IsPrincipalContributor(principal, contributorId, membership);
+        if (!read)
+            return role != MemoryWellRole.FullContributor || isAuthor;
+
+        if (role is not (MemoryWellRole.Owner or MemoryWellRole.FullContributor or MemoryWellRole.Observer))
+            return false;
+        var authorIsOwner = isAuthor
+            ? role == MemoryWellRole.Owner
+            : await IsContributorOwnerAsync(targetHouseholdId, contributorId, cancellationToken);
+        var isPrivate = document["isPrivate"]?.Value<bool>() ?? false;
+        return MemoryVisibility.CanView(isPrivate, role, isAuthor, authorIsOwner);
+    }
+
+    private async Task<bool?> IsContributorOwnerAsync(
+        string? targetHouseholdId,
+        string? contributorId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(contributorId)
+            || string.IsNullOrWhiteSpace(targetHouseholdId))
+        {
+            return null;
+        }
+        var author = await FindContributorAsync(targetHouseholdId, contributorId, cancellationToken);
+        if (author is null)
+            return null;
+        return MemoryWellRoleExtensions.Parse(author["role"]?.Value<string>()) == MemoryWellRole.Owner;
     }
 
     public async Task<bool> CanReadDocumentAsync(
@@ -139,6 +187,22 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         };
     }
 
+    private async Task<JObject?> FindContributorAsync(
+        string householdId,
+        string contributorId,
+        CancellationToken cancellationToken)
+    {
+        var contributors = await store.ListAsync(
+            "contributors",
+            new Dictionary<string, string> { ["householdId"] = householdId },
+            cancellationToken);
+        return contributors.FirstOrDefault(candidate =>
+            contributorId.Equals(candidate["id"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
+            || contributorId.Equals(candidate["userId"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
+            || contributorId.Equals(candidate["contact"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
+            || contributorId.Equals(candidate["email"]?.Value<string>(), StringComparison.OrdinalIgnoreCase));
+    }
+
     private static bool MatchesPrincipal(AuthenticatedPrincipal principal, JObject contributor)
     {
         var values = new[]
@@ -156,9 +220,14 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
 
     private static bool IsPrincipalContributor(
         AuthenticatedPrincipal principal,
-        string contributorId,
-        JObject? membership) =>
-        contributorId.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
-        || contributorId.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase)
-        || (membership?["id"]?.Value<string>()?.Equals(contributorId, StringComparison.OrdinalIgnoreCase) ?? false);
+        string? contributorId,
+        JObject? membership)
+    {
+        if (string.IsNullOrWhiteSpace(contributorId))
+            return false;
+        return contributorId.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
+            || contributorId.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase)
+            || (membership?["id"]?.Value<string>()?.Equals(contributorId, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (membership?["userId"]?.Value<string>()?.Equals(contributorId, StringComparison.OrdinalIgnoreCase) ?? false);
+    }
 }

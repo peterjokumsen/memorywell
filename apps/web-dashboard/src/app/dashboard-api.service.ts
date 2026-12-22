@@ -27,4 +27,8 @@ export class DashboardApiService {
   listMemories(chronicleId: string): Promise<Memory[]> {
     return defaultBffClient.listMemories(chronicleId);
   }
+
+  updateMemoryPrivacy(id: string, isPrivate: boolean): Promise<Memory> {
+    return defaultBffClient.updateMemoryPrivacy(id, isPrivate);
+  }
 }

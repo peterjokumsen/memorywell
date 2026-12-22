@@ -4,7 +4,9 @@ import {
   canContribute,
   canManageCircle,
   canReviewFlags,
+  canViewMemory,
   displayAliasLabel,
+  filterVisibleMemories,
   formatCadenceLabel,
   isOwnerRole,
   isRecipientRole,
@@ -39,6 +41,28 @@ describe('domain permissions', () => {
     expect(isRecipientRole('Full Contributor')).toBe(false);
     expect(isRecipientRole('Observer')).toBe(false);
     expect(isRecipientRole(undefined)).toBe(false);
+  });
+});
+
+describe('memory visibility helpers', () => {
+  const memories = [
+    { id: 'public-other', contributorId: 'user-2' },
+    { id: 'private-other', contributorId: 'user-2', isPrivate: true },
+    { id: 'private-mine', contributorId: 'user-1', isPrivate: true },
+  ];
+
+  it('shows all memories to owners and only own memories to contributors', () => {
+    expect(filterVisibleMemories(memories, 'Owner', 'user-1')).toHaveLength(3);
+    expect(filterVisibleMemories(memories, 'Full Contributor', 'user-1').map((m) => m.id)).toEqual([
+      'private-mine',
+    ]);
+  });
+
+  it('shows only non-private memories to observers and none to recipients', () => {
+    expect(filterVisibleMemories(memories, 'Observer', 'user-3').map((m) => m.id)).toEqual([
+      'public-other',
+    ]);
+    expect(canViewMemory(memories[0], 'Recipient', 'user-1')).toBe(false);
   });
 });
 

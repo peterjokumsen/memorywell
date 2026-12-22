@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using MemoryWell.Api.Services;
 using MemoryWell.Core.Persistence;
+using MemoryWell.Core.Security;
 
 namespace MemoryWell.Api.Endpoints;
 
@@ -18,6 +19,9 @@ public sealed record MemoryRequest
 
     [JsonPropertyName("text")]
     public string? Text { get; init; }
+
+    [JsonPropertyName("is_private")]
+    public bool IsPrivate { get; init; }
 }
 
 public sealed record MemoryResponse(
@@ -29,7 +33,8 @@ public sealed record MemoryResponse(
     [property: JsonPropertyName("date")] string? Date,
     [property: JsonPropertyName("alias_at_write_time")] string AliasAtWriteTime,
     [property: JsonPropertyName("alias_change_requested")] bool AliasChangeRequested,
-    [property: JsonPropertyName("requested_alias")] string? RequestedAlias)
+    [property: JsonPropertyName("requested_alias")] string? RequestedAlias,
+    [property: JsonPropertyName("is_private")] bool IsPrivate)
 {
     public static MemoryResponse From(MemoryDocument memory) =>
         new(
@@ -41,7 +46,8 @@ public sealed record MemoryResponse(
             memory.Date,
             memory.AliasAtWriteTime,
             memory.AliasChangeRequested,
-            memory.RequestedAlias);
+            memory.RequestedAlias,
+            memory.IsPrivate);
 }
 
 public static class MemoryEndpoints
@@ -82,7 +88,8 @@ public static class MemoryEndpoints
                 request.ChronicleId,
                 request.ContributorId,
                 request.Alias,
-                request.Text),
+                request.Text,
+                IsPrivate: request.IsPrivate),
             cancellationToken);
         return TypedResults.Ok(MemoryResponse.From(written));
     }
@@ -95,7 +102,17 @@ public static class MemoryEndpoints
     {
         if (!ApiAuthorization.CanAccessChronicle(context, chronicleId))
             return PrincipalContextExtensions.Forbidden();
+        var principal = context.GetPrincipal();
+        if (principal is null)
+            return PrincipalContextExtensions.Forbidden();
         var memories = await repository.ListAsync(chronicleId, cancellationToken);
-        return TypedResults.Ok(memories.Select(MemoryResponse.From).ToArray());
+        var visible = memories
+            .Where(memory => MemoryVisibility.CanView(
+                memory.IsPrivate,
+                principal.PrimaryRole,
+                MemoryVisibility.IsAuthor(principal, memory.ContributorId)))
+            .Select(MemoryResponse.From)
+            .ToArray();
+        return TypedResults.Ok(visible);
     }
 }

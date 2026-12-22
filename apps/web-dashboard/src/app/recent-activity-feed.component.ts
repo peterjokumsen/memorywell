@@ -21,7 +21,11 @@ import { EmptyStateComponent, MemoryCardComponent } from '@memorywell/web-lib-ui
       } @else {
         <div class="activity-list">
           @for (memory of memories(); track memory.id) {
-            <mw-memory-card [memory]="memory" />
+            <mw-memory-card
+              [memory]="memory"
+              [canTogglePrivacy]="canManagePrivacy()"
+              (togglePrivacy)="togglePrivacy.emit($event)"
+            />
           }
         </div>
         @if (hasMore()) {
@@ -54,5 +58,7 @@ export class RecentActivityFeedComponent {
   readonly memories = input<Memory[]>([]);
   readonly loading = input<boolean>(false);
   readonly hasMore = input<boolean>(false);
+  readonly canManagePrivacy = input<boolean>(false);
   readonly showMore = output<void>();
+  readonly togglePrivacy = output<Memory>();
 }

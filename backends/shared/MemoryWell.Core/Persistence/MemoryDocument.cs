@@ -76,6 +76,9 @@ public sealed class MemoryDocument
     [JsonProperty("isDeleted")]
     public bool IsDeleted { get; set; }
 
+    [JsonProperty("isPrivate")]
+    public bool IsPrivate { get; set; }
+
     [JsonProperty("createdAt")]
     public DateTimeOffset CreatedAt { get; set; }
 

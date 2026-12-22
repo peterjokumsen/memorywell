@@ -104,6 +104,17 @@ so `mat-button`, `mat-card` and form fields share the same palette. Borders use
 `--mw-border` (at least 3:1 on light and dark surfaces) for non-text UI
 boundaries.
 
+### Memory visibility and privacy
+
+- The API and BFF enforce visibility server-side: Full Contributors see only
+  their own contributions, Observers see non-private memories, and Owners see
+  all memories except entries marked private by another Owner/Admin.
+- Owners can mark or unmark a memory as private from the dashboard recent
+  activity feed and timeline; the shared `mw-memory-card` exposes the
+  owner-only action and a `Private` status badge.
+- Frontend feeds apply the same role/privacy filter as defense in depth and
+  refresh local state after a privacy update.
+
 ### Primitives
 
 All primitives are standalone components exported from

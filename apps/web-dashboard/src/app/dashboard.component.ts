@@ -127,7 +127,9 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
           [memories]="store.recentMemories()"
           [loading]="store.loadingActivity()"
           [hasMore]="store.hasMore()"
+          [canManagePrivacy]="store.canManagePrivacy()"
           (showMore)="store.showMore()"
+          (togglePrivacy)="store.toggleMemoryPrivacy($event)"
         />
       </div>
     }
