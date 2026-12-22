@@ -112,6 +112,8 @@ describe('DashboardComponent', () => {
     expect(text).toContain('Home');
     expect(fixture.nativeElement.querySelectorAll('mw-chronicle-card')).toHaveLength(1);
     expect(text).toContain('Child');
+    expect(text).toContain('Recent moments');
+    expect(text).toContain('Jan 2, 2026');
     expect(text).toContain('Pending reviews (1)');
     expect(text).toContain('Nana');
     expect(text).toContain('First steps');
@@ -192,6 +194,26 @@ describe('DashboardComponent', () => {
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('No chronicles yet');
     expect(text).toContain('Create chronicle');
+    expect(text).not.toContain('Capture Memory');
+  });
+
+  it('offers an empty-memory capture action only to contributors', async () => {
+    session.setHouseholds([household]);
+    overview.load.mockResolvedValue({
+      chronicles: [chronicle],
+      pendingReviews: 0,
+      memories: [],
+    });
+
+    auth.setCurrentRole('Observer');
+    await component.store.loadHousehold('h1');
+    render();
+    const activity = fixture.nativeElement.querySelector('mw-recent-activity-feed') as HTMLElement;
+    expect(activity.querySelector('.mw-empty-actions a')).toBeNull();
+
+    auth.setCurrentRole('Full Contributor');
+    fixture.detectChanges();
+    expect(activity.querySelector('.mw-empty-actions a')).not.toBeNull();
   });
 
   it('offers header create actions', () => {

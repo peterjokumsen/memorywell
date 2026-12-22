@@ -8,4 +8,5 @@ export * from './components/page-header.component';
 export * from './components/status-badge.component';
 export * from './components/status-banner.component';
 export * from './styles/dialog-form.styles';
+export * from './utils/format-date';
 export * from './utils/open-dialog';

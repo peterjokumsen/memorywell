@@ -34,9 +34,12 @@ var expectedAppStates = map[string][]string{
 		populatedDark,
 		"onboarding",
 		"empty-chronicles",
+		"empty-memories",
 		"multi-chronicle",
+		"multi-chronicle-dark",
 		"long-content",
 		"error",
+		"activity-error",
 	},
 	"web-timeline": {
 		"populated",

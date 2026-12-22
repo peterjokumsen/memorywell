@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import type { Memory } from '@memorywell/ts-lib-domain';
+import { formatReadableDate } from '../utils/format-date';
 import { ContributorAvatarComponent } from './contributor-avatar.component';
 import { StatusBadgeComponent } from './status-badge.component';
 
@@ -11,14 +12,22 @@ import { StatusBadgeComponent } from './status-badge.component';
   imports: [MatButtonModule, MatCardModule, ContributorAvatarComponent, StatusBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <mat-card appearance="outlined" class="mw-memory-card">
-      <div class="mw-memory-card__header">
-        <mw-contributor-avatar [name]="memory().authorAlias" />
-        <div class="mw-memory-card__byline">
-          <h3 class="mw-memory-card__author">{{ memory().authorAlias }}</h3>
-          <p class="mw-memory-card__meta">{{ memory().authorRelation }} · {{ memory().date }}</p>
+    <mat-card
+      appearance="outlined"
+      class="mw-memory-card"
+      [class.mw-memory-card--content-first]="contentFirst()"
+    >
+      @if (!contentFirst()) {
+        <div class="mw-memory-card__header">
+          <mw-contributor-avatar [name]="memory().authorAlias" />
+          <div class="mw-memory-card__byline">
+            <h3 class="mw-memory-card__author">{{ memory().authorAlias }}</h3>
+            <p class="mw-memory-card__meta">
+              {{ memory().authorRelation }} · {{ formattedDate() }}
+            </p>
+          </div>
         </div>
-      </div>
+      }
       <mat-card-content class="mw-memory-card__content">
         <p class="mw-memory-card__text">{{ memory().text }}</p>
         @if (memory().milestoneChapter || memory().hasAudio || (memory().tags?.length ?? 0) > 0) {
@@ -45,6 +54,18 @@ import { StatusBadgeComponent } from './status-badge.component';
             <mw-status-badge label="Private" tone="warning" />
           </div>
         }
+        <ng-content />
+        @if (contentFirst()) {
+          <div class="mw-memory-card__header mw-memory-card__header--footer">
+            <mw-contributor-avatar [name]="memory().authorAlias" size="sm" />
+            <div class="mw-memory-card__byline">
+              <p class="mw-memory-card__author">{{ memory().authorAlias }}</p>
+              <p class="mw-memory-card__meta">
+                {{ memory().authorRelation }} · {{ formattedDate() }}
+              </p>
+            </div>
+          </div>
+        }
         @if (canTogglePrivacy()) {
           <button
             mat-stroked-button
@@ -56,13 +77,13 @@ import { StatusBadgeComponent } from './status-badge.component';
             {{ memory().isPrivate ? 'Make public' : 'Mark private' }}
           </button>
         }
-        <ng-content />
       </mat-card-content>
     </mat-card>
   `,
   styles: [
     `
       .mw-memory-card {
+        border: 1px solid var(--mw-border);
         border-radius: var(--mw-radius-card);
         background: var(--mw-surface);
         box-shadow: var(--mw-elevation-1);
@@ -75,6 +96,11 @@ import { StatusBadgeComponent } from './status-badge.component';
         padding: var(--mw-space-4) var(--mw-space-4) 0;
         min-width: 0;
       }
+      .mw-memory-card__header--footer {
+        margin-top: var(--mw-space-4);
+        padding: var(--mw-space-3) 0 0;
+        border-top: 1px solid var(--mw-border);
+      }
       .mw-memory-card__byline {
         min-width: 0;
       }
@@ -83,17 +109,30 @@ import { StatusBadgeComponent } from './status-badge.component';
         font-size: var(--mw-font-size-md);
         font-weight: var(--mw-font-weight-semibold);
       }
+      .mw-memory-card__header--footer .mw-memory-card__author {
+        font-size: var(--mw-font-size-sm);
+      }
       .mw-memory-card__meta {
         margin: var(--mw-space-1) 0 0;
         color: var(--mw-text-muted);
         font-size: var(--mw-font-size-sm);
       }
+      .mw-memory-card__header--footer .mw-memory-card__meta {
+        margin-top: 0;
+      }
       .mw-memory-card__content {
         padding-top: var(--mw-space-3);
+      }
+      .mw-memory-card--content-first .mw-memory-card__content {
+        padding: var(--mw-space-4);
       }
       .mw-memory-card__text {
         margin: 0;
         line-height: var(--mw-line-height-relaxed);
+      }
+      .mw-memory-card--content-first .mw-memory-card__text {
+        font-size: var(--mw-font-size-lg);
+        color: var(--mw-text);
       }
       .mw-memory-card__badges {
         display: flex;
@@ -110,5 +149,8 @@ import { StatusBadgeComponent } from './status-badge.component';
 export class MemoryCardComponent {
   readonly memory = input.required<Memory>();
   readonly canTogglePrivacy = input<boolean>(false);
+  readonly contentFirst = input<boolean>(false);
   readonly togglePrivacy = output<Memory>();
+
+  readonly formattedDate = computed(() => formatReadableDate(this.memory().date));
 }

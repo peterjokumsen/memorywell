@@ -1,6 +1,7 @@
 import {
   FULL_CONTRIBUTOR_PRINCIPAL,
   OBSERVER_PRINCIPAL,
+  SAMPLE_CHRONICLE,
   expectNoHorizontalPageOverflow,
   expectNoTechnicalErrorDetails,
   mockBff,
@@ -19,8 +20,63 @@ test.describe('dashboard', () => {
     await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
     await expect(page.getByText('The Jokumsen Family')).toBeVisible();
     await expect(page.locator('mw-chronicle-card').getByText('Mila')).toBeVisible();
-    await expect(page.getByText('First day at the lake')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Chronicles', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Recent moments' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Capture Memory' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Pending reviews (1)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'New household' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'New chronicle' })).toBeVisible();
+
+    const moment = page.locator('mw-memory-card').first();
+    await expect(moment.locator('.mw-memory-card__text')).toHaveText('First day at the lake');
+    await expect(moment.locator('.mw-memory-card__author')).toHaveText('Grandma June');
+    await expect(moment.locator('.mw-memory-card__meta')).toContainText('Dec 1, 2026');
+    const contentBeforeContributor = await moment.evaluate((card) => {
+      const text = card.querySelector('.mw-memory-card__text');
+      const author = card.querySelector('.mw-memory-card__author');
+      return Boolean(
+        text &&
+        author &&
+        (text.compareDocumentPosition(author) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+      );
+    });
+    expect(contentBeforeContributor).toBe(true);
+  });
+
+  test('multiple chronicles wrap from stacked mobile to a desktop grid', async ({ page }) => {
+    await stubSession(page);
+    await mockBff(page, {
+      chronicles: [
+        SAMPLE_CHRONICLE,
+        {
+          ...SAMPLE_CHRONICLE,
+          id: 'chronicle-2',
+          name: 'Theo',
+          age: '1 year',
+          memoryCount: 1,
+          lastActivity: '2026-12-02',
+        },
+      ],
+    });
+    await openAppFromShell(page, 'Dashboard');
+    const cards = page.locator('mw-chronicle-card');
+    await expect(cards).toHaveCount(2);
+
+    await page.setViewportSize({ width: 320, height: 800 });
+    await expect(cards.nth(0)).toBeVisible();
+    await expect(cards.nth(1)).toBeVisible();
+    await expectNoHorizontalPageOverflow(page);
+    const stacked = await cards.evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().toJSON()),
+    );
+    expect(stacked[1].top).toBeGreaterThanOrEqual(stacked[0].bottom);
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expectNoHorizontalPageOverflow(page);
+    const sideBySide = await cards.evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().toJSON()),
+    );
+    expect(sideBySide[1].left).toBeGreaterThanOrEqual(sideBySide[0].right);
   });
 
   test('show more reveals older recent activity', async ({ page }) => {
@@ -156,10 +212,24 @@ test.describe('dashboard', () => {
     await openAppFromShell(page, 'Dashboard');
 
     await expect(page.getByRole('link', { name: 'Capture Memory' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Ask Prompter' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Ask Prompter' }).first()).toBeVisible();
+    await expect(
+      page.locator('mw-recent-activity-feed').getByRole('link', { name: 'Ask Prompter' }),
+    ).toBeVisible();
     await expect(page.getByRole('button', { name: 'New household' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New chronicle' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: /Pending reviews/ })).toHaveCount(0);
+  });
+
+  test('empty recent moments offers a permitted capture action', async ({ page }) => {
+    await stubSession(page);
+    await mockBff(page, { memories: [] });
+    await openAppFromShell(page, 'Dashboard');
+
+    const activity = page.locator('mw-recent-activity-feed');
+    await expect(activity.getByText('No memories yet')).toBeVisible();
+    await expect(activity.locator('.mw-error-state')).toHaveCount(0);
+    await expect(activity.getByRole('link', { name: 'Capture a memory' })).toBeVisible();
   });
 
   test('dashboard layout does not overflow at 320px', async ({ page }) => {

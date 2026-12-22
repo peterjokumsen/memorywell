@@ -15,7 +15,10 @@ esbuild application builder and runtime `federation.manifest.json`.
   locked Recipient view, and remote error boundaries. Navigation and route guards
   enforce Owner, Full Contributor, Observer, and locked Recipient permissions;
   direct-route authorization is applied in `@memorywell/web-lib-auth`.
-- **`apps/web-dashboard`** _(Remote, port 4201)_ — Household & chronicle overview.
+- **`apps/web-dashboard`** _(Remote, port 4201)_ — Family chronicle hub with a
+  responsive chronicle-first grid, recent household moments (content-first with
+  readable dates), primary Capture Memory action for contributors, role-gated
+  create/review/Prompter entries, and shared loading/empty/error states.
 - **`apps/web-timeline`** _(Remote, port 4202)_ — Chronicle timeline & filters.
 - **`apps/web-capture`** _(Remote, port 4203)_ — Memory capture & alias/cadence picker.
 - **`apps/web-chat`** _(Remote, port 4204)_ — Prompter chat UI.

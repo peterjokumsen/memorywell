@@ -37,6 +37,11 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
       title="Household & Chronicles"
       [subtitle]="store.activeHousehold()?.name ?? 'Select a household to explore.'"
     >
+      @if (store.canContribute() && store.chronicles().length > 0) {
+        <a mat-flat-button color="primary" routerLink="/capture" class="capture-action">
+          Capture Memory
+        </a>
+      }
       @if (store.households().length > 1) {
         <mat-form-field appearance="outline" class="household-field">
           <mat-label>Household</mat-label>
@@ -75,9 +80,6 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
           New chronicle
         </button>
       }
-      @if (store.canContribute()) {
-        <a mat-flat-button color="primary" routerLink="/capture">Capture Memory</a>
-      }
     </mw-page-header>
 
     <mw-status-banner [message]="store.feedback().message" [tone]="store.feedback().tone" />
@@ -94,7 +96,11 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
     } @else if (store.households().length === 0) {
       <mw-empty-state
         title="No households yet"
-        description="Create a household to start your first family chronicle."
+        [description]="
+          store.isOwner()
+            ? 'Create a household to start your first family chronicle.'
+            : 'Ask a household owner to add you to a family household.'
+        "
       >
         @if (store.isOwner()) {
           <button
@@ -110,12 +116,29 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
         }
       </mw-empty-state>
     } @else {
-      <div class="overview-layout">
-        <section class="chronicles-section">
+      <div class="dashboard-sections">
+        <section class="chronicles-section" aria-labelledby="chronicles-heading">
+          <div class="section-header">
+            <div class="section-heading">
+              <p class="section-eyebrow">Family chronicles</p>
+              <h2 id="chronicles-heading" class="section-title">Chronicles</h2>
+            </div>
+            @if (store.chronicles().length > 0) {
+              <p class="chronicle-count">
+                {{ store.chronicles().length }}
+                {{ store.chronicles().length === 1 ? 'chronicle' : 'chronicles' }}
+              </p>
+            }
+          </div>
+
           @if (store.chronicles().length === 0) {
             <mw-empty-state
               title="No chronicles yet"
-              description="Create a chronicle for this household to start capturing memories."
+              [description]="
+                store.isOwner()
+                  ? 'Create a chronicle for this household to start capturing memories.'
+                  : 'A household owner can create a chronicle for this household.'
+              "
             >
               @if (store.isOwner()) {
                 <button
@@ -149,6 +172,8 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
           [error]="store.activityError()"
           [hasMore]="store.hasMore()"
           [canManagePrivacy]="store.canManagePrivacy()"
+          [canPrompt]="store.canContribute()"
+          [canContribute]="store.canContribute()"
           (retry)="store.reloadActivity()"
           (showMore)="store.showMore()"
           (togglePrivacy)="store.toggleMemoryPrivacy($event)"
@@ -162,23 +187,59 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
         min-width: 200px;
         max-width: 100%;
       }
-      .overview-layout {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-        gap: 1.5rem;
+      .dashboard-sections {
+        display: flex;
+        flex-direction: column;
+        gap: var(--mw-space-10);
+        min-width: 0;
       }
       .chronicles-section {
         min-width: 0;
       }
-      @media (min-width: 960px) {
-        .overview-layout {
-          grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-        }
+      .section-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: var(--mw-space-3);
+        margin-bottom: var(--mw-space-4);
+      }
+      .section-heading {
+        min-width: 0;
+      }
+      .section-eyebrow {
+        margin: 0 0 var(--mw-space-1);
+        color: var(--mw-primary);
+        font-size: var(--mw-font-size-xs);
+        font-weight: var(--mw-font-weight-semibold);
+        letter-spacing: var(--mw-letter-spacing-wide);
+        text-transform: uppercase;
+      }
+      .section-title {
+        margin: 0;
+        font-family: var(--mw-font-display);
+        font-size: var(--mw-font-size-2xl);
+        font-weight: var(--mw-font-weight-semibold);
+        color: var(--mw-text);
+      }
+      .chronicle-count {
+        margin: 0;
+        color: var(--mw-text-muted);
+        font-size: var(--mw-font-size-sm);
       }
       .chronicle-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr));
-        gap: 1rem;
+        grid-template-columns: repeat(auto-fill, minmax(min(19.5rem, 100%), 1fr));
+        gap: var(--mw-space-5);
+        align-items: stretch;
+      }
+      @media (max-width: 640px) {
+        .dashboard-sections {
+          gap: var(--mw-space-8);
+        }
+        .chronicle-grid {
+          gap: var(--mw-space-4);
+        }
       }
     `,
   ],

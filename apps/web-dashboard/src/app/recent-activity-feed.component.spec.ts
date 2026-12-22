@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import type { Memory } from '@memorywell/ts-lib-domain';
 import { RecentActivityFeedComponent } from './recent-activity-feed.component';
 
@@ -20,6 +21,7 @@ describe('RecentActivityFeedComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [RecentActivityFeedComponent],
+      providers: [provideRouter([])],
     }).compileComponents();
     fixture = TestBed.createComponent(RecentActivityFeedComponent);
     component = fixture.componentInstance;
@@ -45,14 +47,33 @@ describe('RecentActivityFeedComponent', () => {
       expect(fixture.nativeElement.textContent).toContain('No memories yet');
     });
 
-    it('renders memory alias, date, text, and milestone', () => {
+    it('renders memory text before contributor metadata and a readable date', () => {
       fixture.componentRef.setInput('memories', [memory]);
       fixture.detectChanges();
-      const text = fixture.nativeElement.textContent;
-      expect(text).toContain('Nana');
-      expect(text).toContain('2026-01-01');
-      expect(text).toContain('First steps');
-      expect(text).toContain('Toddler years');
+      const card = fixture.nativeElement.querySelector('mw-memory-card') as HTMLElement;
+      const text = card.querySelector('.mw-memory-card__text') as HTMLElement;
+      const author = card.querySelector('.mw-memory-card__author') as HTMLElement;
+      expect(text.textContent).toContain('First steps');
+      expect(author.textContent).toContain('Nana');
+      expect(card.textContent).toContain('Jan 1, 2026');
+      expect(card.textContent).not.toContain('2026-01-01');
+      expect(Boolean(text.compareDocumentPosition(author) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+        true,
+      );
+      expect(card.textContent).toContain('Toddler years');
+    });
+
+    it('shows Prompter and capture actions only when permitted', () => {
+      fixture.componentRef.setInput('memories', []);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain('Ask Prompter');
+      expect(fixture.nativeElement.querySelector('.mw-empty-actions a')).toBeNull();
+
+      fixture.componentRef.setInput('canPrompt', true);
+      fixture.componentRef.setInput('canContribute', true);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('Ask Prompter');
+      expect(fixture.nativeElement.querySelector('.mw-empty-actions a')).not.toBeNull();
     });
 
     it('hides the show more button when there is nothing more', () => {
