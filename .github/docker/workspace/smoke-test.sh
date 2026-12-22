@@ -4,6 +4,7 @@ set -euo pipefail
 node_major="$(node -p 'process.versions.node.split(".")[0]')"
 [[ "$node_major" == "24" ]] || { echo "Expected Node 24, got $(node --version)" >&2; exit 1; }
 command -v pnpm >/dev/null && pnpm --version >/dev/null
+python3 -c 'import subprocess; subprocess.run(["pnpm", "--version"], check=True, stdout=subprocess.DEVNULL)'
 command -v corepack >/dev/null
 
 dotnet_version="$(dotnet --version)"

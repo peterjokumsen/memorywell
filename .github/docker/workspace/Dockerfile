@@ -70,7 +70,7 @@ RUN set -eux \
     && ln -sf /usr/local/share/dotnet/dotnet /usr/local/bin/dotnet \
     && corepack enable \
     && rm -f /usr/bin/pnpm /usr/bin/pnpx \
-    && npm install -g "pnpm@${PNPM_VERSION}" --ignore-scripts \
+    && npm install -g --allow-scripts=pnpm "pnpm@${PNPM_VERSION}" \
     && npm install -g "azure-functions-core-tools@${FUNCTIONS_VERSION}" --ignore-scripts \
     && npm install -g "playwright@${PLAYWRIGHT_VERSION}" --ignore-scripts \
     && playwright install --with-deps chromium \
