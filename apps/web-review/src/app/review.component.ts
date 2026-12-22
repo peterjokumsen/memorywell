@@ -248,12 +248,9 @@ export class ReviewComponent implements OnInit {
     this.setBusy(flag.id, true);
     this.error.set(null);
     try {
-      await this.queue.applyAlias(flag, {
-        householdId: this.session.activeHouseholdId() ?? flag.householdId,
-        chronicleId: flag.chronicleId ?? this.session.activeChronicleId() ?? undefined,
-      });
+      const updated = await this.queue.applyAlias(flag);
       this.removeFlag(flag.id);
-      this.announce(`Alias applied for ${flag.authorAlias}.`);
+      this.announce(`Alias applied for ${updated.authorAlias || flag.authorAlias}.`);
     } catch (err) {
       this.error.set(
         toUserFacingMessage(err, 'We could not apply this alias change. Please try again.'),

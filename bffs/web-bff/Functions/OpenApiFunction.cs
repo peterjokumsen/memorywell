@@ -24,6 +24,7 @@ public static class OpenApiContract
     private const string HouseholdIdField = "householdId";
     private const string ChronicleIdField = "chronicleId";
     private const string StringType = "string";
+    private const string NoContentDescription = "No Content";
     private static readonly IReadOnlyList<(string Name, string[] Required)> Entities =
     [
         ("households", ["name"]),
@@ -91,7 +92,7 @@ public static class OpenApiContract
                     },
                     responses = Responses(("201", "Created")),
                 },
-                ["options"] = new { responses = Responses(("204", "No Content")) },
+                ["options"] = new { responses = Responses(("204", NoContentDescription)) },
             };
 
             var itemParameter = new[]
@@ -126,11 +127,36 @@ public static class OpenApiContract
                 ["delete"] = new
                 {
                     parameters = itemParameter,
-                    responses = Responses(("204", "No Content")),
+                    responses = Responses(("204", NoContentDescription)),
                 },
-                ["options"] = new { responses = Responses(("204", "No Content")) },
+                ["options"] = new { responses = Responses(("204", NoContentDescription)) },
             };
         }
+
+        paths["/api/review/alias/{flagId}/apply"] = new Dictionary<string, object>
+        {
+            ["post"] = new
+            {
+                parameters = new[]
+                {
+                    new
+                    {
+                        name = "flagId",
+                        @in = "path",
+                        required = true,
+                        schema = new { type = StringType },
+                    },
+                },
+                responses = Responses(
+                    ("200", "OK"),
+                    ("400", "Bad Request"),
+                    ("401", "Unauthorized"),
+                    ("403", "Forbidden"),
+                    ("404", "Not Found"),
+                    ("409", "Conflict")),
+            },
+            ["options"] = new { responses = Responses(("204", NoContentDescription)) },
+        };
 
         return JsonSerializer.Serialize(new
         {

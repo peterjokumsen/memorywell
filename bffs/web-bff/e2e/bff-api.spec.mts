@@ -76,6 +76,55 @@ test.describe('BFF CRUD API', () => {
     expect(disallowed.headers()['access-control-allow-origin']).toBeUndefined();
   });
 
+  test('applies an alias atomically through the review endpoint', async ({ request }) => {
+    const chronicleId = `alias-e2e-chronicle-${Date.now()}`;
+    const contributorResponse = await request.post('/api/contributors', {
+      data: {
+        householdId: 'household-e2e',
+        name: 'Auntie June',
+        displayAlias: { [chronicleId]: 'Auntie' },
+      },
+    });
+    expect(contributorResponse.status()).toBe(201);
+    const contributor = await contributorResponse.json();
+
+    const flagResponse = await request.post('/api/flags', {
+      data: {
+        householdId: 'household-e2e',
+        chronicleId,
+        contributorId: contributor.id,
+        type: 'alias',
+        status: 'pending',
+        requestedAlias: 'Aunt',
+        reason: 'Alias change requested',
+      },
+    });
+    expect(flagResponse.status()).toBe(201);
+    const flag = await flagResponse.json();
+
+    const applyResponse = await request.post(`/api/review/alias/${flag.id}/apply`);
+    expect(applyResponse.status()).toBe(200);
+    const updatedFlag = await applyResponse.json();
+    expect(updatedFlag.status).toBe('approved');
+    expect(updatedFlag.id).toBe(flag.id);
+
+    const contributorListResponse = await request.get(
+      `/api/contributors?householdId=household-e2e`,
+    );
+    const contributors = await contributorListResponse.json();
+    const updatedContributor = contributors.find(
+      (item: { id: string }) => item.id === contributor.id,
+    );
+    expect(updatedContributor.displayAlias[chronicleId]).toBe('Aunt');
+
+    const historyResponse = await request.get(`/api/alias-history?chronicleId=${chronicleId}`);
+    const histories = await historyResponse.json();
+    expect(histories).toHaveLength(1);
+    expect(histories[0].sourceFlagId).toBe(flag.id);
+    expect(histories[0].previousAlias).toBe('Auntie');
+    expect(histories[0].newAlias).toBe('Aunt');
+  });
+
   test('filters chronicles by household and serves the OpenAPI contract', async ({ request }) => {
     const createdResponse = await request.post('/api/chronicles', {
       data: { householdId: 'household-e2e', name: 'Mila' },

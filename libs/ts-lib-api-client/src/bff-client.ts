@@ -206,6 +206,14 @@ export class BffClient {
     return this.patch<ReviewFlag>('flags', id, { status });
   }
 
+  applyAlias(flagId: string): Promise<ReviewFlag> {
+    return apiJson<ReviewFlag>(
+      `/api/review/alias/${encodeURIComponent(flagId)}/apply`,
+      { method: 'POST' },
+      this.config,
+    );
+  }
+
   claimInvite(code: string, displayAlias: string): Promise<Invite> {
     return apiJson<Invite>(
       '/api/invites/claim',

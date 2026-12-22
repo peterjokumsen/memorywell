@@ -48,8 +48,10 @@ function checkBffRoutes(root: string): string[] {
   let match: RegExpExecArray | null;
   while ((match = routeRegex.exec(content)) !== null) {
     const route = match[1];
-    const pathPart = route.replace(/\/\{[^}]*\}/g, '');
-    if (!isKebabCaseRoute(pathPart)) {
+    const staticSegments = route
+      .split('/')
+      .filter((segment) => segment.length > 0 && !segment.startsWith('{'));
+    if (staticSegments.length === 0 || !staticSegments.every(isKebabCaseRoute)) {
       violations.push(`bffs/web-bff/Functions/BffFunctions.cs: Route "${route}" is not kebab-case`);
     }
   }

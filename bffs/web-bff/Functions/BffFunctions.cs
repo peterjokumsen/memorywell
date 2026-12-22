@@ -8,7 +8,10 @@ using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.WebBff.Functions;
 
-public sealed class BffFunctions(BffCrudService crudService, BffCorsPolicy corsPolicy)
+public sealed class BffFunctions(
+    BffCrudService crudService,
+    BffReviewService reviewService,
+    BffCorsPolicy corsPolicy)
 {
     [Function("households_collection")]
     public Task<HttpResponseData> HouseholdsCollection(
@@ -99,6 +102,29 @@ public sealed class BffFunctions(BffCrudService crudService, BffCorsPolicy corsP
     public Task<HttpResponseData> AliasHistoryItem(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", "put", "patch", "delete", "options", Route = "alias-history/{id}")] HttpRequestData request,
         CancellationToken cancellationToken) => Item("aliasHistory", request, cancellationToken);
+
+    [Function("review_alias_apply")]
+    public async Task<HttpResponseData> ReviewAliasApply(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", "options", Route = "review/alias/{flagId}/apply")] HttpRequestData request,
+        CancellationToken cancellationToken)
+    {
+        BffResult result;
+        if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+        {
+            result = new BffResult(204);
+        }
+        else
+        {
+            var segments = request.Url.AbsolutePath.TrimEnd('/').Split('/');
+            var flagId = Uri.UnescapeDataString(segments[^2]);
+            result = await reviewService.ApplyAliasAsync(
+                ParsePrincipal(request),
+                flagId,
+                cancellationToken);
+        }
+
+        return await WriteResultAsync(request, result, cancellationToken);
+    }
 
     private async Task<HttpResponseData> Collection(
         string entity,

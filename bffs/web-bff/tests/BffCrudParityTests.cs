@@ -279,6 +279,7 @@ public sealed class BffCrudParityTests
         Assert.Equal("3.0.0", spec["openapi"]?.Value<string>());
         Assert.NotNull(spec["paths"]?["/api/alias-history"]?["get"]);
         Assert.NotNull(spec["paths"]?["/api/households/{id}"]?["patch"]);
+        Assert.NotNull(spec["paths"]?["/api/review/alias/{flagId}/apply"]?["post"]);
         Assert.Equal(
             "#/components/schemas/Households",
             spec["paths"]?["/api/households"]?["post"]?["requestBody"]?["content"]?["application/json"]?["schema"]?["$ref"]?.Value<string>());
@@ -324,6 +325,17 @@ public sealed class InMemoryCosmosStore : IBffCosmosStore
             items[index] = (JObject)document.DeepClone();
         else
             items.Add((JObject)document.DeepClone());
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        CancellationToken cancellationToken)
+    {
+        if (Items.TryGetValue(entity, out var items))
+            items.RemoveAll(item => item["id"]?.Value<string>() == id);
         return Task.CompletedTask;
     }
 }

@@ -63,4 +63,28 @@ describe('findApiRouteViolations', () => {
       'bffs/web-bff/Functions/BffFunctions.cs: Route "aliasHistory" is not kebab-case',
     );
   });
+
+  it('accepts nested kebab-case routes with parameters', () => {
+    const root = makeTempDir();
+    mkdirSync(join(root, 'bffs/web-bff/Functions'), { recursive: true });
+    writeFileSync(
+      join(root, 'bffs/web-bff/Functions/BffFunctions.cs'),
+      'Route = "review/alias/{flagId}/apply"\n',
+    );
+
+    expect(findApiRouteViolations(root)).toEqual([]);
+  });
+
+  it('rejects nested routes containing a non-kebab-case segment', () => {
+    const root = makeTempDir();
+    mkdirSync(join(root, 'bffs/web-bff/Functions'), { recursive: true });
+    writeFileSync(
+      join(root, 'bffs/web-bff/Functions/BffFunctions.cs'),
+      'Route = "review/alias/{flagId}/applyAlias"\n',
+    );
+
+    expect(findApiRouteViolations(root)).toContain(
+      'bffs/web-bff/Functions/BffFunctions.cs: Route "review/alias/{flagId}/applyAlias" is not kebab-case',
+    );
+  });
 });

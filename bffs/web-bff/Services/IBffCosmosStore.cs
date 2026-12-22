@@ -21,4 +21,18 @@ public interface IBffCosmosStore
         string entity,
         JObject document,
         CancellationToken cancellationToken);
+
+    async Task DeleteAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        CancellationToken cancellationToken)
+    {
+        var existing = await FindAsync(entity, id, partitionKey, cancellationToken);
+        if (existing is null)
+            return;
+        existing["isDeleted"] = true;
+        existing["deletedAt"] = DateTimeOffset.UtcNow.ToString("O");
+        await UpsertAsync(entity, existing, cancellationToken);
+    }
 }

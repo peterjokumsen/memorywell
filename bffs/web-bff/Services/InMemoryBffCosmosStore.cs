@@ -58,4 +58,18 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
             return Task.CompletedTask;
         }
     }
+
+    public Task DeleteAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (_items.TryGetValue(entity, out var items))
+                items.RemoveAll(item => item["id"]?.Value<string>() == id);
+            return Task.CompletedTask;
+        }
+    }
 }

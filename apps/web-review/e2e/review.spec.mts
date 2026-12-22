@@ -18,6 +18,21 @@ const pendingMemoryFlag = {
   timestamp: '2026-12-01T10:00:00.000Z',
 };
 
+const pendingAliasFlag = {
+  id: 'alias-1',
+  type: 'alias',
+  status: 'pending',
+  reason: 'Alias change requested',
+  score: 0.4,
+  authorAlias: 'Auntie',
+  contentPreview: 'Auntie → Aunt',
+  requestedAlias: 'Aunt',
+  contributorId: 'contributor-1',
+  chronicleId: 'chronicle-1',
+  householdId: 'household-1',
+  timestamp: '2026-12-01T10:00:00.000Z',
+};
+
 test.describe('review queue', () => {
   async function openReview(page: Page) {
     await stubSession(page);
@@ -74,6 +89,38 @@ test.describe('review queue', () => {
     await expect(
       page.getByRole('button', { name: 'Approve memory flag from Grandma June' }),
     ).toBeVisible();
+  });
+
+  test('applying an alias uses the single review endpoint and clears the queue', async ({
+    page,
+  }) => {
+    let applyUrl: string | undefined;
+    await page.route('**/api/flags**', (route) => route.fulfill({ json: [pendingAliasFlag] }));
+    await page.route('**/api/review/alias/**', (route) => {
+      applyUrl = route.request().url();
+      return route.fulfill({ json: { ...pendingAliasFlag, status: 'approved' } });
+    });
+    await openReview(page);
+
+    await page.getByRole('button', { name: 'Apply alias Aunt for Auntie' }).click();
+
+    await expect(page.getByText('All clear')).toBeVisible();
+    expect(applyUrl).toContain('/api/review/alias/alias-1/apply');
+  });
+
+  test('failed alias apply shows a friendly error and keeps the card', async ({ page }) => {
+    await page.route('**/api/flags**', (route) => route.fulfill({ json: [pendingAliasFlag] }));
+    await page.route('**/api/review/alias/**', (route) =>
+      route.fulfill({ status: 500, json: { error: 'Apply failed' } }),
+    );
+    await openReview(page);
+
+    await page.getByRole('button', { name: 'Apply alias Aunt for Auntie' }).click();
+
+    const banner = page.locator('.mw-banner--error');
+    await expect(banner).toContainText('We could not apply this alias change. Please try again.');
+    await expectNoTechnicalErrorDetails(banner);
+    await expect(page.getByRole('button', { name: 'Apply alias Aunt for Auntie' })).toBeVisible();
   });
 
   test('review layout does not overflow at 320px', async ({ page }) => {

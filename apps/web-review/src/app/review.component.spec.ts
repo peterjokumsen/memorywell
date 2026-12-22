@@ -246,12 +246,11 @@ describe('ReviewComponent', () => {
   describe('alias actions', () => {
     it('delegates an apply to the queue service, removes the card and announces it', async () => {
       component.flags.set([aliasFlag]);
-      const apply = vi.spyOn(queue, 'applyAlias').mockResolvedValue();
+      const apply = vi
+        .spyOn(queue, 'applyAlias')
+        .mockResolvedValue({ ...aliasFlag, status: 'approved' } as ReviewFlag);
       await component.applyAlias(component.flags()[0]);
-      expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: 'f2' }), {
-        householdId: 'hh-1',
-        chronicleId: 'chron-1',
-      });
+      expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: 'f2' }));
       expect(component.flags()).toHaveLength(0);
       expect(component.announcement()).toContain('Alias applied');
     });
@@ -259,11 +258,11 @@ describe('ReviewComponent', () => {
     it('keeps the card and shows the service error when an apply fails', async () => {
       component.flags.set([aliasFlag]);
       vi.spyOn(queue, 'applyAlias').mockRejectedValue(
-        new UserFacingError('We could not apply this alias change. No changes were kept.'),
+        new UserFacingError('We could not apply this alias change. Please try again.'),
       );
       await component.applyAlias(component.flags()[0]);
       expect(component.flags()).toHaveLength(1);
-      expect(component.error()).toContain('No changes were kept');
+      expect(component.error()).toBe('We could not apply this alias change. Please try again.');
     });
 
     it('uses a friendly fallback when apply fails with an unknown error', async () => {
