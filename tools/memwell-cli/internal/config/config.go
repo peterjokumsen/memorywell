@@ -237,6 +237,12 @@ func (c Config) ValidateRegistry() error {
 	return nil
 }
 
+// PostgresServerName is the derived Flexible Server name used by provisioning
+// and backup verification.
+func (c Config) PostgresServerName() string {
+	return fmt.Sprintf("pg-%s-%s", c.BaseName, c.Environment)
+}
+
 // ValidateBaseName checks the name used to build resource names and URLs.
 func (c Config) ValidateBaseName() error {
 	if c.BaseName == "" {
