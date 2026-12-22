@@ -91,7 +91,11 @@ primitives so families see clear next steps instead of blank panels:
   capture action is hidden.
 - Dashboard onboarding, timeline empty/no-match, review all-clear, admin card
   empties and unavailable remotes all use these primitives with accessible
-  focus and responsive/dark-mode styling.
+  focus and responsive/dark-mode styling. A failed household recent-activity
+  request renders a retryable error in the activity area instead of the
+  legitimate "No memories yet" empty state, and dashboard create/review actions
+  stay limited to permitted roles (Capture Memory/Prompter require contribution
+  access; household/chronicle creation and review require an Owner).
 
 For the original concept and early ideas, see
 [`INITIAL_IDEA.md`](INITIAL_IDEA.md).

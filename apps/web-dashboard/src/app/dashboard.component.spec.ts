@@ -132,6 +132,50 @@ describe('DashboardComponent', () => {
     expect(fixture.nativeElement.textContent).not.toContain('Pending reviews');
   });
 
+  it('respects role permissions for dashboard actions', async () => {
+    session.setHouseholds([household]);
+    session.setChronicles([chronicle]);
+
+    auth.setCurrentRole('Observer');
+    render();
+    let text = fixture.nativeElement.textContent as string;
+    expect(text).not.toContain('Capture Memory');
+    expect(text).not.toContain('New household');
+    expect(text).not.toContain('New chronicle');
+    expect(fixture.nativeElement.textContent).not.toContain('Ask Prompter');
+
+    auth.setCurrentRole('Full Contributor');
+    fixture.detectChanges();
+    text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Capture Memory');
+    expect(text).toContain('Ask Prompter');
+    expect(text).not.toContain('New household');
+    expect(text).not.toContain('New chronicle');
+  });
+
+  it('renders the recent activity error with retry when memory loading fails', async () => {
+    session.setHouseholds([household]);
+    overview.load.mockResolvedValue({
+      chronicles: [chronicle],
+      pendingReviews: 0,
+      memories: [],
+      memoriesUnavailable: true,
+    });
+    await component.store.loadHousehold('h1');
+    const retry = vi.spyOn(component.store, 'reloadActivity').mockResolvedValue();
+
+    render();
+
+    const activity = fixture.nativeElement.querySelector('mw-recent-activity-feed') as HTMLElement;
+    expect(activity.querySelector('.mw-error-state')?.textContent).toContain(
+      'Recent activity unavailable',
+    );
+    expect(activity.querySelector('.mw-empty-state')).toBeNull();
+    expect(activity.querySelector('.mw-error-state[role="alert"]')).not.toBeNull();
+    (activity.querySelector('.mw-error-state button') as HTMLButtonElement).click();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
   it('renders the no-households empty state with inline create action', () => {
     render();
 

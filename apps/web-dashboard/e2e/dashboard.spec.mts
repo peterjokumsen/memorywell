@@ -1,4 +1,6 @@
 import {
+  FULL_CONTRIBUTOR_PRINCIPAL,
+  OBSERVER_PRINCIPAL,
   expectNoHorizontalPageOverflow,
   expectNoTechnicalErrorDetails,
   mockBff,
@@ -100,6 +102,64 @@ test.describe('dashboard', () => {
       'Something went wrong on our end. Please try again in a moment.',
     );
     await expectNoTechnicalErrorDetails(banner);
+  });
+
+  test('failed household memories show an error with retry instead of an empty state', async ({
+    page,
+  }) => {
+    await stubSession(page);
+    await mockBff(page);
+    let failMemories = true;
+    await page.route('**/api/memories**', (route) => {
+      if (route.request().method() === 'GET' && failMemories) {
+        failMemories = false;
+        return route.fulfill({ status: 503, json: { error: 'Simulated failure' } });
+      }
+      return route.fallback();
+    });
+    await openAppFromShell(page, 'Dashboard');
+
+    const activity = page.locator('mw-recent-activity-feed');
+    const errorState = activity.locator('.mw-error-state');
+    await expect(errorState).toContainText('Recent activity unavailable');
+    await expect(errorState).toHaveAttribute('role', 'alert');
+    await expect(activity.locator('.mw-empty-state')).toHaveCount(0);
+    await expect(activity.getByText('No memories yet')).toHaveCount(0);
+    await expectNoTechnicalErrorDetails(errorState);
+
+    await activity.getByRole('button', { name: 'Try again' }).click();
+
+    await expect(page.getByText('First day at the lake')).toBeVisible();
+    await expect(activity.locator('.mw-error-state')).toHaveCount(0);
+  });
+
+  test('observer sees read-only dashboard actions without capture or admin creation', async ({
+    page,
+  }) => {
+    await stubSession(page, OBSERVER_PRINCIPAL);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Capture Memory' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'New household' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'New chronicle' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Ask Prompter' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'View Timeline' })).toBeVisible();
+  });
+
+  test('full contributor can capture and prompt but cannot manage the household', async ({
+    page,
+  }) => {
+    await stubSession(page, FULL_CONTRIBUTOR_PRINCIPAL);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+
+    await expect(page.getByRole('link', { name: 'Capture Memory' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Ask Prompter' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'New household' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'New chronicle' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /Pending reviews/ })).toHaveCount(0);
   });
 
   test('dashboard layout does not overflow at 320px', async ({ page }) => {

@@ -85,7 +85,19 @@ describe('HouseholdOverviewService', () => {
     expect(result.pendingReviews).toBe(0);
   });
 
-  it('falls back to an empty memory list when the household memory request fails', async () => {
+  it('distinguishes successful empty memories from a failed memory request', async () => {
+    api.listChronicles.mockResolvedValue([chronicle]);
+    api.listFlags.mockResolvedValue([]);
+    api.listMemoriesByHousehold.mockResolvedValue([]);
+
+    const result = await service.load('h1', true);
+
+    expect(result.memories).toEqual([]);
+    expect(result.memoriesUnavailable).toBeUndefined();
+    expect(api.listMemoriesByHousehold).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks memories unavailable instead of empty when the single household request fails', async () => {
     api.listChronicles.mockResolvedValue([chronicle, chronicle2]);
     api.listFlags.mockResolvedValue([]);
     api.listMemoriesByHousehold.mockRejectedValue(new Error('boom'));
@@ -93,6 +105,10 @@ describe('HouseholdOverviewService', () => {
     const result = await service.load('h1', true);
 
     expect(result.memories).toEqual([]);
+    expect(result.memoriesUnavailable).toBe(true);
     expect(result.chronicles).toEqual([chronicle, chronicle2]);
+    expect(api.listMemoriesByHousehold).toHaveBeenCalledTimes(1);
+    expect(api.listMemoriesByHousehold).toHaveBeenCalledWith('h1', { limit: 20 });
+    expect(api.listMemories).not.toHaveBeenCalled();
   });
 });

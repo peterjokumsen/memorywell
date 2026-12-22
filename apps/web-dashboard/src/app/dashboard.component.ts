@@ -55,15 +55,17 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
           Pending reviews ({{ store.pendingReviews() }})
         </a>
       }
-      <button
-        mat-stroked-button
-        type="button"
-        [disabled]="store.busy()"
-        (click)="store.createHousehold()"
-      >
-        New household
-      </button>
-      @if (store.activeHouseholdId()) {
+      @if (store.isOwner()) {
+        <button
+          mat-stroked-button
+          type="button"
+          [disabled]="store.busy()"
+          (click)="store.createHousehold()"
+        >
+          New household
+        </button>
+      }
+      @if (store.isOwner() && store.activeHouseholdId()) {
         <button
           mat-stroked-button
           type="button"
@@ -73,7 +75,9 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
           New chronicle
         </button>
       }
-      <a mat-flat-button color="primary" routerLink="/capture">Capture Memory</a>
+      @if (store.canContribute()) {
+        <a mat-flat-button color="primary" routerLink="/capture">Capture Memory</a>
+      }
     </mw-page-header>
 
     <mw-status-banner [message]="store.feedback().message" [tone]="store.feedback().tone" />
@@ -92,16 +96,18 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
         title="No households yet"
         description="Create a household to start your first family chronicle."
       >
-        <button
-          mat-flat-button
-          color="primary"
-          type="button"
-          [disabled]="store.busy()"
-          (click)="store.createHousehold()"
-        >
-          Create household
-        </button>
-        <a mat-stroked-button routerLink="/admin">Open Admin</a>
+        @if (store.isOwner()) {
+          <button
+            mat-flat-button
+            color="primary"
+            type="button"
+            [disabled]="store.busy()"
+            (click)="store.createHousehold()"
+          >
+            Create household
+          </button>
+          <a mat-stroked-button routerLink="/admin">Open Admin</a>
+        }
       </mw-empty-state>
     } @else {
       <div class="overview-layout">
@@ -111,22 +117,25 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
               title="No chronicles yet"
               description="Create a chronicle for this household to start capturing memories."
             >
-              <button
-                mat-flat-button
-                color="primary"
-                type="button"
-                [disabled]="store.busy()"
-                (click)="store.createChronicle()"
-              >
-                Create chronicle
-              </button>
-              <a mat-stroked-button routerLink="/admin">Open Admin</a>
+              @if (store.isOwner()) {
+                <button
+                  mat-flat-button
+                  color="primary"
+                  type="button"
+                  [disabled]="store.busy()"
+                  (click)="store.createChronicle()"
+                >
+                  Create chronicle
+                </button>
+                <a mat-stroked-button routerLink="/admin">Open Admin</a>
+              }
             </mw-empty-state>
           } @else {
             <div class="chronicle-grid">
               @for (chronicle of store.chronicles(); track chronicle.id) {
                 <mw-chronicle-card
                   [chronicle]="chronicle"
+                  [canPrompt]="store.canContribute()"
                   (selectChronicle)="store.selectChronicle($event)"
                 />
               }
@@ -137,8 +146,10 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
         <mw-recent-activity-feed
           [memories]="store.recentMemories()"
           [loading]="store.loadingActivity()"
+          [error]="store.activityError()"
           [hasMore]="store.hasMore()"
           [canManagePrivacy]="store.canManagePrivacy()"
+          (retry)="store.reloadActivity()"
           (showMore)="store.showMore()"
           (togglePrivacy)="store.toggleMemoryPrivacy($event)"
         />
