@@ -315,4 +315,29 @@ describe('DashboardStore', () => {
 
     expect(store.recentMemories().map((item) => item.id)).toEqual(['m1']);
   });
+
+  it('reports household load failures and supports retrying recent activity', async () => {
+    overview.load.mockRejectedValueOnce(new Error('boom'));
+    const failed = await store.loadHousehold('h1');
+    expect(failed).toBe(false);
+    expect(store.feedback().tone).toBe('error');
+    expect(store.feedback().message).toBe('We could not load this household. Please try again.');
+
+    session.setHouseholds([household]);
+    overview.load.mockResolvedValue({
+      chronicles: [chronicle],
+      pendingReviews: 0,
+      memories: [memory],
+    });
+    await store.reloadActivity();
+    expect(overview.load).toHaveBeenLastCalledWith('h1', true);
+    expect(store.recentMemories()).toEqual([memory]);
+
+    store.selectChronicle('c1');
+    expect(session.activeChronicleId()).toBe('c1');
+
+    session.selectHousehold(null);
+    await store.reloadActivity();
+    expect(overview.load).toHaveBeenCalledTimes(2);
+  });
 });

@@ -170,4 +170,23 @@ describe('TimelineComponent', () => {
     expect(element.querySelector('.mw-empty-state')).toBeNull();
     expect(element.querySelector('mw-error-state button')).not.toBeNull();
   });
+
+  it('renders the empty chronicle state with a permitted capture action and retries errors', async () => {
+    vi.spyOn(defaultBffClient, 'listMemories').mockRejectedValueOnce(new Error('boom'));
+    const fixture = TestBed.createComponent(TimelineComponent);
+    const auth = TestBed.inject(AuthService);
+    auth.setCurrentRole('Owner');
+    TestBed.inject(SessionContextService).selectChronicle('c1');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('mw-error-state')).not.toBeNull();
+    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValueOnce([]);
+    (element.querySelector('mw-error-state button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(element.textContent).toContain('No memories found');
+    expect(element.textContent).toContain('Capture a memory');
+  });
 });

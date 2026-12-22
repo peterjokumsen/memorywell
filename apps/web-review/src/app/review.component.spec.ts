@@ -366,4 +366,32 @@ describe('ReviewComponent', () => {
       expect(update).toHaveBeenCalledWith('f1', 'approved');
     });
   });
+
+  describe('state rendering', () => {
+    it('renders a distinct load error state and retries loading', async () => {
+      const listFlags = vi
+        .spyOn(defaultBffClient, 'listFlags')
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockResolvedValue([]);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const element = fixture.nativeElement as HTMLElement;
+      expect(element.querySelector('mw-error-state')?.textContent).toContain(
+        'Review queue unavailable',
+      );
+      const retry = element.querySelector('mw-error-state button') as HTMLButtonElement;
+      retry.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(element.textContent).toContain('All clear');
+      const refresh = Array.from(element.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === 'Refresh queue',
+      ) as HTMLButtonElement;
+      const callsBeforeRefresh = listFlags.mock.calls.length;
+      refresh.click();
+      await fixture.whenStable();
+      expect(listFlags.mock.calls.length).toBeGreaterThan(callsBeforeRefresh);
+    });
+  });
 });
