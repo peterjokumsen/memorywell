@@ -30,6 +30,9 @@ ADD --chmod=755 https://github.com/Azure/bicep/releases/download/v0.48.1/bicep-l
 COPY --from=dotnet-sdk /usr/share/dotnet /usr/local/share/dotnet
 COPY --from=go-toolchain /usr/local/go /usr/local/go
 
+# Keep lifecycle scripts disabled for npm install, then run pnpm's pinned
+# installer explicitly so the shebang-less placeholder is replaced by the
+# native executable that Python subprocesses can exec directly.
 RUN set -eux \
     && mkdir -p /etc/apt/keyrings /usr/local/bin /ms-playwright /workspace \
     && apt-get update \
@@ -70,7 +73,8 @@ RUN set -eux \
     && ln -sf /usr/local/share/dotnet/dotnet /usr/local/bin/dotnet \
     && corepack enable \
     && rm -f /usr/bin/pnpm /usr/bin/pnpx \
-    && npm install -g --allow-scripts=pnpm "pnpm@${PNPM_VERSION}" \
+    && npm install -g "pnpm@${PNPM_VERSION}" --ignore-scripts \
+    && node /usr/lib/node_modules/pnpm/install.js \
     && npm install -g "azure-functions-core-tools@${FUNCTIONS_VERSION}" --ignore-scripts \
     && npm install -g "playwright@${PLAYWRIGHT_VERSION}" --ignore-scripts \
     && playwright install --with-deps chromium \
