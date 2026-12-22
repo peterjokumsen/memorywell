@@ -118,7 +118,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
-  margin-bottom: 0.85rem;
+  min-width: 0;
+  margin: 0 0 0.85rem;
+  padding: 0;
+  border: 0;
 
   .reset-button.is-active,
   .reset-button[aria-pressed='true'] {
@@ -243,15 +246,11 @@
 }
 
 .matrix-scroll {
+  display: block;
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--report-border);
   border-radius: 10px;
-
-  &:focus-visible {
-    outline: 3px solid var(--report-primary);
-    outline-offset: 2px;
-  }
 }
 
 .matrix-table {

@@ -229,7 +229,7 @@ Gallery behavior:
   legacy manifests without expected coverage default to Gallery. Matrix groups
   by platform/application, rows by state and columns by declared devices from
   the manifest/expected metadata (no hardcoded device list), shows a theme chip
-  for each row, and horizontally scrolls in a keyboard-focusable region. Each
+  for each row, and horizontally scrolls with focusable actual-entry cell buttons. Each
   cell displays its status and actual-entry cells open the exact screenshot
   viewer entry. Missing (`expected-missing`), failed capture, not-run,
   not-applicable, unsupported, unknown, removed and not-present cells remain

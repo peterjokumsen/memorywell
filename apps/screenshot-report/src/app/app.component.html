@@ -217,7 +217,7 @@
     </section>
   } @else {
     <section class="filters" aria-label="Screenshot filters">
-      <div class="view-switcher" role="group" aria-label="Report view">
+      <fieldset class="view-switcher" aria-label="Report view">
         @for (view of reportViews; track view) {
           <button
             type="button"
@@ -230,7 +230,7 @@
             {{ viewLabel(view) }}
           </button>
         }
-      </div>
+      </fieldset>
       <div class="filter-grid">
         <label class="filter-field">
           <span>Platform</span>
@@ -385,11 +385,9 @@
                 <h2>{{ group.app }}</h2>
                 <span class="platform-chip">{{ group.platform }}</span>
               </header>
-              <div
+              <section
                 class="matrix-scroll"
-                tabindex="0"
-                role="region"
-                [attr.aria-label]="'Scrollable comparison matrix for ' + group.app"
+                [attr.aria-label]="'Comparison matrix for ' + group.app"
               >
                 <table class="matrix-table">
                   <caption class="matrix-caption">
@@ -443,7 +441,7 @@
                     }
                   </tbody>
                 </table>
-              </div>
+              </section>
             </section>
           }
         </div>

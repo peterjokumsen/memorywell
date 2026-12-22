@@ -905,9 +905,9 @@ describe('AppComponent viewer', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(fixture.componentInstance.reportView()).toBe('matrix');
     const matrixScroll = element.querySelector<HTMLElement>('.matrix-scroll');
-    expect(matrixScroll?.getAttribute('tabindex')).toBe('0');
-    expect(matrixScroll?.getAttribute('role')).toBe('region');
+    expect(matrixScroll?.tagName).toBe('SECTION');
     expect(matrixScroll?.getAttribute('aria-label')).toContain('web-dashboard');
+    expect(element.querySelectorAll('button.matrix-cell').length).toBeGreaterThan(0);
     const headers = Array.from(element.querySelectorAll('.matrix-table thead th')).map((header) =>
       header.textContent?.trim(),
     );
