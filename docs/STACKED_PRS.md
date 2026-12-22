@@ -93,57 +93,59 @@ sets, and coverage configurations are preserved.
   relaxed thresholds to hide findings. Existing debt remains tracked by
   #212/#123.
 
-### Owner-only SonarCloud configuration to verify
+### Owner-only SonarCloud configuration
 
-Repository code cannot change these; the owner must confirm them:
+Repository code cannot change these; the owner manages them:
 
 - The SonarCloud project is bound to GitHub with pull request decoration
-  enabled and the quality gate applies to New Code (zero new actionable issues,
-  100% of new security hotspots reviewed, and the agreed new-code coverage
-  condition). Do not weaken existing conditions.
+  enabled and the quality gate applies to New Code. The quality gate is
+  configured to fail when new issues are greater than zero (alongside the New
+  Security Hotspots and coverage conditions). Do not weaken these conditions.
 - On the first stacked child PR, confirm the SonarCloud app result/decoration
-  appears with the cumulative `main` base (the Actions job is also named
-  `SonarCloud analysis`, so inspect the SonarCloud app output when the ruleset
-  is pinned to it). If the plan or binding prevents attribution/decoration,
-  the job still fails closed; the owner must resolve the SonarCloud
-  configuration or document a supported cumulative validation path.
-- Secretless analysis is enabled for the organization and, if the required
-  check is pinned to the SonarCloud app, that check continues to post.
+  appears with the cumulative `main` base. If the plan or binding prevents
+  attribution/decoration, the job still fails closed; the owner must resolve
+  the SonarCloud configuration or document a supported cumulative validation
+  path.
+- Secretless analysis is enabled for the organization and the SonarCloud app
+  posts the `SonarCloud Code Analysis` check.
 
 ## Required checks and ruleset configuration
 
-Inspected on 2026-12-22 via the GitHub API:
+Checked on 2026-12-22 via the GitHub API after the owner updates:
 
-- Active repository ruleset `main` targets the default branch only. It enforces
-  deletion/non-fast-forward/linear-history restrictions, a pull request
-  (0 required approvals, code-owner review off, extra approval for
-  unattributed changes, squash/rebase merge methods), one required status check
-  named `SonarCloud analysis` with integration id `15368` (the GitHub Actions
-  app, so it currently matches the workflow job rather than a separate
-  SonarCloud app check), and `code_quality` at warning severity. Classic branch
-  protection on `main` returns 404 (not separately configured).
-- The ruleset does not currently require the GitHub Actions CI check names,
-  and it does not protect `feat/**`, `fix/**`, or `chore/*` parent branches.
-  The CI check names are: `Lint & formatting`, `Tests (dotnet)`,
-  `.NET formatting`, `Tests (web)`, `Tests (agnostic libs)`, `Tests (tools)`,
+- Active ruleset `main` (`id: 24874931`) targets the default branch only. It
+  enforces deletion/non-fast-forward/linear-history restrictions, a pull
+  request (0 required approvals, code-owner review off, extra approval for
+  unattributed changes, squash/rebase merge methods), required status check
+  `SonarCloud Code Analysis` from integration id `12526` (the SonarCloud app),
+  and `code_quality` at `all` severity. Classic branch protection on `main`
+  returns 404 (not separately configured).
+- Active ruleset `stacked` (`id: 30193796`) targets all non-main branches
+  (`refs/heads/main` excluded) with no rules. The owner deliberately emptied
+  it after required-status-check/code-quality rules blocked direct pushes and
+  `--force-with-lease` rebases on mutable stack branches. Consequently merges
+  into non-main stack parents are not gated by rulesets; CI still runs on
+  `pull_request` targets for `feat/**`, `fix/**`, and `chore/*`, and humans
+  must verify required checks before merging stacked PRs (agents never merge).
+- Neither ruleset currently requires the other GitHub Actions CI checks. Those
+  check names are: `Lint & formatting`, `Tests (dotnet)`, `.NET formatting`,
+  `Tests (web)`, `Tests (agnostic libs)`, `Tests (tools)`,
   `IaC build (bicep)`, `Shell scripts`, `Conformance (boundaries & tags)`,
   `Docs (duplication)`, and `SonarCloud analysis`.
 
-Owner-only changes (require explicit owner approval; agents must not weaken
-gates or silently change repository settings):
+Owner-only configuration guidance (owner approval required; agents must not
+weaken gates or silently change repository settings):
 
-- Keep the existing `main` ruleset intact and add the CI workflow checks above
-  as required checks where desired.
-- Confirm whether the required `SonarCloud analysis` entry should match the
-  GitHub Actions workflow job (`integration_id 15368`) or be pinned to the
-  SonarCloud app check instead. Because the current integration id belongs to
-  GitHub Actions, the `sonar` job satisfies the required check even though
-  fork PRs skip it; treat that as an owner decision and do not rely on a
-  skipped job as Sonar evidence for forks.
-- If child PRs should be protected before merging into stack parents, add a
-  ruleset for `feat/**`, `fix/**`, and `chore/*` requiring the same CI checks
-  and `SonarCloud analysis`. Until then, humans must review and require those
-  checks before merging stacked PRs; agents never merge.
+- Keep the existing `main` ruleset intact. Optionally add the other CI workflow
+  checks above as required checks on `main` if those gates should block merges
+  too.
+- Do not add required status checks or `code_quality` rules to the all-non-main
+  ruleset: targeted refs cannot receive rebased/force-with-lease updates until
+  the new commit already has the required checks. Any non-main branch
+  enforcement needs a design that keeps stack branch updates pushable.
+- Reconfirm the first stacked child PR's SonarCloud app decoration/attribution
+  and the New Code quality-gate outcome before relying on the stack workflow,
+  since repository code cannot provision or verify SonarCloud settings.
 - Any change to rulesets, environments, secrets, app permissions, or workflow
   privileges is owner-approved and documented in the PR. Deployment, release,
   teardown, and privileged token workflows are not triggered directly by stack
