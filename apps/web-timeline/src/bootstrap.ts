@@ -1,6 +1,7 @@
 import { ApplicationConfig, Component, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { provideRouter, RouterOutlet } from '@angular/router';
+import { initBrowserTelemetry } from '@memorywell/web-lib-auth';
 import { routes } from './app/remote.routes';
 
 @Component({
@@ -15,4 +16,5 @@ const config: ApplicationConfig = {
   providers: [provideBrowserGlobalErrorListeners(), provideRouter(routes)],
 };
 
+initBrowserTelemetry('web-timeline');
 bootstrapApplication(RemoteRoot, config).catch((err) => console.error(err));

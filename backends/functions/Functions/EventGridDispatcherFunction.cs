@@ -53,8 +53,6 @@ public sealed class EventGridDispatcherFunction(
 
             if (validationCode is not null)
             {
-                if (logger.IsEnabled(LogLevel.Information))
-                    logger.LogInformation("Event Grid validation request received: {ValidationCode}", validationCode);
                 var validation = request.CreateResponse(HttpStatusCode.OK);
                 validation.Headers.Add("Content-Type", "application/json");
                 await validation.WriteStringAsync(

@@ -15,7 +15,10 @@ public sealed class ServiceBusTranscriptionFunction(ILogger<ServiceBusTranscript
     {
         var body = Encoding.UTF8.GetString(message.Body);
         if (logger.IsEnabled(LogLevel.Information))
-            logger.LogInformation("transcription job received: {Body}", body);
+            logger.LogInformation(
+                "transcription job received: message_id={MessageId} bytes={BodyLength}",
+                message.MessageId,
+                body.Length);
         JsonDocument payload;
         try
         {
@@ -31,9 +34,8 @@ public sealed class ServiceBusTranscriptionFunction(ILogger<ServiceBusTranscript
         {
             var root = payload.RootElement;
             var memoryId = root.TryGetProperty("memory_id", out var id) ? id.ToString() : null;
-            var blobUrl = root.TryGetProperty("blob_url", out var url) ? url.ToString() : null;
             if (logger.IsEnabled(LogLevel.Information))
-                logger.LogInformation("transcribing memory {MemoryId} from {BlobUrl}", memoryId, blobUrl);
+                logger.LogInformation("transcribing memory {MemoryId}", memoryId);
         }
 
         if (body.Trim() == "fail")

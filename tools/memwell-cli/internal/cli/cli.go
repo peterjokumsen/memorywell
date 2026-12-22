@@ -173,6 +173,8 @@ func validateCommand(ctx context.Context, rc *RunContext, args []string) int {
 		return validate.RunBicep(ctx, opts)
 	case "resources":
 		return validate.RunResources(ctx, opts)
+	case "telemetry":
+		return validate.RunTelemetry(ctx, opts)
 	default:
 		rc.Logger.Error("Unknown validate target: " + target)
 		return 2
@@ -462,7 +464,7 @@ Commands:
   cost            Report month-to-date Azure cost (--days N)
   clear-cache     Remove provision/publish caches (all|provision|publish)
   generate-env    Generate .env from .env.example
-  validate        Compile Bicep or probe resources (bicep|resources)
+  validate        Compile Bicep or probe resources/telemetry (bicep|resources|telemetry)
   teardown        Delete the environment resource group (--purge-vault, --shared)
   publish         Publish artifacts (all|containers|functions|bff|web)
   workspace-release publish  Create tags and GitHub Releases after merge

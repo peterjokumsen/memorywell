@@ -55,7 +55,11 @@ module storage './modules/storage.bicep' = {
 module monitoring './modules/monitor.bicep' = {
   name: '${deployment().name}-monitoring'
   scope: rg
-  params: { inputs: inputs }
+  params: {
+    inputs: inputs
+    dailyIngestionCapGb: 1
+    retentionInDays: environment == 'dev' ? 30 : 90
+  }
 }
 
 module appInsights './modules/appinsights.bicep' = {
@@ -83,3 +87,4 @@ output monitorWorkspaceId string = monitoring.outputs.workspaceId
 output monitorApiVersion string = monitoring.outputs.apiVersion
 output appInsightsConnectionString string = appInsights.outputs.connectionString
 output appInsightsId string = appInsights.outputs.id
+output workbookId string = workbook.outputs.id

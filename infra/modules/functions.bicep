@@ -38,6 +38,14 @@ var baseAppSettings = [
   { name: 'ServiceBusConnection__credential', value: 'managedidentity' }
   { name: 'ServiceBusConnection__clientId', value: identityClientId }
   { name: 'AZURE_CLIENT_ID', value: identityClientId }
+  { name: 'OTEL_SERVICE_NAME', value: 'memorywell-functions' }
+  { name: 'DEPLOYMENT_ENVIRONMENT', value: inputs.global.environment }
+  { name: 'OTEL_TRACES_SAMPLER_ARG', value: inputs.global.environment == 'dev' ? '1.0' : '0.25' }
+  {
+    name: 'Logging__LogLevel__Default'
+    value: inputs.global.environment == 'dev' ? 'Information' : 'Warning'
+  }
+  { name: 'Logging__LogLevel__MemoryWell', value: 'Information' }
   { name: 'EVENT_GRID_DOMAIN_ENDPOINT', value: eventGridDomainEndpoint }
   { name: 'CORS_ALLOWED_ORIGINS', value: corsAllowedOrigins }
   {

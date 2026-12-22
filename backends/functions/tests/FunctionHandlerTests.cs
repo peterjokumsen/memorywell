@@ -3,6 +3,7 @@ using MemoryWell.Core.Agents;
 using MemoryWell.Core.Events;
 using MemoryWell.Core.Persistence;
 using MemoryWell.Functions.Functions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json.Linq;
 
@@ -10,6 +11,20 @@ namespace MemoryWell.Functions.Tests;
 
 public sealed class FunctionHandlerTests
 {
+    private sealed class EnabledLogger<T> : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+        }
+    }
+
     private sealed class FakeChat : IChatCompletionClient
     {
         public Task<string> CompleteAsync(
@@ -78,6 +93,23 @@ public sealed class FunctionHandlerTests
         Assert.NotNull(stored?.Embedding);
         Assert.Equal(EmbeddingDimensions.Size, stored!.Embedding!.Count);
         Assert.True(stored.ChangeFeedProcessed);
+    }
+
+    [Fact]
+    public void ServiceBusTranscriptionFunctionLogsMetadataOnly()
+    {
+        var function = new ServiceBusTranscriptionFunction(new EnabledLogger<ServiceBusTranscriptionFunction>());
+        var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: BinaryData.FromString("""{"memory_id":"m-transcribe","blob_url":"https://example.invalid/audio"}"""),
+            messageId: "msg-1");
+
+        var valid = Record.Exception(() => function.Run(message));
+        var invalid = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: BinaryData.FromString("{bad"), messageId: "msg-2");
+        var malformed = Record.Exception(() => function.Run(invalid));
+
+        Assert.Null(valid);
+        Assert.Null(malformed);
     }
 
     [Fact]

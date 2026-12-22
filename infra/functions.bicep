@@ -100,3 +100,4 @@ output functionAppFqdn string = coreFunctions.outputs.defaultHostname
 output eventHandlerBaseUrl string = coreFunctions.outputs.eventHandlerBaseUrl
 output bffFunctionAppName string = bffFunction.outputs.appName
 output bffFunctionAppFqdn string = bffFunction.outputs.defaultHostname
+output dlqAlertId string = dlqAlert.outputs.id

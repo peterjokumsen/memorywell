@@ -9,8 +9,8 @@ resource workbook 'Microsoft.Insights/workbooks@2022-04-01' = {
   tags: inputs.tags
   kind: 'shared'
   properties: {
-    displayName: 'Memorywell Observability'
-    serializedData: '{"version":"Notebook/1.0","items":[{"type":3,"content":"Memorywell workbook (flag rate panel placeholder)","name":"text"}]}'
+    displayName: 'MemoryWell Observability'
+    serializedData: loadTextContent('workbook.json')
     sourceId: appInsightsId
     category: 'workbook'
   }

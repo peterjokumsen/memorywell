@@ -1,7 +1,7 @@
 using MemoryWell.Core.Services;
 using MemoryWell.WebBff.Services;
-using Microsoft.ApplicationInsights.WorkerService;
 using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -11,8 +11,12 @@ var host = new HostBuilder()
     .ConfigureAppConfiguration((_, configuration) => configuration.AddEnvironmentVariables())
     .ConfigureServices((context, services) =>
     {
-        services.AddApplicationInsightsTelemetryWorkerService();
-        services.ConfigureFunctionsApplicationInsights();
+        services.AddMemoryWellTelemetry(
+            context.Configuration,
+            "memorywell-bff",
+            typeof(Program).Assembly,
+            addFunctionsInstrumentation: true,
+            configure: telemetry => telemetry.UseFunctionsWorkerDefaults());
         services.AddBffCosmosStore(Environment.GetEnvironmentVariable("BFF_USE_IN_MEMORY_STORE"));
         services.AddSingleton(BffCorsPolicy.FromEnvironment(
             string.Equals(

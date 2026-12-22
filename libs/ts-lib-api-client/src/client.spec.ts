@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
+  apiFetch,
   apiJson,
+  createTraceparent,
+  emitBrowserTelemetry,
   friendlyMessageForStatus,
   NETWORK_ERROR_MESSAGE,
+  sanitizeTelemetryAttributes,
+  sanitizeTelemetryPath,
   toUserFacingMessage,
   UserFacingError,
 } from './index';
@@ -55,6 +60,66 @@ describe('toUserFacingMessage', () => {
       toUserFacingMessage(new Error('BFF request failed (503): /api/households'), 'Fallback'),
     ).toBe('Fallback');
     expect(toUserFacingMessage('raw string', 'Fallback')).toBe('Fallback');
+  });
+});
+
+describe('browser telemetry and trace propagation', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('creates valid unique traceparent headers', () => {
+    const first = createTraceparent();
+    const second = createTraceparent();
+    expect(first).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+    expect(second).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+    expect(first).not.toBe(second);
+  });
+
+  it('injects traceparent into apiFetch and preserves caller traceparent', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    await apiFetch('/api/households', {}, { fetchImpl });
+    const firstHeaders = (fetchImpl.mock.calls[0][1] as RequestInit).headers as Record<
+      string,
+      string
+    >;
+    expect(firstHeaders['traceparent']).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+
+    const supplied = '00-11111111111111111111111111111111-2222222222222222-01';
+    await apiFetch('/api/households', { headers: { traceparent: supplied } }, { fetchImpl });
+    const secondHeaders = (fetchImpl.mock.calls[1][1] as RequestInit).headers as Record<
+      string,
+      string
+    >;
+    expect(secondHeaders['traceparent']).toBe(supplied);
+  });
+
+  it('queues sanitized browser events without sensitive attributes', async () => {
+    vi.stubGlobal('window', { __MEMWELL_TELEMETRY__: [] as unknown[] });
+    const fetchImpl = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    await apiFetch(
+      '/api/memories/123e4567-e89b-12d3-a456-426614174000?token=secret',
+      {},
+      { fetchImpl },
+    );
+    emitBrowserTelemetry('memory.event', {
+      service: 'web-shell',
+      status: 200,
+      prompt: 'private prompt',
+      token: 'secret',
+      alias: 'Nana',
+    });
+
+    const queue = (
+      globalThis.window as unknown as {
+        __MEMWELL_TELEMETRY__: Array<{ name: string; attributes: Record<string, unknown> }>;
+      }
+    ).__MEMWELL_TELEMETRY__;
+    expect(queue).toHaveLength(2);
+    expect(queue[0].attributes.path).toBe('/api/memories/:id');
+    expect(queue[1].attributes).toEqual({ service: 'web-shell', status: 200 });
+    expect(sanitizeTelemetryPath('/api/flags/abcdef0123456789')).toBe('/api/flags/:id');
+    expect(sanitizeTelemetryAttributes({ email: 'a@b.c', status: 200 })).toEqual({ status: 200 });
   });
 });
 

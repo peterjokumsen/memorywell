@@ -1,12 +1,8 @@
-using Azure.Monitor.OpenTelemetry.AspNetCore;
 using MemoryWell.Api.Endpoints;
 using MemoryWell.Api.Services;
 using MemoryWell.Core.Agents;
 using MemoryWell.Core.Services;
 using MemoryWell.Core.Security;
-using OpenTelemetry.Exporter;
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOpenApi();
@@ -22,33 +18,11 @@ builder.Services.AddHttpClient("services", client => client.Timeout = TimeSpan.F
 builder.Services.AddHttpClient("functions", client => client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddMemoryWellCore(builder.Configuration);
 builder.Services.AddSingleton<IUpstreamProxy, UpstreamProxy>();
-var telemetry = builder.Services.AddOpenTelemetry()
-    .ConfigureResource(resource =>
-        resource.AddService(Environment.GetEnvironmentVariable("OTEL_SERVICE_NAME") ?? "memorywell-api"))
-    .WithTracing(tracing => tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation());
-
-var appInsightsConnectionString =
-    Environment.GetEnvironmentVariable("APPLICATIONINSIGHTS_CONNECTION_STRING");
-if (!string.IsNullOrWhiteSpace(appInsightsConnectionString))
-{
-    telemetry.UseAzureMonitor(options => options.ConnectionString = appInsightsConnectionString);
-}
-else if (Uri.TryCreate(
-             Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT"),
-             UriKind.Absolute,
-             out var otlpEndpoint))
-{
-    telemetry.WithTracing(tracing =>
-        tracing.AddOtlpExporter(options =>
-        {
-            options.Endpoint = otlpEndpoint;
-            options.Protocol = OtlpExportProtocol.HttpProtobuf;
-        }));
-}
-else if (Environment.GetEnvironmentVariable("OTEL_CONSOLE_EXPORT") is "1" or "true" or "yes")
-{
-    telemetry.WithTracing(tracing => tracing.AddConsoleExporter());
-}
+builder.Services.AddMemoryWellTelemetry(
+    builder.Configuration,
+    "memorywell-api",
+    typeof(Program).Assembly,
+    addAspNetCoreInstrumentation: true);
 
 var app = builder.Build();
 

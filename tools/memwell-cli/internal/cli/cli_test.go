@@ -488,6 +488,16 @@ func TestGroupChecker(t *testing.T) {
 
 func TestAdapters(t *testing.T) {
 	rc, _, _ := newRunContext(t)
+	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		if strings.Contains(joined, "app-insights") ||
+			strings.Contains(joined, "functionapp config appsettings") ||
+			strings.Contains(joined, "containerapp show") ||
+			strings.Contains(joined, "workspace show") {
+			return az.Result{ExitCode: 1}
+		}
+		return az.Result{}
+	}}
 	t.Setenv("PUBLISH_APPS", "web-shell")
 	pub := publishAdapter{opts: publish.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az}}
 	if code := pub.Web(context.Background()); code != 0 {
