@@ -254,13 +254,16 @@ export class AppComponent implements OnInit, OnDestroy {
     const currentIndex = current
       ? entries.findIndex((candidate) => this.sameEntry(candidate, current))
       : -1;
-    const nextIndex =
-      currentIndex < 0
-        ? delta > 0
-          ? 0
-          : entries.length - 1
-        : (currentIndex + delta + entries.length) % entries.length;
+    const nextIndex = this.nextViewerIndex(entries.length, currentIndex, delta);
     this.showEntry(entries[nextIndex], undefined, true);
+  }
+
+  private nextViewerIndex(length: number, currentIndex: number, delta: number): number {
+    if (currentIndex < 0) {
+      if (delta > 0) return 0;
+      return length - 1;
+    }
+    return (currentIndex + delta + length) % length;
   }
 
   setViewerMode(mode: ViewerMode): void {

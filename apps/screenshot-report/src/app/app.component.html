@@ -184,11 +184,11 @@
   }
 
   @if (urlNotices().length > 0) {
-    <section class="url-notices" role="status" aria-live="polite" aria-label="URL restoration notices">
+    <output class="url-notices" aria-live="polite" aria-label="URL restoration notices">
       @for (notice of urlNotices(); track notice) {
-        <p class="url-notice">{{ notice }}</p>
+        <span class="url-notice">{{ notice }}</span>
       }
-    </section>
+    </output>
   }
 
   @if (loading()) {
@@ -342,10 +342,10 @@
         </div>
       </div>
       @if (reportView() !== 'gallery') {
-        <p class="view-note" role="status">
+        <output class="view-note">
           The {{ reportView() }} view is requested in this URL; this report build only renders the
           Gallery view.
-        </p>
+        </output>
       }
       <p class="url-mutability-note">
         <strong>Latest report link — mutable:</strong> copied links point at the latest published
@@ -353,10 +353,12 @@
         {{ runContextLabel() }}.
       </p>
       @if (!viewerEntry() && copyStatus()) {
-        <output class="copy-status" role="status">{{ copyStatus() }}</output>
+        <output class="copy-status">{{ copyStatus() }}</output>
       }
       @if (!viewerEntry() && copyFallbackUrl(); as fallbackUrl) {
-        <p class="copy-fallback">Copy manually: <code>{{ fallbackUrl }}</code></p>
+        <p class="copy-fallback">
+          Copy manually: <code>{{ fallbackUrl }}</code>
+        </p>
       }
     </section>
 
@@ -798,10 +800,12 @@
           }
         </div>
         @if (copyStatus()) {
-          <output class="copy-status" role="status">{{ copyStatus() }}</output>
+          <output class="copy-status">{{ copyStatus() }}</output>
         }
         @if (copyFallbackUrl(); as fallbackUrl) {
-          <p class="copy-fallback">Copy manually: <code>{{ fallbackUrl }}</code></p>
+          <p class="copy-fallback">
+            Copy manually: <code>{{ fallbackUrl }}</code>
+          </p>
         }
         <p class="url-mutability-note">
           <strong>Latest report link — mutable:</strong> this link tracks the latest published
