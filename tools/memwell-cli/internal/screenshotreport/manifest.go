@@ -305,26 +305,30 @@ var expectedOutcomes = map[string]bool{
 	"expected": true, "unsupported": true, "not-applicable": true, "not-run": true, "unknown": true,
 }
 
+func validateExpectedScenario(prefix string, scenario ExpectedScenario, add func(string, ...any)) {
+	if scenario.Platform != PlatformWeb && scenario.Platform != PlatformMobile {
+		add("%s.platform must be web or mobile", prefix)
+	}
+	for field, value := range map[string]string{
+		"app": scenario.App, "device": scenario.Device, "state": scenario.State,
+	} {
+		if strings.TrimSpace(value) == "" {
+			add("%s.%s must be a non-empty string", prefix, field)
+		}
+	}
+	if scenario.Theme != "" && !expectedThemes[scenario.Theme] {
+		add("%s.theme is not a supported theme", prefix)
+	}
+	if scenario.Outcome != "" && !expectedOutcomes[scenario.Outcome] {
+		add("%s.outcome is not a supported expected outcome", prefix)
+	}
+}
+
 func validateExpectedScenarios(scenarios []ExpectedScenario, add func(string, ...any)) {
 	seen := map[string]bool{}
 	for index, scenario := range scenarios {
 		prefix := fmt.Sprintf("expected[%d]", index)
-		if scenario.Platform != PlatformWeb && scenario.Platform != PlatformMobile {
-			add("%s.platform must be web or mobile", prefix)
-		}
-		for field, value := range map[string]string{
-			"app": scenario.App, "device": scenario.Device, "state": scenario.State,
-		} {
-			if strings.TrimSpace(value) == "" {
-				add("%s.%s must be a non-empty string", prefix, field)
-			}
-		}
-		if scenario.Theme != "" && !expectedThemes[scenario.Theme] {
-			add("%s.theme is not a supported theme", prefix)
-		}
-		if scenario.Outcome != "" && !expectedOutcomes[scenario.Outcome] {
-			add("%s.outcome is not a supported expected outcome", prefix)
-		}
+		validateExpectedScenario(prefix, scenario, add)
 		key := scenario.Platform + "/" + scenario.App + "/" + scenario.Device + "/" + scenario.State + "/" + scenario.Theme
 		if seen[key] {
 			add("%s duplicates %s", prefix, key)

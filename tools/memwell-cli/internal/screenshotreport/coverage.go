@@ -13,10 +13,16 @@ type ExpectedScenario struct {
 	Outcome  string `json:"outcome,omitempty"`
 }
 
-var expectedDevices = []string{"desktop-chrome", "ipad-gen-7", "pixel-7"}
+const (
+	webShellApp      = "web-shell"
+	populatedDark    = "populated-dark"
+	pixelSevenDevice = "pixel-7"
+)
+
+var expectedDevices = []string{"desktop-chrome", "ipad-gen-7", pixelSevenDevice}
 
 var expectedAppStates = map[string][]string{
-	"web-shell": {
+	webShellApp: {
 		"guest-landing",
 		"signed-in",
 		"signed-in-dashboard",
@@ -25,7 +31,7 @@ var expectedAppStates = map[string][]string{
 	},
 	"web-dashboard": {
 		"populated",
-		"populated-dark",
+		populatedDark,
 		"onboarding",
 		"empty-chronicles",
 		"multi-chronicle",
@@ -34,7 +40,7 @@ var expectedAppStates = map[string][]string{
 	},
 	"web-timeline": {
 		"populated",
-		"populated-dark",
+		populatedDark,
 		"empty",
 		"varied-memories",
 		"no-match",
@@ -61,7 +67,7 @@ var expectedAppStates = map[string][]string{
 	},
 	"web-admin": {
 		"populated",
-		"populated-dark",
+		populatedDark,
 		"empty-contributors",
 		"empty-households",
 		"error",
@@ -76,7 +82,7 @@ var expectedAppStates = map[string][]string{
 }
 
 var expectedApps = []string{
-	"web-shell",
+	webShellApp,
 	"web-dashboard",
 	"web-timeline",
 	"web-capture",
@@ -86,6 +92,40 @@ var expectedApps = []string{
 	"web-admin-invite-claim",
 }
 
+func expectedTheme(state string) string {
+	if strings.HasSuffix(state, "-dark") {
+		return "dark"
+	}
+	return "light"
+}
+
+func deviceScenarios(app, state string, outcomeForDevice func(string) string) []ExpectedScenario {
+	theme := expectedTheme(state)
+	scenarios := make([]ExpectedScenario, 0, len(expectedDevices))
+	for _, device := range expectedDevices {
+		scenarios = append(scenarios, ExpectedScenario{
+			Platform: PlatformWeb,
+			App:      app,
+			Device:   device,
+			State:    state,
+			Theme:    theme,
+			Outcome:  outcomeForDevice(device),
+		})
+	}
+	return scenarios
+}
+
+func standardOutcome(string) string {
+	return ""
+}
+
+func mobileOverflowOutcome(device string) string {
+	if device == pixelSevenDevice {
+		return ""
+	}
+	return "not-applicable"
+}
+
 // DefaultWebExpectedCoverage returns the documented screenshot matrix for all
 // web apps and emulated devices. Mobile overflow captures are applicable only
 // to the Pixel 7 project; other devices record that limitation explicitly.
@@ -93,40 +133,14 @@ func DefaultWebExpectedCoverage() []ExpectedScenario {
 	var scenarios []ExpectedScenario
 	for _, app := range expectedApps {
 		for _, state := range expectedAppStates[app] {
-			theme := "light"
-			if strings.HasSuffix(state, "-dark") {
-				theme = "dark"
-			}
-			for _, device := range expectedDevices {
-				scenarios = append(scenarios, ExpectedScenario{
-					Platform: PlatformWeb,
-					App:      app,
-					Device:   device,
-					State:    state,
-					Theme:    theme,
-				})
-			}
+			scenarios = append(scenarios, deviceScenarios(app, state, standardOutcome)...)
 		}
 	}
 	for _, state := range []string{"mobile-overflow-open", "mobile-overflow-open-dark"} {
-		theme := "light"
-		if strings.HasSuffix(state, "-dark") {
-			theme = "dark"
-		}
-		for _, device := range expectedDevices {
-			outcome := ""
-			if device != "pixel-7" {
-				outcome = "not-applicable"
-			}
-			scenarios = append(scenarios, ExpectedScenario{
-				Platform: PlatformWeb,
-				App:      "web-shell",
-				Device:   device,
-				State:    state,
-				Theme:    theme,
-				Outcome:  outcome,
-			})
-		}
+		scenarios = append(
+			scenarios,
+			deviceScenarios(webShellApp, state, mobileOverflowOutcome)...,
+		)
 	}
 	return scenarios
 }
