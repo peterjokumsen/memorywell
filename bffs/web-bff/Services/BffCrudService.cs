@@ -11,6 +11,8 @@ public sealed class BffCrudService
     private const string CreatedAtField = "createdAt";
     private const string HouseholdIdField = "householdId";
     private const string ChronicleIdField = "chronicleId";
+    private const string IsPrivateField = "isPrivate";
+    private const string IsPrivateSnakeField = "is_private";
     private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, "contributorId"];
     private readonly IBffCosmosStore store;
     private readonly BffAuthorizationService authorization;
@@ -83,7 +85,7 @@ public sealed class BffCrudService
         CancellationToken cancellationToken)
     {
         body ??= new JObject();
-        var isPrivate = ReadBool(body, "isPrivate") ?? ReadBool(body, "is_private") ?? false;
+        var isPrivate = ReadBool(body, IsPrivateField) ?? ReadBool(body, IsPrivateSnakeField) ?? false;
         if (isPrivate && role != MemoryWellRole.Owner)
             return BffResult.Text(403, "Forbidden");
         var chronicleId = ReadString(body, "chronicleId") ?? ReadString(body, "chronicle_id");
@@ -271,12 +273,13 @@ public sealed class BffCrudService
 
         body ??= new JObject();
         if (entityName == "memories"
-            && (body["isPrivate"]?.Type == JTokenType.Boolean || body["is_private"]?.Type == JTokenType.Boolean))
+            && (body[IsPrivateField]?.Type == JTokenType.Boolean
+                || body[IsPrivateSnakeField]?.Type == JTokenType.Boolean))
         {
             if (decision.Role != MemoryWellRole.Owner)
                 return BffResult.Text(403, "Forbidden");
-            if (body["is_private"]?.Type == JTokenType.Boolean && body["isPrivate"] is null)
-                body["isPrivate"] = body["is_private"]!.DeepClone();
+            if (body[IsPrivateSnakeField]?.Type == JTokenType.Boolean && body[IsPrivateField] is null)
+                body[IsPrivateField] = body[IsPrivateSnakeField]!.DeepClone();
         }
         if (body[HouseholdIdField] is not null || body[ChronicleIdField] is not null)
         {
