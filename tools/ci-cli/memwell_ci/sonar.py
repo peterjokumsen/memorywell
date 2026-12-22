@@ -64,6 +64,83 @@ def _append_summary(path: str | None, lines: list[str]) -> None:
         handle.write("\n".join(lines) + "\n")
 
 
+def _task_status(task: dict[str, Any], ce_task_id: str) -> str:
+    status = str(task.get("status") or "")
+    if status == "SUCCESS":
+        return status
+    if status in {"FAILED", "CANCELED"}:
+        message = task.get("errorMessage") or ""
+        raise SonarGateError(
+            f"SonarCloud task {ce_task_id} ended with status {status}. {message}".strip()
+        )
+    if status not in {"PENDING", "IN_PROGRESS"}:
+        raise SonarGateError(
+            f"SonarCloud task {ce_task_id} response did not contain a valid status."
+        )
+    return status
+
+
+def _wait_for_analysis_id(
+    server_url: str,
+    ce_task_id: str,
+    token: str,
+    timeout_seconds: int,
+    poll_seconds: int,
+    http_get: Callable[[str, str], dict[str, Any]],
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> str:
+    deadline = clock() + timeout_seconds
+    while True:
+        task_json = http_get(f"{server_url}/api/ce/task?id={ce_task_id}", token)
+        task = task_json.get("task") if isinstance(task_json.get("task"), dict) else {}
+        if _task_status(task, ce_task_id) == "SUCCESS":
+            return str(task.get("analysisId") or "")
+        if clock() >= deadline:
+            raise SonarGateError(
+                f"Timed out waiting for SonarCloud task {ce_task_id} (timeout {timeout_seconds}s)."
+            )
+        sleep(poll_seconds)
+
+
+def _gate_conditions(project_status: dict[str, Any]) -> list[Any]:
+    conditions = project_status.get("conditions", []) or []
+    return conditions if isinstance(conditions, list) else []
+
+
+def _summary_lines(
+    project_key: str,
+    analysis_id: str,
+    gate_status: str,
+    conditions: list[Any],
+) -> list[str]:
+    lines = [
+        "### SonarCloud quality gate",
+        f"- Project: `{project_key}`",
+        f"- Analysis: `{analysis_id}`",
+        f"- Status: **{gate_status or 'unknown'}**",
+    ]
+    for condition in conditions:
+        if isinstance(condition, dict):
+            lines.append(
+                f"- {condition.get('metric')}: {condition.get('actualValue', '?')} "
+                f"(threshold {condition.get('comparator', '?')}: "
+                f"{condition.get('errorThreshold', '?')}) — {condition.get('status', '?')}"
+            )
+    return lines
+
+
+def _failed_conditions(conditions: list[Any]) -> str:
+    failed = [
+        f"{item.get('metric')}: actual={item.get('actualValue', '?')} "
+        f"threshold {item.get('comparator', '?')} {item.get('errorThreshold', '?')} "
+        f"status={item.get('status', '?')}"
+        for item in conditions
+        if isinstance(item, dict) and item.get("status") != "OK"
+    ]
+    return "; ".join(failed) if failed else "unknown"
+
+
 def verify_sonar_gate(
     metadata_path: Path,
     token: str,
@@ -77,30 +154,16 @@ def verify_sonar_gate(
     if not token:
         raise SonarGateError("SONAR_TOKEN is required to verify the SonarCloud quality gate.")
     project_key, server_url, ce_task_id = parse_metadata(metadata_path)
-    deadline = clock() + timeout_seconds
-    analysis_id = ""
-    while True:
-        task_json = http_get(f"{server_url}/api/ce/task?id={ce_task_id}", token)
-        task = task_json.get("task") if isinstance(task_json.get("task"), dict) else {}
-        status = str(task.get("status") or "")
-        if status == "SUCCESS":
-            analysis_id = str(task.get("analysisId") or "")
-            break
-        if status in {"FAILED", "CANCELED"}:
-            message = task.get("errorMessage") or ""
-            raise SonarGateError(
-                f"SonarCloud task {ce_task_id} ended with status {status}. {message}".strip()
-            )
-        if status not in {"PENDING", "IN_PROGRESS"}:
-            raise SonarGateError(
-                f"SonarCloud task {ce_task_id} response did not contain a valid status."
-            )
-        if clock() >= deadline:
-            raise SonarGateError(
-                f"Timed out waiting for SonarCloud task {ce_task_id} (timeout {timeout_seconds}s)."
-            )
-        sleep(poll_seconds)
-
+    analysis_id = _wait_for_analysis_id(
+        server_url,
+        ce_task_id,
+        token,
+        timeout_seconds,
+        poll_seconds,
+        http_get,
+        sleep,
+        clock,
+    )
     if not analysis_id or analysis_id == "null":
         raise SonarGateError(f"SonarCloud task {ce_task_id} succeeded without an analysisId.")
     gate_json = http_get(
@@ -110,36 +173,16 @@ def verify_sonar_gate(
         gate_json.get("projectStatus") if isinstance(gate_json.get("projectStatus"), dict) else {}
     )
     gate_status = str(project_status.get("status") or "")
-    summary_lines = [
-        "### SonarCloud quality gate",
-        f"- Project: `{project_key}`",
-        f"- Analysis: `{analysis_id}`",
-        f"- Status: **{gate_status or 'unknown'}**",
-    ]
-    for condition in project_status.get("conditions", []) or []:
-        if not isinstance(condition, dict):
-            continue
-        summary_lines.append(
-            f"- {condition.get('metric')}: {condition.get('actualValue', '?')} "
-            f"(threshold {condition.get('comparator', '?')}: "
-            f"{condition.get('errorThreshold', '?')}) — {condition.get('status', '?')}"
-        )
-    _append_summary(summary_path, summary_lines)
+    conditions = _gate_conditions(project_status)
+    _append_summary(
+        summary_path, _summary_lines(project_key, analysis_id, gate_status, conditions)
+    )
     if gate_status != "OK":
-        failed = [
-            f"{item.get('metric')}: actual={item.get('actualValue', '?')} "
-            f"threshold {item.get('comparator', '?')} {item.get('errorThreshold', '?')} "
-            f"status={item.get('status', '?')}"
-            for item in project_status.get("conditions", []) or []
-            if isinstance(item, dict) and item.get("status") != "OK"
-        ]
-        detail = "; ".join(failed) if failed else "unknown"
         raise SonarGateError(
             f"SonarCloud quality gate did not pass for analysis {analysis_id} "
-            f"(status: {gate_status or 'unknown'}). {detail}"
+            f"(status: {gate_status or 'unknown'}). {_failed_conditions(conditions)}"
         )
     return f"SonarCloud quality gate passed for analysis {analysis_id} (project {project_key})."
-
 
 def configure_parser(subparsers: object) -> None:
     parser = subparsers.add_parser("verify-sonar-gate", help="Verify SonarCloud quality gate")

@@ -20,7 +20,9 @@ concurrency:
 jobs:
   prepare:
     name: Prepare trusted remediation context
-    if: ${{ github.event.workflow_run.event == 'pull_request' }}
+    if: >-
+      ${{ github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -88,7 +90,9 @@ jobs:
   agent:
     name: Propose remediation patch
     needs: prepare
-    if: ${{ needs.prepare.outputs.should_run == 'true' }}
+    if: >-
+      ${{ needs.prepare.outputs.should_run == 'true' &&
+      github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -346,7 +350,10 @@ jobs:
   validate:
     name: Validate proposed patch without secrets
     needs: [prepare, agent]
-    if: ${{ needs.prepare.outputs.should_run == 'true' && needs.agent.result == 'success' }}
+    if: >-
+      ${{ needs.prepare.outputs.should_run == 'true' &&
+      needs.agent.result == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -434,7 +441,8 @@ jobs:
     if: >-
       ${{ needs.prepare.outputs.should_run == 'true' &&
       needs.prepare.outputs.mode == 'fix' &&
-      needs.validate.outputs.validation_status == 'ok' }}
+      needs.validate.outputs.validation_status == 'ok' &&
+      github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -574,7 +582,9 @@ jobs:
   record:
     name: Record remediation outcome
     needs: [prepare, agent, validate, publish]
-    if: ${{ always() && needs.prepare.outputs.should_run == 'true' }}
+    if: >-
+      ${{ always() && needs.prepare.outputs.should_run == 'true' &&
+      github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

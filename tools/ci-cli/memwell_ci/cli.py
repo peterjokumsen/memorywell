@@ -23,6 +23,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (remediation.RemediationError, sonar.SonarGateError, RuntimeError, OSError) as error:
+    except (RuntimeError, OSError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
