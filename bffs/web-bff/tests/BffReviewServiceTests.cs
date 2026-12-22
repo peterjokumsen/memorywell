@@ -20,7 +20,7 @@ public sealed class BffReviewServiceTests
             new HashSet<string>());
 
     private static async Task SeedAsync(
-        IBffCosmosStore store,
+        InMemoryBffCosmosStore store,
         JObject? contributor = null,
         JObject? flag = null)
     {
@@ -180,10 +180,75 @@ public sealed class BffReviewServiceTests
             CancellationToken.None);
         var malformed = await service.ApplyAliasAsync(Owner(), "malformed", CancellationToken.None);
 
+        await store.UpsertAsync(
+            "flags",
+            new JObject
+            {
+                ["id"] = "missing-chronicle",
+                ["householdId"] = HouseholdId,
+                ["contributorId"] = ContributorId,
+                ["type"] = "alias",
+                ["status"] = "pending",
+                ["requestedAlias"] = "Aunt",
+            },
+            CancellationToken.None);
+        var missingChronicle = await service.ApplyAliasAsync(Owner(), "missing-chronicle", CancellationToken.None);
+
+        await store.UpsertAsync(
+            "flags",
+            new JObject
+            {
+                ["id"] = "missing-requested",
+                ["householdId"] = HouseholdId,
+                ["contributorId"] = ContributorId,
+                ["chronicleId"] = ChronicleId,
+                ["type"] = "alias",
+                ["status"] = "pending",
+            },
+            CancellationToken.None);
+        var missingRequested = await service.ApplyAliasAsync(Owner(), "missing-requested", CancellationToken.None);
+
+        await store.UpsertAsync(
+            "flags",
+            new JObject
+            {
+                ["id"] = "missing-household",
+                ["contributorId"] = ContributorId,
+                ["chronicleId"] = "unknown-chronicle",
+                ["type"] = "alias",
+                ["status"] = "pending",
+                ["requestedAlias"] = "Aunt",
+            },
+            CancellationToken.None);
+        var missingHousehold = await service.ApplyAliasAsync(
+            Owner(null),
+            "missing-household",
+            CancellationToken.None);
+
+        await store.UpsertAsync(
+            "flags",
+            new JObject
+            {
+                ["id"] = "missing-household-and-chronicle",
+                ["contributorId"] = ContributorId,
+                ["type"] = "alias",
+                ["status"] = "pending",
+                ["requestedAlias"] = "Aunt",
+            },
+            CancellationToken.None);
+        var missingHouseholdAndChronicle = await service.ApplyAliasAsync(
+            Owner(null),
+            "missing-household-and-chronicle",
+            CancellationToken.None);
+
         Assert.Equal(404, missing.StatusCode);
         Assert.Equal(400, wrongType.StatusCode);
         Assert.Equal(409, dismissed.StatusCode);
         Assert.Equal(400, malformed.StatusCode);
+        Assert.Equal(400, missingChronicle.StatusCode);
+        Assert.Equal(400, missingRequested.StatusCode);
+        Assert.Equal(400, missingHousehold.StatusCode);
+        Assert.Equal(400, missingHouseholdAndChronicle.StatusCode);
     }
 
     [Fact]
@@ -353,7 +418,222 @@ public sealed class BffReviewServiceTests
         Assert.Equal(2, store.Deletes.Count(item => item.Entity == "aliasHistory"));
     }
 
-    private static async Task AssertOriginalStateAsync(IBffCosmosStore store)
+    [Fact]
+    public async Task UnconfiguredStoreReturnsServiceUnavailable()
+    {
+        var service = Service(new InMemoryCosmosStore { IsConfigured = false });
+
+        var result = await service.ApplyAliasAsync(Owner(), FlagId, CancellationToken.None);
+
+        Assert.Equal(503, result.StatusCode);
+    }
+
+    [Fact]
+    public async Task MissingFlagIdIsRejected()
+    {
+        var store = new InMemoryBffCosmosStore();
+
+        var result = await Service(store).ApplyAliasAsync(Owner(), " ", CancellationToken.None);
+
+        Assert.Equal(400, result.StatusCode);
+    }
+
+    [Fact]
+    public async Task ResolvesHouseholdFromChronicleWhenFlagOmitsIt()
+    {
+        var store = new InMemoryBffCosmosStore();
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject { ["id"] = ChronicleId, ["householdId"] = HouseholdId, ["name"] = "Mila" },
+            CancellationToken.None);
+        await SeedAsync(
+            store,
+            flag: new JObject
+            {
+                ["id"] = FlagId,
+                ["chronicleId"] = ChronicleId,
+                ["contributorId"] = ContributorId,
+                ["type"] = "alias",
+                ["status"] = "pending",
+                ["requestedAlias"] = "Aunt",
+            });
+
+        var result = await Service(store).ApplyAliasAsync(Owner(), FlagId, CancellationToken.None);
+
+        Assert.Equal(200, result.StatusCode);
+        var history = Assert.Single(
+            await store.ListAsync("aliasHistory", new Dictionary<string, string>(), CancellationToken.None));
+        Assert.Equal(HouseholdId, history["householdId"]?.Value<string>());
+    }
+
+    [Fact]
+    public async Task ContributorWithoutDisplayAliasStartsCanonicalMap()
+    {
+        var store = new InMemoryBffCosmosStore();
+        await SeedAsync(
+            store,
+            contributor: new JObject { ["id"] = ContributorId, ["householdId"] = HouseholdId });
+
+        var result = await Service(store).ApplyAliasAsync(Owner(), FlagId, CancellationToken.None);
+
+        Assert.Equal(200, result.StatusCode);
+        var contributor = await store.FindAsync("contributors", ContributorId, null, CancellationToken.None);
+        var aliases = (JObject)contributor!["displayAlias"]!;
+        Assert.Equal("Aunt", aliases[ChronicleId]?.Value<string>());
+        Assert.Single(aliases.Properties());
+    }
+
+    [Fact]
+    public async Task NonStringDisplayAliasValuesAreIgnored()
+    {
+        var store = new InMemoryBffCosmosStore();
+        await SeedAsync(
+            store,
+            contributor: new JObject
+            {
+                ["id"] = ContributorId,
+                ["householdId"] = HouseholdId,
+                ["displayAlias"] = new JObject
+                {
+                    [ChronicleId] = "Auntie",
+                    ["invalid"] = 42,
+                },
+            });
+
+        var result = await Service(store).ApplyAliasAsync(Owner(), FlagId, CancellationToken.None);
+
+        Assert.Equal(200, result.StatusCode);
+        var contributor = await store.FindAsync("contributors", ContributorId, null, CancellationToken.None);
+        var aliases = (JObject)contributor!["displayAlias"]!;
+        Assert.Equal("Aunt", aliases[ChronicleId]?.Value<string>());
+        Assert.Null(aliases["invalid"]);
+    }
+
+    [Theory]
+    [InlineData("approved", 200)]
+    [InlineData("dismissed", 409)]
+    [InlineData("changed-contributor", 409)]
+    [InlineData("missing", 404)]
+    [InlineData("missing-requested-alias", 400)]
+    public async Task ReloadAfterLockRevalidatesFlag(string mutation, int expectedStatus)
+    {
+        var inner = new InMemoryBffCosmosStore();
+        await SeedAsync(inner);
+        var flagFinds = 0;
+        var store = new FaultStore(inner)
+        {
+            OnFind = async (entity, id) =>
+            {
+                if (entity != "flags")
+                    return;
+                flagFinds++;
+                if (flagFinds != 2)
+                    return;
+                if (mutation == "missing")
+                {
+                    await inner.DeleteAsync("flags", id, null, CancellationToken.None);
+                    return;
+                }
+
+                var flag = await inner.FindAsync("flags", id, null, CancellationToken.None);
+                switch (mutation)
+                {
+                    case "approved":
+                        flag!["status"] = "approved";
+                        break;
+                    case "dismissed":
+                        flag!["status"] = "dismissed";
+                        break;
+                    case "changed-contributor":
+                        flag!["contributorId"] = "other-contributor";
+                        break;
+                    case "missing-requested-alias":
+                        flag!["requestedAlias"] = "";
+                        break;
+                }
+
+                await inner.UpsertAsync("flags", flag!, CancellationToken.None);
+            },
+        };
+
+        var result = await Service(store).ApplyAliasAsync(Owner(), FlagId, CancellationToken.None);
+
+        Assert.Equal(expectedStatus, result.StatusCode);
+        Assert.Empty(store.Upserts);
+    }
+
+    [Fact]
+    public async Task CancellationDuringWriteRollsBack()
+    {
+        var inner = new InMemoryBffCosmosStore();
+        await SeedAsync(inner);
+        using var source = new CancellationTokenSource();
+        var store = new FaultStore(inner)
+        {
+            OnUpsert = (entity, _) =>
+            {
+                if (entity == "flags")
+                {
+                    source.Cancel();
+                    throw new OperationCanceledException(source.Token);
+                }
+
+                return Task.CompletedTask;
+            },
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Service(store).ApplyAliasAsync(Owner(), FlagId, source.Token));
+
+        await AssertOriginalStateAsync(inner);
+    }
+
+    [Fact]
+    public async Task ReportsIncompleteRollbackWhenRestoreFails()
+    {
+        var inner = new InMemoryBffCosmosStore();
+        await SeedAsync(inner);
+        var store = new FaultStore(inner)
+        {
+            UpsertFailure = (entity, document) =>
+            {
+                if (entity == "flags")
+                    return new InvalidOperationException("flag failure");
+                if (entity == "contributors"
+                    && document["displayAlias"]?[ChronicleId]?.Value<string>() == "Auntie")
+                {
+                    return new InvalidOperationException("restore failure");
+                }
+
+                return null;
+            },
+        };
+
+        var result = await Service(store).ApplyAliasAsync(Owner(), FlagId, CancellationToken.None);
+
+        Assert.Equal(500, result.StatusCode);
+        Assert.Contains("rollback incomplete", result.Body);
+        Assert.Equal(4, store.Upserts.Count(item => item.Entity == "contributors"));
+    }
+
+    [Fact]
+    public async Task DefaultStoreDeleteSoftDeletesWhenNotOverridden()
+    {
+        IBffCosmosStore store = new DefaultDeleteStore();
+        await store.UpsertAsync(
+            "aliasHistory",
+            new JObject { ["id"] = "history-1", ["chronicleId"] = ChronicleId },
+            CancellationToken.None);
+
+        await store.DeleteAsync("aliasHistory", "history-1", ChronicleId, CancellationToken.None);
+        await store.DeleteAsync("aliasHistory", "missing", ChronicleId, CancellationToken.None);
+
+        var deleted = await store.FindAsync("aliasHistory", "history-1", ChronicleId, CancellationToken.None);
+        Assert.True(deleted!["isDeleted"]?.Value<bool>());
+        Assert.False(string.IsNullOrWhiteSpace(deleted["deletedAt"]?.Value<string>()));
+    }
+
+    private static async Task AssertOriginalStateAsync(InMemoryBffCosmosStore store)
     {
         var contributor = await store.FindAsync("contributors", ContributorId, null, CancellationToken.None);
         var aliases = (JObject)contributor!["displayAlias"]!;
@@ -372,6 +652,7 @@ public sealed class BffReviewServiceTests
         public Func<string, JObject, Exception?>? UpsertFailure { get; init; }
         public Func<string, string, Exception?>? DeleteFailure { get; init; }
         public Func<string, JObject, Task>? OnUpsert { get; init; }
+        public Func<string, string, Task>? OnFind { get; init; }
 
         public Task<IReadOnlyList<JObject>> ListAsync(
             string entity,
@@ -379,12 +660,16 @@ public sealed class BffReviewServiceTests
             CancellationToken cancellationToken) =>
             inner.ListAsync(entity, filters, cancellationToken);
 
-        public Task<JObject?> FindAsync(
+        public async Task<JObject?> FindAsync(
             string entity,
             string id,
             string? partitionKey,
-            CancellationToken cancellationToken) =>
-            inner.FindAsync(entity, id, partitionKey, cancellationToken);
+            CancellationToken cancellationToken)
+        {
+            if (OnFind is not null)
+                await OnFind(entity, id);
+            return await inner.FindAsync(entity, id, partitionKey, cancellationToken);
+        }
 
         public async Task UpsertAsync(
             string entity,
@@ -411,6 +696,48 @@ public sealed class BffReviewServiceTests
             if (failure is not null)
                 throw failure;
             await inner.DeleteAsync(entity, id, partitionKey, cancellationToken);
+        }
+    }
+
+    private sealed class DefaultDeleteStore : IBffCosmosStore
+    {
+        private readonly Dictionary<string, List<JObject>> _items = new(StringComparer.Ordinal);
+
+        public bool IsConfigured => true;
+
+        public Task<IReadOnlyList<JObject>> ListAsync(
+            string entity,
+            IReadOnlyDictionary<string, string> filters,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<JObject>>(
+                _items.GetValueOrDefault(entity, []).Select(item => (JObject)item.DeepClone()).ToArray());
+
+        public Task<JObject?> FindAsync(
+            string entity,
+            string id,
+            string? partitionKey,
+            CancellationToken cancellationToken)
+        {
+            var item = _items
+                .GetValueOrDefault(entity, [])
+                .FirstOrDefault(candidate => candidate["id"]?.Value<string>() == id);
+            return Task.FromResult(item is null ? null : (JObject)item.DeepClone());
+        }
+
+        public Task UpsertAsync(
+            string entity,
+            JObject document,
+            CancellationToken cancellationToken)
+        {
+            if (!_items.TryGetValue(entity, out var items))
+                _items[entity] = items = [];
+            var id = document["id"]?.Value<string>();
+            var index = items.FindIndex(item => item["id"]?.Value<string>() == id);
+            if (index >= 0)
+                items[index] = (JObject)document.DeepClone();
+            else
+                items.Add((JObject)document.DeepClone());
+            return Task.CompletedTask;
         }
     }
 }

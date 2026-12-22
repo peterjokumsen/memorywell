@@ -17,6 +17,15 @@ public sealed class BffReviewService(
     ILogger<BffReviewService>? logger = null)
 {
     private const int RollbackAttempts = 3;
+    private const string FlagsEntity = "flags";
+    private const string ContributorsEntity = "contributors";
+    private const string AliasHistoryEntity = "aliasHistory";
+    private const string ChroniclesEntity = "chronicles";
+    private const string HouseholdIdField = "householdId";
+    private const string ChronicleIdField = "chronicleId";
+    private const string ContributorIdField = "contributorId";
+    private const string RequestedAliasField = "requestedAlias";
+    private const string StatusField = "status";
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _applyLocks = new(StringComparer.Ordinal);
 
     public async Task<BffResult> ApplyAliasAsync(
@@ -31,14 +40,14 @@ public sealed class BffReviewService(
         if (string.IsNullOrWhiteSpace(flagId))
             return BffResult.Text(400, "Missing flag id");
 
-        var flag = await store.FindAsync("flags", flagId, null, cancellationToken);
+        var flag = await store.FindAsync(FlagsEntity, flagId, null, cancellationToken);
         if (flag is null)
             return BffResult.Text(404, "Not found");
 
         var householdId = await ResolveHouseholdIdAsync(flag, cancellationToken);
         var decision = await authorization.AuthorizeAsync(
             principal,
-            "flags",
+            FlagsEntity,
             "POST",
             householdId,
             flag,
@@ -53,9 +62,9 @@ public sealed class BffReviewService(
         if (validation is not null)
             return validation;
 
-        var contributorId = ReadString(flag, "contributorId");
-        var chronicleId = ReadString(flag, "chronicleId");
-        var targetHouseholdId = ReadString(flag, "householdId") ?? householdId!;
+        var contributorId = ReadString(flag, ContributorIdField);
+        var chronicleId = ReadString(flag, ChronicleIdField);
+        var targetHouseholdId = ReadString(flag, HouseholdIdField) ?? householdId!;
         var lockKey = $"{targetHouseholdId}\u001f{contributorId}\u001f{chronicleId}";
         var gate = _applyLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken);
@@ -81,7 +90,7 @@ public sealed class BffReviewService(
         string chronicleId,
         CancellationToken cancellationToken)
     {
-        var flag = await store.FindAsync("flags", flagId, null, cancellationToken);
+        var flag = await store.FindAsync(FlagsEntity, flagId, null, cancellationToken);
         if (flag is null)
             return BffResult.Text(404, "Not found");
         if (ReadAliasStatus(flag) == "approved")
@@ -89,18 +98,18 @@ public sealed class BffReviewService(
         if (ReadAliasStatus(flag) != "pending")
             return BffResult.Text(409, "Alias request is no longer pending");
 
-        var requestedAlias = ReadString(flag, "requestedAlias")?.Trim();
+        var requestedAlias = ReadString(flag, RequestedAliasField)?.Trim();
         if (string.IsNullOrWhiteSpace(requestedAlias))
             return BffResult.Text(400, "Alias request is missing requestedAlias");
-        if (!string.Equals(ReadString(flag, "contributorId"), contributorId, StringComparison.Ordinal)
-            || !string.Equals(ReadString(flag, "chronicleId"), chronicleId, StringComparison.Ordinal))
+        if (!string.Equals(ReadString(flag, ContributorIdField), contributorId, StringComparison.Ordinal)
+            || !string.Equals(ReadString(flag, ChronicleIdField), chronicleId, StringComparison.Ordinal))
         {
             return BffResult.Text(409, "Alias request changed while applying");
         }
 
         var contributors = await store.ListAsync(
-            "contributors",
-            new Dictionary<string, string> { ["householdId"] = householdId },
+            ContributorsEntity,
+            new Dictionary<string, string> { [HouseholdIdField] = householdId },
             cancellationToken);
         var contributor = contributors.FirstOrDefault(candidate =>
             string.Equals(ReadString(candidate, "id"), contributorId, StringComparison.Ordinal));
@@ -123,26 +132,26 @@ public sealed class BffReviewService(
         {
             ["id"] = historyId,
             ["createdAt"] = now,
-            ["householdId"] = householdId,
-            ["chronicleId"] = chronicleId,
-            ["contributorId"] = contributorId,
+            [HouseholdIdField] = householdId,
+            [ChronicleIdField] = chronicleId,
+            [ContributorIdField] = contributorId,
             ["previousAlias"] = previousAlias,
             ["newAlias"] = requestedAlias,
             ["sourceFlagId"] = flagId,
             ["changedAt"] = now,
         };
         var updatedFlag = (JObject)flag.DeepClone();
-        updatedFlag["status"] = "approved";
+        updatedFlag[StatusField] = "approved";
 
         var contributorWritten = false;
         var historyWritten = false;
         try
         {
-            await store.UpsertAsync("contributors", updatedContributor, cancellationToken);
+            await store.UpsertAsync(ContributorsEntity, updatedContributor, cancellationToken);
             contributorWritten = true;
-            await store.UpsertAsync("aliasHistory", history, cancellationToken);
+            await store.UpsertAsync(AliasHistoryEntity, history, cancellationToken);
             historyWritten = true;
-            await store.UpsertAsync("flags", updatedFlag, cancellationToken);
+            await store.UpsertAsync(FlagsEntity, updatedFlag, cancellationToken);
             return BffResult.Json(200, updatedFlag.ToString());
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -182,29 +191,28 @@ public sealed class BffReviewService(
         string historyId,
         string chronicleId)
     {
-        var succeeded = true;
+        var historyRemoved = true;
         if (historyWritten)
         {
-            var historyRemoved = await RetryAsync(
-                () => store.DeleteAsync("aliasHistory", historyId, chronicleId, CancellationToken.None),
+            historyRemoved = await RetryAsync(
+                () => store.DeleteAsync(AliasHistoryEntity, historyId, chronicleId, CancellationToken.None),
                 "delete alias history",
                 flagId);
-            succeeded = succeeded && historyRemoved;
         }
 
+        var contributorRestored = true;
         if (contributorWritten)
         {
-            var contributorRestored = await RetryAsync(
+            contributorRestored = await RetryAsync(
                 () => store.UpsertAsync(
-                    "contributors",
+                    ContributorsEntity,
                     (JObject)originalContributor.DeepClone(),
                     CancellationToken.None),
                 "restore contributor",
                 flagId);
-            succeeded = succeeded && contributorRestored;
         }
 
-        return succeeded;
+        return historyRemoved && contributorRestored;
     }
 
     private async Task<bool> RetryAsync(Func<Task> action, string step, string flagId)
@@ -246,13 +254,13 @@ public sealed class BffReviewService(
         var status = ReadAliasStatus(flag);
         if (status != "pending")
             return BffResult.Text(409, "Alias request is no longer pending");
-        if (string.IsNullOrWhiteSpace(ReadString(flag, "contributorId")))
+        if (string.IsNullOrWhiteSpace(ReadString(flag, ContributorIdField)))
             return BffResult.Text(400, "Alias request is missing contributorId");
-        if (string.IsNullOrWhiteSpace(ReadString(flag, "chronicleId")))
+        if (string.IsNullOrWhiteSpace(ReadString(flag, ChronicleIdField)))
             return BffResult.Text(400, "Alias request is missing chronicleId");
-        if (string.IsNullOrWhiteSpace(ReadString(flag, "requestedAlias")))
+        if (string.IsNullOrWhiteSpace(ReadString(flag, RequestedAliasField)))
             return BffResult.Text(400, "Alias request is missing requestedAlias");
-        if (string.IsNullOrWhiteSpace(ReadString(flag, "householdId"))
+        if (string.IsNullOrWhiteSpace(ReadString(flag, HouseholdIdField))
             && string.IsNullOrWhiteSpace(resolvedHouseholdId))
         {
             return BffResult.Text(400, "Alias request is missing householdId");
@@ -265,14 +273,14 @@ public sealed class BffReviewService(
         JObject flag,
         CancellationToken cancellationToken)
     {
-        var householdId = ReadString(flag, "householdId");
+        var householdId = ReadString(flag, HouseholdIdField);
         if (!string.IsNullOrWhiteSpace(householdId))
             return householdId;
-        var chronicleId = ReadString(flag, "chronicleId");
+        var chronicleId = ReadString(flag, ChronicleIdField);
         if (string.IsNullOrWhiteSpace(chronicleId))
             return null;
-        var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
-        return ReadString(chronicle, "householdId");
+        var chronicle = await store.FindAsync(ChroniclesEntity, chronicleId, null, cancellationToken);
+        return ReadString(chronicle, HouseholdIdField);
     }
 
     private static Dictionary<string, string> NormalizeDisplayAlias(JToken? token)
@@ -300,7 +308,7 @@ public sealed class BffReviewService(
         return aliases;
     }
 
-    private static string ReadAliasStatus(JObject flag) => ReadString(flag, "status") ?? "pending";
+    private static string ReadAliasStatus(JObject flag) => ReadString(flag, StatusField) ?? "pending";
 
     private static string? ReadString(JObject? document, string property) =>
         document?[property]?.Type == JTokenType.String

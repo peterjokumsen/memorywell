@@ -24,6 +24,7 @@ public static class OpenApiContract
     private const string HouseholdIdField = "householdId";
     private const string ChronicleIdField = "chronicleId";
     private const string StringType = "string";
+    private const string NoContentDescription = "No Content";
     private static readonly IReadOnlyList<(string Name, string[] Required)> Entities =
     [
         ("households", ["name"]),
@@ -91,7 +92,7 @@ public static class OpenApiContract
                     },
                     responses = Responses(("201", "Created")),
                 },
-                ["options"] = new { responses = Responses(("204", "No Content")) },
+                ["options"] = new { responses = Responses(("204", NoContentDescription)) },
             };
 
             var itemParameter = new[]
@@ -126,9 +127,9 @@ public static class OpenApiContract
                 ["delete"] = new
                 {
                     parameters = itemParameter,
-                    responses = Responses(("204", "No Content")),
+                    responses = Responses(("204", NoContentDescription)),
                 },
-                ["options"] = new { responses = Responses(("204", "No Content")) },
+                ["options"] = new { responses = Responses(("204", NoContentDescription)) },
             };
         }
 
@@ -154,7 +155,7 @@ public static class OpenApiContract
                     ("404", "Not Found"),
                     ("409", "Conflict")),
             },
-            ["options"] = new { responses = Responses(("204", "No Content")) },
+            ["options"] = new { responses = Responses(("204", NoContentDescription)) },
         };
 
         return JsonSerializer.Serialize(new
