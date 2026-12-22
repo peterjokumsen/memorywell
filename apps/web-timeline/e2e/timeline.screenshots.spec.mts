@@ -20,6 +20,17 @@ test.describe('timeline screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-timeline', 'populated');
   });
 
+  test('populated dark mode', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'Desktop Chrome', 'Dark mode screenshot is desktop-only.');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Timeline', { viaDashboard: true });
+    await expect(page.getByRole('heading', { name: 'Chronicle Timeline' })).toBeVisible();
+    await expect(page.getByText('First day at the lake')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-timeline', 'populated-dark');
+  });
+
   test('empty', async ({ page }, testInfo) => {
     await stubSession(page);
     await mockBff(page, { memories: [] });
