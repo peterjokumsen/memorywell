@@ -1,6 +1,8 @@
 // Package cli dispatches memwell subcommands.
 package cli
 
+// Stacked PR validation marker for the disposable root branch.
+
 import (
 	"bufio"
 	"context"
