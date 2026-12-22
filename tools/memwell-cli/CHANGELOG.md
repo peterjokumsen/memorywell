@@ -1,3 +1,13 @@
+## 0.1.17 (2026-12-22)
+
+### 🩹 Fixes
+
+- **ci:** select reliable screenshot baseline provenance ([#322](https://github.com/peterjokumsen/memorywell/pull/322))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.16 (2026-12-22)
 
 ### 🚀 Features
