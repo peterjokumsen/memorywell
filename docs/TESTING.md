@@ -172,6 +172,18 @@ Gallery behavior:
   "Only changed/new/removed".
 - Thumbnails open a full-size lightbox, and changed cards show previous,
   current, and highlighted pixel diff side by side.
+- The viewer opens per entry (changed, new, removed, unchanged) with
+  side-by-side, draggable overlay slider, pixel-diff, blink, current-only and
+  baseline-only modes. Modes that need missing assets are disabled with a
+  visible explanation; dimension changes show the previous/current sizes and
+  are never stretched. Fit-to-screen, actual-size, synchronized zoom/pan
+  (mouse/pointer/touch), full-screen when supported, and download links for
+  available images work on long full-page captures.
+- Previous/Next navigate within the current filtered order; ArrowLeft/ArrowRight
+  and Escape are handled without hijacking slider/input keys, Tab stays in the
+  dialog, and focus returns to the trigger on close. Broken/missing images show
+  fallbacks. Blink is explicitly user-controlled and disabled when reduced
+  motion is preferred.
 
 CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
 

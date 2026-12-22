@@ -1,54 +1,69 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from './app.component';
-import { summarizeEntries, type ScreenshotManifest } from './manifest';
+import {
+  summarizeEntries,
+  type ScreenshotManifest,
+  type ScreenshotManifestEntry,
+} from './manifest';
 import { ReportDataService } from './report-data.service';
 
-const entries = [
-  {
-    platform: 'web' as const,
-    app: 'web-dashboard',
-    device: 'desktop-chrome',
-    state: 'populated',
-    status: 'changed' as const,
-    images: {
-      current: 'images/current/web-dashboard/desktop-chrome/populated.png',
-      previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
-      diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
-    },
-    diffPixels: 25,
-    comparisonPixels: 100,
+const changed: ScreenshotManifestEntry = {
+  platform: 'web',
+  app: 'web-dashboard',
+  device: 'desktop-chrome',
+  state: 'populated',
+  status: 'changed',
+  images: {
+    current: 'images/current/web-dashboard/desktop-chrome/populated.png',
+    previous: 'images/previous/web-dashboard/desktop-chrome/populated.png',
+    diff: 'images/diff/web-dashboard/desktop-chrome/populated.png',
   },
+  diffPixels: 25,
+  comparisonPixels: 100,
+};
+
+const entries: ScreenshotManifestEntry[] = [
+  changed,
   {
-    platform: 'web' as const,
+    platform: 'web',
     app: 'web-shell',
     device: 'desktop-chrome',
     state: 'ready',
-    status: 'unchanged' as const,
+    status: 'unchanged',
     images: { current: 'images/current/web-shell/desktop-chrome/ready.png' },
   },
   {
-    platform: 'mobile' as const,
+    platform: 'mobile',
     app: 'mobile-app',
     device: 'iphone-15',
     state: 'ready',
-    status: 'new' as const,
+    status: 'new',
     images: { current: 'images/current/mobile-app/iphone-15/ready.png' },
+  },
+  {
+    platform: 'web',
+    app: 'web-timeline',
+    device: 'pixel-7',
+    state: 'removed',
+    status: 'removed',
+    images: { previous: 'images/previous/web-timeline/pixel-7/removed.png' },
   },
 ];
 
-function makeManifest(): ScreenshotManifest {
+function makeManifest(overrides: Partial<ScreenshotManifest> = {}): ScreenshotManifest {
   return {
     schemaVersion: 1,
     generatedAt: '2026-12-21T12:00:00Z',
     baseline: { label: 'nightly baseline' },
     summary: summarizeEntries(entries),
     entries,
+    ...overrides,
   };
 }
 
 async function render(
-  load: () => Promise<ScreenshotManifest>,
+  load: () => Promise<ScreenshotManifest> = async () => makeManifest(),
 ): Promise<ComponentFixture<AppComponent>> {
   await TestBed.configureTestingModule({
     imports: [AppComponent],
@@ -61,43 +76,270 @@ async function render(
   return fixture;
 }
 
-describe('AppComponent', () => {
-  it('renders summary, groups, status badges, and changed side-by-side images', async () => {
-    const fixture = await render(async () => makeManifest());
+function viewer(element: HTMLElement): HTMLElement {
+  const dialog = element.querySelector<HTMLElement>('[data-testid="lightbox"]');
+  expect(dialog).not.toBeNull();
+  return dialog as HTMLElement;
+}
+
+function clickButton(root: HTMLElement, label: string): void {
+  const button = Array.from(root.querySelectorAll<HTMLButtonElement>('button')).find(
+    (candidate) =>
+      candidate.textContent?.trim() === label || candidate.getAttribute('aria-label') === label,
+  );
+  expect(button, `button ${label}`).toBeDefined();
+  button!.click();
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('AppComponent viewer', () => {
+  it('renders summary, groups, status badges, and changed side-by-side previews', async () => {
+    const fixture = await render();
     const element = fixture.nativeElement as HTMLElement;
 
     expect(element.querySelector('h1')?.textContent).toContain('Screenshot report');
     expect(element.textContent).toContain('nightly baseline');
-    expect(element.textContent).toContain('web-dashboard');
-    expect(element.textContent).toContain('mobile-app');
-    expect(element.querySelectorAll('.entry-card')).toHaveLength(3);
-    expect(element.querySelector('[data-status="changed"] .status-badge')?.textContent).toContain(
-      'changed',
-    );
-
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
     const changedCard = element.querySelector('[data-status="changed"]');
     expect(changedCard?.querySelectorAll('.compare-figure')).toHaveLength(3);
-    expect(changedCard?.textContent).toContain('Previous');
-    expect(changedCard?.textContent).toContain('Current');
-    expect(changedCard?.textContent).toContain('Pixel diff');
     expect(changedCard?.textContent).toContain('25 changed pixels (25.00%)');
-    expect(element.querySelector('[data-status="unchanged"] .image-button img')).not.toBeNull();
+    expect(changedCard?.textContent).toContain('Inspect comparison');
+  });
+
+  it('offers all available comparison modes and a draggable overlay slider', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+
+    const dialog = viewer(element);
+    for (const label of [
+      'Side by side',
+      'Overlay slider',
+      'Pixel diff',
+      'Blink',
+      'Current only',
+      'Baseline only',
+    ]) {
+      expect(
+        Array.from(dialog.querySelectorAll('button')).some(
+          (button) => button.textContent?.trim() === label,
+        ),
+        label,
+      ).toBe(true);
+    }
+
+    clickButton(dialog, 'Overlay slider');
+    fixture.detectChanges();
+    const range = dialog.querySelector<HTMLInputElement>('input[type="range"]');
+    expect(range).not.toBeNull();
+    range!.value = '25';
+    range!.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.overlayPosition()).toBe(25);
+
+    clickButton(dialog, 'Pixel diff');
+    fixture.detectChanges();
+    expect(dialog.querySelector('.viewer-image')?.getAttribute('src')).toContain('diff/');
+  });
+
+  it('disables unavailable modes with an explanation for new/removed/unchanged entries', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    const newCard = element.querySelector('[data-status="new"]') as HTMLElement;
+    clickButton(newCard, newCard.querySelector('button')?.getAttribute('aria-label') ?? '');
+    fixture.detectChanges();
+    let dialog = viewer(element);
+    expect(dialog.textContent).toContain('New screenshot — no baseline is available yet.');
+    const baselineMode = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.trim() === 'Baseline only',
+    );
+    expect(baselineMode?.disabled).toBe(true);
+    expect(dialog.textContent).toContain('Baseline image is unavailable for this entry.');
+    clickButton(dialog, 'Close');
+    fixture.detectChanges();
+
+    const removedCard = element.querySelector('[data-status="removed"]') as HTMLElement;
+    clickButton(removedCard, removedCard.querySelector('button')?.getAttribute('aria-label') ?? '');
+    fixture.detectChanges();
+    dialog = viewer(element);
+    expect(dialog.textContent).toContain('only the baseline image is available');
+    expect(dialog.querySelector('.viewer-image')?.getAttribute('src')).toContain('previous/');
+  });
+
+  it('navigates previous/next within filtered entries and supports keyboard and focus restore', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    const trigger = element.querySelector<HTMLButtonElement>('[data-status="changed"] button');
+    trigger!.focus();
+    trigger!.click();
+    fixture.detectChanges();
+    let dialog = viewer(element);
+
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    fixture.detectChanges();
+    expect(viewer(element).textContent).toContain('web-shell');
+
+    dialog = viewer(element);
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    fixture.detectChanges();
+    expect(viewer(element).textContent).toContain('web-dashboard');
+
+    dialog = viewer(element);
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('applies filter scope to viewer previous/next navigation', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    fixture.componentInstance.updateFilter('status', 'attention');
+    fixture.detectChanges();
+    const changedCard = element.querySelector('[data-status="changed"]') as HTMLElement;
+    clickButton(changedCard, 'Inspect comparison');
+    fixture.detectChanges();
+    const dialog = viewer(element);
+    clickButton(dialog, 'Next');
+    fixture.detectChanges();
+    expect(viewer(element).textContent).toContain('mobile-app');
+    expect(viewer(element).textContent).not.toContain('web-shell');
+  });
+
+  it('supports zoom, pan on pointer drag, actual size and fit reset', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    const dialog = viewer(element);
+    clickButton(dialog, 'Zoom in');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.zoom()).toBe(1.25);
+    const stage = dialog.querySelector<HTMLElement>('.viewer-stage') as HTMLElement;
+    stage.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 1,
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+        bubbles: true,
+      }),
+    );
+    stage.dispatchEvent(
+      new PointerEvent('pointermove', { pointerId: 1, clientX: 30, clientY: 25, bubbles: true }),
+    );
+    stage.dispatchEvent(
+      new PointerEvent('pointerup', { pointerId: 1, clientX: 30, clientY: 25, bubbles: true }),
+    );
+    fixture.detectChanges();
+    expect(fixture.componentInstance.pan()).toEqual({ x: 20, y: 15 });
+
+    clickButton(dialog, 'Actual size');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.actualSize()).toBe(true);
+    expect(dialog.querySelector('.viewer-image--actual')).not.toBeNull();
+    clickButton(dialog, 'Fit to screen');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.actualSize()).toBe(false);
+    expect(fixture.componentInstance.zoom()).toBe(1);
+  });
+
+  it('shows dimension mismatch and broken image fallbacks without stretching', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.onImageLoad(changed, 'previous', {
+      target: { naturalWidth: 800, naturalHeight: 1200 },
+    } as unknown as Event);
+    component.onImageLoad(changed, 'current', {
+      target: { naturalWidth: 800, naturalHeight: 1400 },
+    } as unknown as Event);
+    fixture.detectChanges();
+    expect(viewer(element).textContent).toContain('Image dimensions differ');
+    expect(viewer(element).textContent).toContain('800×1200px');
+    component.onImageError(changed, 'previous');
+    fixture.detectChanges();
+    expect(viewer(element).textContent).toContain('Previous image unavailable');
+  });
+
+  it('toggles user-controlled blink and respects reduced motion', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    const dialog = viewer(element);
+    clickButton(dialog, 'Start blink');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.blinkOn()).toBe(true);
+    expect(dialog.textContent).toContain('Showing baseline frame');
+    clickButton(viewer(element), 'Stop blink');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.blinkOn()).toBe(false);
+
+    fixture.componentInstance.reducedMotion.set(true);
+    fixture.componentInstance.setViewerMode('overlay');
+    fixture.detectChanges();
+    const blinkButton = Array.from(
+      viewer(element).querySelectorAll<HTMLButtonElement>('button'),
+    ).find((button) => button.textContent?.trim().startsWith('Start blink'));
+    expect(blinkButton?.disabled).toBe(true);
+    expect(viewer(element).textContent).toContain(
+      'Blink is disabled because reduced motion is preferred.',
+    );
+  });
+
+  it('provides download links and full-screen support when available', async () => {
+    const requestFullscreen = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('HTMLElement', globalThis.HTMLElement);
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+      configurable: true,
+      value: requestFullscreen,
+    });
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    const dialog = viewer(element);
+    expect(
+      dialog.querySelector('a[download="web-dashboard-desktop-chrome-populated-current.png"]'),
+    ).not.toBeNull();
+    clickButton(dialog, 'Full screen');
+    expect(requestFullscreen).toHaveBeenCalled();
   });
 
   it('filters by platform and status including changed/new/removed only', async () => {
-    const fixture = await render(async () => makeManifest());
+    const fixture = await render();
     const element = fixture.nativeElement as HTMLElement;
-
     const platformSelect = element.querySelector<HTMLSelectElement>(
       '[data-testid="filter-platform"]',
     );
-    expect(platformSelect).not.toBeNull();
     platformSelect!.value = 'mobile';
     platformSelect!.dispatchEvent(new Event('change'));
     fixture.detectChanges();
-
     expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
-    expect(element.querySelector('.report-group')?.textContent).toContain('mobile-app');
 
     fixture.componentInstance.resetFilters();
     fixture.detectChanges();
@@ -105,32 +347,8 @@ describe('AppComponent', () => {
     statusSelect!.value = 'attention';
     statusSelect!.dispatchEvent(new Event('change'));
     fixture.detectChanges();
-
-    expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
-    expect(element.querySelector('[data-status="unchanged"]')).toBeNull();
-    expect(element.textContent).toContain('Showing 2 of 3 screenshots');
-  });
-
-  it('opens a full-size image view and closes it', async () => {
-    const fixture = await render(async () => makeManifest());
-    const element = fixture.nativeElement as HTMLElement;
-
-    const thumbnail = element.querySelector<HTMLButtonElement>(
-      '[data-status="unchanged"] .image-button',
-    );
-    expect(thumbnail).not.toBeNull();
-    thumbnail!.click();
-    fixture.detectChanges();
-
-    const lightbox = element.querySelector('[data-testid="lightbox"]');
-    expect(lightbox).not.toBeNull();
-    expect(lightbox?.querySelector('img')?.getAttribute('src')).toBe(
-      'images/current/web-shell/desktop-chrome/ready.png',
-    );
-
-    lightbox?.querySelector<HTMLButtonElement>('.lightbox-header button')?.click();
-    fixture.detectChanges();
-    expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(3);
+    expect(element.textContent).toContain('Showing 3 of 4 screenshots');
   });
 
   it('shows an error when the manifest cannot be loaded', async () => {
@@ -138,7 +356,118 @@ describe('AppComponent', () => {
       throw new Error('manifest missing');
     });
     const element = fixture.nativeElement as HTMLElement;
-
     expect(element.querySelector('[role="alert"]')?.textContent).toContain('manifest missing');
+  });
+
+  it('traps keyboard focus inside the viewer and ignores invalid pan/slider inputs', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    const dialog = viewer(element);
+    const focusable = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled])',
+      ),
+    );
+    const first = focusable[0];
+    const last = focusable.at(-1) as HTMLElement;
+    last.focus();
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    last.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+    first.focus();
+    const shiftTab = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    first.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(last);
+
+    const stage = dialog.querySelector<HTMLElement>('.viewer-stage') as HTMLElement;
+    stage.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 1,
+        button: 0,
+        clientX: 1,
+        clientY: 1,
+        bubbles: true,
+      }),
+    );
+    stage.dispatchEvent(
+      new PointerEvent('pointermove', { pointerId: 1, clientX: 10, clientY: 10, bubbles: true }),
+    );
+    stage.dispatchEvent(
+      new PointerEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10, bubbles: true }),
+    );
+    expect(fixture.componentInstance.pan()).toEqual({ x: 0, y: 0 });
+    fixture.componentInstance.setOverlayPosition('not-a-number');
+    expect(fixture.componentInstance.overlayPosition()).toBe(50);
+  });
+
+  it('handles missing-mode fallbacks, unchanged entries and focus restoration', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    const unchangedCard = element.querySelector('[data-status="unchanged"]') as HTMLElement;
+    clickButton(
+      unchangedCard,
+      unchangedCard.querySelector('button')?.getAttribute('aria-label') ?? '',
+    );
+    fixture.detectChanges();
+    const dialog = viewer(element);
+    expect(dialog.textContent).toContain('No visual change detected against the baseline.');
+    fixture.componentInstance.setViewerMode('overlay');
+    fixture.componentInstance.onViewerKeydown(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    fixture.detectChanges();
+    expect(viewer(element).querySelector('.viewer-image')?.getAttribute('src')).toContain(
+      'previous/',
+    );
+    fixture.componentInstance.onImageLoad(changed, 'current', {
+      target: { naturalWidth: 0, naturalHeight: 0 },
+    } as unknown as Event);
+    fixture.componentInstance.onImageError(changed, 'current');
+    fixture.componentInstance.onImageLoad(changed, 'current', {
+      target: { naturalWidth: 100, naturalHeight: 100 },
+    } as unknown as Event);
+    expect(fixture.componentInstance.isImageFailed(changed, 'current')).toBe(false);
+    fixture.componentInstance.reducedMotion.set(true);
+    fixture.componentInstance.toggleBlink();
+    expect(fixture.componentInstance.blinkOn()).toBe(false);
+    clickButton(viewer(element), 'Close');
+    fixture.detectChanges();
+    expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
+  });
+
+  it('handles fullscreen errors and single-entry navigation guards', async () => {
+    const requestFullscreen = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+      configurable: true,
+      value: requestFullscreen,
+    });
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    fixture.componentInstance.updateFilter('status', 'changed');
+    fixture.detectChanges();
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    clickButton(viewer(element), 'Next');
+    expect(viewer(element).textContent).toContain('web-dashboard');
+    clickButton(viewer(element), 'Full screen');
+    await Promise.resolve();
+    expect(requestFullscreen).toHaveBeenCalled();
+    clickButton(viewer(element), 'Close');
+    fixture.detectChanges();
+    const afterClose = fixture.componentInstance.viewerEntry;
+    expect(afterClose()).toBeNull();
   });
 });
