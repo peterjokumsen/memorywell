@@ -25,7 +25,7 @@ git --version >/dev/null
 curl --version >/dev/null
 jq --version >/dev/null
 
-chrome_bin="$(find /ms-playwright -type f \( -name chrome -o -name headless_shell \) -perm -111 | sort | head -n 1)"
+chrome_bin="$(find /ms-playwright -type f \( -name chrome -o -name chrome-headless-shell -o -name headless_shell \) -perm -111 | sort | head -n 1)"
 [[ -n "$chrome_bin" ]] || { echo "Playwright Chromium binary not found under /ms-playwright" >&2; exit 1; }
 "$chrome_bin" --version
 if [[ "$(basename "$chrome_bin")" == "chrome" ]]; then
