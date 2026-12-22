@@ -1,3 +1,13 @@
+## 0.1.15 (2026-12-22)
+
+### 🚀 Features
+
+- **infra:** add private networking for data services ([#293](https://github.com/peterjokumsen/memorywell/pull/293))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.14 (2026-12-22)
 
 ### 🩹 Fixes
