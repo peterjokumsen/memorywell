@@ -591,12 +591,11 @@ jobs:
       - name: Install Python coverage tooling
         run: |
           set -euo pipefail
-          python3.11 -m venv "$RUNNER_TEMP/python-tools"
-          "$RUNNER_TEMP/python-tools/bin/pip" install \
+          python3 -m pip install --user --break-system-packages \
             --disable-pip-version-check \
+            --no-warn-script-location \
             --only-binary :all: \
             'coverage==7.18.0'
-          echo "$RUNNER_TEMP/python-tools/bin" >> "$GITHUB_PATH"
 
       - name: Check formatting
         working-directory: tools/memwell-cli
