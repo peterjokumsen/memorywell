@@ -178,6 +178,83 @@ func TestDeploymentNameMintsAndCaches(t *testing.T) {
 	}
 }
 
+func TestEnsureResourceGroupClassificationTags(t *testing.T) {
+	t.Run("creates missing disposable group with tags", func(t *testing.T) {
+		opts, _, _ := newProvisionOptions(t)
+		opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+				return az.Result{ExitCode: 1}
+			}
+			return az.Result{}
+		}}
+		state, code := opts.ensureResourceGroup(context.Background())
+		if code != 0 || state != "absent" {
+			t.Fatalf("state=%q code=%d", state, code)
+		}
+		var found bool
+		for _, cmd := range opts.Az.(*az.Fake).Ran() {
+			joined := strings.Join(cmd.Args, " ")
+			if strings.Contains(joined, "group create") {
+				found = true
+				for _, want := range []string{"Environment=dev", "BaseName=mw", "Lifecycle=disposable", "DataClass=synthetic"} {
+					if !strings.Contains(joined, want) {
+						t.Fatalf("create missing tag %q: %s", want, joined)
+					}
+				}
+			}
+		}
+		if !found {
+			t.Fatal("group create not run")
+		}
+	})
+
+	t.Run("updates existing persistent group tags", func(t *testing.T) {
+		opts, _, _ := newProvisionOptions(t)
+		opts.Config.Environment = "prod"
+		opts.Config.RGName = "rg-mw-prod"
+		opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+				return az.Result{Stdout: "Succeeded\n"}
+			}
+			return az.Result{}
+		}}
+		if _, code := opts.ensureResourceGroup(context.Background()); code != 0 {
+			t.Fatalf("code = %d", code)
+		}
+		var found bool
+		for _, cmd := range opts.Az.(*az.Fake).Ran() {
+			joined := strings.Join(cmd.Args, " ")
+			if strings.Contains(joined, "group update") {
+				found = true
+				for _, want := range []string{"tags.Environment=prod", "tags.Lifecycle=persistent", "tags.DataClass=family"} {
+					if !strings.Contains(joined, want) {
+						t.Fatalf("update missing tag %q: %s", want, joined)
+					}
+				}
+			}
+		}
+		if !found {
+			t.Fatal("group update not run")
+		}
+	})
+
+	t.Run("deleting group fails", func(t *testing.T) {
+		opts, buf, _ := newProvisionOptions(t)
+		opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+				return az.Result{Stdout: "Deleting\n"}
+			}
+			return az.Result{}
+		}}
+		if _, code := opts.ensureResourceGroup(context.Background()); code != 1 {
+			t.Fatalf("code = %d", code)
+		}
+		if !strings.Contains(buf.String(), "still deleting") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
+}
+
 func TestDeploymentNameReusesCache(t *testing.T) {
 	opts, _, _ := newProvisionOptions(t)
 	opts.setDefaults()

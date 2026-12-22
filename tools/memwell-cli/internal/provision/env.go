@@ -33,9 +33,36 @@ func (o *Options) ensureResourceGroup(ctx context.Context) (string, int) {
 	}
 	o.Log.Info("Ensuring resource group " + cfg.RGName + " exists...")
 	if state == "absent" {
-		o.Az.Run(ctx, az.AZ("group", "create", flagName, cfg.RGName, flagLocation, cfg.Location))
+		o.Az.Run(ctx, az.AZ(
+			"group", "create",
+			flagName, cfg.RGName,
+			flagLocation, cfg.Location,
+			"--tags", strings.Join(o.resourceGroupTags(), " "),
+		))
+	} else {
+		args := []string{"group", "update", flagName, cfg.RGName, "--set"}
+		for _, tag := range o.resourceGroupTags() {
+			key, value, _ := strings.Cut(tag, "=")
+			args = append(args, "tags."+key+"="+value)
+		}
+		o.Az.Run(ctx, az.AZ(args...))
 	}
 	return state, 0
+}
+
+// resourceGroupTags classify the environment for fail-closed teardown. Only
+// dev environments are disposable and contain synthetic fixtures.
+func (o *Options) resourceGroupTags() []string {
+	lifecycle, dataClass := "persistent", "family"
+	if o.Config.Environment == "dev" {
+		lifecycle, dataClass = "disposable", "synthetic"
+	}
+	return []string{
+		"Environment=" + o.Config.Environment,
+		"BaseName=" + o.Config.BaseName,
+		"Lifecycle=" + lifecycle,
+		"DataClass=" + dataClass,
+	}
 }
 
 func (o *Options) deploymentArgs(depName, template string, extra ...string) []string {

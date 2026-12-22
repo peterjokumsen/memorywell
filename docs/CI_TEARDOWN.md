@@ -1,12 +1,29 @@
 # CI scheduled teardown
 
 `./tools/shims/memwell teardown` is meant to run between study sessions. This workflow runs
-it for you: **nightly at 02:00 UTC** it deletes the environment resource group
-(`rg-<base>-<env>`, e.g. `rg-memwell-dev`) and purges the soft-deleted Key Vault
-so the next `provision env` can recreate it under the same name.
+it for you: **nightly at 02:00 UTC** it deletes the disposal development
+environment resource group (`rg-<base>-dev`) and purges the soft-deleted Key
+Vault so the next `provision env` can recreate it under the same name.
 
-The shared resource group (`rg-<base>-shared`, holding the ACR) is **kept** by
-default — see [Shared RG lock](#shared-rg-lock).
+Teardown is **fail-closed and classification-gated**:
+
+- The environment must be in `TEARDOWN_ALLOWED_ENVIRONMENTS` (default `dev`;
+  only `dev*` entries are valid). Production and unknown selectors are rejected
+  before any Azure mutation or Key Vault purge.
+- The resource group and its resources must all carry
+  `Environment=<env>`, `BaseName=<base>`, `Lifecycle=disposable` and
+  `DataClass=synthetic`. Missing, mixed or persistent tags abort teardown
+  without deleting anything. Provisioning applies these tags to dev resources;
+  non-dev environments are tagged `Lifecycle=persistent` / `DataClass=family`.
+- Destructive runs require `--yes` (the workflow passes it after the dry-run
+  review); non-interactive runs without `--yes` fail closed. Manual interactive
+  runs prompt for confirmation.
+- `--shared` only succeeds with both `--allow-shared-delete` and
+  `TEARDOWN_ALLOW_SHARED_DELETE=true`. Scheduled runs never delete the shared
+  resource group; manual `delete_shared: true` is an explicit override.
+
+The shared resource group (`rg-<base>-shared`, holding shared dependencies) is
+**kept** by default — see [Shared RG lock](#shared-rg-lock).
 
 Setup is one-time and manual: Azure app registration + RBAC, then GitHub
 environment/secrets/variables.
@@ -35,9 +52,19 @@ echo "tenant_id=$TENANT_ID"
 
 ### 1.2 Role assignments
 
-Assign at **subscription** scope: the environment RG is deleted by this
-identity, so an RG-scoped assignment would not survive long enough to be useful,
-and `--shared` targets a different RG.
+Prefer the narrowest scope that still works. The teardown identity does **not**
+need access to production or persistent resources:
+
+1. If the disposable dev resource group already exists, grant **Contributor**
+   only on that group (`/subscriptions/<sub>/resourceGroups/rg-<base>-dev`). The
+   CLI's tag/allowlist checks remain the second line of defence.
+2. If `rg-<base>-dev` is recreated on every provisioning run, scope a dedicated
+   teardown identity to a non-production subscription or use a custom role that
+   denies `Microsoft.Resources/subscription*`/production group scopes. Never
+   assign delete permissions to the production resource group.
+3. Grant **Key Vault Contributor** only on the disposable vault/deleted-vault
+   scope where your tenant allows it; grant **Owner** only when the tenant
+   requires it for purge (see below).
 
 ```bash
 SUBSCRIPTION_ID=<your subscription id>
@@ -48,23 +75,30 @@ SUBSCRIPTION_ID=<your subscription id>
 SP_OBJECT_ID=$(az ad sp show --id "$APP_ID" --query id -o tsv)
 echo "$SP_OBJECT_ID"
 
+# Preferred: scope to the disposable dev RG and its vault, not the whole
+# subscription. Recreate this assignment after `provision env` if needed.
+DEV_RG="/subscriptions/$SUBSCRIPTION_ID/resourceGroups/rg-memwell-dev"
 az role assignment create \
   --assignee-object-id "$SP_OBJECT_ID" \
   --assignee-principal-type ServicePrincipal \
   --role "Contributor" \
-  --scope "/subscriptions/$SUBSCRIPTION_ID"
+  --scope "$DEV_RG"
 
 az role assignment create \
   --assignee-object-id "$SP_OBJECT_ID" \
   --assignee-principal-type ServicePrincipal \
   --role "Key Vault Contributor" \
-  --scope "/subscriptions/$SUBSCRIPTION_ID"
+  --scope "$DEV_RG"
 ```
 
-| Role                  | Needed for                                    |
-| --------------------- | --------------------------------------------- |
-| Contributor           | `az group delete` on the env and shared RGs   |
-| Key Vault Contributor | `az keyvault purge` on the soft-deleted vault |
+| Role                  | Needed for                                               |
+| --------------------- | -------------------------------------------------------- |
+| Contributor           | `az group delete` on the allowlisted disposable dev RG   |
+| Key Vault Contributor | `az keyvault purge` on the disposable soft-deleted vault |
+
+If your subscription requires subscription-wide assignment for rotation or
+`--shared` maintenance, use a separate manual/owner-approved identity rather
+than the scheduled identity, and keep production RGs out of its scope.
 
 Verify (RBAC propagation can take up to ~5 minutes). Check `principalId` in the
 output — it must equal `$SP_OBJECT_ID`. Filtering by `--assignee` returns an empty
@@ -165,16 +199,18 @@ Add **variables** (Settings → Secrets and variables → Actions → Variables 
 
 `SHARED_LOCK` controls what happens to `rg-<base>-shared` (the ACR):
 
-| `SHARED_LOCK`                     | Scheduled nightly run | Manual run with `delete_shared: false` |
-| --------------------------------- | --------------------- | -------------------------------------- |
-| `true` (the workflow default)     | kept                  | kept                                   |
-| anything else                     | deleted               | deleted                                |
-| any value + `delete_shared: true` | —                     | deleted                                |
+| `delete_shared` input | Scheduled nightly run | Manual run                                     |
+| --------------------- | --------------------- | ---------------------------------------------- |
+| not set / `false`     | kept                  | kept                                           |
+| `true`                | kept (ignored)        | deleted after explicit `--allow-shared-delete` |
 
-The workflow defaults `SHARED_LOCK` to `true`, preserving the shared ACR during
-nightly environment teardown. Set it to another value only when the shared
-resource group should also be deleted; it can be recreated with
-`./tools/shims/provision shared`.
+The shared resource group is persistent and is **never** deleted by the
+nightly schedule. A manual run must set `delete_shared: true`, which sets
+`TEARDOWN_ALLOW_SHARED_DELETE=true` for that step only. Set
+`SHARED_LOCK` is retained for backward compatibility but no longer enables
+scheduled shared deletion. If the shared RG is deliberately deleted, recreate
+it with `./tools/shims/provision shared` and confirm dependent environments
+first.
 
 Note that `az login`/RBAC aside, the ACR deletion is what makes the next deploy
 slow — recreate it with `./tools/shims/provision shared`.
@@ -208,7 +244,22 @@ slow — recreate it with `./tools/shims/provision shared`.
 6. Confirm the next `./tools/shims/provision env` succeeds — that is the real proof the
    vault was purged (an un-purged vault blocks the same name).
 
-## 4. Pausing / operating
+## 4. Development and production lifecycles
+
+- **Development (`dev*`):** synthetic fixtures only, disposable tags, nightly
+  teardown allowed. No real family memories, media or production credentials
+  belong here.
+- **Production (`prod`) and shared:** `Lifecycle=persistent`; never selected by
+  teardown, never purged or deleted by automation. Production Key Vault enables
+  purge protection. Use a separate subscription/resource group boundary where
+  possible so the disposable identity cannot reach production.
+- **Recovery before destructive migration:** verified backups/restoration
+  (#88) and owner approval are prerequisites before changing persistent data
+  lifecycle or deleting superseded resources. Teardown never touches `prod`,
+  shared dependencies, or any resource whose classification is missing or
+  ambiguous; investigate the tag mismatch instead of bypassing the check.
+
+## 5. Pausing / operating
 
 - **Pause the nightlies:** GitHub → repo → Actions → `scheduled-teardown` →
   **Disable workflow**. Re-enable before your next study session.
@@ -220,7 +271,7 @@ slow — recreate it with `./tools/shims/provision shared`.
 - **Rerun just the verification:** none needed — rerun the whole job; the RG
   delete is a no-op when the group is absent.
 
-## 5. Troubleshooting
+## 6. Troubleshooting
 
 | Symptom                                              | Cause / fix                                                                                                                                            |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -231,7 +282,7 @@ slow — recreate it with `./tools/shims/provision shared`.
 | Job silently did nothing                             | Nightly schedule disabled (60-day inactivity) or workflow disabled in the Actions tab                                                                  |
 | `set: LOCATION: parameter null` style script errors  | `tools/memwell-cli/internal/config` requires `BASE_NAME`/`LOCATION`/`SUBSCRIPTION_ID`; confirm the GitHub variables exist                              |
 
-## 6. Related
+## 7. Related
 
 - `./tools/shims/memwell teardown` — the script this workflow calls (flags: `--purge-vault`, `--shared`)
 - `tools/memwell-cli/internal/config` — naming rules (`rg-<base>-<env>`, `kv-<base>-<env>`, `rg-<base>-shared`); these are the single source of truth for names passed into the Bicep deployment commands.

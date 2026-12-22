@@ -37,6 +37,7 @@ const (
 	commandClearCache     = "clear-cache"
 	ignoreCacheUsage      = "ignore cached provision results"
 	skipConfirmationUsage = "skip destructive-change confirmations"
+	teardownYesUsage      = "confirm destructive teardown non-interactively"
 )
 
 // RunContext is the explicitly constructed dependency set for one invocation.
@@ -192,20 +193,34 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.SetOutput(rc.Stderr)
 	purgeVault := fs.Bool("purge-vault", false, "purge the soft-deleted Key Vault")
 	shared := fs.Bool("shared", false, "also delete the shared resource group")
+	allowShared := fs.Bool("allow-shared-delete", false, "explicitly authorize deleting the shared resource group")
+	dryRun := fs.Bool(dryRunFlag, false, "inventory and validate without deleting anything")
+	yes := fs.Bool("yes", false, teardownYesUsage)
+	fs.BoolVar(yes, "y", false, teardownYesUsage)
+	fs.BoolVar(yes, "non-interactive", false, teardownYesUsage)
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
+	}
+	if *dryRun {
+		rc.Logger.SetDryRun(true)
+	}
+	if *yes {
+		rc.Yes = true
 	}
 	if err := rc.Config.Validate(); err != nil {
 		rc.Logger.Error(err.Error())
 		return 1
 	}
 	return teardown.Run(ctx, teardown.Options{
-		Config:     rc.Config,
-		Log:        rc.Logger,
-		Az:         rc.Az,
-		Sub:        deploy.New(rc.Az, rc.Logger),
-		PurgeVault: *purgeVault,
-		Shared:     *shared,
+		Config:            rc.Config,
+		Log:               rc.Logger,
+		Az:                rc.Az,
+		Sub:               deploy.New(rc.Az, rc.Logger),
+		Stdin:             rc.Stdin,
+		PurgeVault:        *purgeVault,
+		Shared:            *shared,
+		Yes:               rc.Yes,
+		AllowSharedDelete: *allowShared,
 	})
 }
 
