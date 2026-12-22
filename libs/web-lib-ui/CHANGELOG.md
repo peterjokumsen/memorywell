@@ -1,3 +1,13 @@
+## 0.1.8 (2026-12-22)
+
+### 🩹 Fixes
+
+- **web-dashboard:** surface activity load errors and gate role actions ([#332](https://github.com/peterjokumsen/memorywell/pull/332), [#229](https://github.com/peterjokumsen/memorywell/issues/229))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.7 (2026-12-22)
 
 ### 🚀 Features
