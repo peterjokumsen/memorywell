@@ -1,5 +1,4 @@
-using Azure.Core;
-using Azure.Identity;
+using MemoryWell.Core.Persistence;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Configuration;
 using Newtonsoft.Json.Linq;
@@ -29,41 +28,8 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
 
     public CosmosEntityStore(IConfiguration configuration)
     {
-        var endpoint =
-            configuration["COSMOS_ENDPOINT"] ?? configuration["CosmosDBConnection:accountEndpoint"];
-        _databaseName = configuration["COSMOS_DATABASE"]
-            ?? configuration["CosmosDB_name"]
-            ?? "memorywell";
-        if (string.IsNullOrWhiteSpace(endpoint))
-            return;
-
-        var options = new CosmosClientOptions();
-        if (endpoint.Contains("localhost", StringComparison.OrdinalIgnoreCase)
-            || configuration["COSMOS_DISABLE_SSL_VERIFY"] == "1")
-        {
-            // The Linux Cosmos emulator's direct TCP endpoints fail TLS negotiation;
-            // Gateway mode keeps local emulator calls on the trusted HTTPS endpoint.
-            options.ConnectionMode = ConnectionMode.Gateway;
-#pragma warning disable S4830
-            options.HttpClientFactory = () => new HttpClient(new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
-            });
-#pragma warning restore S4830
-        }
-
-        var key = configuration["COSMOS_KEY"];
-        if (!string.IsNullOrWhiteSpace(key))
-        {
-            _client = new CosmosClient(endpoint, key, options);
-            return;
-        }
-
-        var clientId = configuration["CosmosDBConnection:clientId"];
-        TokenCredential credential = string.IsNullOrWhiteSpace(clientId)
-            ? new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned)
-            : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId));
-        _client = new CosmosClient(endpoint, credential, options);
+        _databaseName = CosmosConfiguration.DatabaseName(configuration);
+        _client = CosmosConfiguration.CreateClient(configuration);
     }
 
     public bool IsConfigured => _client is not null;

@@ -28,15 +28,8 @@ public sealed class UpstreamProxy(
         CancellationToken cancellationToken,
         QueryString? queryOverride = null)
     {
-#pragma warning disable S1075
-        var baseUrl = destination switch
-        {
-            "services" => configuration["SERVICES_BASE_URL"] ?? "http://localhost:8000",
-            "functions" => configuration["FUNCTIONS_BASE_URL"] ?? "http://localhost:7071",
-            _ => throw new ArgumentOutOfRangeException(nameof(destination)),
-        };
-#pragma warning restore S1075
-        var uri = $"{baseUrl.TrimEnd('/')}{path}{queryOverride ?? request.QueryString}";
+        var baseUrl = ResolveBaseUrl(destination);
+        var uri = $"{baseUrl}{path}{queryOverride ?? request.QueryString}";
         using var outbound = new HttpRequestMessage(method, uri);
         ForwardPrincipal(request.HttpContext, outbound);
 
@@ -71,6 +64,27 @@ public sealed class UpstreamProxy(
                 ApplicationJson,
                 statusCode: (int)response.StatusCode);
         }
+    }
+
+    private string ResolveBaseUrl(string destination)
+    {
+        var key = destination switch
+        {
+            "services" => "SERVICES_BASE_URL",
+            "functions" => "FUNCTIONS_BASE_URL",
+            _ => throw new ArgumentOutOfRangeException(nameof(destination)),
+        };
+        var value = configuration[key];
+        if (string.IsNullOrWhiteSpace(value)
+            || !Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || string.IsNullOrEmpty(uri.Host))
+        {
+            throw new InvalidOperationException(
+                $"{key} must be configured with an absolute HTTP(S) base URL.");
+        }
+
+        return value.TrimEnd('/');
     }
 
     private static void ForwardPrincipal(HttpContext context, HttpRequestMessage outbound)
