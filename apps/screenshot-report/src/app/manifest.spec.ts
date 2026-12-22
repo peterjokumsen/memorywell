@@ -157,4 +157,54 @@ describe('validateManifest', () => {
       expect(result.errors.join(' '), test.name).toContain(test.error);
     }
   });
+
+  it('accepts optional provenance metadata and rejects invalid metadata', () => {
+    const withMetadata = {
+      ...makeManifest([makeEntry()]),
+      baseline: {
+        label: 'nightly run #10',
+        run: {
+          runId: 10,
+          runUrl: 'https://github.com/org/repo/actions/runs/10',
+          commit: 'abc1234',
+          branch: 'main',
+          pullRequest: 12,
+          capturedAt: '2026-12-21T03:00:00Z',
+          status: 'succeeded',
+          scope: 'full',
+        },
+      },
+      current: {
+        runId: '11',
+        runUrl: 'https://github.com/org/repo/actions/runs/11',
+        commit: 'def5678',
+        branch: 'feat/x',
+        status: 'succeeded',
+        scope: 'affected',
+      },
+      capture: { status: 'partial', scope: 'affected', complete: false, apps: ['web-dashboard'] },
+      comparison: { status: 'compared', complete: true },
+    };
+    const valid = validateManifest(withMetadata);
+    expect(valid.valid).toBe(true);
+    expect(valid.manifest?.current?.pullRequest).toBeUndefined();
+    expect(valid.manifest?.baseline?.run?.runId).toBe(10);
+    expect(valid.manifest?.capture?.scope).toBe('affected');
+    expect(valid.manifest?.comparison?.status).toBe('compared');
+
+    const invalidCases: unknown[] = [
+      { ...withMetadata, current: { runUrl: 'javascript:alert(1)' } },
+      { ...withMetadata, current: { runId: -1 } },
+      { ...withMetadata, current: { pullRequest: 0 } },
+      { ...withMetadata, baseline: { label: 'nightly', run: { capturedAt: 'yesterday' } } },
+      { ...withMetadata, capture: { status: 'unknown-status' } },
+      { ...withMetadata, capture: { complete: 'yes' } },
+      { ...withMetadata, comparison: { status: 'maybe' } },
+    ];
+    for (const value of invalidCases) {
+      const result = validateManifest(value);
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+    }
+  });
 });

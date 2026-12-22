@@ -4,6 +4,52 @@ export type ScreenshotPlatform = (typeof SCREENSHOT_PLATFORMS)[number];
 export const SCREENSHOT_STATUSES = ['changed', 'new', 'removed', 'unchanged'] as const;
 export type ScreenshotStatus = (typeof SCREENSHOT_STATUSES)[number];
 
+export const CAPTURE_STATUSES = ['succeeded', 'failed', 'partial', 'not-run', 'unknown'] as const;
+export type CaptureStatus = (typeof CAPTURE_STATUSES)[number];
+
+export const COMPARISON_STATUSES = [
+  'compared',
+  'awaiting-baseline',
+  'unavailable',
+  'failed',
+  'not-run',
+  'unknown',
+] as const;
+export type ComparisonStatus = (typeof COMPARISON_STATUSES)[number];
+
+export const CAPTURE_SCOPES = ['full', 'affected', 'unknown'] as const;
+export type CaptureScope = (typeof CAPTURE_SCOPES)[number];
+
+export interface ScreenshotRunProvenance {
+  runId?: string | number;
+  runUrl?: string;
+  commit?: string;
+  branch?: string;
+  pullRequest?: number;
+  capturedAt?: string;
+  status?: CaptureStatus;
+  scope?: CaptureScope;
+}
+
+export interface ScreenshotCaptureInfo {
+  status?: CaptureStatus;
+  scope?: CaptureScope;
+  complete?: boolean;
+  apps?: string[];
+  run?: ScreenshotRunProvenance;
+}
+
+export interface ScreenshotComparisonInfo {
+  status?: ComparisonStatus;
+  complete?: boolean;
+  run?: ScreenshotRunProvenance;
+}
+
+export interface ScreenshotBaseline {
+  label: string;
+  run?: ScreenshotRunProvenance;
+}
+
 export interface ScreenshotImages {
   current?: string;
   previous?: string;
@@ -32,7 +78,10 @@ export interface ScreenshotManifestSummary {
 export interface ScreenshotManifest {
   schemaVersion: 1;
   generatedAt: string;
-  baseline?: { label: string };
+  baseline?: ScreenshotBaseline;
+  current?: ScreenshotRunProvenance;
+  capture?: ScreenshotCaptureInfo;
+  comparison?: ScreenshotComparisonInfo;
   summary: ScreenshotManifestSummary;
   entries: ScreenshotManifestEntry[];
 }
@@ -265,6 +314,179 @@ function validateSummary(
   return summary;
 }
 
+function isAllowedValue<T extends string>(value: unknown, allowed: readonly T[]): value is T {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value);
+}
+
+function isSafeUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function validateRunProvenance(
+  prefix: string,
+  value: unknown,
+  errors: string[],
+): ScreenshotRunProvenance | null {
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object`);
+    return null;
+  }
+  const result: ScreenshotRunProvenance = {};
+  let valid = true;
+  const runId = value['runId'];
+  if (runId !== undefined) {
+    if (!(
+      (typeof runId === 'string' && runId.trim().length > 0) ||
+      (typeof runId === 'number' && Number.isInteger(runId) && runId >= 0)
+    )) {
+      errors.push(`${prefix}.runId must be a non-empty string or non-negative integer`);
+      valid = false;
+    } else {
+      result.runId = runId;
+    }
+  }
+  const runUrl = value['runUrl'];
+  if (runUrl !== undefined) {
+    if (typeof runUrl !== 'string' || !isSafeUrl(runUrl)) {
+      errors.push(`${prefix}.runUrl must be an http(s) URL`);
+      valid = false;
+    } else {
+      result.runUrl = runUrl;
+    }
+  }
+  for (const field of ['commit', 'branch'] as const) {
+    const fieldValue = value[field];
+    if (fieldValue !== undefined) {
+      if (!isNonEmptyString(fieldValue)) {
+        errors.push(`${prefix}.${field} must be a non-empty string`);
+        valid = false;
+      } else {
+        result[field] = fieldValue;
+      }
+    }
+  }
+  const pullRequest = value['pullRequest'];
+  if (pullRequest !== undefined) {
+    if (typeof pullRequest !== 'number' || !Number.isInteger(pullRequest) || pullRequest <= 0) {
+      errors.push(`${prefix}.pullRequest must be a positive integer`);
+      valid = false;
+    } else {
+      result.pullRequest = pullRequest;
+    }
+  }
+  const capturedAt = value['capturedAt'];
+  if (capturedAt !== undefined) {
+    if (typeof capturedAt !== 'string' || Number.isNaN(Date.parse(capturedAt))) {
+      errors.push(`${prefix}.capturedAt must be an ISO timestamp`);
+      valid = false;
+    } else {
+      result.capturedAt = capturedAt;
+    }
+  }
+  const status = value['status'];
+  if (status !== undefined) {
+    if (!isAllowedValue(status, CAPTURE_STATUSES)) {
+      errors.push(`${prefix}.status is not a supported run status`);
+      valid = false;
+    } else {
+      result.status = status;
+    }
+  }
+  const scope = value['scope'];
+  if (scope !== undefined) {
+    if (!isAllowedValue(scope, CAPTURE_SCOPES)) {
+      errors.push(`${prefix}.scope is not a supported capture scope`);
+      valid = false;
+    } else {
+      result.scope = scope;
+    }
+  }
+  return valid ? result : null;
+}
+
+function validateCaptureInfo(value: unknown, errors: string[]): ScreenshotCaptureInfo | null {
+  if (!isRecord(value)) {
+    errors.push('capture must be an object');
+    return null;
+  }
+  const result: ScreenshotCaptureInfo = {};
+  let valid = true;
+  if (value['status'] !== undefined) {
+    if (!isAllowedValue(value['status'], CAPTURE_STATUSES)) {
+      errors.push('capture.status is not a supported capture status');
+      valid = false;
+    } else {
+      result.status = value['status'];
+    }
+  }
+  if (value['scope'] !== undefined) {
+    if (!isAllowedValue(value['scope'], CAPTURE_SCOPES)) {
+      errors.push('capture.scope is not a supported capture scope');
+      valid = false;
+    } else {
+      result.scope = value['scope'];
+    }
+  }
+  if (value['complete'] !== undefined) {
+    if (typeof value['complete'] !== 'boolean') {
+      errors.push('capture.complete must be a boolean');
+      valid = false;
+    } else {
+      result.complete = value['complete'];
+    }
+  }
+  if (value['apps'] !== undefined) {
+    if (!Array.isArray(value['apps']) || !value['apps'].every(isNonEmptyString)) {
+      errors.push('capture.apps must be an array of non-empty strings');
+      valid = false;
+    } else {
+      result.apps = [...value['apps']];
+    }
+  }
+  if (value['run'] !== undefined) {
+    const run = validateRunProvenance('capture.run', value['run'], errors);
+    if (!run) valid = false;
+    else result.run = run;
+  }
+  return valid ? result : null;
+}
+
+function validateComparisonInfo(value: unknown, errors: string[]): ScreenshotComparisonInfo | null {
+  if (!isRecord(value)) {
+    errors.push('comparison must be an object');
+    return null;
+  }
+  const result: ScreenshotComparisonInfo = {};
+  let valid = true;
+  if (value['status'] !== undefined) {
+    if (!isAllowedValue(value['status'], COMPARISON_STATUSES)) {
+      errors.push('comparison.status is not a supported comparison status');
+      valid = false;
+    } else {
+      result.status = value['status'];
+    }
+  }
+  if (value['complete'] !== undefined) {
+    if (typeof value['complete'] !== 'boolean') {
+      errors.push('comparison.complete must be a boolean');
+      valid = false;
+    } else {
+      result.complete = value['complete'];
+    }
+  }
+  if (value['run'] !== undefined) {
+    const run = validateRunProvenance('comparison.run', value['run'], errors);
+    if (!run) valid = false;
+    else result.run = run;
+  }
+  return valid ? result : null;
+}
+
 /**
  * Runtime validator for the platform-agnostic screenshot manifest contract.
  */
@@ -286,10 +508,32 @@ export function validateManifest(value: unknown): ManifestValidationResult {
     errors.push('generatedAt must be an ISO timestamp');
   }
   const baselineValue = value['baseline'];
+  let baseline: ScreenshotBaseline | undefined;
   if (baselineValue !== undefined) {
     if (!isRecord(baselineValue) || !isNonEmptyString(baselineValue['label'])) {
       errors.push('baseline.label must be a non-empty string');
+    } else {
+      baseline = { label: baselineValue['label'] };
+      if (baselineValue['run'] !== undefined) {
+        const run = validateRunProvenance('baseline.run', baselineValue['run'], errors);
+        if (run) baseline.run = run;
+      }
     }
+  }
+  let current: ScreenshotRunProvenance | undefined;
+  if (value['current'] !== undefined) {
+    const run = validateRunProvenance('current', value['current'], errors);
+    if (run) current = run;
+  }
+  let capture: ScreenshotCaptureInfo | undefined;
+  if (value['capture'] !== undefined) {
+    const parsed = validateCaptureInfo(value['capture'], errors);
+    if (parsed) capture = parsed;
+  }
+  let comparison: ScreenshotComparisonInfo | undefined;
+  if (value['comparison'] !== undefined) {
+    const parsed = validateComparisonInfo(value['comparison'], errors);
+    if (parsed) comparison = parsed;
   }
   const entriesValue = value['entries'];
   const entries: ScreenshotManifestEntry[] = [];
@@ -315,8 +559,9 @@ export function validateManifest(value: unknown): ManifestValidationResult {
     summary,
     entries,
   };
-  if (baselineValue !== undefined) {
-    manifest.baseline = { label: (baselineValue as Record<string, unknown>)['label'] as string };
-  }
+  if (baseline) manifest.baseline = baseline;
+  if (current) manifest.current = current;
+  if (capture) manifest.capture = capture;
+  if (comparison) manifest.comparison = comparison;
   return { valid: true, errors: [], manifest, summary };
 }

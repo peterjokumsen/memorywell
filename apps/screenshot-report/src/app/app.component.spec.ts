@@ -387,6 +387,118 @@ describe('AppComponent viewer', () => {
     expect(element.textContent).not.toContain('0.00%');
   });
 
+  it('makes summary cards actionable status filters with accurate filtered counts', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    const changedCard = element.querySelector<HTMLButtonElement>('.summary-changed');
+    const totalCard = element.querySelectorAll<HTMLButtonElement>('.summary-item')[4];
+    expect(changedCard).not.toBeNull();
+    expect(changedCard!.getAttribute('aria-pressed')).toBe('false');
+
+    changedCard!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().status).toBe('changed');
+    expect(changedCard!.getAttribute('aria-pressed')).toBe('true');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
+    expect(element.textContent).toContain('Showing 1 of 4 screenshots');
+
+    changedCard!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().status).toBe('all');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
+
+    const newCard = element.querySelector<HTMLButtonElement>('.summary-new')!;
+    newCard.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().status).toBe('new');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
+    totalCard.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().status).toBe('all');
+    expect(totalCard.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('displays capture/comparison status, provenance and notices truthfully', async () => {
+    const fixture = await render(async () =>
+      makeManifest({
+        baseline: {
+          label: 'nightly run #100',
+          run: {
+            runId: 100,
+            runUrl: 'https://github.com/org/repo/actions/runs/100',
+            commit: 'base123',
+            branch: 'main',
+          },
+        },
+        current: {
+          runId: 101,
+          runUrl: 'https://github.com/org/repo/actions/runs/101',
+          commit: 'head456',
+          branch: 'feat/x',
+          pullRequest: 42,
+          capturedAt: '2026-12-21T03:00:00Z',
+          status: 'succeeded',
+          scope: 'affected',
+        },
+        capture: { status: 'partial', scope: 'affected', complete: false },
+        comparison: { status: 'compared', complete: true },
+      }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Partial');
+    expect(element.textContent).toContain('Affected apps only (PR scope)');
+    expect(element.textContent).toContain('Incomplete');
+    expect(element.textContent).toContain('Compared');
+    expect(element.textContent).toContain('head456');
+    expect(element.textContent).toContain('base123');
+    expect(element.textContent).toContain('42');
+    expect(
+      element.querySelector('a[href="https://github.com/org/repo/actions/runs/101"]'),
+    ).not.toBeNull();
+    expect(element.textContent).toContain('Incomplete capture');
+    expect(element.textContent).toContain('does not claim full app coverage');
+  });
+
+  it('shows a prominent awaiting-baseline state for first runs and zero entries', async () => {
+    const awaiting = await render(async () =>
+      makeManifest({
+        baseline: undefined,
+        entries: [],
+        summary: summarizeEntries([]),
+        capture: { status: 'succeeded', scope: 'full', complete: true },
+        comparison: { status: 'awaiting-baseline', complete: false },
+      }),
+    );
+    const awaitingElement = awaiting.nativeElement as HTMLElement;
+    expect(awaitingElement.textContent).toContain('Awaiting baseline');
+    expect(awaitingElement.textContent).toContain('not regressions');
+    expect(awaitingElement.textContent).toContain('No screenshots in this report');
+  });
+
+  it('shows failed capture prominently for failed zero-entry capture runs', async () => {
+    const failed = await render(async () =>
+      makeManifest({
+        entries: [],
+        summary: summarizeEntries([]),
+        capture: { status: 'failed', scope: 'full', complete: false },
+        comparison: { status: 'failed', complete: false },
+      }),
+    );
+    const failedElement = failed.nativeElement as HTMLElement;
+    expect(failedElement.textContent).toContain('Capture failed');
+    expect(failedElement.textContent).toContain('zero screenshots');
+    expect(failedElement.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it('renders legacy manifests without provenance as unknown rather than failed', async () => {
+    const legacy = makeManifest();
+    const fixture = await render(async () => legacy);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Capture status');
+    expect(element.textContent).toContain('Unknown');
+    expect(element.textContent).not.toContain('Open run');
+  });
+
   it('shows an error when the manifest cannot be loaded', async () => {
     const fixture = await render(async () => {
       throw new Error('manifest missing');

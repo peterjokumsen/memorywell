@@ -5,32 +5,183 @@
     @if (manifest()?.baseline; as baseline) {
       <p class="baseline">Baseline: {{ baseline.label }}</p>
     }
-    @if (manifest(); as currentManifest) {
-      <dl class="summary" aria-label="Screenshot summary">
-        <div class="summary-item summary-changed">
-          <dt>Changed</dt>
-          <dd>{{ formatInteger(summary().changed) }}</dd>
-        </div>
-        <div class="summary-item summary-new">
-          <dt>New</dt>
-          <dd>{{ formatInteger(summary().new) }}</dd>
-        </div>
-        <div class="summary-item summary-removed">
-          <dt>Removed</dt>
-          <dd>{{ formatInteger(summary().removed) }}</dd>
-        </div>
-        <div class="summary-item summary-unchanged">
-          <dt>Unchanged</dt>
-          <dd>{{ formatInteger(summary().unchanged) }}</dd>
-        </div>
-        <div class="summary-item">
-          <dt>Total</dt>
-          <dd>{{ formatInteger(summary().total) }}</dd>
-        </div>
-      </dl>
-      <p class="generated-at">Generated {{ currentManifest.generatedAt }}</p>
+    @if (manifest()) {
+      <div class="summary" role="group" aria-label="Screenshot summary filters">
+        <button
+          type="button"
+          class="summary-item summary-changed"
+          [class.is-active]="isStatusSelected('changed')"
+          [attr.aria-pressed]="isStatusSelected('changed')"
+          (click)="toggleStatusFilter('changed')"
+        >
+          <span class="summary-label">Changed</span>
+          <span class="summary-value">{{ formatInteger(summary().changed) }}</span>
+        </button>
+        <button
+          type="button"
+          class="summary-item summary-new"
+          [class.is-active]="isStatusSelected('new')"
+          [attr.aria-pressed]="isStatusSelected('new')"
+          (click)="toggleStatusFilter('new')"
+        >
+          <span class="summary-label">New</span>
+          <span class="summary-value">{{ formatInteger(summary().new) }}</span>
+        </button>
+        <button
+          type="button"
+          class="summary-item summary-removed"
+          [class.is-active]="isStatusSelected('removed')"
+          [attr.aria-pressed]="isStatusSelected('removed')"
+          (click)="toggleStatusFilter('removed')"
+        >
+          <span class="summary-label">Removed</span>
+          <span class="summary-value">{{ formatInteger(summary().removed) }}</span>
+        </button>
+        <button
+          type="button"
+          class="summary-item summary-unchanged"
+          [class.is-active]="isStatusSelected('unchanged')"
+          [attr.aria-pressed]="isStatusSelected('unchanged')"
+          (click)="toggleStatusFilter('unchanged')"
+        >
+          <span class="summary-label">Unchanged</span>
+          <span class="summary-value">{{ formatInteger(summary().unchanged) }}</span>
+        </button>
+        <button
+          type="button"
+          class="summary-item"
+          [class.is-active]="isTotalSelected()"
+          [attr.aria-pressed]="isTotalSelected()"
+          (click)="selectTotalFilter()"
+        >
+          <span class="summary-label">Total</span>
+          <span class="summary-value">{{ formatInteger(summary().total) }}</span>
+        </button>
+      </div>
     }
   </header>
+
+  @if (overview(); as info) {
+    <section class="provenance" aria-label="Run overview and provenance">
+      <div class="provenance-grid">
+        <article class="provenance-card">
+          <h2>Report status</h2>
+          <dl>
+            <div>
+              <dt>Generated</dt>
+              <dd>{{ manifest()?.generatedAt ?? 'Unknown' }}</dd>
+            </div>
+            <div>
+              <dt>Capture status</dt>
+              <dd>{{ info.captureStatusLabel }}</dd>
+            </div>
+            <div>
+              <dt>Capture scope</dt>
+              <dd>{{ info.captureScopeLabel }}</dd>
+            </div>
+            <div>
+              <dt>Capture completeness</dt>
+              <dd>{{ info.captureCompleteLabel }}</dd>
+            </div>
+            <div>
+              <dt>Comparison status</dt>
+              <dd>{{ info.comparisonStatusLabel }}</dd>
+            </div>
+            <div>
+              <dt>Comparison completeness</dt>
+              <dd>{{ info.comparisonCompleteLabel }}</dd>
+            </div>
+          </dl>
+        </article>
+
+        <article class="provenance-card" aria-label="Current run provenance">
+          <h2>Current run</h2>
+          <dl>
+            <div>
+              <dt>Run</dt>
+              <dd>{{ displayRunValue(info.currentRun?.runId) }}</dd>
+            </div>
+            <div>
+              <dt>Commit</dt>
+              <dd>{{ displayRunValue(info.currentRun?.commit) }}</dd>
+            </div>
+            <div>
+              <dt>Branch</dt>
+              <dd>{{ displayRunValue(info.currentRun?.branch) }}</dd>
+            </div>
+            <div>
+              <dt>Pull request</dt>
+              <dd>{{ displayRunValue(info.currentRun?.pullRequest) }}</dd>
+            </div>
+            <div>
+              <dt>Captured</dt>
+              <dd>{{ displayRunValue(info.currentRun?.capturedAt) }}</dd>
+            </div>
+            <div>
+              <dt>Source</dt>
+              <dd>
+                @if (safeRunUrl(info.currentRun?.runUrl); as runUrl) {
+                  <a [href]="runUrl" target="_blank" rel="noopener noreferrer">Open run</a>
+                } @else {
+                  Unknown
+                }
+              </dd>
+            </div>
+          </dl>
+        </article>
+
+        <article class="provenance-card" aria-label="Baseline provenance">
+          <h2>Baseline</h2>
+          <dl>
+            <div>
+              <dt>Label</dt>
+              <dd>{{ info.baselineLabel ?? 'Unknown' }}</dd>
+            </div>
+            <div>
+              <dt>Run</dt>
+              <dd>{{ displayRunValue(info.baselineRun?.runId) }}</dd>
+            </div>
+            <div>
+              <dt>Commit</dt>
+              <dd>{{ displayRunValue(info.baselineRun?.commit) }}</dd>
+            </div>
+            <div>
+              <dt>Branch</dt>
+              <dd>{{ displayRunValue(info.baselineRun?.branch) }}</dd>
+            </div>
+            <div>
+              <dt>Pull request</dt>
+              <dd>{{ displayRunValue(info.baselineRun?.pullRequest) }}</dd>
+            </div>
+            <div>
+              <dt>Source</dt>
+              <dd>
+                @if (safeRunUrl(info.baselineRun?.runUrl); as runUrl) {
+                  <a [href]="runUrl" target="_blank" rel="noopener noreferrer">Open run</a>
+                } @else {
+                  Unknown
+                }
+              </dd>
+            </div>
+          </dl>
+        </article>
+      </div>
+
+      @if (info.notices.length > 0) {
+        <div class="overview-notices">
+          @for (notice of info.notices; track notice.title + notice.body) {
+            <div
+              [class]="'overview-notice overview-notice--' + notice.tone"
+              [attr.role]="notice.tone === 'error' ? 'alert' : 'status'"
+            >
+              <h2>{{ notice.title }}</h2>
+              <p>{{ notice.body }}</p>
+            </div>
+          }
+        </div>
+      }
+    </section>
+  }
 
   @if (loading()) {
     <output class="state-message">Loading screenshot report…</output>
@@ -39,6 +190,23 @@
       <h2>Unable to load the screenshot report</h2>
       <p>{{ error() }}</p>
     </div>
+  } @else if (entries().length === 0) {
+    <section class="state-message report-empty" role="status">
+      <h2>
+        {{
+          overview()?.captureStatus === 'failed'
+            ? 'Capture failed'
+            : 'No screenshots in this report'
+        }}
+      </h2>
+      <p>
+        {{
+          overview()?.captureStatus === 'failed'
+            ? 'The capture job failed and produced zero screenshots. Check the source run before treating this as an empty capture.'
+            : 'This manifest has zero screenshot entries. Review the capture and comparison status above for the recorded outcome.'
+        }}
+      </p>
+    </section>
   } @else {
     <section class="filters" aria-label="Screenshot filters">
       <div class="filter-grid">

@@ -32,6 +32,9 @@ type BuildOptions struct {
 	BaselineLabel string
 	GeneratedAt   time.Time
 	Out           io.Writer
+	CurrentRun    *RunProvenance
+	Capture       *CaptureInfo
+	Comparison    *ComparisonInfo
 }
 
 type screenshotFile struct {
@@ -99,6 +102,9 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 		SchemaVersion: SchemaVersion,
 		GeneratedAt:   generatedAt.UTC().Format(time.RFC3339),
 		Baseline:      &Baseline{Label: baselineLabel},
+		Current:       opts.CurrentRun,
+		Capture:       opts.Capture,
+		Comparison:    opts.Comparison,
 		Summary:       SummaryForEntries(entries),
 		Entries:       entries,
 	}
