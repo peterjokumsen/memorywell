@@ -96,14 +96,15 @@ type Entry struct {
 
 // Manifest is the platform-agnostic screenshot report contract.
 type Manifest struct {
-	SchemaVersion int             `json:"schemaVersion"`
-	GeneratedAt   string          `json:"generatedAt"`
-	Baseline      *Baseline       `json:"baseline,omitempty"`
-	Current       *RunProvenance  `json:"current,omitempty"`
-	Capture       *CaptureInfo    `json:"capture,omitempty"`
-	Comparison    *ComparisonInfo `json:"comparison,omitempty"`
-	Summary       Summary         `json:"summary"`
-	Entries       []Entry         `json:"entries"`
+	SchemaVersion int                `json:"schemaVersion"`
+	GeneratedAt   string             `json:"generatedAt"`
+	Baseline      *Baseline          `json:"baseline,omitempty"`
+	Current       *RunProvenance     `json:"current,omitempty"`
+	Capture       *CaptureInfo       `json:"capture,omitempty"`
+	Comparison    *ComparisonInfo    `json:"comparison,omitempty"`
+	Expected      []ExpectedScenario `json:"expected,omitempty"`
+	Summary       Summary            `json:"summary"`
+	Entries       []Entry            `json:"entries"`
 }
 
 // SummaryForEntries computes manifest counts from a list of entries.
@@ -155,6 +156,7 @@ func manifestProblems(manifest Manifest) []string {
 	if manifest.Entries == nil {
 		add("entries must be an array")
 	}
+	validateExpectedScenarios(manifest.Expected, add)
 	seen := map[string]bool{}
 	for index, entry := range manifest.Entries {
 		manifestEntryProblems(index, entry, seen, add)
@@ -295,6 +297,40 @@ func validateComparisonInfo(comparison *ComparisonInfo, add func(string, ...any)
 		add("comparison.status is not a supported comparison status")
 	}
 	validateRunProvenance("comparison.run", comparison.Run, add)
+}
+
+var expectedThemes = map[string]bool{"light": true, "dark": true, "both": true, "any": true}
+
+var expectedOutcomes = map[string]bool{
+	"expected": true, "unsupported": true, "not-applicable": true, "not-run": true, "unknown": true,
+}
+
+func validateExpectedScenarios(scenarios []ExpectedScenario, add func(string, ...any)) {
+	seen := map[string]bool{}
+	for index, scenario := range scenarios {
+		prefix := fmt.Sprintf("expected[%d]", index)
+		if scenario.Platform != PlatformWeb && scenario.Platform != PlatformMobile {
+			add("%s.platform must be web or mobile", prefix)
+		}
+		for field, value := range map[string]string{
+			"app": scenario.App, "device": scenario.Device, "state": scenario.State,
+		} {
+			if strings.TrimSpace(value) == "" {
+				add("%s.%s must be a non-empty string", prefix, field)
+			}
+		}
+		if scenario.Theme != "" && !expectedThemes[scenario.Theme] {
+			add("%s.theme is not a supported theme", prefix)
+		}
+		if scenario.Outcome != "" && !expectedOutcomes[scenario.Outcome] {
+			add("%s.outcome is not a supported expected outcome", prefix)
+		}
+		key := scenario.Platform + "/" + scenario.App + "/" + scenario.Device + "/" + scenario.State + "/" + scenario.Theme
+		if seen[key] {
+			add("%s duplicates %s", prefix, key)
+		}
+		seen[key] = true
+	}
 }
 
 func validStatus(status string) bool {

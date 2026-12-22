@@ -146,6 +146,56 @@ export const SAMPLE_MEMORIES: Memory[] = [
   },
 ];
 
+export const SAMPLE_VARIED_MEMORIES: Memory[] = [
+  {
+    id: 'varied-1',
+    chronicleId: 'chronicle-1',
+    contributorId: 'contributor-1',
+    authorName: 'June Hansen',
+    authorAlias: 'Grandma June',
+    authorRelation: 'Grandmother',
+    date: '2026-12-05',
+    text: 'A long-press voice note about the afternoon we built a leaf fort in the garden and told stories until the streetlights came on.',
+    audioDuration: '0:42',
+    hasAudio: true,
+    milestoneChapter: 'Autumn adventures',
+    tags: ['voice', 'outdoors'],
+  },
+  {
+    id: 'varied-2',
+    chronicleId: 'chronicle-1',
+    contributorId: 'contributor-2',
+    authorName: 'Sam Jokumsen',
+    authorAlias: 'Uncle Sam',
+    authorRelation: 'Uncle',
+    date: '2026-12-04',
+    text: 'Photo memory: the first snowman of the season with a bright carrot nose.',
+    photoUrl: 'photos/synthetic-snowman.png',
+    tags: ['photo', 'winter'],
+  },
+  {
+    id: 'varied-3',
+    chronicleId: 'chronicle-1',
+    contributorId: 'contributor-1',
+    authorName: 'June Hansen',
+    authorAlias: 'Grandma June',
+    authorRelation: 'Grandmother',
+    date: '2026-12-03',
+    text: 'Milestone: counted to ten for the very first time.',
+    milestoneChapter: 'First numbers',
+  },
+];
+
+export const SAMPLE_SECOND_CHRONICLE: ChildChronicle = {
+  id: 'chronicle-2',
+  householdId: 'household-1',
+  name: 'Theo',
+  age: '1 year',
+  avatar: '',
+  memoryCount: 1,
+  lastActivity: '2026-12-02',
+};
+
 export const SAMPLE_PENDING_FLAG: ReviewFlag = {
   id: 'flag-1',
   type: 'memory',

@@ -1,4 +1,4 @@
-import { test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { SCREENSHOTS_ENV, type WebAppName } from './playwright.ts';
@@ -44,6 +44,7 @@ export async function captureScreenshot(
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
+  await expectScreenshotLayout(page);
   const path = screenshotPath(app, testInfo.project.name, state);
   mkdirSync(dirname(path), { recursive: true });
   await page.screenshot({ path, fullPage: true, animations: 'disabled', caret: 'hide' });
@@ -52,4 +53,48 @@ export async function captureScreenshot(
     contentType: 'image/png',
   });
   return path;
+}
+
+/** Asserts deterministic responsive invariants before capturing a screenshot. */
+async function expectScreenshotLayout(page: Page): Promise<void> {
+  const metrics = await page.evaluate(() => {
+    const header = document.querySelector<HTMLElement>('.shell-header');
+    const main = document.querySelector<HTMLElement>('.shell-main');
+    const headerBox = header?.getBoundingClientRect();
+    const mainBox = main?.getBoundingClientRect();
+    const criticalControls = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '.shell-header a, .shell-header button, .shell-main h1, .shell-main button, .shell-main a[href]',
+      ),
+    )
+      .filter((element) => {
+        const style = getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0;
+      })
+      .filter((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.right > window.innerWidth + 1 || rect.left < -1;
+      })
+      .map(
+        (element) =>
+          `${element.tagName.toLowerCase()}${element.className ? '.' + element.className : ''}`,
+      );
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      viewportWidth: window.innerWidth,
+      headerBottom: headerBox?.bottom ?? null,
+      mainTop: mainBox?.top ?? null,
+      criticalControls,
+    };
+  });
+  expect(metrics.scrollWidth, 'document must not overflow horizontally').toBeLessThanOrEqual(
+    metrics.viewportWidth + 1,
+  );
+  if (metrics.headerBottom !== null && metrics.mainTop !== null) {
+    expect(metrics.mainTop, 'header must not overlap main content').toBeGreaterThanOrEqual(
+      metrics.headerBottom - 1,
+    );
+  }
+  expect(metrics.criticalControls, 'critical controls must remain in viewport').toEqual([]);
 }

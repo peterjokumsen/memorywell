@@ -35,6 +35,7 @@ type BuildOptions struct {
 	CurrentRun    *RunProvenance
 	Capture       *CaptureInfo
 	Comparison    *ComparisonInfo
+	Expected      []ExpectedScenario
 }
 
 type screenshotFile struct {
@@ -98,6 +99,10 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 	if baselineLabel == "" {
 		baselineLabel = "none (no baseline found)"
 	}
+	expected := opts.Expected
+	if expected == nil {
+		expected = DefaultWebExpectedCoverage()
+	}
 	manifest := Manifest{
 		SchemaVersion: SchemaVersion,
 		GeneratedAt:   generatedAt.UTC().Format(time.RFC3339),
@@ -105,6 +110,7 @@ func BuildWebReport(opts BuildOptions) (Manifest, error) {
 		Current:       opts.CurrentRun,
 		Capture:       opts.Capture,
 		Comparison:    opts.Comparison,
+		Expected:      expected,
 		Summary:       SummaryForEntries(entries),
 		Entries:       entries,
 	}

@@ -50,6 +50,27 @@ export interface ScreenshotBaseline {
   run?: ScreenshotRunProvenance;
 }
 
+export const EXPECTED_SCENARIO_THEMES = ['light', 'dark', 'both', 'any'] as const;
+export type ExpectedScenarioTheme = (typeof EXPECTED_SCENARIO_THEMES)[number];
+
+export const EXPECTED_SCENARIO_OUTCOMES = [
+  'expected',
+  'unsupported',
+  'not-applicable',
+  'not-run',
+  'unknown',
+] as const;
+export type ExpectedScenarioOutcome = (typeof EXPECTED_SCENARIO_OUTCOMES)[number];
+
+export interface ExpectedScreenshotScenario {
+  platform: ScreenshotPlatform;
+  app: string;
+  device: string;
+  state: string;
+  theme?: ExpectedScenarioTheme;
+  outcome?: ExpectedScenarioOutcome;
+}
+
 export interface ScreenshotImages {
   current?: string;
   previous?: string;
@@ -82,6 +103,7 @@ export interface ScreenshotManifest {
   current?: ScreenshotRunProvenance;
   capture?: ScreenshotCaptureInfo;
   comparison?: ScreenshotComparisonInfo;
+  expected?: ExpectedScreenshotScenario[];
   summary: ScreenshotManifestSummary;
   entries: ScreenshotManifestEntry[];
 }
@@ -602,6 +624,69 @@ function validateEntries(value: unknown, errors: string[]): ScreenshotManifestEn
   return entries;
 }
 
+function validateExpectedScenarios(
+  value: unknown,
+  errors: string[],
+): ExpectedScreenshotScenario[] | null {
+  if (!Array.isArray(value)) {
+    errors.push('expected must be an array');
+    return null;
+  }
+  const scenarios: ExpectedScreenshotScenario[] = [];
+  const seen = new Set<string>();
+  let valid = true;
+  value.forEach((scenarioValue, index) => {
+    const prefix = `expected[${index}]`;
+    if (!isRecord(scenarioValue)) {
+      errors.push(`${prefix} must be an object`);
+      valid = false;
+      return;
+    }
+    let scenarioValid = true;
+    if (!isPlatform(scenarioValue['platform'])) {
+      errors.push(`${prefix}.platform must be web or mobile`);
+      scenarioValid = false;
+    }
+    for (const field of ['app', 'device', 'state'] as const) {
+      if (!isNonEmptyString(scenarioValue[field])) {
+        errors.push(`${prefix}.${field} must be a non-empty string`);
+        scenarioValid = false;
+      }
+    }
+    const theme = scenarioValue['theme'];
+    if (theme !== undefined && !isAllowedValue(theme, EXPECTED_SCENARIO_THEMES)) {
+      errors.push(`${prefix}.theme is not a supported theme`);
+      scenarioValid = false;
+    }
+    const outcome = scenarioValue['outcome'];
+    if (outcome !== undefined && !isAllowedValue(outcome, EXPECTED_SCENARIO_OUTCOMES)) {
+      errors.push(`${prefix}.outcome is not a supported expected scenario outcome`);
+      scenarioValid = false;
+    }
+    if (!scenarioValid) {
+      valid = false;
+      return;
+    }
+    const scenario: ExpectedScreenshotScenario = {
+      platform: scenarioValue['platform'] as ScreenshotPlatform,
+      app: scenarioValue['app'] as string,
+      device: scenarioValue['device'] as string,
+      state: scenarioValue['state'] as string,
+    };
+    if (theme !== undefined) scenario.theme = theme as ExpectedScenarioTheme;
+    if (outcome !== undefined) scenario.outcome = outcome as ExpectedScenarioOutcome;
+    const key = `${scenario.platform}/${scenario.app}/${scenario.device}/${scenario.state}/${scenario.theme ?? ''}`;
+    if (seen.has(key)) {
+      errors.push(`${prefix} duplicates ${key}`);
+      valid = false;
+      return;
+    }
+    seen.add(key);
+    scenarios.push(scenario);
+  });
+  return valid ? scenarios : null;
+}
+
 /**
  * Runtime validator for the platform-agnostic screenshot manifest contract.
  */
@@ -622,6 +707,10 @@ export function validateManifest(value: unknown): ManifestValidationResult {
   const current = validateOptionalRun(value['current'], 'current', errors);
   const capture = validateOptionalCapture(value['capture'], errors);
   const comparison = validateOptionalComparison(value['comparison'], errors);
+  const expectedScenarios =
+    value['expected'] === undefined
+      ? undefined
+      : validateExpectedScenarios(value['expected'], errors);
   const entries = validateEntries(value['entries'], errors);
   const expected = summarizeEntries(entries);
   const summary = validateSummary(value['summary'], expected, errors);
@@ -638,6 +727,7 @@ export function validateManifest(value: unknown): ManifestValidationResult {
       ...(current ? { current } : {}),
       ...(capture ? { capture } : {}),
       ...(comparison ? { comparison } : {}),
+      ...(expectedScenarios ? { expected: expectedScenarios } : {}),
       summary,
       entries,
     },

@@ -207,4 +207,47 @@ describe('validateManifest', () => {
       expect(result.errors.length).toBeGreaterThan(0);
     }
   });
+
+  it('validates optional expected coverage metadata separately from entries and summary', () => {
+    const scenarios = [
+      {
+        platform: 'web' as const,
+        app: 'web-shell',
+        device: 'pixel-7',
+        state: 'mobile-overflow-open',
+        theme: 'dark' as const,
+      },
+      {
+        platform: 'web' as const,
+        app: 'web-shell',
+        device: 'desktop-chrome',
+        state: 'mobile-overflow-open',
+        theme: 'dark' as const,
+        outcome: 'not-applicable' as const,
+      },
+    ];
+    const valid = validateManifest({
+      ...makeManifest([makeEntry()]),
+      expected: scenarios,
+    });
+    expect(valid.valid).toBe(true);
+    expect(valid.manifest?.expected).toEqual(scenarios);
+    expect(valid.summary.total).toBe(1);
+    expect(valid.manifest?.entries).toHaveLength(1);
+
+    for (const invalid of [
+      [{ ...scenarios[0], platform: 'desktop' }],
+      [{ ...scenarios[0], state: '' }],
+      [{ ...scenarios[0], theme: 'sepia' }],
+      [{ ...scenarios[0], outcome: 'ignored' }],
+      [scenarios[0], scenarios[0]],
+    ]) {
+      const result = validateManifest({
+        ...makeManifest([makeEntry()]),
+        expected: invalid,
+      });
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+    }
+  });
 });

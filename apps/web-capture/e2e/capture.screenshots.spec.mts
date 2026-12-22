@@ -19,6 +19,15 @@ test.describe('capture screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-capture', 'ready');
   });
 
+  test('ready dark mode', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+    await expect(page.getByRole('heading', { name: 'Capture a Memory' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-capture', 'ready-dark');
+  });
+
   test('saved', async ({ page }, testInfo) => {
     await stubSession(page);
     await mockBff(page);
@@ -28,6 +37,15 @@ test.describe('capture screenshots', () => {
     await page.getByRole('button', { name: 'Save Memory' }).click();
     await expect(page.getByText('Memory saved to chronicle.')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-capture', 'saved');
+  });
+
+  test('validation', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+    await page.getByRole('button', { name: 'Save Memory' }).click();
+    await expect(page.getByText('Please enter a valid alias and memory text.')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-capture', 'validation');
   });
 
   test('error', async ({ page }, testInfo) => {
