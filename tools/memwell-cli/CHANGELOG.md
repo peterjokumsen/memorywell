@@ -1,3 +1,13 @@
+## 0.1.16 (2026-12-22)
+
+### 🚀 Features
+
+- **screenshot-report:** add actionable overview and provenance ([#300](https://github.com/peterjokumsen/memorywell/pull/300))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.15 (2026-12-22)
 
 ### 🚀 Features
