@@ -88,4 +88,39 @@ describe('TimelineComponent', () => {
     );
     expect(fixture.componentInstance.error()).not.toMatch(/BFF request failed|404|\/api\//);
   });
+
+  it('lets owners toggle memory privacy and reports update failures', async () => {
+    const fixture = TestBed.createComponent(TimelineComponent);
+    const comp = fixture.componentInstance;
+    const auth = TestBed.inject(AuthService);
+    auth.setCurrentRole('Owner');
+    const memory = {
+      id: '1',
+      chronicleId: 'c1',
+      contributorId: 'owner-1',
+      authorName: 'Alice',
+      authorAlias: 'Nana',
+      authorRelation: 'Grandmother',
+      date: '2026-01-01',
+      text: 'First steps',
+    };
+    comp.memories.set([memory]);
+    const update = vi
+      .spyOn(defaultBffClient, 'updateMemoryPrivacy')
+      .mockResolvedValueOnce({ ...memory, isPrivate: true })
+      .mockResolvedValueOnce({ ...memory, isPrivate: false })
+      .mockRejectedValueOnce(new Error('boom'));
+    await comp.toggleMemoryPrivacy(memory);
+    expect(update).toHaveBeenCalledWith('1', true);
+    expect(comp.memories()[0].isPrivate).toBe(true);
+    expect(comp.feedback()).toBe('Memory marked private.');
+    await comp.toggleMemoryPrivacy(comp.memories()[0]);
+    expect(comp.feedback()).toBe('Memory made public.');
+    await comp.toggleMemoryPrivacy(comp.memories()[0]);
+    expect(comp.error()).toBe('We could not update this memory. Please try again.');
+
+    auth.setCurrentRole('Full Contributor');
+    await comp.toggleMemoryPrivacy(comp.memories()[0]);
+    expect(update).toHaveBeenCalledTimes(3);
+  });
 });
