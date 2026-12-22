@@ -3,6 +3,7 @@ import type { ScreenshotManifestEntry } from './manifest';
 import {
   ALL_FILTER,
   defaultFilters,
+  entryTheme,
   filterEntries,
   filterOptions,
   groupEntries,
@@ -94,15 +95,36 @@ describe('report filters', () => {
     ]);
   });
 
+  it('filters by theme derived from dark state variants without altering status semantics', () => {
+    const dark = {
+      ...entries[2],
+      app: 'web-dashboard',
+      device: 'desktop-chrome',
+      state: 'populated-dark',
+    };
+    expect(entryTheme(dark)).toBe('dark');
+    expect(entryTheme(entries[2])).toBe('light');
+    expect(
+      filterEntries([...entries, dark], { ...defaultFilters(), theme: 'dark' }).map(
+        (entry) => entry.state,
+      ),
+    ).toEqual(['populated-dark']);
+    expect(filterEntries([...entries, dark], { ...defaultFilters(), theme: 'light' })).toHaveLength(
+      4,
+    );
+  });
+
   it('returns sorted unique filter options and active state', () => {
     expect(filterOptions(entries)).toEqual({
       platforms: ['mobile', 'web'],
       apps: ['mobile-app', 'web-dashboard', 'web-shell'],
       devices: ['desktop-chrome', 'iphone-15', 'pixel-7'],
       states: ['error', 'populated', 'ready'],
+      themes: ['light'],
     });
     expect(hasActiveFilters(defaultFilters())).toBe(false);
     expect(hasActiveFilters({ ...defaultFilters(), status: 'changed' })).toBe(true);
+    expect(hasActiveFilters({ ...defaultFilters(), theme: 'dark' })).toBe(true);
     expect(hasActiveFilters({ ...defaultFilters(), platform: ALL_FILTER })).toBe(false);
   });
 });

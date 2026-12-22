@@ -37,23 +37,22 @@ import {
   type ReportSortKey,
 } from './report-metrics';
 import { displayRunValue, resolveReportOverview, safeRunUrl } from './report-provenance';
+import {
+  REPORT_VIEWS,
+  VIEWER_MODES,
+  parseReportUrlState,
+  serializeReportUrlState,
+  type ReportUrlSnapshot,
+  type ReportView,
+  type ViewerMode,
+} from './report-url';
 
-type ViewerMode = 'side-by-side' | 'overlay' | 'diff' | 'blink' | 'current' | 'baseline';
 type ImageKind = 'previous' | 'current' | 'diff';
 
 interface ImageDimensions {
   width: number;
   height: number;
 }
-
-const VIEWER_MODES: readonly ViewerMode[] = [
-  'side-by-side',
-  'overlay',
-  'diff',
-  'blink',
-  'current',
-  'baseline',
-];
 
 const BLINK_INTERVAL_MS = 700;
 
@@ -78,6 +77,10 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly error = signal<string | null>(null);
   readonly filters = signal<ReportFilters>(defaultFilters());
   readonly sortKey = signal<ReportSortKey>('default');
+  readonly reportView = signal<ReportView>('gallery');
+  readonly urlNotices = signal<readonly string[]>([]);
+  readonly copyStatus = signal<string | null>(null);
+  readonly copyFallbackUrl = signal<string | null>(null);
   readonly viewerEntry = signal<ScreenshotManifestEntry | null>(null);
   readonly viewerMode = signal<ViewerMode>('side-by-side');
   readonly overlayPosition = signal(50);
@@ -117,21 +120,41 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly overlayClipPath = computed(
     () => `inset(0 0 0 ${Math.min(100, Math.max(0, this.overlayPosition()))}%)`,
   );
+  readonly runContextLabel = computed(() => {
+    const returnValue = this.manifest()?.current ?? this.manifest()?.capture?.run ?? null;
+    const parts: string[] = [];
+    if (returnValue?.runId !== undefined) parts.push(`run ${returnValue.runId}`);
+    if (returnValue?.commit) parts.push(`commit ${returnValue.commit}`);
+    if (returnValue?.branch) parts.push(`ref ${returnValue.branch}`);
+    if (returnValue?.pullRequest) parts.push(`PR #${returnValue.pullRequest}`);
+    return parts.length > 0 ? parts.join(' · ') : 'run/commit context unavailable';
+  });
 
   private lastFocusedElement: HTMLElement | null = null;
   private blinkTimer: ReturnType<typeof setInterval> | null = null;
   private panPointerId: number | null = null;
   private panOrigin = { x: 0, y: 0, panX: 0, panY: 0 };
+  private readonly handlePopState = (): void => {
+    if (this.manifest()) {
+      this.restoreFromLocation();
+    }
+  };
 
   ngOnInit(): void {
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       this.reducedMotion.set(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('popstate', this.handlePopState);
     }
     void this.load();
   }
 
   ngOnDestroy(): void {
     this.stopBlink();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('popstate', this.handlePopState);
+    }
   }
 
   @HostListener('document:keydown.escape')
@@ -152,20 +175,31 @@ export class AppComponent implements OnInit, OnDestroy {
           return { ...current, device: value };
         case 'state':
           return { ...current, state: value };
+        case 'theme':
+          return { ...current, theme: value };
         case 'status':
           return { ...current, status: value as StatusFilter };
       }
     });
+    this.syncUrl('push');
   }
 
   resetFilters(): void {
     this.filters.set(defaultFilters());
+    this.syncUrl('push');
   }
 
   updateSort(value: string): void {
     if ((REPORT_SORT_OPTIONS as readonly string[]).includes(value)) {
       this.sortKey.set(value as ReportSortKey);
+      this.syncUrl('push');
     }
+  }
+
+  updateView(value: string): void {
+    if (!(REPORT_VIEWS as readonly string[]).includes(value)) return;
+    this.reportView.set(value as ReportView);
+    this.syncUrl('push');
   }
 
   toggleStatusFilter(status: ScreenshotStatus): void {
@@ -173,10 +207,12 @@ export class AppComponent implements OnInit, OnDestroy {
       ...current,
       status: current.status === status ? 'all' : status,
     }));
+    this.syncUrl('push');
   }
 
   selectTotalFilter(): void {
     this.filters.update((current) => ({ ...current, status: 'all' }));
+    this.syncUrl('push');
   }
 
   isStatusSelected(status: ScreenshotStatus): boolean {
@@ -198,19 +234,17 @@ export class AppComponent implements OnInit, OnDestroy {
   openEntry(entry: ScreenshotManifestEntry, preferredMode?: ViewerMode): void {
     const active = typeof document !== 'undefined' ? document.activeElement : null;
     this.lastFocusedElement = active instanceof HTMLElement ? active : null;
-    this.showEntry(entry, preferredMode);
+    this.showEntry(entry, preferredMode, true);
   }
 
   closeViewer(): void {
-    this.stopBlink();
-    this.viewerEntry.set(null);
-    this.failedImages.set(new Set());
-    this.imageDimensions.set({});
+    this.resetViewerState();
     const target = this.lastFocusedElement;
     this.lastFocusedElement = null;
     if (target) {
       queueMicrotask(() => target.focus());
     }
+    this.syncUrl('replace');
   }
 
   stepViewer(delta: number): void {
@@ -220,8 +254,16 @@ export class AppComponent implements OnInit, OnDestroy {
     const currentIndex = current
       ? entries.findIndex((candidate) => this.sameEntry(candidate, current))
       : -1;
-    const nextIndex = (currentIndex + delta + entries.length) % entries.length;
-    this.showEntry(entries[nextIndex]);
+    const nextIndex = this.nextViewerIndex(entries.length, currentIndex, delta);
+    this.showEntry(entries[nextIndex], undefined, true);
+  }
+
+  private nextViewerIndex(length: number, currentIndex: number, delta: number): number {
+    if (currentIndex < 0) {
+      if (delta > 0) return 0;
+      return length - 1;
+    }
+    return (currentIndex + delta + length) % length;
   }
 
   setViewerMode(mode: ViewerMode): void {
@@ -229,6 +271,7 @@ export class AppComponent implements OnInit, OnDestroy {
     if (!entry || !this.isModeAvailable(entry, mode)) return;
     if (mode !== 'blink') this.stopBlink();
     this.viewerMode.set(mode);
+    this.syncUrl('replace');
   }
 
   toggleBlink(): void {
@@ -244,6 +287,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.blinkTimer = setInterval(() => {
       this.blinkShowCurrent.update((value) => !value);
     }, BLINK_INTERVAL_MS);
+    this.syncUrl('replace');
   }
 
   stopBlink(): void {
@@ -429,7 +473,35 @@ export class AppComponent implements OnInit, OnDestroy {
     return new Intl.NumberFormat('en-US').format(value);
   }
 
-  private showEntry(entry: ScreenshotManifestEntry, preferredMode?: ViewerMode): void {
+  async copyFilteredViewLink(): Promise<void> {
+    await this.copyReportLink(false, 'View link copied (latest report URL).');
+  }
+
+  async copyScreenshotLink(): Promise<void> {
+    if (!this.viewerEntry()) return;
+    await this.copyReportLink(true, 'Screenshot link copied (latest report URL).');
+  }
+
+  private async copyReportLink(includeScreenshot: boolean, successMessage: string): Promise<void> {
+    const url = this.buildShareableUrl(includeScreenshot);
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API is unavailable.');
+      }
+      await navigator.clipboard.writeText(url);
+      this.copyStatus.set(successMessage);
+      this.copyFallbackUrl.set(null);
+    } catch {
+      this.copyStatus.set('Copy unavailable — use this link manually.');
+      this.copyFallbackUrl.set(url);
+    }
+  }
+
+  private showEntry(
+    entry: ScreenshotManifestEntry,
+    preferredMode?: ViewerMode,
+    syncUrl = false,
+  ): void {
     this.stopBlink();
     this.viewerEntry.set(entry);
     this.failedImages.set(new Set());
@@ -444,6 +516,88 @@ export class AppComponent implements OnInit, OnDestroy {
         : this.defaultMode(entry);
     this.viewerMode.set(mode);
     queueMicrotask(() => this.viewerDialog()?.nativeElement.focus());
+    if (syncUrl) {
+      this.syncUrl('push');
+    }
+  }
+
+  private resetViewerState(): void {
+    this.stopBlink();
+    this.viewerEntry.set(null);
+    this.failedImages.set(new Set());
+    this.imageDimensions.set({});
+  }
+
+  private urlSnapshot(includeScreenshot: boolean): ReportUrlSnapshot {
+    const entry = includeScreenshot ? this.viewerEntry() : null;
+    return {
+      filters: this.filters(),
+      sortKey: this.sortKey(),
+      view: this.reportView(),
+      screenshot: entry
+        ? {
+            platform: entry.platform,
+            app: entry.app,
+            device: entry.device,
+            state: entry.state,
+          }
+        : null,
+      viewerMode: entry ? this.viewerMode() : null,
+    };
+  }
+
+  private buildShareableUrl(includeScreenshot: boolean): string {
+    if (typeof window === 'undefined') return '';
+    const url = new URL(window.location.href);
+    url.search = serializeReportUrlState(this.urlSnapshot(includeScreenshot));
+    url.hash = '';
+    return url.toString();
+  }
+
+  private syncUrl(mode: 'push' | 'replace'): void {
+    if (typeof window === 'undefined' || typeof window.history?.pushState !== 'function') return;
+    const search = serializeReportUrlState(this.urlSnapshot(true));
+    if (window.location.search === search) return;
+    const url = new URL(window.location.href);
+    url.search = search;
+    url.hash = '';
+    const target = `${url.pathname}${url.search}`;
+    if (mode === 'push') {
+      window.history.pushState(null, '', target);
+    } else {
+      window.history.replaceState(null, '', target);
+    }
+    this.urlNotices.set([]);
+  }
+
+  private restoreFromLocation(): void {
+    if (typeof window === 'undefined') return;
+    const parsed = parseReportUrlState(window.location.search, {
+      entries: this.entries(),
+      options: this.options(),
+    });
+    this.filters.set(parsed.filters);
+    this.sortKey.set(parsed.sortKey);
+    this.reportView.set(parsed.view);
+    const notices = [...parsed.notices];
+    if (parsed.screenshotEntry) {
+      const selected = parsed.screenshotEntry;
+      if (!this.visibleEntries().some((entry) => this.sameEntry(entry, selected))) {
+        notices.push('Linked screenshot is hidden by the active filters.');
+      }
+      let mode = parsed.viewerMode ?? undefined;
+      if (parsed.viewerMode && !this.isModeAvailable(selected, parsed.viewerMode)) {
+        notices.push(
+          `Viewer mode "${parsed.viewerMode}" is unavailable for this screenshot; using the default comparison mode.`,
+        );
+        mode = undefined;
+      }
+      this.showEntry(selected, mode, false);
+    } else {
+      this.resetViewerState();
+      this.lastFocusedElement = null;
+    }
+    this.urlNotices.set(notices);
   }
 
   private defaultMode(entry: ScreenshotManifestEntry): ViewerMode {
@@ -517,6 +671,7 @@ export class AppComponent implements OnInit, OnDestroy {
     try {
       const manifest = await this.reportData.load();
       this.manifest.set(manifest);
+      this.restoreFromLocation();
     } catch (error) {
       this.error.set(
         error instanceof Error ? error.message : 'Could not load screenshot manifest.',

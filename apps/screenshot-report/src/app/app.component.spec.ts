@@ -94,7 +94,14 @@ function clickButton(root: HTMLElement, label: string): void {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  if (typeof window !== 'undefined') {
+    window.history.replaceState(null, '', '/');
+  }
 });
+
+function visit(url: string): void {
+  window.history.replaceState(null, '', url);
+}
 
 describe('AppComponent viewer', () => {
   it('renders summary, groups, status badges, and changed side-by-side previews', async () => {
@@ -646,5 +653,200 @@ describe('AppComponent viewer', () => {
     fixture.detectChanges();
     const afterClose = fixture.componentInstance.viewerEntry;
     expect(afterClose()).toBeNull();
+  });
+
+  it('restores filters, theme, sort, view, stable screenshot identity and viewer mode from nested Pages URLs', async () => {
+    const dark: ScreenshotManifestEntry = {
+      ...changed,
+      state: 'populated-dark',
+      status: 'unchanged',
+      images: {
+        current: 'images/current/web-dashboard/desktop-chrome/populated-dark.png',
+      },
+      diffPixels: undefined,
+      comparisonPixels: undefined,
+    };
+    const all = [changed, dark];
+    visit(
+      '/pr/42/?app=web-dashboard&theme=light&status=changed&sort=largest-change&view=changes&shot=web%2Fweb-dashboard%2Fdesktop-chrome%2Fpopulated&mode=overlay',
+    );
+    const fixture = await render(async () =>
+      makeManifest({ entries: all, summary: summarizeEntries(all) }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    expect(window.location.pathname).toBe('/pr/42/');
+    expect(window.location.search).toContain('shot=web%2Fweb-dashboard');
+    expect(fixture.componentInstance.filters()).toMatchObject({
+      app: 'web-dashboard',
+      theme: 'light',
+      status: 'changed',
+    });
+    expect(fixture.componentInstance.sortKey()).toBe('largest-change');
+    expect(fixture.componentInstance.reportView()).toBe('changes');
+    expect(fixture.componentInstance.viewerEntry()?.state).toBe('populated');
+    expect(fixture.componentInstance.viewerMode()).toBe('overlay');
+    expect(element.textContent).toContain('only renders the Gallery view');
+    const dialog = viewer(element);
+    expect(dialog.querySelector('.viewer-image')?.getAttribute('src')).toBe(
+      'images/previous/web-dashboard/desktop-chrome/populated.png',
+    );
+    expect(dialog.querySelector('.viewer-image')?.getAttribute('src')?.startsWith('/')).toBe(false);
+  });
+
+  it('restores context from pushed history entries across popstate back and forward traversal', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    const pushSpy = vi.spyOn(window.history, 'pushState');
+    fixture.componentInstance.updateFilter('status', 'attention');
+    fixture.detectChanges();
+    expect(pushSpy).toHaveBeenCalled();
+    const filteredUrl = `${window.location.pathname}${window.location.search}`;
+    expect(window.location.search).toContain('status=attention');
+
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    const screenshotUrl = `${window.location.pathname}${window.location.search}`;
+    expect(window.location.search).toContain('shot=web%2Fweb-dashboard');
+    expect(pushSpy.mock.calls.some((call) => String(call[2]).includes('shot='))).toBe(true);
+
+    window.history.replaceState(null, '', filteredUrl);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    fixture.detectChanges();
+    expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
+    expect(fixture.componentInstance.filters().status).toBe('attention');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(3);
+
+    window.history.replaceState(null, '', screenshotUrl);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    fixture.detectChanges();
+    expect(viewer(element).textContent).toContain('web-dashboard');
+    expect(fixture.componentInstance.filters().status).toBe('attention');
+  });
+
+  it('copies filtered-view and selected-screenshot links with mutable latest-report context', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      visit('/nightly/');
+      const fixture = await render(async () =>
+        makeManifest({
+          current: {
+            runId: 101,
+            runUrl: 'https://github.com/org/repo/actions/runs/101',
+            commit: 'head456',
+            branch: 'feat/x',
+            pullRequest: 42,
+            status: 'succeeded',
+            scope: 'affected',
+          },
+        }),
+      );
+      const element = fixture.nativeElement as HTMLElement;
+      expect(element.textContent).toContain('Latest report link — mutable');
+      expect(element.textContent).toContain('not an immutable historical snapshot');
+      expect(element.textContent).toContain('run 101 · commit head456');
+
+      fixture.componentInstance.updateFilter('status', 'changed');
+      fixture.componentInstance.updateSort('largest-change');
+      fixture.componentInstance.updateView('changes');
+      fixture.detectChanges();
+      await fixture.componentInstance.copyFilteredViewLink();
+      fixture.detectChanges();
+      expect(writeText).toHaveBeenCalledTimes(1);
+      const viewUrl = new URL(String(writeText.mock.calls[0][0]));
+      expect(viewUrl.pathname).toBe('/nightly/');
+      expect(viewUrl.searchParams.get('status')).toBe('changed');
+      expect(viewUrl.searchParams.get('sort')).toBe('largest-change');
+      expect(viewUrl.searchParams.get('view')).toBe('changes');
+      expect(viewUrl.searchParams.get('shot')).toBeNull();
+      expect(element.textContent).toContain('View link copied (latest report URL).');
+
+      clickButton(
+        element.querySelector('[data-status="changed"]') as HTMLElement,
+        'Inspect comparison',
+      );
+      fixture.detectChanges();
+      fixture.componentInstance.setViewerMode('overlay');
+      fixture.detectChanges();
+      await fixture.componentInstance.copyScreenshotLink();
+      fixture.detectChanges();
+      expect(writeText).toHaveBeenCalledTimes(2);
+      const screenshotUrl = new URL(String(writeText.mock.calls[1][0]));
+      expect(screenshotUrl.pathname).toBe('/nightly/');
+      const shot = screenshotUrl.searchParams.get('shot');
+      expect(shot).toBe('web/web-dashboard/desktop-chrome/populated');
+      expect(screenshotUrl.searchParams.get('mode')).toBe('overlay');
+      expect(screenshotUrl.searchParams.get('status')).toBe('changed');
+      expect(viewer(element).textContent).toContain('Screenshot link copied (latest report URL).');
+      expect(viewer(element).textContent).toContain('Latest report link — mutable');
+    } finally {
+      if (originalClipboard) {
+        Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      } else {
+        delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+      }
+    }
+  });
+
+  it('provides a manual copy fallback when the clipboard API is unavailable', async () => {
+    delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    visit('/nightly/');
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    await fixture.componentInstance.copyFilteredViewLink();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.copyStatus()).toContain('Copy unavailable');
+    expect(fixture.componentInstance.copyFallbackUrl()).toContain('/nightly/');
+    expect(element.textContent).toContain('Copy manually:');
+  });
+
+  it('shows clear fallback notices for missing linked screenshots and invalid legacy parameters', async () => {
+    visit(
+      '/pr/7/?utm_source=email&status=weird&shot=web%2Fweb-dashboard%2Fdesktop-chrome%2Fmissing',
+    );
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
+    expect(element.textContent).toContain('Unknown status filter "weird" was reset to All.');
+    expect(element.textContent).toContain('is not present in this report');
+    expect(window.location.pathname).toBe('/pr/7/');
+  });
+
+  it('filters by theme, supports legacy filter-only URLs and keeps theme in copied links', async () => {
+    const dark: ScreenshotManifestEntry = {
+      ...changed,
+      state: 'populated-dark',
+      status: 'unchanged',
+      images: { current: 'images/current/web-dashboard/desktop-chrome/populated-dark.png' },
+      diffPixels: undefined,
+      comparisonPixels: undefined,
+    };
+    const all = [...entries, dark];
+    visit('/nightly/?platform=web&theme=dark');
+    const fixture = await render(async () =>
+      makeManifest({ entries: all, summary: summarizeEntries(all) }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    expect(fixture.componentInstance.filters().theme).toBe('dark');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
+    expect(element.querySelector('.entry-card h3')?.textContent).toBe('populated-dark');
+    expect(element.querySelector('[data-testid="filter-theme"]')).not.toBeNull();
+    expect(element.textContent).toContain('Showing 1 of 5 screenshots');
+
+    const themeSelect = element.querySelector<HTMLSelectElement>('[data-testid="filter-theme"]');
+    themeSelect!.value = 'light';
+    themeSelect!.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().theme).toBe('light');
+    expect(window.location.search).toContain('theme=light');
+    expect(element.textContent).not.toContain('Unknown theme filter');
   });
 });
