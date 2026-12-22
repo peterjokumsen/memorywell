@@ -423,7 +423,7 @@ export class AppComponent implements OnInit, OnDestroy {
       return;
     }
     const first = focusables[0];
-    const last = focusables[focusables.length - 1];
+    const last = focusables.at(-1) ?? first;
     const active = document.activeElement;
     if (event.shiftKey && (active === first || active === dialog)) {
       event.preventDefault();

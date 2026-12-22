@@ -247,11 +247,11 @@
   }
 
   @if (viewerEntry(); as entry) {
-    <div
+    <dialog
+      open
       #viewerDialog
       class="lightbox"
       data-testid="lightbox"
-      role="dialog"
       aria-modal="true"
       tabindex="-1"
       [attr.aria-label]="'Screenshot viewer: ' + entry.app + ' ' + entry.device + ' ' + entry.state"
@@ -349,28 +349,28 @@
         </div>
 
         @if (disabledModeReasons(entry).length > 0) {
-          <p class="mode-note" role="status">
+          <output class="mode-note">
             Unavailable modes: {{ disabledModeReasons(entry).join(' ') }}
-          </p>
+          </output>
         }
         @if (dimensionMismatch(entry); as mismatch) {
-          <p class="dimension-warning" role="status">
+          <output class="dimension-warning">
             Image dimensions differ — {{ mismatch }}. Images are shown at their own aspect ratio and
             not stretched.
-          </p>
+          </output>
         }
         @if (entry.status === 'new') {
-          <p class="viewer-note" role="status">New screenshot — no baseline is available yet.</p>
+          <output class="viewer-note">New screenshot — no baseline is available yet.</output>
         } @else if (entry.status === 'removed') {
-          <p class="viewer-note" role="status">
+          <output class="viewer-note">
             Removed screenshot — only the baseline image is available.
-          </p>
+          </output>
         } @else if (entry.status === 'unchanged') {
-          <p class="viewer-note" role="status">No visual change detected against the baseline.</p>
+          <output class="viewer-note">No visual change detected against the baseline.</output>
         } @else if (effectiveViewerMode(entry) === 'blink' && blinkOn()) {
-          <p class="viewer-note" role="status">
+          <output class="viewer-note">
             Showing {{ blinkShowCurrent() ? 'current' : 'baseline' }} frame.
-          </p>
+          </output>
         }
 
         <div
@@ -398,9 +398,7 @@
                       (error)="onImageError(entry, 'previous')"
                     />
                   } @else {
-                    <div class="image-fallback" role="img" aria-label="Previous image unavailable">
-                      Previous image unavailable
-                    </div>
+                    <p class="image-fallback">Previous image unavailable</p>
                   }
                 </figure>
                 <figure class="viewer-figure">
@@ -417,9 +415,7 @@
                       (error)="onImageError(entry, 'current')"
                     />
                   } @else {
-                    <div class="image-fallback" role="img" aria-label="Current image unavailable">
-                      Current image unavailable
-                    </div>
+                    <p class="image-fallback">Current image unavailable</p>
                   }
                 </figure>
               </div>
@@ -439,9 +435,7 @@
                       (error)="onImageError(entry, 'previous')"
                     />
                   } @else {
-                    <div class="image-fallback" role="img" aria-label="Baseline image unavailable">
-                      Baseline image unavailable
-                    </div>
+                    <p class="image-fallback">Baseline image unavailable</p>
                   }
                 </div>
                 <div
@@ -460,9 +454,7 @@
                       (error)="onImageError(entry, 'current')"
                     />
                   } @else {
-                    <div class="image-fallback" role="img" aria-label="Current image unavailable">
-                      Current image unavailable
-                    </div>
+                    <p class="image-fallback">Current image unavailable</p>
                   }
                 </div>
                 <label class="overlay-slider">
@@ -491,9 +483,7 @@
                   (error)="onImageError(entry, 'diff')"
                 />
               } @else {
-                <div class="image-fallback" role="img" aria-label="Pixel diff image unavailable">
-                  Pixel-diff image unavailable
-                </div>
+                <p class="image-fallback">Pixel-diff image unavailable</p>
               }
             }
             @case ('blink') {
@@ -517,9 +507,7 @@
                   (error)="onImageError(entry, blinkKind)"
                 />
               } @else {
-                <div class="image-fallback" role="img" aria-label="Blink image unavailable">
-                  Blink image unavailable
-                </div>
+                <p class="image-fallback">Blink image unavailable</p>
               }
             }
             @case ('current') {
@@ -535,9 +523,7 @@
                   (error)="onImageError(entry, 'current')"
                 />
               } @else {
-                <div class="image-fallback" role="img" aria-label="Current image unavailable">
-                  Current image unavailable
-                </div>
+                <p class="image-fallback">Current image unavailable</p>
               }
             }
             @case ('baseline') {
@@ -553,9 +539,7 @@
                   (error)="onImageError(entry, 'previous')"
                 />
               } @else {
-                <div class="image-fallback" role="img" aria-label="Baseline image unavailable">
-                  Baseline image unavailable
-                </div>
+                <p class="image-fallback">Baseline image unavailable</p>
               }
             }
           }
@@ -579,6 +563,6 @@
           }
         </div>
       </div>
-    </div>
+    </dialog>
   }
 </div>
