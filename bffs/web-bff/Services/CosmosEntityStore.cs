@@ -109,6 +109,28 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
             cancellationToken: cancellationToken);
     }
 
+    public async Task DeleteAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        CancellationToken cancellationToken)
+    {
+        var container = await GetContainerAsync(entity, cancellationToken);
+        if (string.IsNullOrWhiteSpace(partitionKey))
+            throw new ArgumentException("Partition key is required for delete.", nameof(partitionKey));
+        try
+        {
+            await container.DeleteItemAsync<JObject>(
+                id,
+                new PartitionKey(partitionKey),
+                cancellationToken: cancellationToken);
+        }
+        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // Deleting an absent document is already the desired end state.
+        }
+    }
+
     public void Dispose() => _client?.Dispose();
 
     private async Task<Container> GetContainerAsync(string entity, CancellationToken cancellationToken)

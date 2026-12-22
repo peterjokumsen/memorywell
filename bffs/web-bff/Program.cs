@@ -24,6 +24,7 @@ var host = new HostBuilder()
                 "Development",
                 StringComparison.OrdinalIgnoreCase)));
         services.AddSingleton<BffAuthorizationService>();
+        services.AddSingleton<BffReviewService>();
         services.AddMemoryWellCore(
             context.Configuration,
             memoryStoreFactory: sp => new BffMemoryStore(sp.GetRequiredService<IBffCosmosStore>()),

@@ -20,6 +20,10 @@ With the default Functions `/api` route prefix, each entity supports:
 - `PUT /api/{entity}/{id}` — replace
 - `PATCH /api/{entity}/{id}` — partial update
 - `DELETE /api/{entity}/{id}` — soft delete
+- `POST /api/review/alias/{flagId}/apply` — owner-only composite alias
+  application: updates the contributor alias, writes deterministic alias
+  history, and marks the alias flag approved with server-side rollback and
+  per-target serialization so failures cannot leave partial state.
 
 `GET /api/memories` also accepts `householdId` to return memories across
 all chronicles in that household in one request, with optional `limit`,

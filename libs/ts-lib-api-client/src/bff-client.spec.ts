@@ -195,4 +195,32 @@ describe('BffClient', () => {
       expect.objectContaining({ credentials: 'include' }),
     );
   });
+
+  it('applies an alias through the single review endpoint', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'f2',
+          type: 'alias',
+          reason: 'Alias change requested',
+          score: 0.4,
+          authorAlias: 'Auntie',
+          contentPreview: 'Auntie → Aunt',
+          requestedAlias: 'Aunt',
+          status: 'approved',
+          timestamp: '2026-01-01T00:00:00Z',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const client = new BffClient({ fetchImpl: fetchMock });
+
+    const updated = await client.applyAlias('flag/2');
+
+    expect(updated.status).toBe('approved');
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/review/alias/flag%2F2/apply',
+      expect.objectContaining({ method: 'POST', credentials: 'include' }),
+    );
+  });
 });

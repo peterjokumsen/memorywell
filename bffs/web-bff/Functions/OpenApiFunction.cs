@@ -132,6 +132,31 @@ public static class OpenApiContract
             };
         }
 
+        paths["/api/review/alias/{flagId}/apply"] = new Dictionary<string, object>
+        {
+            ["post"] = new
+            {
+                parameters = new[]
+                {
+                    new
+                    {
+                        name = "flagId",
+                        @in = "path",
+                        required = true,
+                        schema = new { type = StringType },
+                    },
+                },
+                responses = Responses(
+                    ("200", "OK"),
+                    ("400", "Bad Request"),
+                    ("401", "Unauthorized"),
+                    ("403", "Forbidden"),
+                    ("404", "Not Found"),
+                    ("409", "Conflict")),
+            },
+            ["options"] = new { responses = Responses(("204", "No Content")) },
+        };
+
         return JsonSerializer.Serialize(new
         {
             openapi = "3.0.0",
