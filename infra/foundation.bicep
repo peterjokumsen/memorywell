@@ -54,7 +54,13 @@ module acrPull './modules/acr-pull.bicep' = if (registryType == 'acr') {
 module storage './modules/storage.bicep' = {
   name: '${deployment().name}-storage'
   scope: rg
-  params: { inputs: inputs }
+  params: {
+    inputs: inputs
+    softDeleteRetentionDays: 30
+    derivedCoolAfterDays: environment == 'dev' ? 7 : 30
+    derivedColdAfterDays: environment == 'dev' ? 30 : 180
+    tempUploadsRetentionDays: environment == 'dev' ? 1 : 7
+  }
 }
 
 module monitoring './modules/monitor.bicep' = {

@@ -25,6 +25,11 @@ approach zero, excluding durable data and necessary safeguards.
   local scoped-vector tests but requires live Cosmos/PostgreSQL benchmark and
   #88 restore evidence before any cutover; see
   [ADR 0004](adr/0004-cosmos-only-persistence.md).
+- Storage keeps blob versioning/soft delete enabled and separates canonical
+  originals (`photos`, `voice-notes`) from regenerable `media-derived` and
+  short-lived `temporary-uploads`. Lifecycle policies tier only derivatives and
+  expire only temporary uploads; see
+  [VOICE_PHOTO_PIPELINE.md](VOICE_PHOTO_PIPELINE.md) and #245.
 - The current Bicep deployment does not define Redis. The Phase 2 roadmap's
   Redis entry was not implemented in the current templates.
 - Budget notifications are deployed by `infra/shared.bicep` through
