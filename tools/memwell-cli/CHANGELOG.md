@@ -1,3 +1,13 @@
+## 0.1.14 (2026-12-22)
+
+### 🩹 Fixes
+
+- **provision:** export derived env for shared deployment ([#306](https://github.com/peterjokumsen/memorywell/pull/306), [#305](https://github.com/peterjokumsen/memorywell/issues/305))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.13 (2026-12-22)
 
 ### 🩹 Fixes
