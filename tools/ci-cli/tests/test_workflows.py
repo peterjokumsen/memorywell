@@ -43,6 +43,20 @@ class WorkflowContractTests(unittest.TestCase):
                 continue
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
+    def test_workflows_consume_workspace_image_without_setup_action(self):
+        self.assertFalse((ROOT / ".github" / "actions" / "setup-workspace").exists())
+        for name in [
+            "ci.yml",
+            "nightly-web-screenshots.yml",
+            "publish-pr-screenshot-report.yml",
+            "release.yml",
+            "teardown.yml",
+        ]:
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertIn("image: ${{ vars.WORKSPACE_IMAGE }}", text, name)
+            self.assertNotIn("setup-workspace", text, name)
+            self.assertEqual(text.count("runs-on:"), text.count("container:"), name)
+
     def test_ci_and_action_use_ci_cli(self):
         for path in [CI, NX_ACTION, WORKFLOWS / "release.yml"]:
             text = path.read_text(encoding="utf-8")

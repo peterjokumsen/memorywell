@@ -28,6 +28,8 @@ jobs:
   lint:
     name: Lint & formatting
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 10
 
     steps:
@@ -37,11 +39,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
-      # Python is pinned literally, not via .python-version: that file is
-      # git-ignored, so it does not exist on the runner.
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore pnpm store
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          python: true
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Cache pre-commit environments
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -56,8 +61,10 @@ jobs:
         env:
           SKIP: prettier,bicep-format
         run: |
-          python -m pip install --only-binary :all: 'pre-commit==4.7.0'
-          pre-commit run --show-diff-on-failure --color=always --all-files
+          set -euo pipefail
+          python3.11 -m venv "$RUNNER_TEMP/pre-commit"
+          "$RUNNER_TEMP/pre-commit/bin/pip" install --only-binary :all: 'pre-commit==4.7.0'
+          "$RUNNER_TEMP/pre-commit/bin/pre-commit" run --show-diff-on-failure --color=always --all-files
 
       # Format check: resolved affected range on PRs, all files on main/dispatch.
       - name: Check formatting (nx)
@@ -84,6 +91,8 @@ jobs:
   dotnet:
     name: Tests (dotnet)
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -97,9 +106,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore pnpm store
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          dotnet: true
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Restore .NET solution
         run: dotnet restore MemoryWell.slnx
@@ -127,12 +141,6 @@ jobs:
           pnpm exec nx run-many -t test --projects=tag:platform:dotnet \
             --parallel=3 \
             --configuration=coverage
-
-      - name: Install Azure Functions Core Tools
-        run: |
-          set -euo pipefail
-          npm install -g azure-functions-core-tools@4.16.1 --ignore-scripts
-          func --version
 
       - name: Run affected BFF e2e tests
         if: github.event_name == 'pull_request'
@@ -223,6 +231,8 @@ jobs:
   dotnet-format:
     name: .NET formatting
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 10
 
     steps:
@@ -244,11 +254,6 @@ jobs:
           path: ~/.sonar/cache
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
-
-      - uses: ./.github/actions/setup-workspace
-        with:
-          dotnet: true
-          node: false
 
       - name: Restore .NET solution
         run: dotnet restore MemoryWell.slnx
@@ -282,6 +287,8 @@ jobs:
   web:
     name: Tests (web)
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -295,9 +302,22 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore pnpm store
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          go: true
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Restore Go caches
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Build MemoryWell CLI
         if: github.event_name == 'pull_request'
@@ -325,15 +345,6 @@ jobs:
           set -euo pipefail
           pnpm exec nx run-many -t test --projects=tag:platform:angular \
             --configuration=coverage
-
-      - name: Cache Playwright browsers
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
 
       - name: Run affected web e2e tests
         if: github.event_name == 'pull_request'
@@ -481,6 +492,8 @@ jobs:
   agnostic:
     name: Tests (agnostic libs)
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 10
 
     steps:
@@ -490,7 +503,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore pnpm store
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Run affected agnostic lint and build
         uses: ./.github/actions/nx-affected
@@ -531,6 +551,8 @@ jobs:
   tools:
     name: Tests (tools)
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 15
 
     steps:
@@ -540,13 +562,32 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore pnpm store
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          go: true
-          python: true
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Restore Go caches
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Install Python coverage tooling
-        run: "python3 -m pip install --disable-pip-version-check --only-binary :all: 'coverage==7.18.0'"
+        run: |
+          set -euo pipefail
+          python3.11 -m venv "$RUNNER_TEMP/python-tools"
+          "$RUNNER_TEMP/python-tools/bin/pip" install \
+            --disable-pip-version-check \
+            --only-binary :all: \
+            'coverage==7.18.0'
+          echo "$RUNNER_TEMP/python-tools/bin" >> "$GITHUB_PATH"
 
       - name: Check formatting
         working-directory: tools/memwell-cli
@@ -592,6 +633,8 @@ jobs:
   infra:
     name: IaC build (bicep)
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 10
 
     steps:
@@ -600,11 +643,13 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore Go caches
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          go: true
-          bicep: true
-          node: false
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
 
       # The build itself lives in the Go `validate` command
       # (tools/memwell-cli), so local and CI validate identically: it compiles
@@ -614,9 +659,9 @@ jobs:
       #
       # BICEP_MODE=bicep is deliberate: the command prefers `az bicep`, and
       # GitHub-hosted runners do have `az` — but its bundled Bicep version moves
-      # under us, while the version pinned by setup-workspace is what the local
-      # bicep-format hook is kept in step with. The format check below uses the
-      # same binary.
+      # under us, while the version pinned in the workspace image is what the
+      # local bicep-format hook is kept in step with. The format check below
+      # uses the same binary.
       - name: Restore bicep build cache
         id: bicep-build-cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -649,6 +694,8 @@ jobs:
   shell:
     name: Shell scripts
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 5
 
     steps:
@@ -656,10 +703,13 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore Go caches
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          go: true
-          node: false
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
 
       # Syntax errors in a script only surface at run time, so fail on those.
       - name: bash -n
@@ -686,6 +736,8 @@ jobs:
   conformance:
     name: Conformance (boundaries & tags)
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 10
 
     steps:
@@ -694,7 +746,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore pnpm store
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Run conformance checks
         run: pnpm exec nx conformance:check
@@ -702,20 +761,28 @@ jobs:
   docs:
     name: Docs (duplication)
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore pnpm store
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          install-args: --ignore-scripts
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Check documentation duplication
         run: pnpm run docs:dup
 
   sonar:
     name: SonarCloud analysis
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 30
     needs: [dotnet, web, agnostic, tools]
     if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -730,12 +797,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
-      # The Go analyzer needs a Go toolchain, and the Sonar scanner needs .NET.
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore Go caches
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          go: true
-          dotnet: true
-          node: false
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
 
       - name: Download Go modules
         working-directory: tools/memwell-cli

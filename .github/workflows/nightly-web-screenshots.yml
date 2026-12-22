@@ -16,6 +16,8 @@ jobs:
   web-screenshots:
     name: Web E2E and screenshots
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -26,21 +28,25 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore pnpm store
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          go: true
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Restore Go caches
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Build MemoryWell CLI
         run: pnpm exec nx build memwell-cli
-
-      - name: Cache Playwright browsers
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
 
       - name: Run all web e2e and screenshot tests
         env:
@@ -160,6 +166,8 @@ jobs:
   screenshot-report:
     name: Publish screenshot report
     runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 15
     needs: web-screenshots
     if: ${{ !cancelled() }}
@@ -180,9 +188,22 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: ./.github/actions/setup-workspace
+      - name: Restore pnpm store
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          go: true
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Restore Go caches
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Download web screenshot artifacts
         continue-on-error: true

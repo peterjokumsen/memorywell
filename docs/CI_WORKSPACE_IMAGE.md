@@ -54,19 +54,37 @@ permissions, so it inherits that permission. It then sets the variable with
 `gh variable set WORKSPACE_IMAGE` and prints the stored value back as
 verification.
 
-## Bootstrap before workflow migration (PR 2)
+## Workflow consumption
 
-1. Merge PR 1 so `workspace-image.yml` is on `main`.
-2. Confirm the first `main` run publishes `latest` and the immutable tag and
-   that `WORKSPACE_IMAGE` is populated with the immutable ref.
-3. If needed, make the GHCR package `ghcr.io/peterjokumsen/memorywell-workspace`
-   public so CI jobs can pull it without registry credentials.
+All jobs in `ci.yml`, `release.yml`, `teardown.yml`,
+`nightly-web-screenshots.yml`, and `publish-pr-screenshot-report.yml` run with
+a job-level container:
+
+```yaml
+container:
+  image: ${{ vars.WORKSPACE_IMAGE }}
+```
+
+The image supplies the toolchains and Playwright Chromium, so workflows no
+longer install those tools or maintain a browser cache. Jobs still run
+`pnpm install --frozen-lockfile`, `dotnet restore`, and Go module downloads
+against the checked-out commit, and retain pnpm/Go caches where useful.
+`actions/setup-java` remains in `dotnet-format` and `sonar`, and
+`.github/actions/setup-workspace/` has been removed.
+
+## Initial bootstrap (completed for first image)
+
+1. Merge the image-definition PR so `workspace-image.yml` runs on `main`.
+2. Confirm `main` publishes `latest` and the immutable tag and populates
+   `WORKSPACE_IMAGE` with the immutable ref.
+3. Make the GHCR package
+   `ghcr.io/peterjokumsen/memorywell-workspace` public so CI jobs can pull it
+   without registry credentials.
 4. Grant the release GitHub App **Variables: read and write** repository
    permission, approve the updated permission for its installation, and verify
    the variable-update step succeeds.
-5. Only after those owner/verification steps, migrate `ci.yml`, `release.yml`,
-   and `teardown.yml` to job-level `container: image: ${{ vars.WORKSPACE_IMAGE }}`,
-   remove redundant toolchain install steps and delete
+5. Migrate jobs to job-level `container: image: ${{ vars.WORKSPACE_IMAGE }}`,
+   remove redundant toolchain install steps, and delete
    `.github/actions/setup-workspace/`.
 
 ## Local build
