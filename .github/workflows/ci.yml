@@ -62,9 +62,7 @@ defaults:
 jobs:
   validate:
     name: Validate Nx workspace
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
     permissions:
@@ -78,7 +76,6 @@ jobs:
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
-      WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}
 
     steps:
       - name: Check out repo
@@ -87,43 +84,21 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Restore pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Set up native validation toolchain
+        uses: ./.github/actions/setup-native-toolchain
         with:
-          path: /home/runner/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Restore Go caches
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
-
-      - name: Cache pre-commit environments
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/.cache/pre-commit
-          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+          node: 'true'
+          install-node-deps: 'true'
+          dotnet: 'true'
+          restore-dotnet: 'true'
+          go: 'true'
+          python: 'true'
+          install-coverage: 'true'
+          install-pre-commit: 'true'
+          bicep: 'true'
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
-
-      - name: Restore .NET solution
-        run: dotnet restore MemoryWell.slnx
-
-      - name: Install Python coverage tooling
-        run: |
-          set -euo pipefail
-          python3 -m pip install --user --break-system-packages \
-            --disable-pip-version-check \
-            --no-warn-script-location \
-            --only-binary=:all: \
-            'coverage==7.18.0'
 
       - name: Resolve CI scope once
         id: scope
@@ -163,9 +138,7 @@ jobs:
           SKIP: prettier,bicep-format
         run: |
           set -euo pipefail
-          python3.11 -m venv "$RUNNER_TEMP/pre-commit"
-          "$RUNNER_TEMP/pre-commit/bin/pip" install --only-binary=:all: 'pre-commit==4.7.0'
-          "$RUNNER_TEMP/pre-commit/bin/pre-commit" run --show-diff-on-failure --color=always --all-files
+          pre-commit run --show-diff-on-failure --color=always --all-files
 
       - name: Check formatting (nx)
         id: format-nx
@@ -403,9 +376,7 @@ jobs:
 
   web-e2e:
     name: E2E (web)
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -419,7 +390,6 @@ jobs:
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
-      WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}
 
     steps:
       - name: Check out repo
@@ -428,22 +398,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Restore pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Set up native web E2E toolchain
+        uses: ./.github/actions/setup-native-toolchain
         with:
-          path: /home/runner/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Restore Go caches
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+          node: 'true'
+          install-node-deps: 'true'
+          go: 'true'
+          playwright: 'true'
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
@@ -456,15 +417,6 @@ jobs:
             args+=(--skip-nx-cache)
           fi
           "${args[@]}"
-
-      - name: Cache Playwright browsers
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --only-shell chromium
 
       - name: Run web e2e tests
         id: web-e2e-pr
@@ -625,9 +577,7 @@ jobs:
 
   bff-e2e:
     name: E2E (BFF)
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -641,7 +591,6 @@ jobs:
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
-      WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}
 
     steps:
       - name: Check out repo
@@ -650,28 +599,18 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Restore pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Set up native BFF E2E toolchain
+        uses: ./.github/actions/setup-native-toolchain
         with:
-          path: /home/runner/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Restore Go caches
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+          node: 'true'
+          install-node-deps: 'true'
+          dotnet: 'true'
+          restore-dotnet: 'true'
+          go: 'true'
+          functions: 'true'
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
-
-      - name: Restore .NET solution
-        run: dotnet restore MemoryWell.slnx
 
       - name: Run BFF e2e tests
         id: bff-e2e-pr
@@ -762,9 +701,7 @@ jobs:
 
   sonar:
     name: SonarCloud analysis
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: [validate]
     if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -779,17 +716,15 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Restore Go caches
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Set up native SonarCloud toolchain
+        uses: ./.github/actions/setup-native-toolchain
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
-
-      - name: Download Go modules
-        working-directory: tools/memwell-cli
-        run: go mod download
+          dotnet: 'true'
+          restore-dotnet: 'true'
+          go: 'true'
+          download-go-modules: 'true'
+          python: 'true'
+          java: 'true'
 
       # The validation job uploads the whole coverage tree as the `coverage`
       # artifact. Extract it directly under coverage/ so Sonar reads the same
@@ -829,26 +764,26 @@ jobs:
           echo "Coverage reports found:"
           find . -type f \( -name 'coverage.cobertura.xml' -o -name 'lcov.info' -o -name 'coverage.xml' -o -name 'coverage.out' \) -print | sort
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
-        with:
-          java-version: '21'
-          distribution: 'zulu'
-
       - name: Cache SonarQube packages
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar
-          restore-keys: ${{ runner.os }}-sonar
+          key: ${{ runner.os }}-${{ runner.arch }}-sonar
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-sonar
 
-      - name: Restore .NET solution
-        run: dotnet restore MemoryWell.slnx
-
-      - name: Install SonarScanner for .NET
+      - name: Install pinned SonarScanner for .NET
+        shell: bash
         run: |
           set -euo pipefail
-          dotnet tool install --global dotnet-sonarscanner || dotnet tool update --global dotnet-sonarscanner
+          version="$(tr -d '[:space:]' < .github/toolchains/sonarscanner-version)"
+          installed="$(dotnet tool list --global | awk '$1 == "dotnet-sonarscanner" { print $2 }')"
+          if [[ "$installed" != "$version" ]]; then
+            dotnet tool install --global dotnet-sonarscanner --version "$version"
+            installed="$(dotnet tool list --global | awk '$1 == "dotnet-sonarscanner" { print $2 }')"
+          fi
+          test "$installed" = "$version"
+          echo "Installed dotnet-sonarscanner $installed"
 
       - name: Authenticate to SonarCloud (secretless)
         id: auth
@@ -992,9 +927,7 @@ jobs:
 
   required:
     name: Required
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: [validate, web-e2e, bff-e2e, sonar, ci-image]
     if: always()
@@ -1007,7 +940,26 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+
+      - name: Verify native Required gate tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v python3
+          python3 --version
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+          import sys
+          import urllib.request
+
+          assert sys.version_info >= (3, 11), sys.version
+          assert pathlib.Path("tools/shims/ci").is_file()
+          assert subprocess.run(["bash", "-n", "tools/shims/ci"], check=False).returncode == 0
+          print("Native Required gate tooling verified.")
+          PY
 
       - name: Enforce complete required CI gate
         id: gate
