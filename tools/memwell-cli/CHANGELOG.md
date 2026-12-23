@@ -1,3 +1,13 @@
+## 0.1.20 (2026-12-23)
+
+### 🚀 Features
+
+- **nx-cloud:** set up nx cloud workspace ([#343](https://github.com/peterjokumsen/memorywell/pull/343), [#344](https://github.com/peterjokumsen/memorywell/issues/344))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.19 (2026-12-23)
 
 ### 🚀 Features

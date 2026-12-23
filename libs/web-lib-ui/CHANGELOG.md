@@ -1,3 +1,17 @@
+## 0.1.11 (2026-12-23)
+
+### 🚀 Features
+
+- **nx-cloud:** set up nx cloud workspace ([#343](https://github.com/peterjokumsen/memorywell/pull/343), [#344](https://github.com/peterjokumsen/memorywell/issues/344))
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-domain to 0.1.6
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.10 (2026-12-23)
 
 ### 🧱 Updated Dependencies
