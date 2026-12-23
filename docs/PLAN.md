@@ -21,6 +21,9 @@ product experience and architecture live in their focused documents.
   repository boundaries.
 - [`UX.md`](UX.md) records product roles, journeys, and experience intent.
 - [`TESTING.md`](TESTING.md) collects cross-cutting verification scenarios.
+- [`CLI.md`](CLI.md) covers `memwell` commands, TTY progress/action
+  behavior, dry-run traversal, cache-hit skips, deployment diagnostics, and
+  non-TTY/CI output.
 - [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md), [`HOSTING.md`](HOSTING.md),
   [`DB_SCHEMA_CURRENT.md`](DB_SCHEMA_CURRENT.md), [`EVENTS.md`](EVENTS.md),
   [`WEB_API_BFF.md`](WEB_API_BFF.md), [`VOICE_PHOTO_PIPELINE.md`](VOICE_PHOTO_PIPELINE.md),

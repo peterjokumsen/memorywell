@@ -15,8 +15,9 @@ type deploymentSummary struct {
 }
 
 type outputField struct {
-	key    string
-	source string
+	key      string
+	source   string
+	optional bool
 }
 
 type outputUnit struct {
@@ -84,6 +85,14 @@ func (o *Options) latestDeploymentName(ctx context.Context, unit string) string 
 	return o.loadLatestDeployments(ctx)[unit]
 }
 
+func (o *Options) cacheWarning(msg string) {
+	if o.Log.DryRun() {
+		o.Log.Detail(msg)
+		return
+	}
+	o.Log.Warn(msg)
+}
+
 func (o *Options) refreshCachedOutputs(
 	ctx context.Context,
 	unit string,
@@ -91,14 +100,14 @@ func (o *Options) refreshCachedOutputs(
 ) bool {
 	deployment := o.latestDeploymentName(ctx, unit)
 	if deployment == "" {
-		o.Log.Warn("Cache hit has no matching deployment to refresh " + unit + " outputs; redeploying.")
+		o.cacheWarning("Cache hit has no matching deployment to refresh " + unit + " outputs; redeploying.")
 		return false
 	}
 	if save(ctx, deployment, true) == 0 {
-		o.Log.Success("Refreshed " + unit + " outputs from cached deployment.")
+		o.Log.Detail("Refreshed " + unit + " outputs from cached deployment.")
 		return true
 	}
-	o.Log.Warn("Cache hit could not refresh " + unit + " outputs; redeploying.")
+	o.cacheWarning("Cache hit could not refresh " + unit + " outputs; redeploying.")
 	return false
 }
 
@@ -107,11 +116,12 @@ func (o *Options) fetchOutputs(
 	depName, query string,
 	expected int,
 	existingOnly bool,
+	optionalFields ...int,
 ) (string, error) {
 	if existingOnly {
-		return o.Sub.FetchExistingOutputs(ctx, depName, query, expected)
+		return o.Sub.FetchExistingOutputs(ctx, depName, query, expected, optionalFields...)
 	}
-	return o.Sub.FetchOutputs(ctx, depName, query, expected)
+	return o.Sub.FetchOutputs(ctx, depName, query, expected, optionalFields...)
 }
 
 func sameFields(names ...string) []outputField {
@@ -120,6 +130,24 @@ func sameFields(names ...string) []outputField {
 		fields[i] = outputField{key: name, source: name}
 	}
 	return fields
+}
+
+func optionalFields(names ...string) []outputField {
+	fields := sameFields(names...)
+	for i := range fields {
+		fields[i].optional = true
+	}
+	return fields
+}
+
+func optionalFieldIndices(fields []outputField) []int {
+	var indices []int
+	for i, field := range fields {
+		if field.optional {
+			indices = append(indices, i)
+		}
+	}
+	return indices
 }
 
 func outputQuery(fields []outputField) string {
@@ -144,7 +172,7 @@ func (o *Options) fetchOutputFields(
 	existingOnly bool,
 	fields []outputField,
 ) ([]string, error) {
-	out, err := o.fetchOutputs(ctx, depName, outputQuery(fields), len(fields), existingOnly)
+	out, err := o.fetchOutputs(ctx, depName, outputQuery(fields), len(fields), existingOnly, optionalFieldIndices(fields)...)
 	if err != nil {
 		return nil, err
 	}
@@ -206,16 +234,17 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 	); code != 0 {
 		return code
 	}
-	networkFields := sameFields(
+	networkFields := append(sameFields(
 		"vnetId",
 		"vnetName",
 		"privateEndpointsSubnetId",
 		"coreFunctionsSubnetId",
 		"bffFunctionsSubnetId",
 		"cosmosPrivateDnsZoneId",
+	), optionalFields(
 		"postgresPrivateDnsZoneId",
 		"keyVaultPrivateDnsZoneId",
-	)
+	)...)
 	values, err := o.fetchOutputFields(ctx, depName, existingOnly, networkFields)
 	if err != nil {
 		return 1
@@ -232,15 +261,27 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 }
 
 func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	return o.saveSingleUnit(ctx, depName, "databases", existingOnly,
-		"keyVaultUri",
-		"cosmosAccountEndpoint",
-		"cosmosDatabaseName",
-		"postgresServerName",
-		"cosmosMode",
-		"cosmosFreeTierEnabled",
-		"cosmosSharedThroughput",
-	)
+	// postgresServerName is intentionally empty when PostgreSQL is disabled.
+	// Omit it from the strict TSV readiness query in that mode, then persist the
+	// empty value so outputs remain stable if the feature is toggled back off.
+	names := []string{"keyVaultUri", "cosmosAccountEndpoint", "cosmosDatabaseName"}
+	if o.Config.EnablePostgres {
+		names = append(names, "postgresServerName")
+	}
+	names = append(names, "cosmosMode", "cosmosFreeTierEnabled", "cosmosSharedThroughput")
+	fields := sameFields(names...)
+	values, err := o.fetchOutputFields(ctx, depName, existingOnly, fields)
+	if err != nil {
+		return 1
+	}
+	saved := outputMap(fields, values)
+	if !o.Config.EnablePostgres {
+		saved["postgresServerName"] = ""
+	}
+	outputs := o.loadOutputs()
+	outputs.SetUnit("databases", saved)
+	o.saveOutputs(outputs)
+	return 0
 }
 
 func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, existingOnly bool) int {

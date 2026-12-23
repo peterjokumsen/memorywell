@@ -178,6 +178,23 @@ func TestRuntimeRegistryConfigurationIsRetired(t *testing.T) {
 	}
 }
 
+func TestEnablePostgresDefaultsFalseAndExports(t *testing.T) {
+	cfg := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "dev"})
+	if cfg.EnablePostgres {
+		t.Fatal("EnablePostgres default = true, want false")
+	}
+	if env := strings.Join(cfg.DerivedEnv(), "\n"); !strings.Contains(env, "ENABLE_POSTGRES=false") {
+		t.Fatalf("derived env missing ENABLE_POSTGRES=false:\n%s", env)
+	}
+	enabled := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "dev", "ENABLE_POSTGRES": "true"})
+	if !enabled.EnablePostgres {
+		t.Fatal("ENABLE_POSTGRES=true was not parsed")
+	}
+	if env := strings.Join(enabled.DerivedEnv(), "\n"); !strings.Contains(env, "ENABLE_POSTGRES=true") {
+		t.Fatalf("derived env missing ENABLE_POSTGRES=true:\n%s", env)
+	}
+}
+
 func TestPostgresServerName(t *testing.T) {
 	cfg := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "dev"})
 	if got := cfg.PostgresServerName(); got != "pg-mw-dev" {

@@ -12,14 +12,37 @@ import (
 // ProvisionShared deploys the shared resource group and budget.
 func ProvisionShared(ctx context.Context, opts Options) int {
 	opts.setDefaults()
-	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-shared")
 	if rc := validateDeploymentNames(opts); rc != 0 {
+		if opts.view == nil {
+			reportFailure(opts, rc, nil, "provision-shared")
+		}
 		return rc
 	}
 	fingerprint := opts.infraFingerprint()
+	ownsView := opts.view == nil
+	if ownsView {
+		opts.ensureView(ctx, "shared")
+	}
+	rc := provisionShared(ctx, opts, fingerprint)
+	if ownsView {
+		opts.finishView(rc)
+	}
+	return rc
+}
+
+func provisionShared(ctx context.Context, opts Options, fingerprint string) int {
+	cfg := opts.Config
+	opts.beginPhase(phaseShared, "")
+	opts.addVerboseContext(phaseShared, "shared resource group "+cfg.SharedRGName)
+	opts.startOperation(phaseShared, "", opCheckResourceGroup, "Check shared resource group state")
 	if opts.Action == "create" && !opts.BicepOnly && opts.shouldSkip(ctx, "shared", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "shared", opts.saveSharedOutputs) {
+		if opts.state != nil {
+			opts.state.sharedSkipped = true
+		}
+		opts.skipOperation(phaseShared, "", opCheckResourceGroup, "cache-hit")
+		opts.skipPhase(phaseShared, "cache-hit")
 		return 0
 	}
 	sharedDeployment := opts.sharedDeploymentName()
@@ -27,8 +50,14 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 
 	sharedState, code := opts.sharedGroupState(ctx)
 	if code != 0 {
+		opts.failOperation(phaseShared, "", opCheckResourceGroup, "shared resource group is still deleting")
+		opts.failPhase(phaseShared, code, "shared resource group is still deleting")
 		return code
 	}
+	opts.addVerboseContext(phaseShared, fmt.Sprintf(
+		"existing shared resource group state: %s; deployment name: %s; requested action: %s",
+		sharedState, sharedDeployment, opts.Action,
+	))
 	opts.Log.Step(fmt.Sprintf("Starting %s for %s", opts.Action, cfg.SharedRGName))
 	opts.Log.LogVars(
 		"Action="+opts.Action,
@@ -38,26 +67,48 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 		"Location="+cfg.Location,
 		"Deployment="+sharedDeployment,
 	)
+	opts.succeedOperation(phaseShared, "", opCheckResourceGroup, "existing state: "+sharedState+"; requested action: "+opts.Action)
 
+	opts.startOperation(phaseShared, "", opDeploy, "Deploy shared.bicep")
 	opts.Sub.Env = cfg.DerivedEnv()
-	rc := opts.Sub.Run(ctx, cfg.SharedRGName, sharedDeployment,
-		opts.Action,
-		"--location", cfg.Location,
-		flagName, sharedDeployment,
-		"--template-file", filepath.Join(cfg.Root, "infra", "shared.bicep"),
-		"--parameters", filepath.Join(cfg.Root, "infra", "shared.bicepparam"),
-	)
+	rc := opts.withDeploymentProgress(phaseShared, opDeploy, func() int {
+		return opts.Sub.Run(ctx, cfg.SharedRGName, sharedDeployment,
+			opts.Action,
+			"--location", cfg.Location,
+			flagName, sharedDeployment,
+			"--template-file", filepath.Join(cfg.Root, "infra", "shared.bicep"),
+			"--parameters", filepath.Join(cfg.Root, "infra", "shared.bicepparam"),
+		)
+	})
 	if rc != 0 {
+		opts.failPhase(phaseShared, rc, "shared deployment failed")
 		return rc
 	}
 	if opts.Action == "what-if" {
-		return opts.finishWhatIf("What-if analysis completed. No changes were made.")
-	}
-	if opts.BicepOnly {
-		opts.Log.Success("Bicep deployment submitted. Stopping due to --bicep-only flag.")
+		if rc := opts.finishWhatIf("What-if analysis completed. No changes were made."); rc != 0 {
+			opts.failPhase(phaseShared, rc, "what-if confirmation declined")
+			return rc
+		}
+		opts.completePhase(phaseShared, "What-if analysis completed")
 		return 0
 	}
-	return opts.finalizeShared(ctx, sharedDeployment, fingerprint)
+	if opts.BicepOnly {
+		opts.Log.Detail("Bicep deployment submitted. Stopping due to --bicep-only flag.")
+		opts.completePhase(phaseShared, "Stopping due to --bicep-only flag")
+		return 0
+	}
+	if rc := opts.finalizeShared(ctx, sharedDeployment, fingerprint); rc != 0 {
+		opts.failPhase(phaseShared, rc, "shared deployment finalization failed")
+		return rc
+	}
+	opts.completePhase(phaseShared, "")
+	return 0
+}
+
+func (o *Options) addVerboseContext(phaseID, line string) {
+	if o.view != nil {
+		o.view.AddVerboseContext(phaseID, line)
+	}
 }
 
 // sharedGroupState reports the shared resource group provisioning state.
@@ -70,7 +121,7 @@ func (o *Options) sharedGroupState(ctx context.Context) (string, int) {
 	}
 	o.Log.Success(fmt.Sprintf("Resource group %s exists (provisioningState: %s).", o.Config.SharedRGName, state))
 	if state == "Deleting" {
-		o.Log.Error("Shared RG " + o.Config.SharedRGName + " still deleting (ACR purge can take minutes).")
+		o.Log.Error("Shared RG " + o.Config.SharedRGName + " still deleting.")
 		o.Log.Error("Wait until it is gone, then retry.")
 		return state, 1
 	}
@@ -87,25 +138,24 @@ func (o *Options) finishWhatIf(successMessage string) int {
 }
 
 func (o *Options) finalizeShared(ctx context.Context, sharedDeployment, fingerprint string) int {
+	o.startOperation(phaseShared, "", opFinalize, "Wait for shared deployment")
 	if rc := waitForSharedDeployment(ctx, *o, sharedDeployment); rc != 0 {
+		o.failOperation(phaseShared, "", opFinalize, "shared deployment did not reach Succeeded")
 		return rc
 	}
-	if rc := o.saveSharedOutputs(ctx, sharedDeployment, false); rc != 0 {
-		return rc
-	}
-	o.Log.Success("Shared resources deployed.")
-	if o.Action != "create" {
-		return 0
-	}
-	o.recordSuccess("shared", fingerprint)
-	return o.verifyShared(ctx)
-}
+	o.succeedOperation(phaseShared, "", opFinalize, "")
 
-func (o *Options) verifyShared(ctx context.Context) int {
-	if o.SkipVerify || o.Log.DryRun() || o.Validator == nil {
-		return 0
+	o.startOperation(phaseShared, "", opSaveOutputs, "Save shared deployment outputs")
+	if rc := o.saveSharedOutputs(ctx, sharedDeployment, false); rc != 0 {
+		o.failOperation(phaseShared, "", opSaveOutputs, "could not save shared outputs")
+		return rc
 	}
-	return o.Validator.Resources(ctx)
+	o.succeedOperation(phaseShared, "", opSaveOutputs, "")
+	o.Log.Detail("Shared resources deployed.")
+	if o.Action == "create" {
+		o.recordSuccess("shared", fingerprint)
+	}
+	return 0
 }
 
 func waitForSharedDeployment(ctx context.Context, opts Options, sharedDeployment string) int {
@@ -113,7 +163,7 @@ func waitForSharedDeployment(ctx context.Context, opts Options, sharedDeployment
 		return 0
 	}
 	const maxAttempts = 60
-	opts.Log.Info("Waiting for shared deployment " + sharedDeployment + " to succeed...")
+	opts.Log.Detail("Waiting for shared deployment " + sharedDeployment + " to succeed...")
 	for attempt := 1; ; attempt++ {
 		result := opts.Az.Capture(ctx, az.AZ(
 			"deployment", "sub", "show", flagName, sharedDeployment,
@@ -135,7 +185,8 @@ func waitForSharedDeployment(ctx context.Context, opts Options, sharedDeployment
 			opts.Log.Error(fmt.Sprintf("Shared deployment not Succeeded after checks: %d", maxAttempts))
 			return 1
 		}
-		opts.Log.Warn(fmt.Sprintf("Attempt %d/%d: state is %s, retrying in 15s...", attempt, maxAttempts, orUnknown(state)))
+		opts.updateOperation(phaseShared, "", opFinalize, fmt.Sprintf("Waiting for shared deployment (state: %s)", orUnknown(state)))
+		opts.Log.Detail(fmt.Sprintf("Attempt %d/%d: state is %s; retrying in 15s", attempt, maxAttempts, orUnknown(state)))
 		opts.Sleep(15 * time.Second)
 	}
 }

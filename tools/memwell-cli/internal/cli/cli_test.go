@@ -325,7 +325,7 @@ func TestClearCacheCommand(t *testing.T) {
 func TestGenerateEnvCommand(t *testing.T) {
 	rc, _, _ := newRunContext(t)
 	example := "BASE_NAME=memwell\nENVIRONMENT=dev\nLOCATION=westeurope\n" +
-		"SUBSCRIPTION_ID=\nPOSTGRES_ADMIN_PASSWORD=\nDEVELOPER_OBJECT_ID=\n"
+		"SUBSCRIPTION_ID=\nENABLE_POSTGRES=false\nPOSTGRES_ADMIN_PASSWORD=\nDEVELOPER_OBJECT_ID=\n"
 	if err := os.WriteFile(filepath.Join(rc.Config.Root, ".env.example"), []byte(example), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -448,6 +448,32 @@ func TestTeardownCommand(t *testing.T) {
 	}
 	if code := Run(context.Background(), rc, []string{"teardown", "--help"}); code != 0 {
 		t.Fatalf("help code = %d", code)
+	}
+}
+
+func TestTeardownCommandSharedImpliesAllowSharedDelete(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		switch {
+		case strings.Contains(joined, "group exists") && strings.Contains(joined, "rg-mw-shared"):
+			return az.Result{Stdout: "true\n"}
+		case strings.Contains(joined, "group exists"):
+			return az.Result{Stdout: "false\n"}
+		}
+		return az.Result{}
+	}}
+	if code := Run(context.Background(), rc, []string{"teardown", "--shared", "--yes"}); code != 0 {
+		t.Fatalf("teardown --shared --yes code = %d", code)
+	}
+	deletedShared := false
+	for _, cmd := range rc.Az.(*az.Fake).Ran() {
+		if len(cmd.Args) > 3 && cmd.Args[0] == "group" && cmd.Args[1] == "delete" && cmd.Args[3] == "rg-mw-shared" {
+			deletedShared = true
+		}
+	}
+	if !deletedShared {
+		t.Fatal("teardown --shared did not delete the shared resource group")
 	}
 }
 
@@ -789,5 +815,29 @@ func TestRunWithGlobalFlags(t *testing.T) {
 	}
 	if strings.TrimSpace(stdout.String()) != "1.2.3" {
 		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestProvisionClearCacheBehaviourInDryRun(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if err := os.MkdirAll(rc.Config.CacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cachePath := rc.Config.ProvisionCachePath()
+	if err := os.WriteFile(cachePath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code := Run(context.Background(), rc, []string{
+		"provision", "env", "--dry-run", "--clear-cache", "--only", "databases", "--bicep-only", "--skip-verify", "--skip-preflight",
+	})
+	if code != 0 {
+		t.Fatalf("code = %d\n%s", code, stderr.String())
+	}
+	out := stderr.String()
+	if !strings.Contains(out, "Cache:        unchanged in dry-run (--clear-cache not applied)") {
+		t.Fatalf("clear-cache dry-run header inaccurate:\n%s", out)
+	}
+	if _, err := os.Stat(cachePath); err != nil {
+		t.Fatalf("dry-run clear-cache removed cache file: %v", err)
 	}
 }

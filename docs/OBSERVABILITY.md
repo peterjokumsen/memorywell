@@ -50,14 +50,14 @@ panels (wired in `infra/foundation.bicep`):
 2. Request failures and p95 latency by role/name.
 3. Dependency failures (HTTP/Cosmos/Storage Queue/Event Grid dependencies).
 4. Function/background errors (`traces` severity >= 3).
-5. Poison-queue/Event Grid DLQ signals (`QueueMessageCount` poison queues and Event Grid dead-letter/delivery-failure metrics).
+5. Storage Queue depth/Event Grid DLQ signals (`QueueMessageCount` including poison queues and Event Grid dead-letter/delivery-failure metrics).
 6. Failed memory saves and authorization failures (401/403).
 
 `infra/eventgrid.bicep` wires `infra/modules/dlqalert.bicep` for two distinct
-signals: `dlq-<base>-<env>` alerts on poison queue depth (`QueueMessageCount`
-filtered to `<queue>-poison`, > 0, 5-minute max window) and
-`eventgrid-dlq-<base>-<env>` alerts on Event Grid dead-letter/delivery-failure
-metrics (> 0, 5-minute window). Both are severity 2 unless an optional
+signals: `dlq-<base>-<env>` alerts on Storage Queue depth (`QueueMessageCount`
+on the `queueServices/default` scope, which includes poison queues, > 0, 1-hour
+window) and `eventgrid-dlq-<base>-<env>` alerts on Event Grid
+`DeadLetteredCount`/`DeliveryAttemptFailCount` metrics (> 0, 5-minute window). Both are severity 2 unless an optional
 action-group id/notification destination is configured by the owner. Actual
 notification recipients and live alert firing require owner approval and
 validation; no action group is required for Bicep deployment.
@@ -123,8 +123,7 @@ requests | where success == false and (url has "/memories" or resultCode in ("40
 traces | where severityLevel >= 3 | summarize Errors=count() by bin(timestamp, 5m), cloud_RoleName, message
 
 // Poison-queue depth and Event Grid delivery/dead-letter signals
-AzureMetrics | where MetricName in ("QueueMessageCount", "DeadLetteredEventCount", "DeliveryFailureCount")
-| where ResourceId has "-poison" or ResourceId has "evg-" or true
+AzureMetrics | where MetricName in ("QueueMessageCount", "DeadLetteredCount", "DeliveryAttemptFailCount")
 | summarize max(Maximum) by ResourceId, MetricName, bin(TimeGenerated, 5m)
 ```
 

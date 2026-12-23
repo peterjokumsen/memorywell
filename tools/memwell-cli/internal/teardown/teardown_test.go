@@ -115,6 +115,25 @@ func TestRunDeletesEnvironmentGroup(t *testing.T) {
 	}
 }
 
+func TestRunListsSubscriptionGroups(t *testing.T) {
+	opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+		if strings.Contains(strings.Join(cmd.Args, " "), "group list") {
+			return az.Result{Stdout: "rg-mw-dev\nrg-mw-shared\n"}, true
+		}
+		return az.Result{}, false
+	}))
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	out := buf.String()
+	heading := strings.Index(out, "Groups in subscription:")
+	first := strings.Index(out, "  rg-mw-dev")
+	second := strings.Index(out, "  rg-mw-shared")
+	if heading < 0 || first < 0 || second < 0 || !(heading < first && first < second) {
+		t.Fatalf("subscription groups missing or out of order:\n%s", out)
+	}
+}
+
 func TestRunRefusesMissingGroupTags(t *testing.T) {
 	opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
 		if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
@@ -176,6 +195,110 @@ func TestRunRefusesMixedResources(t *testing.T) {
 			}
 			assertNoMutations(t, opts)
 			if !strings.Contains(buf.String(), tt.want) {
+				t.Fatalf("output = %q", buf.String())
+			}
+		})
+	}
+}
+
+func TestTeardownAllowsOnlyGeneratedSmartDetectionActionGroup(t *testing.T) {
+	resources := []resourceInfo{{
+		Name: "Application Insights Smart Detection",
+		Type: "microsoft.insights/actiongroups",
+	}}
+	opts, _ := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+		if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+			return az.Result{Stdout: resourcesJSON(resources)}, true
+		}
+		return az.Result{}, false
+	}))
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d, generated App Insights action group should be allowed", code)
+	}
+
+	resources[0] = resourceInfo{Name: "custom-alerts", Type: "microsoft.insights/actiongroups"}
+	opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+		if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+			return az.Result{Stdout: resourcesJSON(resources)}, true
+		}
+		return az.Result{}, false
+	}))
+	if code := Run(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, untagged custom action group must still be refused", code)
+	}
+	assertNoMutations(t, opts)
+	if !strings.Contains(buf.String(), "has no classification tags") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestRunAllowsLegacyManagedAppPartialClassificationTags(t *testing.T) {
+	legacy := map[string]string{
+		tagEnvironment: "dev",
+		tagBaseName:    "mw",
+	}
+	opts, _ := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+		if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+			return az.Result{Stdout: resourcesJSON([]resourceInfo{
+				{Name: "st-mw-dev", Type: "Microsoft.Storage/storageAccounts", Tags: disposableTags("dev")},
+				{Name: "managed-env-mw-dev", Type: "Microsoft.App/managedEnvironments", Tags: legacy},
+				{Name: "ca-mw-dev", Type: "Microsoft.App/containerApps", Tags: legacy},
+			})}, true
+		}
+		return az.Result{}, false
+	}))
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d, want legacy managed-app resources accepted", code)
+	}
+
+	tests := []struct {
+		name     string
+		resource resourceInfo
+	}{
+		{
+			name: "wrong environment",
+			resource: resourceInfo{Name: "managed-env-mw-dev", Type: "Microsoft.App/managedEnvironments", Tags: map[string]string{
+				tagEnvironment: "test", tagBaseName: "mw",
+			}},
+		},
+		{
+			name: "wrong base name",
+			resource: resourceInfo{Name: "managed-env-mw-dev", Type: "Microsoft.App/managedEnvironments", Tags: map[string]string{
+				tagEnvironment: "dev", tagBaseName: "other",
+			}},
+		},
+		{
+			name: "conflicting lifecycle",
+			resource: resourceInfo{Name: "managed-env-mw-dev", Type: "Microsoft.App/managedEnvironments", Tags: map[string]string{
+				tagEnvironment: "dev", tagBaseName: "mw", tagLifecycle: "persistent",
+			}},
+		},
+		{
+			name: "conflicting data class",
+			resource: resourceInfo{Name: "ca-mw-dev", Type: "Microsoft.App/containerApps", Tags: map[string]string{
+				tagEnvironment: "dev", tagBaseName: "mw", tagDataClass: "family",
+			}},
+		},
+		{
+			name: "other partial resource type",
+			resource: resourceInfo{Name: "st-mw-dev", Type: "Microsoft.Storage/storageAccounts", Tags: map[string]string{
+				tagEnvironment: "dev", tagBaseName: "mw",
+			}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+				if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+					return az.Result{Stdout: resourcesJSON([]resourceInfo{tt.resource})}, true
+				}
+				return az.Result{}, false
+			}))
+			if code := Run(context.Background(), opts); code != 1 {
+				t.Fatalf("code = %d, want refusal", code)
+			}
+			assertNoMutations(t, opts)
+			if !strings.Contains(buf.String(), "mixed resource") {
 				t.Fatalf("output = %q", buf.String())
 			}
 		})

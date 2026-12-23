@@ -18,6 +18,7 @@ param appInsightsConnectionString string
 param corsAllowedOrigins string = ''
 param keyVaultUri string
 param postgresConnKey string
+param enablePostgres bool = false
 param eventGridDomainEndpoint string = ''
 param coreFunctionsSubnetId string = ''
 param bffFunctionsSubnetId string = ''
@@ -58,6 +59,7 @@ module coreFunctions './modules/functions.bicep' = {
     corsAllowedOrigins: corsAllowedOrigins
     keyVaultUri: keyVaultUri
     postgresConnKey: postgresConnKey
+    enablePostgres: enablePostgres
     eventGridDomainEndpoint: eventGridDomainEndpoint
     functionsSubnetId: coreFunctionsSubnetId
   }
@@ -78,6 +80,7 @@ module bffFunction './modules/bff-function.bicep' = {
     corsAllowedOrigins: corsAllowedOrigins
     keyVaultUri: keyVaultUri
     postgresConnKey: postgresConnKey
+    enablePostgres: enablePostgres
     eventGridDomainEndpoint: eventGridDomainEndpoint
     functionsSubnetId: bffFunctionsSubnetId
   }
@@ -90,6 +93,7 @@ module swa './modules/swa.bicep' = {
     appInsightsConnectionString: appInsightsConnectionString
     name: 'web-${baseName}'
     location: location
+    tags: tags
   }
 }
 

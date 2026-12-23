@@ -1,0 +1,2 @@
+  ✓ Provisioning foundation (0s) — 3 operation(s): 3 succeeded
+  ○ Provisioning databases

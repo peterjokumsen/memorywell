@@ -25,20 +25,53 @@ func TestOutputsReady(t *testing.T) {
 		name     string
 		out      string
 		expected int
+		optional []int
 		want     bool
 	}{
-		{"empty", "", 2, false},
-		{"match", "a\tb", 2, true},
-		{"wrong count", "a\tb", 3, false},
-		{"empty field", "a\t", 2, false},
-		{"too many", "a\tb\tc", 2, false},
+		{name: "empty", out: "", expected: 2, want: false},
+		{name: "match", out: "a\tb", expected: 2, want: true},
+		{name: "wrong count", out: "a\tb", expected: 3, want: false},
+		{name: "empty field", out: "a\t", expected: 2, want: false},
+		{name: "too many", out: "a\tb\tc", expected: 2, want: false},
+		{name: "optional empty", out: "a\t", expected: 2, optional: []int{1}, want: true},
+		{name: "optional empty middle", out: "a\t\tc", expected: 3, optional: []int{1}, want: true},
+		{name: "non-optional empty fails", out: "a\t", expected: 2, optional: []int{0}, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := OutputsReady(tt.out, tt.expected); got != tt.want {
-				t.Fatalf("OutputsReady(%q, %d) = %t", tt.out, tt.expected, got)
+			if got := OutputsReady(tt.out, tt.expected, tt.optional...); got != tt.want {
+				t.Fatalf("OutputsReady(%q, %d, %v) = %t", tt.out, tt.expected, tt.optional, got)
 			}
 		})
+	}
+}
+
+func TestNormalizeOutputPreservesTrailingOptionalFields(t *testing.T) {
+	raw := "v1\nv2\nv3\nv4\nv5\nv6\n\n\n"
+	out := normalizeOutput(raw)
+	if out != "v1\tv2\tv3\tv4\tv5\tv6\t\t" {
+		t.Fatalf("normalizeOutput = %q", out)
+	}
+	if !OutputsReady(out, 8, 6, 7) {
+		t.Fatal("trailing optional fields should be ready")
+	}
+	if OutputsReady(out, 8) {
+		t.Fatal("strict readiness should reject empty trailing fields")
+	}
+}
+
+func TestFetchOutputsAndExistingAllowOptionalEmptyFields(t *testing.T) {
+	logger, _ := newLogger()
+	dep := &Deployment{Az: &az.Fake{Handler: func(az.Command) az.Result {
+		return az.Result{Stdout: "a\nb\n\n"}
+	}}, Log: logger, Sleep: noSleep, OutputAttempts: 2, OutputDelay: 0}
+	out, err := dep.FetchOutputs(context.Background(), "dep", "query", 3, 2)
+	if err != nil || out != "a\tb\t" {
+		t.Fatalf("FetchOutputs = %q, %v", out, err)
+	}
+	existing, err := dep.FetchExistingOutputs(context.Background(), "dep", "query", 3, 2)
+	if err != nil || existing != "a\tb\t" {
+		t.Fatalf("FetchExistingOutputs = %q, %v", existing, err)
 	}
 }
 
@@ -271,18 +304,19 @@ func (p *fakeProcess) Output() (string, string) { return p.stdout, p.stderr }
 func TestRunWithProcess(t *testing.T) {
 	logger, buf := newLogger()
 	fake := &az.Fake{Handler: func(az.Command) az.Result { return az.Result{Stdout: "Succeeded\n"} }}
-	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, Sleep: noSleep}
+	ticks := make(chan time.Time)
+	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, Sleep: noSleep, PollTicks: ticks}
 	release := make(chan struct{})
 	dep.Start = func(context.Context, az.Command) (Process, error) {
+		go func() {
+			ticks <- time.Now()
+			close(release)
+		}()
 		return &fakeProcess{
 			wait:   func() error { <-release; return nil },
 			stdout: "out", stderr: "err",
 		}, nil
 	}
-	go func() {
-		time.Sleep(5 * time.Millisecond)
-		close(release)
-	}()
 	if code := dep.Run(context.Background(), "rg-x", "dep", "create"); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
@@ -304,7 +338,7 @@ func TestRunProcessFailure(t *testing.T) {
 	if code := dep.Run(context.Background(), "rg-x", "dep", "create"); code != 1 {
 		t.Fatalf("code = %d", code)
 	}
-	if !strings.Contains(buf.String(), "exited") {
+	if !strings.Contains(buf.String(), "failed") || !strings.Contains(buf.String(), "Exit code: 1") {
 		t.Fatalf("output = %q", buf.String())
 	}
 }
@@ -324,15 +358,16 @@ func TestRunStartError(t *testing.T) {
 func TestRunWhatIfHeartbeat(t *testing.T) {
 	logger, buf := newLogger()
 	fake := &az.Fake{}
-	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, Sleep: noSleep}
+	ticks := make(chan time.Time)
+	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, Sleep: noSleep, PollTicks: ticks}
 	release := make(chan struct{})
 	dep.Start = func(context.Context, az.Command) (Process, error) {
+		go func() {
+			ticks <- time.Now()
+			close(release)
+		}()
 		return &fakeProcess{wait: func() error { <-release; return nil }}, nil
 	}
-	go func() {
-		time.Sleep(5 * time.Millisecond)
-		close(release)
-	}()
 	if code := dep.Run(context.Background(), "rg-x", "dep", "what-if"); code != 0 {
 		t.Fatalf("code = %d", code)
 	}

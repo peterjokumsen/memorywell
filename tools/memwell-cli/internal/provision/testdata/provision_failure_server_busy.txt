@@ -1,0 +1,76 @@
+MemoryWell provisioning - all
+  Environment:  dev
+  Subscription: sub-id
+  Region:       westeurope
+  Action:       create (requested)
+  Cache:        enabled (unchanged phases reused)
+  Log:          <log>
+  Plan: Provision shared infrastructure -> Provisioning foundation -> Provisioning databases -> Provisioning eventgrid
+    -> Provisioning functions
+[running] Provision shared infrastructure
+  [running] Check shared resource group state
+  [succeeded] Check shared resource group state — existing state: Succeeded; requested action: create (0s)
+  [running] Deploy shared.bicep
+    Preparing/validating template shared.bicep
+    Submitting deployment request
+  [succeeded] Deploy shared.bicep (0s)
+  [running] Wait for shared deployment
+  [succeeded] Wait for shared deployment (0s)
+  [running] Save shared deployment outputs
+  [succeeded] Save shared deployment outputs (0s)
+[succeeded] Provision shared infrastructure (0s)
+[running] Provisioning foundation
+  [running] Check foundation resource group
+  [succeeded] Check foundation resource group — existing state: Succeeded (0s)
+  [running] Granting Key Vault write access
+  [succeeded] Granting Key Vault write access (0s)
+  [running] Deploy foundation.bicep
+    Preparing/validating template foundation.bicep
+    Submitting deployment request
+  [succeeded] Deploy foundation.bicep (0s)
+  [running] Save foundation outputs
+  [succeeded] Save foundation outputs (0s)
+[succeeded] Provisioning foundation (0s)
+[running] Provisioning databases
+  [running] Validate database prerequisites
+  [succeeded] Validate database prerequisites — configuration valid (0s)
+  [skipped] Resolve client IP — Postgres disabled (0s)
+  [running] Deploy databases.bicep
+    Preparing/validating template databases.bicep
+    Submitting deployment request
+    deployment attempt failed; checking retry eligibility
+    [warning] Databases deployment hit a transient PostgreSQL busy failure (attempt 1/3); retrying in 10s...
+    Preparing/validating template databases.bicep
+    Submitting deployment request
+    deployment attempt failed; checking retry eligibility
+    [warning] Databases deployment hit a transient PostgreSQL busy failure (attempt 2/3); retrying in 20s...
+    Preparing/validating template databases.bicep
+    Submitting deployment request
+    deployment attempt failed; checking retry eligibility
+  [failed] Deploy databases.bicep — PostgreSQL server is busy (0s)
+[failed] Provisioning databases — PostgreSQL server is busy (0s)
+[not-run] Provisioning eventgrid
+[not-run] Provisioning functions
+Provisioning failed (0s)
+
+x PostgreSQL server is busy
+
+  Phase:     Provisioning databases
+  Resource:  pg-memwell-dev
+  Code:      ServerIsBusy
+  Status:    Conflict
+
+  Another operation is currently being processed by the PostgreSQL server.
+
+Recommended action:
+  Wait for the existing operation to complete, then retry provisioning.
+
+  ./tools/shims/provision all
+
+Summary:
+  + 2 completed
+  x 1 failed
+  . 2 not run
+
+Log: <log>
+Exit code: 1

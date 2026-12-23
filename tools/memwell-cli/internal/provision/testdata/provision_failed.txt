@@ -1,0 +1,45 @@
+MemoryWell provisioning - all
+  Environment:  dev
+  Subscription: sub-id
+  Region:       westeurope
+  Action:       create (requested)
+  Cache:        enabled (unchanged phases reused)
+  Log:          <log>
+  Plan: Provision shared infrastructure -> Provisioning foundation -> Provisioning databases -> Provisioning eventgrid
+    -> Provisioning functions
+[running] Provision shared infrastructure
+  [running] Check shared resource group state
+  [succeeded] Check shared resource group state — existing state: Succeeded; requested action: create (0s)
+  [running] Deploy shared.bicep
+    Preparing/validating template shared.bicep
+    Submitting deployment request
+  [failed] Deploy shared.bicep — template validation failed (0s)
+[failed] Provision shared infrastructure — template validation failed (0s)
+[not-run] Provisioning foundation
+[not-run] Provisioning databases
+[not-run] Provisioning eventgrid
+[not-run] Provisioning functions
+Provisioning failed (0s)
+
+x Deployment template validation failed
+
+  Phase:     Provision shared infrastructure
+  Resource:  Microsoft.Resources/resourceGroups
+  Code:      InvalidTemplate
+  Status:    Bad Request
+  Template path: properties.template.resources[0] (line 1, column 1332)
+
+  The name property cannot be null or empty.
+
+Recommended action:
+  Fix the template or required parameter mapping, then retry provisioning.
+
+  ./tools/shims/provision all
+
+Summary:
+  + 0 completed
+  x 1 failed
+  . 4 not run
+
+Log: <log>
+Exit code: 1

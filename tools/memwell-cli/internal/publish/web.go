@@ -9,6 +9,7 @@ import (
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
 var webRemotes = []string{
@@ -19,27 +20,55 @@ var webRemotes = []string{
 // PublishWeb deploys the web shell and remote micro-frontends.
 func PublishWeb(ctx context.Context, opts Options) int {
 	opts.setDefaults()
+	start := opts.Now()
 	opts.Log.InitCommandLog("publish-web")
 	outputsPath, ok := resolveOutputsPath(opts)
 	if !ok {
+		if !opts.nested {
+			reportPublishFailure(opts, "publish web", 1, nil, "resolve-outputs", start)
+		}
 		return 1
 	}
 	data := loadOutputs(opts, outputsPath)
 	storageAccount, remotesBaseURL, appsToDeploy := webSettings(data)
 
-	ensureStorageAccess(ctx, opts, storageAccount)
-	waitForStorageAccess(ctx, opts, storageAccount, 300*time.Second, 15*time.Second)
-	remotesBaseURL = resolveRemotesBaseURL(ctx, opts, storageAccount, remotesBaseURL)
+	rc := 0
+	failedStep := ""
+	completed := []string{}
+	opts.Log.ProgressSteps(3, "Publishing web", func(p *log.Progress) {
+		ensureStorageAccess(ctx, opts, storageAccount)
+		waitForStorageAccess(ctx, opts, storageAccount, 300*time.Second, 15*time.Second)
+		remotesBaseURL = resolveRemotesBaseURL(ctx, opts, storageAccount, remotesBaseURL)
+		p.Advance()
+		completed = append(completed, "prepare-web-target")
 
-	if shouldDeploy(appsToDeploy, webShellApp) {
-		if rc := deployWebShell(ctx, opts, remotesBaseURL, data); rc != 0 {
-			return rc
+		if shouldDeploy(appsToDeploy, webShellApp) {
+			if rc = deployWebShell(ctx, opts, remotesBaseURL, data); rc != 0 {
+				failedStep = "deploy-web-shell"
+				p.Fail()
+				return
+			}
+			p.Advance()
+		} else {
+			p.Skip("not selected")
 		}
-	}
-	if rc := deployRemotes(ctx, opts, appsToDeploy, storageAccount); rc != 0 {
+		completed = append(completed, "deploy-web-shell")
+
+		if rc = deployRemotes(ctx, opts, appsToDeploy, storageAccount); rc != 0 {
+			failedStep = "deploy-web-remotes"
+			p.Fail()
+			return
+		}
+		p.Advance()
+		completed = append(completed, "deploy-web-remotes")
+		opts.Log.Success("Published web micro-frontends")
+	})
+	if rc != 0 {
+		if !opts.nested {
+			reportPublishFailure(opts, "publish web", rc, completed, failedStep, start)
+		}
 		return rc
 	}
-	opts.Log.Success("Published web micro-frontends")
 	return 0
 }
 
@@ -135,7 +164,7 @@ func deployWebShell(ctx context.Context, opts Options, remotesBaseURL string, da
 
 	shellDist := filepath.Join(opts.Config.Root, "dist", "apps", webShellApp, "browser")
 	manifest := filepath.Join(shellDist, "federation.manifest.prod.json")
-	if remotesBaseURL != "" && fileExists(manifest) {
+	if !opts.Log.DryRun() && remotesBaseURL != "" && fileExists(manifest) {
 		if content, err := os.ReadFile(manifest); err == nil {
 			replaced := strings.ReplaceAll(string(content), "__REMOTES_BASE_URL__", remotesBaseURL)
 			if err := os.WriteFile(filepath.Join(shellDist, "federation.manifest.json"), []byte(replaced), 0o644); err != nil {

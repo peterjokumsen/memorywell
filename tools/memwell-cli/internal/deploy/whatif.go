@@ -55,5 +55,6 @@ func PromptDestructiveConfirmation(logger *log.Logger, stdin io.Reader, text str
 	for _, line := range summary {
 		logger.Warn("  " + line)
 	}
-	return ConfirmDestructive(stdin, yes)
+	line, err := logger.Prompt(stdin, "Proceed with destructive changes? [y/N] ")
+	return parseConfirmAnswer(line, err)
 }

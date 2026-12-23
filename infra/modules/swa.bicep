@@ -2,6 +2,7 @@ param appInsightsConnectionString string
 param name string
 param location string
 param sku string = 'Standard'
+param tags object = {}
 
 resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
   name: name
@@ -13,6 +14,7 @@ resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
   identity: {
     type: 'SystemAssigned'
   }
+  tags: tags
   properties: {}
 }
 

@@ -216,8 +216,8 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("teardown", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
 	purgeVault := fs.Bool("purge-vault", false, "purge the soft-deleted Key Vault")
-	shared := fs.Bool("shared", false, "also delete the shared resource group")
-	allowShared := fs.Bool("allow-shared-delete", false, "explicitly authorize deleting the shared resource group")
+	shared := fs.Bool("shared", false, "also delete the shared resource group (implies --allow-shared-delete)")
+	allowShared := fs.Bool("allow-shared-delete", false, "explicitly authorize deleting the shared resource group (implied by --shared)")
 	dryRun := fs.Bool(dryRunFlag, false, "inventory and validate without deleting anything")
 	yes := fs.Bool("yes", false, teardownYesUsage)
 	fs.BoolVar(yes, "y", false, teardownYesUsage)
@@ -243,7 +243,7 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 		PurgeVault:        *purgeVault,
 		Shared:            *shared,
 		Yes:               rc.Yes,
-		AllowSharedDelete: *allowShared,
+		AllowSharedDelete: *allowShared || *shared,
 	})
 }
 
@@ -612,13 +612,14 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 		IgnoreCache:    *ignoreCache,
 		SkipVerify:     *skipVerify,
 		SkipPreflight:  *skipPreflight,
+		ClearCache:     *clearCache,
 	}, target)
 }
 
 func provisionMenu(rc *RunContext) []string {
 	fmt.Fprintln(rc.Stderr, "What would you like to provision?")
 	fmt.Fprintln(rc.Stderr, "  1) all - shared + environment (default)")
-	fmt.Fprintln(rc.Stderr, "  2) shared - shared resource group + ACR")
+	fmt.Fprintln(rc.Stderr, "  2) shared - shared resource group + budget")
 	fmt.Fprintln(rc.Stderr, "  3) env - environment resource group")
 	fmt.Fprint(rc.Stderr, "Choice [1]: ")
 	line, _ := bufio.NewReader(rc.Stdin).ReadString('\n')

@@ -66,7 +66,7 @@ func TestEventGridUsesDirectManagedIdentityStorageQueues(t *testing.T) {
 		"deadLetterWithResourceIdentity",
 		"endpointType: 'StorageBlob'",
 		"blobContainerName: deadLetterStorage.containerName",
-		"c6a89b2d-59bc-44d0-9896-0f6e12d7b80d",
+		"c6a89b2d-59bc-44d0-9896-0f6e12d7b80a",
 		"ba92f5b4-2d11-453d-a403-e96b0029c9fe",
 		"d5a91429-5739-47e2-a06b-3470a27159e7",
 		"maxDeliveryAttempts: 30",
@@ -110,6 +110,63 @@ func TestEventGridUsesDirectManagedIdentityStorageQueues(t *testing.T) {
 	if strings.Contains(eventGrid, "queue: 'invite-claimed'") || strings.Contains(eventGrid, "eventType: 'invite.claimed'") {
 		t.Error("invite.claimed should remain a publication-only topic with no invented consumer")
 	}
+	if strings.Contains(eventGrid, "scope: queues[") {
+		t.Error("Event Grid sender role must be scoped to the storage account, not individual queues")
+	}
+	if got := strings.Count(eventGrid, "scope: storage"); got != 2 {
+		t.Errorf("eventgrid.bicep storage-account role assignments = %d, want 2", got)
+	}
+}
+
+func TestOptionalPostgresWiringDefaultsOff(t *testing.T) {
+	databases := readRepoFile(t, "infra/databases.bicep")
+	for _, want := range []string{
+		"param enablePostgres bool = false",
+		"param postgresKeyName string = 'postgres'",
+		"param postgresClientIp string = ''",
+		"param postgresAdministratorPassword string = ''",
+		"module postgresStack './modules/postgres-stack.bicep' = if (enablePostgres)",
+		"enablePostgres ? postgresStack!.outputs.serverName : ''",
+		"enablePostgres ? postgresStack!.outputs.publicNetworkAccess : 'Disabled'",
+	} {
+		if !strings.Contains(databases, want) {
+			t.Errorf("databases.bicep missing %s", want)
+		}
+	}
+	stack := readRepoFile(t, "infra/modules/postgres-stack.bicep")
+	for _, want := range []string{
+		"module server './postgres.bicep'",
+		"module dsn './secret.bicep'",
+		"secretValue: server.outputs.connectionString",
+	} {
+		if !strings.Contains(stack, want) {
+			t.Errorf("postgres-stack.bicep missing %s", want)
+		}
+	}
+	postgres := readRepoFile(t, "infra/modules/postgres.bicep")
+	for _, want := range []string{
+		"if (!usePrivateEndpoint && !empty(inputs.global.postgresClientIp))",
+		"dependsOn: [azureExtensions]",
+	} {
+		if !strings.Contains(postgres, want) {
+			t.Errorf("postgres.bicep missing %s", want)
+		}
+	}
+	for _, file := range []string{
+		"infra/functions.bicep",
+		"infra/modules/functions.bicep",
+		"infra/modules/bff-function.bicep",
+	} {
+		if !strings.Contains(readRepoFile(t, file), "enablePostgres bool = false") {
+			t.Errorf("%s must accept enablePostgres with default false", file)
+		}
+	}
+	for _, file := range []string{"infra/modules/functions.bicep", "infra/modules/bff-function.bicep"} {
+		text := readRepoFile(t, file)
+		if !strings.Contains(text, "postgresAppSettings") || !strings.Contains(text, "concat(baseAppSettings, postgresAppSettings, appInsightsAppSettings)") {
+			t.Errorf("%s must make POSTGRES_CONNECTION_STRING conditional on enablePostgres", file)
+		}
+	}
 }
 
 func TestFunctionsAndProvisioningHaveNoWebhookOrServiceBusDefault(t *testing.T) {
@@ -136,7 +193,10 @@ func TestFunctionsAndProvisioningHaveNoWebhookOrServiceBusDefault(t *testing.T) 
 	if strings.Contains(dlq, "Microsoft.ServiceBus") {
 		t.Error("dlqalert.bicep must not alert on Service Bus")
 	}
-	for _, want := range []string{"storageAccountId", "QueueMessageCount", "DeadLetteredEventCount", "DeliveryFailureCount", "poisonQueueNames"} {
+	for _, want := range []string{
+		"storageAccountId", "queueServices/default", "Microsoft.Storage/storageAccounts/queueServices",
+		"QueueMessageCount", "Microsoft.EventGrid/domains", "DeadLetteredCount", "DeliveryAttemptFailCount",
+	} {
 		if !strings.Contains(dlq, want) {
 			t.Errorf("dlqalert.bicep missing %s", want)
 		}
@@ -230,7 +290,7 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 		}
 	}
 	networkText := readRepoFile(t, "infra/modules/network.bicep")
-	if strings.Contains(networkText, "containerAppsSubnet") || strings.Contains(networkText, "Microsoft.App/environments") {
+	if strings.Contains(networkText, "containerAppsSubnet") {
 		t.Error("network.bicep must not provision the retired Container Apps subnet")
 	}
 	bffModule := readRepoFile(t, "infra/modules/bff-function.bicep")
@@ -244,6 +304,30 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 	for _, file := range []string{"infra/modules/functions.bicep", "infra/modules/bff-function.bicep"} {
 		if !strings.Contains(readRepoFile(t, file), "virtualNetworkSubnetId") {
 			t.Errorf("%s must integrate the Function App with the VNet", file)
+		}
+	}
+}
+
+func TestPrivateSubnetDelegationAndClassificationWiring(t *testing.T) {
+	network := readRepoFile(t, "infra/modules/network.bicep")
+	if strings.Contains(network, "Microsoft.Web/serverFarms") {
+		t.Error("Flex Consumption subnets must be delegated to Microsoft.App/environments, not Microsoft.Web/serverFarms")
+	}
+	if got := strings.Count(network, "serviceName: 'Microsoft.App/environments'"); got != 2 {
+		t.Errorf("network.bicep should delegate both function subnets to Microsoft.App/environments; found %d", got)
+	}
+	swa := readRepoFile(t, "infra/modules/swa.bicep")
+	if !strings.Contains(swa, "param tags object") || !strings.Contains(swa, "tags: tags") {
+		t.Error("swa.bicep must accept and apply classification tags")
+	}
+	functions := readRepoFile(t, "infra/functions.bicep")
+	if !strings.Contains(functions, "tags: tags") {
+		t.Error("functions.bicep must pass classification tags to the SWA module")
+	}
+	for _, file := range []string{"infra/modules/functions.bicep", "infra/modules/bff-function.bicep"} {
+		text := readRepoFile(t, file)
+		if !strings.Contains(text, "keyVaultReferenceIdentity: identityId") {
+			t.Errorf("%s must bind Key Vault references to its user-assigned identity", file)
 		}
 	}
 }

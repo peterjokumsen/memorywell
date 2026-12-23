@@ -36,6 +36,7 @@ type Config struct {
 	Location              string
 	SubscriptionID        string
 	PostgresAdminPassword string
+	EnablePostgres        bool
 	DeveloperObjectID     string
 
 	RGName                      string
@@ -101,6 +102,7 @@ func FromEnv(root string, env map[string]string) Config {
 		Location:                    env["LOCATION"],
 		SubscriptionID:              env["SUBSCRIPTION_ID"],
 		PostgresAdminPassword:       env["POSTGRES_ADMIN_PASSWORD"],
+		EnablePostgres:              parseBool(env["ENABLE_POSTGRES"]),
 		DeveloperObjectID:           env["DEVELOPER_OBJECT_ID"],
 		RGName:                      fmt.Sprintf("rg-%s-%s", base, environment),
 		SharedRGName:                fmt.Sprintf("rg-%s-shared", base),
@@ -220,6 +222,7 @@ func (c Config) DerivedEnv() []string {
 		{"COSMOS_ENDPOINT", c.CosmosEndpoint},
 		{"COSMOS_MODE", c.CosmosMode},
 		{"FUNCTION_APP_NAME", c.FunctionAppName},
+		{"ENABLE_POSTGRES", strconv.FormatBool(c.EnablePostgres)},
 		{"POSTGRES_CONNECTION_STRING_KEY", c.PostgresConnectionStringKey},
 	}
 	env := make([]string, 0, len(pairs))

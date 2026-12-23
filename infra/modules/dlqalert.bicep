@@ -2,7 +2,6 @@ import { ResourceGroupInputs } from './_types.bicep'
 
 param inputs ResourceGroupInputs
 param storageAccountId string
-param poisonQueueNames string[] = []
 param eventGridDomainId string = ''
 param actionGroupId string = ''
 
@@ -18,33 +17,25 @@ resource poisonQueueAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   location: 'global'
   tags: inputs.tags
   properties: {
-    description: 'Poison queue message depth alert (Storage Queue consumers)'
+    description: 'Storage queue message depth alert (includes poison queues)'
     severity: 2
     enabled: true
     scopes: [
-      storageAccountId
+      '${storageAccountId}/queueServices/default'
     ]
     evaluationFrequency: 'PT5M'
-    windowSize: 'PT5M'
+    windowSize: 'PT1H'
     criteria: {
       'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
       allOf: [
         {
-          name: 'PoisonQueueDepth'
+          name: 'QueueMessageDepth'
+          metricNamespace: 'Microsoft.Storage/storageAccounts/queueServices'
           metricName: 'QueueMessageCount'
           operator: 'GreaterThan'
           threshold: 0
-          timeAggregation: 'Maximum'
+          timeAggregation: 'Average'
           criterionType: 'StaticThresholdCriterion'
-          dimensions: !empty(poisonQueueNames)
-            ? [
-                {
-                  name: 'QueueName'
-                  operator: 'Include'
-                  values: poisonQueueNames
-                }
-              ]
-            : []
         }
       ]
     }
@@ -71,7 +62,8 @@ resource deadLetterAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!emp
       allOf: [
         {
           name: 'DeadLetteredEvents'
-          metricName: 'DeadLetteredEventCount'
+          metricNamespace: 'Microsoft.EventGrid/domains'
+          metricName: 'DeadLetteredCount'
           operator: 'GreaterThan'
           threshold: 0
           timeAggregation: 'Total'
@@ -79,7 +71,8 @@ resource deadLetterAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!emp
         }
         {
           name: 'FailedDeliveries'
-          metricName: 'DeliveryFailureCount'
+          metricNamespace: 'Microsoft.EventGrid/domains'
+          metricName: 'DeliveryAttemptFailCount'
           operator: 'GreaterThan'
           threshold: 0
           timeAggregation: 'Total'

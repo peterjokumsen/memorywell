@@ -1,0 +1,8 @@
+  ✓ Provision shared infrastructure (0s) — 1 operation(s): 1 succeeded
+  ⠋ Provisioning foundation (0s)
+    ✓ Check foundation resource group — existing state: Succeeded (0s)
+    ✓ Granting Key Vault write access (0s)
+    ⠋ Deploy foundation.bicep — Provisioning resources (Azure state: Running); last check: 2026-1...
+      ⠋ plan-mw-dev (0s)
+      ⠋ deployment: network (0s)
+  ○ Provisioning databases

@@ -64,9 +64,10 @@ resource azureExtensions 'Microsoft.DBforPostgreSQL/flexibleServers/configuratio
   }
 }
 
-resource clientFirewallRule 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2025-08-01' = if (!usePrivateEndpoint) {
+resource clientFirewallRule 'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules@2025-08-01' = if (!usePrivateEndpoint && !empty(inputs.global.postgresClientIp)) {
   parent: server
   name: 'allow-client'
+  dependsOn: [azureExtensions]
   properties: {
     startIpAddress: inputs.global.postgresClientIp
     endIpAddress: inputs.global.postgresClientIp
@@ -74,6 +75,7 @@ resource clientFirewallRule 'Microsoft.DBforPostgreSQL/flexibleServers/firewallR
 }
 
 module privateEndpoint './private-endpoint.bicep' = if (usePrivateEndpoint) {
+  dependsOn: [azureExtensions]
   name: '${deployment().name}-postgres-pe'
   params: {
     name: 'pe-${server.name}'

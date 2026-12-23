@@ -43,6 +43,9 @@ type Options struct {
 	Sleep       func(time.Duration)
 	OutputsPath string
 	IgnoreCache bool
+	Now         func() time.Time
+
+	nested bool
 }
 
 func (o *Options) setDefaults() {
@@ -51,6 +54,9 @@ func (o *Options) setDefaults() {
 	}
 	if o.LookPath == nil {
 		o.LookPath = az.Which
+	}
+	if o.Now == nil {
+		o.Now = time.Now
 	}
 	if o.Sleep == nil {
 		o.Sleep = time.Sleep
@@ -78,24 +84,76 @@ func Run(ctx context.Context, opts Options, target string) int {
 // PublishAll runs every publish flow in order.
 func PublishAll(ctx context.Context, opts Options) int {
 	opts.setDefaults()
+	start := opts.Now()
 	opts.Log.InitCommandLog("publish-all")
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
-	steps := []struct {
-		label string
-		run   func() int
+	functionsOpts := opts
+	functionsOpts.nested = true
+	bffOpts := opts
+	bffOpts.nested = true
+	webOpts := opts
+	webOpts.nested = true
+	phases := []struct {
+		name string
+		run  func() int
 	}{
-		{"Publishing Workers...", func() int { return PublishFunctions(ctx, opts) }},
-		{"Publishing BFF...", func() int { return PublishBFF(ctx, opts) }},
-		{"Publishing web...", func() int { return PublishWeb(ctx, opts) }},
+		{"functions", func() int { return PublishFunctions(ctx, functionsOpts) }},
+		{"bff", func() int { return PublishBFF(ctx, bffOpts) }},
+		{"web", func() int { return PublishWeb(ctx, webOpts) }},
 	}
-	for _, step := range steps {
-		opts.Log.Step(step.label)
-		if rc := step.run(); rc != 0 {
-			return rc
+	rc := 0
+	failedStep := ""
+	completed := []string{}
+	opts.Log.ProgressSteps(3, "Publishing all", func(p *log.Progress) {
+		for _, phase := range phases {
+			before := p.Fraction()
+			rc = phase.run()
+			if rc != 0 {
+				failedStep = phase.name
+				p.Fail()
+				return
+			}
+			completed = append(completed, phase.name)
+			if p.Fraction() <= before+1e-9 {
+				p.Advance()
+			}
 		}
+	})
+	if rc != 0 {
+		reportPublishFailure(opts, "publish all", rc, completed, failedStep, start)
+		return rc
 	}
 	opts.Log.Success("All publishes completed successfully.")
 	return 0
+}
+
+func reportPublishFailure(opts Options, command string, rc int, completed []string, failedStep string, start time.Time) {
+	opts.Log.Error(fmt.Sprintf(
+		"Publishing failed (%s; exit code: %d; elapsed: %s).",
+		command, rc, deployDuration(opts.Now().Sub(start)),
+	))
+	opts.Log.Error("Failed step: " + failedStep)
+	if len(completed) == 0 {
+		opts.Log.Warn("No steps completed successfully before failure.")
+	} else {
+		opts.Log.Success("Steps completed successfully before failure:")
+		for _, step := range completed {
+			opts.Log.Success("  - " + step)
+		}
+	}
+	opts.Log.Warn("Next step: inspect the failure details above and the full log, fix the cause, then retry the failed publish step.")
+	if path := opts.Log.RunLogPath(); path != "" {
+		opts.Log.Info("Full log: " + path)
+	} else {
+		opts.Log.Warn("Full log: unavailable (run logging was not initialized)")
+	}
+}
+
+func deployDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	return d.Round(time.Millisecond).String()
 }
 
 func loadOutputs(opts Options, path string) *config.Outputs {

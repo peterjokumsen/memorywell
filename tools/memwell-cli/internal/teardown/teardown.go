@@ -95,8 +95,7 @@ func Run(ctx context.Context, opts Options) int {
 	}
 
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", cfg.SubscriptionID))
-	opts.Log.Step("Groups in subscription:")
-	opts.Az.Run(ctx, az.AZ("group", "list", "--query", "[].name", "-o", "tsv"))
+	opts.logSubscriptionGroups(ctx)
 
 	envExisted, code := deleteEnvironmentGroup(ctx, &opts)
 	if code != 0 {
@@ -109,9 +108,37 @@ func Run(ctx context.Context, opts Options) int {
 		deleteShared(ctx, opts)
 	} else {
 		opts.Log.Info("Shared resource group " + cfg.SharedRGName +
-			" kept (pass --shared with explicit --allow-shared-delete to delete it too).")
+			" kept (pass --shared to delete it too).")
 	}
 	return 0
+}
+
+func (o *Options) logSubscriptionGroups(ctx context.Context) {
+	o.Log.Step("Groups in subscription:")
+	result := o.Az.Capture(ctx, az.AZ("group", "list", "--query", "[].name", "-o", "tsv"), true)
+	if result.ExitCode != 0 {
+		o.Log.Warn("Could not list resource groups in subscription.")
+		return
+	}
+	names := splitNonEmptyLines(result.Stdout)
+	if len(names) == 0 {
+		o.Log.Info("  (none)")
+		return
+	}
+	for _, name := range names {
+		o.Log.Info("  " + name)
+	}
+}
+
+func splitNonEmptyLines(output string) []string {
+	normalized := strings.ReplaceAll(output, "\r\n", "\n")
+	var names []string
+	for _, line := range strings.Split(normalized, "\n") {
+		if name := strings.TrimSpace(line); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func (o *Options) prepare() {
@@ -286,13 +313,17 @@ func (o *Options) inspectEnvironment(ctx context.Context) (groupInfo, []resource
 	}
 	for _, resource := range resources {
 		if len(resource.Tags) == 0 {
-			if taglessTypeAllowed(resource.Type) {
+			if taglessResourceAllowed(resource) {
 				continue
 			}
 			o.Log.Error("Refusing teardown: resource " + resource.Name + " (" + resource.Type + ") has no classification tags.")
 			return groupInfo{}, nil, 1
 		}
 		if reason := o.classificationProblem(resource.Tags); reason != "" {
+			if o.legacyManagedAppClassificationAllowed(resource) {
+				o.Log.Detail("Allowing legacy partial classification tags for " + resource.Name + " (" + resource.Type + ").")
+				continue
+			}
 			o.Log.Error("Refusing teardown: mixed resource " + resource.Name + " (" + resource.Type + ") " + reason + ".")
 			return groupInfo{}, nil, 1
 		}
@@ -321,9 +352,46 @@ func (o *Options) classificationProblem(tags map[string]string) string {
 	return ""
 }
 
-// taglessTypeAllowed covers child resources and assignments that Azure does
-// not expose tags for. Persistent data resources are deliberately not listed:
-// missing tags on them must fail closed.
+// legacyManagedAppClassificationAllowed accepts Container Apps resources
+// created before Lifecycle/DataClass tags were added to the templates. The
+// resource group is already verified disposable/synthetic, and legacy
+// resources must carry matching Environment and BaseName tags with no
+// conflicting classification values. Other partial or tagless resources still
+// fail closed.
+func (o *Options) legacyManagedAppClassificationAllowed(resource resourceInfo) bool {
+	switch strings.ToLower(strings.TrimSpace(resource.Type)) {
+	case "microsoft.app/managedenvironments", "microsoft.app/containerapps":
+	default:
+		return false
+	}
+	tags := resource.Tags
+	if len(tags) == 0 {
+		return false
+	}
+	if tags[tagEnvironment] != o.Config.Environment || tags[tagBaseName] != o.Config.BaseName {
+		return false
+	}
+	if _, exists := tags[tagLifecycle]; exists {
+		return false
+	}
+	if _, exists := tags[tagDataClass]; exists {
+		return false
+	}
+	return true
+}
+
+// taglessResourceAllowed covers child resources and assignments that Azure
+// does not expose tags for, plus the action group Azure creates automatically
+// for Application Insights Smart Detection. Persistent data resources are
+// deliberately not listed: missing tags on them must fail closed.
+func taglessResourceAllowed(resource resourceInfo) bool {
+	if taglessTypeAllowed(resource.Type) {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(resource.Type), "microsoft.insights/actiongroups") &&
+		strings.EqualFold(strings.TrimSpace(resource.Name), "Application Insights Smart Detection")
+}
+
 func taglessTypeAllowed(resourceType string) bool {
 	for _, prefix := range []string{
 		"Microsoft.Authorization/",

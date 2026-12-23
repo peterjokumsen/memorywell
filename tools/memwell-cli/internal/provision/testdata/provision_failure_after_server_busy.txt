@@ -1,0 +1,23 @@
+Provisioning failed (0s)
+
+✗ PostgreSQL server is busy
+
+  Phase:     Provisioning databases
+  Resource:  pg-memwell-dev
+  Code:      ServerIsBusy
+  Status:    Conflict
+
+  Another operation is currently being processed by the PostgreSQL server.
+
+Recommended action:
+  Wait for the existing operation to complete, then retry provisioning.
+
+  ./tools/shims/provision all
+
+Summary:
+  ✓ 2 completed
+  ✗ 1 failed
+  · 2 not run
+
+Log: <log>
+Exit code: 1

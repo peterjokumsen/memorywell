@@ -95,7 +95,7 @@ var routes routeDetails[] = [
 // dead-letter writer. The Event Grid domain system-assigned identity delivers
 // directly to Storage Queues without webhook endpoints or Function keys.
 var eventGridDataSenderRoleId = 'd5a91429-5739-47e2-a06b-3470a27159e7'
-var storageQueueDataMessageSenderRoleId = 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80d'
+var storageQueueDataMessageSenderRoleId = 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80a'
 var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 
 var resolvedStorageAccountName = empty(storageAccountName) ? last(split(storageAccountId, '/')) : storageAccountName
@@ -107,22 +107,6 @@ var defaultRetryPolicy resourceInput<'Microsoft.EventGrid/domains/eventSubscript
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' existing = {
   name: resolvedStorageAccountName
-}
-
-resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-01-01' existing = {
-  parent: storage
-  name: 'default'
-}
-
-resource queues 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' existing = [
-  for queueName in eventGridQueueNames: {
-    parent: queueService
-    name: queueName
-  }
-]
-
-resource dlqContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' existing = if (!empty(deadLetterStorage.storageAccountId)) {
-  name: '${resolvedStorageAccountName}/default/${deadLetterStorage.containerName}'
 }
 
 // =====================================================================
@@ -169,24 +153,24 @@ resource publisherRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   }
 ]
 
-resource queueSenderRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
-  for i in range(0, length(eventGridQueueNames)): {
-    scope: queues[i]
-    name: guid(queues[i].id, domain.id, storageQueueDataMessageSenderRoleId)
-    properties: {
-      roleDefinitionId: subscriptionResourceId(
-        'Microsoft.Authorization/roleDefinitions',
-        storageQueueDataMessageSenderRoleId
-      )
-      principalId: domain.identity.principalId
-      principalType: 'ServicePrincipal'
-    }
+// Event Grid destination validation checks these roles at the storage account
+// scope, not per-queue/container scope.
+resource queueSenderRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: storage
+  name: guid(storage.id, domain.id, storageQueueDataMessageSenderRoleId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId(
+      'Microsoft.Authorization/roleDefinitions',
+      storageQueueDataMessageSenderRoleId
+    )
+    principalId: domain.identity.principalId
+    principalType: 'ServicePrincipal'
   }
-]
+}
 
 resource deadLetterRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deadLetterStorage.storageAccountId)) {
-  scope: dlqContainer
-  name: guid(dlqContainer.id, domain.id, storageBlobDataContributorRoleId)
+  scope: storage
+  name: guid(storage.id, domain.id, storageBlobDataContributorRoleId)
   properties: {
     roleDefinitionId: subscriptionResourceId(
       'Microsoft.Authorization/roleDefinitions',
@@ -205,7 +189,7 @@ resource eventSubs 'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15' =
     name: route.name
     dependsOn: [
       domainTopics
-      queueSenderRoles
+      queueSenderRole
       deadLetterRole
     ]
     properties: {

@@ -31,19 +31,6 @@ var tags = {
 }
 var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: resourceGroupName, tags: tags }
 
-// Keep aligned with infra/modules/eventgrid.bicep, storage.bicep and Functions
-// queue triggers. Poison queues are <queue>-poison in the same storage account.
-var eventGridQueueNames = [
-  'cadence'
-  'transcription'
-  'memory-writer'
-  'memory-digest'
-  'guardian-review'
-  'owner-review'
-  'alias-requested'
-  'alias-updated'
-]
-
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }
 
 module eventGrid './modules/eventgrid.bicep' = {
@@ -65,7 +52,6 @@ module dlqAlert './modules/dlqalert.bicep' = {
     inputs: inputs
     storageAccountId: storageAccountId
     eventGridDomainId: eventGrid.outputs.domainId
-    poisonQueueNames: [for queueName in eventGridQueueNames: '${queueName}-poison']
   }
 }
 

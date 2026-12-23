@@ -157,10 +157,10 @@ func TestWhich(t *testing.T) {
 	}
 }
 
-func TestContainsAndFlagValue(t *testing.T) {
+func TestHasArgAndFlagValue(t *testing.T) {
 	argv := []string{"az", "group", "show", "--name", "rg-x", "--query", "properties"}
-	if !contains(argv, "group") || contains(argv, "missing") {
-		t.Fatalf("contains misbehaved for %v", argv)
+	if !hasArg(argv, "group") || hasArg(argv, "missing") || hasArg(argv, "--query=properties") {
+		t.Fatalf("hasArg misbehaved for %v", argv)
 	}
 	if got := flagValue(argv, "--name"); got != "rg-x" {
 		t.Fatalf("flagValue = %q", got)
@@ -174,5 +174,23 @@ func TestCmd(t *testing.T) {
 	cmd := Cmd("tool", "a", "b")
 	if cmd.Name != "tool" || len(cmd.Args) != 2 || cmd.Args[1] != "b" {
 		t.Fatalf("cmd = %+v", cmd)
+	}
+}
+
+func TestDryRunMocksMatchExactCommandTokens(t *testing.T) {
+	logger, _ := newDryLogger(t)
+	runner := NewCLI(logger)
+	functionApp := runner.Capture(context.Background(), AZ(
+		"functionapp", "show", "--name", "func-mw-dev", "--resource-group", "rg-mw-dev",
+		"--query", "properties.state", "-o", "tsv",
+	), false)
+	if strings.TrimSpace(functionApp.Stdout) != "Running" {
+		t.Fatalf("functionapp show matched wrong mock: %q", functionApp.Stdout)
+	}
+	group := runner.Capture(context.Background(), AZ(
+		"group", "show", "--name", "rg-mw-dev", "--query", "properties.provisioningState", "-o", "tsv",
+	), false)
+	if strings.TrimSpace(group.Stdout) != "Succeeded" {
+		t.Fatalf("group show = %q", group.Stdout)
 	}
 }

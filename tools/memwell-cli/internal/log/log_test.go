@@ -203,6 +203,22 @@ func TestNewFromEnv(t *testing.T) {
 	}
 }
 
+func TestExplicitTTYOverrideIgnoresGitHubActionsEnv(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "true")
+	tty := true
+	buf := &bytes.Buffer{}
+	logger := New(Options{
+		Root: t.TempDir(), Format: FormatLocal, Out: buf, Data: &bytes.Buffer{},
+		TTY: &tty,
+	})
+	if logger.CI() {
+		t.Fatal("explicit TTY override should keep local mode active")
+	}
+	if !logger.ttyProgress() {
+		t.Fatal("explicit TTY override should enable TTY progress")
+	}
+}
+
 func TestAccessors(t *testing.T) {
 	logger, buf := newTestLogger(t, FormatLocal)
 	if logger.Out() == nil || logger.Data() == nil || logger.Mocks() == nil {

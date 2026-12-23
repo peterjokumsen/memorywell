@@ -1,0 +1,5 @@
+  ⠋ Provisioning foundation (0s)
+    ⠋ Deploy foundation.bicep — Provisioning resources (Azure state: Running) (0s)
+      ⠋ plan-mw-dev (0s)
+      ⠋ deployment: network (0s)
+      ✓ deployment: storage (0s)
