@@ -24,6 +24,8 @@ public sealed record BffAccessDecision(
 /// </summary>
 public sealed class BffAuthorizationService(IBffCosmosStore store)
 {
+    private const string ChroniclesEntity = "chronicles";
+
     public async Task<BffAccessDecision> AuthorizeAsync(
         AuthenticatedPrincipal? principal,
         string entity,
@@ -81,7 +83,7 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
 
     private static readonly HashSet<string> ChronicleScopedEntities = new(StringComparer.Ordinal)
     {
-        "chronicles",
+        ChroniclesEntity,
         "prompts",
         "memories",
         "transcripts",
@@ -100,7 +102,7 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         var chronicleId = scopedChronicleId;
         if (string.IsNullOrWhiteSpace(chronicleId))
             chronicleId = document?["chronicleId"]?.Value<string>();
-        if (entity == "chronicles" && string.IsNullOrWhiteSpace(chronicleId))
+        if (entity == ChroniclesEntity && string.IsNullOrWhiteSpace(chronicleId))
             chronicleId = document?["id"]?.Value<string>();
         if (string.IsNullOrWhiteSpace(chronicleId))
             return !ChronicleScopedEntities.Contains(entity);
@@ -196,7 +198,7 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         if (string.IsNullOrWhiteSpace(chronicleId))
             return null;
 
-        var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
+        var chronicle = await store.FindAsync(ChroniclesEntity, chronicleId, null, cancellationToken);
         return chronicle?["householdId"]?.Value<string>();
     }
 
@@ -210,7 +212,7 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
 
         return entity switch
         {
-            "households" or "chronicles" or "contributors" or "invites" => role == MemoryWellRole.Owner,
+            "households" or ChroniclesEntity or "contributors" or "invites" => role == MemoryWellRole.Owner,
             "memories" or "transcripts" or "prompts" or "aliasHistory" =>
                 role is MemoryWellRole.Owner or MemoryWellRole.FullContributor,
             _ => false,

@@ -258,7 +258,8 @@ public sealed class BffAgentFunctionsTests
             CancellationToken.None);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var messages = Assert.IsAssignableFrom<IReadOnlyList<ChatMessage>>(chat.LastMessages);
+        Assert.NotNull(chat.LastMessages);
+        var messages = chat.LastMessages!;
         Assert.Contains("curious learner", messages[0].Content);
         Assert.Contains("First steps at the lake", messages[1].Content);
         Assert.Contains("Nana", messages[1].Content);

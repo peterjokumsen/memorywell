@@ -7,13 +7,15 @@ namespace MemoryWell.Bff.Functions;
 
 public static class OpenApiFunction
 {
+    private const string ApplicationJson = "application/json";
+
     [Function("openapi")]
     public static async Task<HttpResponseData> GetOpenApi(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "openapi.json")] HttpRequestData request,
         CancellationToken cancellationToken)
     {
         var response = request.CreateResponse(System.Net.HttpStatusCode.OK);
-        response.Headers.Add("Content-Type", "application/json");
+        response.Headers.Add("Content-Type", ApplicationJson);
         await response.WriteStringAsync(OpenApiContract.Build(), cancellationToken);
         return response;
     }
@@ -24,7 +26,14 @@ public static class OpenApiContract
     private const string HouseholdIdField = "householdId";
     private const string ChronicleIdField = "chronicleId";
     private const string StringType = "string";
+    private const string ObjectType = "object";
+    private const string ApplicationJsonMediaType = "application/json";
     private const string NoContentDescription = "No Content";
+    private const string UnauthorizedDescription = "Unauthorized";
+    private const string ForbiddenDescription = "Forbidden";
+    private const string ChronicleIdSnakeField = "chronicle_id";
+    private const string ContributorIdSnakeField = "contributor_id";
+    private const string AliasField = "alias";
     private const string OptionsKey = "options";
     private static readonly IReadOnlyList<(string Name, string[] Required)> Entities =
     [
@@ -60,7 +69,7 @@ public static class OpenApiContract
 
             schemas[schemaName] = new
             {
-                type = "object",
+                type = ObjectType,
                 properties,
                 required = required.Distinct().ToArray(),
                 additionalProperties = true,
@@ -82,7 +91,7 @@ public static class OpenApiContract
                         required = true,
                         content = new Dictionary<string, object>
                         {
-                            ["application/json"] = new
+                            [ApplicationJsonMediaType] = new
                             {
                                 schema = new Dictionary<string, string>
                                 {
@@ -143,11 +152,11 @@ public static class OpenApiContract
                     required = true,
                     content = new Dictionary<string, object>
                     {
-                        ["application/json"] = new
+                        [ApplicationJsonMediaType] = new
                         {
                             schema = new
                             {
-                                type = "object",
+                                type = ObjectType,
                                 properties = new Dictionary<string, object>
                                 {
                                     ["token"] = new { type = StringType },
@@ -161,7 +170,7 @@ public static class OpenApiContract
                 responses = Responses(
                     ("200", "OK"),
                     ("400", "Bad Request"),
-                    ("401", "Unauthorized"),
+                    ("401", UnauthorizedDescription),
                     ("409", "Conflict"),
                     ("410", "Gone"),
                     ("429", "Too Many Requests")),
@@ -186,8 +195,8 @@ public static class OpenApiContract
                 responses = Responses(
                     ("200", "OK"),
                     ("400", "Bad Request"),
-                    ("401", "Unauthorized"),
-                    ("403", "Forbidden"),
+                    ("401", UnauthorizedDescription),
+                    ("403", ForbiddenDescription),
                     ("404", "Not Found"),
                     ("409", "Conflict")),
             },
@@ -225,23 +234,23 @@ public static class OpenApiContract
                     required = true,
                     content = new Dictionary<string, object>
                     {
-                        ["application/json"] = new
+                        [ApplicationJsonMediaType] = new
                         {
                             schema = new
                             {
-                                type = "object",
+                                type = ObjectType,
                                 properties = new Dictionary<string, object>
                                 {
-                                    ["chronicle_id"] = new { type = StringType },
-                                    ["contributor_id"] = new { type = StringType },
-                                    ["alias"] = new { type = StringType },
+                                    [ChronicleIdSnakeField] = new { type = StringType },
+                                    [ContributorIdSnakeField] = new { type = StringType },
+                                    [AliasField] = new { type = StringType },
                                     ["persona"] = new { type = StringType },
                                     ["mode"] = new { type = StringType },
                                     ["memories"] = new { type = "array", items = new { type = StringType } },
                                     ["new_memory"] = new { type = StringType },
                                     ["household_id"] = new { type = StringType },
                                 },
-                                required = new[] { "chronicle_id", "contributor_id", "alias" },
+                                required = new[] { ChronicleIdSnakeField, ContributorIdSnakeField, AliasField },
                             },
                         },
                     },
@@ -249,8 +258,8 @@ public static class OpenApiContract
                 responses = Responses(
                     ("200", "OK"),
                     ("400", "Bad Request"),
-                    ("401", "Unauthorized"),
-                    ("403", "Forbidden"),
+                    ("401", UnauthorizedDescription),
+                    ("403", ForbiddenDescription),
                     ("422", "Unprocessable Entity"),
                     ("429", "Too Many Requests")),
             },
@@ -269,13 +278,13 @@ public static class OpenApiContract
                         {
                             schema = new
                             {
-                                type = "object",
+                                type = ObjectType,
                                 properties = new Dictionary<string, object>
                                 {
                                     ["file"] = new { type = StringType, format = "binary" },
                                     ["memory_id"] = new { type = StringType },
-                                    ["chronicle_id"] = new { type = StringType },
-                                    ["contributor_id"] = new { type = StringType },
+                                    [ChronicleIdSnakeField] = new { type = StringType },
+                                    [ContributorIdSnakeField] = new { type = StringType },
                                 },
                                 required = new[] { "file" },
                             },
@@ -284,8 +293,8 @@ public static class OpenApiContract
                 },
                 responses = Responses(
                     ("200", "OK"),
-                    ("401", "Unauthorized"),
-                    ("403", "Forbidden"),
+                    ("401", UnauthorizedDescription),
+                    ("403", ForbiddenDescription),
                     ("422", "Unprocessable Entity")),
             },
             [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
@@ -304,28 +313,28 @@ public static class OpenApiContract
                     required = true,
                     content = new Dictionary<string, object>
                     {
-                        ["application/json"] = new
+                        [ApplicationJsonMediaType] = new
                         {
                             schema = new
                             {
-                                type = "object",
+                                type = ObjectType,
                                 properties = new Dictionary<string, object>
                                 {
-                                    ["chronicle_id"] = new { type = StringType },
-                                    ["contributor_id"] = new { type = StringType },
-                                    ["alias"] = new { type = StringType },
+                                    [ChronicleIdSnakeField] = new { type = StringType },
+                                    [ContributorIdSnakeField] = new { type = StringType },
+                                    [AliasField] = new { type = StringType },
                                     ["text"] = new { type = StringType },
                                     ["is_private"] = new { type = "boolean" },
                                 },
-                                required = new[] { "chronicle_id", "contributor_id", "alias", "text" },
+                                required = new[] { ChronicleIdSnakeField, ContributorIdSnakeField, AliasField, "text" },
                             },
                         },
                     },
                 },
                 responses = Responses(
                     ("200", "OK"),
-                    ("401", "Unauthorized"),
-                    ("403", "Forbidden"),
+                    ("401", UnauthorizedDescription),
+                    ("403", ForbiddenDescription),
                     ("422", "Unprocessable Entity")),
             },
             [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
@@ -344,7 +353,7 @@ public static class OpenApiContract
                         schema = new { type = StringType },
                     },
                 },
-                responses = Responses(("200", "OK"), ("403", "Forbidden")),
+                responses = Responses(("200", "OK"), ("403", ForbiddenDescription)),
             },
             [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
         };
@@ -383,7 +392,7 @@ public static class OpenApiContract
             required = true,
             content = new Dictionary<string, object>
             {
-                ["application/json"] = new
+                [ApplicationJsonMediaType] = new
                 {
                     schema = new Dictionary<string, string>
                     {
