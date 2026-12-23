@@ -102,6 +102,9 @@ structured provisioning view instead of raw diagnostic streams:
   `false`); when disabled, the resolve-client-IP operation is skipped with the
   Postgres-disabled reason, no Postgres/DSN-secret resource is managed, and
   Functions/BFF omit `POSTGRES_CONNECTION_STRING`.
+- Deployment output collection preserves optional empty outputs (such as
+  disabled PostgreSQL/Key Vault private DNS zone IDs) without retry loops while
+  still waiting for required outputs to appear.
 - Requested action (`Action: create (requested)`), observed existing resource
   state (`existing state: ...`), and actual deployment outcomes (phase state
   and Azure provisioning state) are labelled distinctly.

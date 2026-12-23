@@ -15,8 +15,9 @@ type deploymentSummary struct {
 }
 
 type outputField struct {
-	key    string
-	source string
+	key      string
+	source   string
+	optional bool
 }
 
 type outputUnit struct {
@@ -115,11 +116,12 @@ func (o *Options) fetchOutputs(
 	depName, query string,
 	expected int,
 	existingOnly bool,
+	optionalFields ...int,
 ) (string, error) {
 	if existingOnly {
-		return o.Sub.FetchExistingOutputs(ctx, depName, query, expected)
+		return o.Sub.FetchExistingOutputs(ctx, depName, query, expected, optionalFields...)
 	}
-	return o.Sub.FetchOutputs(ctx, depName, query, expected)
+	return o.Sub.FetchOutputs(ctx, depName, query, expected, optionalFields...)
 }
 
 func sameFields(names ...string) []outputField {
@@ -128,6 +130,24 @@ func sameFields(names ...string) []outputField {
 		fields[i] = outputField{key: name, source: name}
 	}
 	return fields
+}
+
+func optionalFields(names ...string) []outputField {
+	fields := sameFields(names...)
+	for i := range fields {
+		fields[i].optional = true
+	}
+	return fields
+}
+
+func optionalFieldIndices(fields []outputField) []int {
+	var indices []int
+	for i, field := range fields {
+		if field.optional {
+			indices = append(indices, i)
+		}
+	}
+	return indices
 }
 
 func outputQuery(fields []outputField) string {
@@ -152,7 +172,7 @@ func (o *Options) fetchOutputFields(
 	existingOnly bool,
 	fields []outputField,
 ) ([]string, error) {
-	out, err := o.fetchOutputs(ctx, depName, outputQuery(fields), len(fields), existingOnly)
+	out, err := o.fetchOutputs(ctx, depName, outputQuery(fields), len(fields), existingOnly, optionalFieldIndices(fields)...)
 	if err != nil {
 		return nil, err
 	}
@@ -214,16 +234,17 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 	); code != 0 {
 		return code
 	}
-	networkFields := sameFields(
+	networkFields := append(sameFields(
 		"vnetId",
 		"vnetName",
 		"privateEndpointsSubnetId",
 		"coreFunctionsSubnetId",
 		"bffFunctionsSubnetId",
 		"cosmosPrivateDnsZoneId",
+	), optionalFields(
 		"postgresPrivateDnsZoneId",
 		"keyVaultPrivateDnsZoneId",
-	)
+	)...)
 	values, err := o.fetchOutputFields(ctx, depName, existingOnly, networkFields)
 	if err != nil {
 		return 1

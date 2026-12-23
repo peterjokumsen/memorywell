@@ -1216,6 +1216,64 @@ func TestCurlClientIP(t *testing.T) {
 	}
 }
 
+func TestSaveFoundationOutputsAllowsEmptyOptionalNetworkOutputs(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	calls := 0
+	fake := &az.Fake{Handler: func(cmd az.Command) az.Result {
+		command := strings.Join(cmd.Args, " ")
+		if !strings.Contains(command, "deployment sub show") || !strings.Contains(command, "properties.outputs") {
+			return provisioningHandler(cmd)
+		}
+		calls++
+		names := queryOutputNames(flagValue(cmd.Args, "--query"))
+		values := make([]string, len(names))
+		for i, name := range names {
+			switch name {
+			case "postgresPrivateDnsZoneId", "keyVaultPrivateDnsZoneId":
+				values[i] = ""
+			case "messagingQueueNamesCsv":
+				values[i] = strings.Join(MessagingQueues, ",")
+			default:
+				values[i] = fmt.Sprintf("value-%d", i)
+			}
+		}
+		// Azure CLI prints array query values line-by-line; trailing empty
+		// optional outputs produce trailing empty lines.
+		return az.Result{Stdout: strings.Join(values, "\n") + "\n"}
+	}}
+	opts.Az = fake
+	opts.Sub = deploy.New(fake, opts.Log)
+	opts.Sub.Sleep = func(time.Duration) {}
+	opts.Sub.OutputAttempts = 2
+	opts.Sub.OutputDelay = 0
+	if code := opts.saveFoundationOutputs(context.Background(), "mw-d-test-foundation", false); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if calls != 2 {
+		t.Fatalf("output queries = %d, want 2 without retries\n%s", calls, buf.String())
+	}
+	if strings.Contains(buf.String(), "outputs not yet available") {
+		t.Fatalf("unexpected output retry:\n%s", buf.String())
+	}
+	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outputs.GetString("foundation.vnetId") == "" || outputs.GetString("foundation.vnetName") == "" {
+		t.Fatalf("required foundation network outputs missing: %+v", outputs.Foundation)
+	}
+	if _, ok := outputs.Foundation["postgresPrivateDnsZoneId"]; !ok {
+		t.Fatalf("optional postgres DNS output absent: %+v", outputs.Foundation)
+	}
+	if _, ok := outputs.Foundation["keyVaultPrivateDnsZoneId"]; !ok {
+		t.Fatalf("optional Key Vault DNS output absent: %+v", outputs.Foundation)
+	}
+	if outputs.GetString("foundation.postgresPrivateDnsZoneId") != "" ||
+		outputs.GetString("foundation.keyVaultPrivateDnsZoneId") != "" {
+		t.Fatalf("optional empty DNS outputs should stay empty: %+v", outputs.Foundation)
+	}
+}
+
 func TestSplitFieldsPadsMissing(t *testing.T) {
 	fields := splitFields("a\tb", 4)
 	if len(fields) != 4 || fields[0] != "a" || fields[1] != "b" || fields[2] != "" {

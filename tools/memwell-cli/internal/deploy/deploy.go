@@ -1071,23 +1071,23 @@ func (d *Deployment) flushOutput(stdout, stderr string) {
 
 // FetchExistingOutputs reads outputs from an existing deployment without
 // waiting for in-progress resources.
-func (d *Deployment) FetchExistingOutputs(ctx context.Context, deploymentName, query string, expectedFields int) (string, error) {
+func (d *Deployment) FetchExistingOutputs(ctx context.Context, deploymentName, query string, expectedFields int, optionalFields ...int) (string, error) {
 	if d.Log.DryRun() {
-		return d.FetchOutputs(ctx, deploymentName, query, expectedFields)
+		return d.FetchOutputs(ctx, deploymentName, query, expectedFields, optionalFields...)
 	}
 	result := d.Az.Capture(ctx, az.AZ(
 		"deployment", "sub", "show", flagName, deploymentName,
 		flagQuery, query, "-o", "tsv",
 	), false)
 	out := normalizeOutput(result.Stdout)
-	if OutputsReady(out, expectedFields) {
+	if OutputsReady(out, expectedFields, optionalFields...) {
 		return out, nil
 	}
 	return "", fmt.Errorf("deployment outputs unavailable: %s", deploymentName)
 }
 
 // FetchOutputs polls a deployment until every expected TSV field is present.
-func (d *Deployment) FetchOutputs(ctx context.Context, deploymentName, query string, expectedFields int) (string, error) {
+func (d *Deployment) FetchOutputs(ctx context.Context, deploymentName, query string, expectedFields int, optionalFields ...int) (string, error) {
 	if d.Log.DryRun() {
 		fields := make([]string, expectedFields)
 		for i := range fields {
@@ -1101,7 +1101,7 @@ func (d *Deployment) FetchOutputs(ctx context.Context, deploymentName, query str
 			flagQuery, query, "-o", "tsv",
 		), true)
 		out := normalizeOutput(result.Stdout)
-		if OutputsReady(out, expectedFields) {
+		if OutputsReady(out, expectedFields, optionalFields...) {
 			return out, nil
 		}
 		if attempt >= d.OutputAttempts {
@@ -1201,8 +1201,9 @@ func (d *Deployment) reportMissingOutputs(ctx context.Context, deploymentName st
 	), false)
 }
 
-// OutputsReady validates a TSV output row.
-func OutputsReady(out string, expectedFields int) bool {
+// OutputsReady validates a TSV output row. Indices listed in optionalFields may
+// contain an empty value, while all other fields must be populated.
+func OutputsReady(out string, expectedFields int, optionalFields ...int) bool {
 	if out == "" {
 		return false
 	}
@@ -1210,17 +1211,28 @@ func OutputsReady(out string, expectedFields int) bool {
 	if len(fields) != expectedFields {
 		return false
 	}
-	for _, field := range fields {
-		if field == "" {
+	for i, field := range fields {
+		if field == "" && !isOptionalOutputField(i, optionalFields) {
 			return false
 		}
 	}
 	return true
 }
 
+func isOptionalOutputField(index int, optionalFields []int) bool {
+	for _, optional := range optionalFields {
+		if optional == index {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeOutput(raw string) string {
 	out := strings.ReplaceAll(raw, "\r", "")
-	out = strings.TrimRight(out, "\n")
+	// Azure CLI prints each TSV query value on its own line. Remove only the
+	// final line terminator so trailing empty outputs remain distinct fields.
+	out = strings.TrimSuffix(out, "\n")
 	return strings.ReplaceAll(out, "\n", "\t")
 }
 
