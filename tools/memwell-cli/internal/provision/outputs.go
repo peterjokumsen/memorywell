@@ -240,15 +240,27 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 }
 
 func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	return o.saveSingleUnit(ctx, depName, "databases", existingOnly,
-		"keyVaultUri",
-		"cosmosAccountEndpoint",
-		"cosmosDatabaseName",
-		"postgresServerName",
-		"cosmosMode",
-		"cosmosFreeTierEnabled",
-		"cosmosSharedThroughput",
-	)
+	// postgresServerName is intentionally empty when PostgreSQL is disabled.
+	// Omit it from the strict TSV readiness query in that mode, then persist the
+	// empty value so outputs remain stable if the feature is toggled back off.
+	names := []string{"keyVaultUri", "cosmosAccountEndpoint", "cosmosDatabaseName"}
+	if o.Config.EnablePostgres {
+		names = append(names, "postgresServerName")
+	}
+	names = append(names, "cosmosMode", "cosmosFreeTierEnabled", "cosmosSharedThroughput")
+	fields := sameFields(names...)
+	values, err := o.fetchOutputFields(ctx, depName, existingOnly, fields)
+	if err != nil {
+		return 1
+	}
+	saved := outputMap(fields, values)
+	if !o.Config.EnablePostgres {
+		saved["postgresServerName"] = ""
+	}
+	outputs := o.loadOutputs()
+	outputs.SetUnit("databases", saved)
+	o.saveOutputs(outputs)
+	return 0
 }
 
 func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, existingOnly bool) int {

@@ -547,8 +547,45 @@ func TestProvisionEnvOnlyDatabases(t *testing.T) {
 	if outputs.GetString("foundation.identityId") != "out-0" {
 		t.Fatalf("foundation = %+v", outputs.Foundation)
 	}
+	if outputs.GetString("databases.postgresServerName") != "" {
+		t.Fatalf("databases = %+v, want empty postgresServerName when disabled", outputs.Databases)
+	}
+	if outputs.GetString("databases.keyVaultUri") != "out-0" {
+		t.Fatalf("databases = %+v", outputs.Databases)
+	}
+	for _, cmd := range opts.Az.(*az.Fake).Captured() {
+		if strings.Contains(cmd.String(), "deployment sub show") && strings.Contains(cmd.String(), "postgresServerName") {
+			t.Fatalf("disabled database output query requested postgresServerName: %s", cmd.String())
+		}
+	}
+}
+
+func TestProvisionEnvOnlyDatabasesWithPostgresEnabled(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	opts.Config.EnablePostgres = true
+	opts.Config.PostgresAdminPassword = "secret"
+	t.Setenv("CLIENT_IP", "9.9.9.9")
+	opts.DeploymentMode = "databases"
+	opts.Only = "databases"
+	opts.SkipVerify = true
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if outputs.GetString("databases.postgresServerName") != "out-3" {
 		t.Fatalf("databases = %+v", outputs.Databases)
+	}
+	found := false
+	for _, cmd := range opts.Az.(*az.Fake).Captured() {
+		if strings.Contains(cmd.String(), "postgresServerName") && strings.Contains(cmd.String(), "deployment sub show") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("enabled database output query did not request postgresServerName")
 	}
 }
 
