@@ -29,6 +29,64 @@ authoritative document rather than duplicating rules here.
    - Conclude with a brief bulleted summary of actions done and verification
      commands run.
 
+## Issue Traceability & Session Accountability
+
+GitHub issues are the shared record of significant work, decisions, and
+delivery status. Agents MUST keep the relevant issues current; a chat or
+session transcript is not a substitute. This applies to implementation,
+investigation, planning, reviews, and operational or configuration work,
+including work that produces no code or PR.
+
+- **Before work:** Identify the linked issues and relevant delivery epics;
+  review their current scope, acceptance criteria, comments, dependencies,
+  and active PRs. Reuse existing issues and PRs where appropriate, coordinate
+  overlapping work, and follow the plan-comment requirement above and the
+  issue execution contract in [`docs/PLAN.md`](docs/PLAN.md). Create a scoped
+  issue when significant work has no existing tracker.
+- **During work:** Post concise issue comments at meaningful milestones,
+  not just at session end. Record completed work, material technical or
+  scope decisions and their rationale, significant failures and resolutions,
+  validation/CI results, PRs and stack relationships, infrastructure or cost
+  implications, blockers, and dependencies. Record blockers promptly. Link
+  evidence rather than duplicating logs; distinguish verified facts from
+  plans, estimates, and unverified results.
+- **Scope and parallel delivery:** When discovering out-of-scope work, search
+  for an existing issue before creating a linked follow-up with context,
+  evidence, dependencies, and next actions. Do not silently expand scope or
+  change priorities. Reconcile affected delivery epics when progress, scope,
+  sequencing, blockers, or dependencies change; link issue updates rather
+  than duplicating feature scope or overwriting concurrent work. Stack only
+  genuine dependencies and follow the existing PR and CI guardrails below.
+- **Session handover:** Before completing, pausing, or handing over significant
+  work, post a consolidated progress comment in each affected implementation
+  issue (cross-link shared evidence). Include the following as applicable:
+  - **Status:** in progress, blocked, ready for review, or completed.
+  - **Completed work and decisions:** outcomes and decision rationale.
+  - **Validation:** commands, results, CI/Sonar run links, and unverified checks.
+  - **PRs:** links, branch/stack dependencies and current candidate identifiers;
+    for CI remediation include the persisted attempts and remaining budget
+    per [`docs/REMEDIATION.md`](docs/REMEDIATION.md).
+  - **Outstanding work, blockers, risks, and next steps:** actionable
+    continuation details and any owner approval or verification needed.
+- **Completion:** Review acceptance criteria and record implementation and
+  validation evidence, linked PRs, and outstanding follow-ups. Do not mark
+  implementation issues or epic checklist items complete solely because
+  code is written locally or a PR is open/green. Verify required reviews,
+  merges into the default branch, and applicable deployment or operational
+  evidence; record owner-approved deferrals explicitly. Keep delivery epic
+  checklists aligned with verified completed/closed issues. Human review,
+  merge, and owner-approval boundaries remain unchanged.
+- **Communication and access:** Use milestone-based updates, not per-command
+  logs or duplicate status posts. Preserve existing requirements and decisions;
+  redact secrets, credentials, personal data, and sensitive diagnostics. If
+  GitHub is unavailable or read-only, include the pending issue updates and
+  links in the handover, explicitly state they were not published, and
+  reconcile when access returns.
+
+Significant work is not fully handed over until it is traceable in GitHub.
+An interrupted session's latest milestone should be sufficient to resume
+without its conversation history.
+
 ## Stack & Layout
 
 - **Stack:** Nx 24 monorepo (`pnpm` 12.21, Node 24, `@nx/dotnet`), Angular 22
