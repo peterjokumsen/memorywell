@@ -119,6 +119,7 @@ CLOUD_STATES = {
     "quota-exhausted",
     "cloud-outage",
     "outage",
+    "worker-startup-failed",
     "unavailable",
     "unknown",
 }
@@ -698,6 +699,7 @@ def _nx_cloud_state(
                 "auth-failed": "Nx Cloud rejected authentication/authorization.",
                 "quota-exhausted": "Nx Cloud reported quota/credit exhaustion.",
                 "cloud-outage": "Nx Cloud was unreachable or returned an infrastructure error.",
+                "worker-startup-failed": "Nx Cloud worker startup failed.",
             }.get(error_state, "Nx Cloud returned an error."),
         }
     match = re.search(r"https?://cloud\.nx\.app/cipes/[A-Za-z0-9-]+", log_text or "")
@@ -783,7 +785,17 @@ def _validate_invocation(
 def _resource_unavailable(execution_mode: str, cloud_state: str) -> bool:
     if execution_mode in {"no-cloud", "local-fallback"}:
         return True
-    return cloud_state in {"disabled", "bypassed", "unavailable"}
+    unavailable_states = {
+        "disabled",
+        "bypassed",
+        "unavailable",
+        "auth-failed",
+        "quota-exhausted",
+        "cloud-outage",
+        "outage",
+        "worker-startup-failed",
+    }
+    return cloud_state in unavailable_states
 
 
 def _validate_resource(

@@ -251,6 +251,22 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertIsNone(
                 outage["evidence"]["nx"]["aggregate"]["cacheHitRatePercent"]
             )
+            startup_report_dir = root / "startup"
+            startup_report_dir.mkdir()
+            (startup_report_dir / "nx-output.log").write_text(
+                "launch template provisioning failed\n"
+            )
+            startup = reports.build_validate_report(
+                startup_report_dir, env, auto_discover_nx=False
+            )
+            self.assertEqual(
+                startup["evidence"]["nx"]["cloud"]["state"],
+                "worker-startup-failed",
+            )
+            self.assertEqual(reports.validate_producer_report(startup), [])
+            self.assertEqual(
+                startup["evidence"]["nx"]["resourceUsage"]["status"], "unavailable"
+            )
 
     def test_validate_report_handles_missing_and_failure_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
