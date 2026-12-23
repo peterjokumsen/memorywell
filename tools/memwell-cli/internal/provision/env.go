@@ -133,7 +133,7 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 		fmt.Sprintf("enablePostgres=%t", enablePostgres),
 		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
 		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", enableKeyVaultPrivateEndpoint),
-		"registryType="+cfg.RegistryMode,
+		paramRegistryType+cfg.RegistryMode,
 	)
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:foundation", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "foundation", opts.saveFoundationOutputs) {
@@ -155,7 +155,7 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "foundation.bicep",
 		"sharedResourceGroupName="+cfg.SharedRGName,
 		"acrName="+cfg.SharedACRName,
-		"registryType="+cfg.RegistryMode,
+		paramRegistryType+cfg.RegistryMode,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
 		fmt.Sprintf("enablePostgres=%t", enablePostgres),
 		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
@@ -187,7 +187,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-databases")
-	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","), "registryType="+cfg.RegistryMode)
+	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","), paramRegistryType+cfg.RegistryMode)
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:databases", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "databases", opts.saveDatabasesOutputs) {
 		return 0
@@ -475,7 +475,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	fingerprint := opts.infraFingerprint(
 		strings.Join(MessagingQueues, ","),
 		outputs.GetString(outputEventGridDomainEndpoint),
-		"registryType="+cfg.RegistryMode,
+		paramRegistryType+cfg.RegistryMode,
 	)
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:containerapp", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "containerapp", opts.saveContainerAppOutputs) {
@@ -512,7 +512,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	}
 	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "containerapp.bicep",
 		"acrLoginServer="+cfg.RegistryLoginServer(),
-		"registryType="+cfg.RegistryMode,
+		paramRegistryType+cfg.RegistryMode,
 		"ghcrUsername="+cfg.GitHubOwner,
 		"ghcrTokenSecretName="+ghcrSecret,
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
