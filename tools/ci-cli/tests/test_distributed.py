@@ -572,7 +572,9 @@ class NxValidateTests(unittest.TestCase):
                 env=snapshot_env(),
                 runtime=distributed.ValidationRuntime(runner=runner),
             )
-            self.assertEqual(meta_empty["targets"], ["lint", "build", "test:coverage"])
+            self.assertEqual(
+                meta_empty["targets"], ["lint", "build", "format:check", "test:coverage"]
+            )
             # Malformed meta is ignored by cleanup helper; stop failure is reported explicitly.
             (report_dir / "nx-exec.json").write_text("{bad json")
             self.assertIsNone(distributed._read_exec_meta(report_dir))
@@ -712,7 +714,7 @@ class NxValidateTests(unittest.TestCase):
                     {
                         "schemaVersion": 1,
                         "executionMode": "distributed",
-                        "executionReason": "Distributed lint,build,test:coverage via Nx Cloud Workers template 'pilot'.",
+                        "executionReason": "Distributed lint,build,format:check,test:coverage via Nx Cloud Workers template 'pilot'.",
                         "cloudState": "enabled",
                         "distributedAttempted": True,
                         "workerCounts": {
@@ -739,7 +741,7 @@ class NxValidateTests(unittest.TestCase):
                 json.dumps(
                     {
                         "run": {
-                            "command": "nx affected -t lint build test:coverage",
+                            "command": "nx affected -t lint build format:check test:coverage",
                             "startTime": "2026-01-01T00:00:00Z",
                             "endTime": "2026-01-01T00:01:00Z",
                         },

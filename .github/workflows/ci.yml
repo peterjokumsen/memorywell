@@ -154,8 +154,9 @@ jobs:
           echo "CI scope: mode=${mode} reason=${reason} validation_mode=${validation_mode} (${validation_reason}) base=${base:-n/a} head=${head:-n/a} incremental_base=${incremental_base:-n/a} cumulative_base=${cumulative_base:-n/a}"
 
       # Fast, all-file hygiene hooks only. Heavy hooks (prettier,
-      # bicep-format) are skipped here and run via nx/pre-commit hooks or the
-      # checks below.
+      # bicep-format) are skipped here and run via the Nx formatting checks
+      # below (Bicep formatting is part of unified Nx validation via the
+      # inferred infra:format:check target).
       - name: Run fast pre-commit hooks
         id: pre-commit
         env:
@@ -237,33 +238,6 @@ jobs:
           shellcheck --severity=warning "${scripts[@]}"
           LOG_FORMAT=local ./tools/shims/check logging
 
-      - name: Restore bicep build cache
-        id: bicep-build-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: build/bicep
-          key: bicep-build-${{ hashFiles('infra/**') }}
-
-      - name: Build every bicep file
-        id: bicep-build
-        if: steps.bicep-build-cache.outputs.cache-hit != 'true'
-        env:
-          BICEP_MODE: bicep
-        run: ./tools/shims/validate bicep
-
-      - name: Check bicep formatting
-        id: bicep-format
-        if: steps.bicep-build-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          tmp="$(mktemp -d)"
-          cp -r infra "$tmp/infra"
-          find "$tmp/infra" \( -name '*.bicep' -o -name '*.bicepparam' \) -print0 \
-            | sort -z \
-            | xargs -0 -P4 -I{} bicep format "{}" --outfile "{}" \
-                --indent-kind Space --indent-size 2 --insert-final-newline
-          diff -ru infra "$tmp/infra"
-
       - name: Run conformance checks
         id: conformance
         run: pnpm exec nx conformance:check
@@ -285,7 +259,7 @@ jobs:
             --mode "$VALIDATION_MODE" \
             --base "$SCOPE_BASE" \
             --head "$SCOPE_HEAD" \
-            --targets lint,build,test:coverage \
+            --targets lint,build,format:check,test:coverage \
             --parallel 2 \
             --report-dir "$CI_REPORT_DIR" \
             --distribute "${NX_DISTRIBUTE_WORKERS:-false}" \
@@ -394,9 +368,6 @@ jobs:
           FORMAT_DOTNET_OUTCOME: ${{ steps.format-dotnet.outcome }}
           FORMAT_GO_OUTCOME: ${{ steps.format-go.outcome }}
           SHELL_OUTCOME: ${{ steps.shell-logging.outcome }}
-          BICEP_BUILD_OUTCOME: ${{ steps.bicep-build.outcome }}
-          BICEP_FORMAT_OUTCOME: ${{ steps.bicep-format.outcome }}
-          BICEP_NOT_APPLICABLE_REASON: ${{ steps.bicep-build-cache.outputs.cache-hit == 'true' && 'Bicep build and format skipped on an exact build/bicep cache hit.' || '' }}
           CONFORMANCE_OUTCOME: ${{ steps.conformance.outcome }}
           DOCS_DUP_OUTCOME: ${{ steps.docs-dup.outcome }}
           NX_OUTCOME: ${{ steps.nx-validation.outcome }}

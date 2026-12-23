@@ -159,6 +159,42 @@ Bicep, or the network:
   runtime `bicep --version` input. `format` is never cached. Dependency cycles
   are handled deterministically and uncacheable status propagates through them.
 
+### CI integration
+
+`.github/workflows/ci.yml` runs Bicep validation through the same unified
+`ci nx-validate` step as the rest of the workspace, with targets
+`lint,build,format:check,test:coverage`. Affected and full/main runs therefore
+schedule `infra:build`, `infra:lint` and `infra:format:check` through Nx, and
+the Nx Cloud read/write token and no-cloud/fork fallback behavior are shared
+with all other projects. The legacy standalone Bicep compile/format steps and
+the `actions/cache` `build/bicep` cache were removed after equivalent validation
+and cache behavior was verified; `bicep-format` stays skipped in the CI
+pre-commit step because `format:check` covers it. `format` is intentionally not
+part of CI and is never cached.
+
+### Troubleshooting Bicep Nx targets
+
+- **`Bicep CLI is required` / version rejected**: Nx targets require standalone
+  `bicep >= 0.48.1` on `PATH` and do not fall back to `az`. Use the workspace
+  image or install the pinned CLI; the legacy `./tools/shims/validate bicep`
+  command still supports `BICEP_MODE=az|bicep|auto`.
+- **Unexpected cache misses**: inspect `pnpm exec nx show project <name> --json`
+  for `metadata.bicep.diagnostics`. Mutable external tags, dynamic load paths,
+  unresolved references or unsupported schemes disable caching deliberately;
+  pin external references or resolve the reported file paths to restore it.
+- **Unresolved reference errors in an executor**: fix the local path relative
+  to the referencing file, or add the missing file. Paths escaping the workspace
+  and unsupported URL schemes are rejected; external modules must use `br:`
+  digest/exact-semver or `ts:` explicit-version references.
+- **Missing `memwell-cli` binary**: run `pnpm exec nx build memwell-cli`; inferred
+  Bicep targets depend on that build target automatically.
+- **Formatting failures**: run `pnpm exec nx run <project>:format` locally (not
+  cached) and commit the result; CI only runs non-mutating `format:check`.
+- **Manifest/discovery errors**: unknown fields, missing `name`, invalid globs,
+  duplicate names, or a `bicep.project.json` at the same root as
+  `project.json`/`angular.json`/an `nx` package block fail graph construction
+  with the manifest path in the message.
+
 ## Web build preflight and stale legacy directories
 
 Angular apps use Native Federation, which scans directories under `apps/` for

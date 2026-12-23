@@ -810,7 +810,7 @@ def _validate_invocation_command(env: dict[str, str], scope: dict[str, Any]) -> 
         return command
     mode = "run-many" if scope["validationMode"] == "full" else "affected"
     parallel = _env(env, "NX_PARALLEL", "2")
-    return f"nx {mode} -t lint build test:coverage --parallel={parallel}"
+    return f"nx {mode} -t lint build format:check test:coverage --parallel={parallel}"
 
 
 def _validate_invocation(
@@ -1024,11 +1024,14 @@ VALIDATE_CHECK_SPECS = (
     ("format-dotnet", ".NET formatting", "FORMAT_DOTNET_OUTCOME", None),
     ("format-go", "Go formatting", "FORMAT_GO_OUTCOME", None),
     ("shell-logging", "Shell syntax, ShellCheck and logging", "SHELL_OUTCOME", None),
-    ("bicep-build", "Compile Bicep templates", "BICEP_BUILD_OUTCOME", "BICEP_NOT_APPLICABLE_REASON"),
-    ("bicep-format", "Bicep formatting", "BICEP_FORMAT_OUTCOME", "BICEP_NOT_APPLICABLE_REASON"),
     ("conformance", "Nx conformance checks", "CONFORMANCE_OUTCOME", None),
     ("docs-duplication", "Documentation duplication", "DOCS_DUP_OUTCOME", None),
-    ("nx-validation", "Unified Nx lint, build and test:coverage", "NX_OUTCOME", None),
+    (
+        "nx-validation",
+        "Unified Nx lint, build, format:check and test:coverage",
+        "NX_OUTCOME",
+        None,
+    ),
     ("coverage-verification", "Mandatory coverage outputs", "VERIFY_COVERAGE_OUTCOME", None),
 )
 COVERAGE_SUMMARY_SPECS = (

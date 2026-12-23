@@ -6,7 +6,7 @@
 
 | Invocation | Mode | Scope | Command | Duration | Exit | Tasks | Cache |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nx-validation` | local | affected | `pnpm exec nx affected -t lint build test:coverage --parallel=2` | 12s | 0 | unavailable — Nx metadata unavailable: nx-profile.json and nx-run.json were missing; task totals were not inferred. | unavailable |
+| `nx-validation` | local | affected | `pnpm exec nx affected -t lint build format:check test:coverage --parallel=2` | 12s | 0 | unavailable — Nx metadata unavailable: nx-profile.json and nx-run.json were missing; task totals were not inferred. | unavailable |
 
 </details>
 

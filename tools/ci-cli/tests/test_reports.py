@@ -70,16 +70,13 @@ def validation_env(**overrides: str) -> dict[str, str]:
         "FORMAT_DOTNET_OUTCOME": "success",
         "FORMAT_GO_OUTCOME": "success",
         "SHELL_OUTCOME": "success",
-        "BICEP_BUILD_OUTCOME": "skipped",
-        "BICEP_FORMAT_OUTCOME": "skipped",
-        "BICEP_NOT_APPLICABLE_REASON": "Bicep build and format skipped on an exact build/bicep cache hit.",
         "CONFORMANCE_OUTCOME": "success",
         "DOCS_DUP_OUTCOME": "success",
         "VERIFY_COVERAGE_OUTCOME": "success",
         "COVERAGE_DOTNET_OUTCOME": "success",
         "COVERAGE_WEB_OUTCOME": "success",
         "COVERAGE_TOOLS_OUTCOME": "success",
-        "NX_COMMAND": "nx affected -t lint build test:coverage",
+        "NX_COMMAND": "nx affected -t lint build format:check test:coverage",
     }
     env.update(overrides)
     return env
@@ -105,7 +102,7 @@ class ProducerBuilderTests(unittest.TestCase):
                 report_dir / "nx-run.json",
                 {
                     "run": {
-                        "command": "nx affected -t lint build test:coverage",
+                        "command": "nx affected -t lint build format:check test:coverage",
                         "startTime": "2026-01-01T00:00:00Z",
                         "endTime": "2026-01-01T00:00:05Z",
                     },
@@ -198,16 +195,13 @@ class ProducerBuilderTests(unittest.TestCase):
                 "FORMAT_DOTNET_OUTCOME": "success",
                 "FORMAT_GO_OUTCOME": "success",
                 "SHELL_OUTCOME": "success",
-                "BICEP_BUILD_OUTCOME": "skipped",
-                "BICEP_FORMAT_OUTCOME": "skipped",
-                "BICEP_NOT_APPLICABLE_REASON": "Bicep build and format skipped on an exact build/bicep cache hit.",
                 "CONFORMANCE_OUTCOME": "success",
                 "DOCS_DUP_OUTCOME": "success",
                 "VERIFY_COVERAGE_OUTCOME": "success",
                 "COVERAGE_DOTNET_OUTCOME": "success",
                 "COVERAGE_WEB_OUTCOME": "success",
                 "COVERAGE_TOOLS_OUTCOME": "success",
-                "NX_COMMAND": "nx affected -t lint build test:coverage",
+                "NX_COMMAND": "nx affected -t lint build format:check test:coverage",
             }
             report = reports.build_validate_report(
                 report_dir, env, auto_discover_nx=False
@@ -228,7 +222,8 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(nx["resourceUsage"]["credits"]["estimate"]["credits"], 510)
             self.assertEqual(nx["resourceUsage"]["credits"]["estimate"]["kind"], "estimate")
             checks = {item["id"]: item for item in report["checks"]}
-            self.assertEqual(checks["bicep-build"]["status"], "not-applicable")
+            self.assertNotIn("bicep-build", checks)
+            self.assertNotIn("bicep-format", checks)
             self.assertEqual(checks["coverage-summary-web"]["required"], False)
             coverage = report["evidence"]["coverage"]
             self.assertEqual(coverage["status"], "success")
@@ -403,8 +398,6 @@ class ProducerBuilderTests(unittest.TestCase):
                 "FORMAT_DOTNET_OUTCOME": "success",
                 "FORMAT_GO_OUTCOME": "success",
                 "SHELL_OUTCOME": "success",
-                "BICEP_BUILD_OUTCOME": "skipped",
-                "BICEP_FORMAT_OUTCOME": "skipped",
                 "CONFORMANCE_OUTCOME": "success",
                 "DOCS_DUP_OUTCOME": "success",
                 "VERIFY_COVERAGE_OUTCOME": "skipped",
@@ -1022,7 +1015,7 @@ class AggregationTests(unittest.TestCase):
                 json.dumps(
                     {
                         "run": {
-                            "command": "nx affected -t lint build test:coverage",
+                            "command": "nx affected -t lint build format:check test:coverage",
                             "startTime": "2026-01-01T00:00:00Z",
                             "endTime": "2026-01-01T00:00:01Z",
                         },

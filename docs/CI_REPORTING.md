@@ -32,9 +32,11 @@ record:
 - `status`: `success`, `failure`, `cancelled`, `skipped`, `not-run`,
   `not-applicable`, `blocked`, `unavailable` or `unknown`.
 - `checks`: each check `id`, `label`, `required`, `status`,
-  `durationSeconds` (when available) and `reason`. Expected skips such as the
-  Bicep cache hit are `not-applicable` with an explicit reason; missing or
-  unavailable evidence is `unknown`/`unavailable`, never `success`.
+  `durationSeconds` (when available) and `reason`. Expected no-op/no-affected
+  runs may be `not-applicable` with an explicit reason; missing or unavailable
+  evidence is `unknown`/`unavailable`, never `success`. Bicep validation
+  outcomes are reported through the `nx-validation` check rather than legacy
+  standalone Bicep entries.
 - Owned `evidence` sections:
   - `validate`: `nx` (execution mode/reason, Cloud state, invocations/tasks,
     aggregate cache metrics, resource usage and credits), `coverage`

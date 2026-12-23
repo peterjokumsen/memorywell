@@ -2,7 +2,7 @@
 
 GitHub Actions remains the orchestrator. ``nx-validate`` runs the unified Nx
 validation graph locally or (when explicitly enabled) distributes its cacheable
-``lint build test:coverage`` tasks through Nx Cloud Workers using
+``lint build format:check test:coverage`` tasks through Nx Cloud Workers using
 ``.nx/pipelines/ci.yaml``. Distribution is off by default. Worker lifecycle,
 fallback classification, cleanup and the observable metadata written to
 ``nx-exec.json`` are deterministic and tested without Cloud access.
@@ -37,7 +37,7 @@ CLOUD_STATE_BY_CLASSIFICATION = {
     "cloud-outage": "cloud-outage",
     "worker-startup-failed": "worker-startup-failed",
 }
-DEFAULT_TARGETS = "lint,build,test:coverage"
+DEFAULT_TARGETS = "lint,build,format:check,test:coverage"
 DEFAULT_WORKER_TEMPLATE = "pilot"
 MAX_LOG_CHARS = 2_000_000
 

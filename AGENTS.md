@@ -175,7 +175,8 @@ changed functions during implementation, not only after a Sonar failure.
   register and succeed on the latest candidate (including stack branches); see
   `docs/STACKED_PRS.md` and `docs/CI_WORKSPACE_IMAGE.md` for cache, image and
   owner ruleset rules.
-- **Infra, Shell & Docs:** `./tools/shims/validate bicep`, `./tools/shims/check logging`,
+- **Bicep (`infra`):** `pnpm exec nx run infra:build`, `pnpm exec nx run infra:lint`, `pnpm exec nx run infra:format:check`, `pnpm exec nx run infra:format` (manifest/target/cache/dependency details in `docs/NX_WORKSPACE.md`)
+- **Infra, Shell & Docs:** `./tools/shims/validate bicep` (legacy), `./tools/shims/check logging`,
   `./tools/shims/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
 - **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`,
   `dev:web`)

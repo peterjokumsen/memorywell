@@ -13,13 +13,14 @@ commands are listed in the repository's `AGENTS.md`.
 enabled, and manual dispatch:
 
 - one consolidated `validate` job resolves the cumulative scope once and runs
-  the unified Nx graph (`lint build test:coverage` across .NET, Angular,
-  agnostic TS, Go and Python projects), with mandatory coverage-output
-  verification and a single `coverage` artifact plus summaries
+  the unified Nx graph (`lint build format:check test:coverage` across .NET,
+  Angular, agnostic TS, Go, Python and Bicep projects), with mandatory
+  coverage-output verification and a single `coverage` artifact plus summaries
 - pre-commit hooks across all files, Nx/.NET/Go formatting, shell syntax,
-  ShellCheck, logging self-check, Bicep build/validation, conformance,
-  documentation duplication, and mandatory formatting checks run in the same
-  consolidated setup without per-platform dependency installs
+  ShellCheck, logging self-check, conformance, documentation duplication, and
+  mandatory formatting checks run in the same consolidated setup without
+  per-platform dependency installs; Bicep build/lint/format:check are inferred
+  Nx targets in the unified graph (no separate Bicep cache or steps)
 - separate web and BFF Playwright E2E jobs preserve reports, traces,
   structured results, screenshot baselines/comparison/provenance and artifact
   consumers

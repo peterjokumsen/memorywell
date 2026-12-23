@@ -174,6 +174,11 @@ corresponding Bicep modules; `./tools/shims/memwell publish functions` and
   reported and disable caching conservatively. See
   [`NX_WORKSPACE.md`](NX_WORKSPACE.md) for the supported syntax and cache
   contract.
+- CI runs the inferred `build`, `lint` and `format:check` targets inside the
+  unified `ci nx-validate` affected/full graph (`--targets
+lint,build,format:check,test:coverage`); the legacy standalone Bicep steps
+  and `build/bicep` GitHub Actions cache were removed after parity was
+  verified. `format` remains an explicit local, non-cacheable target.
 - Run read-only resource validation with `./tools/shims/validate resources`
   (includes Application Insights configuration and recent telemetry ingestion),
   or telemetry-only probes with `./tools/shims/validate telemetry`. See

@@ -169,7 +169,7 @@ def build_no_affected() -> dict:
     nx["invocations"] = [
         {
             "id": "nx-validation",
-            "command": "pnpm exec nx affected -t lint build test:coverage --base=base --head=head",
+            "command": "pnpm exec nx affected -t lint build format:check test:coverage --base=base --head=head",
             "mode": "no-op",
             "scope": "affected",
             "available": True,
@@ -233,7 +233,7 @@ def build_unavailable_nx_metadata() -> dict:
     nx["invocations"] = [
         {
             "id": "nx-validation",
-            "command": "pnpm exec nx affected -t lint build test:coverage --parallel=2",
+            "command": "pnpm exec nx affected -t lint build format:check test:coverage --parallel=2",
             "mode": "local",
             "scope": "affected",
             "available": False,
@@ -407,7 +407,7 @@ def build_distributed() -> dict:
     nx = report["evidence"]["nx"]
     nx["executionMode"] = "distributed"
     nx["executionReason"] = (
-        "Distributed lint,build,test:coverage via Nx Cloud Workers template 'pilot'."
+        "Distributed lint,build,format:check,test:coverage via Nx Cloud Workers template 'pilot'."
     )
     nx["workers"] = {
         "template": "pilot",
@@ -544,7 +544,7 @@ class DashboardGoldenTests(unittest.TestCase):
         self.assertIn("**Cache hit rate:** 7/67 (10.4%)", rendered)
         self.assertIn("total 69", rendered)
         self.assertIn("| Validate Nx workspace | required | success |", rendered)
-        self.assertIn("All recorded checks (34):", rendered)
+        self.assertIn("All recorded checks (32):", rendered)
         self.assertIn("Direct links (14)", rendered)
         self.assertIn(
             "_Showing 10 of 69 tasks (failed first); full task evidence is in `ci-report-workflow` JSON._",
