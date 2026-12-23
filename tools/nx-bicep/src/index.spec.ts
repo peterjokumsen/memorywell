@@ -30,7 +30,7 @@ const createNodesFunction = createNodes[1] as (
   files: readonly string[],
   options: { exclude?: string[] } | undefined,
   context: { workspaceRoot: string; nxJsonConfiguration: unknown },
-) => Promise<Array<readonly [string, { projects: Record<string, Record<string, unknown>> }]>>;
+) => Array<readonly [string, { projects: Record<string, Record<string, unknown>> }]>;
 
 describe('nx-bicep createNodes', () => {
   it('names and matches the bicep project manifest pattern', () => {
@@ -72,18 +72,18 @@ describe('nx-bicep createNodes', () => {
   it('fails graph construction with actionable diagnostics for invalid manifests', async () => {
     const root = makeTempDir();
     writeFile(root, 'bad/bicep.project.json', '{"tags":["scope:infra"]}');
-    await expect(
+    expect(() =>
       createNodesFunction(['bad/bicep.project.json'], undefined, {
         workspaceRoot: root,
         nxJsonConfiguration: {},
       }),
-    ).rejects.toThrow('nx-bicep project discovery failed');
+    ).toThrow('nx-bicep project discovery failed');
   });
 
   it('returns no nodes when there are no manifests', async () => {
     const root = makeTempDir();
-    await expect(
+    expect(
       createNodesFunction([], undefined, { workspaceRoot: root, nxJsonConfiguration: {} }),
-    ).resolves.toEqual([]);
+    ).toEqual([]);
   });
 });

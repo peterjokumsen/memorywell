@@ -1,4 +1,9 @@
-import { createProjectConfiguration, discoverBicepProjectDescriptors } from './discovery.js';
+import {
+  compareStrings,
+  createProjectConfiguration,
+  discoverBicepProjectDescriptors,
+  normalizePosixPath,
+} from './discovery.js';
 
 export interface NxBicepPluginOptions {
   /** Optional deny-list of manifest file paths relative to the workspace root. */
@@ -9,13 +14,16 @@ export const name = '@memorywell/nx-bicep';
 
 export const createNodes = [
   '**/bicep.project.json',
-  async (
+  (
     manifestFiles: readonly string[],
     options: NxBicepPluginOptions | undefined,
     context: { workspaceRoot: string; nxJsonConfiguration: unknown },
-  ): Promise<Array<readonly [string, { projects: Record<string, Record<string, unknown>> }]>> => {
-    const excluded = new Set((options?.exclude ?? []).map((path) => path.replace(/^\.\//, '')));
-    const selected = manifestFiles.filter((file) => !excluded.has(file.replace(/^\.\//, '')));
+  ): Array<readonly [string, { projects: Record<string, Record<string, unknown>> }]> => {
+    const excluded = new Set((options?.exclude ?? []).map((path) => normalizePosixPath(path)));
+    const selected = manifestFiles
+      .map((file) => normalizePosixPath(file))
+      .filter((file) => !excluded.has(file))
+      .sort(compareStrings);
     const { descriptors, errors } = discoverBicepProjectDescriptors(
       context.workspaceRoot,
       selected,
@@ -35,6 +43,7 @@ export const createNodes = [
 ] as const;
 
 export {
+  compareStrings,
   createProjectConfiguration,
   DEFAULT_EXCLUDED_DIRS,
   DEFAULT_INCLUDE_GLOBS,

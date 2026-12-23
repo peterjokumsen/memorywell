@@ -5,38 +5,34 @@
  * Patterns are posix relative paths without leading `/` or `..` segments.
  */
 export function validateGlob(pattern: string): string | null {
-  if (!pattern || pattern.trim().length === 0) {
+  if (pattern.trim().length === 0) {
     return 'glob must not be empty';
   }
   if (pattern.startsWith('/') || pattern.includes('\\')) {
     return 'glob must be a relative posix path without backslashes';
   }
-  const segments = pattern.split('/');
-  if (segments.some((segment) => segment === '..')) {
-    return 'glob must not contain ".." segments';
-  }
   if (pattern.includes('***')) {
     return 'glob contains unsupported "***"';
   }
-  if (pattern.endsWith('**') && !pattern.endsWith('/**') && pattern !== '**') {
-    // Allow patterns like `**` and `dir/**`; reject `foo**`/`**bar` ambiguity.
-    if (!pattern.includes('**/')) {
-      return 'glob "**" must be a full segment';
-    }
+  const segments = pattern.split('/');
+  if (segments.includes('..')) {
+    return 'glob must not contain ".." segments';
   }
-  if (pattern.includes('**') && !pattern.split('/').includes('**')) {
+  if (segments.some((segment) => segment.includes('**') && segment !== '**')) {
     return 'glob "**" must be a full segment';
   }
-  const openBraces = (pattern.match(/{/g) ?? []).length;
-  const closeBraces = (pattern.match(/}/g) ?? []).length;
-  if (openBraces !== closeBraces) {
+  if (countChar(pattern, '{') !== countChar(pattern, '}')) {
     return 'glob has unbalanced braces';
   }
   return null;
 }
 
+function countChar(value: string, char: string): number {
+  return value.split(char).length - 1;
+}
+
 function escapeRegExp(char: string): string {
-  return char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return char.replace(/[.*+?^${}()|[\]\\]/g, (match) => `\\${match}`);
 }
 
 function expandBraces(pattern: string): string[] {
@@ -59,19 +55,9 @@ function globToRegExpSource(pattern: string): string {
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index];
     if (char === '*') {
-      if (pattern[index + 1] === '*') {
-        const nextIsSlash = pattern[index + 2] === '/';
-        if (nextIsSlash) {
-          // `**/` matches zero or more path segments.
-          source += '(?:.*/)?';
-          index += 2;
-        } else {
-          source += '.*';
-          index += 1;
-        }
-      } else {
-        source += '[^/]*';
-      }
+      index = appendStarSegment(pattern, index, (value) => {
+        source += value;
+      });
       continue;
     }
     if (char === '?') {
@@ -81,6 +67,23 @@ function globToRegExpSource(pattern: string): string {
     source += escapeRegExp(char);
   }
   return source;
+}
+
+function appendStarSegment(
+  pattern: string,
+  index: number,
+  append: (value: string) => void,
+): number {
+  if (pattern[index + 1] !== '*') {
+    append('[^/]*');
+    return index;
+  }
+  if (pattern[index + 2] === '/') {
+    append('(?:.*/)?');
+    return index + 2;
+  }
+  append('.*');
+  return index + 1;
 }
 
 export function globToRegExp(pattern: string): RegExp {

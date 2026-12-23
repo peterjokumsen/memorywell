@@ -25,8 +25,19 @@ export const DEFAULT_EXCLUDE_GLOBS = DEFAULT_EXCLUDED_DIRS.map((dir) => `**/${di
 
 export const EXPLICIT_PROJECT_FILES = ['project.json', 'angular.json'];
 
+export function compareStrings(left: string, right: string): number {
+  return left.localeCompare(right);
+}
+
 export function normalizePosixPath(input: string): string {
-  return input.split('\\').join('/').replace(/^\.\//, '').replace(/\/+$/, '');
+  let normalized = input.replaceAll('\\', '/');
+  while (normalized.startsWith('./')) {
+    normalized = normalized.slice(2);
+  }
+  while (normalized.length > 1 && normalized.endsWith('/')) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
 }
 
 export function hasExplicitNxProjectConfig(workspaceRoot: string, projectRoot: string): boolean {
@@ -115,21 +126,7 @@ export interface DiscoveryResult {
   errors: string[];
 }
 
-export function discoverBicepProjectDescriptors(
-  workspaceRoot: string,
-  manifestFiles: readonly string[],
-): DiscoveryResult {
-  const errors: string[] = [];
-  const uniqueManifests = [...new Set(manifestFiles.map(normalizePosixPath))].sort();
-  const descriptors: BicepProjectDescriptor[] = [];
-
-  for (const manifestPath of uniqueManifests) {
-    const descriptor = buildDescriptor(workspaceRoot, manifestPath, errors);
-    if (descriptor) {
-      descriptors.push(descriptor);
-    }
-  }
-
+function recordDuplicateIdentifiers(descriptors: BicepProjectDescriptor[], errors: string[]): void {
   const names = new Map<string, string>();
   const roots = new Map<string, string>();
   for (const descriptor of descriptors) {
@@ -150,7 +147,25 @@ export function discoverBicepProjectDescriptors(
       roots.set(descriptor.root, descriptor.manifestPath);
     }
   }
+}
 
+export function discoverBicepProjectDescriptors(
+  workspaceRoot: string,
+  manifestFiles: readonly string[],
+): DiscoveryResult {
+  const errors: string[] = [];
+  const uniqueManifests = [...new Set(manifestFiles.map((file) => normalizePosixPath(file)))].sort(
+    compareStrings,
+  );
+  const descriptors: BicepProjectDescriptor[] = [];
+
+  for (const manifestPath of uniqueManifests) {
+    const descriptor = buildDescriptor(workspaceRoot, manifestPath, errors);
+    if (descriptor) {
+      descriptors.push(descriptor);
+    }
+  }
+  recordDuplicateIdentifiers(descriptors, errors);
   return { descriptors, errors };
 }
 
@@ -172,61 +187,92 @@ function isUnderNestedProjectRoot(
   });
 }
 
+interface OwnershipScanState {
+  workspaceRoot: string;
+  descriptor: BicepProjectDescriptor;
+  nestedRoots: string[];
+  includeRegexes: RegExp[];
+  excludeRegexes: RegExp[];
+  ownedRelativeToProject: string[];
+}
+
+function shouldSkipDirectory(
+  state: OwnershipScanState,
+  entryName: string,
+  entryPath: string,
+  workspaceRelative: string,
+): boolean {
+  if (DEFAULT_EXCLUDED_DIRS.includes(entryName)) {
+    return true;
+  }
+  if (isUnderNestedProjectRoot(workspaceRelative, state.descriptor.root, state.nestedRoots)) {
+    return true;
+  }
+  return (
+    existsSync(join(entryPath, MANIFEST_FILENAME)) ||
+    hasExplicitNxProjectConfig(state.workspaceRoot, workspaceRelative)
+  );
+}
+
+function isOwnedBicepFile(
+  state: OwnershipScanState,
+  entryName: string,
+  projectRelative: string,
+): boolean {
+  if (!/\.(bicep|bicepparam)$/.test(entryName)) {
+    return false;
+  }
+  if (!state.includeRegexes.some((regex) => regex.test(projectRelative))) {
+    return false;
+  }
+  return !state.excludeRegexes.some((regex) => regex.test(projectRelative));
+}
+
+function scanOwnedFiles(
+  state: OwnershipScanState,
+  directory: string,
+  relativeFromProject: string,
+): void {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entryName = entry.name;
+    const entryPath = join(directory, entryName);
+    const projectRelative = relativeFromProject ? `${relativeFromProject}/${entryName}` : entryName;
+    const workspaceRelative =
+      state.descriptor.root === '.'
+        ? projectRelative
+        : `${state.descriptor.root}/${projectRelative}`;
+    if (entry.isDirectory()) {
+      if (!shouldSkipDirectory(state, entryName, entryPath, workspaceRelative)) {
+        scanOwnedFiles(state, entryPath, projectRelative);
+      }
+      continue;
+    }
+    if (entry.isFile() && isOwnedBicepFile(state, entryName, projectRelative)) {
+      state.ownedRelativeToProject.push(projectRelative);
+    }
+  }
+}
+
 export function findOwnedBicepFiles(
   workspaceRoot: string,
   descriptor: BicepProjectDescriptor,
   allRoots: string[] = [descriptor.root],
 ): string[] {
-  const ownedRelativeToProject: string[] = [];
   const absoluteRoot =
     descriptor.root === '.' ? workspaceRoot : join(workspaceRoot, descriptor.root);
   if (!existsSync(absoluteRoot)) {
-    return ownedRelativeToProject;
+    return [];
   }
-  const nestedRoots = allRoots.filter((root) => root !== descriptor.root);
-  const includeRegexes = descriptor.include.map((pattern) => globToRegExp(pattern));
-  const excludeRegexes = descriptor.exclude.map((pattern) => globToRegExp(pattern));
-
-  const walk = (directory: string, relativeFromProject: string): void => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const entryName = entry.name;
-      const entryPath = join(directory, entryName);
-      const projectRelative = relativeFromProject
-        ? `${relativeFromProject}/${entryName}`
-        : entryName;
-      const workspaceRelative =
-        descriptor.root === '.' ? projectRelative : `${descriptor.root}/${projectRelative}`;
-      if (entry.isDirectory()) {
-        if (DEFAULT_EXCLUDED_DIRS.includes(entryName)) {
-          continue;
-        }
-        if (isUnderNestedProjectRoot(workspaceRelative, descriptor.root, nestedRoots)) {
-          continue;
-        }
-        if (
-          existsSync(join(entryPath, MANIFEST_FILENAME)) ||
-          hasExplicitNxProjectConfig(workspaceRoot, workspaceRelative)
-        ) {
-          continue;
-        }
-        walk(entryPath, projectRelative);
-        continue;
-      }
-      if (!entry.isFile() || !/\.(bicep|bicepparam)$/.test(entryName)) {
-        continue;
-      }
-      if (!includeRegexes.some((regex) => regex.test(projectRelative))) {
-        continue;
-      }
-      if (excludeRegexes.some((regex) => regex.test(projectRelative))) {
-        continue;
-      }
-      ownedRelativeToProject.push(projectRelative);
-    }
+  const state: OwnershipScanState = {
+    workspaceRoot,
+    descriptor,
+    nestedRoots: allRoots.filter((root) => root !== descriptor.root),
+    includeRegexes: descriptor.include.map((pattern) => globToRegExp(pattern)),
+    excludeRegexes: descriptor.exclude.map((pattern) => globToRegExp(pattern)),
+    ownedRelativeToProject: [],
   };
-
-  walk(absoluteRoot, '');
-  return ownedRelativeToProject.sort();
+  scanOwnedFiles(state, absoluteRoot, '');
+  return state.ownedRelativeToProject.sort(compareStrings);
 }
 
 export function createProjectConfiguration(
