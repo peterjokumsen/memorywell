@@ -16,6 +16,7 @@ type Outputs struct {
 	Functions    map[string]any `json:"functions,omitempty"`
 	BFF          map[string]any `json:"bff,omitempty"`
 	ContainerApp map[string]any `json:"containerapp,omitempty"`
+	EventGrid    map[string]any `json:"eventgrid,omitempty"`
 	Shared       map[string]any `json:"shared,omitempty"`
 	Storage      map[string]any `json:"storage,omitempty"`
 }
@@ -60,6 +61,8 @@ func (o *Outputs) Unit(name string) map[string]any {
 		return o.BFF
 	case "containerapp":
 		return o.ContainerApp
+	case "eventgrid":
+		return o.EventGrid
 	case "shared":
 		return o.Shared
 	case "storage":
@@ -82,6 +85,8 @@ func (o *Outputs) SetUnit(name string, values map[string]any) {
 		o.BFF = values
 	case "containerapp":
 		o.ContainerApp = values
+	case "eventgrid":
+		o.EventGrid = values
 	case "shared":
 		o.Shared = values
 	case "storage":
@@ -123,6 +128,7 @@ func (o *Outputs) unitDocument() map[string]any {
 		{"functions", o.Functions},
 		{"bff", o.BFF},
 		{"containerapp", o.ContainerApp},
+		{"eventgrid", o.EventGrid},
 		{"shared", o.Shared},
 		{"storage", o.Storage},
 	}

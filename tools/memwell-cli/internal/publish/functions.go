@@ -114,7 +114,6 @@ func updateFunctionHost(ctx context.Context, opts Options) {
 	opts.Log.LogVars(
 		"FunctionApp="+opts.Config.FunctionAppName,
 		"Hostname="+hostname,
-		"EventsUrl=https://"+hostname+"/api/events",
 	)
 	updateFunctionsBruno(opts, hostname)
 }

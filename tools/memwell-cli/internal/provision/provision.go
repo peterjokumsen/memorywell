@@ -38,6 +38,19 @@ type Validator interface {
 // Sub-step names accepted by --only.
 var EnvSubSteps = []string{"foundation", "databases", "functions", "eventgrid", "containerapp"}
 
+// MessagingQueues mirrors infra/modules/storage.bicep and eventgrid.bicep. One
+// independent queue per consumer; memory.recorded fans out to three queues.
+var MessagingQueues = []string{
+	"cadence",
+	"transcription",
+	"memory-writer",
+	"memory-digest",
+	"guardian-review",
+	"owner-review",
+	"alias-requested",
+	"alias-updated",
+}
+
 const (
 	// Skipped marks a sub-step excluded by --only/--deployment-mode.
 	Skipped = -1
@@ -60,13 +73,14 @@ const (
 	outputFoundationIdentityID                  = "foundation.identityId"
 	outputFoundationIdentityClientID            = "foundation.identityClientId"
 	outputFoundationIdentityPrincipalID         = "foundation.identityPrincipalId"
+	outputFoundationMessagingQueueNamesCsv      = "foundation.messagingQueueNamesCsv"
 	outputFoundationAppInsightsConnectionString = "foundation.appInsightsConnectionString"
 	outputDatabasesCosmosAccountEndpoint        = "databases.cosmosAccountEndpoint"
 	outputDatabasesCosmosDatabaseName           = "databases.cosmosDatabaseName"
 	outputDatabasesKeyVaultUri                  = "databases.keyVaultUri"
 	outputFunctionsFunctionAppName              = "functions.functionAppName"
-	outputFunctionsEventHandlerBaseUrl          = "functions.eventHandlerBaseUrl"
 	outputEventGridDomainEndpoint               = "eventgrid.eventGridDomainEndpoint"
+	outputFoundationStorageAccountName          = "foundation.storageAccountName"
 	deploymentModeContainerApps                 = "container-apps"
 	stepProvisionDatabases                      = "provision-databases"
 	stepProvisionFunctions                      = "provision-functions"

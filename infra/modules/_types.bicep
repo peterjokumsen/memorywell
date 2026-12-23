@@ -8,11 +8,3 @@ type ResourceGroupInputs = {
   @description('Tags to include for resources.')
   tags: object
 }
-
-@export()
-type ServiceBusTopics = {
-  memoryRecorded: string
-  memoryFlagged: string
-  aliasRequested: string
-  aliasUpdated: string
-}

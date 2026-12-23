@@ -1,10 +1,8 @@
 import { ResourceGroupInputs } from './_types.bicep'
 
 param inputs ResourceGroupInputs
-param functionHandlerBaseUrl string
-@secure()
-param functionKey string
-// Dead-letter storage (expect platform.bicep to output these)
+param storageAccountId string
+param storageAccountName string = ''
 param deadLetterStorage object = {
   storageAccountId: ''
   containerName: 'eventgrid-dlq'
@@ -21,106 +19,111 @@ var activeTopics = [
   'invite-claimed'
 ]
 
-// Least-privilege publishing permission for each identity that emits domain events.
-var eventGridDataSenderRoleId = 'd5a91429-5739-47e2-a06b-3470a27159e7'
+// Logical queues must match infra/modules/storage.bicep and the Functions queue
+// triggers. memory.recorded has three independent queues/subscriptions (no
+// competing consumers); invite.claimed intentionally has no consumer yet.
+var eventGridQueueNames = [
+  'cadence'
+  'transcription'
+  'memory-writer'
+  'memory-digest'
+  'guardian-review'
+  'owner-review'
+  'alias-requested'
+  'alias-updated'
+]
 
-// =====================================================================
-// Handler endpoints (Function-key authenticated)
-// =====================================================================
-var functionKeyQuery = empty(functionKey) ? '' : '?code=${uriComponentToString(functionKey)}'
-var functionEndpoints = {
-  timerCadence: '${functionHandlerBaseUrl}/checkin-due${functionKeyQuery}'
-  voiceReceived: '${functionHandlerBaseUrl}/voice-received${functionKeyQuery}'
-  memoryRecordedBridge: '${functionHandlerBaseUrl}/memory-recorded${functionKeyQuery}'
-  memoryFlaggedReview: '${functionHandlerBaseUrl}/memory-flagged${functionKeyQuery}'
-  aliasRequestedBridge: '${functionHandlerBaseUrl}/alias-requested${functionKeyQuery}'
-  aliasUpdatedBridge: '${functionHandlerBaseUrl}/alias-updated${functionKeyQuery}'
+type routeDetails = {
+  name: string
+  eventType: string
+  topic: string
+  queue: string
 }
+
+var routes routeDetails[] = [
+  {
+    name: 'checkin-due-cadence'
+    eventType: 'checkin.due'
+    topic: 'checkin-due'
+    queue: 'cadence'
+  }
+  {
+    name: 'voice-received-transcription'
+    eventType: 'voice.received'
+    topic: 'voice-received'
+    queue: 'transcription'
+  }
+  {
+    name: 'memory-recorded-memory-writer'
+    eventType: 'memory.recorded'
+    topic: 'memory-recorded'
+    queue: 'memory-writer'
+  }
+  {
+    name: 'memory-recorded-memory-digest'
+    eventType: 'memory.recorded'
+    topic: 'memory-recorded'
+    queue: 'memory-digest'
+  }
+  {
+    name: 'memory-recorded-guardian-review'
+    eventType: 'memory.recorded'
+    topic: 'memory-recorded'
+    queue: 'guardian-review'
+  }
+  {
+    name: 'memory-flagged-owner-review'
+    eventType: 'memory.flagged'
+    topic: 'memory-flagged'
+    queue: 'owner-review'
+  }
+  {
+    name: 'alias-requested-guardian-review'
+    eventType: 'alias.requested'
+    topic: 'alias-requested'
+    queue: 'alias-requested'
+  }
+  {
+    name: 'alias-updated-guardian-review'
+    eventType: 'alias.updated'
+    topic: 'alias-updated'
+    queue: 'alias-updated'
+  }
+]
+
+// Least-privilege roles: Event Grid publisher, queue delivery sender and blob
+// dead-letter writer. The Event Grid domain system-assigned identity delivers
+// directly to Storage Queues without webhook endpoints or Function keys.
+var eventGridDataSenderRoleId = 'd5a91429-5739-47e2-a06b-3470a27159e7'
+var storageQueueDataMessageSenderRoleId = 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80d'
+var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+
+var resolvedStorageAccountName = empty(storageAccountName) ? last(split(storageAccountId, '/')) : storageAccountName
 
 var defaultRetryPolicy resourceInput<'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15'>.properties.retryPolicy = {
   maxDeliveryAttempts: 30
   eventTimeToLiveInMinutes: 1440 // 24h
-  //  retryPolicyType: 'ExponentialBackoff'
-  //  minRetryIntervalInMinutes: 5
-  //  maxRetryIntervalInMinutes: 60
 }
 
-// =====================================================================
-// Event subscriptions (one per event type, with filters + DLQ)
-// =====================================================================
-
-type subDetails = {
-  name: string
-  isEnabled: bool
-  destination: resourceInput<'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15'>.properties.destination
-  filter: resourceInput<'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15'>.properties.filter
-  retryPolicy: resourceInput<'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15'>.properties.retryPolicy?
+resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' existing = {
+  name: resolvedStorageAccountName
 }
 
-var subs subDetails[] = [
-  // checkin.due -> Prompter (direct)
-  {
-    name: 'checkin-due-prompter'
-    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.timerCadence)
-    destination: {
-      endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.timerCadence }
-    }
-    filter: { includedEventTypes: ['checkin.due'] }
-  }
-  // voice.received -> transcription queue (direct)
-  {
-    name: 'voice-received-transcription'
-    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.voiceReceived)
-    destination: {
-      endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.voiceReceived }
-    }
-    filter: { includedEventTypes: ['voice.received'] }
-  }
-  // memory.recorded -> Service Bus bridge (fan-out via SB)
-  {
-    name: 'memory-recorded-to-sb'
-    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.memoryRecordedBridge)
-    destination: {
-      endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.memoryRecordedBridge }
-    }
-    filter: { includedEventTypes: ['memory.recorded'] }
-  }
-  // memory.flagged -> Owner review queue (direct)
-  {
-    name: 'memory-flagged-to-review'
-    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.memoryFlaggedReview)
-    destination: {
-      endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.memoryFlaggedReview }
-    }
-    filter: { includedEventTypes: ['memory.flagged'] }
-  }
-  // alias.requested -> Service Bus bridge (Guardian validation)
-  {
-    name: 'alias-requested-to-sb'
-    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.aliasRequestedBridge)
-    destination: {
-      endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.aliasRequestedBridge }
-    }
-    filter: { includedEventTypes: ['alias.requested'] }
-  }
-  // alias.updated -> Service Bus bridge (cache invalidation + Prompter confirm)
-  {
-    name: 'alias-updated-to-sb'
-    isEnabled: !empty(functionHandlerBaseUrl) && !empty(functionEndpoints.aliasUpdatedBridge)
-    destination: {
-      endpointType: 'WebHook'
-      properties: { endpointUrl: functionEndpoints.aliasUpdatedBridge }
-    }
-    filter: { includedEventTypes: ['alias.updated'] }
+resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-01-01' existing = {
+  parent: storage
+  name: 'default'
+}
+
+resource queues 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' existing = [
+  for queueName in eventGridQueueNames: {
+    parent: queueService
+    name: queueName
   }
 ]
 
-var enabledSubs = filter(subs, s => s.isEnabled)
+resource dlqContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' existing = if (!empty(deadLetterStorage.storageAccountId)) {
+  name: '${resolvedStorageAccountName}/default/${deadLetterStorage.containerName}'
+}
 
 // =====================================================================
 // Event Grid custom domain for app-level events
@@ -128,6 +131,9 @@ var enabledSubs = filter(subs, s => s.isEnabled)
 resource domain 'Microsoft.EventGrid/domains@2025-02-15' = {
   name: 'evg-${inputs.global.baseName}-${inputs.global.environment}'
   location: inputs.global.location
+  identity: {
+    type: 'SystemAssigned'
+  }
   tags: inputs.tags
   properties: {
     autoCreateTopicWithFirstSubscription: false
@@ -163,29 +169,87 @@ resource publisherRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   }
 ]
 
-resource eventSubs 'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15' = [
-  for sub in enabledSubs: {
-    parent: domain
-    name: sub.name
-    dependsOn: [domainTopics]
+resource queueSenderRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
+  for i in range(0, length(eventGridQueueNames)): {
+    scope: queues[i]
+    name: guid(queues[i].id, domain.id, storageQueueDataMessageSenderRoleId)
     properties: {
-      destination: sub.destination
-      filter: sub.filter
-      retryPolicy: sub.?retryPolicy ?? defaultRetryPolicy
-      deadLetterDestination: !empty(deadLetterStorage.storageAccountId)
-        ? {
-            endpointType: 'StorageBlob'
-            properties: {
-              resourceId: deadLetterStorage.storageAccountId
-              blobContainerName: deadLetterStorage.containerName
-            }
-          }
-        : {}
+      roleDefinitionId: subscriptionResourceId(
+        'Microsoft.Authorization/roleDefinitions',
+        storageQueueDataMessageSenderRoleId
+      )
+      principalId: domain.identity.principalId
+      principalType: 'ServicePrincipal'
     }
   }
 ]
 
+resource deadLetterRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deadLetterStorage.storageAccountId)) {
+  scope: dlqContainer
+  name: guid(dlqContainer.id, domain.id, storageBlobDataContributorRoleId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId(
+      'Microsoft.Authorization/roleDefinitions',
+      storageBlobDataContributorRoleId
+    )
+    principalId: domain.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// One independent Storage Queue subscription per consumed route. Group-level
+// retry/TTL is preserved; Event Grid roles are created before subscriptions.
+resource eventSubs 'Microsoft.EventGrid/domains/eventSubscriptions@2025-02-15' = [
+  for route in routes: {
+    parent: domain
+    name: route.name
+    dependsOn: [
+      domainTopics
+      queueSenderRoles
+      deadLetterRole
+    ]
+    properties: {
+      deliveryWithResourceIdentity: {
+        identity: {
+          type: 'SystemAssigned'
+        }
+        destination: {
+          endpointType: 'StorageQueue'
+          properties: {
+            resourceId: storageAccountId
+            queueName: route.queue
+          }
+        }
+      }
+      filter: {
+        includedEventTypes: [
+          route.eventType
+        ]
+      }
+      retryPolicy: defaultRetryPolicy
+      deadLetterWithResourceIdentity: !empty(deadLetterStorage.storageAccountId)
+        ? {
+            identity: {
+              type: 'SystemAssigned'
+            }
+            deadLetterDestination: {
+              endpointType: 'StorageBlob'
+              properties: {
+                resourceId: deadLetterStorage.storageAccountId
+                blobContainerName: deadLetterStorage.containerName
+              }
+            }
+          }
+        : null
+    }
+  }
+]
+
+output domainId string = domain.id
 output domainName string = domain.name
 output domainEndpoint string = domain.properties.endpoint
+output identityPrincipalId string = domain.identity.principalId
 output topicNames array = activeTopics
+output queueNames array = eventGridQueueNames
+output eventSubscriptionNames array = [for route in routes: route.name]
 output publisherRoleAssignments array = [for i in range(0, length(publisherPrincipalIds)): publisherRoles[i].id]

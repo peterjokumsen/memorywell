@@ -8,7 +8,6 @@ targetScope = 'resourceGroup'
 param inputs ResourceGroupInputs
 param storageAccountName string
 param deploymentContainerName string
-param serviceBusNamespace string
 param identityClientId string
 param identityId string
 param cosmosAccountEndpoint string
@@ -32,12 +31,6 @@ var baseAppSettings = [
   { name: 'CosmosDBConnection__credential', value: 'managedidentity' }
   { name: 'CosmosDBConnection__clientId', value: identityClientId }
   { name: 'CosmosDB_name', value: cosmosDatabase }
-  {
-    name: 'ServiceBusConnection__fullyQualifiedNamespace'
-    value: '${serviceBusNamespace}.servicebus.windows.net'
-  }
-  { name: 'ServiceBusConnection__credential', value: 'managedidentity' }
-  { name: 'ServiceBusConnection__clientId', value: identityClientId }
   { name: 'AZURE_CLIENT_ID', value: identityClientId }
   { name: 'OTEL_SERVICE_NAME', value: 'memorywell-functions' }
   { name: 'DEPLOYMENT_ENVIRONMENT', value: inputs.global.environment }
@@ -59,14 +52,41 @@ var appInsightsAppSettings = empty(appInsightsConnectionString)
   ? []
   : [{ name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }]
 
+var storageBlobDataOwnerId = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
+var storageTableDataContributorId = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
+var storageQueueDataContributorId = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
+var storageQueueDataMessageProcessorId = '8a0f0c08-91a1-4084-bc3d-661d67233fed'
+// Event Grid direct-delivery queues consumed by this Function App plus their
+// poison queues. Keep in sync with infra/modules/storage.bicep and
+// infra/modules/eventgrid.bicep.
+var consumedQueues = [
+  'cadence'
+  'transcription'
+  'memory-writer'
+  'memory-digest'
+  'guardian-review'
+  'owner-review'
+  'alias-requested'
+  'alias-updated'
+]
+var poisonQueues = [for queueName in consumedQueues: '${queueName}-poison']
+var storageQueueNames = concat(consumedQueues, poisonQueues)
 // Storage role assignments for the Function App's user-assigned identity.
 resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' existing = {
   name: storageAccountName
 }
 
-var storageBlobDataOwnerId = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
-var storageTableDataContributorId = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
-var storageQueueDataContributorId = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
+resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-01-01' existing = {
+  parent: storage
+  name: 'default'
+}
+
+resource queueResources 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' existing = [
+  for queueName in storageQueueNames: {
+    parent: queueService
+    name: queueName
+  }
+]
 
 resource blobDataOwner 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: storage
@@ -97,6 +117,24 @@ resource queueDataContributor 'Microsoft.Authorization/roleAssignments@2022-04-0
     principalType: 'ServicePrincipal'
   }
 }
+
+// Least-privilege message processor rights on exactly the consumed/poison
+// queues. The account-level queue contributor remains for Flex host storage
+// state (AzureWebJobsStorage managed-identity requirement).
+resource queueMessageProcessors 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
+  for i in range(0, length(storageQueueNames)): {
+    scope: queueResources[i]
+    name: guid(queueResources[i].id, identityId, storageQueueDataMessageProcessorId)
+    properties: {
+      roleDefinitionId: subscriptionResourceId(
+        'Microsoft.Authorization/roleDefinitions',
+        storageQueueDataMessageProcessorId
+      )
+      principalId: reference(identityId, '2024-11-30').principalId
+      principalType: 'ServicePrincipal'
+    }
+  }
+]
 
 resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
   name: planName
@@ -170,4 +208,3 @@ resource authSettings 'Microsoft.Web/sites/config@2023-12-01' = {
 
 output appName string = app.name
 output defaultHostname string = app.properties.defaultHostName
-output eventHandlerBaseUrl string = 'https://${app.properties.defaultHostName}/api/events'
