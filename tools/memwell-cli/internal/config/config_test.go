@@ -175,18 +175,34 @@ func TestCosmosModeConfig(t *testing.T) {
 }
 
 func TestRegistryConfig(t *testing.T) {
-	defaults := FromEnv("/repo", map[string]string{"BASE_NAME": "mw"})
-	if defaults.RegistryMode != DefaultRegistryMode || defaults.IsGHCR() {
+	defaults := FromEnv("/repo", map[string]string{
+		"BASE_NAME": "mw", "GITHUB_REPOSITORY": "Owner/Repo", "GHCR_TOKEN": "secret-token",
+	})
+	if defaults.RegistryMode != DefaultRegistryMode || !defaults.IsGHCR() || DefaultRegistryMode != RegistryModeGHCR {
 		t.Fatalf("defaults = %+v", defaults)
 	}
-	if got := defaults.RegistryLoginServer(); got != "acrmw.azurecr.io" {
+	if got := defaults.RegistryLoginServer(); got != "ghcr.io" {
 		t.Fatalf("RegistryLoginServer = %q", got)
 	}
-	if got := defaults.RegistryImagePrefix(); got != "acrmw.azurecr.io" {
+	if got := defaults.RegistryImagePrefix(); got != "ghcr.io/owner" {
 		t.Fatalf("RegistryImagePrefix = %q", got)
 	}
 	if err := defaults.ValidateRegistry(); err != nil {
 		t.Fatalf("default ValidateRegistry: %v", err)
+	}
+
+	acr := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "REGISTRY": RegistryModeACR})
+	if acr.IsGHCR() || acr.RegistryMode != RegistryModeACR {
+		t.Fatalf("acr = %+v", acr)
+	}
+	if got := acr.RegistryLoginServer(); got != "acrmw.azurecr.io" {
+		t.Fatalf("acr RegistryLoginServer = %q", got)
+	}
+	if got := acr.RegistryImagePrefix(); got != "acrmw.azurecr.io" {
+		t.Fatalf("acr RegistryImagePrefix = %q", got)
+	}
+	if err := acr.ValidateRegistry(); err != nil {
+		t.Fatalf("acr ValidateRegistry: %v", err)
 	}
 
 	ghcr := FromEnv("/repo", map[string]string{
@@ -221,6 +237,7 @@ func TestRegistryConfig(t *testing.T) {
 		wantErr string
 	}{
 		{name: "invalid mode", env: map[string]string{"REGISTRY": "magic"}, wantErr: "invalid REGISTRY"},
+		{name: "default missing owner", env: map[string]string{"BASE_NAME": "mw"}, wantErr: "GHCR_OWNER or GITHUB_REPOSITORY is required"},
 		{name: "missing owner", env: map[string]string{"REGISTRY": "ghcr"}, wantErr: "GHCR_OWNER or GITHUB_REPOSITORY is required"},
 		{name: "invalid owner", env: map[string]string{"REGISTRY": "ghcr", "GHCR_OWNER": "bad_owner"}, wantErr: "invalid GHCR owner"},
 	}

@@ -28,7 +28,7 @@ func newPublishOptions(t *testing.T, h func(az.Command) az.Result) (Options, *by
 	buf := &bytes.Buffer{}
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
 	cfg := config.FromEnv(t.TempDir(), map[string]string{
-		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub",
+		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub", "REGISTRY": config.RegistryModeACR,
 	})
 	return Options{
 		Config:   cfg,
@@ -250,7 +250,7 @@ func newGHCRPublishOptions(t *testing.T, h func(az.Command) az.Result) (Options,
 	opts, buf := newPublishOptions(t, h)
 	opts.Config = config.FromEnv(opts.Config.Root, map[string]string{
 		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub",
-		"REGISTRY": "ghcr", "GITHUB_REPOSITORY": "owner/repo", "GHCR_TOKEN": "super-secret-token",
+		"GITHUB_REPOSITORY": "owner/repo", "GHCR_TOKEN": "super-secret-token",
 	})
 	return opts, buf
 }

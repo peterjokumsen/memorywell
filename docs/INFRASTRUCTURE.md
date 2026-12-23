@@ -176,12 +176,16 @@ status.
 ## Cost guardrails and idle cost
 
 - The shared ACR (`acr<base>`, Basic SKU) carries a flat ~$5/month fee even
-  with no environment deployed. It is **optional** (`deployAcr` param on
-  `shared.bicep`, default `true`; provisioned `false` when `REGISTRY=ghcr`)
-  and teardownable via `teardown --shared`, so an idle (no-environment) state
-  can incur zero ACR cost. `publish containers` supports `REGISTRY=ghcr`
-  (`ghcr.io/<owner>/<image>`) with Key Vault-backed pull credentials; see
-  [`HOSTING.md`](HOSTING.md) for auth, hygiene and rollback.
+  with no environment deployed. It is **optional and not provisioned by
+  default** (`deployAcr` param on `shared.bicep`/`shared.bicepparam` default
+  `false`; GHCR is the default registry; shared provisioning passes
+  `DEPLOY_ACR=false` unless explicit `REGISTRY=acr` rollback is selected) and
+  teardownable via `teardown --shared`, so an idle (no-environment) state can
+  incur zero ACR cost. `publish containers` defaults to `REGISTRY=ghcr`
+  (`ghcr.io/<owner>/<image>`) with Key Vault-backed pull credentials; explicit
+  `REGISTRY=acr` preserves ACR publish/pull compatibility. See
+  [`HOSTING.md`](HOSTING.md) for auth, hygiene, rollback and owner-approved
+  retirement of existing ACR resources.
 - Postgres Flexible Server (B1ms) is retained for the built-in pooler. New
   defaults provision no Service Bus namespace (direct Event Grid → Storage
   Queue delivery replaces the Standard base fee); existing live namespaces are

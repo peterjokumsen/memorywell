@@ -124,6 +124,7 @@ func newProvisionOptions(t *testing.T) (Options, *bytes.Buffer, *recorder) {
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
 	cfg := config.FromEnv(t.TempDir(), map[string]string{
 		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "LOCATION": "westeurope", "SUBSCRIPTION_ID": "sub",
+		"REGISTRY": config.RegistryModeACR,
 	})
 	cfg.CacheDir = t.TempDir()
 	rec := &recorder{}
@@ -415,6 +416,41 @@ func TestProvisionSharedIgnoreCacheStillPassesDerivedEnv(t *testing.T) {
 	}
 }
 
+func TestProvisionSharedUsesGHCRWithoutAcrByDefault(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	root, cacheDir := opts.Config.Root, opts.Config.CacheDir
+	opts.Config = config.FromEnv(root, map[string]string{
+		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "LOCATION": "westeurope", "SUBSCRIPTION_ID": "sub",
+		"GITHUB_REPOSITORY": "owner/repo", "GHCR_TOKEN": "secret-token",
+	})
+	opts.Config.CacheDir = cacheDir
+	if code := ProvisionShared(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d", len(rec.deployments))
+	}
+	if !containsValue(rec.deployments[0].Env, "DEPLOY_ACR=false") {
+		t.Fatalf("default registry must not provision ACR: env = %v", rec.deployments[0].Env)
+	}
+}
+
+func TestPreflightRequiresGHCRTokenWhenGHCRIsDefault(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	root, cacheDir := opts.Config.Root, opts.Config.CacheDir
+	opts.Config = config.FromEnv(root, map[string]string{
+		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "LOCATION": "westeurope", "SUBSCRIPTION_ID": "sub",
+		"GITHUB_REPOSITORY": "owner/repo",
+	})
+	opts.Config.CacheDir = cacheDir
+	if code := Preflight(context.Background(), &opts, "all"); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if !strings.Contains(buf.String(), "GHCR_TOKEN or GITHUB_TOKEN is required") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
 func TestProvisionSharedGHCRDisablesAcr(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
 	opts.Config.RegistryMode = "ghcr"
@@ -440,7 +476,8 @@ func TestProvisionSharedGHCRDisablesAcr(t *testing.T) {
 
 func TestProvisionDatabasesPassesGHCRSecret(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
-	opts.Config.RegistryMode = "ghcr"
+	// Empty RegistryMode exercises the default GHCR selection.
+	opts.Config.RegistryMode = ""
 	opts.Config.GitHubOwner = "owner"
 	opts.Config.GHCRToken = "secret"
 	opts.Config.CosmosMode = "serverless"
