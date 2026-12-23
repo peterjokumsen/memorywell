@@ -121,6 +121,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("scope-mode:", ci_image_job)
         self.assertIn("uses: ./.github/actions/build-workspace-image", validate_text)
         self.assertIn("uses: ./.github/actions/build-workspace-image", image_text)
+        self.assertIn("environment: ghcr-read", validate_text)
+        self.assertIn("environment: ghcr-main", image_text)
         self.assertIn("push: false", action_text)
         self.assertIn("smoke-test.sh", action_text)
         self.assertIn("workspace-image-pr-", validate_text)

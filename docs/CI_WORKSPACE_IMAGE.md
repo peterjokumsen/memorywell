@@ -67,7 +67,13 @@ virtual environment, Bicep, Functions Core Tools, Azure CLI, GitHub CLI,
 ShellCheck (including this script), git, curl, jq, bash syntax, non-root user
 and writable `/workspace`.
 
-## Image cache trust boundaries
+## Environment and cache trust boundaries
+
+- Candidate validation runs in the unprotected `ghcr-read` GitHub environment
+  and never logs in, pushes, or updates repository variables.
+- Trusted main publishing runs in the branch-restricted `ghcr-main` GitHub
+  environment; only that job receives `packages: write` and release app
+  credentials.
 
 Docker BuildKit cache uses GitHub Actions cache scopes with separate trust
 boundaries:

@@ -22,6 +22,7 @@ permissions:
 jobs:
   validate:
     name: Validate CI image
+    environment: ghcr-read
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
