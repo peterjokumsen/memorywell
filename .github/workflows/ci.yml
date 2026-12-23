@@ -816,9 +816,8 @@ jobs:
   workspace-image:
     name: Workspace image
     needs: [validate]
-    uses: ./.github/workflows/workspace-image.yml
+    uses: ./.github/workflows/workspace-image-validate.yml
     with:
-      mode: validate
       scope-mode: ${{ needs.validate.outputs.scope_mode }}
       scope-base: ${{ needs.validate.outputs.scope_base }}
       scope-head: ${{ needs.validate.outputs.scope_head }}

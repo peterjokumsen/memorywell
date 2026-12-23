@@ -29,6 +29,7 @@ class WorkflowContractTests(unittest.TestCase):
                 "publish-pr-screenshot-report.yml",
                 "release.yml",
                 "teardown.yml",
+                "workspace-image-validate.yml",
                 "workspace-image.yml",
             ],
         )
@@ -58,12 +59,18 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(text.count("runs-on:"), text.count("container:"), name)
 
     def test_ci_and_action_use_ci_cli(self):
-        for path in [CI, NX_ACTION, WORKFLOWS / "release.yml", WORKFLOWS / "workspace-image.yml"]:
+        for path in [
+            CI,
+            NX_ACTION,
+            WORKFLOWS / "release.yml",
+            WORKFLOWS / "workspace-image.yml",
+            WORKFLOWS / "workspace-image-validate.yml",
+        ]:
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(".github/scripts", text)
         ci_text = CI.read_text(encoding="utf-8")
         self.assertIn("./tools/shims/ci_resolve-scope", ci_text)
-        self.assertIn("./tools/shims/ci_image-scope", (WORKFLOWS / "workspace-image.yml").read_text(encoding="utf-8"))
+        self.assertIn("./tools/shims/ci_image-scope", (WORKFLOWS / "workspace-image-validate.yml").read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_verify-sonar-gate", ci_text)
         self.assertIn("coverage==7.18.0", ci_text)
         self.assertIn("./tools/shims/ci_resolve-scope", NX_ACTION.read_text(encoding="utf-8"))
@@ -98,25 +105,28 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_workspace_image_candidate_validation_and_trusted_publish(self):
         image_text = (WORKFLOWS / "workspace-image.yml").read_text(encoding="utf-8")
+        validate_text = (WORKFLOWS / "workspace-image-validate.yml").read_text(encoding="utf-8")
         ci_text = CI.read_text(encoding="utf-8")
         action_text = (
             ROOT / ".github" / "actions" / "build-workspace-image" / "action.yml"
         ).read_text(encoding="utf-8")
-        self.assertNotIn("\n  pull_request:", image_text)
-        self.assertIn("workflow_call:", image_text)
-        self.assertIn("uses: ./.github/workflows/workspace-image.yml", ci_text)
-        self.assertIn("mode: validate", ci_text)
+        for text in (image_text, validate_text):
+            self.assertNotIn("\n  pull_request:", text)
+        self.assertIn("workflow_call:", validate_text)
+        self.assertNotIn("packages: write", validate_text)
+        self.assertNotIn("RELEASE_APP", validate_text)
+        self.assertIn("uses: ./.github/workflows/workspace-image-validate.yml", ci_text)
+        self.assertIn("uses: ./.github/actions/build-workspace-image", validate_text)
         self.assertIn("uses: ./.github/actions/build-workspace-image", image_text)
-        self.assertEqual(image_text.count("uses: ./.github/actions/build-workspace-image"), 2)
         self.assertIn("push: false", action_text)
         self.assertIn("smoke-test.sh", action_text)
-        self.assertIn("cache-to: gha", image_text.replace("type=gha", "cache-to: gha"))
-        self.assertIn("workspace-image-pr-", image_text)
+        self.assertIn("workspace-image-pr-", validate_text)
+        self.assertIn("workspace-image-main", validate_text)
         self.assertIn("workspace-image-main", image_text)
         self.assertIn("packages: write", image_text)
         self.assertIn("push_with_retry", image_text)
         self.assertIn("gh variable set WORKSPACE_IMAGE", image_text)
-        self.assertIn("Record explicit workspace image no-op", image_text)
+        self.assertIn("Record explicit workspace image no-op", validate_text)
 
     def test_all_workflow_actions_are_pinned(self):
         for path in WORKFLOWS.glob("*.yml"):
