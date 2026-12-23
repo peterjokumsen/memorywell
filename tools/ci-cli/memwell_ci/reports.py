@@ -1,0 +1,3485 @@
+"""Versioned, machine-readable CI reporting contract and aggregation.
+
+Contract v1 has two kinds:
+- ``ci-producer-report``: written by each CI job from real step/tool evidence.
+- ``ci-workflow-report``: aggregated from validated producer reports by the
+  always-evaluated ``required`` job.
+
+Reporting is informational for optional metrics and never changes a task,
+job or gate result. The ``required`` job remains the authoritative merge gate;
+SonarCloud's exact quality-gate verification is unchanged. See
+``docs/CI_REPORTING.md`` for fields, units, provenance and unavailable states.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import glob
+import json
+import os
+import re
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from . import evidence
+from .validation import ValidationError, sanitize_text
+
+SCHEMA_VERSION = 1
+PRODUCER_KIND = "ci-producer-report"
+WORKFLOW_KIND = "ci-workflow-report"
+
+PRODUCERS = ("validate", "web-e2e", "bff-e2e", "sonar", "ci-image", "required")
+PRODUCER_LABELS = {
+    "validate": "Validate Nx workspace",
+    "web-e2e": "E2E (web)",
+    "bff-e2e": "E2E (BFF)",
+    "sonar": "SonarCloud analysis",
+    "ci-image": "CI image validation",
+    "required": "Required",
+}
+
+GLOBAL_STATUSES = {
+    "success",
+    "failure",
+    "cancelled",
+    "skipped",
+    "not-run",
+    "not-applicable",
+    "blocked",
+    "unavailable",
+    "unknown",
+}
+CHECK_STATUSES = {
+    "success",
+    "failure",
+    "cancelled",
+    "skipped",
+    "not-run",
+    "not-applicable",
+    "blocked",
+    "unavailable",
+    "unknown",
+}
+TASK_STATUSES = {"success", "failure", "skipped", "cancelled", "unknown"}
+CACHE_STATES = {
+    "local-hit",
+    "remote-hit",
+    "miss",
+    "non-cacheable",
+    "none",
+    "unknown",
+}
+EXECUTION_MODES = {
+    "local",
+    "distributed",
+    "local-fallback",
+    "no-cloud",
+    "cache-only",
+    "no-op",
+    "unknown",
+}
+TEST_STATUSES = {
+    "passed",
+    "failed",
+    "empty",
+    "not-run",
+    "not-collected",
+    "unavailable",
+    "invalid",
+    "unknown",
+}
+COVERAGE_GROUP_STATUSES = {"available", "unavailable", "invalid", "not-applicable"}
+BASELINE_STATUSES = {
+    "valid",
+    "available",
+    "unavailable",
+    "awaiting-baseline",
+    "incompatible",
+    "invalid",
+    "unknown",
+}
+COMPARISON_STATUSES = {
+    "compared",
+    "failed",
+    "not-run",
+    "awaiting-baseline",
+    "unavailable",
+    "invalid",
+    "unknown",
+}
+CAPTURE_STATUSES = {"succeeded", "failed", "not-run", "invalid", "unknown"}
+CLOUD_STATES = {
+    "enabled",
+    "disabled",
+    "bypassed",
+    "auth-failed",
+    "quota-exhausted",
+    "cloud-outage",
+    "outage",
+    "worker-startup-failed",
+    "unavailable",
+    "unknown",
+}
+EVENTS = {
+    "push",
+    "pull_request",
+    "merge_group",
+    "workflow_dispatch",
+    "schedule",
+    "unknown",
+}
+SEVERITIES = {"error", "warning", "info"}
+LINK_KINDS = {"run", "job", "artifact", "cloud", "report", "docs", "check", "pages"}
+MAX_CHECKS = 100
+MAX_LINKS = 100
+MAX_DIAGNOSTICS = 100
+MAX_TESTS = 100
+MAX_INVOCATIONS = 20
+MAX_PRODUCERS = 20
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+URL_RE = re.compile(r"^https?://[^\s<>\"']+$")
+DURATION_RE = re.compile(r"^\d+(?:\.\d+)?$")
+MAX_TEXT = 20000
+COLLECTED_BY = "tools/ci-cli memwell_ci.reports v1"
+WORKFLOW_RUN_LABEL = "Workflow run"
+
+
+def utc_now() -> str:
+    return (
+        dt.datetime.now(dt.timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
+def _s(value: Any, max_chars: int = 500) -> str:
+    return sanitize_text(str(value if value is not None else ""), max_chars)
+
+
+def _env(env: dict[str, str], name: str, default: str = "") -> str:
+    return str(env.get(name, default) or "").strip()
+
+
+def _parse_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if not text or not DURATION_RE.match(text):
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _outcome_status(value: str) -> str:
+    mapping = {
+        "success": "success",
+        "failure": "failure",
+        "cancelled": "cancelled",
+        "skipped": "skipped",
+        "neutral": "not-applicable",
+    }
+    return mapping.get((value or "").strip().lower(), "unknown")
+
+
+def _result_status(value: str) -> str:
+    mapping = {
+        "success": "success",
+        "failure": "failure",
+        "cancelled": "cancelled",
+        "skipped": "skipped",
+        "timed_out": "failure",
+    }
+    return mapping.get((value or "").strip().lower(), "unknown")
+
+
+def _valid_url(value: str) -> bool:
+    if not value or len(value) > 2000 or not URL_RE.match(value):
+        return False
+    parsed = urllib.parse.urlparse(value)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def _link(label: str, url: str, kind: str) -> dict[str, str] | None:
+    cleaned = _s(url, 2000)
+    if not _valid_url(cleaned):
+        return None
+    clean_kind = kind if kind in LINK_KINDS else "report"
+    return {"label": _s(label, 200), "url": cleaned, "kind": clean_kind}
+
+
+def _safe_links(links: Iterable[dict[str, str] | None]) -> list[dict[str, str]]:
+    result: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in links:
+        if not item:
+            continue
+        key = (item["label"], item["url"])
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+        if len(result) >= MAX_LINKS:
+            break
+    return result
+
+
+def _diagnostic(
+    severity: str, code: str, message: str, *, check_id: str | None = None, url: str | None = None
+) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "severity": severity if severity in SEVERITIES else "info",
+        "code": _s(code, 100),
+        "message": _s(message, 1000),
+    }
+    if check_id:
+        record["checkId"] = _s(check_id, 100)
+    if url and _valid_url(_s(url, 2000)):
+        record["url"] = _s(url, 2000)
+    return record
+
+
+def _clean_diagnostic_item(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict):
+        return None
+    cleaned = _diagnostic(
+        str(item.get("severity") or "info"),
+        str(item.get("code") or "diagnostic"),
+        str(item.get("message") or ""),
+        check_id=str(item.get("checkId") or "") or None,
+        url=str(item.get("url") or "") or None,
+    )
+    if not cleaned["message"]:
+        return None
+    return cleaned
+
+
+def _dedupe_diagnostics(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    order = {"error": 0, "warning": 1, "info": 2}
+    sorted_items = sorted(
+        items, key=lambda value: order.get(str(value.get("severity")), 9)
+    )
+    result: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for item in sorted_items:
+        cleaned = _clean_diagnostic_item(item)
+        if cleaned is None:
+            continue
+        key = (cleaned["severity"], cleaned["code"], cleaned["message"])
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(cleaned)
+        if len(result) >= MAX_DIAGNOSTICS:
+            break
+    return result
+
+
+def _check(
+    check_id: str,
+    label: str,
+    required: bool,
+    outcome: str,
+    *,
+    reason: str | None = None,
+    duration_seconds: float | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": _s(check_id, 100),
+        "label": _s(label, 200),
+        "required": bool(required),
+        "status": _outcome_status(outcome),
+        "durationSeconds": duration_seconds,
+        "reason": _s(reason, 500) if reason else None,
+    }
+
+
+def _env_check(
+    env: dict[str, str],
+    check_id: str,
+    label: str,
+    env_name: str,
+    *,
+    required: bool = True,
+    not_applicable_reason_env: str | None = None,
+) -> dict[str, Any] | None:
+    if env_name not in env:
+        return None
+    outcome = _env(env, env_name)
+    reason = None
+    if outcome == "skipped" and not_applicable_reason_env:
+        reason = _env(env, not_applicable_reason_env)
+    item = _check(check_id, label, required, outcome, reason=reason)
+    if outcome == "skipped" and reason:
+        item["status"] = "not-applicable"
+    elif outcome == "skipped":
+        item["reason"] = "Skipped before completion (condition or upstream step failure)."
+    return item
+
+
+def _event_name(env: dict[str, str]) -> str:
+    event = _env(env, "RUN_EVENT") or _env(env, "GITHUB_EVENT_NAME") or "unknown"
+    return event if event in EVENTS else "unknown"
+
+
+def _run_candidate(env: dict[str, str]) -> dict[str, Any]:
+    sha = _env(env, "CANDIDATE_SHA") or _env(env, "GITHUB_SHA")
+    ref = (
+        _env(env, "CANDIDATE_REF")
+        or _env(env, "GITHUB_HEAD_REF")
+        or _env(env, "GITHUB_REF_NAME")
+    )
+    base_ref = _env(env, "BASE_REF") or _env(env, "GITHUB_BASE_REF")
+    base_sha = _env(env, "BASE_SHA")
+    pr_number = _parse_int(_env(env, "PR_NUMBER"))
+    return {
+        "sha": sha,
+        "ref": _s(ref, 200),
+        "baseRef": _s(base_ref, 200),
+        "baseSha": _s(base_sha, 40),
+        "pullRequest": pr_number if pr_number > 0 else None,
+    }
+
+
+def _run_context(env: dict[str, str]) -> dict[str, Any]:
+    repository = _env(env, "RUN_REPOSITORY") or _env(env, "GITHUB_REPOSITORY") or "unknown/unknown"
+    run_id = _parse_int(_env(env, "RUN_ID") or _env(env, "GITHUB_RUN_ID"))
+    run_attempt = _parse_int(_env(env, "RUN_ATTEMPT") or _env(env, "GITHUB_RUN_ATTEMPT"), 1)
+    server = _env(env, "GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    run_url = _env(env, "RUN_URL")
+    if not run_url and run_id:
+        run_url = f"{server}/{repository}/actions/runs/{run_id}"
+    return {
+        "repository": _s(repository, 200),
+        "workflow": _s(_env(env, "RUN_WORKFLOW") or "ci", 100),
+        "runId": run_id,
+        "runAttempt": run_attempt if run_attempt >= 1 else 1,
+        "event": _event_name(env),
+        "url": _s(run_url, 2000),
+        "candidate": _run_candidate(env),
+    }
+
+
+def _scope_from_env(env: dict[str, str]) -> dict[str, Any] | None:
+    if "SCOPE_MODE" not in env:
+        return None
+    mode = _env(env, "SCOPE_MODE") or "unknown"
+    validation_mode = _env(env, "VALIDATION_MODE") or mode
+    if mode not in {"affected", "full", "unknown"}:
+        mode = "unknown"
+    if validation_mode not in {"affected", "full", "unknown"}:
+        validation_mode = "unknown"
+    return {
+        "mode": mode,
+        "reason": _s(_env(env, "SCOPE_REASON"), 200),
+        "validationMode": validation_mode,
+        "validationReason": _s(_env(env, "VALIDATION_REASON"), 200),
+        "base": _s(_env(env, "SCOPE_BASE"), 40),
+        "head": _s(_env(env, "SCOPE_HEAD"), 40),
+        "incrementalBase": _s(_env(env, "SCOPE_INCREMENTAL_BASE"), 40),
+        "cumulativeBase": _s(_env(env, "SCOPE_CUMULATIVE_BASE"), 40),
+    }
+
+
+def _derive_producer_status(statuses: list[str]) -> str:
+    for state in ("failure", "cancelled", "blocked"):
+        if state in statuses:
+            return state
+    for item in statuses:
+        if item in {"unknown", "unavailable"}:
+            return "unknown"
+    return "success" if statuses else "unknown"
+
+
+def _producer_status(env: dict[str, str], checks: list[dict[str, Any]]) -> str:
+    direct = {
+        "success": "success",
+        "failure": "failure",
+        "cancelled": "cancelled",
+        "skipped": "skipped",
+    }
+    job_status = _env(env, "JOB_STATUS").lower()
+    if job_status in direct:
+        return direct[job_status]
+    statuses = [item["status"] for item in checks if item.get("required")]
+    return _derive_producer_status(statuses)
+
+
+def _check_outcome(env: dict[str, str], key: str, exit_file: Path | None = None) -> int | None:
+    if exit_file is not None and exit_file.is_file():
+        value = _parse_int(exit_file.read_text(encoding="utf-8", errors="replace").strip(), -1)
+        if value >= 0:
+            return value
+    outcome = _env(env, key)
+    if outcome == "success":
+        return 0
+    if outcome == "failure":
+        return 1
+    return None
+
+
+def _credits_evidence(
+    cloud_state: str, execution_mode: str, resource_status: str
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "status": "unavailable",
+        "measured": None,
+        "reason": "Nx Cloud credit usage is owner billing data; CI tokens do not expose a reliable measured balance.",
+        "estimate": None,
+    }
+    if cloud_state == "enabled" and execution_mode not in {"no-cloud", "local-fallback"}:
+        if execution_mode == "distributed":
+            estimate = None
+            basis = "Published BYO CI pricing (2026-12-23) includes 500 per CIPE plus worker-minute and resource-report rates; worker minutes are measured separately when available."
+        else:
+            estimate = {
+                "credits": 510,
+                "kind": "estimate",
+                "basis": "Published BYO CI pricing (2026-12-23): 500 credits per CI pipeline execution + 10 credits per non-distributed resource report on the same machine.",
+                "components": [
+                    {"name": "ci-pipeline-execution", "credits": 500},
+                    {"name": "non-distributed-resource-report", "credits": 10},
+                ],
+                "excludes": "Other CI runs, provisioning/idle/shutdown and any unmeasured usage.",
+            }
+            basis = estimate["basis"]
+        if estimate is not None:
+            result["estimate"] = estimate
+        result["estimateBasis"] = basis
+    else:
+        result["estimateBasis"] = "No credit estimate issued because Cloud execution/resource reporting is disabled, bypassed or unavailable for this invocation."
+    if resource_status == "available":
+        result["resourceReportCharged"] = (
+            "estimated" if cloud_state == "enabled" else "unknown"
+        )
+    return result
+
+
+TASK_STATUS_AGG_KEYS = {
+    "success": "passed",
+    "failure": "failed",
+    "skipped": "skipped",
+    "cancelled": "cancelled",
+}
+TASK_CACHE_AGG_KEYS = {
+    "local-hit": "localCacheHits",
+    "remote-hit": "remoteCacheHits",
+    "miss": "cacheMisses",
+    "non-cacheable": "nonCacheable",
+    "unknown": "unknownCache",
+}
+
+
+def _empty_nx_totals() -> dict[str, Any]:
+    return {
+        "invocations": 0,
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "unknown": 0,
+        "localCacheHits": 0,
+        "remoteCacheHits": 0,
+        "cacheMisses": 0,
+        "nonCacheable": 0,
+        "unknownCache": 0,
+        "cacheableObserved": 0,
+        "cacheHitRatePercent": None,
+        "cacheHitRateDenominator": "cacheableObserved (localCacheHits + remoteCacheHits + cacheMisses)",
+        "tasksTruncated": False,
+        "incompatibleData": False,
+        "availableInvocations": 0,
+        "unavailableInvocations": 0,
+        "incompleteInvocations": 0,
+        "tasksAvailable": False,
+    }
+
+
+def _unique_invocations(invocations: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], int]:
+    unique: dict[str, dict[str, Any]] = {}
+    invalid = 0
+    for index, invocation in enumerate(invocations):
+        if not isinstance(invocation, dict):
+            invalid += 1
+            continue
+        invocation_id = str(invocation.get("id") or f"invocation-{index}")
+        if invocation_id in unique:
+            if unique[invocation_id] != invocation:
+                invalid += 1
+            continue
+        unique[invocation_id] = invocation
+    return unique, invalid
+
+
+def _new_breakdown(key_name: str, key: str) -> dict[str, Any]:
+    return {
+        key_name: key,
+        "tasks": 0,
+        "failed": 0,
+        "cacheHits": 0,
+        "cacheMisses": 0,
+    }
+
+
+def _breakdown_entry(
+    mapping: dict[str, dict[str, Any]], key_name: str, key: str
+) -> dict[str, Any]:
+    entry = mapping.get(key)
+    if entry is None:
+        entry = _new_breakdown(key_name, key)
+        mapping[key] = entry
+    return entry
+
+
+def _update_breakdown_entry(
+    entry: dict[str, Any], status: str, cache: str
+) -> None:
+    entry["tasks"] += 1
+    if status == "failure":
+        entry["failed"] += 1
+    if cache in {"local-hit", "remote-hit"}:
+        entry["cacheHits"] += 1
+    elif cache == "miss":
+        entry["cacheMisses"] += 1
+
+
+def _record_task_breakdowns(
+    state: dict[str, Any], project: str, target: str, status: str, cache: str
+) -> None:
+    project_entry = _breakdown_entry(state["byProject"], "project", project)
+    target_entry = _breakdown_entry(state["byTarget"], "target", target)
+    _update_breakdown_entry(project_entry, status, cache)
+    _update_breakdown_entry(target_entry, status, cache)
+
+
+def _record_task_detail(
+    state: dict[str, Any],
+    task: dict[str, Any],
+    project: str,
+    target: str,
+    status: str,
+    duration: float | None,
+) -> None:
+    task_id = str(task.get("id") or "")
+    if status == "failure":
+        state["failed"].append(
+            {
+                "id": task_id,
+                "project": project,
+                "target": target,
+                "status": status,
+                "durationSeconds": duration,
+            }
+        )
+    if duration is not None:
+        state["slowest"].append(
+            {
+                "id": task_id,
+                "project": project,
+                "target": target,
+                "durationSeconds": duration,
+            }
+        )
+
+
+def _record_aggregate_task(state: dict[str, Any], task: Any) -> None:
+    if not isinstance(task, dict):
+        state["invalid"] += 1
+        return
+    project = str(task.get("project") or "unknown")
+    target = str(task.get("target") or "unknown")
+    status = str(task.get("status") or "unknown")
+    cache = str(task.get("cache") or "unknown")
+    duration = _parse_float(task.get("durationSeconds"))
+    totals = state["totals"]
+    totals["total"] += 1
+    totals[TASK_STATUS_AGG_KEYS.get(status, "unknown")] += 1
+    cache_key = TASK_CACHE_AGG_KEYS.get(cache)
+    if cache_key:
+        totals[cache_key] += 1
+    _record_task_breakdowns(state, project, target, status, cache)
+    _record_task_detail(state, task, project, target, status, duration)
+
+
+def _aggregate_invocation(state: dict[str, Any], invocation: dict[str, Any]) -> None:
+    totals = state["totals"]
+    tasks = invocation.get("tasks")
+    if invocation.get("available") is False or not isinstance(tasks, list):
+        totals["unavailableInvocations"] += 1
+        totals["incompatibleData"] = True
+        return
+    totals["availableInvocations"] += 1
+    if invocation.get("metadataComplete") is False:
+        totals["incompleteInvocations"] += 1
+        totals["incompatibleData"] = True
+    summary = invocation.get("summary")
+    if isinstance(summary, dict) and summary.get("tasksTruncated"):
+        totals["tasksTruncated"] = True
+    for task in tasks:
+        _record_aggregate_task(state, task)
+
+
+def _finalize_nx_aggregate(state: dict[str, Any]) -> dict[str, Any]:
+    totals = state["totals"]
+    denominator = totals["localCacheHits"] + totals["remoteCacheHits"] + totals["cacheMisses"]
+    totals["cacheableObserved"] = denominator
+    if denominator > 0:
+        hits = totals["localCacheHits"] + totals["remoteCacheHits"]
+        totals["cacheHitRatePercent"] = round(hits / denominator * 100, 2)
+    slowest = sorted(
+        state["slowest"], key=lambda item: item["durationSeconds"], reverse=True
+    )[:10]
+    by_project = sorted(
+        state["byProject"].values(), key=lambda item: (-item["tasks"], item["project"])
+    )[:100]
+    by_target = sorted(
+        state["byTarget"].values(), key=lambda item: (-item["tasks"], item["target"])
+    )[:50]
+    aggregate = {
+        **totals,
+        "tasksAvailable": totals["availableInvocations"] > 0,
+        "invalidTaskEntries": state["invalid"],
+        "slowestTasks": slowest,
+        "failedTasks": state["failed"][:50],
+        "byProject": by_project,
+        "byTarget": by_target,
+    }
+    if totals["availableInvocations"] == 0 and totals["unavailableInvocations"] > 0:
+        for key in NX_COUNT_FIELDS:
+            aggregate[key] = None
+        aggregate["cacheHitRatePercent"] = None
+    return aggregate
+
+
+def aggregate_nx_invocations(invocations: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate compatible invocations without double-counting invocation IDs."""
+    unique, invalid = _unique_invocations(invocations)
+    totals = _empty_nx_totals()
+    totals["invocations"] = len(unique)
+    state: dict[str, Any] = {
+        "totals": totals,
+        "byProject": {},
+        "byTarget": {},
+        "slowest": [],
+        "failed": [],
+        "invalid": invalid,
+    }
+    for invocation in unique.values():
+        _aggregate_invocation(state, invocation)
+    return _finalize_nx_aggregate(state)
+
+
+def _nx_cloud_state(
+    env: dict[str, str], log_text: str
+) -> dict[str, Any]:
+    if _env(env, "NX_NO_CLOUD").lower() == "true":
+        return {
+            "state": "disabled",
+            "reason": "NX_NO_CLOUD=true (fork, no-cloud mode or local fallback).",
+        }
+    if _env(env, "FRESH_VALIDATION").lower() == "true":
+        return {
+            "state": "bypassed",
+            "reason": "Fresh validation uses --skip-nx-cache, which bypasses Nx Cloud for the invocation.",
+        }
+    token_present = bool(_env(env, "NX_CLOUD_ACCESS_TOKEN") or _env(env, "NX_CLOUD_AUTH_TOKEN"))
+    if not token_present:
+        return {
+            "state": "unavailable",
+            "reason": "No Nx Cloud access token was available to this job.",
+        }
+    error_state = evidence.classify_cloud_error(log_text)
+    if error_state:
+        return {
+            "state": error_state,
+            "reason": {
+                "auth-failed": "Nx Cloud rejected authentication/authorization.",
+                "quota-exhausted": "Nx Cloud reported quota/credit exhaustion.",
+                "cloud-outage": "Nx Cloud was unreachable or returned an infrastructure error.",
+                "worker-startup-failed": "Nx Cloud worker startup failed.",
+            }.get(error_state, "Nx Cloud returned an error."),
+        }
+    match = re.search(r"https?://cloud\.nx\.app/cipes/[A-Za-z0-9-]+", log_text or "")
+    result: dict[str, Any] = {
+        "state": "enabled",
+        "reason": "Nx Cloud invocation used workspace credentials.",
+    }
+    if match:
+        result["runUrl"] = match.group(0)
+    else:
+        result["reason"] = "Nx Cloud invocation used workspace credentials; CIPE link was not captured."
+    return result
+
+
+def _default_execution_reason(env: dict[str, str]) -> str:
+    if _env(env, "FRESH_VALIDATION").lower() == "true":
+        return "Fresh validation bypasses Nx cache."
+    if _env(env, "NX_NO_CLOUD").lower() == "true":
+        return "No-cloud local execution."
+    return "Non-distributed local Nx execution."
+
+
+def _read_report_text(path: Path, limit: int) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[:limit]
+    except OSError:
+        return ""
+
+
+def _scope_or_default(env: dict[str, str]) -> dict[str, Any]:
+    scope = _scope_from_env(env)
+    if scope is not None:
+        return scope
+    return {
+        "mode": "unknown",
+        "reason": "scope unavailable",
+        "validationMode": "unknown",
+        "validationReason": "scope unavailable",
+        "base": "",
+        "head": _env(env, "CANDIDATE_SHA"),
+        "incrementalBase": "",
+        "cumulativeBase": "",
+    }
+
+
+def _validate_execution(env: dict[str, str]) -> tuple[str, str]:
+    execution_mode = _env(env, "NX_EXECUTION_MODE") or "local"
+    if execution_mode not in EXECUTION_MODES:
+        execution_mode = "unknown"
+    reason = _env(env, "NX_EXECUTION_REASON") or _default_execution_reason(env)
+    return execution_mode, reason
+
+
+def _validate_invocation_command(env: dict[str, str], scope: dict[str, Any]) -> str:
+    command = _env(env, "NX_COMMAND")
+    if command:
+        return command
+    mode = "run-many" if scope["validationMode"] == "full" else "affected"
+    parallel = _env(env, "NX_PARALLEL", "2")
+    return f"nx {mode} -t lint build test:coverage --parallel={parallel}"
+
+
+def _validate_invocation(
+    report_dir: Path, env: dict[str, str], scope: dict[str, Any], auto_discover_nx: bool
+) -> dict[str, Any]:
+    execution_mode, _ = _validate_execution(env)
+    log_path = report_dir / "nx-output.log"
+    return evidence.collect_nx_invocation(
+        report_dir,
+        evidence.load_cacheability(Path.cwd()),
+        invocation_id="nx-validation",
+        command=_validate_invocation_command(env, scope),
+        exit_code=_check_outcome(env, "NX_OUTCOME", report_dir / "nx-exit-code.txt"),
+        scope=scope["validationMode"],
+        mode=execution_mode,
+        log_path=log_path,
+        auto_discover=auto_discover_nx,
+    )
+
+
+def _resource_unavailable(execution_mode: str, cloud_state: str) -> bool:
+    if execution_mode in {"no-cloud", "local-fallback"}:
+        return True
+    unavailable_states = {
+        "disabled",
+        "bypassed",
+        "unavailable",
+        "auth-failed",
+        "quota-exhausted",
+        "cloud-outage",
+        "outage",
+        "worker-startup-failed",
+    }
+    return cloud_state in unavailable_states
+
+
+def _validate_resource(
+    env: dict[str, str],
+    report_dir: Path,
+    log_text: str,
+    execution_mode: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    cloud = _nx_cloud_state(env, log_text)
+    resource = evidence.parse_resource_metrics(report_dir / "nx-metrics")
+    if _resource_unavailable(execution_mode, cloud["state"]):
+        resource = {
+            "status": "unavailable",
+            "source": "nx-cloud-local-metrics",
+            "reason": (
+                "Resource usage collection is unavailable because this invocation ran without Nx Cloud "
+                f"({cloud['state']})."
+            ),
+        }
+    resource["mode"] = "distributed" if execution_mode == "distributed" else "non-distributed"
+    if cloud.get("runUrl"):
+        resource["runUrl"] = cloud["runUrl"]
+    resource["credits"] = _credits_evidence(cloud["state"], execution_mode, resource["status"])
+    return cloud, resource
+
+
+def _validate_nx_evidence(
+    env: dict[str, str],
+    execution_mode: str,
+    execution_reason: str,
+    cloud: dict[str, Any],
+    invocation: dict[str, Any],
+    aggregate: dict[str, Any],
+    resource: dict[str, Any],
+) -> dict[str, Any]:
+    nx_evidence: dict[str, Any] = {
+        "executionMode": execution_mode,
+        "executionReason": _s(execution_reason, 500),
+        "cloud": cloud,
+        "invocations": [invocation],
+        "aggregate": aggregate,
+        "resourceUsage": resource,
+    }
+    if execution_mode == "local-fallback":
+        nx_evidence["fallback"] = {
+            "attempted": True,
+            "reason": _s(_env(env, "NX_FALLBACK_REASON") or execution_reason, 300),
+        }
+    return nx_evidence
+
+
+VALIDATE_CHECK_SPECS = (
+    ("pre-commit", "Fast pre-commit hooks", "PRE_COMMIT_OUTCOME", None),
+    ("format-nx", "Nx formatting", "FORMAT_NX_OUTCOME", None),
+    ("format-dotnet", ".NET formatting", "FORMAT_DOTNET_OUTCOME", None),
+    ("format-go", "Go formatting", "FORMAT_GO_OUTCOME", None),
+    ("shell-logging", "Shell syntax, ShellCheck and logging", "SHELL_OUTCOME", None),
+    ("bicep-build", "Compile Bicep templates", "BICEP_BUILD_OUTCOME", "BICEP_NOT_APPLICABLE_REASON"),
+    ("bicep-format", "Bicep formatting", "BICEP_FORMAT_OUTCOME", "BICEP_NOT_APPLICABLE_REASON"),
+    ("conformance", "Nx conformance checks", "CONFORMANCE_OUTCOME", None),
+    ("docs-duplication", "Documentation duplication", "DOCS_DUP_OUTCOME", None),
+    ("nx-validation", "Unified Nx lint, build and test:coverage", "NX_OUTCOME", None),
+    ("coverage-verification", "Mandatory coverage outputs", "VERIFY_COVERAGE_OUTCOME", None),
+)
+COVERAGE_SUMMARY_SPECS = (
+    ("coverage-summary-dotnet", ".NET coverage summary", "COVERAGE_DOTNET_OUTCOME"),
+    ("coverage-summary-web", "Web and agnostic coverage summary", "COVERAGE_WEB_OUTCOME"),
+    ("coverage-summary-tools", "Tools coverage summary", "COVERAGE_TOOLS_OUTCOME"),
+)
+
+
+def _required_check(env: dict[str, str], spec: tuple[str, str, str, str | None]) -> dict[str, Any] | None:
+    check_id, label, env_name, not_applicable_env = spec
+    return _env_check(
+        env,
+        check_id,
+        label,
+        env_name,
+        required=True,
+        not_applicable_reason_env=not_applicable_env,
+    )
+
+
+def _validate_checks(env: dict[str, str]) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+    for spec in VALIDATE_CHECK_SPECS:
+        item = _required_check(env, spec)
+        if item is not None:
+            checks.append(item)
+    for check_id, label, env_name in COVERAGE_SUMMARY_SPECS:
+        item = _env_check(env, check_id, label, env_name, required=False)
+        if item is not None:
+            checks.append(item)
+    return checks
+
+
+def _coverage_verification(report_dir: Path, env: dict[str, str]) -> tuple[str, list[str], bool, str]:
+    outcome = _env(env, "VERIFY_COVERAGE_OUTCOME", "skipped")
+    log_text = _read_report_text(report_dir / "coverage-verify.log", 50000)
+    messages = [_s(line.strip(), 300) for line in log_text.splitlines() if line.strip()][:50]
+    no_projects = "No test:coverage projects in scope" in log_text
+    verification_status = _outcome_status(outcome)
+    if outcome == "skipped" and not messages:
+        verification_status = "not-run"
+    return verification_status, messages, no_projects, log_text
+
+
+def _go_coverage_group(report_dir: Path, env: dict[str, str]) -> dict[str, Any]:
+    go_percent = _parse_float(_env(env, "GO_COVERAGE_PERCENT"))
+    if go_percent is None:
+        go_percent = _parse_float(_read_report_text(report_dir / "go-coverage-percent.txt", 200).strip())
+    if go_percent is None:
+        return {
+            "id": "go-cli",
+            "label": "Go CLI",
+            "status": "unavailable",
+            "reason": "Go statement coverage total was not captured.",
+            "source": "go tool cover -func",
+            "reports": [],
+            "totals": None,
+        }
+    return {
+        "id": "go-cli",
+        "label": "Go CLI",
+        "status": "available",
+        "source": "go tool cover -func",
+        "reports": [],
+        "totals": {"linePercent": go_percent},
+    }
+
+
+def _coverage_groups(report_dir: Path, env: dict[str, str]) -> list[dict[str, Any]]:
+    groups = [
+        evidence.load_coverage_group(report_dir / "coverage-dotnet.json", "dotnet", ".NET"),
+        evidence.load_coverage_group(
+            report_dir / "coverage-web.json", "web-agnostic", "Web and agnostic libs"
+        ),
+        evidence.load_coverage_group(report_dir / "coverage-ci-cli.json", "ci-cli", "CI CLI"),
+    ]
+    groups.append(_go_coverage_group(report_dir, env))
+    return groups
+
+
+def _coverage_outcome(
+    verification_status: str, no_projects: bool
+) -> tuple[str, str | None]:
+    if verification_status == "success" and no_projects:
+        return "not-applicable", "No test:coverage projects were in scope; no coverage reports were required."
+    if verification_status == "success":
+        return "success", None
+    if verification_status == "failure":
+        return "failure", "Mandatory coverage output verification failed."
+    return verification_status, "Coverage verification did not complete."
+
+
+WORKSPACE_TEST_JUNIT_GLOBS = ("coverage/**/junit.xml", "TestResults/**/junit.xml")
+MAX_WORKSPACE_TEST_FILES = 20
+WORKSPACE_TEST_STATUSES = {"passed", "failed", "empty", "invalid", "unavailable"}
+NX_COUNT_FIELDS = (
+    "total",
+    "passed",
+    "failed",
+    "skipped",
+    "cancelled",
+    "unknown",
+    "localCacheHits",
+    "remoteCacheHits",
+    "cacheMisses",
+    "nonCacheable",
+    "unknownCache",
+    "cacheableObserved",
+)
+
+
+def _workspace_junit_files() -> list[Path]:
+    files: set[Path] = set()
+    for pattern in WORKSPACE_TEST_JUNIT_GLOBS:
+        for raw in glob.glob(pattern, recursive=True):
+            candidate = Path(raw)
+            if candidate.is_file():
+                files.add(candidate)
+    return sorted(files)[:MAX_WORKSPACE_TEST_FILES]
+
+
+def _workspace_test_status(status: Any) -> str:
+    if isinstance(status, str) and status in WORKSPACE_TEST_STATUSES:
+        return status
+    return "unknown"
+
+
+def _workspace_test_record() -> dict[str, Any]:
+    files = _workspace_junit_files()
+    record: dict[str, Any] = {
+        "id": "workspace-tests",
+        "label": "Workspace tests",
+        "platform": "workspace",
+        "status": "not-collected",
+        "total": None,
+        "passed": None,
+        "failed": None,
+        "skipped": None,
+        "durationSeconds": None,
+        "suites": None,
+        "source": "workspace-test-reports",
+        "reason": "No structured workspace JUnit report was produced; existing coverage artifacts do not contain test counts.",
+    }
+    if not files:
+        return record
+    parsed = evidence.parse_junit(files)
+    record.update(
+        {
+            "status": _workspace_test_status(parsed.get("status")),
+            "total": parsed.get("tests"),
+            "passed": parsed.get("passed"),
+            "failed": parsed.get("failed"),
+            "skipped": parsed.get("skipped"),
+            "durationSeconds": parsed.get("durationSeconds"),
+            "suites": parsed.get("suites"),
+            "source": "junit-xml",
+        }
+    )
+    reason = parsed.get("reason")
+    record["reason"] = _s(reason, 500) if isinstance(reason, str) and reason else None
+    return record
+
+
+def _validate_coverage_evidence(report_dir: Path, env: dict[str, str]) -> dict[str, Any]:
+    verification_status, messages, no_projects, _ = _coverage_verification(report_dir, env)
+    status, reason = _coverage_outcome(verification_status, no_projects)
+    return {
+        "status": status,
+        "reason": reason,
+        "verification": {
+            "status": verification_status,
+            "messages": messages,
+            "required": not no_projects,
+        },
+        "groups": _coverage_groups(report_dir, env),
+    }
+
+
+def _nx_failure_diagnostics(
+    diagnostics: list[dict[str, Any]], aggregate: dict[str, Any], log_text: str
+) -> None:
+    failed_tasks = aggregate.get("failedTasks") or []
+    failed_ids = [item["id"] for item in failed_tasks[:10]]
+    suffix = f" for tasks: {', '.join(failed_ids)}" if failed_ids else ""
+    diagnostics.append(
+        _diagnostic("error", "nx-task-failure", "Unified Nx validation failed" + suffix, check_id="nx-validation")
+    )
+    for line in evidence.extract_nx_errors(log_text)[:5]:
+        diagnostics.append(_diagnostic("error", "nx-error-excerpt", line, check_id="nx-validation"))
+
+
+def _failed_check_diagnostic(
+    diagnostics: list[dict[str, Any]],
+    check: dict[str, Any],
+    aggregate: dict[str, Any],
+    log_text: str,
+    verify_messages: list[str],
+) -> None:
+    if not check["required"] or check["status"] in {"success", "not-applicable"}:
+        return
+    if check["id"] == "nx-validation":
+        _nx_failure_diagnostics(diagnostics, aggregate, log_text)
+        return
+    if check["id"] == "coverage-verification":
+        detail = verify_messages[-1] if verify_messages else "coverage outputs missing"
+        diagnostics.append(
+            _diagnostic(
+                "error",
+                "coverage-verification-failed",
+                f"Mandatory coverage verification failed: {detail}",
+                check_id="coverage-verification",
+            )
+        )
+        return
+    diagnostics.append(
+        _diagnostic(
+            "error",
+            f"{check['id']}-failed",
+            f"{check['label']} did not succeed (status: {check['status']}).",
+            check_id=check["id"],
+        )
+    )
+
+
+def _validation_report_diagnostics(
+    checks: list[dict[str, Any]],
+    aggregate: dict[str, Any],
+    log_text: str,
+    invocation: dict[str, Any],
+    coverage: dict[str, Any],
+) -> list[dict[str, Any]]:
+    diagnostics: list[dict[str, Any]] = []
+    verify_messages = coverage["verification"]["messages"]
+    for check in checks:
+        _failed_check_diagnostic(diagnostics, check, aggregate, log_text, verify_messages)
+    if not invocation["available"] and invocation.get("unavailableReason"):
+        diagnostics.append(
+            _diagnostic(
+                "warning",
+                "nx-evidence-unavailable",
+                invocation["unavailableReason"],
+                check_id="nx-validation",
+            )
+        )
+    elif invocation.get("metadataComplete") is False:
+        diagnostics.append(
+            _diagnostic(
+                "warning",
+                "nx-evidence-partial",
+                "Nx profile/run metadata was partially available; task totals cover available metadata only.",
+                check_id="nx-validation",
+            )
+        )
+    return diagnostics
+
+
+def build_validate_report(
+    report_dir: Path, env: dict[str, str], *, auto_discover_nx: bool = True
+) -> dict[str, Any]:
+    now = utc_now()
+    report_dir = Path(report_dir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    run = _run_context(env)
+    scope = _scope_or_default(env)
+    log_path = report_dir / "nx-output.log"
+    log_text = _read_report_text(log_path, 200000)
+    execution_mode, execution_reason = _validate_execution(env)
+    invocation = _validate_invocation(report_dir, env, scope, auto_discover_nx)
+    aggregate = aggregate_nx_invocations([invocation])
+    cloud, resource = _validate_resource(env, report_dir, log_text, execution_mode)
+    nx_evidence = _validate_nx_evidence(
+        env, execution_mode, execution_reason, cloud, invocation, aggregate, resource
+    )
+    checks = _validate_checks(env)
+    coverage = _validate_coverage_evidence(report_dir, env)
+    workspace_tests = [_workspace_test_record()]
+    diagnostics = _validation_report_diagnostics(checks, aggregate, log_text, invocation, coverage)
+    links = _safe_links(
+        [
+            _link(WORKFLOW_RUN_LABEL, run["url"], "run"),
+            _link("Nx Cloud run", cloud.get("runUrl", ""), "cloud"),
+        ]
+    )
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": PRODUCER_KIND,
+        "producer": "validate",
+        "generatedAt": now,
+        "run": run,
+        "scope": scope,
+        "status": _producer_status(env, checks),
+        "checks": checks[:MAX_CHECKS],
+        "evidence": {"nx": nx_evidence, "coverage": coverage, "tests": workspace_tests},
+        "links": links,
+        "diagnostics": _dedupe_diagnostics(diagnostics),
+        "provenance": {
+            "producer": "validate",
+            "job": "validate",
+            "collectedBy": COLLECTED_BY,
+            "fixture": False,
+        },
+    }
+
+
+def _load_json_object(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    if not path.is_file():
+        return None, "missing"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, "invalid-json"
+    if not isinstance(payload, dict):
+        return None, "invalid-shape"
+    return payload, None
+
+
+def _metadata_field(metadata: dict[str, Any] | None, key: str) -> dict[str, Any]:
+    if not isinstance(metadata, dict):
+        return {}
+    value = metadata.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _visual_scope(env: dict[str, str], capture_info: dict[str, Any]) -> str:
+    value = _env(env, "VISUAL_SCOPE") or str(capture_info.get("scope") or "")
+    if value in {"affected", "full"}:
+        return value
+    return "unknown"
+
+
+def _not_applicable_visual(env: dict[str, str]) -> dict[str, Any]:
+    scope_value = _visual_scope(env, {})
+    reason = "Screenshot comparison is not applicable to this event."
+    comparison = {
+        "status": "not-run",
+        "complete": False,
+        "comparable": False,
+        "reason": reason,
+        "counts": None,
+    }
+    return {
+        "status": "not-applicable",
+        "scope": scope_value,
+        "baseline": {
+            "status": "unavailable",
+            "reason": "Screenshot capture and comparison run only on pull_request events in ci.yml.",
+            "label": "not captured",
+            "provenance": None,
+        },
+        "comparison": comparison,
+        "capture": {"status": "not-run", "scope": scope_value},
+        "counts": None,
+        "provenance": {
+            "current": {
+                "runId": _parse_int(_env(env, "RUN_ID") or _env(env, "GITHUB_RUN_ID")) or None,
+                "runUrl": _env(env, "RUN_URL") or None,
+                "commit": _env(env, "CANDIDATE_SHA") or None,
+                "branch": _env(env, "CANDIDATE_REF") or None,
+                "pullRequest": None,
+                "capturedAt": None,
+                "status": "not-run",
+                "scope": scope_value,
+            },
+            "capture": {"status": "not-run", "scope": scope_value},
+            "comparison": comparison,
+        },
+    }
+
+
+def _baseline_provenance_from_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    baseline_run = _metadata_field(_metadata_field(metadata, "baseline"), "run")
+    if not baseline_run:
+        return {}
+    return {
+        "runId": baseline_run.get("runId"),
+        "runUrl": _s(baseline_run.get("runUrl"), 2000) or None,
+        "commit": _s(baseline_run.get("commit"), 40) or None,
+        "branch": _s(baseline_run.get("branch"), 200) or None,
+        "capturedAt": _s(baseline_run.get("capturedAt"), 64) or None,
+        "status": _s(baseline_run.get("status"), 100) or None,
+    }
+
+
+def _baseline_provenance_from_env(
+    env: dict[str, str], raw_baseline_status: str
+) -> dict[str, Any]:
+    env_run_id = _parse_int(_env(env, "BASELINE_RUN_ID"))
+    env_commit = _env(env, "BASELINE_COMMIT")
+    if not env_run_id and not env_commit:
+        return {}
+    return {
+        "runId": env_run_id if env_run_id > 0 else None,
+        "runUrl": _s(_env(env, "BASELINE_RUN_URL"), 2000) or None,
+        "commit": _s(env_commit, 40) or None,
+        "branch": _s(_env(env, "BASELINE_BRANCH"), 200) or None,
+        "capturedAt": _s(_env(env, "BASELINE_CAPTURED_AT"), 64) or None,
+        "status": raw_baseline_status,
+    }
+
+
+def _baseline_label(env: dict[str, str], metadata: dict[str, Any] | None) -> str:
+    value = _env(env, "BASELINE_LABEL")
+    if not value:
+        value = str(_metadata_field(metadata, "baseline").get("label") or "")
+    return _s(value or "unavailable", 500)
+
+
+def _default_baseline_reason(status: str) -> str:
+    if status == "awaiting-baseline":
+        return "No prior baseline screenshots were available."
+    if status == "unavailable":
+        return "No usable baseline screenshots were available."
+    return f"Baseline was {status}."
+
+
+def _available_baseline_state(
+    raw_reason: str,
+    metadata: dict[str, Any] | None,
+    metadata_error: str | None,
+    provenance: dict[str, Any],
+) -> tuple[str, str | None]:
+    commit = str(provenance.get("commit") or "")
+    if not provenance.get("runId") or len(commit) != 40:
+        return "invalid", "Baseline artifact was reported available but its provenance is missing."
+    if metadata is None:
+        return "invalid", f"Visual provenance metadata unavailable ({metadata_error})."
+    return "valid", raw_reason or None
+
+
+def _baseline_state(
+    raw_status: str,
+    raw_reason: str,
+    metadata: dict[str, Any] | None,
+    metadata_error: str | None,
+    provenance: dict[str, Any],
+) -> tuple[str, str | None]:
+    if raw_status == "available":
+        return _available_baseline_state(raw_reason, metadata, metadata_error, provenance)
+    known = {"awaiting-baseline", "unavailable", "invalid", "incompatible"}
+    if raw_status in known:
+        return raw_status, raw_reason or _default_baseline_reason(raw_status)
+    return "unknown", raw_reason or "Baseline selection status was unavailable."
+
+
+def _capture_status(capture_info: dict[str, Any], capture_outcome: str) -> str:
+    status = str(capture_info.get("status") or "").strip()
+    if status in CAPTURE_STATUSES:
+        return status
+    return {
+        "success": "succeeded",
+        "failure": "failed",
+        "skipped": "not-run",
+        "cancelled": "not-run",
+    }.get(capture_outcome, "unknown")
+
+
+def _comparison_status(comparison_info: dict[str, Any], comparison_outcome: str) -> str:
+    status = str(comparison_info.get("status") or "").strip()
+    if status in COMPARISON_STATUSES:
+        return status
+    return {
+        "success": "compared",
+        "failure": "failed",
+        "skipped": "not-run",
+        "cancelled": "not-run",
+    }.get(comparison_outcome, "unknown")
+
+
+def _extract_visual_counts(
+    results: dict[str, Any]
+) -> tuple[bool, dict[str, int] | None, str, str | None]:
+    summary = results.get("summary")
+    if not isinstance(summary, dict):
+        return False, None, "invalid", "Visual comparison summary was malformed."
+    cleaned: dict[str, int] = {}
+    for key in ("changed", "new", "removed", "unchanged"):
+        value = summary.get(key)
+        valid = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        if not valid:
+            return False, None, "invalid", "Visual comparison summary was malformed."
+        cleaned[key] = value
+    return True, cleaned, "compared", None
+
+
+def _noncomparable_reason(
+    baseline_status: str,
+    comparison_status: str,
+    comparison_complete: bool,
+    results_error: str | None,
+) -> str:
+    if baseline_status != "valid":
+        return f"Baseline is {baseline_status}; no comparable diff counts are reported."
+    if comparison_status != "compared":
+        return f"Visual comparison status is {comparison_status}."
+    if not comparison_complete:
+        return "Visual comparison provenance is incomplete."
+    return f"Visual comparison results unavailable ({results_error})."
+
+
+def _visual_counts(
+    results: dict[str, Any] | None,
+    results_error: str | None,
+    baseline_status: str,
+    comparison_status: str,
+    comparison_complete: bool,
+) -> tuple[bool, dict[str, int] | None, str, str | None]:
+    can_compare = (
+        baseline_status == "valid"
+        and comparison_status == "compared"
+        and comparison_complete
+    )
+    if not can_compare:
+        reason = _noncomparable_reason(
+            baseline_status, comparison_status, comparison_complete, results_error
+        )
+        return False, None, comparison_status, reason
+    if results is None:
+        return (
+            False,
+            None,
+            "unavailable",
+            f"Visual comparison results unavailable ({results_error}).",
+        )
+    return _extract_visual_counts(results)
+
+
+def _visual_status(comparable: bool, comparison_status: str) -> str:
+    if comparable:
+        return "compared"
+    if comparison_status == "unknown":
+        return "unavailable"
+    return comparison_status
+
+
+def _current_visual_provenance(
+    env: dict[str, str],
+    current_run: dict[str, Any],
+    capture_status: str,
+    scope_value: str,
+) -> dict[str, Any]:
+    pull_request = current_run.get("pullRequest")
+    if pull_request is None:
+        pull_request = _parse_int(_env(env, "PR_NUMBER")) or None
+    return {
+        "runId": current_run.get("runId") or _parse_int(_env(env, "RUN_ID")) or None,
+        "runUrl": _s(current_run.get("runUrl"), 2000)
+        or _s(_env(env, "RUN_URL"), 2000)
+        or None,
+        "commit": _s(current_run.get("commit"), 40)
+        or _s(_env(env, "CANDIDATE_SHA"), 40)
+        or None,
+        "branch": _s(current_run.get("branch"), 200)
+        or _s(_env(env, "CANDIDATE_REF"), 200)
+        or None,
+        "pullRequest": pull_request,
+        "capturedAt": _s(current_run.get("capturedAt"), 64)
+        or _s(_env(env, "CAPTURED_AT"), 64)
+        or None,
+        "status": capture_status,
+        "scope": scope_value,
+    }
+
+
+def _visual_evidence(env: dict[str, str], *, applicable: bool = True) -> dict[str, Any]:
+    if not applicable:
+        return _not_applicable_visual(env)
+    metadata_path = Path(
+        _env(env, "VISUAL_METADATA_PATH", "dist/.playwright/visual-diff/report-metadata.json")
+    )
+    results_path = Path(
+        _env(env, "VISUAL_RESULTS_PATH", "dist/.playwright/visual-diff/results.json")
+    )
+    metadata, metadata_error = _load_json_object(metadata_path)
+    results, results_error = _load_json_object(results_path)
+    raw_baseline_status = _env(env, "BASELINE_STATUS") or "unknown"
+    raw_baseline_reason = _env(env, "BASELINE_REASON")
+    baseline_provenance = _baseline_provenance_from_metadata(metadata)
+    if not baseline_provenance:
+        baseline_provenance = _baseline_provenance_from_env(env, raw_baseline_status)
+    baseline_status, baseline_reason = _baseline_state(
+        raw_baseline_status,
+        raw_baseline_reason,
+        metadata,
+        metadata_error,
+        baseline_provenance,
+    )
+    capture_info = _metadata_field(metadata, "capture")
+    comparison_info = _metadata_field(metadata, "comparison")
+    capture_status = _capture_status(capture_info, _env(env, "CAPTURE_OUTCOME"))
+    comparison_status = _comparison_status(
+        comparison_info, _env(env, "COMPARISON_OUTCOME")
+    )
+    comparison_complete = bool(comparison_info.get("complete"))
+    comparable, counts, comparison_status, comparison_reason = _visual_counts(
+        results,
+        results_error,
+        baseline_status,
+        comparison_status,
+        comparison_complete,
+    )
+    scope_value = _visual_scope(env, capture_info)
+    comparison = {
+        "status": comparison_status,
+        "complete": comparison_complete,
+        "comparable": comparable,
+        "reason": comparison_reason,
+        "counts": counts,
+    }
+    provenance = {
+        "current": _current_visual_provenance(
+            env, _metadata_field(metadata, "current"), capture_status, scope_value
+        ),
+        "capture": {"status": capture_status, "scope": scope_value},
+        "comparison": comparison,
+    }
+    return {
+        "status": _visual_status(comparable, comparison_status),
+        "scope": scope_value,
+        "baseline": {
+            "status": baseline_status,
+            "reason": _s(baseline_reason, 500) if baseline_reason else None,
+            "label": _baseline_label(env, metadata),
+            "provenance": baseline_provenance or None,
+        },
+        "comparison": comparison,
+        "capture": provenance["capture"],
+        "counts": counts,
+        "provenance": provenance,
+    }
+
+
+def _e2e_platform(producer: str) -> str:
+    return "angular" if producer == "web-e2e" else "dotnet"
+
+
+def _e2e_junit_pattern(producer: str) -> str:
+    subdir = "apps" if producer == "web-e2e" else "bffs"
+    return f"dist/.playwright/{subdir}/*/junit.xml"
+
+
+def _e2e_test_status(
+    junit: dict[str, Any], outcome: str, reason: str | None
+) -> tuple[str, str | None]:
+    test_status = junit.get("status", "unknown")
+    if outcome in {"skipped", "cancelled"}:
+        return "not-run", f"E2E step outcome was {outcome}."
+    if outcome == "failure" and test_status != "failed":
+        status = "failed" if junit.get("status") in {"passed", "failed"} else "unavailable"
+        return status, reason or "E2E step failed before publishing complete test results."
+    if test_status == "unavailable" and outcome == "success":
+        return (
+            "not-collected",
+            "No JUnit XML reports were produced for this scope (no tests selected or reporter produced no file).",
+        )
+    if test_status == "passed" and outcome != "success":
+        return "unknown", "Test results exist but the E2E step outcome was not success."
+    return test_status, reason
+
+
+def _e2e_test_record(
+    producer: str,
+    junit: dict[str, Any],
+    outcome: str,
+    report_url: str,
+) -> dict[str, Any]:
+    test_status, reason = _e2e_test_status(junit, outcome, junit.get("reason"))
+    record: dict[str, Any] = {
+        "id": producer,
+        "label": "Web E2E tests" if producer == "web-e2e" else "BFF E2E tests",
+        "platform": _e2e_platform(producer),
+        "status": test_status,
+        "total": junit.get("tests"),
+        "passed": junit.get("passed"),
+        "failed": junit.get("failed"),
+        "skipped": junit.get("skipped"),
+        "durationSeconds": junit.get("durationSeconds"),
+        "suites": junit.get("suites"),
+        "source": "junit-xml",
+        "reason": _s(reason, 500) if reason else None,
+    }
+    link = _link("Test report", report_url, "report")
+    if link:
+        record["reportUrl"] = link["url"]
+    return record
+
+
+def _apply_visual_check(
+    item: dict[str, Any], visual: dict[str, Any], check_id: str
+) -> None:
+    if visual["status"] == "not-applicable":
+        item["status"] = "not-applicable"
+        item["reason"] = (
+            "Screenshot capture/comparison runs only on pull_request events in ci.yml."
+        )
+        return
+    if check_id != "visual-baseline":
+        return
+    baseline_status = visual["baseline"]["status"]
+    if baseline_status in {"valid", "available"}:
+        item["status"] = "success"
+    elif baseline_status in {"awaiting-baseline", "unavailable", "incompatible"}:
+        item["status"] = "not-applicable"
+    elif baseline_status == "unknown":
+        item["status"] = "unknown"
+    else:
+        item["status"] = "unavailable"
+    item["reason"] = visual["baseline"]["reason"]
+
+
+def _web_e2e_checks(env: dict[str, str], visual: dict[str, Any]) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+    specs = [
+        ("visual-baseline", "Screenshot baseline selection", "BASELINE_OUTCOME", False),
+        ("visual-comparison", "Screenshot comparison", "COMPARISON_OUTCOME", True),
+        ("visual-provenance", "Screenshot report provenance", "PROVENANCE_OUTCOME", True),
+        ("visual-artifact", "Screenshot diff artifact", "VISUAL_ARTIFACT_OUTCOME", False),
+        ("test-publisher", "Published E2E test results", "TEST_PUBLISH_OUTCOME", False),
+    ]
+    for check_id, label, env_name, required in specs:
+        item = _env_check(env, check_id, label, env_name, required=required)
+        if item is None:
+            continue
+        _apply_visual_check(item, visual, check_id)
+        checks.append(item)
+    return checks
+
+
+def _bff_e2e_checks(env: dict[str, str]) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+    publisher = _env_check(
+        env,
+        "test-publisher",
+        "Published E2E test results",
+        "TEST_PUBLISH_OUTCOME",
+        required=False,
+    )
+    if publisher is not None:
+        checks.append(publisher)
+    return checks
+
+
+def _web_e2e_links(
+    run: dict[str, Any], test_link: dict[str, str] | None, env: dict[str, str]
+) -> list[dict[str, str] | None]:
+    return [
+        _link(WORKFLOW_RUN_LABEL, run["url"], "run"),
+        test_link,
+        _link("Screenshot diff artifact", _env(env, "VISUAL_ARTIFACT_URL"), "artifact"),
+        _link("Screenshot artifact", _env(env, "SCREENSHOTS_ARTIFACT_URL"), "artifact"),
+        _link("Playwright report artifact", _env(env, "PLAYWRIGHT_REPORT_URL"), "artifact"),
+        _link("Screenshot gallery", _env(env, "GALLERY_URL"), "pages"),
+    ]
+
+
+def _bff_e2e_links(
+    run: dict[str, Any], test_link: dict[str, str] | None, env: dict[str, str]
+) -> list[dict[str, str] | None]:
+    return [
+        _link(WORKFLOW_RUN_LABEL, run["url"], "run"),
+        test_link,
+        _link("Playwright report artifact", _env(env, "PLAYWRIGHT_REPORT_URL"), "artifact"),
+        _link(
+            "Playwright test output artifact",
+            _env(env, "PLAYWRIGHT_OUTPUT_URL"),
+            "artifact",
+        ),
+    ]
+
+
+def _e2e_test_diagnostics(
+    diagnostics: list[dict[str, Any]],
+    test_record: dict[str, Any],
+    report_url: str,
+) -> None:
+    status = test_record["status"]
+    if status in {"failed", "invalid"}:
+        diagnostics.append(
+            _diagnostic(
+                "error",
+                "e2e-tests-not-passed",
+                f"{test_record['label']} did not produce a passing, non-empty test result ({status}).",
+                check_id="e2e-tests",
+                url=report_url or None,
+            )
+        )
+    elif status in {"empty", "unavailable", "not-collected"}:
+        diagnostics.append(
+            _diagnostic(
+                "warning",
+                "e2e-tests-no-valid-report",
+                f"{test_record['label']} has no valid test count ({status}): {test_record.get('reason') or 'no report'}",
+                check_id="e2e-tests",
+                url=report_url or None,
+            )
+        )
+
+
+def _e2e_diagnostics(
+    producer: str,
+    test_record: dict[str, Any],
+    visual: dict[str, Any] | None,
+    report_url: str,
+) -> list[dict[str, Any]]:
+    diagnostics: list[dict[str, Any]] = []
+    _e2e_test_diagnostics(diagnostics, test_record, report_url)
+    if producer != "web-e2e" or visual is None:
+        return diagnostics
+    if visual["comparison"]["comparable"]:
+        return diagnostics
+    if visual["baseline"]["status"] in {"valid", "awaiting-baseline"}:
+        return diagnostics
+    diagnostics.append(
+        _diagnostic(
+            "warning",
+            "visual-baseline-not-comparable",
+            str(visual["comparison"].get("reason") or "Visual baseline was not comparable."),
+            check_id="visual-comparison",
+        )
+    )
+    return diagnostics
+
+
+def build_e2e_report(producer: str, env: dict[str, str]) -> dict[str, Any]:
+    now = utc_now()
+    run = _run_context(env)
+    scope = _scope_from_env(env)
+    test_files = [Path(item) for item in sorted(glob.glob(_e2e_junit_pattern(producer)))]
+    junit = evidence.parse_junit(test_files)
+    outcome_key = "CAPTURE_OUTCOME" if producer == "web-e2e" else "E2E_OUTCOME"
+    outcome = _env(env, outcome_key)
+    report_url = _env(env, "TEST_REPORT_URL")
+    test_record = _e2e_test_record(producer, junit, outcome, report_url)
+    checks: list[dict[str, Any]] = []
+    capture = _env_check(env, "e2e-tests", "Playwright E2E tests", outcome_key, required=True)
+    if capture is not None:
+        checks.append(capture)
+    test_link = _link("Test report", report_url, "report")
+    evidence_sections: dict[str, Any] = {"tests": [test_record]}
+    visual = None
+    if producer == "web-e2e":
+        visual = _visual_evidence(
+            env, applicable=_env(env, "VISUAL_APPLICABLE", "true").lower() != "false"
+        )
+        evidence_sections["visual"] = visual
+        checks.extend(_web_e2e_checks(env, visual))
+        links = _web_e2e_links(run, test_link, env)
+    else:
+        checks.extend(_bff_e2e_checks(env))
+        links = _bff_e2e_links(run, test_link, env)
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": PRODUCER_KIND,
+        "producer": producer,
+        "generatedAt": now,
+        "run": run,
+        "scope": scope,
+        "status": _producer_status(env, checks),
+        "checks": checks[:MAX_CHECKS],
+        "evidence": evidence_sections,
+        "links": _safe_links(links),
+        "diagnostics": _dedupe_diagnostics(
+            _e2e_diagnostics(producer, test_record, visual, report_url)
+        ),
+        "provenance": {
+            "producer": producer,
+            "job": producer,
+            "collectedBy": COLLECTED_BY,
+            "fixture": False,
+        },
+    }
+
+
+def _sonar_checks(env: dict[str, str]) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+    specs = [
+        ("sonar-begin", "SonarCloud scanner begin", "SONAR_BEGIN_OUTCOME"),
+        ("sonar-build", ".NET build for SonarCloud", "SONAR_BUILD_OUTCOME"),
+        ("sonar-end", "SonarCloud scanner end", "SONAR_END_OUTCOME"),
+        ("sonar-gate", "Exact SonarCloud quality gate verification", "SONAR_VERIFY_OUTCOME"),
+    ]
+    for check_id, label, env_name in specs:
+        item = _env_check(env, check_id, label, env_name, required=True)
+        if item is not None:
+            checks.append(item)
+    return checks
+
+
+def _clean_sonar_condition(condition: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "metric": _s(condition.get("metric"), 120),
+        "actualValue": _s(condition.get("actualValue"), 120),
+        "comparator": _s(condition.get("comparator"), 40),
+        "errorThreshold": _s(condition.get("errorThreshold"), 120),
+        "status": _s(condition.get("status"), 40),
+    }
+
+
+def _sonar_unavailable_evidence(error: str | None) -> dict[str, Any]:
+    return {
+        "status": "unavailable",
+        "reason": f"Sonar verification report unavailable ({error or 'unknown'}).",
+        "gateStatus": "unknown",
+        "analysisId": None,
+        "projectKey": None,
+        "conditions": [],
+    }
+
+
+def _sonar_evidence(payload: dict[str, Any]) -> dict[str, Any]:
+    raw_status = str(payload.get("status") or "unknown")
+    success = raw_status == "success" and payload.get("gateStatus") == "OK"
+    conditions = payload.get("conditions")
+    cleaned = [
+        _clean_sonar_condition(condition)
+        for condition in (conditions if isinstance(conditions, list) else [])[:20]
+        if isinstance(condition, dict)
+    ]
+    return {
+        "status": "success" if success else "failure",
+        "reason": _s(payload.get("error"), 1000) if payload.get("error") else None,
+        "projectKey": _s(payload.get("projectKey"), 200) or None,
+        "ceTaskId": _s(payload.get("ceTaskId"), 200) or None,
+        "analysisId": _s(payload.get("analysisId"), 200) or None,
+        "gateStatus": _s(payload.get("gateStatus"), 50) or "unknown",
+        "conditions": cleaned,
+    }
+
+
+def _load_sonar_evidence(report_path: Path) -> dict[str, Any]:
+    payload, error = _load_json_object(report_path)
+    if payload is not None and payload.get("schemaVersion") != 1:
+        payload, error = None, "unsupported-schema"
+    if payload is None:
+        return _sonar_unavailable_evidence(error)
+    return _sonar_evidence(payload)
+
+
+def _apply_sonar_gate_check(
+    checks: list[dict[str, Any]], sonar_evidence: dict[str, Any]
+) -> None:
+    if sonar_evidence["status"] == "success":
+        return
+    for check in checks:
+        if check["id"] != "sonar-gate":
+            continue
+        if check["status"] == "success":
+            check["status"] = "failure"
+        check["reason"] = (
+            sonar_evidence["reason"]
+            or f"Quality gate status: {sonar_evidence['gateStatus']}"
+        )
+
+
+def _sonar_dashboard_url(sonar_evidence: dict[str, Any]) -> str:
+    project_key = sonar_evidence.get("projectKey")
+    if not project_key:
+        return ""
+    url = f"https://sonarcloud.io/dashboard?id={urllib.parse.quote(str(project_key))}"
+    analysis_id = sonar_evidence.get("analysisId")
+    if analysis_id:
+        url += f"&analysisId={urllib.parse.quote(str(analysis_id))}"
+    return url
+
+
+def _sonar_diagnostics(
+    checks: list[dict[str, Any]], sonar_evidence: dict[str, Any], sonar_url: str
+) -> list[dict[str, Any]]:
+    diagnostics: list[dict[str, Any]] = []
+    if sonar_evidence["status"] != "success":
+        diagnostics.append(
+            _diagnostic(
+                "error",
+                "sonar-gate-not-verified",
+                sonar_evidence.get("reason")
+                or f"SonarCloud quality gate was not verified OK (gateStatus: {sonar_evidence.get('gateStatus')}).",
+                check_id="sonar-gate",
+                url=sonar_url or None,
+            )
+        )
+    for check in checks:
+        not_passed = check["status"] in {"failure", "cancelled", "unknown"}
+        if check["required"] and not_passed and check["id"] != "sonar-gate":
+            diagnostics.append(
+                _diagnostic(
+                    "error",
+                    f"{check['id']}-not-passed",
+                    f"{check['label']} did not succeed (status: {check['status']}).",
+                    check_id=check["id"],
+                )
+            )
+    return diagnostics
+
+
+def build_sonar_report(env: dict[str, str]) -> dict[str, Any]:
+    now = utc_now()
+    run = _run_context(env)
+    scope = _scope_from_env(env)
+    report_path = Path(_env(env, "SONAR_REPORT_PATH", ".sonarqube/sonar-verify.json"))
+    checks = _sonar_checks(env)
+    sonar_evidence = _load_sonar_evidence(report_path)
+    _apply_sonar_gate_check(checks, sonar_evidence)
+    sonar_url = _sonar_dashboard_url(sonar_evidence)
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": PRODUCER_KIND,
+        "producer": "sonar",
+        "generatedAt": now,
+        "run": run,
+        "scope": scope,
+        "status": _producer_status(env, checks),
+        "checks": checks[:MAX_CHECKS],
+        "evidence": {"sonar": sonar_evidence},
+        "links": _safe_links(
+            [
+                _link(WORKFLOW_RUN_LABEL, run["url"], "run"),
+                _link("SonarCloud dashboard", sonar_url, "check"),
+            ]
+        ),
+        "diagnostics": _dedupe_diagnostics(
+            _sonar_diagnostics(checks, sonar_evidence, sonar_url)
+        ),
+        "provenance": {
+            "producer": "sonar",
+            "job": "sonar",
+            "collectedBy": COLLECTED_BY,
+            "fixture": False,
+        },
+    }
+
+
+def _image_matched_inputs(env: dict[str, str]) -> list[str]:
+    raw = _env(env, "IMAGE_MATCHED")
+    return [item.strip() for item in raw.split(",") if item.strip()][:50]
+
+
+def _image_scope_info(env: dict[str, str]) -> dict[str, str]:
+    return {
+        "mode": _env(env, "IMAGE_SCOPE_MODE") or "unknown",
+        "base": _s(_env(env, "IMAGE_SCOPE_BASE"), 40),
+        "head": _s(_env(env, "IMAGE_SCOPE_HEAD"), 40),
+    }
+
+
+def _skip_image_check(env: dict[str, str]) -> dict[str, Any]:
+    noop_status = _env(env, "IMAGE_NOOP_OUTCOME")
+    mapping = {"failure": "failure", "success": "not-applicable", "skipped": "not-applicable"}
+    return {
+        "id": "ci-image",
+        "label": "CI image validation",
+        "required": True,
+        "status": mapping.get(noop_status, "unknown"),
+        "durationSeconds": None,
+        "reason": _s(_env(env, "IMAGE_REASON") or "image validation no-op", 500),
+    }
+
+
+def _image_build_checks(env: dict[str, str]) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+    specs = [
+        ("ci-image-build", "Build candidate workspace image", "IMAGE_BUILD_OUTCOME"),
+        ("ci-image-smoke", "Smoke-test candidate workspace image", "IMAGE_SMOKE_OUTCOME"),
+    ]
+    for check_id, label, env_name in specs:
+        item = _env_check(env, check_id, label, env_name, required=True)
+        if item is not None:
+            checks.append(item)
+    return checks
+
+
+def _image_status(mode: str, checks: list[dict[str, Any]]) -> str:
+    if mode == "skip":
+        if not checks:
+            return "unknown"
+        return checks[0]["status"]
+    statuses = [item["status"] for item in checks]
+    if statuses and all(item == "success" for item in statuses):
+        return "success"
+    if any(item in {"failure", "cancelled"} for item in statuses):
+        return "failure"
+    return "unknown"
+
+
+def build_ci_image_report(env: dict[str, str]) -> dict[str, Any]:
+    now = utc_now()
+    run = _run_context(env)
+    scope = _scope_from_env(env)
+    mode = _env(env, "IMAGE_MODE") or "unknown"
+    if mode not in {"build", "skip"}:
+        mode = "unknown"
+    checks = [_skip_image_check(env)] if mode == "skip" else _image_build_checks(env)
+    image_status = _image_status(mode, checks)
+    image_evidence = {
+        "status": image_status,
+        "verificationStatus": image_status,
+        "mode": mode,
+        "reason": _s(_env(env, "IMAGE_REASON"), 300) or None,
+        "scope": _image_scope_info(env),
+        "matchedInputs": _image_matched_inputs(env),
+        "candidateRef": _s(_env(env, "IMAGE_CANDIDATE_REF"), 500) or None,
+        "imageId": _s(_env(env, "IMAGE_ID"), 200) or None,
+    }
+    diagnostics: list[dict[str, Any]] = []
+    if image_status in {"failure", "unknown"}:
+        diagnostics.append(
+            _diagnostic(
+                "error",
+                "image-validation-not-passed",
+                f"CI image validation did not pass (mode: {mode}, status: {image_status}).",
+                check_id="ci-image",
+            )
+        )
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": PRODUCER_KIND,
+        "producer": "ci-image",
+        "generatedAt": now,
+        "run": run,
+        "scope": scope,
+        "status": _producer_status(env, checks),
+        "checks": checks[:MAX_CHECKS],
+        "evidence": {"image": image_evidence},
+        "links": _safe_links([_link(WORKFLOW_RUN_LABEL, run["url"], "run")]),
+        "diagnostics": _dedupe_diagnostics(diagnostics),
+        "provenance": {
+            "producer": "ci-image",
+            "job": "ci-image",
+            "collectedBy": COLLECTED_BY,
+            "fixture": False,
+        },
+    }
+
+
+REQUIRED_DEPENDENCIES = (
+    ("validate", "VALIDATE_RESULT"),
+    ("web-e2e", "WEB_E2E_RESULT"),
+    ("bff-e2e", "BFF_E2E_RESULT"),
+    ("sonar", "SONAR_RESULT"),
+    ("ci-image", "CI_IMAGE_RESULT"),
+)
+
+
+def _required_dependency_result(
+    job: str, raw: str, fork_pr: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    status = _result_status(raw) if raw != "missing" else "unknown"
+    reason = None
+    if job == "sonar" and raw == "skipped" and fork_pr:
+        reason = (
+            "SonarCloud is unavailable for fork pull requests (OIDC is not granted); "
+            "owner-approved exact-candidate verification is required."
+        )
+    result = {
+        "job": job,
+        "result": _s(raw, 50),
+        "required": True,
+        "status": status,
+        "reason": reason,
+    }
+    check = {
+        "id": f"gate-{job}",
+        "label": PRODUCER_LABELS[job],
+        "required": True,
+        "status": status,
+        "durationSeconds": None,
+        "reason": reason,
+    }
+    return result, check
+
+
+def _required_dependency_diagnostics(
+    results: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    diagnostics: list[dict[str, Any]] = []
+    for item in results:
+        if item["result"] == "success":
+            continue
+        message = item["reason"]
+        if not message:
+            message = (
+                f"Required job '{item['job']}' did not succeed "
+                f"(result: {item['result']})."
+            )
+        diagnostics.append(
+            _diagnostic(
+                "error",
+                "required-job-not-succeeded",
+                message,
+                check_id=f"gate-{item['job']}",
+            )
+        )
+    return diagnostics
+
+
+def build_required_report(env: dict[str, str]) -> dict[str, Any]:
+    now = utc_now()
+    run = _run_context(env)
+    scope = _scope_from_env(env)
+    fork_pr = _env(env, "FORK_PR").lower() == "true"
+    results: list[dict[str, Any]] = []
+    checks: list[dict[str, Any]] = []
+    failed_jobs: list[str] = []
+    for job, env_name in REQUIRED_DEPENDENCIES:
+        raw = _env(env, env_name) or "missing"
+        result, check = _required_dependency_result(job, raw, fork_pr)
+        results.append(result)
+        checks.append(check)
+        if raw != "success":
+            failed_jobs.append(job)
+    gate_status = "success" if not failed_jobs else "failure"
+    checks.append(
+        {
+            "id": "required-gate",
+            "label": "Required aggregate gate",
+            "required": True,
+            "status": gate_status,
+            "durationSeconds": None,
+            "reason": None
+            if gate_status == "success"
+            else f"Required dependencies did not succeed: {', '.join(failed_jobs)}",
+        }
+    )
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": PRODUCER_KIND,
+        "producer": "required",
+        "generatedAt": now,
+        "run": run,
+        "scope": scope,
+        "status": gate_status,
+        "checks": checks[:MAX_CHECKS],
+        "evidence": {
+            "gate": {
+                "status": gate_status,
+                "authoritative": True,
+                "required": True,
+                "forkPr": fork_pr,
+                "results": results,
+                "failedJobs": failed_jobs,
+            }
+        },
+        "links": _safe_links([_link(WORKFLOW_RUN_LABEL, run["url"], "run")]),
+        "diagnostics": _dedupe_diagnostics(_required_dependency_diagnostics(results)),
+        "provenance": {
+            "producer": "required",
+            "job": "required",
+            "collectedBy": COLLECTED_BY,
+            "fixture": False,
+        },
+    }
+
+
+def collect_report(producer: str, report_dir: Path, env: dict[str, str]) -> dict[str, Any]:
+    if producer == "validate":
+        return build_validate_report(report_dir, env)
+    if producer in {"web-e2e", "bff-e2e"}:
+        return build_e2e_report(producer, env)
+    if producer == "sonar":
+        return build_sonar_report(env)
+    if producer == "ci-image":
+        return build_ci_image_report(env)
+    if producer == "required":
+        return build_required_report(env)
+    raise ValidationError(f"Unknown report producer: {producer}")
+
+
+# --- validation -----------------------------------------------------------
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _validate_run_identity(run: dict[str, Any], errors: list[str]) -> None:
+    for key in ("repository", "workflow"):
+        value = run.get(key)
+        if not isinstance(value, str) or not value or len(value) > 500:
+            errors.append(f"run.{key} must be a non-empty string")
+    if not _is_positive_int(run.get("runId")):
+        errors.append("run.runId must be a positive integer")
+    if not _is_positive_int(run.get("runAttempt")):
+        errors.append("run.runAttempt must be a positive integer")
+    if run.get("event") not in EVENTS:
+        errors.append("run.event is not a supported event")
+    if not isinstance(run.get("url"), str) or not _valid_url(run.get("url", "")):
+        errors.append("run.url must be an http(s) URL")
+
+
+def _validate_candidate_refs(candidate: dict[str, Any], errors: list[str]) -> None:
+    sha = candidate.get("sha")
+    if not isinstance(sha, str) or not SHA_RE.match(sha):
+        errors.append("run.candidate.sha must be a 40-character lowercase commit SHA")
+    for key in ("ref", "baseRef"):
+        if not isinstance(candidate.get(key, ""), str):
+            errors.append(f"run.candidate.{key} must be a string")
+    base_sha = candidate.get("baseSha", "")
+    if not isinstance(base_sha, str) or (base_sha and not SHA_RE.match(base_sha)):
+        errors.append("run.candidate.baseSha must be empty or a 40-character SHA")
+    pull_request = candidate.get("pullRequest")
+    if pull_request is not None and not _is_positive_int(pull_request):
+        errors.append("run.candidate.pullRequest must be null or a positive integer")
+
+
+def _validate_candidate(candidate: Any, errors: list[str]) -> None:
+    if not isinstance(candidate, dict):
+        errors.append("run.candidate must be an object")
+        return
+    _validate_candidate_refs(candidate, errors)
+
+
+def _validate_scope_hashes(scope: dict[str, Any], errors: list[str]) -> None:
+    for key in ("base", "head", "incrementalBase", "cumulativeBase"):
+        value = scope.get(key, "")
+        if not isinstance(value, str):
+            errors.append(f"scope.{key} must be a string")
+        elif len(value) > 100:
+            errors.append(f"scope.{key} is too long")
+
+
+def _validate_scope_reasons(scope: dict[str, Any], errors: list[str]) -> None:
+    for key in ("reason", "validationReason"):
+        value = scope.get(key, "")
+        if not isinstance(value, str) or len(value) > 500:
+            errors.append(f"scope.{key} must be a bounded string")
+
+
+def _validate_scope_value(scope: Any, errors: list[str], require_scope: bool) -> None:
+    if scope is None:
+        if require_scope:
+            errors.append("scope must be present for this producer")
+        return
+    if not isinstance(scope, dict):
+        errors.append("scope must be an object")
+        return
+    if scope.get("mode") not in {"affected", "full", "unknown"}:
+        errors.append("scope.mode must be affected/full/unknown")
+    if scope.get("validationMode") not in {"affected", "full", "unknown"}:
+        errors.append("scope.validationMode must be affected/full/unknown")
+    _validate_scope_hashes(scope, errors)
+    _validate_scope_reasons(scope, errors)
+
+
+def _validate_run_and_scope(report: dict[str, Any], errors: list[str], *, require_scope: bool) -> None:
+    run = report.get("run")
+    if not isinstance(run, dict):
+        errors.append("run must be an object")
+        return
+    _validate_run_identity(run, errors)
+    _validate_candidate(run.get("candidate"), errors)
+    _validate_scope_value(report.get("scope"), errors, require_scope)
+
+
+def _validate_task_entry(
+    task: dict[str, Any], index: int, context: str, errors: list[str]
+) -> None:
+    prefix = f"{context}.tasks[{index}]"
+    if task.get("status") not in TASK_STATUSES:
+        errors.append(f"{prefix}.status is invalid")
+    if task.get("cache") not in CACHE_STATES:
+        errors.append(f"{prefix}.cache is invalid")
+    if not isinstance(task.get("id"), str) or not task["id"]:
+        errors.append(f"{prefix}.id is required")
+    duration = task.get("durationSeconds")
+    if duration is not None and (not _is_number(duration) or duration < 0):
+        errors.append(f"{prefix}.durationSeconds is invalid")
+
+
+def _validate_tasks(tasks: Any, errors: list[str], context: str) -> None:
+    if not isinstance(tasks, list):
+        errors.append(f"{context}.tasks must be a list")
+        return
+    if len(tasks) > evidence.MAX_TASKS_PER_INVOCATION:
+        errors.append(f"{context}.tasks exceeds the task cap")
+    for index, task in enumerate(tasks):
+        if not isinstance(task, dict):
+            errors.append(f"{context}.tasks[{index}] must be an object")
+            break
+        _validate_task_entry(task, index, context, errors)
+
+
+def _validate_nx_execution(nx: dict[str, Any], errors: list[str]) -> None:
+    if nx.get("executionMode") not in EXECUTION_MODES:
+        errors.append("evidence.nx.executionMode is invalid")
+    cloud = nx.get("cloud")
+    if not isinstance(cloud, dict) or cloud.get("state") not in CLOUD_STATES:
+        errors.append("evidence.nx.cloud.state is invalid")
+
+
+def _validate_nx_invocation(invocation: dict[str, Any], index: int, errors: list[str]) -> None:
+    prefix = f"evidence.nx.invocations[{index}]"
+    if not isinstance(invocation.get("id"), str) or not invocation["id"]:
+        errors.append(f"{prefix}.id is required")
+    _validate_tasks(invocation.get("tasks"), errors, prefix)
+    if not isinstance(invocation.get("summary"), dict):
+        errors.append(f"{prefix}.summary must be an object")
+
+
+def _validate_nx_invocations(nx: dict[str, Any], errors: list[str]) -> None:
+    invocations = nx.get("invocations")
+    if not isinstance(invocations, list) or len(invocations) > MAX_INVOCATIONS:
+        errors.append("evidence.nx.invocations must be a bounded list")
+        return
+    for index, invocation in enumerate(invocations):
+        if not isinstance(invocation, dict):
+            errors.append(f"evidence.nx.invocations[{index}] must be an object")
+            continue
+        _validate_nx_invocation(invocation, index, errors)
+
+
+def _validate_nx_resource_metrics(resource: dict[str, Any], errors: list[str]) -> None:
+    for key in ("averageCpuCores", "peakCpuCores", "averageMemoryMiB", "peakMemoryMiB"):
+        if not _is_number(resource.get(key)):
+            errors.append(f"evidence.nx.resourceUsage.{key} must be numeric when available")
+    samples = resource.get("samples")
+    if not isinstance(samples, int) or isinstance(samples, bool) or samples <= 0:
+        errors.append("evidence.nx.resourceUsage.samples must be positive when available")
+
+
+def _validate_nx_resource(nx: dict[str, Any], errors: list[str]) -> None:
+    resource = nx.get("resourceUsage")
+    if not isinstance(resource, dict) or not isinstance(resource.get("status"), str):
+        errors.append("evidence.nx.resourceUsage must be an object with a status")
+        return
+    if resource["status"] == "available":
+        _validate_nx_resource_metrics(resource, errors)
+
+
+def _validate_nx(nx: Any, errors: list[str]) -> None:
+    if not isinstance(nx, dict):
+        errors.append("evidence.nx must be an object")
+        return
+    _validate_nx_execution(nx, errors)
+    _validate_nx_invocations(nx, errors)
+    if not isinstance(nx.get("aggregate"), dict):
+        errors.append("evidence.nx.aggregate must be an object")
+    _validate_nx_resource(nx, errors)
+
+
+def _validate_test_entry(item: dict[str, Any], index: int, errors: list[str]) -> None:
+    prefix = f"evidence.tests[{index}]"
+    if item.get("status") not in TEST_STATUSES:
+        errors.append(f"{prefix}.status is invalid")
+    if not isinstance(item.get("id"), str) or not item["id"]:
+        errors.append(f"{prefix}.id is required")
+    for key in ("total", "passed", "failed", "skipped"):
+        value = item.get(key)
+        invalid = value is not None and (
+            not isinstance(value, int) or isinstance(value, bool) or value < 0
+        )
+        if invalid:
+            errors.append(f"{prefix}.{key} must be a non-negative integer or null")
+
+
+def _validate_tests(tests: Any, errors: list[str]) -> None:
+    if not isinstance(tests, list) or len(tests) > MAX_TESTS:
+        errors.append("evidence.tests must be a bounded list")
+        return
+    for index, item in enumerate(tests):
+        if not isinstance(item, dict):
+            errors.append(f"evidence.tests[{index}] must be an object")
+            break
+        _validate_test_entry(item, index, errors)
+
+
+def _validate_coverage_group(group: dict[str, Any], index: int, errors: list[str]) -> None:
+    prefix = f"evidence.coverage.groups[{index}]"
+    if group.get("status") not in COVERAGE_GROUP_STATUSES:
+        errors.append(f"{prefix}.status is invalid")
+    if not isinstance(group.get("id"), str) or not group["id"]:
+        errors.append(f"{prefix}.id is required")
+    totals = group.get("totals")
+    if totals is not None and not isinstance(totals, dict):
+        errors.append(f"{prefix}.totals must be an object or null")
+
+
+def _validate_coverage(coverage: Any, errors: list[str]) -> None:
+    if not isinstance(coverage, dict):
+        errors.append("evidence.coverage must be an object")
+        return
+    if not isinstance(coverage.get("status"), str):
+        errors.append("evidence.coverage.status is required")
+    groups = coverage.get("groups")
+    if not isinstance(groups, list) or len(groups) > 20:
+        errors.append("evidence.coverage.groups must be a bounded list")
+        return
+    for index, group in enumerate(groups):
+        if not isinstance(group, dict):
+            errors.append(f"evidence.coverage.groups[{index}] must be an object")
+            break
+        _validate_coverage_group(group, index, errors)
+
+
+def _validate_visual_baseline(visual: dict[str, Any], errors: list[str]) -> None:
+    baseline = visual.get("baseline")
+    if not isinstance(baseline, dict) or baseline.get("status") not in BASELINE_STATUSES:
+        errors.append("evidence.visual.baseline.status is invalid")
+
+
+def _validate_visual_comparison(visual: dict[str, Any], errors: list[str]) -> None:
+    comparison = visual.get("comparison")
+    if not isinstance(comparison, dict) or comparison.get("status") not in COMPARISON_STATUSES:
+        errors.append("evidence.visual.comparison.status is invalid")
+        return
+    if not isinstance(comparison.get("comparable"), bool):
+        errors.append("evidence.visual.comparison.comparable must be boolean")
+
+
+def _validate_visual_capture(visual: dict[str, Any], errors: list[str]) -> None:
+    capture = visual.get("capture")
+    if not isinstance(capture, dict) or capture.get("status") not in CAPTURE_STATUSES:
+        errors.append("evidence.visual.capture.status is invalid")
+
+
+def _validate_visual_count_entries(counts: dict[str, Any], errors: list[str]) -> None:
+    for key in ("changed", "new", "removed", "unchanged"):
+        value = counts.get(key)
+        invalid = not isinstance(value, int) or isinstance(value, bool) or value < 0
+        if invalid:
+            errors.append(f"evidence.visual.counts.{key} must be a non-negative integer")
+
+
+def _validate_visual_counts(visual: dict[str, Any], errors: list[str]) -> None:
+    counts = visual.get("counts")
+    if counts is not None and not isinstance(counts, dict):
+        errors.append("evidence.visual.counts must be an object or null")
+        return
+    if isinstance(counts, dict):
+        _validate_visual_count_entries(counts, errors)
+    comparison_obj = visual.get("comparison")
+    comparable = isinstance(comparison_obj, dict) and comparison_obj.get("comparable") is False
+    if comparable and counts is not None:
+        errors.append("evidence.visual.counts must be null when comparison is not comparable")
+
+
+def _validate_visual(visual: Any, errors: list[str]) -> None:
+    if not isinstance(visual, dict):
+        errors.append("evidence.visual must be an object")
+        return
+    _validate_visual_baseline(visual, errors)
+    _validate_visual_comparison(visual, errors)
+    _validate_visual_capture(visual, errors)
+    _validate_visual_counts(visual, errors)
+
+
+def _validate_sonar(sonar: Any, errors: list[str]) -> None:
+    if not isinstance(sonar, dict):
+        errors.append("evidence.sonar must be an object")
+        return
+    if not isinstance(sonar.get("status"), str):
+        errors.append("evidence.sonar.status is required")
+    if not isinstance(sonar.get("conditions", []), list):
+        errors.append("evidence.sonar.conditions must be a list")
+
+
+def _validate_image(image: Any, errors: list[str]) -> None:
+    if not isinstance(image, dict):
+        errors.append("evidence.image must be an object")
+        return
+    if image.get("mode") not in {"build", "skip", "unknown"}:
+        errors.append("evidence.image.mode is invalid")
+    if not isinstance(image.get("status"), str):
+        errors.append("evidence.image.status is required")
+    if not isinstance(image.get("matchedInputs", []), list):
+        errors.append("evidence.image.matchedInputs must be a list")
+
+
+def _validate_gate_result(item: dict[str, Any], index: int, errors: list[str]) -> None:
+    prefix = f"evidence.gate.results[{index}]"
+    if not isinstance(item.get("job"), str) or not item["job"]:
+        errors.append(f"{prefix}.job is required")
+    if not isinstance(item.get("status"), str):
+        errors.append(f"{prefix}.status is required")
+
+
+def _validate_gate(gate: Any, errors: list[str]) -> None:
+    if not isinstance(gate, dict):
+        errors.append("evidence.gate must be an object")
+        return
+    if gate.get("status") not in {"success", "failure", "unknown"}:
+        errors.append("evidence.gate.status is invalid")
+    if gate.get("authoritative") is not True:
+        errors.append("evidence.gate.authoritative must be true")
+    results = gate.get("results")
+    if not isinstance(results, list) or len(results) > 20:
+        errors.append("evidence.gate.results must be a bounded list")
+        return
+    for index, item in enumerate(results):
+        if not isinstance(item, dict):
+            errors.append(f"evidence.gate.results[{index}] must be an object")
+            break
+        _validate_gate_result(item, index, errors)
+
+
+EVIDENCE_VALIDATORS = {
+    "nx": _validate_nx,
+    "coverage": _validate_coverage,
+    "tests": _validate_tests,
+    "visual": _validate_visual,
+    "sonar": _validate_sonar,
+    "image": _validate_image,
+    "gate": _validate_gate,
+}
+PERMITTED_EVIDENCE = {
+    "validate": {"nx", "coverage", "tests"},
+    "web-e2e": {"tests", "visual"},
+    "bff-e2e": {"tests"},
+    "sonar": {"sonar"},
+    "ci-image": {"image"},
+    "required": {"gate"},
+}
+
+
+def _validate_producer_header(report: dict[str, Any], errors: list[str]) -> Any:
+    if report.get("schemaVersion") != SCHEMA_VERSION:
+        errors.append(
+            f"unsupported schemaVersion {report.get('schemaVersion')!r}; expected {SCHEMA_VERSION}"
+        )
+    if report.get("kind") != PRODUCER_KIND:
+        errors.append(f"kind must be {PRODUCER_KIND!r}")
+    producer = report.get("producer")
+    if producer not in PRODUCERS:
+        errors.append("producer is not a recognized producer id")
+    generated = report.get("generatedAt")
+    if not isinstance(generated, str) or not generated or len(generated) > 64:
+        errors.append("generatedAt must be a bounded timestamp string")
+    if report.get("status") not in GLOBAL_STATUSES:
+        errors.append("status is not in the report status vocabulary")
+    return producer
+
+
+def _validate_check_entry(item: dict[str, Any], index: int, errors: list[str]) -> None:
+    prefix = f"checks[{index}]"
+    if not isinstance(item.get("id"), str) or not item["id"]:
+        errors.append(f"{prefix}.id is required")
+    if not isinstance(item.get("label"), str) or not item["label"]:
+        errors.append(f"{prefix}.label is required")
+    if not isinstance(item.get("required"), bool):
+        errors.append(f"{prefix}.required must be boolean")
+    if item.get("status") not in CHECK_STATUSES:
+        errors.append(f"{prefix}.status is invalid")
+    duration = item.get("durationSeconds")
+    if duration is not None and (not _is_number(duration) or duration < 0):
+        errors.append(f"{prefix}.durationSeconds is invalid")
+
+
+def _validate_checks_list(checks: Any, errors: list[str]) -> None:
+    if not isinstance(checks, list) or len(checks) > MAX_CHECKS:
+        errors.append("checks must be a bounded list")
+        return
+    for index, item in enumerate(checks):
+        if not isinstance(item, dict):
+            errors.append(f"checks[{index}] must be an object")
+            break
+        _validate_check_entry(item, index, errors)
+
+
+def _validate_evidence_payload(sections: Any, producer: Any, errors: list[str]) -> None:
+    if not isinstance(sections, dict):
+        errors.append("evidence must be an object")
+        return
+    unknown = set(sections) - set(EVIDENCE_VALIDATORS)
+    if unknown:
+        errors.append(f"evidence has unknown section(s): {', '.join(sorted(unknown))}")
+    for name, validator in EVIDENCE_VALIDATORS.items():
+        if name in sections:
+            validator(sections[name], errors)
+    permitted = PERMITTED_EVIDENCE.get(producer) if isinstance(producer, str) else None
+    if permitted is not None:
+        unexpected = set(sections) - permitted
+        if unexpected:
+            errors.append(
+                f"evidence section(s) {', '.join(sorted(unexpected))} are not owned by {producer}"
+            )
+
+
+def _validate_provenance(provenance: Any, producer: Any, errors: list[str]) -> None:
+    if not isinstance(provenance, dict):
+        errors.append("provenance must be an object")
+    elif provenance.get("producer") != producer:
+        errors.append("provenance.producer must match producer")
+
+
+def validate_producer_report(report: Any) -> list[str]:
+    if not isinstance(report, dict):
+        return ["report must be a JSON object"]
+    errors: list[str] = []
+    producer = _validate_producer_header(report, errors)
+    _validate_run_and_scope(report, errors, require_scope=producer == "validate")
+    _validate_checks_list(report.get("checks"), errors)
+    _validate_evidence_payload(report.get("evidence"), producer, errors)
+    _validate_links(report.get("links"), errors)
+    _validate_diagnostics(report.get("diagnostics"), errors)
+    _validate_provenance(report.get("provenance"), producer, errors)
+    return errors
+
+
+def _validate_link_entry(item: dict[str, Any], index: int, errors: list[str]) -> None:
+    label = item.get("label")
+    if not isinstance(label, str) or not label or len(label) > 300:
+        errors.append(f"links[{index}].label is invalid")
+    url = item.get("url")
+    if not isinstance(url, str) or not _valid_url(url):
+        errors.append(f"links[{index}].url must be an http(s) URL")
+    if item.get("kind") not in LINK_KINDS:
+        errors.append(f"links[{index}].kind is invalid")
+
+
+def _validate_links(links: Any, errors: list[str]) -> None:
+    if not isinstance(links, list) or len(links) > MAX_LINKS:
+        errors.append("links must be a bounded list")
+        return
+    for index, item in enumerate(links):
+        if not isinstance(item, dict):
+            errors.append(f"links[{index}] must be an object")
+            break
+        _validate_link_entry(item, index, errors)
+
+
+def _validate_diagnostic_entry(item: dict[str, Any], index: int, errors: list[str]) -> None:
+    prefix = f"diagnostics[{index}]"
+    if item.get("severity") not in SEVERITIES:
+        errors.append(f"{prefix}.severity is invalid")
+    code = item.get("code")
+    if not isinstance(code, str) or not code or len(code) > 120:
+        errors.append(f"{prefix}.code is invalid")
+    message = item.get("message")
+    if not isinstance(message, str) or not message or len(message) > 2000:
+        errors.append(f"{prefix}.message is invalid")
+    url = item.get("url")
+    if url is not None and (not isinstance(url, str) or not _valid_url(url)):
+        errors.append(f"{prefix}.url must be an http(s) URL")
+
+
+def _validate_diagnostics(diagnostics: Any, errors: list[str]) -> None:
+    if not isinstance(diagnostics, list) or len(diagnostics) > MAX_DIAGNOSTICS:
+        errors.append("diagnostics must be a bounded list")
+        return
+    for index, item in enumerate(diagnostics):
+        if not isinstance(item, dict):
+            errors.append(f"diagnostics[{index}] must be an object")
+            break
+        _validate_diagnostic_entry(item, index, errors)
+
+
+def _validate_workflow_header(report: dict[str, Any], errors: list[str]) -> None:
+    if report.get("schemaVersion") != SCHEMA_VERSION:
+        errors.append("workflow report schemaVersion must be 1")
+    if report.get("kind") != WORKFLOW_KIND:
+        errors.append(f"workflow report kind must be {WORKFLOW_KIND!r}")
+    if report.get("status") not in GLOBAL_STATUSES:
+        errors.append("workflow report status is invalid")
+    if report.get("reportingStatus") not in {"complete", "partial", "invalid"}:
+        errors.append("workflow report reportingStatus is invalid")
+
+
+def _validate_workflow_evidence(sections: Any, errors: list[str]) -> None:
+    if not isinstance(sections, dict):
+        errors.append("workflow report evidence must be an object")
+        return
+    unknown = set(sections) - set(EVIDENCE_VALIDATORS)
+    if unknown:
+        errors.append(f"workflow report evidence has unknown sections: {sorted(unknown)}")
+    for name, validator in EVIDENCE_VALIDATORS.items():
+        if name in sections:
+            validator(sections[name], errors)
+
+
+def validate_workflow_report(report: Any) -> list[str]:
+    if not isinstance(report, dict):
+        return ["workflow report must be a JSON object"]
+    errors: list[str] = []
+    _validate_workflow_header(report, errors)
+    _validate_run_and_scope(report, errors, require_scope=False)
+    _validate_workflow_evidence(report.get("evidence"), errors)
+    _validate_links(report.get("links"), errors)
+    _validate_diagnostics(report.get("diagnostics"), errors)
+    checks = report.get("checks")
+    if not isinstance(checks, list) or len(checks) > MAX_CHECKS * 2:
+        errors.append("workflow report checks must be a bounded list")
+    return errors
+
+
+# --- aggregation ----------------------------------------------------------
+
+
+def _identity(report: dict[str, Any]) -> tuple[str, int, int, str]:
+    run = report.get("run", {}) if isinstance(report, dict) else {}
+    candidate = run.get("candidate", {}) if isinstance(run, dict) else {}
+    return (
+        str(run.get("repository") or ""),
+        _parse_int(run.get("runId")),
+        _parse_int(run.get("runAttempt"), 1),
+        str(candidate.get("sha") or ""),
+    )
+
+
+def _producer_report_sources(
+    input_dirs: list[Path], extra_reports: list[Path]
+) -> list[tuple[str, Path]]:
+    sources: list[tuple[str, Path]] = []
+    seen_paths: set[Path] = set()
+    for directory in input_dirs:
+        if not directory.exists():
+            continue
+        for path in sorted(directory.rglob("*.json")):
+            resolved = path.resolve()
+            if resolved in seen_paths:
+                continue
+            seen_paths.add(resolved)
+            sources.append((path.stem, path))
+    for path in extra_reports:
+        resolved = Path(path).resolve()
+        if resolved in seen_paths:
+            continue
+        seen_paths.add(resolved)
+        sources.append((path.stem, path))
+    return sources
+
+
+def _dedupe_secondary(items: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
+    result: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        key = tuple(item.get(name) for name in keys)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+    return result
+
+
+def _unavailable_timings(reason: str) -> dict[str, Any]:
+    return {"status": "unavailable", "reason": reason, "source": "github-actions-api"}
+
+
+def _github_jobs_payload(
+    repository: str, run_id: int, run_attempt: int
+) -> tuple[Any | None, str | None]:
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if not token:
+        return None, "GITHUB_TOKEN/actions-read is not available to collect GitHub job timings."
+    api_url = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    url = f"{api_url}/repos/{repository}/actions/runs/{run_id}/attempts/{run_attempt}/jobs?per_page=100"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "memorywell-ci-cli",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (json.JSONDecodeError, OSError) as error:
+        return None, f"GitHub run jobs API unavailable ({sanitize_text(str(error), 300)})."
+    return payload, None
+
+
+def _timing_job_entry(item: dict[str, Any]) -> tuple[dict[str, Any], dt.datetime | None, dt.datetime | None, float | None]:
+    started = evidence._parse_iso(item.get("started_at"))
+    completed = evidence._parse_iso(item.get("completed_at"))
+    duration = None
+    if started is not None and completed is not None and completed >= started:
+        duration = round((completed - started).total_seconds(), 3)
+    record: dict[str, Any] = {
+        "id": item.get("id"),
+        "name": sanitize_text(str(item.get("name") or ""), 200),
+        "status": sanitize_text(str(item.get("status") or ""), 50) or None,
+        "conclusion": sanitize_text(str(item.get("conclusion") or ""), 50) or None,
+        "startedAt": item.get("started_at"),
+        "completedAt": item.get("completed_at"),
+        "durationSeconds": duration,
+    }
+    url = str(item.get("html_url") or "")
+    if _valid_url(url):
+        record["url"] = url
+    return record, started, completed, duration
+
+
+def _timing_bounds(
+    earliest: dt.datetime | None,
+    latest: dt.datetime | None,
+    started: dt.datetime | None,
+    completed: dt.datetime | None,
+) -> tuple[dt.datetime | None, dt.datetime | None]:
+    if started is not None:
+        earliest = started if earliest is None else min(earliest, started)
+    end_marker = completed or started
+    if end_marker is not None:
+        latest = end_marker if latest is None else max(latest, end_marker)
+    return earliest, latest
+
+
+def _summarize_timing_jobs(
+    jobs_source: list[Any],
+) -> tuple[list[dict[str, Any]], float]:
+    jobs: list[dict[str, Any]] = []
+    earliest: dt.datetime | None = None
+    latest: dt.datetime | None = None
+    completed_seconds = 0.0
+    for item in jobs_source:
+        if not isinstance(item, dict):
+            continue
+        record, started, completed, duration = _timing_job_entry(item)
+        earliest, latest = _timing_bounds(earliest, latest, started, completed)
+        if duration is not None:
+            completed_seconds += duration
+        jobs.append(record)
+    return jobs, completed_seconds, earliest, latest
+
+
+def _build_timings_payload(
+    jobs_source: list[Any], now: dt.datetime
+) -> dict[str, Any]:
+    jobs, completed_seconds, earliest, latest = _summarize_timing_jobs(jobs_source)
+    elapsed = None
+    if earliest is not None:
+        end_time = max(now, latest or earliest)
+        elapsed = round((end_time - earliest).total_seconds(), 3)
+    return {
+        "status": "available" if jobs else "unavailable",
+        "reason": None if jobs else "GitHub run jobs API returned no jobs.",
+        "source": "github-actions-api",
+        "scope": "elapsed through report generation (not final workflow wall time)",
+        "now": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "jobs": jobs[:100],
+        "elapsedSeconds": elapsed,
+        "completedJobSeconds": round(completed_seconds, 3),
+    }
+
+
+def _fetch_github_run_timings(
+    repository: str, run_id: int, run_attempt: int
+) -> dict[str, Any]:
+    payload, error = _github_jobs_payload(repository, run_id, run_attempt)
+    if error is not None:
+        return _unavailable_timings(error)
+    jobs_source = payload.get("jobs") if isinstance(payload, dict) else None
+    if not isinstance(jobs_source, list):
+        return _unavailable_timings("GitHub run jobs API returned an unexpected payload.")
+    return _build_timings_payload(jobs_source, dt.datetime.now(dt.timezone.utc))
+
+
+def _record_invalid_report(
+    producer: str,
+    source: str,
+    errors: list[str],
+    invalid_reports: list[dict[str, Any]],
+    diagnostics: list[dict[str, Any]],
+    code: str,
+    message: str,
+) -> None:
+    invalid_reports.append({"producer": producer, "source": source, "errors": errors})
+    diagnostics.append(_diagnostic("error", code, message))
+
+
+def _read_producer_source(
+    stem: str,
+    path: Path,
+    by_producer: dict[str, tuple[str, Path, dict[str, Any]]],
+    invalid_reports: list[dict[str, Any]],
+    diagnostics: list[dict[str, Any]],
+) -> None:
+    payload, error = _load_json_object(path)
+    if error or payload is None:
+        _record_invalid_report(
+            stem,
+            path.name,
+            [f"unreadable JSON report ({error})"],
+            invalid_reports,
+            diagnostics,
+            "invalid-report",
+            f"Producer report '{path.name}' could not be read ({error}).",
+        )
+        return
+    producer = str(payload.get("producer") or stem)
+    errors = validate_producer_report(payload)
+    if errors:
+        _record_invalid_report(
+            producer,
+            path.name,
+            errors[:10],
+            invalid_reports,
+            diagnostics,
+            "invalid-report",
+            f"Producer report '{producer}' failed contract validation: {errors[0]}",
+        )
+        return
+    if producer in by_producer:
+        _record_invalid_report(
+            producer,
+            path.name,
+            [f"duplicate report for producer {producer}"],
+            invalid_reports,
+            diagnostics,
+            "duplicate-report",
+            f"Duplicate report for producer '{producer}' was ignored ({path.name}).",
+        )
+        return
+    by_producer[producer] = (stem, path, payload)
+
+
+def _load_producer_reports(
+    report_paths: list[tuple[str, Path]]
+) -> tuple[
+    dict[str, tuple[str, Path, dict[str, Any]]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+]:
+    by_producer: dict[str, tuple[str, Path, dict[str, Any]]] = {}
+    invalid_reports: list[dict[str, Any]] = []
+    diagnostics: list[dict[str, Any]] = []
+    for stem, path in report_paths:
+        _read_producer_source(stem, path, by_producer, invalid_reports, diagnostics)
+    return by_producer, invalid_reports, diagnostics
+
+
+def _expected_identity(
+    by_producer: dict[str, tuple[str, Path, dict[str, Any]]],
+    expected_repository: str,
+    expected_run_id: int,
+    expected_run_attempt: int,
+    expected_candidate_sha: str,
+) -> tuple[str, int, int, str]:
+    repository = expected_repository
+    run_id = expected_run_id
+    run_attempt = expected_run_attempt
+    candidate_sha = expected_candidate_sha
+    entries = list(by_producer.values())
+    anchor: dict[str, Any] | None = None
+    if "required" in by_producer:
+        anchor = by_producer["required"][2]
+    elif entries:
+        anchor = entries[0][2]
+    if anchor is not None:
+        identity = _identity(anchor)
+        repository = repository or identity[0]
+        run_id = run_id or identity[1]
+        run_attempt = run_attempt or identity[2]
+        candidate_sha = candidate_sha or identity[3]
+    return repository, run_id, run_attempt, candidate_sha
+
+
+def _identity_mismatches(
+    identity: tuple[str, int, int, str],
+    repository: str,
+    run_id: int,
+    run_attempt: int,
+    candidate_sha: str,
+) -> list[str]:
+    reasons: list[str] = []
+    if repository and identity[0] != repository:
+        reasons.append(f"repository mismatch ({identity[0]} != {repository})")
+    if run_id and identity[1] != run_id:
+        reasons.append(f"runId mismatch ({identity[1]} != {run_id})")
+    if run_attempt and identity[2] != run_attempt:
+        reasons.append(f"runAttempt mismatch ({identity[2]} != {run_attempt})")
+    if candidate_sha and identity[3] != candidate_sha:
+        reasons.append(
+            f"candidate SHA mismatch ({identity[3][:12]} != {candidate_sha[:12]})"
+        )
+    return reasons
+
+
+def _accept_matching_reports(
+    by_producer: dict[str, tuple[str, Path, dict[str, Any]]],
+    repository: str,
+    run_id: int,
+    run_attempt: int,
+    candidate_sha: str,
+) -> tuple[
+    dict[str, tuple[str, Path, dict[str, Any]]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+]:
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]] = {}
+    invalid_reports: list[dict[str, Any]] = []
+    diagnostics: list[dict[str, Any]] = []
+    for producer in PRODUCERS:
+        entry = by_producer.get(producer)
+        if entry is None:
+            continue
+        stem, path, payload = entry
+        reasons = _identity_mismatches(
+            _identity(payload), repository, run_id, run_attempt, candidate_sha
+        )
+        if reasons:
+            _record_invalid_report(
+                producer,
+                path.name,
+                reasons,
+                invalid_reports,
+                diagnostics,
+                "stale-or-mismatched-report",
+                f"Producer report '{producer}' was rejected: {'; '.join(reasons)}.",
+            )
+            continue
+        accepted[producer] = (stem, path, payload)
+    return accepted, invalid_reports, diagnostics
+
+
+def _missing_producer_diagnostics(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]],
+) -> tuple[list[str], list[dict[str, Any]]]:
+    missing = [producer for producer in PRODUCERS if producer not in accepted]
+    diagnostics = [
+        _diagnostic(
+            "error",
+            "missing-report",
+            f"Producer report '{producer}' is missing or invalid for the current candidate/run.",
+        )
+        for producer in missing
+    ]
+    return missing, diagnostics
+
+
+def _aggregate_reporting_status(
+    missing: list[str],
+    invalid_reports: list[dict[str, Any]],
+    present_valid: list[str],
+) -> str:
+    if not missing and not invalid_reports:
+        return "complete"
+    if present_valid:
+        return "partial"
+    return "invalid"
+
+
+def _fallback_aggregate_run(
+    repository: str,
+    run_id: int,
+    run_attempt: int,
+    candidate_sha: str,
+    fallback_run: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if isinstance(fallback_run, dict):
+        return fallback_run
+    repo = repository or "unknown/unknown"
+    effective_run_id = run_id or 1
+    return {
+        "repository": repo,
+        "workflow": "ci",
+        "runId": effective_run_id,
+        "runAttempt": run_attempt or 1,
+        "event": "unknown",
+        "url": f"https://github.com/{repo}/actions/runs/{effective_run_id}",
+        "candidate": {
+            "sha": candidate_sha,
+            "ref": "",
+            "baseRef": "",
+            "baseSha": "",
+            "pullRequest": None,
+        },
+    }
+
+
+def _select_run_source(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]],
+    present_valid: list[str],
+    fallback_run: dict[str, Any] | None,
+    repository: str,
+    run_id: int,
+    run_attempt: int,
+    candidate_sha: str,
+) -> dict[str, Any]:
+    run_source = None
+    if "required" in accepted:
+        run_source = accepted["required"][2].get("run")
+    elif present_valid:
+        run_source = accepted[present_valid[0]][2].get("run")
+    if isinstance(run_source, dict):
+        return run_source
+    return _fallback_aggregate_run(
+        repository, run_id, run_attempt, candidate_sha, fallback_run
+    )
+
+
+def _select_scope(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]]
+) -> dict[str, Any] | None:
+    for producer in ("validate", "web-e2e", "bff-e2e", "sonar", "ci-image"):
+        entry = accepted.get(producer)
+        if entry is not None and isinstance(entry[2].get("scope"), dict):
+            return entry[2]["scope"]
+    return None
+
+
+EVIDENCE_SECTION_OWNERS = (
+    ("nx", "validate"),
+    ("coverage", "validate"),
+    ("visual", "web-e2e"),
+    ("sonar", "sonar"),
+    ("image", "ci-image"),
+    ("gate", "required"),
+)
+
+
+def _collect_evidence_sections(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]]
+) -> dict[str, Any]:
+    sections_out: dict[str, Any] = {}
+    for section, producer in EVIDENCE_SECTION_OWNERS:
+        entry = accepted.get(producer)
+        if entry is None:
+            continue
+        evidence_value = entry[2].get("evidence", {})
+        value = evidence_value.get(section) if isinstance(evidence_value, dict) else None
+        if isinstance(value, dict):
+            sections_out[section] = value
+    return sections_out
+
+
+def _tests_for_producer(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]], producer: str
+) -> list[dict[str, Any]]:
+    entry = accepted.get(producer)
+    if entry is None:
+        return []
+    section = entry[2].get("evidence", {})
+    raw_tests = section.get("tests") if isinstance(section, dict) else None
+    if not isinstance(raw_tests, list):
+        return []
+    enriched: list[dict[str, Any]] = []
+    for item in raw_tests:
+        if isinstance(item, dict):
+            record = dict(item)
+            record.setdefault("producer", producer)
+            enriched.append(record)
+    return enriched
+
+
+def _collect_tests(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    tests: list[dict[str, Any]] = []
+    for producer in ("web-e2e", "bff-e2e", "validate"):
+        tests.extend(_tests_for_producer(accepted, producer))
+    return _dedupe_secondary(tests, ("id", "producer"))
+
+
+GATE_UNKNOWN = {
+    "status": "unknown",
+    "authoritative": True,
+    "required": True,
+    "forkPr": False,
+    "results": [],
+    "failedJobs": [],
+    "reason": "Required report unavailable; authoritative gate cannot be inferred.",
+}
+
+
+def _normalize_gate_status(evidence_sections: dict[str, Any]) -> str:
+    gate = evidence_sections.get("gate")
+    status = gate.get("status") if isinstance(gate, dict) else "unknown"
+    if status in {"success", "failure"}:
+        return status
+    return "unknown"
+
+
+def _checks_for_producer(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]], producer: str
+) -> list[dict[str, Any]]:
+    payload = accepted[producer][2]
+    checks = payload.get("checks", [])
+    if not isinstance(checks, list):
+        return []
+    result: list[dict[str, Any]] = []
+    for check in checks:
+        if isinstance(check, dict):
+            enriched = dict(check)
+            enriched["producer"] = producer
+            result.append(enriched)
+    return result
+
+
+def _collect_checks_links_diagnostics(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]],
+    present_valid: list[str],
+    base_diagnostics: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, str] | None], list[dict[str, Any]]]:
+    checks: list[dict[str, Any]] = []
+    links: list[dict[str, str] | None] = []
+    all_diagnostics = list(base_diagnostics)
+    for producer in present_valid:
+        payload = accepted[producer][2]
+        checks.extend(_checks_for_producer(accepted, producer))
+        payload_links = payload.get("links", [])
+        if isinstance(payload_links, list):
+            links.extend(payload_links)
+        payload_diagnostics = payload.get("diagnostics", [])
+        if isinstance(payload_diagnostics, list):
+            all_diagnostics.extend(payload_diagnostics)
+    return checks, links, all_diagnostics
+
+
+def _gate_failure_diagnostics(
+    gate_status: str, gate: dict[str, Any], diagnostics: list[dict[str, Any]]
+) -> None:
+    if gate_status != "failure":
+        return
+    failed = gate.get("failedJobs") if isinstance(gate.get("failedJobs"), list) else []
+    if not failed:
+        return
+    diagnostics.append(
+        _diagnostic(
+            "error",
+            "gate-failed",
+            f"Required gate failed because these jobs did not succeed: {', '.join(str(item) for item in failed[:10])}.",
+        )
+    )
+
+
+def _report_links(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]],
+    present_valid: list[str],
+    run_source: dict[str, Any],
+    evidence_sections: dict[str, Any],
+) -> list[dict[str, str] | None]:
+    links: list[dict[str, str] | None] = []
+    for producer in present_valid:
+        payload_links = accepted[producer][2].get("links", [])
+        if isinstance(payload_links, list):
+            links.extend(payload_links)
+    nx_section = evidence_sections.get("nx")
+    nx_section = nx_section if isinstance(nx_section, dict) else {}
+    cloud = nx_section.get("cloud")
+    cloud = cloud if isinstance(cloud, dict) else {}
+    resource = nx_section.get("resourceUsage")
+    resource = resource if isinstance(resource, dict) else {}
+    links.append(_link(WORKFLOW_RUN_LABEL, str(run_source.get("url") or ""), "run"))
+    links.append(_link("Nx Cloud run", str(cloud.get("runUrl") or ""), "cloud"))
+    if resource.get("runUrl"):
+        links.append(_link("Nx Cloud resource usage run", str(resource["runUrl"]), "cloud"))
+    return links
+
+
+def _timings_for_aggregate(
+    fetch_run_timings: bool,
+    repository: str,
+    run_id: int,
+    run_attempt: int,
+    timing_fetcher: Callable[[str, int, int], dict[str, Any]],
+) -> dict[str, Any]:
+    if not fetch_run_timings or not repository or run_id <= 0:
+        return {
+            "status": "unavailable",
+            "reason": "GitHub run timing collection was not requested.",
+            "source": "github-actions-api",
+        }
+    try:
+        return timing_fetcher(repository, run_id, run_attempt or 1)
+    except Exception as error:  # noqa: BLE001 - optional metric must not fail reporting
+        return {
+            "status": "unavailable",
+            "reason": f"GitHub run timing collection failed ({sanitize_text(str(error), 200)}).",
+            "source": "github-actions-api",
+        }
+
+
+def _timing_links(timings: dict[str, Any]) -> list[dict[str, str] | None]:
+    if timings.get("status") != "available":
+        return []
+    jobs = timings.get("jobs")
+    if not isinstance(jobs, list):
+        return []
+    links: list[dict[str, str] | None] = []
+    for job in jobs:
+        if isinstance(job, dict) and job.get("url"):
+            links.append(_link(f"Job: {job.get('name')}", str(job["url"]), "job"))
+    return links
+
+
+def _producers_summary(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "producer": producer,
+            "label": PRODUCER_LABELS[producer],
+            "status": accepted[producer][2].get("status"),
+            "source": accepted[producer][1].name,
+            "generatedAt": accepted[producer][2].get("generatedAt"),
+        }
+        for producer in PRODUCERS
+        if producer in accepted
+    ]
+
+
+def _nx_evidence_trustworthy(aggregate: dict[str, Any]) -> bool:
+    available = aggregate.get("availableInvocations")
+    if not isinstance(available, int) or isinstance(available, bool) or available <= 0:
+        return False
+    if aggregate.get("unavailableInvocations") != 0:
+        return False
+    if aggregate.get("incompleteInvocations") != 0:
+        return False
+    if aggregate.get("incompatibleData") is True:
+        return False
+    if aggregate.get("invalidTaskEntries", 0) != 0:
+        return False
+    return aggregate.get("tasksAvailable") is True
+
+
+def _no_affected_case(
+    scope: dict[str, Any] | None, gate_status: str, evidence_sections: dict[str, Any]
+) -> bool | None:
+    if not isinstance(scope, dict) or scope.get("mode") != "affected":
+        return False
+    if gate_status != "success":
+        return False
+    nx_section = evidence_sections.get("nx")
+    aggregate = nx_section.get("aggregate") if isinstance(nx_section, dict) else None
+    if not isinstance(aggregate, dict) or not _nx_evidence_trustworthy(aggregate):
+        return None
+    return aggregate.get("total") == 0 and aggregate.get("invocations", 0) > 0
+
+
+def aggregate_reports(
+    report_paths: list[tuple[str, Path]],
+    *,
+    expected_repository: str = "",
+    expected_run_id: int = 0,
+    expected_run_attempt: int = 0,
+    expected_candidate_sha: str = "",
+    fetch_run_timings: bool = False,
+    timing_fetcher: Callable[[str, int, int], dict[str, Any]] = _fetch_github_run_timings,
+    fallback_run: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    now = utc_now()
+    by_producer, invalid_reports, diagnostics = _load_producer_reports(report_paths)
+    repository, run_id, run_attempt, candidate_sha = _expected_identity(
+        by_producer,
+        expected_repository,
+        expected_run_id,
+        expected_run_attempt,
+        expected_candidate_sha,
+    )
+    accepted, identity_invalid, identity_diagnostics = _accept_matching_reports(
+        by_producer, repository, run_id, run_attempt, candidate_sha
+    )
+    invalid_reports.extend(identity_invalid)
+    diagnostics.extend(identity_diagnostics)
+    missing, missing_diagnostics = _missing_producer_diagnostics(accepted)
+    diagnostics.extend(missing_diagnostics)
+    present_valid = [producer for producer in PRODUCERS if producer in accepted]
+    reporting_status = _aggregate_reporting_status(missing, invalid_reports, present_valid)
+    run_source = _select_run_source(
+        accepted,
+        present_valid,
+        fallback_run,
+        repository,
+        run_id,
+        run_attempt,
+        candidate_sha,
+    )
+    scope = _select_scope(accepted)
+    evidence_sections = _collect_evidence_sections(accepted)
+    tests = _collect_tests(accepted)
+    if tests:
+        evidence_sections["tests"] = tests
+    evidence_sections.setdefault("gate", dict(GATE_UNKNOWN))
+    gate = evidence_sections["gate"]
+    gate_status = _normalize_gate_status(evidence_sections)
+    checks, links, all_diagnostics = _collect_checks_links_diagnostics(
+        accepted, present_valid, diagnostics
+    )
+    _gate_failure_diagnostics(gate_status, gate, all_diagnostics)
+    links.extend(_report_links(accepted, present_valid, run_source, evidence_sections))
+    timings = _timings_for_aggregate(
+        fetch_run_timings, repository, run_id, run_attempt, timing_fetcher
+    )
+    links.extend(_timing_links(timings))
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": WORKFLOW_KIND,
+        "generatedAt": now,
+        "run": run_source,
+        "scope": scope,
+        "noAffected": _no_affected_case(scope, gate_status, evidence_sections),
+        "status": gate_status,
+        "reportingStatus": reporting_status,
+        "gate": gate,
+        "producers": _producers_summary(accepted),
+        "missingProducers": missing,
+        "invalidProducers": invalid_reports,
+        "checks": checks[: MAX_CHECKS * 2],
+        "evidence": evidence_sections,
+        "timings": timings,
+        "links": _safe_links(links),
+        "diagnostics": _dedupe_diagnostics(all_diagnostics),
+    }
+
+
+# --- CLI ------------------------------------------------------------------
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _cmd_collect(args: argparse.Namespace) -> int:
+    report_dir = Path(getattr(args, "report_dir") or os.environ.get("CI_REPORT_DIR", "ci-reports"))
+    output = Path(args.output)
+    report = collect_report(args.producer, report_dir, dict(os.environ))
+    errors = validate_producer_report(report)
+    if errors:
+        print(f"::error::Invalid {args.producer} report: {'; '.join(errors[:5])}", flush=True)
+        return 1
+    _write_json(output, report)
+    print(f"Wrote {args.producer} report to {output}")
+    return 0
+
+
+def _cmd_validate(args: argparse.Namespace) -> int:
+    failures = 0
+    for raw in args.report:
+        path = Path(raw)
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            print(f"::error::{path}: unreadable JSON ({error})", flush=True)
+            failures += 1
+            continue
+        kind = payload.get("kind") if isinstance(payload, dict) else None
+        errors = (
+            validate_workflow_report(payload)
+            if kind == WORKFLOW_KIND
+            else validate_producer_report(payload)
+        )
+        if errors:
+            failures += 1
+            print(f"::error::{path}: {'; '.join(errors[:10])}", flush=True)
+        else:
+            print(f"{path}: valid {kind} v{payload.get('schemaVersion')}")
+    return 1 if failures else 0
+
+
+def _cmd_aggregate(args: argparse.Namespace) -> int:
+    input_dirs = [Path(item) for item in (args.input_dir or [])]
+    extra = [Path(item) for item in (args.report or [])]
+    sources = _producer_report_sources(input_dirs, extra)
+    repository = args.repository or os.environ.get("GITHUB_REPOSITORY", "")
+    run_id = _parse_int(args.run_id or os.environ.get("GITHUB_RUN_ID"))
+    run_attempt = _parse_int(
+        args.run_attempt or os.environ.get("GITHUB_RUN_ATTEMPT"), 1
+    )
+    candidate = args.candidate_sha or os.environ.get("CANDIDATE_SHA", "")
+    aggregate = aggregate_reports(
+        sources,
+        expected_repository=repository,
+        expected_run_id=run_id,
+        expected_run_attempt=run_attempt
+        if args.run_attempt or os.environ.get("GITHUB_RUN_ATTEMPT")
+        else 0,
+        expected_candidate_sha=candidate,
+        fetch_run_timings=bool(args.fetch_run_timings),
+        fallback_run=_run_context(dict(os.environ)),
+    )
+    errors = validate_workflow_report(aggregate)
+    if errors:
+        print(f"::error::Aggregated report failed validation: {'; '.join(errors[:5])}", flush=True)
+        return 1
+    output = Path(args.output)
+    _write_json(output, aggregate)
+    print(
+        f"Wrote workflow report to {output} (gate={aggregate['status']}, "
+        f"reporting={aggregate['reportingStatus']}, producers={len(aggregate['producers'])})"
+    )
+    return 0
+
+
+def configure_parser(subparsers: Any) -> None:
+    report = subparsers.add_parser(
+        "report",
+        help="Collect, validate and aggregate versioned CI evidence reports",
+    )
+    report_sub = report.add_subparsers(dest="report_command", required=True)
+
+    collect = report_sub.add_parser("collect", help="Collect one producer report from CI evidence")
+    collect.add_argument("producer", choices=PRODUCERS)
+    collect.add_argument("--output", required=True)
+    collect.add_argument("--report-dir", default="ci-reports")
+    collect.set_defaults(func=_cmd_collect)
+
+    validate = report_sub.add_parser("validate", help="Validate producer or workflow report JSON")
+    validate.add_argument("--report", action="append", required=True)
+    validate.set_defaults(func=_cmd_validate)
+
+    aggregate = report_sub.add_parser(
+        "aggregate", help="Validate and aggregate producer reports into one workflow report"
+    )
+    aggregate.add_argument("--input-dir", action="append", default=[])
+    aggregate.add_argument("--report", action="append", default=[])
+    aggregate.add_argument("--output", required=True)
+    aggregate.add_argument("--repository", default="")
+    aggregate.add_argument("--run-id", default="")
+    aggregate.add_argument("--run-attempt", default="")
+    aggregate.add_argument("--candidate-sha", default="")
+    aggregate.add_argument("--fetch-run-timings", action="store_true")
+    aggregate.set_defaults(func=_cmd_aggregate)

@@ -210,6 +210,15 @@ artifact integrity), plus formatting/hygiene, conformance, docs duplication,
 Bicep, shell and logging checks. E2E remains separate because of its browser,
 local-service and resource requirements.
 
+Each job also writes a bounded, versioned (schema v1) structured report
+(`ci-report-*` artifact); `required` validates them against the current
+run/attempt/candidate and publishes the aggregated `ci-report-workflow`
+artifact with job timings/links (read-only `actions: read`). Producer or
+reporting failures are explicit and cannot mark a failed or missing check
+green; the `Required` job remains authoritative. Contract fields, redaction,
+cache-denominator rules, the non-distributed resource/credit baseline and
+fixtures live in [`CI_REPORTING.md`](CI_REPORTING.md).
+
 ### Nx cache policy
 
 - Deterministic `build`, `test`, `test:coverage` and `lint` targets may use the

@@ -2,6 +2,7 @@ package coverage
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -241,5 +242,41 @@ func TestRunWritesMarkdown(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "### Lib coverage") {
 		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestBuildAndWriteJSON(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "coverage-summary.json"), `{"total":{"lines":{"covered":8,"total":10},"branches":{"covered":2,"total":4}}}`)
+	out := filepath.Join(dir, "nested", "coverage.json")
+	if err := WriteJSON(".NET", []string{dir}, out); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed JSONReport
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.SchemaVersion != 1 || parsed.Label != ".NET" || len(parsed.Reports) != 1 {
+		t.Fatalf("parsed = %+v", parsed)
+	}
+	if parsed.Totals.LinesCovered != 8 || parsed.Totals.LinesTotal != 10 ||
+		parsed.Totals.LinePercent == nil || *parsed.Totals.LinePercent != 80 ||
+		parsed.Totals.BranchesCovered == nil || *parsed.Totals.BranchesCovered != 2 ||
+		parsed.Totals.BranchesTotal == nil || *parsed.Totals.BranchesTotal != 4 ||
+		parsed.Totals.BranchPercent == nil || *parsed.Totals.BranchPercent != 50 {
+		t.Fatalf("totals = %+v", parsed.Totals)
+	}
+
+	empty := BuildJSON("Empty", nil)
+	if empty.SchemaVersion != 1 || len(empty.Reports) != 0 || empty.Totals.LinePercent != nil ||
+		empty.Totals.BranchesTotal != nil {
+		t.Fatalf("empty = %+v", empty)
+	}
+	if err := WriteJSON("Bad", []string{dir}, filepath.Join(out, "child.json")); err == nil {
+		t.Fatal("expected write failure beneath a file")
 	}
 }

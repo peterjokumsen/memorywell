@@ -51,7 +51,10 @@ CI configures the scanner to wait for the quality gate and then runs
 finish with `SUCCESS`, obtains its `analysisId`, and fails unless SonarCloud's
 `api/qualitygates/project_status` reports `OK` for that exact analysis. A
 missing metadata file, failed/cancelled task, timeout, or non-`OK` status fails
-the job; unverified results are never treated as passing.
+the job; unverified results are never treated as passing. The same command can
+write a structured verification record with `--report`; the CI job uses it for
+the `sonar` producer report without changing gate evaluation or exit status
+(see [`CI_REPORTING.md`](CI_REPORTING.md)).
 
 The project's owner-managed quality gate must enforce New Code conditions
 without adding suppressions, exclusions, relaxed rules, or thresholds:

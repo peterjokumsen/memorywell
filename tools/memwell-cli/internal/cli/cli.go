@@ -725,9 +725,16 @@ func coverageCommand(rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("summarize-coverage", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
 	label := fs.String("label", "Test", "label shown in the summary heading")
+	jsonPath := fs.String("json", "", "write a versioned JSON summary to this path")
 	paths, code := parseInterspersed(fs, args)
 	if code >= 0 {
 		return code
+	}
+	if *jsonPath != "" {
+		if err := coverage.WriteJSON(*label, paths, *jsonPath); err != nil {
+			rc.Logger.Error("write coverage JSON: " + err.Error())
+			return 1
+		}
 	}
 	return coverage.Run(*label, paths, rc.Stdout)
 }

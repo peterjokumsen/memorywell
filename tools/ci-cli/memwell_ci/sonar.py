@@ -141,6 +141,18 @@ def _failed_conditions(conditions: list[Any]) -> str:
     return "; ".join(failed) if failed else "unknown"
 
 
+def _write_report(path: Path | None, payload: dict[str, Any]) -> None:
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
 def verify_sonar_gate(
     metadata_path: Path,
     token: str,
@@ -150,49 +162,78 @@ def verify_sonar_gate(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     summary_path: str | None = None,
+    report_path: Path | None = None,
 ) -> str:
-    if not token:
-        raise SonarGateError("SONAR_TOKEN is required to verify the SonarCloud quality gate.")
-    project_key, server_url, ce_task_id = parse_metadata(metadata_path)
-    analysis_id = _wait_for_analysis_id(
-        server_url,
-        ce_task_id,
-        token,
-        timeout_seconds,
-        poll_seconds,
-        http_get,
-        sleep,
-        clock,
-    )
-    if not analysis_id or analysis_id == "null":
-        raise SonarGateError(f"SonarCloud task {ce_task_id} succeeded without an analysisId.")
-    gate_json = http_get(
-        f"{server_url}/api/qualitygates/project_status?analysisId={analysis_id}", token
-    )
-    project_status = (
-        gate_json.get("projectStatus") if isinstance(gate_json.get("projectStatus"), dict) else {}
-    )
-    gate_status = str(project_status.get("status") or "")
-    conditions = _gate_conditions(project_status)
-    _append_summary(
-        summary_path, _summary_lines(project_key, analysis_id, gate_status, conditions)
-    )
-    if gate_status != "OK":
-        raise SonarGateError(
-            f"SonarCloud quality gate did not pass for analysis {analysis_id} "
-            f"(status: {gate_status or 'unknown'}). {_failed_conditions(conditions)}"
+    payload: dict[str, Any] = {
+        "schemaVersion": 1,
+        "status": "failure",
+        "projectKey": None,
+        "ceTaskId": None,
+        "analysisId": None,
+        "gateStatus": "unknown",
+        "conditions": [],
+        "error": None,
+    }
+    try:
+        if not token:
+            raise SonarGateError("SONAR_TOKEN is required to verify the SonarCloud quality gate.")
+        project_key, server_url, ce_task_id = parse_metadata(metadata_path)
+        payload["projectKey"] = project_key
+        payload["ceTaskId"] = ce_task_id
+        analysis_id = _wait_for_analysis_id(
+            server_url,
+            ce_task_id,
+            token,
+            timeout_seconds,
+            poll_seconds,
+            http_get,
+            sleep,
+            clock,
         )
-    return f"SonarCloud quality gate passed for analysis {analysis_id} (project {project_key})."
+        payload["analysisId"] = analysis_id
+        if not analysis_id or analysis_id == "null":
+            raise SonarGateError(f"SonarCloud task {ce_task_id} succeeded without an analysisId.")
+        gate_json = http_get(
+            f"{server_url}/api/qualitygates/project_status?analysisId={analysis_id}", token
+        )
+        project_status = (
+            gate_json.get("projectStatus") if isinstance(gate_json.get("projectStatus"), dict) else {}
+        )
+        gate_status = str(project_status.get("status") or "")
+        conditions = _gate_conditions(project_status)
+        payload["gateStatus"] = gate_status or "unknown"
+        payload["conditions"] = conditions
+        _append_summary(
+            summary_path, _summary_lines(project_key, analysis_id, gate_status, conditions)
+        )
+        if gate_status != "OK":
+            message = (
+                f"SonarCloud quality gate did not pass for analysis {analysis_id} "
+                f"(status: {gate_status or 'unknown'}). {_failed_conditions(conditions)}"
+            )
+            payload["error"] = message
+            _write_report(report_path, payload)
+            raise SonarGateError(message)
+        payload["status"] = "success"
+        _write_report(report_path, payload)
+        return f"SonarCloud quality gate passed for analysis {analysis_id} (project {project_key})."
+    except SonarGateError as error:
+        payload["status"] = "failure"
+        payload["error"] = str(error)
+        _write_report(report_path, payload)
+        raise
 
 def configure_parser(subparsers: object) -> None:
     parser = subparsers.add_parser("verify-sonar-gate", help="Verify SonarCloud quality gate")
     parser.add_argument("--metadata", default=".sonarqube/report-task.txt")
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--poll", type=int, default=5)
+    parser.add_argument("--report", default="")
     parser.set_defaults(func=_cmd_verify)
 
 
 def _cmd_verify(args: object) -> int:
+    report_path = getattr(args, "report", "")
     try:
         message = verify_sonar_gate(
             Path(getattr(args, "metadata")),
@@ -200,6 +241,7 @@ def _cmd_verify(args: object) -> int:
             int(getattr(args, "timeout")),
             int(getattr(args, "poll")),
             summary_path=os.environ.get("GITHUB_STEP_SUMMARY"),
+            report_path=Path(report_path) if report_path else None,
         )
     except SonarGateError as error:
         print(f"::error::{error}", flush=True)
