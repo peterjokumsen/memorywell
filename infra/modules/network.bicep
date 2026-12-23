@@ -46,7 +46,7 @@ resource coreFunctionsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-
       {
         name: 'functions'
         properties: {
-          serviceName: 'Microsoft.Web/serverFarms'
+          serviceName: 'Microsoft.App/environments'
         }
       }
     ]
@@ -63,7 +63,7 @@ resource bffFunctionsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-0
       {
         name: 'bff-functions'
         properties: {
-          serviceName: 'Microsoft.Web/serverFarms'
+          serviceName: 'Microsoft.App/environments'
         }
       }
     ]

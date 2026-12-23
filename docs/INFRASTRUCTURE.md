@@ -24,7 +24,7 @@ per environment with parameterized address prefixes and three active subnets:
 
 - `snet-private-endpoints` (`/24`) for private endpoints.
 - `snet-functions` and `snet-bff-functions` (`/24` each, delegated to
-  `Microsoft.Web/serverFarms`) for the Workers and BFF VNet integration.
+  `Microsoft.App/environments`) for the Workers and BFF VNet integration.
 - The retired `snet-containerapps` subnet is no longer provisioned by the
   template; an existing live subnet remains until owner-approved retirement.
 

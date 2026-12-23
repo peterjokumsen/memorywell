@@ -167,8 +167,9 @@ HTTP invite claim is handled by the authenticated BFF route
 
 - `infra/modules/eventgrid.bicep`: explicit topics/subscriptions, managed
   identity delivery, retry 30/24h, blob DLQ, least-privilege sender/DLQ roles.
-- `infra/modules/dlqalert.bicep`: poison queue depth (`QueueMessageCount`) and
-  Event Grid delivery/DLQ metrics, optional action group.
+- `infra/modules/dlqalert.bicep`: Storage Queue depth (`QueueMessageCount`,
+  includes poison queues) and Event Grid `DeadLetteredCount`/`DeliveryAttemptFailCount`
+  metrics, optional action group.
 - `infra/modules/functions.bicep`: keyless `AzureWebJobsStorage`, queue
   processor roles and subnet integration; no Service Bus settings.
 - Historical `docs/adr/0002-messaging-topology.md` and Service Bus modules are

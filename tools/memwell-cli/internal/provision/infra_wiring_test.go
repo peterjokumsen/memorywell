@@ -193,7 +193,10 @@ func TestFunctionsAndProvisioningHaveNoWebhookOrServiceBusDefault(t *testing.T) 
 	if strings.Contains(dlq, "Microsoft.ServiceBus") {
 		t.Error("dlqalert.bicep must not alert on Service Bus")
 	}
-	for _, want := range []string{"storageAccountId", "QueueMessageCount", "DeadLetteredEventCount", "DeliveryFailureCount", "poisonQueueNames"} {
+	for _, want := range []string{
+		"storageAccountId", "queueServices/default", "Microsoft.Storage/storageAccounts/queueServices",
+		"QueueMessageCount", "Microsoft.EventGrid/domains", "DeadLetteredCount", "DeliveryAttemptFailCount",
+	} {
 		if !strings.Contains(dlq, want) {
 			t.Errorf("dlqalert.bicep missing %s", want)
 		}
@@ -287,7 +290,7 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 		}
 	}
 	networkText := readRepoFile(t, "infra/modules/network.bicep")
-	if strings.Contains(networkText, "containerAppsSubnet") || strings.Contains(networkText, "Microsoft.App/environments") {
+	if strings.Contains(networkText, "containerAppsSubnet") {
 		t.Error("network.bicep must not provision the retired Container Apps subnet")
 	}
 	bffModule := readRepoFile(t, "infra/modules/bff-function.bicep")
@@ -307,11 +310,11 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 
 func TestPrivateSubnetDelegationAndClassificationWiring(t *testing.T) {
 	network := readRepoFile(t, "infra/modules/network.bicep")
-	if strings.Contains(network, "Microsoft.App/environments") {
-		t.Error("Flex Consumption subnets must be delegated to Microsoft.Web/serverFarms, not Microsoft.App/environments")
+	if strings.Contains(network, "Microsoft.Web/serverFarms") {
+		t.Error("Flex Consumption subnets must be delegated to Microsoft.App/environments, not Microsoft.Web/serverFarms")
 	}
-	if got := strings.Count(network, "serviceName: 'Microsoft.Web/serverFarms'"); got != 2 {
-		t.Errorf("network.bicep should delegate both function subnets to Microsoft.Web/serverFarms; found %d", got)
+	if got := strings.Count(network, "serviceName: 'Microsoft.App/environments'"); got != 2 {
+		t.Errorf("network.bicep should delegate both function subnets to Microsoft.App/environments; found %d", got)
 	}
 	swa := readRepoFile(t, "infra/modules/swa.bicep")
 	if !strings.Contains(swa, "param tags object") || !strings.Contains(swa, "tags: tags") {
