@@ -122,12 +122,15 @@ templates.
   `teardown --shared --allow-shared-delete`; idle cost target is $0 when
   removed. See #128 for the GHCR migration.
 - Foundation creates a VNet with Container Apps, Function App integration and
-  private endpoint subnets plus private DNS zones. Cosmos DB uses a private
-  endpoint and has public network access disabled by default. Postgres and Key
-  Vault private endpoints are parameterized opt-ins; legacy Service Bus DNS
-  wiring remains for migration compatibility only. See
-  [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) for topology and ~$7.30/month per
-  endpoint cost notes. Live changes require owner approval (#141).
+  private endpoint subnets. Cosmos DB uses a private endpoint and has public
+  network access disabled by default. Private DNS zones are created only for
+  enabled endpoints: Cosmos by default, PostgreSQL only with
+  `ENABLE_POSTGRES=true` and `ENABLE_POSTGRES_PRIVATE_ENDPOINT=true`, Key Vault
+  only with `ENABLE_KEYVAULT_PRIVATE_ENDPOINT=true`. Unused Service Bus and Blob
+  DNS zones are no longer provisioned by default; existing live zones remain
+  untouched. See [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) for topology and
+  ~$7.30/month per endpoint cost notes. Live changes require owner approval
+  (#141).
 
 ## Read-only cost workflow
 

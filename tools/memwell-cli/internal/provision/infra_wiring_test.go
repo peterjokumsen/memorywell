@@ -172,11 +172,38 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 		"snet-private-endpoints",
 		"privatelink.documents.azure.com",
 		"privatelink.postgres.database.azure.com",
-		"privatelink.servicebus.windows.net",
 		"privatelink.vaultcore.azure.net",
+		"enablePostgres",
+		"enablePostgresPrivateEndpoint",
+		"enableKeyVaultPrivateEndpoint",
 	} {
 		if !strings.Contains(network, want) {
 			t.Errorf("network.bicep missing %s", want)
+		}
+	}
+	for _, unwanted := range []string{
+		"privatelink.servicebus.windows.net",
+		"privatelink.blob.core.windows.net",
+		"serviceBusDnsZone",
+		"blobDnsZone",
+	} {
+		if strings.Contains(network, unwanted) {
+			t.Errorf("network.bicep must not provision unused default DNS resources %q", unwanted)
+		}
+	}
+	foundationWiring := readRepoFile(t, "infra/foundation.bicep")
+	for _, want := range []string{
+		"enablePostgres: enablePostgres",
+		"enablePostgresPrivateEndpoint: enablePostgresPrivateEndpoint",
+		"enableKeyVaultPrivateEndpoint: enableKeyVaultPrivateEndpoint",
+	} {
+		if !strings.Contains(foundationWiring, want) {
+			t.Errorf("foundation.bicep missing conditional DNS param %s", want)
+		}
+	}
+	for _, unwanted := range []string{"serviceBusPrivateDnsZoneId", "blobPrivateDnsZoneId"} {
+		if strings.Contains(foundationWiring, unwanted) {
+			t.Errorf("foundation.bicep must not expose unused output %s", unwanted)
 		}
 	}
 	cosmos := readRepoFile(t, "infra/modules/cosmos.bicep")

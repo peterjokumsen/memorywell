@@ -6,6 +6,12 @@ param containerAppsSubnetPrefix string = '10.20.0.0/23'
 param privateEndpointsSubnetPrefix string = '10.20.4.0/24'
 param coreFunctionsSubnetPrefix string = '10.20.5.0/24'
 param bffFunctionsSubnetPrefix string = '10.20.6.0/24'
+param enablePostgres bool = false
+param enablePostgresPrivateEndpoint bool = false
+param enableKeyVaultPrivateEndpoint bool = false
+
+var usePostgresPrivateNetworking = enablePostgres && enablePostgresPrivateEndpoint
+var useKeyVaultPrivateNetworking = enableKeyVaultPrivateEndpoint
 
 resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
   name: 'vnet-${inputs.global.baseName}-${inputs.global.environment}'
@@ -83,27 +89,17 @@ resource cosmosDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
   tags: inputs.tags
 }
 
-resource postgresDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
+// Private DNS zones are created only for endpoints enabled in this
+// environment. Service Bus and Blob have no private endpoints in the default
+// topology, so their zones are not provisioned.
+resource postgresDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = if (usePostgresPrivateNetworking) {
   name: 'privatelink.postgres.database.azure.com'
   location: 'global'
   tags: inputs.tags
 }
 
-resource serviceBusDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
-  name: 'privatelink.servicebus.windows.net'
-  location: 'global'
-  tags: inputs.tags
-}
-
-resource keyVaultDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
+resource keyVaultDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = if (useKeyVaultPrivateNetworking) {
   name: 'privatelink.vaultcore.azure.net'
-  location: 'global'
-  tags: inputs.tags
-}
-
-resource blobDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
-  #disable-next-line no-hardcoded-env-urls
-  name: 'privatelink.blob.core.windows.net'
   location: 'global'
   tags: inputs.tags
 }
@@ -121,7 +117,7 @@ resource cosmosDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@20
   }
 }
 
-resource postgresDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = {
+resource postgresDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = if (usePostgresPrivateNetworking) {
   parent: postgresDnsZone
   name: '${inputs.global.baseName}-${inputs.global.environment}-vnet'
   location: 'global'
@@ -134,34 +130,8 @@ resource postgresDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@
   }
 }
 
-resource serviceBusDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = {
-  parent: serviceBusDnsZone
-  name: '${inputs.global.baseName}-${inputs.global.environment}-vnet'
-  location: 'global'
-  tags: inputs.tags
-  properties: {
-    virtualNetwork: {
-      id: vnet.id
-    }
-    registrationEnabled: false
-  }
-}
-
-resource keyVaultDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = {
+resource keyVaultDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = if (useKeyVaultPrivateNetworking) {
   parent: keyVaultDnsZone
-  name: '${inputs.global.baseName}-${inputs.global.environment}-vnet'
-  location: 'global'
-  tags: inputs.tags
-  properties: {
-    virtualNetwork: {
-      id: vnet.id
-    }
-    registrationEnabled: false
-  }
-}
-
-resource blobDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = {
-  parent: blobDnsZone
   name: '${inputs.global.baseName}-${inputs.global.environment}-vnet'
   location: 'global'
   tags: inputs.tags
@@ -180,7 +150,5 @@ output privateEndpointsSubnetId string = privateEndpointsSubnet.id
 output coreFunctionsSubnetId string = coreFunctionsSubnet.id
 output bffFunctionsSubnetId string = bffFunctionsSubnet.id
 output cosmosPrivateDnsZoneId string = cosmosDnsZone.id
-output postgresPrivateDnsZoneId string = postgresDnsZone.id
-output serviceBusPrivateDnsZoneId string = serviceBusDnsZone.id
-output keyVaultPrivateDnsZoneId string = keyVaultDnsZone.id
-output blobPrivateDnsZoneId string = blobDnsZone.id
+output postgresPrivateDnsZoneId string = usePostgresPrivateNetworking ? postgresDnsZone.id : ''
+output keyVaultPrivateDnsZoneId string = useKeyVaultPrivateNetworking ? keyVaultDnsZone.id : ''
