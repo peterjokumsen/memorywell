@@ -68,12 +68,53 @@ matched or slightly beat 2 while 4 added contention without throughput gain.
 - `pnpm exec nx run ci-cli:test`/`test:coverage` and the full Python test suite
   pass; `docs:dup` reports zero clones.
 
-### Remote GitHub-hosted benchmark status
+### Remote GitHub-hosted measurements (2026-12-23 stack candidates)
 
-Actual GitHub-hosted same-candidate cold/warm timings, runner-minute billing
-and Nx Cloud credits require authorized Actions/billing access after pushing
-the stacked candidates. Where that evidence was not available in the
-implementation environment, it is recorded as unavailable rather than
-estimated as measured. PR CI runs provide candidate Required/Sonar parity and
-the post-migration timings that replace the historical container baseline; no
-paid services, increased quota or default worker distribution were introduced.
+Measured from GitHub Actions run/job/step timestamps on `ubuntu-24.04` for
+stack #383 at head SHAs `ca1270…` (#380), `0f867f…` (#381) and `34eed0…`
+(#382). The earlier candidates (`47c7c26…` #380, `daf376…` #381) were the
+first runs after cache-key changes: their dependency caches (pnpm, Go, NuGet,
+pip, pre-commit, coverage, Functions) reported "Cache not found", while the
+warm runs restored all requested dependency/tool caches from the exact keys.
+
+Cold/warm validation setup uses the `validate` preflight toolchain step plus
+validation toolchain step (#381/#382), matching the 58 s cold baseline; #380
+has one combined toolchain step:
+
+| Candidate / run                    | Cache state | Validation setup | Key timing detail                                                  |
+| ---------------------------------- | ----------- | ---------------- | ------------------------------------------------------------------ |
+| #380 cold `51426118405` (47c7c26…) | cold        | 52 s             | single action; all dependency caches missed                        |
+| #381 cold `51426119195` (daf376…)  | cold        | 58 s             | 28 s preflight + 30 s validation; dependency caches missed         |
+| #380 warm `51428593616` (ca1270…)  | warm        | 42 s             | single action; caches restored; Required 9 s                       |
+| #381 warm `51428587878` (0f867f…)  | warm        | 60 s             | 29 s preflight + 31 s validation; concurrent stack cache downloads |
+| #382 warm `51428588572` (34eed0…)  | warm        | 39 s             | 20 s preflight + 19 s validation; Required 7 s                     |
+
+The 58 s cold baseline fell to 39 s on the top-stack warm #382 run (~33%
+reduction); #380 warm was 42 s. The requested 25–35 s warm validation setup
+target was not fully met on these runs: 39 s is 4 s above the 35 s upper
+bound, and the #381 warm run was slower (60 s) because it downloaded action
+caches concurrently with #380/#382. Remaining measured warm setup components
+include the first .NET host invocation in tool detection (5.0–5.8 s), NuGet
+cache download/extraction and restore (6.5–7.4 s), pnpm setup (~3.5 s),
+frozen pnpm install (4.3 s) and Go setup (~1.4 s). No values are extrapolated
+from the local parallelism runs.
+
+Total CI workflow wall time (from run start to final job completion) and job
+durations for the same green candidates:
+
+| Candidate / run              | Workflow wall time | Validate | Web E2E | BFF E2E | Sonar | Required |
+| ---------------------------- | ------------------ | -------- | ------- | ------- | ----- | -------- |
+| #380 `51428593616` (ca1270…) | 430 s (7m10s)      | 189 s    | 112 s   | 104 s   | 172 s | 9 s      |
+| #381 `51428587878` (0f867f…) | 541 s (9m01s)      | 331 s    | 454 s   | 90 s    | 149 s | 12 s     |
+| #382 `51428588572` (34eed0…) | 545 s (9m05s)      | 315 s    | 476 s   | 108 s   | 163 s | 7 s      |
+
+All three wall times fall within the historical container range
+(6m05s–10m57s); #380's 7m10s is 45 s faster than the latest audited ~7m55s
+run, and Required dropped from 46 s (38 s container init) to 7–12 s. #381/#382
+spent much longer in Web E2E (454–476 s) because their affected app scope was
+wider after the Nx input/scope changes, not because setup or Required
+regressed; the runs are not a same-scope A/B comparison. Release previews on
+the same heads succeeded in 74 s (#380), 82 s (#381) and 41 s (#382).
+Runner-minute billing and Nx Cloud credit figures were not available and are
+not estimated; no paid services, increased quota or default worker
+distribution were introduced.
