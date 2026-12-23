@@ -33,6 +33,9 @@ PRODUCER_KIND = "ci-producer-report"
 WORKFLOW_KIND = "ci-workflow-report"
 
 PRODUCERS = ("validate", "web-e2e", "bff-e2e", "sonar", "ci-image", "required")
+# ci-image is retained only to read historical report artifacts; live CI no
+# longer produces or requires it.
+CURRENT_PRODUCERS = ("validate", "web-e2e", "bff-e2e", "sonar", "required")
 PRODUCER_LABELS = {
     "validate": "Validate Nx workspace",
     "web-e2e": "E2E (web)",
@@ -2246,7 +2249,6 @@ REQUIRED_DEPENDENCIES = (
     ("web-e2e", "WEB_E2E_RESULT"),
     ("bff-e2e", "BFF_E2E_RESULT"),
     ("sonar", "SONAR_RESULT"),
-    ("ci-image", "CI_IMAGE_RESULT"),
 )
 
 
@@ -3222,7 +3224,9 @@ def _accept_matching_reports(
 def _missing_producer_diagnostics(
     accepted: dict[str, tuple[str, Path, dict[str, Any]]],
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    missing = [producer for producer in PRODUCERS if producer not in accepted]
+    missing = [
+        producer for producer in CURRENT_PRODUCERS if producer not in accepted
+    ]
     diagnostics = [
         _diagnostic(
             "error",

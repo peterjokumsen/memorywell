@@ -24,10 +24,6 @@ enabled, and manual dispatch:
 - separate web and BFF Playwright E2E jobs preserve reports, traces,
   structured results, screenshot baselines/comparison/provenance and artifact
   consumers
-- `ci-image` validates the candidate CI image in parallel in the required graph
-  whenever its Docker/workflow inputs changed (or scope is unknown/full) and
-  records an explicit successful no-op otherwise; trusted `main` still
-  publishes separately with smoke-before-publish and retries
 - `sonar` verifies the exact current analysis quality gate with OIDC; fork PRs
   skip Sonar and fail the aggregate with an explicit unavailable message
 - the always-evaluated `Required` job aggregates every mandatory job with
@@ -44,7 +40,8 @@ narrow diagnostic cache bypass. Stack creation, linking, and restacking use the
 `gh stack` extension; stack branch rules, scope fallback, cache policy, owner
 ruleset migration and required-check details live in
 [`STACKED_PRS.md`](STACKED_PRS.md). Sonar analysis and gate verification are
-documented in [`SONAR.md`](SONAR.md) and image validation in
+documented in [`SONAR.md`](SONAR.md), native runner/toolchain setup in
+[`CI_NATIVE_RUNNERS.md`](CI_NATIVE_RUNNERS.md), and retired image cleanup in
 [`CI_WORKSPACE_IMAGE.md`](CI_WORKSPACE_IMAGE.md).
 
 Coverage runs publish the `coverage` artifact and collect versioned JSON
@@ -52,8 +49,8 @@ summaries in the structured validation report instead of appending separate
 job-summary panels. Coverage is collected for affected
 projects only and does not enforce minimum thresholds; missing mandatory
 coverage outputs fail the validation job. `tools/ci-cli` (`memwell_ci` CLI,
-exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, image
-applicability resolver, coverage verifier, Sonar gate verifier, release
+exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, Nx
+task-graph preflight planner, coverage verifier, Sonar gate verifier, release
 orchestrator, agent-driven PR validation tooling (`pr-watch`, `pr-diagnose`,
 persisted `attempts` budget) and versioned structured CI reporting
 (`ci report collect|validate|aggregate`, contract and reference-run fixtures in

@@ -24,13 +24,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(
             sorted(path.name for path in WORKFLOWS.glob("*.yml")),
             [
-                "ci-image-validate.yml",
                 "ci.yml",
                 "nightly-web-screenshots.yml",
                 "publish-pr-screenshot-report.yml",
                 "release.yml",
                 "teardown.yml",
-                "workspace-image.yml",
             ],
         )
         for path in WORKFLOWS.glob("*.yml"):
@@ -44,31 +42,31 @@ class WorkflowContractTests(unittest.TestCase):
                 continue
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
-    def test_core_ci_jobs_run_native_on_pinned_ubuntu(self):
+    def test_all_ci_jobs_run_native_on_pinned_ubuntu(self):
         self.assertFalse((ROOT / ".github" / "actions" / "setup-workspace").exists())
-        ci_text = CI.read_text(encoding="utf-8")
-        self.assertNotIn("container:", ci_text)
-        self.assertNotIn("vars.WORKSPACE_IMAGE", ci_text)
-        self.assertNotIn("runs-on: ubuntu-latest", ci_text)
-        self.assertEqual(ci_text.count("runs-on: ubuntu-24.04"), 5)
+        self.assertFalse((ROOT / ".github" / "actions" / "build-workspace-image").exists())
+        self.assertFalse((ROOT / ".github" / "docker").exists())
         for name in [
+            "ci.yml",
             "nightly-web-screenshots.yml",
             "publish-pr-screenshot-report.yml",
             "release.yml",
             "teardown.yml",
         ]:
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
-            self.assertIn("image: ${{ vars.WORKSPACE_IMAGE }}", text, name)
+            self.assertNotIn("container:", text, name)
+            self.assertNotIn("WORKSPACE_IMAGE", text, name)
+            self.assertNotIn("runs-on: ubuntu-latest", text, name)
             self.assertNotIn("setup-workspace", text, name)
-            self.assertEqual(text.count("runs-on:"), text.count("container:"), name)
+            self.assertEqual(text.count("runs-on:"), text.count("runs-on: ubuntu-24.04"), name)
+        ci_text = CI.read_text(encoding="utf-8")
+        self.assertEqual(ci_text.count("runs-on: ubuntu-24.04"), 5)
 
     def test_ci_and_action_use_ci_cli(self):
         for path in [
             CI,
             NX_ACTION,
             WORKFLOWS / "release.yml",
-            WORKFLOWS / "workspace-image.yml",
-            WORKFLOWS / "ci-image-validate.yml",
         ]:
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(".github/scripts", text)
@@ -78,7 +76,6 @@ class WorkflowContractTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("./tools/shims/ci_resolve-scope", resolve_action)
         self.assertIn("uses: ./.github/actions/resolve-ci-scope", ci_text)
-        self.assertIn("./tools/shims/ci_image-scope", (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_verify-sonar-gate", ci_text)
         self.assertEqual(
             (ROOT / ".github" / "toolchains" / "coverage-version").read_text().strip(),
@@ -90,6 +87,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("coverage==${version}", action_text)
         self.assertIn("./tools/shims/ci_resolve-scope", NX_ACTION.read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_release", (WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+        for removed in ["image-scope", "ci_image-scope", "workspace-image"]:
+            self.assertNotIn(removed, ci_text)
 
     def test_required_gate_and_unified_nx_validation_contract(self):
         ci_text = CI.read_text(encoding="utf-8")
@@ -121,7 +120,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("fetch-depth: 1", required_block)
         self.assertIn("if: always()", required_block)
         self.assertIn("uses: actions/checkout@", required_block)
-        for dependency in ["validate", "web-e2e", "bff-e2e", "sonar", "ci-image"]:
+        for dependency in ["validate", "web-e2e", "bff-e2e", "sonar"]:
             self.assertIn(dependency, required_block.split("steps:", 1)[0])
         self.assertIn("SonarCloud is unavailable for fork pull requests", required_block)
         self.assertIn("NX_CLOUD_READ_TOKEN", ci_text)
@@ -140,36 +139,6 @@ class WorkflowContractTests(unittest.TestCase):
         )[0]
         self.assertIn("include-hidden-files: true", coverage_block)
         self.assertIn(".no-coverage", ci_text)
-
-    def test_workspace_image_candidate_validation_and_trusted_publish(self):
-        image_text = (WORKFLOWS / "workspace-image.yml").read_text(encoding="utf-8")
-        validate_text = (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8")
-        ci_text = CI.read_text(encoding="utf-8")
-        action_text = (
-            ROOT / ".github" / "actions" / "build-workspace-image" / "action.yml"
-        ).read_text(encoding="utf-8")
-        for text in (image_text, validate_text):
-            self.assertNotIn("\n  pull_request:", text)
-        self.assertIn("workflow_call:", validate_text)
-        self.assertNotIn("packages: write", validate_text)
-        self.assertNotIn("RELEASE_APP", validate_text)
-        self.assertIn("uses: ./.github/workflows/ci-image-validate.yml", ci_text)
-        ci_image_job = ci_text.split("\n  ci-image:\n", 1)[1].split("\n  required:\n", 1)[0]
-        self.assertNotIn("needs:", ci_image_job)
-        self.assertNotIn("scope-mode:", ci_image_job)
-        self.assertIn("uses: ./.github/actions/build-workspace-image", validate_text)
-        self.assertIn("uses: ./.github/actions/build-workspace-image", image_text)
-        self.assertIn("environment: ghcr-read", validate_text)
-        self.assertIn("environment: ghcr-main", image_text)
-        self.assertIn("push: false", action_text)
-        self.assertIn("smoke-test.sh", action_text)
-        self.assertIn("workspace-image-pr-", validate_text)
-        self.assertIn("workspace-image-main", validate_text)
-        self.assertIn("workspace-image-main", image_text)
-        self.assertIn("packages: write", image_text)
-        self.assertIn("push_with_retry", image_text)
-        self.assertIn("gh variable set WORKSPACE_IMAGE", image_text)
-        self.assertIn("Record explicit CI image no-op", validate_text)
 
     def test_all_workflow_actions_are_pinned(self):
         for path in WORKFLOWS.glob("*.yml"):
@@ -207,14 +176,9 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_only_required_dashboard_writes_job_summary(self):
         ci_text = CI.read_text(encoding="utf-8")
-        image_text = (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8")
         nx_action = NX_ACTION.read_text(encoding="utf-8")
-        image_action = (
-            ROOT / ".github" / "actions" / "build-workspace-image" / "action.yml"
-        ).read_text(encoding="utf-8")
         self.assertEqual(ci_text.count("GITHUB_STEP_SUMMARY"), 1)
         self.assertEqual(ci_text.count('--summary-file "$GITHUB_STEP_SUMMARY"'), 1)
-        self.assertNotIn("GITHUB_STEP_SUMMARY", image_text)
         self.assertNotIn("GITHUB_STEP_SUMMARY", nx_action)
         self.assertNotIn("### CI validation scope", ci_text)
         self.assertNotIn("### Web E2E tests", ci_text)
@@ -240,9 +204,6 @@ class WorkflowContractTests(unittest.TestCase):
             "ci-reports/coverage-ci-cli.md",
         ):
             self.assertIn(path, upload_validate)
-        self.assertIn("write-summary: 'false'", image_text)
-        self.assertIn("inputs.write-summary", image_action)
-        self.assertIn("CI image unchanged by the verified scope", image_text)
 
     def test_test_reporter_annotation_and_native_check_policy(self):
         nightly_text = (WORKFLOWS / "nightly-web-screenshots.yml").read_text(
@@ -270,14 +231,12 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_structured_reports_are_wired_without_changing_required_semantics(self):
         ci_text = CI.read_text(encoding="utf-8")
-        image_text = (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8")
         nx_action = NX_ACTION.read_text(encoding="utf-8")
         self.assertIn("./tools/shims/ci report collect validate", ci_text)
         self.assertIn("./tools/shims/ci report collect web-e2e", ci_text)
         self.assertIn("./tools/shims/ci report collect bff-e2e", ci_text)
         self.assertIn("./tools/shims/ci report collect sonar", ci_text)
         self.assertIn("./tools/shims/ci report collect required", ci_text)
-        self.assertIn("./tools/shims/ci report collect ci-image", image_text)
         self.assertIn("./tools/shims/ci report aggregate", ci_text)
         self.assertIn("--fetch-run-timings", ci_text)
         self.assertIn("./tools/shims/ci report render", ci_text)
@@ -302,10 +261,9 @@ class WorkflowContractTests(unittest.TestCase):
             "ci-report-web-e2e",
             "ci-report-bff-e2e",
             "ci-report-sonar",
-            "ci-report-ci-image",
             "ci-report-workflow",
         ]:
-            self.assertIn(f"name: {artifact}", ci_text + image_text)
+            self.assertIn(f"name: {artifact}", ci_text)
         for output in [
             "scope_mode",
             "scope_reason",
@@ -336,7 +294,7 @@ class WorkflowContractTests(unittest.TestCase):
         validate_block = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
         web_block = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
         bff_block = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
-        sonar_block = ci_text.split("\n  sonar:\n", 1)[1].split("\n  ci-image:\n", 1)[0]
+        sonar_block = ci_text.split("\n  sonar:\n", 1)[1].split("\n  required:\n", 1)[0]
         self.assertIn("nx-validate", validate_block)
         self.assertIn("nx-stop-workers", validate_block)
         for block in (web_block, bff_block, sonar_block):
@@ -355,7 +313,14 @@ class WorkflowContractTests(unittest.TestCase):
             "stop-after:",
             "fail-after: 0",
             "install-node-modules",
-            "WORKSPACE_IMAGE",
+            ".github/toolchains/node-version",
+            ".github/toolchains/pnpm-version",
+            ".github/toolchains/python-version",
+            ".github/toolchains/go-version",
+            ".github/toolchains/bicep-version",
+            ".github/toolchains/dotnet-version",
+            ".github/toolchains/coverage-version",
+            ".github/toolchains/bicep-linux-x64.sha256",
             "PNPM_VERSION",
             "PYTHON_VERSION",
             "GO_VERSION",
@@ -538,7 +503,7 @@ class WorkflowContractTests(unittest.TestCase):
         validate = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
         web = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
         bff = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
-        sonar = ci_text.split("\n  sonar:\n", 1)[1].split("\n  ci-image:\n", 1)[0]
+        sonar = ci_text.split("\n  sonar:\n", 1)[1].split("\n  required:\n", 1)[0]
         for expected in [
             "node: 'true'",
             "install-node-deps: 'true'",
@@ -603,11 +568,49 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("bicep-build-cache", ci_text)
         self.assertNotIn("Build every bicep file", ci_text)
 
+    def test_remaining_workflows_use_native_pinned_toolchains(self):
+        release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        nightly = (WORKFLOWS / "nightly-web-screenshots.yml").read_text(encoding="utf-8")
+        pr_report = (WORKFLOWS / "publish-pr-screenshot-report.yml").read_text(encoding="utf-8")
+        teardown = (WORKFLOWS / "teardown.yml").read_text(encoding="utf-8")
+        setup_ref = "uses: ./.github/actions/setup-native-toolchain"
+        self.assertEqual(release.count(setup_ref), 3)
+        for expected in ["node: 'true'", "install-node-deps: 'true'", "dotnet: 'true'", "go: 'true'", "python: 'true'"]:
+            self.assertIn(expected, release)
+        cleanup = release.split("\n  cleanup:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        self.assertNotIn(setup_ref, cleanup)
+        self.assertIn("uses: actions/create-github-app-token@", cleanup)
+        self.assertEqual(nightly.count(setup_ref), 2)
+        self.assertIn("playwright: 'true'", nightly)
+        self.assertIn("NX_DOTNET_DISABLE: 'true'", nightly)
+        self.assertEqual(pr_report.count(setup_ref), 1)
+        self.assertIn("NX_DOTNET_DISABLE: 'true'", pr_report)
+        self.assertEqual(teardown.count(setup_ref), 1)
+        self.assertIn("go: 'true'", teardown)
+        self.assertIn("name: Verify preinstalled Azure CLI", teardown)
+        all_workflows = "\n".join(
+            path.read_text(encoding="utf-8") for path in WORKFLOWS.glob("*.yml")
+        )
+        self.assertEqual(all_workflows.count("functions: 'true'"), 1)
+        self.assertIn("functions: 'true'", (WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+        action = (
+            ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("functions:", action)
+        self.assertIn("azure-functions-core-tools@${EXPECTED_FUNCTIONS}", action)
+        for workflow in ["ci-image-validate.yml", "workspace-image.yml"]:
+            self.assertFalse((WORKFLOWS / workflow).exists())
+        self.assertFalse((ROOT / "tools" / "shims" / "ci_image-scope").exists())
+        scope_py = (ROOT / "tools" / "ci-cli" / "memwell_ci" / "scope.py").read_text(encoding="utf-8")
+        self.assertNotIn("image_scope", scope_py)
+        reports_py = (ROOT / "tools" / "ci-cli" / "memwell_ci" / "reports.py").read_text(encoding="utf-8")
+        self.assertIn("CURRENT_PRODUCERS", reports_py)
+        self.assertNotIn('("ci-image", "CI_IMAGE_RESULT")', reports_py)
+
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [
             "ci",
             "ci_resolve-scope",
-            "ci_image-scope",
             "ci_verify-sonar-gate",
             "ci_release",
             "ci_pr-watch",

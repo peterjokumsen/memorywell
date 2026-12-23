@@ -131,63 +131,6 @@ class ScopeTests(unittest.TestCase):
 
         self.assertEqual(scope._cmd_resolve_scope(Args()), 2)
 
-    def test_image_scope_affected_full_and_fail_closed(self):
-        def resolver(changed: str | None, code: int = 0):
-            return lambda args: (
-                code,
-                changed if changed is not None else "",
-            ) if args[:2] == ["diff", "--name-only"] else (1, "")
-
-        docker = scope.resolve_image_scope(
-            "affected", "a" * 40, "b" * 40, resolver(".github/docker/workspace/Dockerfile\n")
-        )
-        self.assertEqual((docker.mode, docker.reason), ("build", "matched-inputs"))
-        self.assertEqual(docker.matched, (".github/docker/workspace/Dockerfile",))
-
-        ci_workflow = scope.resolve_image_scope(
-            "affected", "a" * 40, "b" * 40, resolver(".github/workflows/ci.yml\n")
-        )
-        self.assertEqual(ci_workflow.mode, "build")
-        self.assertEqual(ci_workflow.reason, "matched-inputs")
-
-        unrelated = scope.resolve_image_scope(
-            "affected", "a" * 40, "b" * 40, resolver("docs/UX.md\napps/web-shell/src/app.ts\n")
-        )
-        self.assertEqual((unrelated.mode, unrelated.reason), ("skip", "unrelated-changes"))
-
-        unchanged = scope.resolve_image_scope("affected", "a", "b", resolver(""))
-        self.assertEqual((unchanged.mode, unchanged.reason), ("skip", "unchanged"))
-
-        diff_failed = scope.resolve_image_scope("affected", "a", "b", resolver("", 1))
-        self.assertEqual((diff_failed.mode, diff_failed.reason), ("build", "diff-failed"))
-
-        full = scope.resolve_image_scope("full", "", "", resolver(""))
-        self.assertEqual((full.mode, full.reason), ("build", "full-scope"))
-
-        unknown = scope.resolve_image_scope("weird", "a", "b", resolver(""))
-        self.assertEqual((unknown.mode, unknown.reason), ("build", "unknown-scope"))
-
-        missing = scope.resolve_image_scope("affected", "", "b", resolver(""))
-        self.assertEqual((missing.mode, missing.reason), ("build", "range-unavailable"))
-
-    def test_image_scope_cli_outputs_contract(self):
-        class Args:
-            scope_mode = "affected"
-            scope_base = "a"
-            scope_head = "b"
-
-        original = scope.resolve_image_scope
-        try:
-            scope.resolve_image_scope = lambda *a: scope.ImageScopeOutcome(
-                mode="skip",
-                reason="unchanged",
-                scope_mode="affected",
-                base="a",
-                head="b",
-            )
-            self.assertEqual(scope._cmd_image_scope(Args()), 0)
-        finally:
-            scope.resolve_image_scope = original
 
 
 if __name__ == "__main__":

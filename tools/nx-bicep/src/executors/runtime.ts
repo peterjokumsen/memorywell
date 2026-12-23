@@ -98,7 +98,7 @@ export function checkBicepVersion(output: string): BicepVersionCheck {
     return {
       ok: true,
       version,
-      warning: `Bicep CLI ${version} is newer than the workspace image pin ${WORKSPACE_BICEP_VERSION}; proceeding (cache inputs include the Bicep CLI version).`,
+      warning: `Bicep CLI ${version} is newer than the workspace toolchain pin ${WORKSPACE_BICEP_VERSION}; proceeding (cache inputs include the Bicep CLI version).`,
     };
   }
   return { ok: true, version };

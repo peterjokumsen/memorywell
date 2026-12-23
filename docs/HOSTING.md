@@ -64,9 +64,10 @@ templates.
   Container Apps environment/subnet or GHCR/ACR pull/publish token is required
   for normal product provisioning. `memwell provision`/`provision env` and
   `memwell publish` cover Workers, BFF and web only.
-- The immutable CI workspace image workflow (`.github/workflows/workspace-image.yml`
-  and `.github/docker/workspace`) is unrelated to product runtime containers
-  and remains unchanged.
+- The former immutable CI workspace image workflow was retired by #379 in
+  favor of native pinned runners; see
+  [`CI_NATIVE_RUNNERS.md`](CI_NATIVE_RUNNERS.md) and owner cleanup guidance in
+  [`CI_WORKSPACE_IMAGE.md`](CI_WORKSPACE_IMAGE.md).
 - Existing live Container App, Container Apps environment, dedicated subnet
   and shared ACR resources are not deleted by ARM omission. Retire them only
   after owner-approved staging verification, consumer checks and resource

@@ -43,9 +43,7 @@ defaults:
 jobs:
   teardown:
     name: Teardown ${{ inputs.environment || 'dev' }}
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
+    runs-on: ubuntu-24.04
     # `environment` here is a GitHub Environment (protection rules + the OIDC
     # federated credential; see docs/CI_TEARDOWN.md) — not to be confused with
     # the `environment` workflow *input* below, which is the resource-group
@@ -60,13 +58,16 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Restore Go caches
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Set up native teardown toolchain
+        uses: ./.github/actions/setup-native-toolchain
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
+          go: 'true'
+
+      - name: Verify preinstalled Azure CLI
+        run: |
+          set -euo pipefail
+          command -v az
+          az version >/dev/null
 
       - name: Resolve config
         id: config

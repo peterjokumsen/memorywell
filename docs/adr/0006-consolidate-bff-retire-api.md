@@ -61,7 +61,7 @@ function trigger names and queue names are preserved.
   403/422/429, cancellation, quota and event behavior) are mapped in
   [`../API_CONSOLIDATION.md`](../API_CONSOLIDATION.md).
 - No new always-ready/paid services; no runtime container registry or image
-  pipeline; immutable CI workspace image workflow and shared safeguards remain.
+  pipeline; the former CI workspace image workflow was later retired by #379 and shared safeguards remain.
 
 ## Rollout, rollback and verification
 

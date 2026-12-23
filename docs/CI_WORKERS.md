@@ -3,24 +3,22 @@
 GitHub Actions remains the CI orchestrator and merge gate. Nx Cloud Workers are
 used only for the unified cacheable `lint build format:check test:coverage` Nx graph, and
 only when explicitly enabled for a bounded pilot/benchmark run. E2E
-(Playwright), SonarCloud analysis/gate, workspace-image validation and
-privileged/publishing operations remain on GitHub Actions.
+(Playwright), SonarCloud analysis/gate and privileged/publishing operations
+remain on GitHub Actions.
 
 ## Worker configuration
 
 - `.nx/pipelines/ci.yaml` defines the polyglot launch template
   `memorywell-polyglot`:
-  - Nx base image `ubuntu24.04-node24.22-v3`, `docker_linux_amd64/medium`
-  - pnpm, Python, Go, .NET and Bicep versions parsed from the existing
-    workspace image Dockerfile (`.github/docker/workspace/Dockerfile`);
-    Node 24 base image; `.NET 10`; Python 3.11 + `coverage==7.18.0`; Go from the
-    pinned `golang:<version>` image line; Bicep from
-    `ARG BICEP_VERSION`
+  - Nx base image `ubuntu24.04-node24.22-v3`, `docker_linux_amd64/medium`;
+    its Node major is checked against `.github/toolchains/node-version` (24)
+  - pnpm, Python, coverage, Go, .NET and Bicep versions read from the same
+    checked-out `.github/toolchains/*` pin files used by native runners;
+    `.NET 10`, Python 3.11, compatible Go 1.27.x (>=1.27.4), Bicep 0.48.1 verified against its
+    checksum; worker toolchain identity stays aligned without forwarding a
+    workspace-image variable
   - checkout, toolchain install, `install-node-modules`, `dotnet restore` and
     Go module download init steps
-  - `WORKSPACE_IMAGE` forwarded from the coordinator with
-    `--forward-vars WORKSPACE_IMAGE` and mapped in the launch template `env`,
-    preserving the existing Nx `sharedGlobals` workspace-identity input.
 - Worker templates:
   - `pilot` (dynamic): `small: 1`, `medium: 2`, `large: 3` medium polyglot
     workers. Dynamic task packing is enabled at the workspace level and is
@@ -57,7 +55,7 @@ local.
 `validate` runs `./tools/shims/ci nx-validate`:
 
 1. **Local default** (`distribute=false`): existing `nx affected`/`run-many`
-   command with `--parallel=2` and normal cache policy. No workers start.
+   command with `--parallel=3` and normal cache policy. No workers start.
 2. **Fresh validation** (`fresh-validation`): local command with
    `--skip-nx-cache`; no workers, no Cloud resource report.
 3. **Explicit no-Cloud** (`no-cloud` dispatch input,
@@ -66,9 +64,9 @@ local.
    may be used; fresh adds `--skip-nx-cache`. This switch applies to all Nx
    invocations in `ci.yml`, including the E2E jobs' `nx build memwell-cli` and
    `nx-affected` action.
-4. **Distributed pilot**: `nx-cloud start-workers --workers <template>
---forward-vars WORKSPACE_IMAGE`, then the unified Nx invocation (no fixed
-   `--parallel`), then `nx-cloud stop-all-workers` and best-effort
+4. **Distributed pilot**: `nx-cloud start-workers --workers <template>`,
+   then the unified Nx invocation (no fixed `--parallel`), then
+   `nx-cloud stop-all-workers` and best-effort
    `nx-cloud cleanup` in all completion/failure/cancellation paths. The
    workflow also has an always-evaluated `ci nx-stop-workers` cleanup step.
    SIGTERM/SIGINT are converted to cleanup before exit.

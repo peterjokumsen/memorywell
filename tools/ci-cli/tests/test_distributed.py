@@ -34,7 +34,6 @@ class FakeRunner:
 def snapshot_env(**extra):
     env = {
         "NX_CLOUD_ACCESS_TOKEN": "read-token",
-        "WORKSPACE_IMAGE": "ghcr.io/peterjokumsen/memorywell-workspace:2026-12-22-d90a7e3",
     }
     env.update(extra)
     return env
@@ -65,7 +64,6 @@ class DistributedConfigTests(unittest.TestCase):
             "install-node-modules",
             "stop-after:",
             "fail-after: 0",
-            "WORKSPACE_IMAGE",
             "self-healing" if False else "benchmark-4",
             '"${GO_ROOT}/bin/go" version',
             'PATH=${GO_ROOT}/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}',
@@ -73,6 +71,8 @@ class DistributedConfigTests(unittest.TestCase):
         ]:
             self.assertIn(expected, text)
         self.assertNotIn('${GO_ROOT}/go/bin/go', text)
+        self.assertNotIn("WORKSPACE_IMAGE", text)
+        self.assertNotIn("DOCKERFILE", text)
         self.assertNotIn("self-healing", text)
         self.assertNotIn("fix-tasks", text)
         self.assertNotIn("auto-apply", text)
@@ -197,7 +197,7 @@ class NxValidateTests(unittest.TestCase):
         no_token_runner = FakeRunner()
         no_token_meta, _, _ = self.run_validate(
             runner=no_token_runner,
-            env={"WORKSPACE_IMAGE": "img"},
+            env={},
             distribute=True,
         )
         self.assertEqual(no_token_meta["executionMode"], "no-cloud")
@@ -226,8 +226,8 @@ class NxValidateTests(unittest.TestCase):
             commands[0][:6],
             ["pnpm", "exec", "nx-cloud", "start-workers", "--workers", "benchmark-2"],
         )
-        self.assertIn("--forward-vars", commands[0])
-        self.assertIn("WORKSPACE_IMAGE", commands[0])
+        self.assertNotIn("--forward-vars", commands[0])
+        self.assertNotIn("WORKSPACE_IMAGE", commands[0])
         self.assertEqual(commands[1][:3], ["pnpm", "exec", "nx"])
         self.assertNotIn("--parallel=2", commands[1])
         self.assertEqual(commands[2], ["pnpm", "exec", "nx-cloud", "stop-all-workers"])

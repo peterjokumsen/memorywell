@@ -115,9 +115,9 @@ create/edit, auto-merge, and branch deletion:
 2. Grant repository permissions:
    - **Contents:** Read and write (push/delete `release/next`)
    - **Pull requests:** Read and write (create/edit PRs, enable auto-merge)
-   - **Variables:** Read and write (publish `WORKSPACE_IMAGE` from
-     `.github/workflows/workspace-image.yml`; see
-     [`CI_WORKSPACE_IMAGE.md`](CI_WORKSPACE_IMAGE.md))
+   - **Variables:** not required by current workflows; the former
+     `WORKSPACE_IMAGE` publish workflow was retired by #379. Owner cleanup
+     guidance lives in [`CI_WORKSPACE_IMAGE.md`](CI_WORKSPACE_IMAGE.md).
    - **Metadata:** Read-only (automatic)
 3. Generate a private key for the app and add repository secrets:
    - `RELEASE_APP_ID`: the GitHub App ID.

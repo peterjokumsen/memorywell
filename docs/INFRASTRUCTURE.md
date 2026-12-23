@@ -165,7 +165,7 @@ corresponding Bicep modules; `./tools/shims/memwell publish functions` and
   - `pnpm exec nx run infra:format` writes formatted files in place and is not
     cached.
   - Nx targets require the standalone `bicep` CLI (`>= 0.48.1`, matching the
-    workspace image pin `0.48.1`; newer versions are accepted with a warning)
+    workspace toolchain pin `0.48.1`; newer versions are accepted with a warning)
     and depend on `memwell-cli:build`. All validation targets are cacheable
     except `format`; the Bicep CLI version is a runtime cache input.
 - Local module/import/`using`/load references create Nx project dependency

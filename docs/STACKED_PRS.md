@@ -199,9 +199,11 @@ validation workflow resolves its own scope in parallel with Nx validation:
   ancestor, or the cumulative base is not an ancestor of the immediate base
   merge-base, jobs run every project with `run-many` instead of skipping work.
   Pushes to `main` and manual dispatches also run the full Nx test/coverage
-  suite and relevant full E2E suites regardless of the changed-file range, while
-  CI image applicability still uses the verified changed-file range
-  (with full fallback).
+  suite and relevant full E2E suites regardless of the changed-file range.
+  After early scope resolution, `./tools/shims/ci plan` asks the Nx project
+  graph (never a separate file matcher) whether platform targets are affected;
+  planning errors fall back conservatively and explicit no-op reports keep the
+  jobs green only when genuinely unaffected.
 
 The consolidated validation job runs the unified Nx graph
 `lint build format:check test:coverage` across all platforms (with cumulative
@@ -224,9 +226,11 @@ fallback live in [`CI_WORKERS.md`](CI_WORKERS.md).
 ### Nx cache policy
 
 - Deterministic `build`, `test`, `test:coverage` and `lint` targets may use the
-  local and remote Nx cache. Target inputs include workspace/global config,
-  lockfiles, project graph inputs and the workspace image identity; outputs are
-  declared (including .NET `bin`/`obj` and coverage report paths).
+  local and remote Nx cache. Target inputs are platform-scoped named inputs
+  (`nodeShared`, `dotnetShared`, `goShared`, `pythonShared`, tooling and native
+  toolchain pins) plus project files/transitive production inputs; there is no
+  broad `sharedGlobals`, Docker or `WORKSPACE_IMAGE` input. Outputs are declared
+  (including .NET `bin`/`obj` and coverage report paths).
 - E2E and Playwright atomized targets are non-cacheable because they depend on
   browsers, local services, network and live side effects. Sonar scanning,
   scanner begin/build/end and quality-gate verification are never Nx-cached or
@@ -256,7 +260,7 @@ fallback live in [`CI_WORKERS.md`](CI_WORKERS.md).
 ### Cost measurements and distribution recommendation
 
 Validate cache and consolidation changes with comparable runs for an
-Angular/.NET/Go/infra PR, an image-changing PR, a docs-only/no-affected PR, a
+Angular/.NET/Go/infra PR, a toolchain-change PR, a docs-only/no-affected PR, a
 cold and warm repeated run, a stacked child PR, and a main push/manual
 full-coverage run. Record runner minutes, critical-path/setup time, Nx tasks
 executed versus restored from cache (including Nx Cloud hits), required coverage
@@ -366,7 +370,7 @@ Checked on 2026-12-22 via the GitHub API before the #344 migration:
   candidate before merging stacked PRs (agents never merge).
 - The `ci` workflow's `Required` job is the complete merge-gate aggregate. It
   uses explicit `needs`, `if: always()` and a fail-closed result check over
-  `validate`, `web-e2e`, `bff-e2e`, `sonar` and `ci-image`; no missing,
+  `validate`, `web-e2e`, `bff-e2e` and `sonar`; no missing,
   failed, cancelled, skipped or indeterminate dependency produces green. It
   is always present on every supported PR (including docs-only/no-affected,
   stacked child, edited/retargeted/reopened/synchronize) and on `merge_group`
@@ -381,16 +385,16 @@ weaken gates or silently change repository settings):
   `SonarCloud Code Analysis` (integration id `12526`). Before adding the
   aggregate, verify on a real PR that `Required` registers for the current
   head/run, has failed when a mandatory validation fails, and has passed when
-  all checks (including exact Sonar quality-gate verification and workspace
-  image validation) succeed. Then add `Required` as a required status check on
+  all checks (including exact Sonar quality-gate verification and native
+  toolchain validation) succeed. Then add `Required` as a required status check on
   `main` from the GitHub Actions integration. Some UI/ruleset references label
   the workflow/job as `ci / Required`, but confirm the actual registered check
   context from the integration before saving. Do not claim enforcement until
   the live ruleset shows both checks and both have been observed failing and
   passing.
 - If no-affected/docs-only PRs are tested, confirm they emit the explicit
-  successful `Required` result and that a changed-image PR with a failing
-  candidate image cannot merge even when Sonar is decorated green.
+  successful `Required` result and that a failed mandatory validation cannot
+  merge even when Sonar is decorated green.
 - Do not add required status checks or `code_quality` rules to the all-non-main
   ruleset: targeted refs cannot receive rebased/force-with-lease updates until
   the new commit already has the required checks. Any non-main branch
