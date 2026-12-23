@@ -1,3 +1,14 @@
+## 0.1.19 (2026-12-23)
+
+### 🚀 Features
+
+- **events:** consume storage queues with durable claims ([#345](https://github.com/peterjokumsen/memorywell/pull/345))
+- **events:** provision direct storage queue delivery ([#342](https://github.com/peterjokumsen/memorywell/pull/342))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.18 (2026-12-23)
 
 ### 🚀 Features
