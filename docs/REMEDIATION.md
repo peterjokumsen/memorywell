@@ -9,6 +9,12 @@ merge approval remain unchanged.
 
 ## Validation loop
 
+For a single PR, use the loop below immediately after local implementation.
+For a planned stack, follow the stack-wide implementation sequence in
+[STACKED_PRS.md](STACKED_PRS.md#stack-wide-implementation-and-validation)
+and run this loop per candidate at convergence, not as a blocking barrier
+between layers.
+
 1. Push the candidate commit and confirm the PR is open.
 2. Run the blocking watcher, which verifies the current PR head/base and waits
    for checks to register on that candidate before watching:
@@ -83,6 +89,33 @@ merge is considered validated. For fork PRs, SonarCloud is intentionally
 unavailable (no OIDC token); `Required` fails with that explicit reason and no
 agent may bypass it—the owner must approve verification of the exact candidate.
 No workflow, secret, App or AI provider configuration is added by this process.
+
+## Stack-wide remediation pass
+
+- Once the planned stack exists, capture all current open PR numbers, stack
+  positions, head/base SHAs and attempt budgets. Use existing blocking
+  watchers for each current candidate, concurrently if the execution
+  environment supports it or in dependency order otherwise. Do not
+  introduce sleep/poll loops, wait for human merges, or treat a green tip
+  as verification of other layers.
+- Gather actionable diagnostics for current failures; distinguish shared
+  cumulative findings from child-specific findings. Fix a shared root cause
+  in the earliest layer that owns it, not by masking it in a descendant.
+  Batch related scoped fixes, run local checks and record each actual
+  remediation attempt against the PR being corrected before changing it.
+  Preserve the three-attempt per-PR cap. A mechanical descendant restack
+  or rerun alone is not a separate remediation attempt; never reset or
+  bypass an exhausted budget.
+- Use the documented gh stack rebase/sync/push flow after parent changes;
+  refresh all affected candidate identities, discard stale findings and
+  revalidate any changed head/base. Avoid unnecessary re-pushes of unchanged
+  layers. Retain only evidence tied to the exact current candidate.
+- Repeat within each PR's remaining budget until every open layer has
+  genuinely passed both required checks. Record the stack-wide check
+  matrix and blockers in the issue. If attempts or environment access
+  are exhausted, hand over with evidence rather than claiming readiness.
+  Human review and merge remain separate; revalidate after owner merges
+  or retargeting as required.
 
 ## Attempt limit and resumable handover
 

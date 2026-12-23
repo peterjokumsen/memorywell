@@ -9,6 +9,14 @@ The implementing agent remains responsible for its PR until required CI checks
 and the explicit SonarCloud quality gate pass on the latest candidate commit.
 Do not add AI API keys, GitHub Apps, secrets or remediation workflows.
 
+For planned stacked PRs, complete and locally validate every layer before
+blocking on remote CI. Let already-open PR checks run asynchronously, unless
+a failure blocks safe downstream implementation. Follow the stack-wide
+remediation pass in `docs/REMEDIATION.md`: check each current head/base,
+fix shared findings in their earliest owning layer, restack descendants and
+revalidate invalidated candidates. A passing tip never replaces parent checks;
+all layers require current Required and Sonar success before human merge.
+
 1. Check the attempt budget before fixing:
    `./tools/shims/ci_attempts status --pr <n>`
    If exhausted (3/3), stop and hand over with evidence.
