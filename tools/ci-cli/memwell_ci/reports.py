@@ -505,6 +505,10 @@ def _empty_nx_totals() -> dict[str, Any]:
         "cacheHitRateDenominator": "cacheableObserved (localCacheHits + remoteCacheHits + cacheMisses)",
         "tasksTruncated": False,
         "incompatibleData": False,
+        "availableInvocations": 0,
+        "unavailableInvocations": 0,
+        "incompleteInvocations": 0,
+        "tasksAvailable": False,
     }
 
 
@@ -615,15 +619,19 @@ def _record_aggregate_task(state: dict[str, Any], task: Any) -> None:
 
 
 def _aggregate_invocation(state: dict[str, Any], invocation: dict[str, Any]) -> None:
-    if invocation.get("available") is False:
-        state["totals"]["incompatibleData"] = True
+    totals = state["totals"]
+    tasks = invocation.get("tasks")
+    if invocation.get("available") is False or not isinstance(tasks, list):
+        totals["unavailableInvocations"] += 1
+        totals["incompatibleData"] = True
         return
+    totals["availableInvocations"] += 1
+    if invocation.get("metadataComplete") is False:
+        totals["incompleteInvocations"] += 1
+        totals["incompatibleData"] = True
     summary = invocation.get("summary")
     if isinstance(summary, dict) and summary.get("tasksTruncated"):
-        state["totals"]["tasksTruncated"] = True
-    tasks = invocation.get("tasks")
-    if not isinstance(tasks, list):
-        return
+        totals["tasksTruncated"] = True
     for task in tasks:
         _record_aggregate_task(state, task)
 
@@ -644,14 +652,20 @@ def _finalize_nx_aggregate(state: dict[str, Any]) -> dict[str, Any]:
     by_target = sorted(
         state["byTarget"].values(), key=lambda item: (-item["tasks"], item["target"])
     )[:50]
-    return {
+    aggregate = {
         **totals,
+        "tasksAvailable": totals["availableInvocations"] > 0,
         "invalidTaskEntries": state["invalid"],
         "slowestTasks": slowest,
         "failedTasks": state["failed"][:50],
         "byProject": by_project,
         "byTarget": by_target,
     }
+    if totals["availableInvocations"] == 0 and totals["unavailableInvocations"] > 0:
+        for key in NX_COUNT_FIELDS:
+            aggregate[key] = None
+        aggregate["cacheHitRatePercent"] = None
+    return aggregate
 
 
 def aggregate_nx_invocations(invocations: list[dict[str, Any]]) -> dict[str, Any]:
@@ -951,6 +965,77 @@ def _coverage_outcome(
     return verification_status, "Coverage verification did not complete."
 
 
+WORKSPACE_TEST_JUNIT_GLOBS = ("coverage/**/junit.xml", "TestResults/**/junit.xml")
+MAX_WORKSPACE_TEST_FILES = 20
+WORKSPACE_TEST_STATUSES = {"passed", "failed", "empty", "invalid", "unavailable"}
+NX_COUNT_FIELDS = (
+    "total",
+    "passed",
+    "failed",
+    "skipped",
+    "cancelled",
+    "unknown",
+    "localCacheHits",
+    "remoteCacheHits",
+    "cacheMisses",
+    "nonCacheable",
+    "unknownCache",
+    "cacheableObserved",
+)
+
+
+def _workspace_junit_files() -> list[Path]:
+    files: set[Path] = set()
+    for pattern in WORKSPACE_TEST_JUNIT_GLOBS:
+        for raw in glob.glob(pattern, recursive=True):
+            candidate = Path(raw)
+            if candidate.is_file():
+                files.add(candidate)
+    return sorted(files)[:MAX_WORKSPACE_TEST_FILES]
+
+
+def _workspace_test_status(status: Any) -> str:
+    if isinstance(status, str) and status in WORKSPACE_TEST_STATUSES:
+        return status
+    return "unknown"
+
+
+def _workspace_test_record() -> dict[str, Any]:
+    files = _workspace_junit_files()
+    record: dict[str, Any] = {
+        "id": "workspace-tests",
+        "label": "Workspace tests",
+        "platform": "workspace",
+        "status": "not-collected",
+        "total": None,
+        "passed": None,
+        "failed": None,
+        "skipped": None,
+        "durationSeconds": None,
+        "suites": None,
+        "source": "workspace-test-reports",
+        "reason": "No structured workspace JUnit report was produced; existing coverage artifacts do not contain test counts.",
+    }
+    if not files:
+        return record
+    parsed = evidence.parse_junit(files)
+    record.update(
+        {
+            "status": _workspace_test_status(parsed.get("status")),
+            "total": parsed.get("tests"),
+            "passed": parsed.get("passed"),
+            "failed": parsed.get("failed"),
+            "skipped": parsed.get("skipped"),
+            "durationSeconds": parsed.get("durationSeconds"),
+            "suites": parsed.get("suites"),
+            "source": "junit-xml",
+        }
+    )
+    reason = parsed.get("reason")
+    record["reason"] = _s(reason, 500) if isinstance(reason, str) and reason else None
+    return record
+
+
 def _validate_coverage_evidence(report_dir: Path, env: dict[str, str]) -> dict[str, Any]:
     verification_status, messages, no_projects, _ = _coverage_verification(report_dir, env)
     status, reason = _coverage_outcome(verification_status, no_projects)
@@ -1032,6 +1117,15 @@ def _validation_report_diagnostics(
                 check_id="nx-validation",
             )
         )
+    elif invocation.get("metadataComplete") is False:
+        diagnostics.append(
+            _diagnostic(
+                "warning",
+                "nx-evidence-partial",
+                "Nx profile/run metadata was partially available; task totals cover available metadata only.",
+                check_id="nx-validation",
+            )
+        )
     return diagnostics
 
 
@@ -1054,6 +1148,7 @@ def build_validate_report(
     )
     checks = _validate_checks(env)
     coverage = _validate_coverage_evidence(report_dir, env)
+    workspace_tests = [_workspace_test_record()]
     diagnostics = _validation_report_diagnostics(checks, aggregate, log_text, invocation, coverage)
     links = _safe_links(
         [
@@ -1070,7 +1165,7 @@ def build_validate_report(
         "scope": scope,
         "status": _producer_status(env, checks),
         "checks": checks[:MAX_CHECKS],
-        "evidence": {"nx": nx_evidence, "coverage": coverage},
+        "evidence": {"nx": nx_evidence, "coverage": coverage, "tests": workspace_tests},
         "links": links,
         "diagnostics": _dedupe_diagnostics(diagnostics),
         "provenance": {
@@ -3175,18 +3270,32 @@ def _producers_summary(
     ]
 
 
+def _nx_evidence_trustworthy(aggregate: dict[str, Any]) -> bool:
+    available = aggregate.get("availableInvocations")
+    if not isinstance(available, int) or isinstance(available, bool) or available <= 0:
+        return False
+    if aggregate.get("unavailableInvocations") != 0:
+        return False
+    if aggregate.get("incompleteInvocations") != 0:
+        return False
+    if aggregate.get("incompatibleData") is True:
+        return False
+    if aggregate.get("invalidTaskEntries", 0) != 0:
+        return False
+    return aggregate.get("tasksAvailable") is True
+
+
 def _no_affected_case(
     scope: dict[str, Any] | None, gate_status: str, evidence_sections: dict[str, Any]
-) -> bool:
+) -> bool | None:
     if not isinstance(scope, dict) or scope.get("mode") != "affected":
         return False
     if gate_status != "success":
         return False
     nx_section = evidence_sections.get("nx")
-    nx_section = nx_section if isinstance(nx_section, dict) else {}
-    aggregate = nx_section.get("aggregate")
-    if not isinstance(aggregate, dict):
-        return False
+    aggregate = nx_section.get("aggregate") if isinstance(nx_section, dict) else None
+    if not isinstance(aggregate, dict) or not _nx_evidence_trustworthy(aggregate):
+        return None
     return aggregate.get("total") == 0 and aggregate.get("invocations", 0) > 0
 
 

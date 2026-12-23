@@ -612,6 +612,7 @@
     },
     "nx": {
       "aggregate": {
+        "availableInvocations": 1,
         "byProject": [
           {
             "cacheHits": 3,
@@ -848,6 +849,7 @@
         "failed": 0,
         "failedTasks": [],
         "incompatibleData": false,
+        "incompleteInvocations": 0,
         "invalidTaskEntries": 0,
         "invocations": 1,
         "localCacheHits": 0,
@@ -875,8 +877,10 @@
             "target": "test:coverage"
           }
         ],
+        "tasksAvailable": true,
         "tasksTruncated": false,
         "total": 69,
+        "unavailableInvocations": 0,
         "unknown": 0,
         "unknownCache": 0
       },
@@ -895,6 +899,7 @@
           "exitCode": 0,
           "finishedAt": "2026-12-23T07:49:29Z",
           "id": "nx-validation",
+          "metadataComplete": true,
           "mode": "local",
           "scope": "affected",
           "startedAt": "2026-12-23T07:46:15Z",
@@ -1609,6 +1614,21 @@
         "status": "passed",
         "suites": null,
         "total": 6
+      },
+      {
+        "durationSeconds": null,
+        "failed": null,
+        "id": "workspace-tests",
+        "label": "Workspace tests",
+        "passed": null,
+        "platform": "workspace",
+        "producer": "validate",
+        "reason": "No structured workspace JUnit report was produced; existing coverage artifacts do not contain test counts.",
+        "skipped": null,
+        "source": "workspace-test-reports",
+        "status": "not-collected",
+        "suites": null,
+        "total": null
       }
     ],
     "visual": {

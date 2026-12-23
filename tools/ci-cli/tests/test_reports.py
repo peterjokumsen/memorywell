@@ -61,6 +61,40 @@ def chdir(path: Path):
         os.chdir(old)
 
 
+def validation_env(**overrides: str) -> dict[str, str]:
+    env = {
+        **BASE_ENV,
+        "NX_OUTCOME": "success",
+        "PRE_COMMIT_OUTCOME": "success",
+        "FORMAT_NX_OUTCOME": "success",
+        "FORMAT_DOTNET_OUTCOME": "success",
+        "FORMAT_GO_OUTCOME": "success",
+        "SHELL_OUTCOME": "success",
+        "BICEP_BUILD_OUTCOME": "skipped",
+        "BICEP_FORMAT_OUTCOME": "skipped",
+        "BICEP_NOT_APPLICABLE_REASON": "Bicep build and format skipped on an exact build/bicep cache hit.",
+        "CONFORMANCE_OUTCOME": "success",
+        "DOCS_DUP_OUTCOME": "success",
+        "VERIFY_COVERAGE_OUTCOME": "success",
+        "COVERAGE_DOTNET_OUTCOME": "success",
+        "COVERAGE_WEB_OUTCOME": "success",
+        "COVERAGE_TOOLS_OUTCOME": "success",
+        "NX_COMMAND": "nx affected -t lint build test:coverage",
+    }
+    env.update(overrides)
+    return env
+
+
+def aggregate_with_required(validate_path: Path) -> dict:
+    return reports.aggregate_reports(
+        [("validate", validate_path), ("required", REFERENCE / "required.json")],
+        expected_repository="peterjokumsen/memorywell",
+        expected_run_id=51279026798,
+        expected_run_attempt=1,
+        expected_candidate_sha=SHA,
+    )
+
+
 class ProducerBuilderTests(unittest.TestCase):
     def test_validate_report_collects_structured_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -202,6 +236,12 @@ class ProducerBuilderTests(unittest.TestCase):
                 {group["id"]: group["status"] for group in coverage["groups"]}["go-cli"],
                 "available",
             )
+            tests = {item["id"]: item for item in report["evidence"]["tests"]}
+            self.assertEqual(tests["workspace-tests"]["status"], "not-collected")
+            self.assertIsNone(tests["workspace-tests"]["total"])
+            self.assertEqual(
+                tests["workspace-tests"]["source"], "workspace-test-reports"
+            )
             serialized = json.dumps(report)
             self.assertNotIn("ghp_supersecrettokenvalue1234567890", serialized)
             self.assertNotIn("read-token-not-reported", serialized)
@@ -254,7 +294,7 @@ class ProducerBuilderTests(unittest.TestCase):
             startup_report_dir = root / "startup"
             startup_report_dir.mkdir()
             (startup_report_dir / "nx-output.log").write_text(
-                "launch template provisioning failed\n"
+                "Nx Cloud worker startup failed: launch template provisioning failed\n"
             )
             startup = reports.build_validate_report(
                 startup_report_dir, env, auto_discover_nx=False
@@ -267,6 +307,45 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(
                 startup["evidence"]["nx"]["resourceUsage"]["status"], "unavailable"
             )
+
+    def test_workspace_test_evidence_collects_existing_junit_or_not_collected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report_dir = root / "ci-reports"
+            report_dir.mkdir()
+            with chdir(root):
+                report = reports.build_validate_report(
+                    report_dir, validation_env(), auto_discover_nx=False
+                )
+            record = {
+                item["id"]: item for item in report["evidence"]["tests"]
+            }["workspace-tests"]
+            self.assertEqual(record["status"], "not-collected")
+            self.assertIsNone(record["total"])
+            self.assertEqual(reports.validate_producer_report(report), [])
+
+            junit = root / "coverage/workspace/junit.xml"
+            junit.parent.mkdir(parents=True)
+            junit.write_text(
+                '<testsuites tests="5" failures="1" errors="0" skipped="1" time="2.5">'
+                '<testsuite tests="5" failures="1" errors="0" skipped="1" time="2.5"/>'
+                "</testsuites>"
+            )
+            with chdir(root):
+                collected = reports.build_validate_report(
+                    report_dir, validation_env(), auto_discover_nx=False
+                )
+            record = {
+                item["id"]: item for item in collected["evidence"]["tests"]
+            }["workspace-tests"]
+            self.assertEqual(record["status"], "failed")
+            self.assertEqual(record["total"], 5)
+            self.assertEqual(record["passed"], 3)
+            self.assertEqual(record["failed"], 1)
+            self.assertEqual(record["skipped"], 1)
+            self.assertEqual(record["durationSeconds"], 2.5)
+            self.assertEqual(record["source"], "junit-xml")
+            self.assertEqual(reports.validate_producer_report(collected), [])
 
     def test_validate_report_handles_missing_and_failure_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -688,6 +767,8 @@ class AggregationTests(unittest.TestCase):
         tests = {item["id"]: item for item in aggregate["evidence"]["tests"]}
         self.assertEqual(tests["web-e2e"]["passed"], 199)
         self.assertEqual(tests["bff-e2e"]["passed"], 6)
+        self.assertEqual(tests["workspace-tests"]["status"], "not-collected")
+        self.assertIsNone(tests["workspace-tests"]["total"])
         visual = aggregate["evidence"]["visual"]
         self.assertEqual(visual["baseline"]["status"], "valid")
         self.assertEqual(visual["counts"]["changed"], 38)
@@ -800,6 +881,85 @@ class AggregationTests(unittest.TestCase):
             ["validate", "web-e2e", "bff-e2e", "sonar", "ci-image", "required"],
         )
 
+    def _aggregate_nx_case(
+        self,
+        root: Path,
+        name: str,
+        run_text: str | None = None,
+        profile_text: str | None = None,
+    ) -> dict:
+        report_dir = root / name
+        report_dir.mkdir()
+        if run_text is not None:
+            (report_dir / "nx-run.json").write_text(run_text)
+        if profile_text is not None:
+            (report_dir / "nx-profile.json").write_text(profile_text)
+        validate = reports.build_validate_report(
+            report_dir, validation_env(), auto_discover_nx=False
+        )
+        self.assertEqual(reports.validate_producer_report(validate), [])
+        path = write_json(root / f"{name}-validate.json", validate)
+        return aggregate_with_required(path)
+
+    def test_missing_or_malformed_nx_metadata_is_not_no_affected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, run_text, profile_text in (
+                ("missing", None, None),
+                ("malformed", "{bad", "{bad"),
+            ):
+                with self.subTest(case=name):
+                    aggregate = self._aggregate_nx_case(
+                        root, name, run_text, profile_text
+                    )
+                    nx_aggregate = aggregate["evidence"]["nx"]["aggregate"]
+                    self.assertEqual(aggregate["status"], "success")
+                    self.assertIsNone(aggregate["noAffected"])
+                    self.assertIsNone(nx_aggregate["total"])
+                    self.assertEqual(nx_aggregate["availableInvocations"], 0)
+                    self.assertEqual(nx_aggregate["unavailableInvocations"], 1)
+                    self.assertFalse(nx_aggregate["tasksAvailable"])
+                    self.assertTrue(nx_aggregate["incompatibleData"])
+
+    def test_incomplete_nx_task_metadata_is_unknown_not_no_affected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            aggregate = self._aggregate_nx_case(Path(tmp), "partial", None, "[]")
+        nx_aggregate = aggregate["evidence"]["nx"]["aggregate"]
+        self.assertEqual(aggregate["status"], "success")
+        self.assertIsNone(aggregate["noAffected"])
+        self.assertEqual(nx_aggregate["total"], 0)
+        self.assertEqual(nx_aggregate["availableInvocations"], 1)
+        self.assertEqual(nx_aggregate["incompleteInvocations"], 1)
+        self.assertTrue(nx_aggregate["tasksAvailable"])
+        self.assertTrue(nx_aggregate["incompatibleData"])
+
+    def test_verified_empty_task_graph_is_no_affected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            aggregate = self._aggregate_nx_case(
+                Path(tmp),
+                "empty",
+                json.dumps(
+                    {
+                        "run": {
+                            "command": "nx affected -t lint build test:coverage",
+                            "startTime": "2026-01-01T00:00:00Z",
+                            "endTime": "2026-01-01T00:00:01Z",
+                        },
+                        "tasks": [],
+                    }
+                ),
+                "[]",
+            )
+        nx_aggregate = aggregate["evidence"]["nx"]["aggregate"]
+        self.assertEqual(aggregate["status"], "success")
+        self.assertEqual(aggregate["noAffected"], True)
+        self.assertEqual(nx_aggregate["total"], 0)
+        self.assertEqual(nx_aggregate["availableInvocations"], 1)
+        self.assertEqual(nx_aggregate["unavailableInvocations"], 0)
+        self.assertEqual(nx_aggregate["incompleteInvocations"], 0)
+        self.assertTrue(nx_aggregate["tasksAvailable"])
+        self.assertFalse(nx_aggregate["incompatibleData"])
+
     def test_mixed_invocations_cache_metrics_no_double_counting(self):
         invocation_one = {
             "id": "one",
@@ -850,7 +1010,18 @@ class AggregationTests(unittest.TestCase):
         aggregate_unavailable = reports.aggregate_nx_invocations([unavailable])
         self.assertTrue(aggregate_unavailable["incompatibleData"])
         self.assertIsNone(aggregate_unavailable["cacheHitRatePercent"])
-        self.assertEqual(aggregate_unavailable["cacheableObserved"], 0)
+        self.assertIsNone(aggregate_unavailable["cacheableObserved"])
+        self.assertIsNone(aggregate_unavailable["total"])
+        self.assertEqual(aggregate_unavailable["availableInvocations"], 0)
+        self.assertEqual(aggregate_unavailable["unavailableInvocations"], 1)
+        self.assertFalse(aggregate_unavailable["tasksAvailable"])
+
+        mixed = reports.aggregate_nx_invocations([invocation_one, unavailable])
+        self.assertTrue(mixed["incompatibleData"])
+        self.assertEqual(mixed["availableInvocations"], 1)
+        self.assertEqual(mixed["unavailableInvocations"], 1)
+        self.assertEqual(mixed["total"], 4)
+        self.assertTrue(mixed["tasksAvailable"])
 
     def test_cloud_state_and_credits_unavailable_not_zero(self):
         self.assertEqual(
@@ -862,16 +1033,28 @@ class AggregationTests(unittest.TestCase):
         )
         self.assertEqual(reports._nx_cloud_state({}, "")["state"], "unavailable")
         self.assertEqual(
-            reports._nx_cloud_state({"NX_CLOUD_ACCESS_TOKEN": "x"}, "HTTP 401")["state"],
+            reports._nx_cloud_state(
+                {"NX_CLOUD_ACCESS_TOKEN": "x"}, "Nx Cloud: HTTP 401 unauthorized"
+            )["state"],
             "auth-failed",
         )
         self.assertEqual(
-            reports._nx_cloud_state({"NX_CLOUD_ACCESS_TOKEN": "x"}, "no credits")["state"],
+            reports._nx_cloud_state(
+                {"NX_CLOUD_ACCESS_TOKEN": "x"}, "Nx Cloud: no credits left"
+            )["state"],
             "quota-exhausted",
         )
         self.assertEqual(
-            reports._nx_cloud_state({"NX_CLOUD_ACCESS_TOKEN": "x"}, "503 unavailable")["state"],
+            reports._nx_cloud_state(
+                {"NX_CLOUD_ACCESS_TOKEN": "x"}, "Nx Cloud: 503 unavailable"
+            )["state"],
             "cloud-outage",
+        )
+        self.assertEqual(
+            reports._nx_cloud_state(
+                {"NX_CLOUD_ACCESS_TOKEN": "x"}, "task log: credit quota 403 network error"
+            )["state"],
+            "enabled",
         )
         enabled = reports._nx_cloud_state(
             {"NX_CLOUD_ACCESS_TOKEN": "x"},

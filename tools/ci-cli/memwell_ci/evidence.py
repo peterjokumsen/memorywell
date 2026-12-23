@@ -71,6 +71,7 @@ OUTAGE_MARKERS = (
     "nx cloud encountered",
     "service unavailable",
 )
+CLOUD_CONTEXT_MARKERS = ("nx cloud", "cloud.nx.app", "nx-cloud")
 ERROR_LINE_MARKERS = (
     "error",
     "failed",
@@ -545,6 +546,7 @@ def collect_nx_invocation(
         "mode": mode,
         "scope": scope,
         "available": available,
+        "metadataComplete": profile_tasks is not None and run_data is not None,
         "startedAt": started_at,
         "finishedAt": finished_at,
         "durationSeconds": duration,
@@ -964,18 +966,36 @@ def _contains_any(text: str, markers: tuple[str, ...]) -> bool:
     return any(marker in text for marker in markers)
 
 
-def classify_cloud_error(text: str) -> str | None:
-    """Classify unambiguous Nx Cloud infrastructure failures."""
-    lowered = (text or "").lower()
-    if _contains_any(lowered, QUOTA_MARKERS):
-        return "quota-exhausted"
-    if _contains_any(lowered, AUTH_MARKERS):
-        return "auth-failed"
-    if _contains_any(lowered, STARTUP_MARKERS):
-        return "worker-startup-failed"
-    if _contains_any(lowered, OUTAGE_MARKERS):
-        return "cloud-outage"
+def _cloud_context_lines(text: str, trusted_source: bool) -> list[str]:
+    lines = [line.strip().lower() for line in (text or "").splitlines() if line.strip()]
+    if trusted_source:
+        return lines
+    return [line for line in lines if _contains_any(line, CLOUD_CONTEXT_MARKERS)]
+
+
+def _classify_cloud_markers(lines: list[str]) -> str | None:
+    checks = (
+        ("quota-exhausted", QUOTA_MARKERS),
+        ("auth-failed", AUTH_MARKERS),
+        ("worker-startup-failed", STARTUP_MARKERS),
+        ("cloud-outage", OUTAGE_MARKERS),
+    )
+    for state, markers in checks:
+        if any(_contains_any(line, markers) for line in lines):
+            return state
     return None
+
+
+def classify_cloud_error(text: str, *, trusted_source: bool = False) -> str | None:
+    """Classify Nx Cloud infrastructure failures from cloud-specific evidence.
+
+    ``trusted_source`` is used only for output emitted directly by an
+    ``nx-cloud`` subcommand (for example ``start-workers``); arbitrary Nx task
+    output requires an explicit Nx Cloud context line to avoid misclassifying
+    task logs as infrastructure failures.
+    """
+    lines = _cloud_context_lines(text, trusted_source)
+    return _classify_cloud_markers(lines)
 
 
 def _coverage_group_base(

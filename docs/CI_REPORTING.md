@@ -33,8 +33,10 @@ record:
   unavailable evidence is `unknown`/`unavailable`, never `success`.
 - Owned `evidence` sections:
   - `validate`: `nx` (execution mode/reason, Cloud state, invocations/tasks,
-    aggregate cache metrics, resource usage and credits) and `coverage`
-    (verification result and per-platform groups).
+    aggregate cache metrics, resource usage and credits), `coverage`
+    (verification result and per-platform groups) and `tests` (a bounded
+    workspace test record parsed from existing JUnit reports when available,
+    otherwise explicit `not-collected` with null counts and a reason).
   - `web-e2e`: `tests` (JUnit XML counts) and `visual` (capture, baseline,
     provenance and comparison evidence).
   - `bff-e2e`: `tests`.
@@ -74,6 +76,9 @@ workflow aggregate count:
 - `cacheableObserved` = `localCacheHits + remoteCacheHits + cacheMisses`
 - `cacheHitRatePercent` = hits / `cacheableObserved` × 100, or `null` when
   there are no cacheable observed tasks.
+- `availableInvocations`, `unavailableInvocations` and `incompleteInvocations`
+  (invocation had partial/malformed Nx profile or run metadata), plus
+  `tasksAvailable` (`availableInvocations > 0`).
 
 Non-cacheable and unknown-cache tasks are excluded from the hit-rate
 denominator and counted separately; skipped/cancelled tasks are not cache
@@ -81,12 +86,23 @@ hits. The Nx CLI's displayed "cache hit percentage" may use a different
 denominator (for example all tasks including non-cacheable ones). Comparable
 invocation arrays are aggregated once per invocation ID; duplicate identical
 reports do not double-count, and conflicting duplicate IDs are flagged as
-incompatible data. A missing/unavailable invocation yields `null`, not zero.
+incompatible data. When no invocation supplied task metadata, aggregate count
+and cache fields are `null` (not zero) and `tasksAvailable` is `false`; mixed
+available/incomplete data keeps valid partial totals but sets
+`incompatibleData` and does not imply complete coverage.
+
+Genuine no-affected reports require a successful gate, affected scope, complete
+trustworthy task metadata (no unavailable/incomplete/conflicting invocations),
+and a recorded empty task graph. Missing or malformed Nx metadata yields
+`noAffected: null` (unknown) rather than claiming no work.
 
 Nx Cloud state is explicit: `enabled`, `disabled` (`NX_NO_CLOUD=true`),
-`bypassed` (`--skip-nx-cache`), `auth-failed`, `quota-exhausted`, `outage`,
-`unavailable` (no token) or `unknown`. A Cloud failure never changes a task
-result or turns a failed task into success.
+`bypassed` (`--skip-nx-cache`), `auth-failed`, `quota-exhausted`,
+`cloud-outage`, `worker-startup-failed`, `unavailable` (no token) or `unknown`.
+Cloud error classification requires Nx Cloud-specific context (or trusted
+output from an `nx-cloud` command), so task logs containing generic words such
+as credit, quota, 403 or network error are not misclassified. A Cloud failure
+never changes a task result or turns a failed task into success.
 
 ## Non-distributed resource baseline
 

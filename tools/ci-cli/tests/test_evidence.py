@@ -296,10 +296,26 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(missing["status"], "unavailable")
 
     def test_cloud_error_classification_and_nx_error_excerpts(self):
-        self.assertEqual(evidence.classify_cloud_error("no credits left"), "quota-exhausted")
-        self.assertEqual(evidence.classify_cloud_error("HTTP 401 unauthorized"), "auth-failed")
-        self.assertEqual(evidence.classify_cloud_error("connect ECONNREFUSED"), "cloud-outage")
+        self.assertEqual(
+            evidence.classify_cloud_error("Nx Cloud: no credits left"), "quota-exhausted"
+        )
+        self.assertEqual(
+            evidence.classify_cloud_error("Nx Cloud: HTTP 401 unauthorized"), "auth-failed"
+        )
+        self.assertEqual(
+            evidence.classify_cloud_error("Nx Cloud encountered problems: connect ECONNREFUSED"),
+            "cloud-outage",
+        )
+        self.assertEqual(
+            evidence.classify_cloud_error("no credits left", trusted_source=True),
+            "quota-exhausted",
+        )
         self.assertIsNone(evidence.classify_cloud_error("2 tests failed"))
+        self.assertIsNone(
+            evidence.classify_cloud_error(
+                "task log: credit quota 403 network error\nRunning targets failed"
+            )
+        )
         lines = evidence.extract_nx_errors(
             "token=supersecret\nERROR task failed\nall good\nFailed task: x"
         )
