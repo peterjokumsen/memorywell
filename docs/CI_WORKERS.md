@@ -1,7 +1,7 @@
 # Nx Cloud Workers and no-Cloud fallback
 
 GitHub Actions remains the CI orchestrator and merge gate. Nx Cloud Workers are
-used only for the unified cacheable `lint build test:coverage` Nx graph, and
+used only for the unified cacheable `lint build format:check test:coverage` Nx graph, and
 only when explicitly enabled for a bounded pilot/benchmark run. E2E
 (Playwright), SonarCloud analysis/gate, workspace-image validation and
 privileged/publishing operations remain on GitHub Actions.
@@ -28,7 +28,7 @@ privileged/publishing operations remain on GitHub Actions.
     when distributed; the maximum is three workers.
   - `benchmark-1`, `benchmark-2`, `benchmark-3`, `benchmark-4`: fixed counts
     for controlled dispatch benchmarks only.
-  - All entries stop after `lint`, `build` and `test:coverage` and use
+  - All entries stop after `lint`, `build`, `format:check` and `test:coverage` and use
     `fail-after: 0` so one failing task does not truncate the rest of the
     diagnostics; the Nx command exit code still fails the job.
 - No self-healing CI (`fix-ci`, `fix-tasks`, `auto-apply`) and no custom

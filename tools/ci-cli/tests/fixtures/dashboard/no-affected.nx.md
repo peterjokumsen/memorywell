@@ -6,7 +6,7 @@
 
 | Invocation | Mode | Scope | Command | Duration | Exit | Tasks | Cache |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nx-validation` | no-op | affected | `pnpm exec nx affected -t lint build test:coverage --base=base --head=head` | 0.4s | 0 | 0 | 0 remote / 0 local / 0 miss |
+| `nx-validation` | no-op | affected | `pnpm exec nx affected -t lint build format:check test:coverage --base=base --head=head` | 0.4s | 0 | 0 | 0 remote / 0 local / 0 miss |
 
 </details>
 

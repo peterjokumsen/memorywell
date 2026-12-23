@@ -42,22 +42,6 @@
     },
     {
       "durationSeconds": null,
-      "id": "bicep-build",
-      "label": "Compile Bicep templates",
-      "reason": "Bicep build and format skipped on an exact build/bicep cache hit.",
-      "required": true,
-      "status": "not-applicable"
-    },
-    {
-      "durationSeconds": null,
-      "id": "bicep-format",
-      "label": "Bicep formatting",
-      "reason": "Bicep build and format skipped on an exact build/bicep cache hit.",
-      "required": true,
-      "status": "not-applicable"
-    },
-    {
-      "durationSeconds": null,
       "id": "conformance",
       "label": "Nx conformance checks",
       "reason": null,
@@ -75,7 +59,7 @@
     {
       "durationSeconds": 194.0,
       "id": "nx-validation",
-      "label": "Unified Nx lint, build and test:coverage",
+      "label": "Unified Nx lint, build, format:check and test:coverage",
       "reason": null,
       "required": true,
       "status": "success"
@@ -642,7 +626,7 @@
       "invocations": [
         {
           "available": true,
-          "command": "nx affected -t lint build test:coverage --base=e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3 --head=2116b7dfd4fd3a41700938629fa3d714d649aabe --parallel=2",
+          "command": "nx affected -t lint build format:check test:coverage --base=e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3 --head=2116b7dfd4fd3a41700938629fa3d714d649aabe --parallel=2",
           "durationSeconds": 194.0,
           "exitCode": 0,
           "finishedAt": "2026-12-23T07:49:29Z",

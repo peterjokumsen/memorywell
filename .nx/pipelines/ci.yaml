@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
 # Bring-your-own-CI Nx Cloud Workers configuration for the MemoryWell
 # validation job. GitHub Actions remains the orchestrator; only the unified
-# cacheable `lint build test:coverage` Nx graph is distributed when the
+# cacheable `lint build format:check test:coverage` Nx graph is distributed when the
 # bounded `distribute-workers` pilot is explicitly enabled. E2E, SonarCloud,
 # workspace-image validation and privileged steps stay on GitHub Actions.
 launch-templates:
@@ -72,7 +72,7 @@ launch-templates:
             rm -f /tmp/dotnet-install.sh
           fi
 
-          # Bicep pinned to the workspace image's version (ready for #347).
+          # Bicep pinned to the workspace image's version; inferred Bicep Nx targets use it.
           mkdir -p "$HOME/.local/bin"
           if [[ ! -x "$HOME/.local/bin/bicep" ]]; then
             curl -fsSL "https://github.com/Azure/bicep/releases/download/v${BICEP_VERSION}/bicep-linux-x64" \
@@ -112,6 +112,7 @@ worker-templates:
     stop-after:
       - lint
       - build
+      - format:check
       - test:coverage
     fail-after: 0
 
@@ -121,6 +122,7 @@ worker-templates:
     stop-after:
       - lint
       - build
+      - format:check
       - test:coverage
     fail-after: 0
   benchmark-2:
@@ -128,6 +130,7 @@ worker-templates:
     stop-after:
       - lint
       - build
+      - format:check
       - test:coverage
     fail-after: 0
   benchmark-3:
@@ -135,6 +138,7 @@ worker-templates:
     stop-after:
       - lint
       - build
+      - format:check
       - test:coverage
     fail-after: 0
   benchmark-4:
@@ -142,5 +146,6 @@ worker-templates:
     stop-after:
       - lint
       - build
+      - format:check
       - test:coverage
     fail-after: 0

@@ -25,7 +25,7 @@
 
 **Gate decision:** success (authoritative)
 
-<details><summary>All recorded checks (34): 2 not-applicable · 32 success</summary>
+<details><summary>All recorded checks (32): 32 success</summary>
 
 All recorded checks succeeded or were not applicable; full per-producer check rows are in `ci-report-workflow` JSON.
 
@@ -39,7 +39,7 @@ All recorded checks succeeded or were not applicable; full per-producer check ro
 
 | Invocation | Mode | Scope | Command | Duration | Exit | Tasks | Cache |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `nx-validation` | local | affected | `nx affected -t lint build test:coverage --base=e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3 --head=2116b7dfd4fd3a41700938629fa3d714d649aabe --parallel=2` | 3m 14s | 0 | 69 | 7 remote / 0 local / 60 miss |
+| `nx-validation` | local | affected | `nx affected -t lint build format:check test:coverage --base=e60bba6f39e598f6b4e5bfa8a6facc14fe ...[truncated]... dfd4fd3a41700938629fa3d714d649aabe --parallel=2` | 3m 14s | 0 | 69 | 7 remote / 0 local / 60 miss |
 
 </details>
 

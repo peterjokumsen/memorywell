@@ -204,10 +204,10 @@ validation workflow resolves its own scope in parallel with Nx validation:
   (with full fallback).
 
 The consolidated validation job runs the unified Nx graph
-`lint build test:coverage` across all platforms (with cumulative
+`lint build format:check test:coverage` across all platforms (with cumulative
 `test:coverage` targets, mandatory coverage-output verification and explicit
 artifact integrity), plus formatting/hygiene, conformance, docs duplication,
-Bicep, shell and logging checks. E2E remains separate because of its browser,
+Bicep (inferred Nx targets), shell and logging checks. E2E remains separate because of its browser,
 local-service and resource requirements.
 
 Each job also writes a bounded, versioned (schema v1) structured report
