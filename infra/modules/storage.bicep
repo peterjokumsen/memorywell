@@ -12,6 +12,20 @@ param derivedColdAfterDays int = 180
 @minValue(1)
 param tempUploadsRetentionDays int = 7
 
+// Direct Event Grid -> Storage Queue delivery queues. Keep names identical to
+// infra/modules/eventgrid.bicep and backends/functions queue triggers.
+var messagingQueues = [
+  'cadence'
+  'transcription'
+  'memory-writer'
+  'memory-digest'
+  'guardian-review'
+  'owner-review'
+  'alias-requested'
+  'alias-updated'
+]
+var poisonQueues = [for queueName in messagingQueues: '${queueName}-poison']
+
 resource sa 'Microsoft.Storage/storageAccounts@2023-01-01' = {
   name: 'st${uniqueString(inputs.global.baseName, inputs.global.environment, resourceGroup().id)}'
   location: inputs.global.location
@@ -41,20 +55,6 @@ resource sa 'Microsoft.Storage/storageAccounts@2023-01-01' = {
     }
   }
 }
-
-// Direct Event Grid -> Storage Queue delivery queues. Keep names identical to
-// infra/modules/eventgrid.bicep and backends/functions queue triggers.
-var messagingQueues = [
-  'cadence'
-  'transcription'
-  'memory-writer'
-  'memory-digest'
-  'guardian-review'
-  'owner-review'
-  'alias-requested'
-  'alias-updated'
-]
-var poisonQueues = [for queueName in messagingQueues: '${queueName}-poison']
 
 resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-01-01' = {
   parent: sa

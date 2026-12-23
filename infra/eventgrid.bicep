@@ -34,8 +34,6 @@ var tags = {
 }
 var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: resourceGroupName, tags: tags }
 
-resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }
-
 // Keep aligned with infra/modules/eventgrid.bicep, storage.bicep and Functions
 // queue triggers. Poison queues are <queue>-poison in the same storage account.
 var eventGridQueueNames = [
@@ -48,6 +46,8 @@ var eventGridQueueNames = [
   'alias-requested'
   'alias-updated'
 ]
+
+resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }
 
 module eventGrid './modules/eventgrid.bicep' = {
   name: '${deployment().name}-eventgrid'

@@ -111,10 +111,10 @@ var defaultRetryPolicy resourceInput<'Microsoft.EventGrid/domains/eventSubscript
 resource domain 'Microsoft.EventGrid/domains@2025-02-15' = {
   name: 'evg-${inputs.global.baseName}-${inputs.global.environment}'
   location: inputs.global.location
-  tags: inputs.tags
   identity: {
     type: 'SystemAssigned'
   }
+  tags: inputs.tags
   properties: {
     autoCreateTopicWithFirstSubscription: false
     autoDeleteTopicWithLastSubscription: false
