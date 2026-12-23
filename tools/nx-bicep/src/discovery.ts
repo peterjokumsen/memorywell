@@ -314,33 +314,75 @@ export function createBicepTargetInputs(): Array<string | { runtime: string }> {
   ];
 }
 
+export function bicepConfigInputPatterns(projectRoot: string): string[] {
+  const normalized = normalizePosixPath(projectRoot);
+  const directories: string[] = [];
+  if (normalized !== '.' && normalized !== '') {
+    let current = normalized;
+    while (current.length > 0) {
+      directories.push(current);
+      const slash = current.lastIndexOf('/');
+      current = slash === -1 ? '' : current.slice(0, slash);
+    }
+  }
+  directories.push('');
+  return directories.map((directory) =>
+    directory
+      ? `{workspaceRoot}/${directory}/bicepconfig.json`
+      : '{workspaceRoot}/bicepconfig.json',
+  );
+}
+
+export interface ProjectConfigurationOptions {
+  sharedFileInputs?: string[];
+  cacheable?: boolean;
+  diagnostics?: string[];
+}
+
 export function createProjectConfiguration(
   descriptor: BicepProjectDescriptor,
+  options: ProjectConfigurationOptions = {},
 ): Record<string, unknown> {
   const tags = [...new Set([BICEP_PLATFORM_TAG, ...descriptor.tags])];
-  const inputs = createBicepTargetInputs();
+  const cacheable = options.cacheable !== false;
+  const rawInputs: Array<string | { runtime: string }> = [
+    ...createBicepTargetInputs(),
+    ...bicepConfigInputPatterns(descriptor.root),
+    ...[...(options.sharedFileInputs ?? [])]
+      .sort(compareStrings)
+      .map((file) => `{workspaceRoot}/${file}`),
+  ];
+  const inputs = rawInputs.filter(
+    (value, index) => typeof value !== 'string' || rawInputs.indexOf(value) === index,
+  );
   const toolDependency = { projects: ['memwell-cli'], target: 'build' };
   return {
     name: descriptor.name,
     root: descriptor.root,
     projectType: 'library',
     tags,
+    metadata: {
+      bicep: {
+        cacheable,
+        diagnostics: options.diagnostics ?? [],
+      },
+    },
     targets: {
       build: {
         executor: '@memorywell/nx-bicep:build',
-        cache: true,
+        cache: cacheable,
         dependsOn: [toolDependency, '^build'],
         inputs,
       },
       lint: {
         executor: '@memorywell/nx-bicep:lint',
-        cache: true,
+        cache: cacheable,
         dependsOn: [toolDependency, '^build'],
         inputs,
       },
       'format:check': {
         executor: '@memorywell/nx-bicep:format-check',
-        cache: true,
+        cache: cacheable,
         dependsOn: [toolDependency],
         inputs,
       },

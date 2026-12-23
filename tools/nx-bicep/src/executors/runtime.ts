@@ -2,7 +2,9 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { analyzeProjectReferences, type ProjectReferenceAnalysis } from '../analysis.js';
 import {
+  compareStrings,
   discoverBicepProjectDescriptors,
   findOwnedBicepFiles,
   findProjectManifestPaths,
@@ -153,15 +155,21 @@ function resolveProjectRoot(context: BicepExecutorContext): string | null {
 function resolveDescriptorAndFiles(
   workspaceRoot: string,
   projectRoot: string,
-): { descriptor?: BicepProjectDescriptor; files: string[]; errors: string[] } {
+): {
+  descriptor?: BicepProjectDescriptor;
+  descriptors: BicepProjectDescriptor[];
+  files: string[];
+  errors: string[];
+} {
   const manifestPaths = findProjectManifestPaths(workspaceRoot, projectRoot);
   const { descriptors, errors } = discoverBicepProjectDescriptors(workspaceRoot, manifestPaths);
   if (errors.length > 0) {
-    return { files: [], errors };
+    return { descriptors: [], files: [], errors };
   }
   const descriptor = descriptors.find((item) => item.root === projectRoot);
   if (!descriptor) {
     return {
+      descriptors: [],
       files: [],
       errors: [
         `No bicep.project.json manifest found for project root "${projectRoot}". Add one to opt in to Bicep validation.`,
@@ -171,7 +179,7 @@ function resolveDescriptorAndFiles(
   const allRoots = descriptors.map((item) => item.root);
   const owned = findOwnedBicepFiles(workspaceRoot, descriptor, allRoots);
   const files = owned.map((file) => (projectRoot === '.' ? file : `${projectRoot}/${file}`));
-  return { descriptor, files, errors: [] };
+  return { descriptor, descriptors, files, errors: [] };
 }
 
 function forwardOutput(result: CommandResult, deps: BicepExecutorDeps): void {
@@ -195,6 +203,25 @@ function reportErrors(errors: string[], deps: BicepExecutorDeps): { success: fal
     deps.error(error);
   }
   return { success: false };
+}
+
+function reportAnalysisDiagnostics(
+  analysis: ProjectReferenceAnalysis,
+  deps: BicepExecutorDeps,
+): boolean {
+  if (analysis.errors.length > 0) {
+    for (const error of analysis.errors) {
+      deps.error(error);
+    }
+    return false;
+  }
+  const errorSet = new Set(analysis.errors);
+  for (const diagnostic of analysis.diagnostics) {
+    if (!errorSet.has(diagnostic)) {
+      deps.warn(diagnostic);
+    }
+  }
+  return true;
 }
 
 async function preflightBicep(
@@ -222,6 +249,41 @@ async function preflightBicep(
     deps.warn(versionCheck.warning);
   }
   return true;
+}
+
+async function restoreFiles(
+  files: string[],
+  context: BicepExecutorContext,
+  deps: BicepExecutorDeps,
+): Promise<boolean> {
+  for (const file of files) {
+    const restoreResult = await deps.runCommand('bicep', ['restore', file], {
+      cwd: context.root,
+    });
+    forwardOutput(restoreResult, deps);
+    if (restoreResult.error || restoreResult.code !== 0) {
+      deps.error(
+        `Failed to restore external Bicep references for ${file}. Ensure network/registry access and that the pinned reference is available, then re-run.`,
+      );
+      return false;
+    }
+  }
+  return true;
+}
+
+async function restoreExternalReferences(
+  operation: BicepOperation,
+  analysis: ProjectReferenceAnalysis,
+  context: BicepExecutorContext,
+  deps: BicepExecutorDeps,
+): Promise<boolean> {
+  if (operation !== 'build' && operation !== 'lint') {
+    return true;
+  }
+  const externalFiles = [
+    ...new Set(analysis.externalReferences.map((reference) => reference.file)),
+  ].sort(compareStrings);
+  return restoreFiles(externalFiles, context, deps);
 }
 
 function checkGoBinary(context: BicepExecutorContext, deps: BicepExecutorDeps): boolean {
@@ -307,7 +369,23 @@ export async function executeBicepTask(
     );
     return { success: true };
   }
+  if (!resolved.descriptor) {
+    deps.error(`Could not resolve the Bicep project descriptor for "${projectRoot}".`);
+    return { success: false };
+  }
+
+  const analysis = analyzeProjectReferences(
+    context.root,
+    resolved.descriptor,
+    resolved.descriptors,
+  );
+  if (!reportAnalysisDiagnostics(analysis, deps)) {
+    return { success: false };
+  }
   if (!(await preflightBicep(operation, context, projectRoot, deps))) {
+    return { success: false };
+  }
+  if (!(await restoreExternalReferences(operation, analysis, context, deps))) {
     return { success: false };
   }
   if (!checkGoBinary(context, deps)) {

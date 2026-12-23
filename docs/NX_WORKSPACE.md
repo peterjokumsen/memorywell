@@ -124,6 +124,41 @@ pnpm exec nx run infra:format
 The pre-commit `bicep-format` hook uses the standalone `bicep format` command
 with the same flags.
 
+### Bicep dependencies, cache inputs and conservative fallbacks
+
+`createDependencies` builds project-level graph edges without invoking Azure,
+Bicep, or the network:
+
+- Local references are parsed from module declarations, `import ... from`
+  (including multi-line imports and extension imports), `.bicepparam`
+  `using` declarations, and compile-time loads (`loadTextContent`,
+  `loadJsonContent`, `loadFileAsBase64`, `loadYamlContent`). Comments and
+  string literals are ignored; relative paths are normalized and resolved
+  against the referencing file. References inside a project remain file inputs
+  (the project's `default` input includes them, e.g. `modules/workbook.json`);
+  references into another Bicep project create `static` project dependencies
+  with the referencing file recorded as `sourceFile`.
+- Files referenced outside every Bicep project root (for example a shared JSON
+  config) are added explicitly to the consuming project's target inputs, and
+  transitively to consumers of that project.
+- Ancestor `bicepconfig.json` paths (up to the workspace root) are target
+  inputs so inherited compiler configuration changes invalidate caches.
+- External `br:` references with an `@sha256:` digest or exact semver tag and
+  `ts:` references with an explicit version are treated as immutable pinned
+  inputs. `build`/`lint` restore files with external references via
+  `bicep restore` before delegating to the validator; restore failures fail
+  clearly. Mutable tags (`latest`, non-semver), versionless `ts:` refs,
+  interpolated paths, dynamic load arguments, unresolved local references and
+  unsupported schemes are reported as diagnostics and disable caching for the
+  project and every dependent consumer. Unresolved/unsupported local references
+  fail the executor before invoking Bicep; dynamic references are reported but
+  left to Bicep to diagnose.
+- All cacheable Bicep targets include `default` and `^default` (project and
+  dependency sources), `nx.json`, local plugin source, Go validator source and
+  `go.mod`/`go.sum`, shared file inputs, `bicepconfig.json` paths, and a
+  runtime `bicep --version` input. `format` is never cached. Dependency cycles
+  are handled deterministically and uncacheable status propagates through them.
+
 ## Web build preflight and stale legacy directories
 
 Angular apps use Native Federation, which scans directories under `apps/` for

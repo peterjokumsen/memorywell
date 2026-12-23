@@ -276,6 +276,86 @@ describe('executeBicepTask', () => {
     expect(filesArg).toBe('infra/main.bicep');
   });
 
+  it('restores pinned external references before build or lint', async () => {
+    const { root, context } = createWorkspaceFixture();
+    writeFile(
+      root,
+      'infra/main.bicep',
+      "module registry 'br:registry.example.com/team/mod:1.2.3' = {}\n",
+    );
+    const { deps, calls, warnings } = recordingDeps();
+    await expect(executeBicepTask('build', context, deps)).resolves.toEqual({ success: true });
+    expect(calls.map((call) => [call.command, call.args])).toEqual([
+      ['bicep', ['--version']],
+      ['bicep', ['restore', 'infra/main.bicep']],
+      [
+        join(root, GO_BINARY_RELATIVE_PATH),
+        [
+          'validate',
+          'bicep',
+          '--root',
+          'infra',
+          '--operation',
+          'build',
+          '--files',
+          'infra/main.bicep,infra/modules/storage.bicep,infra/shared.bicepparam',
+          '--outdir',
+          '/tmp/nx-bicep-test-output',
+        ],
+      ],
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('warns for mutable external references but still restores and runs', async () => {
+    const { root, context } = createWorkspaceFixture();
+    writeFile(
+      root,
+      'infra/main.bicep',
+      "module mutable 'br:registry.example.com/team/mod:latest' = {}\n",
+    );
+    const { deps, calls, warnings } = recordingDeps();
+    await expect(executeBicepTask('lint', context, deps)).resolves.toEqual({ success: true });
+    expect(calls.some((call) => call.args[0] === 'restore')).toBe(true);
+    expect(warnings.join('\n')).toContain('is not immutable');
+  });
+
+  it('fails clearly when external restore fails and never runs format restores', async () => {
+    const { root, context } = createWorkspaceFixture();
+    writeFile(
+      root,
+      'infra/main.bicep',
+      "module registry 'br:registry.example.com/team/mod:1.2.3' = {}\n",
+    );
+    const { deps, calls, errors } = recordingDeps((command, args) => {
+      if (command === 'bicep' && args[0] === 'restore') {
+        return { code: 1, stdout: '', stderr: 'registry unavailable' };
+      }
+      if (command === 'bicep') {
+        return versionResult();
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    await expect(executeBicepTask('build', context, deps)).resolves.toEqual({ success: false });
+    expect(errors.join('\n')).toContain('Failed to restore external Bicep references');
+    expect(calls.filter((call) => call.command !== 'bicep')).toHaveLength(0);
+
+    const formatCalls = recordingDeps();
+    await expect(executeBicepTask('format-check', context, formatCalls.deps)).resolves.toEqual({
+      success: true,
+    });
+    expect(formatCalls.calls.some((call) => call.args[0] === 'restore')).toBe(false);
+  });
+
+  it('fails on unresolved local references before invoking Go or Bicep build', async () => {
+    const { root, context } = createWorkspaceFixture();
+    writeFile(root, 'infra/main.bicep', "module missing './missing.bicep' = {}\n");
+    const { deps, calls, errors } = recordingDeps();
+    await expect(executeBicepTask('build', context, deps)).resolves.toEqual({ success: false });
+    expect(calls).toEqual([]);
+    expect(errors.join('\n')).toContain('unresolved local module reference');
+  });
+
   it('runs real Bicep version check output shape when available', () => {
     expect(checkBicepVersion(versionResult().stdout).ok).toBe(true);
   });
