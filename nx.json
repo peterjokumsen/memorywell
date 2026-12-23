@@ -42,7 +42,8 @@
         "targetName": "lint"
       }
     },
-    "@nx/playwright/plugin"
+    "@nx/playwright/plugin",
+    "@memorywell/nx-bicep"
   ],
   "namedInputs": {
     "sharedGlobals": [
@@ -101,6 +102,10 @@
             {
               "sourceTag": "platform:dotnet",
               "onlyDependOnProjectsWithTags": ["platform:dotnet"]
+            },
+            {
+              "sourceTag": "platform:bicep",
+              "onlyDependOnProjectsWithTags": ["platform:bicep", "platform:tools"]
             }
           ]
         }
@@ -112,7 +117,13 @@
   },
   "analytics": true,
   "release": {
-    "projects": ["*", "!backends-bff-tests", "!backends-workers-tests", "!backends-core-tests"],
+    "projects": [
+      "*",
+      "!backends-bff-tests",
+      "!backends-workers-tests",
+      "!backends-core-tests",
+      "!infra"
+    ],
     "projectsRelationship": "independent",
     "git": {
       "commit": true,

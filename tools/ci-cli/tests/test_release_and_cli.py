@@ -17,7 +17,7 @@ class ReleaseTests(unittest.TestCase):
             calls.append(list(args))
             if args[:4] == ["pnpm", "exec", "nx", "show"]:
                 return json.dumps(
-                    ["proj-a", "backends-bff-tests", "proj-b", "proj-c"]
+                    ["proj-a", "backends-bff-tests", "proj-b", "proj-c", "infra"]
                 )
             if args[:3] == ["git", "tag", "--list"]:
                 return "proj-b@1.0.0\n" if "proj-b" in args[-1] else ""

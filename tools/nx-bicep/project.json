@@ -1,0 +1,23 @@
+{
+  "name": "@memorywell/nx-bicep",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "tools/nx-bicep/src",
+  "projectType": "library",
+  "tags": ["scope:shared", "platform:tools"],
+  "targets": {
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "npx vitest run --root tools/nx-bicep"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "outputs": ["{workspaceRoot}/coverage/tools/nx-bicep"],
+      "options": {
+        "command": "npx vitest run --root tools/nx-bicep --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/tools/nx-bicep"
+      }
+    }
+  }
+}
