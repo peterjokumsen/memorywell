@@ -36,11 +36,15 @@ public static class MemoryWellServiceRegistration
         services.AddSingleton<EventGridEventPublisher>();
         services.AddSingleton<IEventPublisher>(sp => new ConfigurableEventPublisher(
             sp.GetRequiredService<EventGridEventPublisher>(),
-            new NullEventPublisher(sp.GetService<ILogger<NullEventPublisher>>())));
+            new NullEventPublisher(sp.GetService<ILogger<NullEventPublisher>>()),
+            ConfigurableEventPublisher.AllowUnconfiguredFallback(configuration)));
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<ConsumerEventLedger>(sp => new ConsumerEventLedger(
+            sp.GetRequiredService<IDocumentStore>(),
+            sp.GetRequiredService<TimeProvider>(),
+            logger: sp.GetService<ILogger<ConsumerEventLedger>>()));
         services.AddSingleton<InviteClaimRateLimiter>();
         services.AddSingleton<InviteClaimService>();
-        services.AddSingleton<IServiceBusPublisher, AzureServiceBusPublisher>();
 
         services.AddSingleton<IMemoryStore>(sp =>
             CreateMemoryStore(sp, configuration, memoryStoreFactory));
@@ -64,7 +68,6 @@ public static class MemoryWellServiceRegistration
         services.AddSingleton<AliasUpdatedMessageHandler>();
         services.AddSingleton<CadenceEventService>();
         services.AddSingleton<CadencePromptService>();
-        services.AddSingleton<EventGridHandlerService>();
         return services;
     }
 

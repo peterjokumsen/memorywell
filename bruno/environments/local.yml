@@ -9,6 +9,3 @@ variables:
   - name: bff_url
     value: http://localhost:7071
     description: Local BFF (Functions) base URL
-  - name: fns_key
-    value: ''
-    description: Function App default key used for Event Grid handler routes

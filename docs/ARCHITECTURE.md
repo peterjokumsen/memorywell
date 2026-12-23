@@ -15,7 +15,7 @@ the focused documents linked below.
 | Shared web & core libs        | `libs/*`                     | Framework-agnostic (`ts-lib-api-types`, `ts-lib-domain`, `ts-lib-api-client`) and Angular (`web-lib-auth`, `web-lib-ui`).                    |
 | Web BFF                       | `bffs/web-bff`               | .NET 10 isolated Azure Functions app providing Cosmos CRUD endpoints and OpenAPI.                                                            |
 | AI API                        | `backends/api`               | .NET 10 ASP.NET Core API with REPR slices and Prompter, Curator, Guardian, and RAG modules.                                                  |
-| Background functions          | `backends/functions`         | .NET 10 isolated Azure Functions for timer, HTTP, Service Bus, and Cosmos change-feed work.                                                  |
+| Background functions          | `backends/functions`         | .NET 10 isolated Azure Functions for timer, HTTP, Storage Queue, and Cosmos change-feed work.                                                |
 | Shared API types              | `libs/ts-lib-api-types`      | TypeScript types generated from the BFF OpenAPI document.                                                                                    |
 | Infrastructure                | `infra`                      | Azure resources described with Bicep.                                                                                                        |
 | Automation and API collection | `tools/memwell-cli`, `bruno` | Azure automation CLI, seeding, and API requests.                                                                                             |

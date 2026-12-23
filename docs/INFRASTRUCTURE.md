@@ -10,8 +10,8 @@ Azure resource definitions live in the subscription-scoped Bicep files under
 - `infra/foundation.bicep` — environment identity, VNet/subnets/private DNS,
   storage, and monitoring foundation
 - `infra/databases.bicep` — Key Vault, Cosmos DB, and PostgreSQL
-- `infra/functions.bicep` — Service Bus, background Functions, and the web BFF
-- `infra/eventgrid.bicep` — Event Grid domain and event subscriptions
+- `infra/functions.bicep` — background Functions and the web BFF (keyless Flex Consumption)
+- `infra/eventgrid.bicep` — Event Grid Basic domain, direct Storage Queue subscriptions, DLQ/poison alerts
 - `infra/containerapp.bicep` — Container Apps environment/API and Static Web App
 
 Reusable resource definitions are in `infra/modules/`. The deployment commands
@@ -33,18 +33,20 @@ Private DNS zones for Cosmos DB (`privatelink.documents.azure.com`),
 PostgreSQL (`privatelink.postgres.database.azure.com`), Service Bus
 (`privatelink.servicebus.windows.net`), Key Vault
 (`privatelink.vaultcore.azure.net`) and Blob storage
-(`privatelink.blob.core.windows.net`) are linked to the VNet.
+(`privatelink.blob.core.windows.net`) are linked to the VNet. The Service Bus
+DNS zone/output remains for migration compatibility and #141 coordination;
+new environments provision no Service Bus namespace.
 
 - Cosmos DB gets a private endpoint (`Sql` group) by default and its
   `publicNetworkAccess` is disabled when the private endpoint is configured
   (`DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS`, default `true`).
-- PostgreSQL, Service Bus and Key Vault private endpoints are implemented with
-  the same reusable `infra/modules/private-endpoint.bicep` module but are
-  opt-in (`ENABLE_POSTGRES_PRIVATE_ENDPOINT`,
-  `ENABLE_SERVICEBUS_PRIVATE_ENDPOINT`, `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
+- PostgreSQL and Key Vault private endpoints are implemented with the same
+  reusable `infra/modules/private-endpoint.bicep` module but are opt-in
+  (`ENABLE_POSTGRES_PRIVATE_ENDPOINT`, `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
   default `false`) so existing public firewall/managed-identity paths and cost
-  stay controlled until an owner approves the extra endpoints. Enabling a
-  service's private endpoint disables its public network access.
+  stay controlled until an owner approves the extra endpoints. Legacy Service
+  Bus private endpoint wiring is retained only for existing-environment
+  compatibility; new defaults have no Service Bus namespace.
 - The Container Apps environment uses the infrastructure subnet; the API and
   both Function Apps use their delegated subnets for outbound private endpoint
   resolution.
@@ -54,13 +56,13 @@ PostgreSQL (`privatelink.postgres.database.azure.com`), Service Bus
 Planning estimates vary by region; validate current Azure pricing before
 enabling optional endpoints:
 
-| Item                                              | Approximate monthly cost                | Notes                                                                                 |
-| ------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
-| VNet, subnets, DNS links                          | $0                                      | Azure does not charge for the VNet/subnet resources                                   |
-| Private endpoint                                  | ~$0.01/hour (~$7.30/month) per endpoint | Billed hourly plus data processed (~$0.01/GB)                                         |
-| Private DNS zone                                  | ~$0.50/month per zone                   | Plus a small query charge; five zones are created                                     |
-| Cosmos DB private endpoint                        | ~$7.30/month                            | Required for the default private Cosmos topology                                      |
-| Postgres/Service Bus/Key Vault optional endpoints | ~$7.30/month each                       | Enable only when the service must be isolated; keep RBAC/Entra auth and TLS otherwise |
+| Item                                  | Approximate monthly cost                | Notes                                                                                 |
+| ------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
+| VNet, subnets, DNS links              | $0                                      | Azure does not charge for the VNet/subnet resources                                   |
+| Private endpoint                      | ~$0.01/hour (~$7.30/month) per endpoint | Billed hourly plus data processed (~$0.01/GB)                                         |
+| Private DNS zone                      | ~$0.50/month per zone                   | Plus a small query charge; five zones are created                                     |
+| Cosmos DB private endpoint            | ~$7.30/month                            | Required for the default private Cosmos topology                                      |
+| Postgres/Key Vault optional endpoints | ~$7.30/month each                       | Enable only when the service must be isolated; keep RBAC/Entra auth and TLS otherwise |
 
 The chosen default keeps only the Cosmos DB endpoint (the data store flagged
 by Sonar) always enabled, retains independent authorization/CORS/TLS on all
@@ -74,10 +76,10 @@ validation checks.
    subscription, environment, and location values. `tools/memwell-cli/internal/config` owns
    resource naming and loads this file.
 2. Run `./tools/shims/provision all` for the shared and environment resources.
-   Foundation outputs include the VNet/subnet and private DNS zone IDs passed
-   to databases, Functions/BFF, and Container Apps templates.
-   The environment-only entry point is `./tools/shims/provision env` when the
-   shared ACR already exists.
+   Foundation outputs include the VNet/subnet and private DNS zone IDs, the
+   StorageV2 account and the Storage Queue route names. The environment-only
+   entry point is `./tools/shims/provision env` when the shared ACR already
+   exists.
 3. Use `--action what-if` to preview Bicep deployments without publishing code
    or container images. Dependent environment templates use
    `.provision-outputs.json`, so a full what-if cascade requires outputs from a
@@ -94,9 +96,11 @@ and whose resource group still exists, printing `[cache-hit]`. Use
 `IGNORE_PROVISION_CACHE=1` to force a full re-run. Caching is bypassed for
 `--action what-if` and `--bicep-only`.
 
-`./tools/shims/memwell provision env` provisions the foundation, databases, Functions/BFF,
-Event Grid, and Container Apps/SWA layers, and publishes the containers,
-Functions, BFF, and web projects on a normal create run. `./tools/shims/memwell provision` first provisions
+`./tools/shims/memwell provision env` provisions the foundation, databases,
+Event Grid, Functions/BFF and Container Apps/SWA layers in that order so
+publisher endpoints and queue subscriptions exist before Function/API
+publication, and publishes the containers, Functions, BFF and web projects on
+a normal create run. `./tools/shims/memwell provision` first provisions
 the shared ACR, builds the manifest-declared API image with a unique tag, and
 passes that image to the environment deployment. When running `provision env`
 directly, set `IMAGE` to a previously published image to avoid the template's
@@ -107,6 +111,39 @@ The background Functions app and BFF run on the .NET 10 isolated worker.
 Their Flex Consumption runtime is declared as `dotnet-isolated` in the
 corresponding Bicep modules; `./tools/shims/memwell publish functions` and
 `./tools/shims/memwell publish bff` publish the matching .NET projects.
+
+### Direct messaging provisioning
+
+- `infra/modules/storage.bicep` creates the eight logical queues (`cadence`,
+  `transcription`, `memory-writer`, `memory-digest`, `guardian-review`,
+  `owner-review`, `alias-requested`, `alias-updated`), their `<queue>-poison`
+  partners and the existing `eventgrid-dlq` blob container in the environment
+  StorageV2 account. Foundation outputs `messagingQueueNamesCsv`.
+- `infra/modules/eventgrid.bicep` creates the Event Grid Basic domain with a
+  system-assigned managed identity, explicit domain topics, one StorageQueue
+  subscription per consumed route using
+  `deliveryWithResourceIdentity`/`deadLetterWithResourceIdentity`, least-
+  privilege queue-sender/blob-DLQ roles and 30-attempt/24h retry. There are no
+  webhook destinations, Function keys or handshake routes; `invite.claimed` is
+  provisioned with no consumer.
+- `infra/modules/functions.bicep` removes Service Bus settings and grants the
+  Function identity Storage Queue Data Message Processor on the consumed and
+  poison queues; the existing account-level queue role remains for keyless
+  `AzureWebJobsStorage` host state. `infra/modules/dlqalert.bicep` alerts on
+  poison queue depth and Event Grid delivery failures/dead letters.
+- Provisioning fails before creating Event Grid subscriptions if the
+  foundation's queue route output is missing/incomplete. Provision cache
+  fingerprints include all `infra/` templates/modules and route inputs so
+  transitive template changes cannot be skipped. Event Grid deployment retries
+  transient RBAC-propagation failures a bounded number of times and returns
+  permanent failures immediately.
+- No Function keys are read and no app-setting patch step is performed:
+  Event Grid is provisioned before Functions/API so `EVENT_GRID_DOMAIN_ENDPOINT`
+  is applied directly by the templates. No live Service Bus namespace is
+  deleted by provisioning or teardown automation; owner-approved drain,
+  reconciliation and legacy cleanup are tracked in #341. See
+  [`EVENTS.md`](EVENTS.md) and
+  [`adr/0005-direct-storage-queue-delivery.md`](adr/0005-direct-storage-queue-delivery.md).
 
 ## Validation and teardown
 
@@ -145,10 +182,11 @@ status.
   can incur zero ACR cost. `publish containers` supports `REGISTRY=ghcr`
   (`ghcr.io/<owner>/<image>`) with Key Vault-backed pull credentials; see
   [`HOSTING.md`](HOSTING.md) for auth, hygiene and rollback.
-- Postgres Flexible Server (B1ms) and Service Bus (Standard, topics) are
-  retained at current tiers because Service Bus topics/subscriptions require
-  Standard; Postgres is kept at B1ms for the built-in pooler. Storage is kept
-  at 32 GB.
+- Postgres Flexible Server (B1ms) is retained for the built-in pooler. New
+  defaults provision no Service Bus namespace (direct Event Grid → Storage
+  Queue delivery replaces the Standard base fee); existing live namespaces are
+  retained until owner-approved drain/reconciliation. Storage remains
+  StorageV2/LRS rather than adding a dedicated messaging service.
 - SWA stays on the Standard SKU because bringing your own Functions requires
   Standard.
 - Expected idle cost when no environment is deployed: **$0** (with ACR

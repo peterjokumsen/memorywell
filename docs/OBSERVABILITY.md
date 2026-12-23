@@ -11,7 +11,7 @@ OTLP (`OTEL_EXPORTER_OTLP_ENDPOINT`) when configured, or console export when
 | -------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | API (`backends/api`)             | `memorywell-api` (env override `OTEL_SERVICE_NAME`) | ASP.NET Core/HTTP client traces + metrics; structured `ILogger` logs via Azure Monitor/OTLP | `Program.cs` uses shared `TelemetryConventions`, `ParentBasedSampler(TraceIdRatioBasedSampler)`, resource attributes `service.namespace=memorywell`, `service.version`, `deployment.environment` |
 | BFF (`bffs/web-bff`)             | `memorywell-bff`                                    | Functions Worker defaults + HTTP client traces/metrics; structured logs                     | Same resource/sampling conventions; no duplicate legacy Application Insights registration                                                                                                        |
-| Functions (`backends/functions`) | `memorywell-functions`                              | Functions Worker defaults + HTTP client traces/metrics; structured logs                     | Same resource/sampling conventions; timer/Service Bus/Cosmos/Event Grid work correlated                                                                                                          |
+| Functions (`backends/functions`) | `memorywell-functions`                              | Functions Worker defaults + HTTP client traces/metrics; structured logs                     | Same resource/sampling conventions; timer/Storage Queue/Cosmos/Event Grid work correlated                                                                                                        |
 
 Environment settings from Bicep app settings: `DEPLOYMENT_ENVIRONMENT`,
 `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER_ARG` (`1.0` dev, `0.25` non-dev),
@@ -49,16 +49,19 @@ panels (wired in `infra/foundation.bicep`):
 
 1. Guardian flag rate (`memory.flagged` / POST `/memories`).
 2. Request failures and p95 latency by role/name.
-3. Dependency failures (HTTP/Cosmos/Service Bus dependencies).
+3. Dependency failures (HTTP/Cosmos/Storage Queue/Event Grid dependencies).
 4. Function/background errors (`traces` severity >= 3).
-5. Service Bus DLQ depth (`AzureMetrics` `DeadletteredMessages`).
+5. Poison-queue/Event Grid DLQ signals (`QueueMessageCount` poison queues and Event Grid dead-letter/delivery-failure metrics).
 6. Failed memory saves and authorization failures (401/403).
 
-`infra/functions.bicep` wires `infra/modules/dlqalert.bicep` as
-`dlq-<base>-<env>`: Service Bus `DeadletteredMessages` metric > 0 over 5-minute
-max window, severity 2, enabled, with optional action-group id (action groups
-and notification recipients are out of scope; no action group is required for
-deployment).
+`infra/eventgrid.bicep` wires `infra/modules/dlqalert.bicep` for two distinct
+signals: `dlq-<base>-<env>` alerts on poison queue depth (`QueueMessageCount`
+filtered to `<queue>-poison`, > 0, 5-minute max window) and
+`eventgrid-dlq-<base>-<env>` alerts on Event Grid dead-letter/delivery-failure
+metrics (> 0, 5-minute window). Both are severity 2 unless an optional
+action-group id/notification destination is configured by the owner. Actual
+notification recipients and live alert firing require owner approval and
+validation; no action group is required for Bicep deployment.
 
 ## Automated validation
 
@@ -89,9 +92,11 @@ telemetry.
   `password`, `content`, `body`, `text`, `alias`, `email`, `phone`, `author`,
   `question`, `query`, `transcript`, `audio`, cookies) and redacts values; unit
   tests cover conventions and filtering.
-- Raw payload logging was removed from Service Bus transcription and Event Grid
-  validation handlers; logs carry IDs/counts rather than memory content or
-  validation codes. Generated image/build layers exclude `.env*`, tests and
+- Raw payload logging was removed from the transcription and Event Grid/queue
+  consumer paths; logs carry event IDs, memory IDs and counts rather than
+  memory content, prompts, aliases, tokens or validation codes. The durable
+  consumer ledger stores IDs/metadata/business keys/error type only under a
+  30-day TTL, never message bodies. Generated image/build layers exclude `.env*`, tests and
   secrets.
 - Telemetry volume/cost assumptions (verify current Azure Monitor/Log Analytics
   regional pricing; no live baseline is claimed here):
@@ -115,11 +120,13 @@ telemetry.
 requests | where success == false and (url has "/memories" or resultCode in ("401","403"))
 | summarize Failures=count() by bin(timestamp, 5m), cloud_RoleName, resultCode, name
 
-// Background job / Event Grid / Service Bus errors
+// Background job / Event Grid / Storage Queue errors
 traces | where severityLevel >= 3 | summarize Errors=count() by bin(timestamp, 5m), cloud_RoleName, message
 
-// Poison/DLQ depth
-AzureMetrics | where MetricName == "DeadletteredMessages" | summarize max(Maximum) by ResourceId, bin(TimeGenerated, 5m)
+// Poison-queue depth and Event Grid delivery/dead-letter signals
+AzureMetrics | where MetricName in ("QueueMessageCount", "DeadLetteredEventCount", "DeliveryFailureCount")
+| where ResourceId has "-poison" or ResourceId has "evg-" or true
+| summarize max(Maximum) by ResourceId, MetricName, bin(TimeGenerated, 5m)
 ```
 
 Compare before/after ingestion GB, retention and cost via `memwell cost` and

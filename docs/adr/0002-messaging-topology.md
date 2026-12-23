@@ -1,6 +1,7 @@
 # ADR 0002: Lower-cost queue and event routing topology
 
-- Status: accepted — retain Service Bus Standard for now; revisit when #239 measurements justify migration
+- Status: superseded by [ADR 0005](0005-direct-storage-queue-delivery.md) — historical decision retained; no longer the active topology
+- Historical status: accepted — retained Service Bus Standard until #341 direct Storage Queue migration
 - Issue: #241 (epic #237)
 - Date: 2026-12-21
 

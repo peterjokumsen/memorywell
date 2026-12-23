@@ -23,6 +23,32 @@ param disablePublicNetworkAccess bool = true
 
 var usePrivateEndpoint = !empty(privateEndpointsSubnetId) && !empty(cosmosPrivateDnsZoneId)
 
+type containerDefinition = {
+  name: string
+  pk: string
+  vector: bool?
+  ttl: int?
+}
+
+var containers containerDefinition[] = [
+  { name: 'households', pk: '/id' }
+  { name: 'chronicles', pk: '/householdId' }
+  { name: 'contributors', pk: '/householdId' }
+  { name: 'invites', pk: '/householdId' }
+  { name: 'prompts', pk: '/chronicleId' }
+  { name: 'memories', pk: '/chronicleId', vector: true }
+  { name: 'transcripts', pk: '/chronicleId' }
+  { name: 'flags', pk: '/chronicleId' }
+  { name: 'aliasHistory', pk: '/chronicleId' }
+  { name: 'digests', pk: '/chronicleId' }
+  // Change-feed processor leases for the memories trigger. The partition key
+  // must be /id; the extension can create it, but IaC owns the container shape.
+  { name: 'leases', pk: '/id' }
+  { name: 'consumerEvents', pk: '/consumer', ttl: 2592000 }
+]
+
+var cosmosDataContributorRoleId = '00000000-0000-0000-0000-000000000002'
+
 resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
   name: inputs.global.cosmosAccountName
   location: inputs.global.location
@@ -79,36 +105,23 @@ resource database 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases@2025-10-15
   )
 }
 
-var containers = [
-  { name: 'households', pk: '/id' }
-  { name: 'chronicles', pk: '/householdId' }
-  { name: 'contributors', pk: '/householdId' }
-  { name: 'invites', pk: '/householdId' }
-  { name: 'prompts', pk: '/chronicleId' }
-  { name: 'memories', pk: '/chronicleId', vector: true }
-  { name: 'transcripts', pk: '/chronicleId' }
-  { name: 'flags', pk: '/chronicleId' }
-  { name: 'aliasHistory', pk: '/chronicleId' }
-  { name: 'digests', pk: '/chronicleId' }
-  // Change-feed processor leases for the memories trigger. The partition key
-  // must be /id; the extension can create it, but IaC owns the container shape.
-  { name: 'leases', pk: '/id' }
-]
-
 resource containersLoop 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2025-10-15' = [
   for c in containers: {
     parent: database
     name: c.name
     properties: {
       resource: union(
-        {
-          id: c.name
-          partitionKey: {
-            paths: [c.pk]
-            kind: 'Hash'
-          }
-        },
-        contains(c, 'vector')
+        union(
+          {
+            id: c.name
+            partitionKey: {
+              paths: [c.pk]
+              kind: 'Hash'
+            }
+          },
+          c.?ttl != null ? { defaultTtl: c.?ttl } : {}
+        ),
+        (c.?vector ?? false)
           ? {
               indexingPolicy: {
                 indexingMode: 'consistent'
@@ -151,7 +164,6 @@ resource containersLoop 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/cont
 //
 // Scoped to the database rather than the account so a future second database
 // is not implicitly readable.
-var cosmosDataContributorRoleId = '00000000-0000-0000-0000-000000000002'
 
 resource dataRoles 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2025-10-15' = [
   for principal in identityPrincipalIds: {

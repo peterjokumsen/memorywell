@@ -11,7 +11,9 @@ approach zero, excluding durable data and necessary safeguards.
 - `infra/containerapp.bicep` defines the Static Web App and Container App. The
   Container App scales from zero to one replica (`minReplicas: 0`).
 - `infra/functions.bicep` deploys the Functions and BFF apps on Flex
-  Consumption with no always-ready instances.
+  Consumption with no always-ready instances. Background consumers are
+  Storage Queue triggers on the existing environment StorageV2 account; no
+  always-ready or warm-up instances are provisioned.
 - The Log Analytics workspace has a configurable daily ingestion cap (default
   1 GB/day) and retention (30 days dev / 90 days non-dev where configured);
   keep it aligned with measured telemetry.
@@ -37,6 +39,14 @@ approach zero, excluding durable data and necessary safeguards.
   [ADR 0003](adr/0003-backend-hosting.md).
 - The current Bicep deployment does not define Redis. The Phase 2 roadmap's
   Redis entry was not implemented in the current templates.
+- New defaults provision Event Grid Basic → Storage Queue → Flex Consumption
+  without a Service Bus namespace, webhook endpoints or Function keys. Existing
+  Standard Service Bus namespaces (if deployed in a subscription) keep their
+  base fee until owner-approved drain/reconciliation and decommission; other
+  workloads retaining Standard namespaces are unaffected. Historical ~$10/month
+  (~$120/year) base-fee planning estimates are not measured savings; record
+  observed 30-day evidence via `./tools/shims/cost --days 30 --format json`.
+  See [`adr/0005-direct-storage-queue-delivery.md`](adr/0005-direct-storage-queue-delivery.md).
 - Budget notifications are deployed by `infra/shared.bicep` through
   `infra/modules/budget.bicep`.
 
@@ -78,7 +88,8 @@ templates.
 ## Cost and safety guardrails
 
 - Cost strategy favors Cosmos DB serverless, scale-to-zero compute, Functions
-  Flex Consumption without always-ready instances, and a Log Analytics daily
+  Flex Consumption without always-ready instances, direct Storage Queue
+  messaging without a Standard Service Bus default, and a Log Analytics daily
   cap. Redis is not part of the current Bicep deployment.
 - Cosmos mode expected costs (planning assumptions only; verify current
   regional pricing) are recorded in
@@ -112,10 +123,11 @@ templates.
   removed. See #128 for the GHCR migration.
 - Foundation creates a VNet with Container Apps, Function App integration and
   private endpoint subnets plus private DNS zones. Cosmos DB uses a private
-  endpoint and has public network access disabled by default. Postgres,
-  Service Bus and Key Vault private endpoints are parameterized opt-ins; see
+  endpoint and has public network access disabled by default. Postgres and Key
+  Vault private endpoints are parameterized opt-ins; legacy Service Bus DNS
+  wiring remains for migration compatibility only. See
   [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) for topology and ~$7.30/month per
-  endpoint cost notes. Live changes require owner approval.
+  endpoint cost notes. Live changes require owner approval (#141).
 
 ## Read-only cost workflow
 

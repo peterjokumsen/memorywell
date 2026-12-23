@@ -2,7 +2,6 @@
   "IsEncrypted": false,
   "Values": {
     "AzureWebJobsStorage": "UseDevelopmentStorage=true",
-    "ServiceBusConnection__fullyQualifiedNamespace": "sb-<base>-<env>.servicebus.windows.net",
     "CosmosDBConnection__accountEndpoint": "https://localhost:8081",
     "EVENT_GRID_DOMAIN_ENDPOINT": "",
     "AZURE_OPENAI_ENDPOINT": "",

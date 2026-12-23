@@ -9,6 +9,3 @@ variables:
   - name: bff_url
     value: https://bff-memwell-dev.azurewebsites.net
     description: Deployed BFF Function App base url
-  - name: fns_key
-    value: ''
-    description: Function App default key used for Event Grid handler routes

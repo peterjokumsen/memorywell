@@ -24,9 +24,10 @@ disabled; canonical originals are never expired by an automatic policy.
 - `backends/api` exposes `POST /uploads`, but currently reads the request body
   and returns filename/size metadata; it does not persist the file to Blob
   Storage or enqueue a job.
-- `backends/functions/sb_transcription` receives a Service Bus message and logs
-  its parsed fields. It does not currently call a speech-to-text service or
-  write a transcript.
+- `backends/functions/queue_transcription` receives `voice.received` from the
+  `transcription` Storage Queue (direct Event Grid delivery) and logs
+  metadata-only fields. It does not currently call a speech-to-text service or
+  write a transcript (owned by #109).
 - Photo upload, compression, retrieval and derivative generation are not wired
   end-to-end. #109 owns the real upload/retrieval implementation and must use
   the canonical vs derived classification below.

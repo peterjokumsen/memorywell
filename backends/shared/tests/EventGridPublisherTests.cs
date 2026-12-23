@@ -75,7 +75,7 @@ public sealed class EventGridPublisherTests
     }
 
     [Fact]
-    public async Task UnconfiguredPublisherFailsExplicitlyWhileFallbackStillWorks()
+    public async Task UnconfiguredPublisherFailsExplicitlyWhileDevFallbackWorks()
     {
         var eventGrid = new EventGridEventPublisher(new StubConfiguration([]));
         var fallback = new ConfigurableEventPublisher(eventGrid, new NullEventPublisher());
@@ -83,5 +83,38 @@ public sealed class EventGridPublisherTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => eventGrid.PublishAsync(domainEvent));
         await fallback.PublishAsync(domainEvent);
+    }
+
+    [Fact]
+    public async Task ProductionPublisherFailsClosedWhenEventGridIsMissing()
+    {
+        var eventGrid = new EventGridEventPublisher(new StubConfiguration([]));
+        var failClosed = new ConfigurableEventPublisher(eventGrid, new NullEventPublisher(), allowUnconfiguredFallback: false);
+        var domainEvent = new DomainEvent("memory.recorded", "memories/m1", new Dictionary<string, object?>());
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => failClosed.PublishAsync(domainEvent));
+        Assert.Contains("refusing to drop domain events", exception.Message, StringComparison.Ordinal);
+        Assert.True(failClosed.FailClosed);
+    }
+
+    [Fact]
+    public void UnconfiguredFallbackIsOnlyAllowedInDevelopment()
+    {
+        var dev = new StubConfiguration(new Dictionary<string, string?> { ["DEPLOYMENT_ENVIRONMENT"] = "dev" });
+        var prod = new StubConfiguration(new Dictionary<string, string?> { ["DEPLOYMENT_ENVIRONMENT"] = "prod" });
+        var defaultEnv = new StubConfiguration([]);
+
+        Assert.True(ConfigurableEventPublisher.AllowUnconfiguredFallback(dev));
+        Assert.True(ConfigurableEventPublisher.AllowUnconfiguredFallback(defaultEnv));
+        Assert.False(ConfigurableEventPublisher.AllowUnconfiguredFallback(prod));
+    }
+
+    [Fact]
+    public void RejectsEventTypesWithoutAProvisionedDomainTopic()
+    {
+        var domainEvent = new DomainEvent("unknown.event", "subject", new Dictionary<string, object?>());
+
+        Assert.Throws<InvalidOperationException>(() => EventGridEventPublisher.ToEventGridEvent(domainEvent));
+        Assert.True(EventGridEventPublisher.ActiveEventTypes.Contains("invite.claimed"));
     }
 }
