@@ -20,6 +20,9 @@ const (
 	flagResourceGroup   = "--resource-group"
 	flagQuery           = "--query"
 	flagStdout          = "--stdout"
+	flagFile            = "--file"
+	fileExtBicep        = ".bicep"
+	fileExtBicepParam   = ".bicepparam"
 	buildFailedPrefix   = "build failed: "
 	lintFailedPrefix    = "lint failed: "
 	formatFailedPrefix  = "format failed: "
@@ -189,9 +192,9 @@ func collectFiles(opts Options) (bicepFiles, paramFiles []string, err error) {
 				return nil, nil, err
 			}
 			switch filepath.Ext(path) {
-			case ".bicep":
+			case fileExtBicep:
 				bicepFiles = append(bicepFiles, path)
-			case ".bicepparam":
+			case fileExtBicepParam:
 				paramFiles = append(paramFiles, path)
 			}
 		}
@@ -228,9 +231,9 @@ func collectBicepFiles(infra string) (bicepFiles, paramFiles []string) {
 			return nil
 		}
 		switch filepath.Ext(path) {
-		case ".bicep":
+		case fileExtBicep:
 			bicepFiles = append(bicepFiles, path)
-		case ".bicepparam":
+		case fileExtBicepParam:
 			paramFiles = append(paramFiles, path)
 		}
 		return nil
@@ -313,11 +316,11 @@ func successVerb(operation string) string {
 }
 
 func (v *bicepValidator) buildBicep(ctx context.Context, file string) bool {
-	return v.buildFile(ctx, file, "build ", "build", ".bicep", ".json")
+	return v.buildFile(ctx, file, "build ", "build", fileExtBicep, ".json")
 }
 
 func (v *bicepValidator) buildParam(ctx context.Context, file string) bool {
-	return v.buildFile(ctx, file, "build-params ", "build-params", ".bicepparam", ".parameters.json")
+	return v.buildFile(ctx, file, "build-params ", "build-params", fileExtBicepParam, ".parameters.json")
 }
 
 func (v *bicepValidator) buildFile(ctx context.Context, file, groupPrefix, command, sourceExt, outputExt string) bool {
@@ -327,7 +330,7 @@ func (v *bicepValidator) buildFile(ctx context.Context, file, groupPrefix, comma
 
 	var cmd az.Command
 	if v.mode == "az" {
-		cmd = az.AZ("bicep", command, "--file", file, flagStdout)
+		cmd = az.AZ("bicep", command, flagFile, file, flagStdout)
 	} else {
 		cmd = az.Cmd("bicep", command, file, flagStdout)
 	}
@@ -422,7 +425,7 @@ func (v *bicepValidator) formatFile(ctx context.Context, file string) bool {
 
 func (v *bicepValidator) lintCommand(file string) az.Command {
 	if v.mode == "az" {
-		return az.AZ("bicep", "lint", "--file", file)
+		return az.AZ("bicep", "lint", flagFile, file)
 	}
 	return az.Cmd("bicep", "lint", file)
 }
@@ -430,7 +433,7 @@ func (v *bicepValidator) lintCommand(file string) az.Command {
 func (v *bicepValidator) formatCommand(file string, stdout, writeInPlace bool) az.Command {
 	flags := []string{formatIndentKind, formatIndentValue, formatIndentSize, formatIndentAmount, formatFinalNewline}
 	if v.mode == "az" {
-		args := append([]string{"bicep", "format", "--file", file}, flags...)
+		args := append([]string{"bicep", "format", flagFile, file}, flags...)
 		if stdout {
 			args = append(args, flagStdout)
 		}
