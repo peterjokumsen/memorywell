@@ -24,6 +24,14 @@
           "coverage": true
         }
       }
+    },
+    "test:coverage": {
+      "executor": "@memorywell/web-plugin:test",
+      "inputs": ["default", "{workspaceRoot}/vitest.apps.config.ts"],
+      "outputs": ["{workspaceRoot}/coverage/apps/web-review"],
+      "options": {
+        "coverage": true
+      }
     }
   }
 }

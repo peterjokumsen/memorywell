@@ -20,6 +20,10 @@ inputs:
     description: Optional Nx configuration (e.g. coverage)
     required: false
     default: ''
+  fresh:
+    description: Bypass Nx local/remote cache for one diagnostic validation run
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -35,10 +39,19 @@ runs:
         INPUT_TARGET: ${{ inputs.target }}
       run: |
         set -euo pipefail
-        scope="$(./tools/shims/ci_resolve-scope \
-          --event-name "$EVENT_NAME" \
-          --base-sha "$BASE_SHA" \
-          --head-sha "$HEAD_SHA")"
+        if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "merge_group" ]]; then
+          scope="$(./tools/shims/ci_resolve-scope \
+            --event-name "$EVENT_NAME" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA")"
+        else
+          # Main pushes and manual dispatches keep full validation/E2E coverage.
+          resolved_head="$HEAD_SHA"
+          if [[ -z "$resolved_head" ]]; then
+            resolved_head="$(git rev-parse HEAD)"
+          fi
+          scope="$(printf 'mode=full\nreason=non-pr-full\nbase=\nhead=%s\nincremental_base=\ncumulative_base=\n' "$resolved_head")"
+        fi
         printf '%s\n' "$scope" >>"$GITHUB_OUTPUT"
         mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"
         reason="$(printf '%s\n' "$scope" | sed -n 's/^reason=//p')"
@@ -65,6 +78,7 @@ runs:
         SCOPE_MODE: ${{ steps.scope.outputs.mode }}
         SCOPE_BASE: ${{ steps.scope.outputs.base }}
         SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+        FRESH_VALIDATION: ${{ inputs.fresh }}
       run: |
         set -euo pipefail
         read -r -a target_args <<<"$TARGETS"
@@ -77,7 +91,9 @@ runs:
         if [[ -n "$CONFIGURATION" ]]; then
           args+=(--configuration="$CONFIGURATION")
         fi
-        # Never trust a cached green result for a CI candidate.
-        args+=(--skip-nx-cache)
+        if [[ "$FRESH_VALIDATION" == "true" ]]; then
+          echo "Fresh validation requested; bypassing Nx cache for this run."
+          args+=(--skip-nx-cache)
+        fi
         echo "Running: ${args[*]}"
         "${args[@]}"

@@ -24,6 +24,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(
             sorted(path.name for path in WORKFLOWS.glob("*.yml")),
             [
+                "ci-image-validate.yml",
                 "ci.yml",
                 "nightly-web-screenshots.yml",
                 "publish-pr-screenshot-report.yml",
@@ -58,15 +59,91 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(text.count("runs-on:"), text.count("container:"), name)
 
     def test_ci_and_action_use_ci_cli(self):
-        for path in [CI, NX_ACTION, WORKFLOWS / "release.yml"]:
+        for path in [
+            CI,
+            NX_ACTION,
+            WORKFLOWS / "release.yml",
+            WORKFLOWS / "workspace-image.yml",
+            WORKFLOWS / "ci-image-validate.yml",
+        ]:
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(".github/scripts", text)
         ci_text = CI.read_text(encoding="utf-8")
         self.assertIn("./tools/shims/ci_resolve-scope", ci_text)
+        self.assertIn("./tools/shims/ci_image-scope", (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_verify-sonar-gate", ci_text)
         self.assertIn("coverage==7.18.0", ci_text)
         self.assertIn("./tools/shims/ci_resolve-scope", NX_ACTION.read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_release", (WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+
+    def test_required_gate_and_unified_nx_validation_contract(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        self.assertNotIn("continue-on-error", ci_text)
+        self.assertNotIn("tag:platform", ci_text)
+        self.assertIn("test:coverage", ci_text)
+        self.assertIn("pnpm exec nx affected -t", ci_text)
+        self.assertIn("pnpm exec nx run-many -t", ci_text)
+        self.assertIn("verify-coverage", ci_text)
+        self.assertIn("merge_group:", ci_text)
+        self.assertIn("required:", ci_text)
+        required_block = ci_text.split("\n  required:\n", 1)[1]
+        self.assertIn("name: Required", required_block)
+        self.assertIn("if: always()", required_block)
+        for dependency in ["validate", "web-e2e", "bff-e2e", "sonar", "ci-image"]:
+            self.assertIn(dependency, required_block.split("steps:", 1)[0])
+        self.assertIn("SonarCloud is unavailable for fork pull requests", required_block)
+        self.assertIn("NX_CLOUD_READ_TOKEN", ci_text)
+        self.assertIn("NX_NO_CLOUD", ci_text)
+        self.assertIn("'nx-cloud-main'", ci_text)
+        self.assertIn("'nx-cloud-read'", ci_text)
+        self.assertIn("environment:", ci_text)
+        self.assertNotIn("\n        args+=(--skip-nx-cache)\n        echo \"Running", NX_ACTION.read_text(encoding="utf-8"))
+        self.assertIn("FRESH_VALIDATION", NX_ACTION.read_text(encoding="utf-8"))
+        # Nx validation and both E2E jobs must use the shared workspace setup once.
+        self.assertEqual(ci_text.count("name: Resolve CI scope once"), 1)
+        self.assertIn("name: coverage", ci_text)
+
+    def test_workspace_image_candidate_validation_and_trusted_publish(self):
+        image_text = (WORKFLOWS / "workspace-image.yml").read_text(encoding="utf-8")
+        validate_text = (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8")
+        ci_text = CI.read_text(encoding="utf-8")
+        action_text = (
+            ROOT / ".github" / "actions" / "build-workspace-image" / "action.yml"
+        ).read_text(encoding="utf-8")
+        for text in (image_text, validate_text):
+            self.assertNotIn("\n  pull_request:", text)
+        self.assertIn("workflow_call:", validate_text)
+        self.assertNotIn("packages: write", validate_text)
+        self.assertNotIn("RELEASE_APP", validate_text)
+        self.assertIn("uses: ./.github/workflows/ci-image-validate.yml", ci_text)
+        ci_image_job = ci_text.split("\n  ci-image:\n", 1)[1].split("\n  required:\n", 1)[0]
+        self.assertNotIn("needs:", ci_image_job)
+        self.assertNotIn("scope-mode:", ci_image_job)
+        self.assertIn("uses: ./.github/actions/build-workspace-image", validate_text)
+        self.assertIn("uses: ./.github/actions/build-workspace-image", image_text)
+        self.assertIn("environment: ghcr-read", validate_text)
+        self.assertIn("environment: ghcr-main", image_text)
+        self.assertIn("push: false", action_text)
+        self.assertIn("smoke-test.sh", action_text)
+        self.assertIn("workspace-image-pr-", validate_text)
+        self.assertIn("workspace-image-main", validate_text)
+        self.assertIn("workspace-image-main", image_text)
+        self.assertIn("packages: write", image_text)
+        self.assertIn("push_with_retry", image_text)
+        self.assertIn("gh variable set WORKSPACE_IMAGE", image_text)
+        self.assertIn("Record explicit CI image no-op", validate_text)
+
+    def test_all_workflow_actions_are_pinned(self):
+        for path in WORKFLOWS.glob("*.yml"):
+            for ref in action_refs(path.read_text(encoding="utf-8")):
+                if ref.startswith("./") or ref == "docker://":
+                    continue
+                self.assertRegex(ref, r"@[0-9a-f]{40}$", f"{path.name}: {ref}")
+        for path in (ROOT / ".github" / "actions").glob("*/action.yml"):
+            for ref in action_refs(path.read_text(encoding="utf-8")):
+                if ref.startswith("./"):
+                    continue
+                self.assertRegex(ref, r"@[0-9a-f]{40}$", f"{path.parent.name}: {ref}")
 
     def test_screenshot_workflows_emit_baseline_and_provenance_metadata(self):
         ci_text = CI.read_text(encoding="utf-8")
@@ -74,7 +151,7 @@ class WorkflowContractTests(unittest.TestCase):
         publish_action = (
             ROOT / ".github" / "actions" / "publish-screenshot-report" / "action.yml"
         ).read_text(encoding="utf-8")
-        self.assertIn("WEB_E2E_SCREENSHOTS: '1'", ci_text)
+        self.assertIn("WEB_E2E_SCREENSHOTS:", ci_text)
         for text in [ci_text, nightly_text]:
             self.assertIn("write-screenshot-provenance", text)
             self.assertIn("screenshot-baseline", text)
@@ -94,6 +171,7 @@ class WorkflowContractTests(unittest.TestCase):
         shims = [
             "ci",
             "ci_resolve-scope",
+            "ci_image-scope",
             "ci_verify-sonar-gate",
             "ci_release",
             "ci_pr-watch",

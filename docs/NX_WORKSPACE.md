@@ -17,6 +17,10 @@ The current project list is:
 - `memwell-cli` — Go automation CLI in `tools/memwell-cli` with `build`, `test`, `test:coverage`, `lint`, `serve`, and `tidy` targets
 - `ci-cli` — Python CI automation CLI in `tools/ci-cli` with `test`, `test:coverage`, and `lint` targets (scope resolution, Sonar gate verification, release orchestration, and agent-driven PR validation/diagnostics; shims under `tools/shims/ci*`)
 - `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, `test`, and `check-web-deps` executors
+- `test:coverage` is the standard coverage target used by CI across Angular,
+  .NET, agnostic TS, Go and Python projects; each declares its coverage output
+  directory or file so Nx can restore reports and `ci verify-coverage` can
+  fail on missing mandatory output. E2E targets are intentionally not cached.
 
 The official `@nx/dotnet` plugin discovers `.csproj` files, infers .NET targets,
 and maps MSBuild project references into the Nx graph. Use `pnpm nx show

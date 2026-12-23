@@ -1,9 +1,7 @@
 name: ci
 
-# Gate for merging into main and supported stack parents (feat/fix/chore):
-# everything here must pass on the actual PR head commit. Mirrors
-# .pre-commit-config.yaml plus the real test/lint/build steps that pre-commit
-# cannot run (Go CLI tests and Bicep compilation). Deploys are separate — see
+# Complete PR/support gate. Every mandatory validation, E2E, Sonar and image
+# check feeds the always-evaluated Required job. Deploys are separate — see
 # teardown.yml and docs/CI_TEARDOWN.md; stacked PR rules live in
 # docs/STACKED_PRS.md.
 on:
@@ -14,7 +12,14 @@ on:
     # edited is required so retargeting a PR to another base branch reruns CI
     # on the current head/base pair. Title/body edits also trigger a fresh run.
     types: [opened, synchronize, reopened, edited]
+  merge_group:
   workflow_dispatch:
+    inputs:
+      fresh-validation:
+        description: 'Bypass Nx local/remote cache for this diagnostic validation run'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,18 +39,27 @@ defaults:
     shell: bash
 
 jobs:
-  lint:
-    name: Lint & formatting
+  validate:
+    name: Validate Nx workspace
     runs-on: ubuntu-latest
     container:
       image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 10
+    timeout-minutes: 45
+    environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
+    permissions:
+      contents: read
+    env:
+      # Trusted protected main writes the shared Nx Cloud cache; PR/merge-group
+      # runs only ever receive the read-only token. Forks get no token at all.
+      NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
+      NX_NO_CLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'true' || '' }}
+      FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
 
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Restore pnpm store
@@ -54,8 +68,13 @@ jobs:
           path: /home/runner/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Restore Go caches
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
 
       - name: Cache pre-commit environments
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -63,228 +82,96 @@ jobs:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
 
-      # Fast, all-file hygiene hooks only. Heavy hooks (prettier,
-      # bicep-format) are skipped here and run via nx/pre-commit hooks or the
-      # platform jobs below.
-      - name: Run fast pre-commit hooks
-        env:
-          SKIP: prettier,bicep-format
-        run: |
-          set -euo pipefail
-          python3.11 -m venv "$RUNNER_TEMP/pre-commit"
-          "$RUNNER_TEMP/pre-commit/bin/pip" install --only-binary :all: 'pre-commit==4.7.0'
-          "$RUNNER_TEMP/pre-commit/bin/pre-commit" run --show-diff-on-failure --color=always --all-files
-
-      # Format check: resolved affected range on PRs, all files on main/dispatch.
-      - name: Check formatting (nx)
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          scope="$(./tools/shims/ci_resolve-scope \
-            --event-name "$EVENT_NAME" \
-            --base-sha "$BASE_SHA" \
-            --head-sha "$HEAD_SHA")"
-          mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"
-          base="$(printf '%s\n' "$scope" | sed -n 's/^base=//p')"
-          head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
-          if [[ "$mode" == "affected" ]]; then
-            echo "Running: pnpm exec nx format:check --base=$base --head=$head"
-            pnpm exec nx format:check --base="$base" --head="$head"
-          else
-            pnpm exec nx format:check --all
-          fi
-
-  dotnet:
-    name: Tests (dotnet)
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
-      checks: write
-
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-
-      - name: Restore pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: /home/runner/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Restore .NET solution
         run: dotnet restore MemoryWell.slnx
 
-      - name: Run affected .NET lint and build
-        uses: ./.github/actions/nx-affected
-        with:
-          target: lint build
-          platform: dotnet
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
-
-      - name: Run affected .NET tests with coverage
-        if: github.event_name == 'pull_request'
-        uses: ./.github/actions/nx-affected
-        with:
-          target: test
-          platform: dotnet
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
-          configuration: coverage
-
-      - name: Run all .NET tests with coverage
-        if: github.event_name != 'pull_request'
+      - name: Install Python coverage tooling
         run: |
           set -euo pipefail
-          pnpm exec nx run-many -t test --projects=tag:platform:dotnet \
-            --parallel=3 \
-            --configuration=coverage
+          python3 -m pip install --user --break-system-packages \
+            --disable-pip-version-check \
+            --no-warn-script-location \
+            --only-binary=:all: \
+            'coverage==7.18.0'
 
-      - name: Run affected BFF e2e tests
-        if: github.event_name == 'pull_request'
-        uses: ./.github/actions/nx-affected
-        with:
-          target: e2e
-          platform: dotnet
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
-
-      - name: Run all BFF e2e tests
-        if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          pnpm exec nx run-many -t e2e --projects=tag:platform:dotnet
-
-      - name: Upload BFF Playwright report artifacts
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: playwright-report-bff
-          if-no-files-found: ignore
-          path: |
-            dist/.playwright/bffs/*/playwright-report
-            dist/.playwright/bffs/*/junit.xml
-            dist/.playwright/bffs/*/blob-report
-
-      - name: Upload BFF Playwright test output artifacts
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: playwright-test-output-bff
-          if-no-files-found: ignore
-          path: dist/.playwright/bffs/*/test-output
-
-      - name: Publish BFF E2E test results
-        id: bff-e2e-results
-        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
-        with:
-          name: BFF E2E tests
-          path: dist/.playwright/bffs/*/junit.xml
-          reporter: java-junit
-          fail-on-error: 'false'
-          fail-on-empty: 'false'
-          use-actions-summary: 'false'
-
-      - name: Summarize BFF E2E results
-        if: always()
-        env:
-          BFF_E2E_OUTCOME: ${{ steps.bff-e2e-results.outcome }}
-          BFF_E2E_CONCLUSION: ${{ steps.bff-e2e-results.outputs.conclusion }}
-          BFF_E2E_PASSED: ${{ steps.bff-e2e-results.outputs.passed }}
-          BFF_E2E_FAILED: ${{ steps.bff-e2e-results.outputs.failed }}
-          BFF_E2E_SKIPPED: ${{ steps.bff-e2e-results.outputs.skipped }}
-          BFF_E2E_URL: ${{ steps.bff-e2e-results.outputs.url_html }}
-        run: |
-          set -euo pipefail
-          {
-            echo "### BFF E2E tests"
-            if [[ -n "${BFF_E2E_CONCLUSION:-}" ]]; then
-              echo "- Result: **${BFF_E2E_CONCLUSION}**"
-              echo "- Passed: ${BFF_E2E_PASSED:-0}"
-              echo "- Failed: ${BFF_E2E_FAILED:-0}"
-              echo "- Skipped: ${BFF_E2E_SKIPPED:-0}"
-              if [[ -n "${BFF_E2E_URL:-}" ]]; then
-                echo "- [Test report](${BFF_E2E_URL})"
-              fi
-            else
-              echo "- Result: no published test results (${BFF_E2E_OUTCOME:-unavailable})"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload .NET coverage artifacts
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: coverage-dotnet
-          if-no-files-found: ignore
-          path: coverage
-
-      - name: Summarize .NET coverage
-        if: always()
-        run: |
-          ./tools/shims/memwell summarize-coverage --label ".NET" \
-            'coverage/backends/*/tests/**/coverage.cobertura.xml' \
-            'coverage/bffs/*/tests/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY"
-
-  dotnet-format:
-    name: .NET formatting
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
-        with:
-          java-version: '21'
-          distribution: 'zulu'
-
-      - name: Cache SonarQube packages
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar
-          restore-keys: ${{ runner.os }}-sonar
-
-      - name: Restore .NET solution
-        run: dotnet restore MemoryWell.slnx
-
-      - name: Check .NET formatting
+      - name: Resolve CI scope once
+        id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           set -euo pipefail
           scope="$(./tools/shims/ci_resolve-scope \
             --event-name "$EVENT_NAME" \
             --base-sha "$BASE_SHA" \
             --head-sha "$HEAD_SHA")"
+          printf '%s\n' "$scope" >> "$GITHUB_OUTPUT"
           mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"
+          reason="$(printf '%s\n' "$scope" | sed -n 's/^reason=//p')"
           base="$(printf '%s\n' "$scope" | sed -n 's/^base=//p')"
           head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
-          if [[ "$mode" != "affected" ]]; then
+          incremental_base="$(printf '%s\n' "$scope" | sed -n 's/^incremental_base=//p')"
+          cumulative_base="$(printf '%s\n' "$scope" | sed -n 's/^cumulative_base=//p')"
+          validation_mode="$mode"
+          validation_reason="$reason"
+          if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "merge_group" ]]; then
+            validation_mode="full"
+            validation_reason="main-or-manual-full"
+          fi
+          echo "validation_mode=${validation_mode}" >> "$GITHUB_OUTPUT"
+          echo "CI scope: mode=${mode} reason=${reason} validation_mode=${validation_mode} (${validation_reason}) base=${base:-n/a} head=${head:-n/a} incremental_base=${incremental_base:-n/a} cumulative_base=${cumulative_base:-n/a}"
+          {
+            echo "### CI validation scope"
+            echo "- Change scope: **${mode}** (${reason})"
+            echo "- Nx validation mode: **${validation_mode}** (${validation_reason})"
+            echo "- Head: \`${head:-unavailable}\`"
+            echo "- Base: \`${base:-n/a}\`"
+            echo "- Incremental base: \`${incremental_base:-n/a}\`"
+            echo "- Cumulative base: \`${cumulative_base:-n/a}\`"
+            echo "- Nx cache mode: $( [[ "$FRESH_VALIDATION" == "true" ]] && echo "fresh (cache bypass requested)" || echo "normal cache policy" )"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Fast, all-file hygiene hooks only. Heavy hooks (prettier,
+      # bicep-format) are skipped here and run via nx/pre-commit hooks or the
+      # checks below.
+      - name: Run fast pre-commit hooks
+        env:
+          SKIP: prettier,bicep-format
+        run: |
+          set -euo pipefail
+          python3.11 -m venv "$RUNNER_TEMP/pre-commit"
+          "$RUNNER_TEMP/pre-commit/bin/pip" install --only-binary=:all: 'pre-commit==4.7.0'
+          "$RUNNER_TEMP/pre-commit/bin/pre-commit" run --show-diff-on-failure --color=always --all-files
+
+      - name: Check formatting (nx)
+        env:
+          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
+          SCOPE_BASE: ${{ steps.scope.outputs.base }}
+          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCOPE_MODE" == "affected" ]]; then
+            echo "Running: pnpm exec nx format:check --base=$SCOPE_BASE --head=$SCOPE_HEAD"
+            pnpm exec nx format:check --base="$SCOPE_BASE" --head="$SCOPE_HEAD"
+          else
+            pnpm exec nx format:check --all
+          fi
+
+      - name: Check .NET formatting
+        env:
+          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
+          SCOPE_BASE: ${{ steps.scope.outputs.base }}
+          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCOPE_MODE" != "affected" ]]; then
             dotnet format MemoryWell.slnx --verify-no-changes --no-restore
           else
-            diff_out="$(git diff --name-only --diff-filter=d "$base" "$head" -- '*.cs' '*.csproj')"
+            diff_out="$(git diff --name-only --diff-filter=d "$SCOPE_BASE" "$SCOPE_HEAD" -- '*.cs' '*.csproj')"
             if [ -z "$diff_out" ]; then
               echo "No .NET files changed; skipping format check."
             else
@@ -293,22 +180,168 @@ jobs:
             fi
           fi
 
-  web:
-    name: Tests (web)
+      - name: Check Go formatting
+        working-directory: tools/memwell-cli
+        run: test -z "$(gofmt -l .)"
+
+      - name: Run shell syntax, ShellCheck and logging checks
+        run: |
+          set -euo pipefail
+          scripts=(
+            scripts/run-cosmos-emulator.sh
+            tools/shims/memwell
+            tools/shims/provision
+            tools/shims/publish
+            tools/shims/workspace-release
+            tools/shims/validate
+            tools/shims/check
+            tools/shims/teardown
+            tools/shims/generate_env
+            tools/shims/ci
+            tools/shims/ci_resolve-scope
+            tools/shims/ci_image-scope
+            tools/shims/ci_verify-sonar-gate
+            tools/shims/ci_release
+            tools/shims/ci_pr-watch
+            tools/shims/ci_pr-diagnose
+            tools/shims/ci_attempts
+          )
+          for file in "${scripts[@]}"; do
+            echo "::group::bash -n $file"
+            bash -n "$file"
+            echo "::endgroup::"
+          done
+          shellcheck --severity=warning "${scripts[@]}"
+          ./tools/shims/check logging
+
+      - name: Restore bicep build cache
+        id: bicep-build-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: build/bicep
+          key: bicep-build-${{ hashFiles('infra/**') }}
+
+      - name: Build every bicep file
+        if: steps.bicep-build-cache.outputs.cache-hit != 'true'
+        env:
+          BICEP_MODE: bicep
+        run: ./tools/shims/validate bicep
+
+      - name: Check bicep formatting
+        if: steps.bicep-build-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          cp -r infra "$tmp/infra"
+          find "$tmp/infra" \( -name '*.bicep' -o -name '*.bicepparam' \) -print0 \
+            | sort -z \
+            | xargs -0 -P4 -I{} bicep format "{}" --outfile "{}" \
+                --indent-kind Space --indent-size 2 --insert-final-newline
+          diff -ru infra "$tmp/infra"
+
+      - name: Run conformance checks
+        run: pnpm exec nx conformance:check
+
+      - name: Check documentation duplication
+        run: pnpm run docs:dup
+
+      - name: Run unified Nx validation
+        env:
+          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
+          SCOPE_BASE: ${{ steps.scope.outputs.base }}
+          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+        run: |
+          set -euo pipefail
+          targets=(lint build test:coverage)
+          if [[ "$VALIDATION_MODE" == "full" ]]; then
+            cmd=(pnpm exec nx run-many -t "${targets[@]}" --parallel=2)
+          else
+            cmd=(pnpm exec nx affected -t "${targets[@]}" --base="$SCOPE_BASE" --head="$SCOPE_HEAD" --parallel=2)
+          fi
+          if [[ "${FRESH_VALIDATION:-false}" == "true" ]]; then
+            echo "Fresh Nx validation requested; bypassing Nx cache for this run."
+            cmd+=(--skip-nx-cache)
+          fi
+          echo "Running: ${cmd[*]}"
+          "${cmd[@]}"
+
+      - name: Verify mandatory coverage outputs
+        env:
+          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
+          SCOPE_BASE: ${{ steps.scope.outputs.base }}
+          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+        run: |
+          set -euo pipefail
+          if [[ "$VALIDATION_MODE" == "affected" ]]; then
+            ./tools/shims/ci verify-coverage \
+              --scope-mode affected \
+              --base "$SCOPE_BASE" \
+              --head "$SCOPE_HEAD"
+          else
+            ./tools/shims/ci verify-coverage --scope-mode full
+          fi
+
+      - name: Summarize .NET coverage
+        if: always()
+        run: |
+          ./tools/shims/memwell summarize-coverage --label ".NET" \
+            'coverage/backends/*/tests/**/coverage.cobertura.xml' \
+            'coverage/bffs/*/tests/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Summarize web and agnostic coverage
+        if: always()
+        run: |
+          ./tools/shims/memwell summarize-coverage --label "Web and agnostic libs" \
+            'coverage/apps/**/coverage-summary.json' \
+            'coverage/libs/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Summarize tools coverage
+        if: always()
+        run: |
+          if [[ -f coverage/tools/memwell-cli/coverage.out ]]; then
+            (cd tools/memwell-cli && go tool cover -func=../../coverage/tools/memwell-cli/coverage.out | tail -1) | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          ./tools/shims/memwell summarize-coverage --label "CI CLI" \
+            'coverage/tools/ci-cli/coverage.xml' >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Ensure coverage artifact marker
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p coverage
+          if ! find coverage -type f | grep -q .; then
+            echo "No coverage reports were produced for this scope." > coverage/.no-coverage
+          fi
+
+      - name: Upload coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: coverage
+          if-no-files-found: error
+          path: coverage
+
+  web-e2e:
+    name: E2E (web)
     runs-on: ubuntu-latest
     container:
       image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
       checks: write
+    environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
+    env:
+      NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
+      NX_NO_CLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'true' || '' }}
+      FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
 
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Restore pnpm store
@@ -329,31 +362,13 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build MemoryWell CLI
-        if: github.event_name == 'pull_request'
-        run: pnpm exec nx build memwell-cli
-
-      - name: Run affected web lint and build
-        uses: ./.github/actions/nx-affected
-        with:
-          target: lint build
-          platform: angular
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
-
-      - name: Run affected web tests with coverage
-        if: github.event_name == 'pull_request'
-        uses: ./.github/actions/nx-affected
-        with:
-          target: test
-          platform: angular
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
-          configuration: coverage
-
-      - name: Run all web tests with coverage
-        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          pnpm exec nx run-many -t test --projects=tag:platform:angular \
-            --configuration=coverage
+          args=(pnpm exec nx build memwell-cli)
+          if [[ "${FRESH_VALIDATION:-false}" == "true" ]]; then
+            args+=(--skip-nx-cache)
+          fi
+          "${args[@]}"
 
       - name: Cache Playwright browsers
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -364,22 +379,16 @@ jobs:
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --only-shell chromium
 
-      - name: Run affected web e2e tests
+      - name: Run web e2e tests
         id: web-e2e-pr
-        if: github.event_name == 'pull_request'
         uses: ./.github/actions/nx-affected
         env:
-          WEB_E2E_SCREENSHOTS: '1'
+          WEB_E2E_SCREENSHOTS: ${{ github.event_name == 'pull_request' && '1' || '' }}
         with:
           target: e2e
           platform: angular
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
-
-      - name: Run all web e2e tests
-        if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          pnpm exec nx run-many -t e2e --projects=tag:platform:angular
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          fresh: ${{ env.FRESH_VALIDATION }}
 
       - name: Upload web Playwright report artifacts
         if: always()
@@ -416,7 +425,6 @@ jobs:
       - name: Compare web screenshots with baseline
         id: visual-diff-compare
         if: always() && github.event_name == 'pull_request'
-        continue-on-error: true
         env:
           BASELINE_LABEL: ${{ steps.screenshot-baseline.outputs.source }}
         run: |
@@ -508,92 +516,27 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload web coverage artifacts
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: coverage-web
-          if-no-files-found: ignore
-          path: coverage
-
-      - name: Summarize web coverage
-        if: always()
-        run: |
-          ./tools/shims/memwell summarize-coverage --label "Web" \
-            'coverage/apps/**/coverage-summary.json' \
-            'coverage/libs/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
-
-  agnostic:
-    name: Tests (agnostic libs)
+  bff-e2e:
+    name: E2E (BFF)
     runs-on: ubuntu-latest
     container:
       image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 10
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
+    env:
+      NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
+      NX_NO_CLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'true' || '' }}
+      FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
 
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-
-      - name: Restore pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: /home/runner/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Run affected agnostic lint and build
-        uses: ./.github/actions/nx-affected
-        with:
-          target: lint build
-          platform: agnostic
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
-
-      - name: Run affected agnostic tests with coverage
-        if: github.event_name == 'pull_request'
-        uses: ./.github/actions/nx-affected
-        with:
-          target: test:coverage
-          platform: agnostic
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
-
-      - name: Run all agnostic tests with coverage
-        if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          pnpm exec nx run-many -t test:coverage \
-            --projects=tag:platform:agnostic
-
-      - name: Upload agnostic coverage artifacts
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: coverage-agnostic
-          if-no-files-found: ignore
-          path: coverage
-
-      - name: Summarize agnostic coverage
-        if: always()
-        run: |
-          ./tools/shims/memwell summarize-coverage --label "Agnostic libs" \
-            'coverage/libs/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY"
-
-  tools:
-    name: Tests (tools)
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 15
-
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Restore pnpm store
@@ -613,203 +556,73 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install Python coverage tooling
-        run: |
-          set -euo pipefail
-          python3 -m pip install --user --break-system-packages \
-            --disable-pip-version-check \
-            --no-warn-script-location \
-            --only-binary :all: \
-            'coverage==7.18.0'
+      - name: Restore .NET solution
+        run: dotnet restore MemoryWell.slnx
 
-      - name: Check formatting
-        working-directory: tools/memwell-cli
-        run: test -z "$(gofmt -l .)"
-
-      - name: Run affected tools lint
+      - name: Run BFF e2e tests
         uses: ./.github/actions/nx-affected
         with:
-          target: lint
-          platform: tools
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
+          target: e2e
+          platform: dotnet
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          fresh: ${{ env.FRESH_VALIDATION }}
 
-      - name: Run affected tools tests with coverage
-        if: github.event_name == 'pull_request'
-        uses: ./.github/actions/nx-affected
-        with:
-          target: test:coverage
-          platform: tools
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.before }}
-
-      - name: Run all tools tests with coverage
-        if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          pnpm exec nx run-many -t test:coverage --projects=tag:platform:tools --parallel=3
-
-      - name: Report coverage
-        run: |
-          if [[ -f coverage/tools/memwell-cli/coverage.out ]]; then
-            (cd tools/memwell-cli && go tool cover -func=../../coverage/tools/memwell-cli/coverage.out | tail -1) | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No Go coverage was produced (project not affected)."
-          fi
-
-      - name: Upload tools coverage artifact
+      - name: Upload BFF Playwright report artifacts
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: coverage-tools
+          name: playwright-report-bff
           if-no-files-found: ignore
-          path: coverage
-
-  infra:
-    name: IaC build (bicep)
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Restore Go caches
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
           path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
+            dist/.playwright/bffs/*/playwright-report
+            dist/.playwright/bffs/*/junit.xml
+            dist/.playwright/bffs/*/blob-report
 
-      # The build itself lives in the Go `validate` command
-      # (tools/memwell-cli), so local and CI validate identically: it compiles
-      # every infra/**/*.bicep (and *.bicepparam, which CI previously did not
-      # cover) with `--stdout`, so no .json lands next to the sources, and
-      # fails with one annotation per bad file.
-      #
-      # BICEP_MODE=bicep is deliberate: the command prefers `az bicep`, and
-      # GitHub-hosted runners do have `az` — but its bundled Bicep version moves
-      # under us, while the version pinned in the workspace image is what the
-      # local bicep-format hook is kept in step with. The format check below
-      # uses the same binary.
-      - name: Restore bicep build cache
-        id: bicep-build-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Upload BFF Playwright test output artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          path: build/bicep
-          key: bicep-build-${{ hashFiles('infra/**') }}
+          name: playwright-test-output-bff
+          if-no-files-found: ignore
+          path: dist/.playwright/bffs/*/test-output
 
-      - name: Build every bicep file
-        if: steps.bicep-build-cache.outputs.cache-hit != 'true'
+      - name: Publish BFF E2E test results
+        id: bff-e2e-results
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
+        with:
+          name: BFF E2E tests
+          path: dist/.playwright/bffs/*/junit.xml
+          reporter: java-junit
+          fail-on-error: 'false'
+          fail-on-empty: 'false'
+          use-actions-summary: 'false'
+
+      - name: Summarize BFF E2E results
+        if: always()
         env:
-          BICEP_MODE: bicep
-        run: ./tools/shims/validate bicep
-
-      - name: Check bicep formatting
-        if: steps.bicep-build-cache.outputs.cache-hit != 'true'
+          BFF_E2E_OUTCOME: ${{ steps.bff-e2e-results.outcome }}
+          BFF_E2E_CONCLUSION: ${{ steps.bff-e2e-results.outputs.conclusion }}
+          BFF_E2E_PASSED: ${{ steps.bff-e2e-results.outputs.passed }}
+          BFF_E2E_FAILED: ${{ steps.bff-e2e-results.outputs.failed }}
+          BFF_E2E_SKIPPED: ${{ steps.bff-e2e-results.outputs.skipped }}
+          BFF_E2E_URL: ${{ steps.bff-e2e-results.outputs.url_html }}
         run: |
           set -euo pipefail
-          tmp="$(mktemp -d)"
-          cp -r infra "$tmp/infra"
-          find "$tmp/infra" \( -name '*.bicep' -o -name '*.bicepparam' \) -print0 \
-            | sort -z \
-            | xargs -0 -P4 -I{} bicep format "{}" --outfile "{}" \
-                --indent-kind Space --indent-size 2 --insert-final-newline
-          diff -ru infra "$tmp/infra"
-
-      - name: Bicep cache hit
-        if: steps.bicep-build-cache.outputs.cache-hit == 'true'
-        run: echo "Bicep build cache hit; skipping build and format check."
-
-  shell:
-    name: Shell scripts
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 5
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Restore Go caches
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
-
-      # Syntax errors in a script only surface at run time, so fail on those.
-      - name: bash -n
-        run: |
-          set -euo pipefail
-          # Remaining bash: the cosmos emulator launcher and the
-          # extensionless shims that exec the Go and CI CLIs.
-          for file in scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env tools/shims/ci tools/shims/ci_resolve-scope tools/shims/ci_verify-sonar-gate tools/shims/ci_release tools/shims/ci_pr-watch tools/shims/ci_pr-diagnose tools/shims/ci_attempts; do
-            echo "::group::bash -n $file"
-            bash -n "$file"
-            echo "::endgroup::"
-          done
-
-      # Gate: warning-level shellcheck over the remaining shell files.
-      - name: shellcheck
-        run: |
-          set -euo pipefail
-          shellcheck --severity=warning scripts/run-cosmos-emulator.sh tools/shims/memwell tools/shims/provision tools/shims/publish tools/shims/workspace-release tools/shims/validate tools/shims/check tools/shims/teardown tools/shims/generate_env tools/shims/ci tools/shims/ci_resolve-scope tools/shims/ci_verify-sonar-gate tools/shims/ci_release tools/shims/ci_pr-watch tools/shims/ci_pr-diagnose tools/shims/ci_attempts
-
-      # Logging self-check (Go CLI).
-      - name: Logging self-check
-        run: ./tools/shims/check logging
-
-  conformance:
-    name: Conformance (boundaries & tags)
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Restore pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: /home/runner/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Run conformance checks
-        run: pnpm exec nx conformance:check
-
-  docs:
-    name: Docs (duplication)
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Restore pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: /home/runner/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Check documentation duplication
-        run: pnpm run docs:dup
+          {
+            echo "### BFF E2E tests"
+            if [[ -n "${BFF_E2E_CONCLUSION:-}" ]]; then
+              echo "- Result: **${BFF_E2E_CONCLUSION}**"
+              echo "- Passed: ${BFF_E2E_PASSED:-0}"
+              echo "- Failed: ${BFF_E2E_FAILED:-0}"
+              echo "- Skipped: ${BFF_E2E_SKIPPED:-0}"
+              if [[ -n "${BFF_E2E_URL:-}" ]]; then
+                echo "- [Test report](${BFF_E2E_URL})"
+              fi
+            else
+              echo "- Result: no published test results (${BFF_E2E_OUTCOME:-unavailable})"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   sonar:
     name: SonarCloud analysis
@@ -817,7 +630,7 @@ jobs:
     container:
       image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 30
-    needs: [dotnet, web, agnostic, tools]
+    needs: [validate]
     if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       id-token: write
@@ -827,7 +640,7 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Restore Go caches
@@ -842,15 +655,14 @@ jobs:
         working-directory: tools/memwell-cli
         run: go mod download
 
-      # Each artifact uploads the contents of its job's coverage directory.
-      # Merge those trees directly under coverage/ so Sonar reads the same
+      # The validation job uploads the whole coverage tree as the `coverage`
+      # artifact. Extract it directly under coverage/ so Sonar reads the same
       # paths locally and in CI.
-      - name: Download coverage artifacts
-        continue-on-error: true
+      - name: Download coverage artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: coverage
           path: coverage
-          merge-multiple: true
 
       - name: Verify coverage reports present (main)
         if: github.event_name != 'pull_request'
@@ -915,7 +727,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           REPOSITORY: ${{ github.repository }}
           METADATA_FILE: ${{ github.workspace }}/.sonarqube/report-task.txt
         run: |
@@ -995,3 +807,67 @@ jobs:
           ./tools/shims/ci_verify-sonar-gate \
             --metadata .sonarqube/report-task.txt \
             --timeout 600
+
+  ci-image:
+    name: CI image validation
+    uses: ./.github/workflows/ci-image-validate.yml
+    with:
+      fresh-validation: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
+
+  required:
+    name: Required
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.WORKSPACE_IMAGE }}
+    timeout-minutes: 5
+    needs: [validate, web-e2e, bff-e2e, sonar, ci-image]
+    if: always()
+    permissions:
+      contents: read
+
+    steps:
+      - name: Enforce complete required CI gate
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          WEB_E2E_RESULT: ${{ needs['web-e2e'].result }}
+          BFF_E2E_RESULT: ${{ needs['bff-e2e'].result }}
+          SONAR_RESULT: ${{ needs.sonar.result }}
+          CI_IMAGE_RESULT: ${{ needs['ci-image'].result }}
+          FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          failed=false
+          {
+            echo "### Required CI gate"
+            echo "- Candidate commit: \`${CANDIDATE_SHA}\`"
+            echo "- Workflow run: [${GITHUB_RUN_ID}](${RUN_URL})"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          check_job() {
+            local name="$1"
+            local result="$2"
+            echo "| ${name} | ${result:-missing} |" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$result" != "success" ]]; then
+              failed=true
+              echo "::error::Required job '${name}' did not succeed (result: ${result:-missing})."
+              if [[ "$name" == "sonar" && "$result" == "skipped" && "$FORK_PR" == "true" ]]; then
+                echo "::error::SonarCloud is unavailable for fork pull requests (OIDC is not granted); owner-approved exact-candidate verification is required before merge readiness."
+                echo "- SonarCloud: **unavailable for fork PRs** — prevent merge readiness until owner-approved verification of the exact candidate." >> "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
+          }
+          check_job validate "$VALIDATE_RESULT"
+          check_job web-e2e "$WEB_E2E_RESULT"
+          check_job bff-e2e "$BFF_E2E_RESULT"
+          check_job sonar "$SONAR_RESULT"
+          check_job ci-image "$CI_IMAGE_RESULT"
+          if [[ "$failed" == "true" ]]; then
+            echo "- Aggregate result: **FAIL**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "- Aggregate result: **PASS** (all required validation, E2E, Sonar exact-analysis and CI image checks succeeded)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Required CI gate passed."

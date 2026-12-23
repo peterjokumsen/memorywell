@@ -17,6 +17,15 @@ from typing import Callable
 
 DEFAULT_MAIN_REF = "origin/main"
 ZERO_SHA = "0000000000000000000000000000000000000000"
+IMAGE_INPUT_PATHS = (
+    ".github/docker/workspace/",
+    ".github/actions/build-workspace-image/",
+)
+IMAGE_INPUT_FILES = (
+    ".github/workflows/workspace-image.yml",
+    ".github/workflows/ci-image-validate.yml",
+    ".github/workflows/ci.yml",
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -27,6 +36,16 @@ class ScopeOutcome:
     base: str = ""
     incremental_base: str = ""
     cumulative_base: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class ImageScopeOutcome:
+    mode: str
+    reason: str
+    scope_mode: str
+    base: str
+    head: str
+    matched: tuple[str, ...] = ()
 
 
 def _git(args: list[str]) -> tuple[int, str]:
@@ -183,6 +202,95 @@ def resolve_scope(
     return _outcome_lines(outcome)
 
 
+def matches_image_input(path: str) -> bool:
+    normalized = path.strip().replace("\\", "/")
+    if normalized.startswith("./"):
+        normalized = normalized[2:]
+    if not normalized:
+        return False
+    if normalized in IMAGE_INPUT_FILES:
+        return True
+    return any(normalized.startswith(prefix) for prefix in IMAGE_INPUT_PATHS)
+
+
+def resolve_image_scope(
+    scope_mode: str,
+    base: str,
+    head: str,
+    git: Callable[[list[str]], tuple[int, str]] = _git,
+) -> ImageScopeOutcome:
+    if scope_mode == "full":
+        return ImageScopeOutcome(
+            mode="build",
+            reason="full-scope",
+            scope_mode=scope_mode,
+            base=base,
+            head=head,
+        )
+    if scope_mode != "affected":
+        return ImageScopeOutcome(
+            mode="build",
+            reason="unknown-scope",
+            scope_mode=scope_mode,
+            base=base,
+            head=head,
+        )
+    if not base or not head:
+        return ImageScopeOutcome(
+            mode="build",
+            reason="range-unavailable",
+            scope_mode=scope_mode,
+            base=base,
+            head=head,
+        )
+    code, output = git(["diff", "--name-only", base, head])
+    if code != 0:
+        return ImageScopeOutcome(
+            mode="build",
+            reason="diff-failed",
+            scope_mode=scope_mode,
+            base=base,
+            head=head,
+        )
+    changed = [line.strip() for line in output.splitlines() if line.strip()]
+    if not changed:
+        return ImageScopeOutcome(
+            mode="skip",
+            reason="unchanged",
+            scope_mode=scope_mode,
+            base=base,
+            head=head,
+        )
+    matched = tuple(sorted(path for path in changed if matches_image_input(path)))
+    if not matched:
+        return ImageScopeOutcome(
+            mode="skip",
+            reason="unrelated-changes",
+            scope_mode=scope_mode,
+            base=base,
+            head=head,
+        )
+    return ImageScopeOutcome(
+        mode="build",
+        reason="matched-inputs",
+        scope_mode=scope_mode,
+        base=base,
+        head=head,
+        matched=matched,
+    )
+
+
+def _image_scope_lines(outcome: ImageScopeOutcome) -> list[str]:
+    return [
+        f"mode={outcome.mode}",
+        f"reason={outcome.reason}",
+        f"scope_mode={outcome.scope_mode}",
+        f"base={outcome.base}",
+        f"head={outcome.head}",
+        f"matched={','.join(outcome.matched)}",
+    ]
+
+
 def configure_parser(subparsers: object) -> None:
     parser = subparsers.add_parser("resolve-scope", help="Resolve CI affected git scope")
     parser.add_argument("--event-name", required=True)
@@ -190,6 +298,15 @@ def configure_parser(subparsers: object) -> None:
     parser.add_argument("--head-sha", default="")
     parser.add_argument("--main-ref", default=DEFAULT_MAIN_REF)
     parser.set_defaults(func=_cmd_resolve_scope)
+
+    image = subparsers.add_parser(
+        "image-scope",
+        help="Decide whether the workspace image candidate must be built",
+    )
+    image.add_argument("--scope-mode", default="")
+    image.add_argument("--scope-base", default="")
+    image.add_argument("--scope-head", default="")
+    image.set_defaults(func=_cmd_image_scope)
 
 
 def _cmd_resolve_scope(args: object) -> int:
@@ -207,4 +324,14 @@ def _cmd_resolve_scope(args: object) -> int:
             )
         )
     )
+    return 0
+
+
+def _cmd_image_scope(args: object) -> int:
+    outcome = resolve_image_scope(
+        getattr(args, "scope_mode", ""),
+        getattr(args, "scope_base", ""),
+        getattr(args, "scope_head", ""),
+    )
+    print("\n".join(_image_scope_lines(outcome)))
     return 0

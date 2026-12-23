@@ -52,9 +52,14 @@ authoritative document rather than duplicating rules here.
 - **CI CLI (`tools/ci-cli`):** `pnpm exec nx run ci-cli:test`,
   `pnpm exec nx run ci-cli:test:coverage`, `pnpm exec nx run ci-cli:lint`;
   workflow and PR validation helpers live here, not under `.github/scripts`;
-  use the shims `./tools/shims/ci_pr-watch --pr <n>`,
+  use the shims `./tools/shims/ci_resolve-scope`, `./tools/shims/ci_image-scope`,
+  `./tools/shims/ci verify-coverage`, `./tools/shims/ci_pr-watch --pr <n>`,
   `./tools/shims/ci_pr-diagnose --pr <n>`, and
   `./tools/shims/ci_attempts status|record --pr <n>`.
+  CI requires the `Required` aggregate and `SonarCloud Code Analysis` checks to
+  register and succeed on the latest candidate (including stack branches); see
+  `docs/STACKED_PRS.md` and `docs/CI_WORKSPACE_IMAGE.md` for cache, image and
+  owner ruleset rules.
 - **Infra, Shell & Docs:** `./tools/shims/validate bicep`, `./tools/shims/check logging`,
   `./tools/shims/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
 - **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`, `dev:api`,
@@ -89,17 +94,21 @@ authoritative document rather than duplicating rules here.
 - **Do not edit/commit:** generated types, `__pycache__`, build artifacts,
   `.env` / secrets, or lockfile changes unrelated to a dependency change.
 - **PR validation & CI remediation:** the implementing agent remains
-  responsible for its PR until required CI checks and the explicit SonarCloud
-  quality gate pass on the latest candidate commit. Use blocking
+  responsible for its PR until the aggregate `Required` check and the explicit
+  SonarCloud quality gate (`SonarCloud Code Analysis`) both register and
+  succeed on the current head/base/run. Use blocking
   `./tools/shims/ci_pr-watch --pr <n>` (wraps
-  `gh pr checks --watch --fail-fast`) or `gh run watch <run> --exit-status`;
+  `gh pr checks --watch --fail-fast` and rejects empty/missing/skipped/neutral
+  required checks) or `gh run watch <run> --exit-status`;
   retrieve actionable failure logs with `./tools/shims/ci_pr-diagnose`, fix
   root causes, push and revalidate. Limit remediation to three attempts per PR
   across commits and session handovers with `./tools/shims/ci_attempts`; stop
   and hand over with evidence when exhausted. No additional AI API keys, GitHub Apps, secrets or
   remediation workflows are required or allowed. Preserve quality gates and
   human review/merge; see [`docs/REMEDIATION.md`](docs/REMEDIATION.md) and the
-  `agent-ci-validation` skill.
+  `agent-ci-validation` skill. Nx cache policy, candidate image validation and
+  owner ruleset steps are documented in [`docs/STACKED_PRS.md`](docs/STACKED_PRS.md)
+  and [`docs/CI_WORKSPACE_IMAGE.md`](docs/CI_WORKSPACE_IMAGE.md).
 
 ## Sub-Agent Delegation (OpenCode)
 

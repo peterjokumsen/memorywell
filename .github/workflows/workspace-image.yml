@@ -1,19 +1,15 @@
 name: workspace-image
 
-# Builds, smoke-tests, and publishes the prebuilt CI workspace container.
-# PRs touching image-related paths validate the build without pushing; pushes
-# to main touching those paths publish linux/amd64 images to GHCR and update
-# the WORKSPACE_IMAGE repository variable through the release GitHub App.
+# Builds, smoke-tests and publishes the prebuilt CI workspace container from
+# trusted main pushes or manual dispatches. Pull requests validate the
+# candidate image read-only via ci-image-validate.yml called from ci.yml;
+# both paths share the same build/smoke composite action.
 on:
-  pull_request:
-    paths:
-      - '.github/docker/workspace/**'
-      - '.github/workflows/workspace-image.yml'
-    types: [opened, synchronize, reopened]
   push:
     branches: [main]
     paths:
       - '.github/docker/workspace/**'
+      - '.github/actions/build-workspace-image/**'
       - '.github/workflows/workspace-image.yml'
   workflow_dispatch:
 
@@ -28,8 +24,9 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/memorywell-workspace
 
 jobs:
-  workspace-image:
-    name: Build and smoke-test workspace image
+  publish:
+    name: Build, smoke-test and publish workspace image
+    environment: ghcr-main
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -39,6 +36,9 @@ jobs:
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
 
       - name: Resolve image tags
         id: tags
@@ -50,22 +50,12 @@ jobs:
           echo "immutable_tag=${immutable_tag}" >> "$GITHUB_OUTPUT"
           echo "immutable_ref=${image}:${immutable_tag}" >> "$GITHUB_OUTPUT"
 
-      - name: Build workspace image
-        run: |
-          set -euo pipefail
-          docker build \
-            --platform linux/amd64 \
-            --file .github/docker/workspace/Dockerfile \
-            --tag "${{ steps.tags.outputs.immutable_ref }}" \
-            .github/docker/workspace
-
-      - name: Smoke-test workspace image
-        run: |
-          set -euo pipefail
-          docker run --rm --platform linux/amd64 \
-            --volume "$PWD/.github/docker/workspace:/workspace-src:ro" \
-            "${{ steps.tags.outputs.immutable_ref }}" \
-            bash /workspace-src/smoke-test.sh
+      - name: Build and smoke-test candidate workspace image
+        uses: ./.github/actions/build-workspace-image
+        with:
+          image-ref: ${{ steps.tags.outputs.immutable_ref }}
+          cache-from: type=gha,scope=workspace-image-main
+          cache-to: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'type=gha,scope=workspace-image-main,mode=max' || format('type=gha,scope=workspace-image-untrusted-{0},mode=max', github.run_id) }}
 
       - name: Log in to GHCR
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
@@ -100,6 +90,11 @@ jobs:
           }
           push_with_retry "$immutable_ref"
           push_with_retry "${image}:latest"
+          {
+            echo "### Workspace image published"
+            echo "- Immutable: \`${immutable_ref}\`"
+            echo "- Mutable: \`${image}:latest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create release GitHub App token
         id: app-token

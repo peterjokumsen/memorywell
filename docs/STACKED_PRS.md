@@ -144,9 +144,11 @@ without additional workflows, secrets or GitHub Apps.
 ## CI scope resolution and fallback
 
 `.github/workflows/ci.yml` checks out the actual pull request head commit
-(`github.event.pull_request.head.sha`), not the synthetic merge commit. Every
-platform job resolves its range through
-`./tools/shims/ci_resolve-scope` via `.github/actions/nx-affected`:
+(`github.event.pull_request.head.sha`), not the synthetic merge commit. The
+consolidated `validate` job resolves its range once through
+`./tools/shims/ci_resolve-scope`; the web and BFF E2E jobs use the same
+resolver via `.github/actions/nx-affected`; the independent reusable CI image
+validation workflow resolves its own scope in parallel with Nx validation:
 
 - **Incremental range:** merge-base of the immediate PR base (`base.sha`) and
   the candidate head.
@@ -154,15 +156,95 @@ platform job resolves its range through
   which contains the parent and child changes for a stacked PR. Jobs run the
   cumulative affected scope, which covers the incremental child scope, and
   record both bases in the job summary.
-- **Full fallback:** when the head/base is missing or unavailable, history is
-  shallow, a merge-base fails, a direct base is not an ancestor, or the
-  cumulative base is not an ancestor of the immediate base merge-base, the
-  action runs every project for that platform with `run-many` instead of
-  skipping work.
+- **Full fallback / main / manual:** when the head/base is missing or
+  unavailable, history is shallow, a merge-base fails, a direct base is not an
+  ancestor, or the cumulative base is not an ancestor of the immediate base
+  merge-base, jobs run every project with `run-many` instead of skipping work.
+  Pushes to `main` and manual dispatches also run the full Nx test/coverage
+  suite and relevant full E2E suites regardless of the changed-file range, while
+  CI image applicability still uses the verified changed-file range
+  (with full fallback).
 
-Affected CI runs pass `--skip-nx-cache` so a cached green result cannot stand
-in for validation of the current candidate. Required job/check names, target
-sets, and coverage configurations are preserved.
+The consolidated validation job runs the unified Nx graph
+`lint build test:coverage` across all platforms (with cumulative
+`test:coverage` targets, mandatory coverage-output verification and explicit
+artifact integrity), plus formatting/hygiene, conformance, docs duplication,
+Bicep, shell and logging checks. E2E remains separate because of its browser,
+local-service and resource requirements.
+
+### Nx cache policy
+
+- Deterministic `build`, `test`, `test:coverage` and `lint` targets may use the
+  local and remote Nx cache. Target inputs include workspace/global config,
+  lockfiles, project graph inputs and the workspace image identity; outputs are
+  declared (including .NET `bin`/`obj` and coverage report paths).
+- E2E and Playwright atomized targets are non-cacheable because they depend on
+  browsers, local services, network and live side effects. Sonar scanning,
+  scanner begin/build/end and quality-gate verification are never Nx-cached or
+  skipped; only the existing SonarQube package download cache remains. Version
+  release/publish/deploy targets are never cached.
+- Trusted protected `main` receives the write-capable Nx Cloud token
+  (`NX_CLOUD_ACCESS_TOKEN`). Pull requests and merge groups only receive the
+  read-only `NX_CLOUD_READ_TOKEN`; same-repo PRs may read shared cache, but a
+  write token is never exposed to PR code. Fork PRs get no token and run with
+  `NX_NO_CLOUD=true` locally uncached.
+- Nx Cloud outages, missing tokens or quota failures fall back to actual local
+  task execution (Nx's default runner warning path); task failures are never
+  swallowed and a missing cache never skips validation.
+- `workflow_dispatch` input `fresh-validation` or repository variable
+  `FRESH_NX_VALIDATION=true` adds `--skip-nx-cache` for a narrow diagnostic run;
+  it does not disable validation or silently ignore failures.
+- The previous blanket `--skip-nx-cache` policy is superseded by the audited
+  target inputs/outputs plus mandatory coverage verification and test coverage
+  in this document. Unexpected cache behavior must be diagnosed with the fresh
+  opt-out and fixed by correcting inputs/outputs, not by reducing checks.
+
+### Cost measurements and distribution recommendation
+
+Validate cache and consolidation changes with comparable runs for an
+Angular/.NET/Go/infra PR, an image-changing PR, a docs-only/no-affected PR, a
+cold and warm repeated run, a stacked child PR, and a main push/manual
+full-coverage run. Record runner minutes, critical-path/setup time, Nx tasks
+executed versus restored from cache (including Nx Cloud hits), required coverage
+outputs, and Nx Cloud credit usage in the issue/PR evidence. Do not claim
+unmeasured speedups. If a run shows a regression, explain the cause or revert
+the affected part before relying on it.
+
+Nx Cloud distributed execution and self-healing/fix-ci are intentionally not
+enabled: the BYO CI setup stays on the zero-cost plan budget, no paid plan
+upgrade or new runner/service is required, and host workers would need custom
+.NET/Go/Python/Bicep/browser toolchains plus cancellation/artifact validation.
+The recommendation is to defer distribution until remote-cache measurements
+demonstrate a latency improvement that outweighs its cost and complexity; #286
+agent-led bounded remediation and human merge remain unchanged.
+
+Cache outage, missing token, auth rejection or quota exhaustion must leave real
+tasks running locally with visible Nx warnings/errors; it must never skip a
+task or convert a task failure into success. Fork PRs run with `NX_NO_CLOUD=true`
+and no credentials.
+
+### Nx Cloud owner setup
+
+Owner-managed repository settings (never committed to the repository):
+
+- Confirm the approved `nxCloudId` workspace connection. Create two GitHub
+  Actions environments: `nx-cloud-read` (no protection needed) with an
+  environment secret `NX_CLOUD_READ_TOKEN`, and `nx-cloud-main` restricted to
+  protected `main` deploys only with an environment secret
+  `NX_CLOUD_ACCESS_TOKEN` (write-capable).
+- Delete any repository-level copies of `NX_CLOUD_ACCESS_TOKEN` and
+  `NX_CLOUD_READ_TOKEN` after moving them into those environments. Repository
+  secrets are available to same-repository PR workflows, so a repository-level
+  write token could be read by PR code even if the workflow expression normally
+  selects the read token. With `nx-cloud-main` branch-restricted to `main`, a
+  PR run cannot obtain the write secret even if it edits its own workflow.
+- Verify token permissions in Nx Cloud and that the read token cannot write
+  cache; fork PRs receive no environment secrets and run with `NX_NO_CLOUD=true`.
+- Verify public-repository cache/log visibility and that PR/fork outputs cannot
+  write to the trusted cache namespace; inspect cache keys, diagnostics and
+  token leakage before enabling reuse.
+- Keep the normal human-review/merge boundary and owner approval for any
+  environment, secret, ruleset or plan change.
 
 ## SonarCloud on stacked PRs
 
@@ -182,9 +264,12 @@ sets, and coverage configurations are preserved.
   unless `api/qualitygates/project_status` returns `OK` for that exact
   analysis. Missing metadata, a failed/cancelled task, timeout, or a
   non-`OK`/unverified gate fails the job; it is never reported as passed.
-- Fork PRs skip the Sonar job because GitHub does not grant `id-token: write`
-  to fork-triggered workflows; existing secretless/fork safety and scanner
-  scope are unchanged.
+- Fork PRs cannot obtain GitHub OIDC `id-token: write`; the Sonar job is
+  skipped so no untrusted code or token exchange runs, while every safe
+  validation still runs. The `Required` aggregate explicitly reports Sonar as
+  unavailable for forks and fails, preventing merge readiness until the owner
+  approves verification of the exact candidate. Never use
+  `pull_request_target` to run untrusted source.
 - Zero new actionable findings and reviewed security hotspots are required.
   Fix root causes; do not add suppressions, exclusions, rule changes, or
   relaxed thresholds to hide findings. Existing debt remains tracked by
@@ -208,7 +293,7 @@ Repository code cannot change these; the owner manages them:
 
 ## Required checks and ruleset configuration
 
-Checked on 2026-12-22 via the GitHub API after the owner updates:
+Checked on 2026-12-22 via the GitHub API before the #344 migration:
 
 - Active ruleset `main` (`id: 24874931`) targets the default branch only. It
   enforces deletion/non-fast-forward/linear-history restrictions, a pull
@@ -222,24 +307,43 @@ Checked on 2026-12-22 via the GitHub API after the owner updates:
   it after required-status-check/code-quality rules blocked direct pushes and
   `--force-with-lease` rebases on mutable stack branches. Consequently merges
   into non-main stack parents are not gated by rulesets; CI still runs on
-  `pull_request` targets for `feat/**`, `fix/**`, and `chore/*`, and humans
-  must verify required checks before merging stacked PRs (agents never merge).
-- Neither ruleset currently requires the other GitHub Actions CI checks. Those
-  check names are: `Lint & formatting`, `Tests (dotnet)`, `.NET formatting`,
-  `Tests (web)`, `Tests (agnostic libs)`, `Tests (tools)`,
-  `IaC build (bicep)`, `Shell scripts`, `Conformance (boundaries & tags)`,
-  `Docs (duplication)`, and `SonarCloud analysis`.
+  `pull_request` targets for `feat/**`, `fix/**`, and `chore/*`, and agents and
+  humans must verify `Required` and `SonarCloud Code Analysis` on the latest
+  candidate before merging stacked PRs (agents never merge).
+- The `ci` workflow's `Required` job is the complete merge-gate aggregate. It
+  uses explicit `needs`, `if: always()` and a fail-closed result check over
+  `validate`, `web-e2e`, `bff-e2e`, `sonar` and `ci-image`; no missing,
+  failed, cancelled, skipped or indeterminate dependency produces green. It
+  is always present on every supported PR (including docs-only/no-affected,
+  stacked child, edited/retargeted/reopened/synchronize) and on `merge_group`
+  if a merge queue is enabled. The emitted check context is `Required` from
+  the GitHub Actions integration. The job summary records each dependency
+  result and the workflow run link.
 
 Owner-only configuration guidance (owner approval required; agents must not
 weaken gates or silently change repository settings):
 
-- Keep the existing `main` ruleset intact. Optionally add the other CI workflow
-  checks above as required checks on `main` if those gates should block merges
-  too.
+- Keep the existing `main` ruleset intact and keep the SonarCloud app check
+  `SonarCloud Code Analysis` (integration id `12526`). Before adding the
+  aggregate, verify on a real PR that `Required` registers for the current
+  head/run, has failed when a mandatory validation fails, and has passed when
+  all checks (including exact Sonar quality-gate verification and workspace
+  image validation) succeed. Then add `Required` as a required status check on
+  `main` from the GitHub Actions integration. Some UI/ruleset references label
+  the workflow/job as `ci / Required`, but confirm the actual registered check
+  context from the integration before saving. Do not claim enforcement until
+  the live ruleset shows both checks and both have been observed failing and
+  passing.
+- If no-affected/docs-only PRs are tested, confirm they emit the explicit
+  successful `Required` result and that a changed-image PR with a failing
+  candidate image cannot merge even when Sonar is decorated green.
 - Do not add required status checks or `code_quality` rules to the all-non-main
   ruleset: targeted refs cannot receive rebased/force-with-lease updates until
   the new commit already has the required checks. Any non-main branch
-  enforcement needs a design that keeps stack branch updates pushable.
+  enforcement needs a design that keeps stack branch updates pushable. On
+  mutable stack branches, explicit `Required` + `SonarCloud Code Analysis`
+  success on the latest head/base/run remains mandatory in the agent/human
+  validation workflow.
 - Reconfirm the first stacked child PR's SonarCloud app decoration/attribution
   and the New Code quality-gate outcome before relying on the stack workflow,
   since repository code cannot provision or verify SonarCloud settings.
@@ -249,3 +353,7 @@ weaken gates or silently change repository settings):
   branches. The PR screenshot-report Pages publishing workflow remains limited
   to same-repo PRs targeting `main`; stacked `feat/**`/`fix/**`/`chore/*`
   PRs keep screenshot-diff artifacts only.
+- Fork pull requests cannot obtain SonarCloud OIDC: the `Required` aggregate
+  reports Sonar unavailable and stays red. Merge readiness for a fork requires
+  owner-approved verification of the exact candidate and retained SonarCloud
+  protection; do not add `pull_request_target` or expose secrets to make it pass.

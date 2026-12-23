@@ -21,6 +21,7 @@
       }
     },
     "ensure-coverage-dir": {
+      "cache": false,
       "executor": "nx:run-commands",
       "options": {
         "command": "mkdir -p coverage/tools/ci-cli"
