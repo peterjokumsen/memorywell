@@ -509,7 +509,8 @@ class _NxValidateRun:
 
     def _handle_start_failure(self, start_output: str) -> None:
         classification = (
-            evidence.classify_cloud_error(start_output) or "worker-startup-failed"
+            evidence.classify_cloud_error(start_output, trusted_source=True)
+            or "worker-startup-failed"
         )
         stop_result = _stop_workers(self.root, self.env, self.runner)
         self._record_worker_cleanup(stop_result)
@@ -548,10 +549,10 @@ class _NxValidateRun:
             "failedTasks": failed_tasks[:20],
         }
 
-    def _record_unclassified_failure(self, exit_code: int) -> None:
+    def _record_unclassified_failure(self, exit_code: int, reason: str | None = None) -> None:
         self.meta["executionMode"] = "distributed"
         self.meta["cloudState"] = "enabled"
-        self.meta["executionReason"] = (
+        self.meta["executionReason"] = reason or (
             "Distributed Nx invocation failed without a confirmed infrastructure/auth/quota classification or recorded task failure; failed closed without local fallback."
         )
         self.meta["workers"]["stopReason"] = "failure"
@@ -559,12 +560,20 @@ class _NxValidateRun:
         self.meta["fallback"] = {
             "used": False,
             "classification": "unclassified-failure",
+            "reason": sanitize_text(reason, 500) if reason else None,
         }
 
     def _handle_distributed_failure(self, result: CommandResult) -> dict[str, Any]:
-        failed_tasks = evidence.nx_failed_task_ids(self.report_dir)
-        if failed_tasks:
-            self._record_task_failure(failed_tasks, result.returncode)
+        task_evidence = evidence.nx_task_failure_evidence(self.report_dir)
+        if task_evidence["failedTaskIds"]:
+            self._record_task_failure(task_evidence["failedTaskIds"], result.returncode)
+            self.write_meta()
+            return self.meta
+        if task_evidence["taskMetadataAmbiguous"]:
+            self._record_unclassified_failure(
+                result.returncode,
+                "Nx task metadata was malformed, truncated or had unknown task status; failed closed without local fallback.",
+            )
             self.write_meta()
             return self.meta
         classification = evidence.classify_cloud_error(result.output)

@@ -1065,13 +1065,58 @@ def _append_profile_failures(
             failed.append(item["id"])
 
 
-def nx_failed_task_ids(report_dir: Path) -> list[str]:
-    """Return task IDs with recorded failure status from Nx profile/run outputs."""
+def _unknown_run_ids(run_data: dict[str, Any]) -> list[str]:
+    return [
+        task_id
+        for raw in run_data.get("tasks", [])
+        if (task_id := str(raw.get("taskId") or raw.get("id") or ""))
+        and _run_status(raw.get("status")) == "unknown"
+    ]
+
+
+def _unknown_profile_ids(profile_tasks: list[dict[str, Any]]) -> list[str]:
+    return [
+        item["id"]
+        for item in profile_tasks
+        if _profile_status(str(item.get("rawStatus") or "unknown"))[0] == "unknown"
+    ]
+
+
+def _append_unknown_ids(
+    run_data: dict[str, Any] | None,
+    profile_tasks: list[dict[str, Any]] | None,
+    unknown: list[str],
+) -> None:
+    run_unknown = _unknown_run_ids(run_data) if run_data is not None else []
+    for task_id in run_unknown + _unknown_profile_ids(profile_tasks or []):
+        if task_id not in unknown:
+            unknown.append(task_id)
+
+
+def nx_task_failure_evidence(report_dir: Path) -> dict[str, Any]:
+    """Inspect current-invocation task outputs and report ambiguity explicitly."""
     report_dir = Path(report_dir)
+    run_data, run_error = _nx_run_tasks(report_dir / "nx-run.json")
+    profile_tasks, profile_error = _nx_profile_tasks(report_dir / "nx-profile.json")
     failed: list[str] = []
-    run_data, _ = _nx_run_tasks(report_dir / "nx-run.json")
     if run_data is not None:
         _append_run_failures(run_data, failed)
-    profile_tasks, _ = _nx_profile_tasks(report_dir / "nx-profile.json")
     _append_profile_failures(profile_tasks or [], failed)
-    return failed
+    unknown: list[str] = []
+    _append_unknown_ids(run_data, profile_tasks, unknown)
+    errors = [err for err in (run_error, profile_error) if err not in (None, "missing")]
+    run_count = len(run_data.get("tasks", [])) if run_data is not None else 0
+    profile_count = len(profile_tasks or [])
+    truncated = max(run_count, profile_count) >= MAX_TASKS_PER_INVOCATION
+    return {
+        "failedTaskIds": failed,
+        "unknownTaskIds": unknown,
+        "taskMetadataAvailable": run_data is not None or profile_tasks is not None,
+        "taskMetadataAmbiguous": bool(errors) or truncated or bool(unknown),
+        "errors": errors[:5],
+    }
+
+
+def nx_failed_task_ids(report_dir: Path) -> list[str]:
+    """Return task IDs with recorded failure status from Nx profile/run outputs."""
+    return nx_task_failure_evidence(report_dir)["failedTaskIds"]

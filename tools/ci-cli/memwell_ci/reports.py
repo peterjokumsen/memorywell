@@ -17,6 +17,7 @@ import argparse
 import datetime as dt
 import glob
 import json
+import math
 import os
 import re
 import urllib.parse
@@ -889,27 +890,39 @@ def _apply_distributed_estimate(
     duration = invocation.get("durationSeconds")
     if execution_mode != "distributed" or not max_workers or duration is None:
         return
-    minutes = max_workers * float(duration) / 60.0
-    billed_minutes = int(-(-minutes // 1)) if minutes > 0 else 0
-    worker_credits = billed_minutes * 10 * max_workers
+    worker_minutes = max_workers * float(duration) / 60.0
+    billed_minutes = math.ceil(worker_minutes) if worker_minutes > 0 else 0
+    worker_credits = billed_minutes * 10
     report_credits = 10 * max_workers
+    basis = (
+        "Estimate using published BYO CI rates (2026-12-23): 500 credits per "
+        "CIPE, 10 credits per medium Linux AMD64 worker-minute, and 10 credits "
+        "per worker resource report; worker minutes use max worker count x "
+        "distributed Nx wall time rounded up to whole minutes once. Excludes "
+        "worker startup/idle/shutdown, fewer workers than the template maximum, "
+        "other runs and unmeasured usage. Not a billed amount."
+    )
     resource["credits"]["estimate"] = {
         "credits": 500 + worker_credits + report_credits,
         "kind": "estimate",
-        "basis": "Upper bound using worker-template max workers x distributed Nx wall time x published 10 credits per medium worker-minute, plus 500 credits per CIPE and 10 credits per worker resource report.",
+        "basis": basis,
         "components": [
             {"name": "ci-pipeline-execution", "credits": 500},
             {
-                "name": "worker-time-upper-bound",
+                "name": "worker-minutes-estimate",
                 "credits": worker_credits,
-                "workerMinutesUpperBound": round(minutes, 2),
+                "workerMinutes": round(worker_minutes, 2),
+                "billedWorkerMinutes": billed_minutes,
                 "maxWorkers": max_workers,
             },
-            {"name": "worker-resource-reports-upper-bound", "credits": report_credits},
+            {"name": "worker-resource-reports-estimate", "credits": report_credits},
         ],
-        "excludes": "Worker startup/idle/shutdown, fewer workers than the template maximum, other runs and unmeasured usage. Not a billed amount.",
+        "excludes": (
+            "Worker startup/idle/shutdown, fewer workers than the template "
+            "maximum, other runs and unmeasured usage. Not a billed amount."
+        ),
     }
-    resource["credits"]["estimateBasis"] = resource["credits"]["estimate"]["basis"]
+    resource["credits"]["estimateBasis"] = basis
 
 
 def _validate_resource(

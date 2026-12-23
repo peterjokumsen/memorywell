@@ -78,6 +78,7 @@ jobs:
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
+      WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}
 
     steps:
       - name: Check out repo
@@ -446,6 +447,7 @@ jobs:
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
+      WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}
 
     steps:
       - name: Check out repo
@@ -707,6 +709,7 @@ jobs:
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
+      WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}
 
     steps:
       - name: Check out repo

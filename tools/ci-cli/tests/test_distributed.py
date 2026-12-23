@@ -67,8 +67,12 @@ class DistributedConfigTests(unittest.TestCase):
             "fail-after: 0",
             "WORKSPACE_IMAGE",
             "self-healing" if False else "benchmark-4",
+            '"${GO_ROOT}/bin/go" version',
+            'PATH=${GO_ROOT}/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}',
+            'test "$(pnpm --version)" = "${PNPM_VERSION}"',
         ]:
             self.assertIn(expected, text)
+        self.assertNotIn('${GO_ROOT}/go/bin/go', text)
         self.assertNotIn("self-healing", text)
         self.assertNotIn("fix-tasks", text)
         self.assertNotIn("auto-apply", text)
@@ -793,9 +797,134 @@ class NxValidateTests(unittest.TestCase):
             self.assertIn("Resource usage reports", resource["reason"])
             estimate = resource["credits"]["estimate"]
             self.assertEqual(estimate["kind"], "estimate")
+            self.assertEqual(estimate["credits"], 560)
             self.assertEqual(estimate["components"][0]["credits"], 500)
+            self.assertEqual(estimate["components"][1]["credits"], 30)
+            self.assertEqual(estimate["components"][1]["workerMinutes"], 3.0)
+            self.assertEqual(estimate["components"][1]["billedWorkerMinutes"], 3)
             self.assertEqual(estimate["components"][1]["maxWorkers"], 3)
+            self.assertIn("Not a billed amount", estimate["basis"])
             self.assertIsNone(resource["credits"]["measured"])
+
+    def test_distributed_credit_estimate_counts_worker_minutes_once(self):
+        from memwell_ci import reports
+
+        resource: dict = {"credits": {"status": "unavailable"}}
+        reports._apply_distributed_estimate(
+            resource, {"durationSeconds": 60.0}, 3, "distributed"
+        )
+        estimate = resource["credits"]["estimate"]
+        worker = estimate["components"][1]
+        self.assertEqual(worker["credits"], 30)
+        self.assertEqual(worker["billedWorkerMinutes"], 3)
+        self.assertEqual(estimate["credits"], 560)
+
+        fractional: dict = {"credits": {"status": "unavailable"}}
+        reports._apply_distributed_estimate(
+            fractional, {"durationSeconds": 61.0}, 3, "distributed"
+        )
+        estimate = fractional["credits"]["estimate"]
+        worker = estimate["components"][1]
+        self.assertEqual(worker["workerMinutes"], 3.05)
+        self.assertEqual(worker["billedWorkerMinutes"], 4)
+        self.assertEqual(worker["credits"], 40)
+        self.assertEqual(estimate["credits"], 570)
+
+        local: dict = {"credits": {"status": "unavailable"}}
+        reports._apply_distributed_estimate(
+            local, {"durationSeconds": 60.0}, 3, "local"
+        )
+        self.assertNotIn("estimate", local["credits"])
+
+    def test_distributed_task_metadata_ambiguity_fails_closed(self):
+        def task_failure_with_cloud_markers(args, env, cwd):
+            if args[:3] == ["pnpm", "exec", "nx"] and "affected" in args:
+                report_dir = Path(cwd) / "ci-reports"
+                report_dir.mkdir(parents=True, exist_ok=True)
+                (report_dir / "nx-profile.json").write_text(
+                    json.dumps(
+                        [
+                            {
+                                "name": "web:test:coverage",
+                                "ph": "X",
+                                "dur": 1000,
+                                "args": {
+                                    "target": {"project": "web", "target": "test:coverage"},
+                                    "status": "failure",
+                                },
+                            }
+                        ]
+                    )
+                )
+                return distributed.CommandResult(
+                    1, "Nx Cloud encountered problems: no credits left for workspace"
+                )
+            return None
+
+        runner = FakeRunner(side_effects=[task_failure_with_cloud_markers])
+        meta, _, cleaner_calls = self.run_validate(runner=runner, distribute=True)
+        self.assertEqual(meta["executionMode"], "distributed")
+        self.assertEqual(meta["exitCode"], 1)
+        self.assertFalse(meta["fallback"]["used"])
+        self.assertEqual(meta["fallback"]["classification"], "task-failure")
+        self.assertEqual(meta["fallback"]["failedTasks"], ["web:test:coverage"])
+        self.assertEqual(cleaner_calls, [])
+
+        def malformed_metadata_with_outage(args, env, cwd):
+            if args[:3] == ["pnpm", "exec", "nx"] and "affected" in args:
+                report_dir = Path(cwd) / "ci-reports"
+                report_dir.mkdir(parents=True, exist_ok=True)
+                (report_dir / "nx-profile.json").write_text("{bad json")
+                return distributed.CommandResult(
+                    1, "Nx Cloud encountered problems: connect ECONNREFUSED"
+                )
+            return None
+
+        malformed_runner = FakeRunner(side_effects=[malformed_metadata_with_outage])
+        malformed, _, malformed_cleaner = self.run_validate(
+            runner=malformed_runner, distribute=True
+        )
+        self.assertEqual(malformed["executionMode"], "distributed")
+        self.assertFalse(malformed["fallback"]["used"])
+        self.assertEqual(malformed["fallback"]["classification"], "unclassified-failure")
+        self.assertIn("metadata", malformed["fallback"]["reason"])
+        self.assertEqual(malformed_cleaner, [])
+
+    def test_task_log_markers_without_task_metadata_fail_closed(self):
+        def marker_effect(args, env, cwd):
+            if args[:3] == ["pnpm", "exec", "nx"] and "affected" in args:
+                return distributed.CommandResult(
+                    1, "task log: credit quota 403 network error\nRunning targets failed"
+                )
+            return None
+
+        meta, _, cleaner_calls = self.run_validate(
+            runner=FakeRunner(side_effects=[marker_effect]), distribute=True
+        )
+        self.assertEqual(meta["executionMode"], "distributed")
+        self.assertEqual(meta["exitCode"], 1)
+        self.assertFalse(meta["fallback"]["used"])
+        self.assertEqual(meta["fallback"]["classification"], "unclassified-failure")
+        self.assertEqual(cleaner_calls, [])
+
+    def test_distributed_quota_and_auth_failures_fall_back_cleanly(self):
+        for label, marker, state in (
+            ("quota", "Nx Cloud: no credits left for workspace", "quota-exhausted"),
+            ("auth", "Nx Cloud: HTTP 401 unauthorized", "auth-failed"),
+        ):
+            with self.subTest(case=label):
+                def failure_effect(args, env, cwd, marker=marker):
+                    if args[:3] == ["pnpm", "exec", "nx"] and "affected" in args:
+                        return distributed.CommandResult(1, marker)
+                    return None
+
+                meta, _, cleaner_calls = self.run_validate(
+                    runner=FakeRunner(side_effects=[failure_effect]), distribute=True
+                )
+                self.assertEqual(meta["executionMode"], "local-fallback")
+                self.assertEqual(meta["cloudState"], state)
+                self.assertTrue(meta["fallback"]["used"])
+                self.assertEqual(len(cleaner_calls), 1)
 
 
 if __name__ == "__main__":

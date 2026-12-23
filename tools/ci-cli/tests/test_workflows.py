@@ -265,6 +265,7 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotIn(forbidden, ci_text)
         # Explicit no-cloud mode applies to every Nx job, including E2E builds.
         self.assertEqual(ci_text.count("inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true'"), 3)
+        self.assertEqual(ci_text.count("WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}"), 3)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [

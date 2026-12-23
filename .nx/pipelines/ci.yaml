@@ -55,7 +55,7 @@ launch-templates:
 
           # Exact Go toolchain version from the workspace image Dockerfile.
           GO_ROOT="$HOME/.local/go${GO_VERSION}"
-          if [[ ! -x "${GO_ROOT}/go/bin/go" ]]; then
+          if [[ ! -x "${GO_ROOT}/bin/go" ]]; then
             mkdir -p "$(dirname "$GO_ROOT")"
             curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tgz
             rm -rf "$GO_ROOT"
@@ -81,14 +81,16 @@ launch-templates:
           fi
 
           {
-            echo "PATH=${GO_ROOT}/go/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}"
+            echo "PATH=${GO_ROOT}/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}"
             echo "DOTNET_ROOT=${HOME}/.dotnet"
             echo "GOTOOLCHAIN=local"
           } >> "$NX_CLOUD_ENV"
-          "${GO_ROOT}/go/bin/go" version
-          "$HOME/.dotnet/dotnet" --version
-          "python${PYTHON_VERSION}" --version
-          "$HOME/.local/bin/bicep" --version
+          test "$(pnpm --version)" = "${PNPM_VERSION}"
+          "${GO_ROOT}/bin/go" version | grep -Fq "go${GO_VERSION}"
+          "$HOME/.dotnet/dotnet" --version | grep -Eq '^10\.'
+          "python${PYTHON_VERSION}" --version | grep -Fq "Python ${PYTHON_VERSION}"
+          "python${PYTHON_VERSION}" -m coverage --version >/dev/null
+          "$HOME/.local/bin/bicep" --version | grep -Fq "${BICEP_VERSION}"
 
       - name: Install node modules
         uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
