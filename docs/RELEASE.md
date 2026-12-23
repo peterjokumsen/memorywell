@@ -21,20 +21,23 @@ Conventional Commits to version projects independently.
 ## Automation
 
 `.github/workflows/release.yml` previews releases on pull requests to `main`,
-updates one batched release PR on push to `main`, and supports manual dispatch.
-The workflow keeps a single stable `release/next` branch and pull request for
-pending releases:
+updates one batched release PR on a weekly schedule (Monday 06:00 UTC) or a
+non-dry-run manual dispatch, and supports manual preview dispatch. Version-bump
+PR regeneration runs on that cadence instead of every push to `main`, so
+package version and changelog changes do not invalidate Nx caches on every
+feature merge. The workflow keeps a single stable `release/next` branch and
+pull request for pending releases:
 
 1. **Preview:** Pull requests to `main` run `nx release --dry-run` without
    creating branches, commits, tags, or GitHub Releases. The preview job uses
-   read-only `contents` permission.
-2. **Batch updates:** On a push to `main` (or a non-dry-run manual dispatch),
-   the release job checks out a local `release/next` branch at the latest
-   `origin/main`, then regenerates version and changelog changes with
-   `./tools/shims/ci_release`.
-3. **Non-releasable pushes:** If Nx produced no commit, the job exits without
+   read-only `contents` permission and the read-only Nx Cloud environment.
+2. **Batch updates:** On the weekly schedule (Monday 06:00 UTC) or a
+   non-dry-run manual dispatch, the release job checks out a local
+   `release/next` branch at the latest `origin/main`, then regenerates version
+   and changelog changes with `./tools/shims/ci_release`.
+3. **Non-releasable runs:** If Nx produced no commit, the job exits without
    pushing or modifying the remote `release/next` branch or its PR.
-4. **Releasable pushes:** Changelogs are formatted, the job force-pushes
+4. **Releasable runs:** Changelogs are formatted, the job force-pushes
    `release/next`, regenerates the full PR body with
    `workspace-release pr-body`, and either creates the release PR or updates the
    existing `release/next` PR in place. The PR body lists every updated project
@@ -44,50 +47,62 @@ pending releases:
    Once any required workflow-run approval is granted and checks pass, the PR
    merges.
 6. **Publish:** The app-token merge emits a normal `push` event on `main`. The
-   publish job detects the release commit subject, creates project tags and
-   GitHub Releases pointing at that commit, and skips the release job for the
-   same commit. The release job no longer waits for merge or publishes directly.
+   push trigger runs only the publish job for the release commit subject,
+   creating project tags and GitHub Releases pointing at that commit. Ordinary
+   pushes do not trigger version bumps.
 
 Workflow concurrency (`release-${{ github.ref }}`, no cancellation) serializes
-runs for `main`, so concurrent pushes update the same `release/next` branch and
-PR instead of creating duplicate release branches or pull requests.
+runs for `main` (scheduled/manual release updates and release-commit publishes)
+so release PR updates and publishing do not race.
 
 Only projects with changes since their last release tag are released. Version
-bumps reach `main` through the auto-merged release PR, so direct pushes to
-`main` remain blocked by branch protection. The release job skips the push event
-created when its own squash-merged release PR lands. The condition checks the
-squash commit's subject (the generated PR title), not every commit on the
-release branch.
+bumps reach `main` only through the auto-merged release PR from a scheduled or
+manual release run, so ordinary pushes to `main` do not churn version inputs
+and direct pushes remain blocked by branch protection.
+
+### Nx Cloud setup
+
+Every Nx-running job calls `.github/actions/nx-cloud-setup` before its first Nx
+command. The action runs `pnpm exec nx-cloud start-ci-run --no-distribution`
+when Nx Cloud is enabled and a token is present, establishing the CI pipeline
+execution setup before Ultracache/Nx tasks run. It safely skips when
+`NX_NO_CLOUD=true`, when distributed worker orchestration owns the run, or when
+no token is available (for example fork pull requests and `github-pages`-only
+jobs). Release previews use the `nx-cloud-read` environment; scheduled/manual
+release and release-commit publish jobs on `main` use `nx-cloud-main`.
 
 ### Approval behavior
 
 Release PRs are created and auto-merged by a GitHub App. Repository workflow
 settings may still require a human to approve GitHub Actions runs for the PR.
 Auto-merge stays pending until those runs are approved and required checks
-succeed. Later releasable pushes update the existing PR and may require
-approving the new workflow runs.
+succeed. Later scheduled/manual release runs that update the existing PR may
+require approving the new workflow runs.
 
 ### Branch cleanup
 
 The cleanup job runs when a `release/next` pull request is closed. It deletes
 the `release/next` branch whether the PR was merged or closed without merging;
-the next releasable push recreates it cleanly from the latest `main`.
+the next scheduled/manual release run recreates it cleanly from the latest
+`main`.
 
 ## Manual dispatch
 
-Pull requests always run a dry-run preview. Manual dispatch also supports the
+Pull requests always run a dry-run preview. Manual dispatch supports the
 `dry-run` input to preview version bumps and changelogs without pushing
-`release/next`, opening or editing the release PR, or enabling auto-merge. Tags
-and GitHub Releases are created only after the release PR merges.
+`release/next`, opening or editing the release PR, or enabling auto-merge. A
+non-dry-run manual dispatch runs the release PR batch update immediately,
+equivalent to the weekly schedule. Tags and GitHub Releases are created only
+after the release PR merges.
 First-release detection is per project using the `{projectName}@{version}` tag
 pattern, so prior project releases do not prevent an untagged project from
 starting at `0.1.0`.
 
 ## Branch protection
 
-Direct pushes to `main` remain blocked. The release workflow updates the
-`release/next` source branch, opens or updates the release PR with auto-merge
-enabled, and lets the PR merge normally into `main`. Tags and GitHub Releases
+Direct pushes to `main` remain blocked. Scheduled or manual release runs update
+the `release/next` source branch, open or update the release PR with auto-merge
+enabled, and let the PR merge normally into `main`. Tags and GitHub Releases
 are created only after the release commit is on `main`.
 
 ## GitHub App setup

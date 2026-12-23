@@ -237,6 +237,11 @@ fallback live in [`CI_WORKERS.md`](CI_WORKERS.md).
   read-only `NX_CLOUD_READ_TOKEN`; same-repo PRs may read shared cache, but a
   write token is never exposed to PR code. Fork PRs get no token and run with
   `NX_NO_CLOUD=true` locally uncached.
+- Nx-running workflows call `.github/actions/nx-cloud-setup` before the first
+  Nx command. It runs `nx-cloud start-ci-run --no-distribution` for
+  non-distributed jobs with an available token, skips fork/no-cloud
+  (`NX_NO_CLOUD=true`) jobs, and defers distributed workers to `nx-validate`, so
+  Nx Cloud/Ultracache CI setup exists without changing worker ownership.
 - Nx Cloud outages, missing tokens or quota failures fall back to actual local
   task execution (Nx's default runner warning path); task failures are never
   swallowed and a missing cache never skips validation.

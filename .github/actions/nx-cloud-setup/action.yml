@@ -1,0 +1,23 @@
+name: Set up Nx Cloud CI run
+description: Start an Nx Cloud CI pipeline execution without distribution before the first Nx command.
+
+runs:
+  using: composite
+  steps:
+    - name: Start Nx Cloud CI run without distribution
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "${NX_NO_CLOUD:-}" == "true" ]]; then
+          echo "Nx Cloud setup skipped: NX_NO_CLOUD=true."
+          exit 0
+        fi
+        if [[ "${NX_DISTRIBUTE_WORKERS:-false}" == "true" ]]; then
+          echo "Nx Cloud setup skipped: distributed worker orchestration owns this run."
+          exit 0
+        fi
+        if [[ -z "${NX_CLOUD_ACCESS_TOKEN:-}" && -z "${NX_CLOUD_AUTH_TOKEN:-}" ]]; then
+          echo "Nx Cloud setup skipped: no Nx Cloud access token in this job."
+          exit 0
+        fi
+        pnpm exec nx-cloud start-ci-run --no-distribution

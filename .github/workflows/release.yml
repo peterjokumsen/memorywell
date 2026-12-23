@@ -7,8 +7,12 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, closed]
+  # Push remains for publishing merged release commits; version-bump PRs run
+  # weekly and on manual dispatch so bumps do not invalidate caches on every push.
   push:
     branches: [main]
+  schedule:
+    - cron: '0 6 * * 1'
   workflow_dispatch:
     inputs:
       dry-run:
@@ -45,6 +49,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    environment: nx-cloud-read
+    env:
+      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_READ_TOKEN }}
+      NX_NO_CLOUD: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || vars.NX_NO_CLOUD == 'true') && 'true' || '' }}
 
     steps:
       - name: Check out repo
@@ -61,19 +69,25 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Set up Nx Cloud
+        uses: ./.github/actions/nx-cloud-setup
+
       - name: Run Nx Release dry-run
         run: ./tools/shims/ci_release --dry-run
 
   release:
     name: Nx Release
     if: >-
-      (github.event_name == 'push' &&
-      !startsWith(github.event.head_commit.message, 'chore(release): automated version bumps and changelogs')) ||
+      github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && !inputs['dry-run'])
     runs-on: ubuntu-latest
     container:
       image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 30
+    environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && 'nx-cloud-main' || 'nx-cloud-read' }}
+    env:
+      NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
+      NX_NO_CLOUD: ${{ vars.NX_NO_CLOUD == 'true' && 'true' || '' }}
 
     steps:
       # The GitHub App token drives branch pushes, PR creation/editing, and
@@ -107,6 +121,9 @@ jobs:
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Set up Nx Cloud
+        uses: ./.github/actions/nx-cloud-setup
 
       - name: Build MemoryWell CLI
         run: pnpm exec nx build memwell-cli
@@ -224,6 +241,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+    environment: nx-cloud-main
+    env:
+      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+      NX_NO_CLOUD: ${{ vars.NX_NO_CLOUD == 'true' && 'true' || '' }}
 
     steps:
       - name: Check out repo
@@ -247,6 +268,9 @@ jobs:
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Set up Nx Cloud
+        uses: ./.github/actions/nx-cloud-setup
 
       - name: Build MemoryWell CLI
         run: pnpm exec nx build memwell-cli

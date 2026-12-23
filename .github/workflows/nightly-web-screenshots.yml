@@ -32,6 +32,10 @@ jobs:
       contents: read
       actions: read
       checks: write
+    environment: ${{ github.ref == 'refs/heads/main' && 'nx-cloud-main' || 'nx-cloud-read' }}
+    env:
+      NX_CLOUD_ACCESS_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
+      NX_NO_CLOUD: ${{ vars.NX_NO_CLOUD == 'true' && 'true' || '' }}
 
     steps:
       - name: Check out repo
@@ -53,6 +57,9 @@ jobs:
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Set up Nx Cloud
+        uses: ./.github/actions/nx-cloud-setup
 
       - name: Build MemoryWell CLI
         run: pnpm exec nx build memwell-cli
@@ -235,6 +242,11 @@ jobs:
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
+
+      # github-pages environment cannot also load nx-cloud-main; setup skips
+      # safely without a token and preserves the existing local Nx cache path.
+      - name: Set up Nx Cloud
+        uses: ./.github/actions/nx-cloud-setup
 
       - name: Download web screenshot artifacts
         continue-on-error: true

@@ -279,6 +279,97 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(ci_text.count("inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true'"), 3)
         self.assertEqual(ci_text.count("WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}"), 3)
 
+    def test_nx_cloud_setup_precedes_first_nx_command(self):
+        setup_path = ROOT / ".github" / "actions" / "nx-cloud-setup" / "action.yml"
+        self.assertTrue(setup_path.is_file())
+        setup_text = setup_path.read_text(encoding="utf-8")
+        self.assertIn("nx-cloud start-ci-run --no-distribution", setup_text)
+        self.assertIn("NX_NO_CLOUD", setup_text)
+        self.assertIn("NX_DISTRIBUTE_WORKERS", setup_text)
+        self.assertIn("NX_CLOUD_ACCESS_TOKEN", setup_text)
+        self.assertIn("exit 0", setup_text)
+
+        ci_text = CI.read_text(encoding="utf-8")
+        setup_ref = "uses: ./.github/actions/nx-cloud-setup"
+        self.assertEqual(ci_text.count(setup_ref), 3)
+        for job, block in [
+            ("validate", ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]),
+            ("web-e2e", ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]),
+            ("bff-e2e", ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]),
+        ]:
+            setup_at = block.index(setup_ref)
+            nx_positions = [
+                block.index(marker)
+                for marker in (
+                    "pnpm exec nx ",
+                    "./tools/shims/ci nx-validate",
+                    "uses: ./.github/actions/nx-affected",
+                )
+                if marker in block
+            ]
+            self.assertTrue(nx_positions, job)
+            self.assertLess(setup_at, min(nx_positions), job)
+
+        release_text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertEqual(release_text.count(setup_ref), 3)
+        preview = release_text.split("\n  preview:\n", 1)[1].split("\n  release:\n", 1)[0]
+        release = release_text.split("\n  release:\n", 1)[1].split("\n  cleanup:\n", 1)[0]
+        publish = release_text.split("\n  publish:\n", 1)[1]
+        self.assertLess(preview.index(setup_ref), preview.index("./tools/shims/ci_release --dry-run"))
+        self.assertIn("environment: nx-cloud-read", preview)
+        self.assertIn("secrets.NX_CLOUD_READ_TOKEN", preview)
+        self.assertLess(release.index(setup_ref), release.index("pnpm exec nx build memwell-cli"))
+        self.assertIn("'nx-cloud-main'", release)
+        self.assertIn("secrets.NX_CLOUD_ACCESS_TOKEN", release)
+        self.assertLess(publish.index(setup_ref), publish.index("pnpm exec nx build memwell-cli"))
+        self.assertIn("environment: nx-cloud-main", publish)
+        self.assertIn("secrets.NX_CLOUD_ACCESS_TOKEN", publish)
+
+        nightly_text = (WORKFLOWS / "nightly-web-screenshots.yml").read_text(encoding="utf-8")
+        self.assertEqual(nightly_text.count(setup_ref), 2)
+        nightly_web = nightly_text.split("\n  web-screenshots:\n", 1)[1].split(
+            "\n  screenshot-report:\n", 1
+        )[0]
+        nightly_report = nightly_text.split("\n  screenshot-report:\n", 1)[1]
+        self.assertLess(nightly_web.index(setup_ref), nightly_web.index("pnpm exec nx build memwell-cli"))
+        self.assertIn("'nx-cloud-main'", nightly_web)
+        self.assertLess(
+            nightly_report.index(setup_ref),
+            nightly_report.index("uses: ./.github/actions/publish-screenshot-report"),
+        )
+        publish_pr_text = (WORKFLOWS / "publish-pr-screenshot-report.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(publish_pr_text.count(setup_ref), 1)
+        self.assertLess(
+            publish_pr_text.index(setup_ref),
+            publish_pr_text.index("uses: ./.github/actions/publish-screenshot-report"),
+        )
+        self.assertIn("secrets.NX_CLOUD_READ_TOKEN", ci_text)
+        self.assertIn("NX_NO_CLOUD: ${{", release_text)
+        self.assertIn("NX_NO_CLOUD: ${{", nightly_text)
+
+    def test_release_runs_weekly_and_on_manual_dispatch(self):
+        release_text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("  schedule:\n    - cron: '0 6 * * 1'\n", release_text)
+        release = release_text.split("\n  release:\n", 1)[1].split("\n    runs-on:", 1)[0]
+        self.assertIn("github.event_name == 'schedule'", release)
+        self.assertIn(
+            "github.event_name == 'workflow_dispatch' && !inputs['dry-run']", release
+        )
+        self.assertNotIn("github.event_name == 'push'", release)
+        publish = release_text.split("\n  publish:\n", 1)[1]
+        self.assertIn(
+            "startsWith(github.event.head_commit.message, 'chore(release): automated version bumps and changelogs')",
+            publish,
+        )
+        docs = (ROOT / "docs" / "RELEASE.md").read_text(encoding="utf-8")
+        self.assertIn("weekly schedule (Monday 06:00 UTC)", docs)
+        self.assertIn("non-dry-run manual dispatch runs the release PR batch update", docs)
+        self.assertIn(".github/actions/nx-cloud-setup", docs)
+        stacked_docs = (ROOT / "docs" / "STACKED_PRS.md").read_text(encoding="utf-8")
+        self.assertIn(".github/actions/nx-cloud-setup", stacked_docs)
+
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [
             "ci",
