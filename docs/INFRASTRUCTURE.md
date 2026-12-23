@@ -152,7 +152,22 @@ corresponding Bicep modules; `./tools/shims/memwell publish functions` and
 
 ## Validation and teardown
 
-- Validate all Bicep and parameter files with `./tools/shims/validate bicep`.
+- Validate all Bicep and parameter files with `./tools/shims/validate bicep`
+  (legacy all-files compile; `BICEP_MODE=az|bicep|auto` is preserved).
+- The inferred `infra` Nx targets wrap the same `memwell validate bicep`
+  implementation:
+  - `pnpm exec nx run infra:build` compiles every owned `.bicep` and
+    `.bicepparam` file, including referenced modules, into an ephemeral
+    temporary directory (no source-side JSON).
+  - `pnpm exec nx run infra:lint` runs static analysis and fails on diagnostics.
+  - `pnpm exec nx run infra:format:check` checks formatting without modifying
+    sources.
+  - `pnpm exec nx run infra:format` writes formatted files in place and is not
+    cached.
+  - Nx targets require the standalone `bicep` CLI (`>= 0.48.1`, matching the
+    workspace image pin `0.48.1`; newer versions are accepted with a warning)
+    and depend on `memwell-cli:build`. All validation targets are cacheable
+    except `format`; the Bicep CLI version is a runtime cache input.
 - Run read-only resource validation with `./tools/shims/validate resources`
   (includes Application Insights configuration and recent telemetry ingestion),
   or telemetry-only probes with `./tools/shims/validate telemetry`. See

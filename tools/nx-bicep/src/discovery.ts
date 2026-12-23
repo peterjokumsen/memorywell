@@ -275,14 +275,81 @@ export function findOwnedBicepFiles(
   return state.ownedRelativeToProject.sort(compareStrings);
 }
 
+export function findProjectManifestPaths(workspaceRoot: string, projectRoot: string): string[] {
+  const absoluteRoot = projectRoot === '.' ? workspaceRoot : join(workspaceRoot, projectRoot);
+  if (!existsSync(absoluteRoot)) {
+    return [];
+  }
+  const normalizedRoot = projectRoot === '.' ? '' : normalizePosixPath(projectRoot);
+  const manifests: string[] = [];
+  const walk = (directory: string, relativeFromRoot: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const entryPath = join(directory, entry.name);
+      const relativePath = relativeFromRoot ? `${relativeFromRoot}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!DEFAULT_EXCLUDED_DIRS.includes(entry.name)) {
+          walk(entryPath, relativePath);
+        }
+        continue;
+      }
+      if (entry.isFile() && entry.name === MANIFEST_FILENAME) {
+        manifests.push(normalizedRoot ? `${normalizedRoot}/${relativePath}` : relativePath);
+      }
+    }
+  };
+  walk(absoluteRoot, '');
+  return manifests.sort();
+}
+
+export function createBicepTargetInputs(): Array<string | { runtime: string }> {
+  return [
+    'default',
+    '^default',
+    '{workspaceRoot}/nx.json',
+    '{workspaceRoot}/tools/nx-bicep/**/*',
+    '{workspaceRoot}/tools/memwell-cli/**/*.go',
+    '{workspaceRoot}/tools/memwell-cli/go.mod',
+    '{workspaceRoot}/tools/memwell-cli/go.sum',
+    { runtime: 'bicep --version' },
+  ];
+}
+
 export function createProjectConfiguration(
   descriptor: BicepProjectDescriptor,
 ): Record<string, unknown> {
   const tags = [...new Set([BICEP_PLATFORM_TAG, ...descriptor.tags])];
+  const inputs = createBicepTargetInputs();
+  const toolDependency = { projects: ['memwell-cli'], target: 'build' };
   return {
     name: descriptor.name,
     root: descriptor.root,
     projectType: 'library',
     tags,
+    targets: {
+      build: {
+        executor: '@memorywell/nx-bicep:build',
+        cache: true,
+        dependsOn: [toolDependency, '^build'],
+        inputs,
+      },
+      lint: {
+        executor: '@memorywell/nx-bicep:lint',
+        cache: true,
+        dependsOn: [toolDependency, '^build'],
+        inputs,
+      },
+      'format:check': {
+        executor: '@memorywell/nx-bicep:format-check',
+        cache: true,
+        dependsOn: [toolDependency],
+        inputs,
+      },
+      format: {
+        executor: '@memorywell/nx-bicep:format',
+        cache: false,
+        dependsOn: [toolDependency],
+        inputs,
+      },
+    },
   };
 }

@@ -150,6 +150,9 @@ func validateCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.SetOutput(rc.Stderr)
 	outDir := fs.String("outdir", "build/bicep", "compiled output directory")
 	skipParams := fs.Bool("skip-params", false, "skip .bicepparam files")
+	projectRoot := fs.String("root", "", "workspace-relative Bicep project root (default infra)")
+	files := fs.String("files", "", "comma-separated workspace-relative Bicep files")
+	operation := fs.String("operation", "build", "build, lint, format-check or format")
 	positional, code := parseInterspersed(fs, args)
 	if code >= 0 {
 		return code
@@ -165,13 +168,16 @@ func validateCommand(ctx context.Context, rc *RunContext, args []string) int {
 		Sub:    deploy.New(rc.Az, rc.Logger),
 	}
 	opts := validate.Options{
-		Config:     rc.Config,
-		Log:        rc.Logger,
-		Az:         rc.Az,
-		OutDir:     *outDir,
-		SkipParams: *skipParams,
-		Checker:    groupChecker{opts: checkOpts},
-		LookPath:   lookPath(rc),
+		Config:      rc.Config,
+		Log:         rc.Logger,
+		Az:          rc.Az,
+		OutDir:      *outDir,
+		SkipParams:  *skipParams,
+		Checker:     groupChecker{opts: checkOpts},
+		LookPath:    lookPath(rc),
+		ProjectRoot: *projectRoot,
+		Files:       splitList(*files),
+		Operation:   *operation,
 	}
 	switch target {
 	case "bicep":
@@ -187,6 +193,20 @@ func validateCommand(ctx context.Context, rc *RunContext, args []string) int {
 }
 
 type groupChecker struct{ opts check.Options }
+
+func splitList(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	parts := strings.Split(value, ",")
+	values := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			values = append(values, trimmed)
+		}
+	}
+	return values
+}
 
 func (g groupChecker) CheckGroup(ctx context.Context, rg string, summary bool) int {
 	return check.RunSingleGroup(ctx, g.opts, rg, summary)
@@ -485,7 +505,7 @@ Commands:
   cost            Report Azure cost by environment/resource/meter (--days N --format text|json|markdown)
   clear-cache     Remove provision/publish caches (all|provision|publish)
   generate-env    Generate .env from .env.example
-  validate        Compile Bicep or probe resources/telemetry (bicep|resources|telemetry)
+  validate        Compile/lint/format Bicep or probe resources/telemetry (bicep|resources|telemetry)
   teardown        Delete the environment resource group (--purge-vault, --shared)
   publish         Publish artifacts (all|functions|bff|web)
   workspace-release publish  Create tags and GitHub Releases after merge

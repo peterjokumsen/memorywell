@@ -45,16 +45,28 @@ describe('nx-bicep createNodes', () => {
     });
     expect(results).toHaveLength(1);
     expect(results[0][0]).toBe('infra/bicep.project.json');
-    expect(results[0][1]).toEqual({
-      projects: {
-        infra: {
-          name: 'infra',
-          root: 'infra',
-          projectType: 'library',
-          tags: ['platform:bicep', 'scope:infra'],
-        },
-      },
+    const project = results[0][1].projects.infra;
+    expect(project).toMatchObject({
+      name: 'infra',
+      root: 'infra',
+      projectType: 'library',
+      tags: ['platform:bicep', 'scope:infra'],
     });
+    const targets = project.targets as Record<string, Record<string, unknown>>;
+    expect(targets.build).toMatchObject({
+      executor: '@memorywell/nx-bicep:build',
+      cache: true,
+    });
+    expect(targets.lint).toMatchObject({ executor: '@memorywell/nx-bicep:lint', cache: true });
+    expect(targets['format:check']).toMatchObject({
+      executor: '@memorywell/nx-bicep:format-check',
+      cache: true,
+    });
+    expect(targets.format).toMatchObject({
+      executor: '@memorywell/nx-bicep:format',
+      cache: false,
+    });
+    expect(targets.build.dependsOn).toContainEqual({ projects: ['memwell-cli'], target: 'build' });
   });
 
   it('supports excluding manifests through plugin options', async () => {

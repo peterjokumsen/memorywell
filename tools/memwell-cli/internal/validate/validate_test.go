@@ -151,6 +151,154 @@ func TestRunBicepCompilerSelection(t *testing.T) {
 	})
 }
 
+func TestRunBicepProjectScopedBuildUsesExplicitFiles(t *testing.T) {
+	var commands []string
+	opts, buf := newValidateOptions(t, func(cmd az.Command) az.Result {
+		commands = append(commands, cmd.Name+" "+strings.Join(cmd.Args, " "))
+		return az.Result{Stdout: "{}"}
+	})
+	writeInfra(t, opts.Config.Root)
+	opts.ProjectRoot = "infra"
+	opts.Files = []string{"infra/main.bicep", "infra/main.bicepparam"}
+	opts.OutDir = filepath.Join(t.TempDir(), "compiled")
+	if code := RunBicep(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if !strings.Contains(buf.String(), "All 2 file(s) compiled cleanly.") {
+		t.Fatalf("output = %s", buf.String())
+	}
+	joined := strings.Join(commands, "\n")
+	if !strings.Contains(joined, "main.bicep") || !strings.Contains(joined, "main.bicepparam") {
+		t.Fatalf("commands = %s", joined)
+	}
+	if strings.Contains(joined, "modules/storage.bicep") {
+		t.Fatalf("unexpected unlisted file compiled:\n%s", joined)
+	}
+	if _, err := os.Stat(filepath.Join(opts.OutDir, "infra", "main.json")); err != nil {
+		t.Fatalf("expected compiled output: %v", err)
+	}
+}
+
+func TestRunBicepLint(t *testing.T) {
+	t.Setenv("BICEP_MODE", "bicep")
+	tests := []struct {
+		name   string
+		result az.Result
+		want   int
+		needle string
+	}{
+		{name: "clean", result: az.Result{}, want: 0, needle: "All 2 file(s) linted cleanly."},
+		{name: "warning fails", result: az.Result{Stdout: "main.bicep(1,1) : Warning BCP035: missing property"}, want: 1, needle: "Warning BCP035"},
+		{name: "error fails", result: az.Result{ExitCode: 1, Stdout: "main.bicep(1,1) : Error BCP007: bad"}, want: 1, needle: "Error BCP007"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, buf := newValidateOptions(t, func(cmd az.Command) az.Result {
+				if cmd.Name != "bicep" || len(cmd.Args) < 2 || cmd.Args[0] != "lint" {
+					t.Fatalf("unexpected command: %s", cmd.String())
+				}
+				return tt.result
+			})
+			writeInfra(t, opts.Config.Root)
+			opts.Operation = OperationLint
+			opts.ProjectRoot = "infra"
+			if code := RunBicep(context.Background(), opts); code != tt.want {
+				t.Fatalf("code = %d, want %d\n%s", code, tt.want, buf.String())
+			}
+			if !strings.Contains(buf.String(), tt.needle) {
+				t.Fatalf("output missing %q:\n%s", tt.needle, buf.String())
+			}
+		})
+	}
+}
+
+func TestRunBicepFormatCheck(t *testing.T) {
+	t.Setenv("BICEP_MODE", "bicep")
+	okopts, okbuf := newValidateOptions(t, func(cmd az.Command) az.Result {
+		if cmd.Name != "bicep" || cmd.Args[0] != "format" || !strings.Contains(strings.Join(cmd.Args, " "), "--stdout") {
+			t.Fatalf("unexpected command: %s", cmd.String())
+		}
+		return az.Result{Stdout: "targetScope = 'subscription'"}
+	})
+	writeInfra(t, okopts.Config.Root)
+	okopts.Operation = OperationFormatCheck
+	okopts.ProjectRoot = "infra"
+	okopts.Files = []string{"infra/main.bicep"}
+	if code := RunBicep(context.Background(), okopts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, okbuf.String())
+	}
+	if !strings.Contains(okbuf.String(), "All 1 file(s) formatted cleanly.") {
+		t.Fatalf("output = %s", okbuf.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(okopts.Config.Root, "infra", "main.bicep")); err != nil || string(data) != "targetScope = 'subscription'" {
+		t.Fatalf("format-check modified source: %q, err=%v", data, err)
+	}
+	unformattedOpts, unformattedBuf := newValidateOptions(t, func(az.Command) az.Result {
+		return az.Result{Stdout: "formatted output\n"}
+	})
+	writeInfra(t, unformattedOpts.Config.Root)
+	unformattedOpts.Operation = OperationFormatCheck
+	unformattedOpts.Files = []string{"infra/main.bicep"}
+	if code := RunBicep(context.Background(), unformattedOpts); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if !strings.Contains(unformattedBuf.String(), "file is not formatted") {
+		t.Fatalf("output = %s", unformattedBuf.String())
+	}
+}
+
+func TestRunBicepFormatWritesFiles(t *testing.T) {
+	t.Setenv("BICEP_MODE", "bicep")
+	opts, buf := newValidateOptions(t, func(cmd az.Command) az.Result {
+		if cmd.Name != "bicep" || cmd.Args[0] != "format" {
+			t.Fatalf("unexpected command: %s", cmd.String())
+		}
+		var outfile string
+		for i := 0; i < len(cmd.Args)-1; i++ {
+			if cmd.Args[i] == "--outfile" {
+				outfile = cmd.Args[i+1]
+			}
+		}
+		if outfile == "" {
+			t.Fatalf("format command missing --outfile: %s", cmd.String())
+		}
+		if err := os.WriteFile(outfile, []byte("formatted\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return az.Result{}
+	})
+	writeInfra(t, opts.Config.Root)
+	opts.Operation = OperationFormat
+	opts.Files = []string{"infra/main.bicep"}
+	if code := RunBicep(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(opts.Config.Root, "infra", "main.bicep")); err != nil || string(data) != "formatted\n" {
+		t.Fatalf("source not formatted: %q, err=%v", data, err)
+	}
+}
+
+func TestRunBicepRejectsUnknownOperationAndEscapingPaths(t *testing.T) {
+	t.Setenv("BICEP_MODE", "bicep")
+	opts, buf := newValidateOptions(t, func(az.Command) az.Result { return az.Result{} })
+	opts.Operation = "deploy"
+	if code := RunBicep(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(buf.String(), "unknown validate bicep operation") {
+		t.Fatalf("output = %s", buf.String())
+	}
+
+	escapeOpts, escapeBuf := newValidateOptions(t, func(az.Command) az.Result { return az.Result{} })
+	escapeOpts.Files = []string{"../outside.bicep"}
+	if code := RunBicep(context.Background(), escapeOpts); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	if !strings.Contains(escapeBuf.String(), "path escapes workspace root") {
+		t.Fatalf("output = %s", escapeBuf.String())
+	}
+}
+
 func TestIsSafeHost(t *testing.T) {
 	tests := map[string]bool{
 		"example.com":           true,

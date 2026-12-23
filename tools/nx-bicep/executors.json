@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "executors": {
+    "build": {
+      "implementation": "./src/executors/build/executor",
+      "schema": "./src/executors/build/schema.json",
+      "description": "Compile every owned Bicep template and parameter file."
+    },
+    "lint": {
+      "implementation": "./src/executors/lint/executor",
+      "schema": "./src/executors/lint/schema.json",
+      "description": "Lint every owned Bicep template."
+    },
+    "format-check": {
+      "implementation": "./src/executors/format-check/executor",
+      "schema": "./src/executors/format-check/schema.json",
+      "description": "Fail when owned Bicep files are not formatted."
+    },
+    "format": {
+      "implementation": "./src/executors/format/executor",
+      "schema": "./src/executors/format/schema.json",
+      "description": "Format owned Bicep files in place."
+    }
+  }
+}

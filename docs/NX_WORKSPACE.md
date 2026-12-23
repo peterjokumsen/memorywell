@@ -17,7 +17,7 @@ The current project list is:
 - `memwell-cli` — Go automation CLI in `tools/memwell-cli` with `build`, `test`, `test:coverage`, `lint`, `serve`, and `tidy` targets
 - `ci-cli` — Python CI automation CLI in `tools/ci-cli` with `test`, `test:coverage`, and `lint` targets (scope resolution, Sonar gate verification, release orchestration, agent-driven PR validation/diagnostics, versioned structured report collection/validation/aggregation, and the bounded Nx Cloud worker/fallback wrapper; shims under `tools/shims/ci*`)
 - `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, `test`, and `check-web-deps` executors
-- `@memorywell/nx-bicep` — workspace-local Nx plugin in `tools/nx-bicep` that infers Bicep infrastructure projects from `bicep.project.json` manifests
+- `@memorywell/nx-bicep` — workspace-local Nx plugin in `tools/nx-bicep` that infers Bicep infrastructure projects from `bicep.project.json` manifests and their validation targets (`build`, `lint`, `format:check`, `format`)
 - `infra` — the repository Bicep project rooted at `infra/` (templates, shared modules, `shared.bicepparam`, and `workbook.json`), tagged `platform:bicep` and excluded from Nx release versioning
 - `test:coverage` is the standard coverage target used by CI across Angular,
   .NET, agnostic TS, Go and Python projects; each declares its coverage output
@@ -84,6 +84,45 @@ modules and parameter files without creating a project per `.bicep` file.
 
 The plugin constructs the graph from filesystem data only: it makes no Bicep
 CLI, Azure login, or network calls during project discovery.
+
+### Inferred Bicep targets
+
+Each Bicep project gets these targets, all backed by the shared Go
+`memwell-cli` validation implementation through thin TypeScript executors:
+
+- `build` — compile every owned `.bicep` and `.bicepparam` file
+  (module-only and parameter-only projects are supported). Cached; ephemeral
+  compiled output is written to a temporary directory and removed; warnings and
+  errors fail the target.
+- `lint` — run Bicep static analysis over owned templates. Cached; warnings and
+  errors fail.
+- `format:check` — non-mutating formatting comparison using the workspace
+  formatting flags (`Space`, size `2`, final newline). Cached.
+- `format` — explicitly writes formatted files in place; never cached.
+
+Target inputs include the project and dependency sources (via `default` and
+`^default`), `nx.json`, plugin source, Go validator source and go.mod/go.sum,
+plus a runtime `bicep --version` input so toolchain changes invalidate cache
+entries. Validation targets depend on `memwell-cli:build`. The executors
+require standalone `bicep >= 0.48.1` (workspace image pin `0.48.1`; newer is
+allowed with a warning and changes the runtime cache input), no `az` fallback,
+and fail with an actionable error when the CLI is missing, too old, or
+unparseable. Compilation and checks never write JSON beside Bicep sources or
+into the cached Nx output; parallel invocations use isolated temporary
+directories.
+
+Typical local commands:
+
+```sh
+pnpm exec nx run infra:build
+pnpm exec nx run infra:lint
+pnpm exec nx run infra:format:check
+pnpm exec nx run infra:format
+./tools/shims/validate bicep # legacy all-files compile, preserved
+```
+
+The pre-commit `bicep-format` hook uses the standalone `bicep format` command
+with the same flags.
 
 ## Web build preflight and stale legacy directories
 
