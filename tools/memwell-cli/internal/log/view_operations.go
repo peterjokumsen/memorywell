@@ -19,6 +19,7 @@ type viewOperation struct {
 	depth       int
 	details     []string
 	warnings    []string
+	errorLines  []string
 	children    []*viewOperation
 }
 
@@ -363,6 +364,17 @@ func (v *View) activeOperationLocked() (*viewPhase, *viewOperation) {
 // performed. It returns false when no running operation exists so the caller
 // can fall back to normal console warning output.
 func (v *View) handleWarning(msg string) bool {
+	return v.handleOperationMessage(msg, ViewWarning, "warning", "operation-warning")
+}
+
+// handleError records an active error under the operation being performed. It
+// returns false when no running operation exists so the caller can fall back
+// to normal console error output.
+func (v *View) handleError(msg string) bool {
+	return v.handleOperationMessage(msg, ViewFailed, "error", "operation-error")
+}
+
+func (v *View) handleOperationMessage(msg string, state ViewState, label, logKind string) bool {
 	clean := strings.TrimSpace(Redact(msg))
 	if clean == "" {
 		return true
@@ -373,17 +385,21 @@ func (v *View) handleWarning(msg string) bool {
 		v.mu.Unlock()
 		return false
 	}
-	op.warnings = append(op.warnings, clean)
+	if state == ViewFailed {
+		op.errorLines = append(op.errorLines, clean)
+	} else {
+		op.warnings = append(op.warnings, clean)
+	}
 	var nonTTY string
 	if !v.log.ttyProgress() {
-		nonTTY = fmt.Sprintf("%s  [warning] %s", v.operationIndent(op), clean)
+		nonTTY = fmt.Sprintf("%s  [%s] %s", v.operationIndent(op), label, clean)
 	}
 	phaseID, opID := phase.spec.ID, op.id
 	v.mu.Unlock()
 	if nonTTY != "" {
 		v.writeLines([]string{nonTTY})
 	}
-	v.log.Record("operation-warning", fmt.Sprintf("%s/%s warning: %s", phaseID, opID, clean))
+	v.log.Record(logKind, fmt.Sprintf("%s/%s %s: %s", phaseID, opID, label, clean))
 	v.log.RefreshView()
 	return true
 }
@@ -475,6 +491,10 @@ func (v *View) renderOperationLinesLocked(op *viewOperation, now time.Time, widt
 	for _, warning := range op.warnings {
 		warningLine := fmt.Sprintf("%s  %s %s", indent, v.markerLocked(ViewWarning, now), Redact(warning))
 		lines = append(lines, v.log.colorizeView(ViewWarning, truncateViewLine(warningLine, width)))
+	}
+	for _, message := range op.errorLines {
+		errorLine := fmt.Sprintf("%s  %s %s", indent, v.markerLocked(ViewFailed, now), Redact(message))
+		lines = append(lines, v.log.colorizeView(ViewFailed, truncateViewLine(errorLine, width)))
 	}
 	if includeDetails {
 		for _, detail := range op.details {

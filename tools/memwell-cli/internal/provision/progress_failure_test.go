@@ -567,3 +567,41 @@ func snapshotDir(t *testing.T, dir string) string {
 	}
 	return strings.Join(entries, "\n")
 }
+
+type errorLoggingValidator struct {
+	log    *log.Logger
+	calls  int
+	detail string
+}
+
+func (v *errorLoggingValidator) Resources(context.Context) int {
+	v.calls++
+	v.log.Error(v.detail)
+	return 1
+}
+
+func TestProvisionAllDefersValidationAndScopesErrorsToOperation(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	validator := &errorLoggingValidator{log: opts.Log, detail: "BFF /api/openapi.json: HTTP 0"}
+	opts.Validator = validator
+	opts.Publisher = &stubPublisher{}
+	if code := ProvisionAll(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1\n%s", code, buf.String())
+	}
+	if validator.calls != 1 {
+		t.Fatalf("validator calls = %d, want 1 (environment phase only)", validator.calls)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "[succeeded] Provision shared infrastructure") {
+		t.Fatalf("shared phase did not complete before validation:\n%s", out)
+	}
+	running := strings.Index(out, "[running] Inspect deployed resources")
+	errIndex := strings.Index(out, "[error] BFF /api/openapi.json: HTTP 0")
+	failed := strings.Index(out, "[failed] Inspect deployed resources")
+	if running < 0 || errIndex < 0 || failed < 0 || !(running < errIndex && errIndex < failed) {
+		t.Fatalf("validation error not scoped under operation:\n%s", out)
+	}
+	if strings.Contains(out[:running], "BFF /api/openapi.json") {
+		t.Fatalf("validation error appeared above the active operation:\n%s", out)
+	}
+}

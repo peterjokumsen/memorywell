@@ -152,36 +152,10 @@ func (o *Options) finalizeShared(ctx context.Context, sharedDeployment, fingerpr
 	}
 	o.succeedOperation(phaseShared, "", opSaveOutputs, "")
 	o.Log.Detail("Shared resources deployed.")
-	if o.Action != "create" {
-		return 0
+	if o.Action == "create" {
+		o.recordSuccess("shared", fingerprint)
 	}
-	o.recordSuccess("shared", fingerprint)
-
-	o.declareOperation(phaseShared, "", opValidateResources, "Validate deployed resources")
-	if o.SkipVerify || o.Log.DryRun() || o.Validator == nil {
-		reason := "validation not available"
-		if o.SkipVerify {
-			reason = "skipped (--skip-verify)"
-		} else if o.Log.DryRun() {
-			reason = "skipped (dry-run)"
-		}
-		o.skipOperation(phaseShared, "", opValidateResources, reason)
-		return 0
-	}
-	o.startOperation(phaseShared, "", opValidateResources, "Validate deployed resources")
-	if rc := o.Validator.Resources(ctx); rc != 0 {
-		o.failOperation(phaseShared, "", opValidateResources, "resource validation failed")
-		return rc
-	}
-	o.succeedOperation(phaseShared, "", opValidateResources, "all checks passed")
 	return 0
-}
-
-func (o *Options) verifyShared(ctx context.Context) int {
-	if o.SkipVerify || o.Log.DryRun() || o.Validator == nil {
-		return 0
-	}
-	return o.Validator.Resources(ctx)
 }
 
 func waitForSharedDeployment(ctx context.Context, opts Options, sharedDeployment string) int {

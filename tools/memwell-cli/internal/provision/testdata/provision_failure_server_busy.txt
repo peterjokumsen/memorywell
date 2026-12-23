@@ -18,7 +18,6 @@ MemoryWell provisioning - all
   [succeeded] Wait for shared deployment (0s)
   [running] Save shared deployment outputs
   [succeeded] Save shared deployment outputs (0s)
-  [skipped] Validate deployed resources — skipped (--skip-verify) (0s)
 [succeeded] Provision shared infrastructure (0s)
 [running] Provisioning foundation
   [running] Check foundation resource group

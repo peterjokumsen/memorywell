@@ -546,3 +546,80 @@ func TestViewFormattingHelpersEdgeBranches(t *testing.T) {
 	}
 	_ = v.stylePermanentLine("text")
 }
+
+func TestViewErrorsRenderUnderActiveOperation(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "run.log")
+	buf := &bytes.Buffer{}
+	logger := New(Options{
+		Root: t.TempDir(), Format: FormatLocal, Out: buf, Data: &bytes.Buffer{},
+		Unicode: false, Width: 120, Now: fixedClock,
+	})
+	logger.SetRunLogPath(logPath)
+	v := NewView(logger, "MemoryWell provisioning - all", nil, logPath, []ViewPhaseSpec{
+		{ID: "validate", Title: "Validate deployed resources"},
+	})
+	v.Start()
+	v.BeginPhase("validate", "")
+	v.StartOperation("validate", "", "probes", "Inspect deployed resources")
+	logger.Error("BFF probe failed: connection refused")
+	v.FailOperation("validate", "", "probes", "resource validation failed")
+	v.FailPhase("validate", "resource validation failed")
+	v.Finish(1)
+	out := buf.String()
+	running := strings.Index(out, "[running] Inspect deployed resources")
+	errIndex := strings.Index(out, "[error] BFF probe failed: connection refused")
+	failed := strings.Index(out, "[failed] Inspect deployed resources")
+	if running < 0 || errIndex < 0 || failed < 0 || !(running < errIndex && errIndex < failed) {
+		t.Fatalf("error not rendered between operation start/failure:\n%s", out)
+	}
+	if strings.Contains(out[:running], "BFF probe failed") {
+		t.Fatalf("error was rendered above the operation:\n%s", out)
+	}
+	logData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logData), "validate/probes error: BFF probe failed") {
+		t.Fatalf("run log missing operation-scoped error:\n%s", logData)
+	}
+
+	tty := true
+	ttyBuf := &bytes.Buffer{}
+	ttyLogger := New(Options{
+		Root: t.TempDir(), Format: FormatLocal, Out: ttyBuf, Data: &bytes.Buffer{},
+		TTY: &tty, Unicode: true, Color: false, Width: 120, Now: fixedClock,
+		RefreshInterval: time.Hour,
+	})
+	tv := NewView(ttyLogger, "MemoryWell provisioning - all", nil, "logs/run.log", []ViewPhaseSpec{
+		{ID: "validate", Title: "Validate deployed resources"},
+	})
+	tv.Start()
+	tv.BeginPhase("validate", "")
+	tv.StartOperation("validate", "", "probes", "Inspect deployed resources")
+	ttyLogger.Error("telemetry settings unreadable")
+	snapshot := strings.Join(tv.Snapshot(), "\n")
+	opIndex := strings.Index(snapshot, "Inspect deployed resources")
+	errIndex = strings.Index(snapshot, "✗ telemetry settings unreadable")
+	if opIndex < 0 || errIndex <= opIndex {
+		t.Fatalf("TTY error not rendered under active operation:\n%s", snapshot)
+	}
+	tv.FailOperation("validate", "", "probes", "resource validation failed")
+	tv.FailPhase("validate", "resource validation failed")
+	tv.Finish(1)
+
+	fallbackBuf := &bytes.Buffer{}
+	fallbackLogger := New(Options{
+		Root: t.TempDir(), Format: FormatLocal, Out: fallbackBuf, Data: &bytes.Buffer{},
+		Unicode: false, Width: 120, Now: fixedClock,
+	})
+	fv := NewView(fallbackLogger, "MemoryWell provisioning - all", nil, "", []ViewPhaseSpec{
+		{ID: "validate", Title: "Validate deployed resources"},
+	})
+	fv.Start()
+	fv.BeginPhase("validate", "")
+	fallbackLogger.Error("error without an active operation")
+	if !strings.Contains(fallbackBuf.String(), "ERROR: error without an active operation") {
+		t.Fatalf("fallback error missing when no operation running:\n%s", fallbackBuf.String())
+	}
+	fv.Finish(0)
+}

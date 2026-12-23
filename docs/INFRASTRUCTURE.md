@@ -187,7 +187,7 @@ lint,build,format:check,test:coverage`); the legacy standalone Bicep steps
   or telemetry-only probes with `./tools/shims/validate telemetry`. See
   [`OBSERVABILITY.md`](OBSERVABILITY.md).
 - Provisioning runs preflight checks by default; use `--skip-preflight` to bypass.
-- Post-deploy smoke validation runs automatically; use `--skip-verify` to opt out.
+- Post-deploy smoke validation runs automatically after environment provisioning; shared-only provisioning does not probe environment resources. Use `--skip-verify` to opt out.
 - `./tools/shims/teardown` deletes the environment resource group; the shared
   group is retained unless explicitly requested. Key Vault purge behavior is
   documented in the CLI and [`CI_TEARDOWN.md`](CI_TEARDOWN.md).

@@ -182,6 +182,7 @@ func (v *View) Start() {
 	v.writeLines(lines)
 	v.log.StartView(v.Snapshot)
 	v.log.setViewWarningSink(v.handleWarning)
+	v.log.setViewErrorSink(v.handleError)
 	if v.log.ttyProgress() {
 		v.startRefreshLoop()
 	}

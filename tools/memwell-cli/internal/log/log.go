@@ -109,6 +109,7 @@ type Logger struct {
 	// scoped preflight/legacy silence flag and is independent of View ownership.
 	liveProvider func() []string
 	warningSink  func(string) bool
+	errorSink    func(string) bool
 	viewActive   bool
 	quiet        bool
 
@@ -324,6 +325,15 @@ func (l *Logger) setViewWarningSink(sink func(string) bool) {
 	l.warningSink = sink
 }
 
+// setViewErrorSink installs the active View's error handler. Errors return
+// true when attached to a running operation and false to fall back to normal
+// console rendering.
+func (l *Logger) setViewErrorSink(sink func(string) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.errorSink = sink
+}
+
 // StartView activates quiet console ownership for a structured View and
 // registers its live line provider when TTY rendering is available.
 func (l *Logger) StartView(provider func() []string) {
@@ -353,6 +363,8 @@ func (l *Logger) FinishView() {
 		l.redrawLiveLocked()
 	}
 	l.liveProvider = nil
+	l.warningSink = nil
+	l.errorSink = nil
 	l.liveDrawn = 0
 	l.viewActive = false
 }
@@ -701,19 +713,29 @@ func (l *Logger) emit(level Level, section, msg string) {
 		l.mu.Unlock()
 		return
 	}
-	if l.viewActive && level == LevelWarn && l.warningSink != nil {
-		sink := l.warningSink
+	if sink := l.viewMessageSink(level); sink != nil {
 		l.mu.Unlock()
 		if sink(msg) {
 			return
 		}
 		l.mu.Lock()
-		l.backend.Emit(l, level, msg)
-		l.mu.Unlock()
-		return
 	}
 	l.backend.Emit(l, level, msg)
 	l.mu.Unlock()
+}
+
+func (l *Logger) viewMessageSink(level Level) func(string) bool {
+	if !l.viewActive {
+		return nil
+	}
+	switch level {
+	case LevelWarn:
+		return l.warningSink
+	case LevelError:
+		return l.errorSink
+	default:
+		return nil
+	}
 }
 
 func (l *Logger) writeLine(msg string) {
