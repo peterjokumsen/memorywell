@@ -208,7 +208,11 @@ changed functions during implementation, not only after a Sonar failure.
 - **PR validation & CI remediation:** the implementing agent remains
   responsible for its PR until the aggregate `Required` check and the explicit
   SonarCloud quality gate (`SonarCloud Code Analysis`) both register and
-  succeed on the current head/base/run. Use blocking
+  succeed on the current head/base/run. For a planned stack, locally validate
+  each phase and complete all dependent layers before blocking on remote CI;
+  let CI run asynchronously and defer non-blocking remote findings to the
+  stack-wide remediation pass. See the stack-wide delivery rules in
+  [`docs/STACKED_PRS.md`](docs/STACKED_PRS.md). Then use blocking
   `./tools/shims/ci_pr-watch --pr <n>` (wraps
   `gh pr checks --watch --fail-fast` and rejects empty/missing/skipped/neutral
   required checks) or `gh run watch <run> --exit-status`;

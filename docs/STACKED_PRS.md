@@ -103,6 +103,44 @@ gh stack up | down | top | bottom | trunk | switch
 `gh stack checkout <stack-number>` fetches a remote stack and reconstructs
 local tracking/branches when they are not checked out locally.
 
+## Stack-wide implementation and validation
+
+For documented multi-PR delivery, the default is to implement the complete
+stack before blocking on remote CI. This changes the timing of validation,
+not the definition of merge readiness.
+
+1. Plan and implement each coherent layer, run its applicable local checks
+   and fix local failures before advancing. Keep every layer independently
+   deliverable, with its own scope, tests, and PR metadata. Do not knowingly
+   leave broken dependency contracts or unsafe changes in a parent.
+2. Prefer building the planned branches locally and submitting/linking them
+   together when practical. If PRs are already open or early review is useful,
+   push each coherent layer and let its CI run asynchronously while building
+   the next. Use drafts or clear under-implementation status until the stack
+   is ready for review. Do not block on remote CI between layers; defer
+   non-blocking remote findings until the whole stack has been implemented.
+   Interrupt implementation only for a proven blocker that makes further
+   work invalid or unsafe (e.g. a broken required contract, security or data
+   integrity defect), and document why.
+3. When all planned layers exist, sync and snapshot their current head/base
+   pairs. Run the stack-wide remediation pass described in
+   [REMEDIATION.md](REMEDIATION.md). Diagnose shared cumulative failures once
+   in the earliest owning layer, restack affected descendants, and revalidate
+   all changed candidates. Prefer a single coherent corrective push over
+   repeating the same fix in multiple PRs. Do not wait for the owner to merge
+   before resolving CI findings.
+4. A stack is ready for human review/merge only when every open layer has
+   independently passed its exact current Required and SonarCloud Code
+   Analysis checks and the relevant acceptance criteria. A green tip cannot
+   substitute for parent checks. The owner alone merges; after a merge,
+   rebase or retarget, verify the new head/base pairs before reporting the
+   remaining layers ready. Record current evidence and remaining blockers
+   on the linked issue; use the handover procedure if validation is blocked.
+
+This sequencing also applies to issue-scoped multi-PR delivery already in
+progress. A rolling main-targeted fallback still requires a fresh verified
+candidate after each owner merge; do not bypass that dependency.
+
 ## Restacking, retargeting, and conflicts
 
 Use `gh stack` instead of manual force-pushes:
