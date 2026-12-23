@@ -95,22 +95,7 @@ func Run(ctx context.Context, opts Options) int {
 	}
 
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", cfg.SubscriptionID))
-	opts.Log.Step("Groups in subscription:")
-	result := opts.Az.Capture(ctx, az.AZ("group", "list", "--query", "[].name", "-o", "tsv"), true)
-	if result.ExitCode != 0 {
-		opts.Log.Warn("Could not list resource groups in subscription.")
-	} else {
-		listed := 0
-		for _, line := range strings.Split(strings.ReplaceAll(result.Stdout, "\r\n", "\n"), "\n") {
-			if name := strings.TrimSpace(line); name != "" {
-				opts.Log.Info("  " + name)
-				listed++
-			}
-		}
-		if listed == 0 {
-			opts.Log.Info("  (none)")
-		}
-	}
+	opts.logSubscriptionGroups(ctx)
 
 	envExisted, code := deleteEnvironmentGroup(ctx, &opts)
 	if code != 0 {
@@ -126,6 +111,34 @@ func Run(ctx context.Context, opts Options) int {
 			" kept (pass --shared to delete it too).")
 	}
 	return 0
+}
+
+func (o *Options) logSubscriptionGroups(ctx context.Context) {
+	o.Log.Step("Groups in subscription:")
+	result := o.Az.Capture(ctx, az.AZ("group", "list", "--query", "[].name", "-o", "tsv"), true)
+	if result.ExitCode != 0 {
+		o.Log.Warn("Could not list resource groups in subscription.")
+		return
+	}
+	names := splitNonEmptyLines(result.Stdout)
+	if len(names) == 0 {
+		o.Log.Info("  (none)")
+		return
+	}
+	for _, name := range names {
+		o.Log.Info("  " + name)
+	}
+}
+
+func splitNonEmptyLines(output string) []string {
+	normalized := strings.ReplaceAll(output, "\r\n", "\n")
+	var names []string
+	for _, line := range strings.Split(normalized, "\n") {
+		if name := strings.TrimSpace(line); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func (o *Options) prepare() {

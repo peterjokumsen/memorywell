@@ -69,38 +69,10 @@ func ProvisionEnv(ctx context.Context, opts Options) int {
 		opts.ensureView(ctx, "env")
 	}
 	opts.runAzAccountSet(ctx)
-
-	rc := ProvisionFoundation(ctx, opts)
-	if rc != 0 {
-		opts.failPhase(phaseFoundation, rc, "foundation deployment failed")
-	} else {
-		for _, sub := range envSubsteps(opts) {
-			if !sub.applies {
-				continue
-			}
-			subOpts := opts
-			subOpts.requirePublisher = sub.requiresPublisher
-			rc = sub.fn(ctx, subOpts)
-			if rc != 0 {
-				opts.failPhase(phaseIDForSubstep(sub.name), rc, "deployment failed")
-				break
-			}
-		}
+	rc := provisionEnvironmentPhases(ctx, opts)
+	if rc == 0 {
+		rc = validateProvisionedResources(ctx, opts)
 	}
-
-	if rc == 0 && validationEnabled(opts) {
-		opts.beginPhase(phaseValidation, "")
-		opts.startOperation(phaseValidation, "", opValidateResources, "Inspect deployed resources")
-		if verifyRC := opts.Validator.Resources(ctx); verifyRC != 0 {
-			rc = verifyRC
-			opts.failOperation(phaseValidation, "", opValidateResources, "resource validation failed")
-			opts.failPhase(phaseValidation, rc, "resource validation failed")
-		} else {
-			opts.succeedOperation(phaseValidation, "", opValidateResources, "all checks passed")
-			opts.completePhase(phaseValidation, "")
-		}
-	}
-
 	if rc == 0 {
 		opts.Log.Detail("Provisioning complete. Outputs: " + opts.Config.OutputsPath())
 	}
@@ -108,6 +80,42 @@ func ProvisionEnv(ctx context.Context, opts Options) int {
 		opts.finishView(rc)
 	}
 	return rc
+}
+
+func provisionEnvironmentPhases(ctx context.Context, opts Options) int {
+	rc := ProvisionFoundation(ctx, opts)
+	if rc != 0 {
+		opts.failPhase(phaseFoundation, rc, "foundation deployment failed")
+		return rc
+	}
+	for _, sub := range envSubsteps(opts) {
+		if !sub.applies {
+			continue
+		}
+		subOpts := opts
+		subOpts.requirePublisher = sub.requiresPublisher
+		if rc = sub.fn(ctx, subOpts); rc != 0 {
+			opts.failPhase(phaseIDForSubstep(sub.name), rc, "deployment failed")
+			return rc
+		}
+	}
+	return 0
+}
+
+func validateProvisionedResources(ctx context.Context, opts Options) int {
+	if !validationEnabled(opts) {
+		return 0
+	}
+	opts.beginPhase(phaseValidation, "")
+	opts.startOperation(phaseValidation, "", opValidateResources, "Inspect deployed resources")
+	if rc := opts.Validator.Resources(ctx); rc != 0 {
+		opts.failOperation(phaseValidation, "", opValidateResources, "resource validation failed")
+		opts.failPhase(phaseValidation, rc, "resource validation failed")
+		return rc
+	}
+	opts.succeedOperation(phaseValidation, "", opValidateResources, "all checks passed")
+	opts.completePhase(phaseValidation, "")
+	return 0
 }
 
 func validateEnvArgs(opts Options) int {

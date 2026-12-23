@@ -2,6 +2,8 @@ package log
 
 import "regexp"
 
+const redactedAssignment = "${1}***"
+
 // redactors applies conservative secret scrubbing to text destined for the
 // terminal, CI output, persistent run logs, and copyable diagnostic hints.
 var redactors = []struct {
@@ -16,7 +18,7 @@ var redactors = []struct {
 	{
 		// Connection strings may contain several semicolon-separated values.
 		regexp.MustCompile(`(?i)(connection[_ -]?string\s*[:=]\s*)("[^"]*"|'[^']*'|[^\r\n,}]+)`),
-		"${1}***",
+		redactedAssignment,
 	},
 	{
 		// Credentials embedded in URLs.
@@ -29,12 +31,12 @@ var redactors = []struct {
 	},
 	{
 		regexp.MustCompile(`(?i)(authorization\s*[:=]\s*)(basic|bearer)?\s*[^\s"']+`),
-		"${1}***",
+		redactedAssignment,
 	},
 	{
 		// Azure SAS query parameters.
 		regexp.MustCompile(`(?i)([?&](?:sig|signature|sas|skoid|sktid|skt|ske|sks|skv|code)=)[^&\s"']+`),
-		"${1}***",
+		redactedAssignment,
 	},
 	{
 		// Quoted JSON-style sensitive fields.

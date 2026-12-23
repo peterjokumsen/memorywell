@@ -11,6 +11,8 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const defaultFailureReason = "deployment failed"
+
 // AdditionalInfo describes one ARM additionalInfo entry.
 type AdditionalInfo struct {
 	Type string
@@ -68,50 +70,65 @@ func (d *DeploymentDiagnostic) RootErrors() []RootError {
 	if d == nil {
 		return nil
 	}
-	var roots, fallbacks []RootError
-	seen := map[string]bool{}
-	add := func(dst *[]RootError, root RootError) {
-		key := strings.ToLower(root.Code) + "\x00" + root.Message + "\x00" + root.Resource + "\x00" + root.ResourceType
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		*dst = append(*dst, root)
-	}
-	var walk func(e ARMError, ancestors []ARMError)
-	walk = func(e ARMError, ancestors []ARMError) {
-		if len(e.Details) > 0 {
-			next := append(append([]ARMError{}, ancestors...), e)
-			rootsBefore, fallbacksBefore := len(roots), len(fallbacks)
-			for _, child := range e.Details {
-				walk(child, next)
-			}
-			// A non-generic parent whose children only produced generic
-			// wrappers is itself the most specific available cause.
-			if !failure.IsGenericCode(e.Code) && len(roots) == rootsBefore && len(fallbacks) > fallbacksBefore {
-				add(&roots, toRootError(e, ancestors))
-			}
-			return
-		}
-		if strings.TrimSpace(e.Code) == "" && strings.TrimSpace(e.Message) == "" {
-			return
-		}
-		root := toRootError(e, ancestors)
-		if failure.IsGenericCode(root.Code) {
-			add(&fallbacks, root)
-		} else {
-			add(&roots, root)
-		}
-	}
+	collector := &rootErrorCollector{seen: map[string]bool{}}
 	for _, err := range d.Errors {
-		walk(err, nil)
+		collector.walk(err, nil)
 	}
-	if len(roots) > 0 {
-		return roots
+	if len(collector.roots) > 0 {
+		return collector.roots
 	}
-	if len(fallbacks) > 0 {
-		return fallbacks
+	if len(collector.fallbacks) > 0 {
+		return collector.fallbacks
 	}
+	return fallbackRootErrors(d)
+}
+
+type rootErrorCollector struct {
+	roots     []RootError
+	fallbacks []RootError
+	seen      map[string]bool
+}
+
+func (c *rootErrorCollector) walk(e ARMError, ancestors []ARMError) {
+	if len(e.Details) > 0 {
+		next := append(append([]ARMError{}, ancestors...), e)
+		c.walkDetails(e, next)
+		return
+	}
+	if strings.TrimSpace(e.Code) == "" && strings.TrimSpace(e.Message) == "" {
+		return
+	}
+	root := toRootError(e, ancestors)
+	if failure.IsGenericCode(root.Code) {
+		c.add(&c.fallbacks, root)
+		return
+	}
+	c.add(&c.roots, root)
+}
+
+func (c *rootErrorCollector) walkDetails(e ARMError, ancestors []ARMError) {
+	rootsBefore, fallbacksBefore := len(c.roots), len(c.fallbacks)
+	for _, child := range e.Details {
+		c.walk(child, ancestors)
+	}
+	// A non-generic parent whose children only produced generic wrappers is
+	// itself the most specific available cause.
+	if failure.IsGenericCode(e.Code) || len(c.roots) != rootsBefore || len(c.fallbacks) == fallbacksBefore {
+		return
+	}
+	c.add(&c.roots, toRootError(e, ancestors))
+}
+
+func (c *rootErrorCollector) add(dst *[]RootError, root RootError) {
+	key := strings.ToLower(root.Code) + "\x00" + root.Message + "\x00" + root.Resource + "\x00" + root.ResourceType
+	if c.seen[key] {
+		return
+	}
+	c.seen[key] = true
+	*dst = append(*dst, root)
+}
+
+func fallbackRootErrors(d *DeploymentDiagnostic) []RootError {
 	lines := sanitizedFallbackLines(d.Raw)
 	message := strings.Join(lines, " ")
 	if message == "" {
@@ -134,44 +151,61 @@ func toRootError(e ARMError, ancestors []ARMError) RootError {
 	if root.Status == "" {
 		root.Status = failure.DefaultStatus(root.Code)
 	}
-	if root.Resource == "" && strings.EqualFold(root.Code, "ServerIsBusy") {
-		if m := serverNameRE.FindStringSubmatch(root.Message); len(m) == 2 {
-			root.Resource = m[1]
-		}
-	}
+	fillServerBusyResource(&root)
 	if root.Resource == "" || root.ResourceType == "" {
-		candidates := []string{e.Target}
-		for i := len(ancestors) - 1; i >= 0; i-- {
-			candidates = append(candidates, ancestors[i].Target)
-		}
-		fallbackName, fallbackType := "", ""
-		for _, target := range candidates {
-			name, typ := providerResourceFromTarget(target)
-			if name == "" {
-				continue
-			}
-			if strings.EqualFold(typ, "Microsoft.Resources/deployments") {
-				if fallbackName == "" {
-					fallbackName, fallbackType = name, typ
-				}
-				continue
-			}
-			if root.Resource == "" {
-				root.Resource = name
-			}
-			if root.ResourceType == "" {
-				root.ResourceType = typ
-			}
-			break
-		}
-		if root.Resource == "" && fallbackName != "" {
-			root.Resource = fallbackName
-			if root.ResourceType == "" {
-				root.ResourceType = fallbackType
-			}
-		}
+		fillRootResourceFromTargets(&root, e, ancestors)
 	}
 	return root
+}
+
+func fillServerBusyResource(root *RootError) {
+	if root.Resource != "" || !strings.EqualFold(root.Code, "ServerIsBusy") {
+		return
+	}
+	if m := serverNameRE.FindStringSubmatch(root.Message); len(m) == 2 {
+		root.Resource = m[1]
+	}
+}
+
+func fillRootResourceFromTargets(root *RootError, e ARMError, ancestors []ARMError) {
+	name, resourceType, fallbackName, fallbackType := resolveTargetResource(targetCandidates(e, ancestors))
+	if root.Resource == "" {
+		root.Resource = name
+	}
+	if root.ResourceType == "" {
+		root.ResourceType = resourceType
+	}
+	if root.Resource == "" && fallbackName != "" {
+		root.Resource = fallbackName
+		if root.ResourceType == "" {
+			root.ResourceType = fallbackType
+		}
+	}
+}
+
+func targetCandidates(e ARMError, ancestors []ARMError) []string {
+	candidates := []string{e.Target}
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		candidates = append(candidates, ancestors[i].Target)
+	}
+	return candidates
+}
+
+func resolveTargetResource(candidates []string) (name, resourceType, fallbackName, fallbackType string) {
+	for _, target := range candidates {
+		candidateName, candidateType := providerResourceFromTarget(target)
+		if candidateName == "" {
+			continue
+		}
+		if strings.EqualFold(candidateType, "Microsoft.Resources/deployments") {
+			if fallbackName == "" {
+				fallbackName, fallbackType = candidateName, candidateType
+			}
+			continue
+		}
+		return candidateName, candidateType, fallbackName, fallbackType
+	}
+	return "", "", fallbackName, fallbackType
 }
 
 var serverNameRE = regexp.MustCompile(`(?i)server\s+['"]([^'"]+)['"]`)
@@ -207,11 +241,11 @@ func (d *DeploymentDiagnostic) Primary() *ARMError {
 // FailureReason returns a concise classification for summaries.
 func (d *DeploymentDiagnostic) FailureReason() string {
 	if d == nil {
-		return "deployment failed"
+		return defaultFailureReason
 	}
 	roots := d.RootErrors()
 	if len(roots) == 0 {
-		return "deployment failed"
+		return defaultFailureReason
 	}
 	root := roots[0]
 	text := strings.ToLower(root.Code + " " + root.Message)
@@ -244,7 +278,7 @@ func (d *DeploymentDiagnostic) FailureReason() string {
 	case failure.CategoryNetwork:
 		return "network connectivity failure"
 	default:
-		return "deployment failed"
+		return defaultFailureReason
 	}
 }
 
@@ -264,48 +298,7 @@ func (d *DeploymentDiagnostic) Lines() []string {
 		lines = append(lines, line)
 	}
 	for _, err := range d.Errors {
-		emit := func(e ARMError, prefix string) {}
-		emit = func(e ARMError, prefix string) {
-			msg := cleanARMMessage(e.Code, e.Message)
-			code := e.Code
-			if code == "" {
-				code = "Error"
-			}
-			if msg != "" {
-				add(fmt.Sprintf("%s%s: %s", prefix, code, msg))
-			} else {
-				add(fmt.Sprintf("%s%s", prefix, code))
-			}
-			if e.ResourceType != "" {
-				add(fmt.Sprintf("%sResource type: %s", prefix, e.ResourceType))
-			}
-			if e.ResourceName != "" {
-				add(fmt.Sprintf("%sResource name: %s", prefix, e.ResourceName))
-			}
-			if e.Path != "" || e.Line > 0 || e.Column > 0 {
-				location := e.Path
-				if location == "" {
-					location = "<template>"
-				}
-				if e.Line > 0 || e.Column > 0 {
-					location += fmt.Sprintf(" (line %d, column %d)", e.Line, e.Column)
-				}
-				add(fmt.Sprintf("%sTemplate path: %s", prefix, location))
-			}
-			if e.Target != "" {
-				add(fmt.Sprintf("%sTarget: %s", prefix, e.Target))
-			}
-			if e.CorrelationID != "" {
-				add(fmt.Sprintf("%sCorrelation ID: %s", prefix, e.CorrelationID))
-			}
-			if e.DeploymentID != "" {
-				add(fmt.Sprintf("%sDeployment ID: %s", prefix, e.DeploymentID))
-			}
-			for _, detail := range e.Details {
-				emit(detail, prefix+"  ")
-			}
-		}
-		emit(err, "")
+		appendARMErrorLines(add, err, "")
 	}
 	for _, note := range d.Notes {
 		add(note)
@@ -321,6 +314,61 @@ func (d *DeploymentDiagnostic) Lines() []string {
 	return lines
 }
 
+func appendARMErrorLines(add func(string), e ARMError, prefix string) {
+	code := e.Code
+	if code == "" {
+		code = "Error"
+	}
+	if msg := cleanARMMessage(e.Code, e.Message); msg != "" {
+		add(fmt.Sprintf("%s%s: %s", prefix, code, msg))
+	} else {
+		add(fmt.Sprintf("%s%s", prefix, code))
+	}
+	for _, line := range armErrorDetailLines(e) {
+		add(prefix + line)
+	}
+	for _, detail := range e.Details {
+		appendARMErrorLines(add, detail, prefix+"  ")
+	}
+}
+
+func armErrorDetailLines(e ARMError) []string {
+	var lines []string
+	if e.ResourceType != "" {
+		lines = append(lines, "Resource type: "+e.ResourceType)
+	}
+	if e.ResourceName != "" {
+		lines = append(lines, "Resource name: "+e.ResourceName)
+	}
+	if location := armTemplateLocation(e); location != "" {
+		lines = append(lines, "Template path: "+location)
+	}
+	if e.Target != "" {
+		lines = append(lines, "Target: "+e.Target)
+	}
+	if e.CorrelationID != "" {
+		lines = append(lines, "Correlation ID: "+e.CorrelationID)
+	}
+	if e.DeploymentID != "" {
+		lines = append(lines, "Deployment ID: "+e.DeploymentID)
+	}
+	return lines
+}
+
+func armTemplateLocation(e ARMError) string {
+	if e.Path == "" && e.Line == 0 && e.Column == 0 {
+		return ""
+	}
+	location := e.Path
+	if location == "" {
+		location = "<template>"
+	}
+	if e.Line > 0 || e.Column > 0 {
+		location += fmt.Sprintf(" (line %d, column %d)", e.Line, e.Column)
+	}
+	return location
+}
+
 // ParseDeploymentDiagnostic extracts structured ARM errors from command output
 // (including ERROR:-prefixed JSON) and falls back to sanitized stderr/text.
 func ParseDeploymentDiagnostic(output string, exitCode int) *DeploymentDiagnostic {
@@ -330,26 +378,18 @@ func ParseDeploymentDiagnostic(output string, exitCode int) *DeploymentDiagnosti
 		parseObjectErrors(object, &diag.Errors, 0)
 	}
 	diag.Errors = dedupeARMErrors(diag.Errors)
-	if primary := diag.Primary(); primary != nil && (primary.Code == "InvalidTemplate" || strings.Contains(primary.Message, "Deployment template validation failed")) {
-		// Extract resource/template context from the template validation text.
-		if primary.ResourceType == "" {
-			if m := templateTypeRE.FindStringSubmatch(primary.Message); len(m) == 2 {
-				primary.ResourceType = m[1]
-			}
-		}
-		if primary.Path == "" {
-			if m := templateResourceRE.FindStringSubmatch(primary.Message); len(m) == 2 {
-				primary.Path = m[1]
-			}
-		}
-		if primary.Line == 0 || primary.Column == 0 {
-			if m := templateLineRE.FindStringSubmatch(primary.Message); len(m) == 3 {
-				primary.Line, _ = strconv.Atoi(m[1])
-				primary.Column, _ = strconv.Atoi(m[2])
-			}
-		}
-	}
+	applyPrimaryTemplateContext(diag.Primary())
 	return diag
+}
+
+func applyPrimaryTemplateContext(primary *ARMError) {
+	if primary == nil {
+		return
+	}
+	if primary.Code != "InvalidTemplate" && !strings.Contains(primary.Message, "Deployment template validation failed") {
+		return
+	}
+	applyTemplateMessageContext(primary)
 }
 
 var (
@@ -453,35 +493,21 @@ func parseObjectErrors(value any, out *[]ARMError, depth int) {
 	if depth > 16 {
 		return
 	}
-	mapping, ok := value.(map[string]any)
-	if !ok {
-		if list, ok := value.([]any); ok {
-			for _, item := range list {
-				parseObjectErrors(item, out, depth+1)
-			}
-		}
-		return
-	}
-	hadErrorObject := false
-	if nested, ok := lookup(mapping, "error"); ok {
-		switch nested.(type) {
-		case map[string]any, []any:
-			parseObjectErrors(nested, out, depth+1)
-			hadErrorObject = true
+	switch typed := value.(type) {
+	case map[string]any:
+		parseObjectErrorMap(typed, out, depth)
+	case []any:
+		for _, item := range typed {
+			parseObjectErrors(item, out, depth+1)
 		}
 	}
-	if props, ok := lookup(mapping, "properties"); ok {
-		if propMap, ok := props.(map[string]any); ok {
-			if _, hasErr := lookup(propMap, "error"); hasErr {
-				parseObjectErrors(props, out, depth+1)
-			} else if hasOperationStatus(propMap) {
-				*out = append(*out, parseOperationError(propMap))
-			}
-		}
-	}
+}
+
+func parseObjectErrorMap(mapping map[string]any, out *[]ARMError, depth int) {
+	hadErrorObject := parseErrorMember(mapping, out, depth)
+	parsePropertiesMember(mapping, out, depth)
 	if hasARMFields(mapping) && !isOperationOnly(mapping) {
-		err := parseARMError(mapping, depth)
-		*out = append(*out, err)
+		*out = append(*out, parseARMError(mapping, depth))
 		return
 	}
 	if hasOperationStatus(mapping) && !hadErrorObject {
@@ -489,8 +515,55 @@ func parseObjectErrors(value any, out *[]ARMError, depth int) {
 	}
 }
 
+func parseErrorMember(mapping map[string]any, out *[]ARMError, depth int) bool {
+	nested, ok := lookup(mapping, "error")
+	if !ok {
+		return false
+	}
+	switch nested.(type) {
+	case map[string]any, []any:
+		parseObjectErrors(nested, out, depth+1)
+		return true
+	default:
+		return false
+	}
+}
+
+func parsePropertiesMember(mapping map[string]any, out *[]ARMError, depth int) {
+	props, ok := lookup(mapping, "properties")
+	if !ok {
+		return
+	}
+	propMap, ok := props.(map[string]any)
+	if !ok {
+		return
+	}
+	if _, hasErr := lookup(propMap, "error"); hasErr {
+		parseObjectErrors(props, out, depth+1)
+		return
+	}
+	if hasOperationStatus(propMap) {
+		*out = append(*out, parseOperationError(propMap))
+	}
+}
+
 func parseARMError(mapping map[string]any, depth int) ARMError {
-	err := ARMError{
+	err := baseARMError(mapping)
+	applyTargetResource(&err, mapping)
+	applyStatusMessageFallback(&err, mapping)
+	applyAdditionalInfoList(&err, mapping)
+	appendARMErrorDetails(&err, mapping, depth)
+	appendARMInnerErrors(&err, mapping, depth)
+	applyOperationStatusFallback(&err, mapping)
+	applyCorrelationFallback(&err)
+	applyStatusField(&err, mapping)
+	applyTemplateMessageContext(&err)
+	err.Message = cleanARMMessage(err.Code, err.Message)
+	return err
+}
+
+func baseARMError(mapping map[string]any) ARMError {
+	return ARMError{
 		Code:          stringField(mapping, "code"),
 		Message:       stringField(mapping, "message"),
 		Target:        stringField(mapping, "target"),
@@ -502,77 +575,117 @@ func parseARMError(mapping map[string]any, depth int) ARMError {
 		Line:          intField(mapping, "lineNumber"),
 		Column:        intField(mapping, "linePosition"),
 	}
-	if resource, ok := lookup(mapping, "targetResource"); ok {
-		if rm, ok := resource.(map[string]any); ok {
-			if value := firstString(rm, "resourceName", "name"); value != "" {
-				err.ResourceName = value
-			}
-			if value := firstString(rm, "resourceType", "type"); value != "" {
-				err.ResourceType = value
-			}
-		}
+}
+
+func applyTargetResource(err *ARMError, mapping map[string]any) {
+	resource, ok := lookup(mapping, "targetResource")
+	if !ok {
+		return
 	}
-	if value := firstString(mapping, "statusMessage", "statusCode"); value != "" && err.Message == "" {
+	rm, ok := resource.(map[string]any)
+	if !ok {
+		return
+	}
+	if value := firstString(rm, "resourceName", "name"); value != "" {
+		err.ResourceName = value
+	}
+	if value := firstString(rm, "resourceType", "type"); value != "" {
+		err.ResourceType = value
+	}
+}
+
+func applyStatusMessageFallback(err *ARMError, mapping map[string]any) {
+	if err.Message != "" {
+		return
+	}
+	if value := firstString(mapping, "statusMessage", "statusCode"); value != "" {
 		err.Message = value
 	}
-	if infoList, ok := lookup(mapping, "additionalInfo"); ok {
-		if list, ok := infoList.([]any); ok {
-			for _, item := range list {
-				im, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				ai := AdditionalInfo{Type: stringField(im, "type")}
-				if info, ok := lookup(im, "info"); ok {
-					if infoMap, ok := info.(map[string]any); ok {
-						ai.Info = infoMap
-					}
-				}
-				err.AdditionalInfo = append(err.AdditionalInfo, ai)
-				applyAdditionalInfo(&err, ai.Info)
+}
+
+func applyAdditionalInfoList(err *ARMError, mapping map[string]any) {
+	infoList, ok := lookup(mapping, "additionalInfo")
+	if !ok {
+		return
+	}
+	list, ok := infoList.([]any)
+	if !ok {
+		return
+	}
+	for _, item := range list {
+		im, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		ai := AdditionalInfo{Type: stringField(im, "type")}
+		if info, ok := lookup(im, "info"); ok {
+			if infoMap, ok := info.(map[string]any); ok {
+				ai.Info = infoMap
 			}
 		}
+		err.AdditionalInfo = append(err.AdditionalInfo, ai)
+		applyAdditionalInfo(err, ai.Info)
 	}
-	if details, ok := lookup(mapping, "details"); ok {
-		if list, ok := details.([]any); ok {
-			for _, item := range list {
-				if dm, ok := item.(map[string]any); ok {
-					if depth < 16 {
-						err.Details = append(err.Details, parseARMError(dm, depth+1))
-					}
-				}
-			}
+}
+
+func appendARMErrorDetails(err *ARMError, mapping map[string]any, depth int) {
+	details, ok := lookup(mapping, "details")
+	if !ok || depth >= 16 {
+		return
+	}
+	list, ok := details.([]any)
+	if !ok {
+		return
+	}
+	for _, item := range list {
+		if dm, ok := item.(map[string]any); ok {
+			err.Details = append(err.Details, parseARMError(dm, depth+1))
 		}
 	}
-	if depth < 16 {
-		for _, key := range []string{"innererror", "innerError", "inner_error"} {
-			if nested, ok := lookup(mapping, key); ok {
-				for _, inner := range parseNestedErrors(nested, depth+1) {
-					err.Details = append(err.Details, inner)
-				}
-			}
+}
+
+func appendARMInnerErrors(err *ARMError, mapping map[string]any, depth int) {
+	if depth >= 16 {
+		return
+	}
+	for _, key := range []string{"innererror", "innerError", "inner_error"} {
+		nested, ok := lookup(mapping, key)
+		if !ok {
+			continue
 		}
+		err.Details = append(err.Details, parseNestedErrors(nested, depth+1)...)
 	}
-	if err.Code == "" && err.Message == "" {
-		// Operation status entries may carry status/statusCode instead of error.
-		err.Code = firstString(mapping, "statusCode", "status", "provisioningState")
-		err.Message = firstString(mapping, "message", "statusMessage")
+}
+
+func applyOperationStatusFallback(err *ARMError, mapping map[string]any) {
+	if err.Code != "" || err.Message != "" {
+		return
 	}
-	if err.CorrelationID == "" {
-		if m := correlationIDRE.FindStringSubmatch(err.Message); len(m) == 2 {
-			err.CorrelationID = m[1]
-		}
+	// Operation status entries may carry status/statusCode instead of error.
+	err.Code = firstString(mapping, "statusCode", "status", "provisioningState")
+	err.Message = firstString(mapping, "message", "statusMessage")
+}
+
+func applyCorrelationFallback(err *ARMError) {
+	if err.CorrelationID != "" {
+		return
 	}
-	if status := firstString(mapping, "status", "statusCode"); status != "" && !strings.EqualFold(status, err.Code) {
-		switch strings.ToLower(status) {
-		case "failed", "succeeded", "running", "canceled", "cancelled", "pending":
-		default:
-			err.Status = status
-		}
+	if m := correlationIDRE.FindStringSubmatch(err.Message); len(m) == 2 {
+		err.CorrelationID = m[1]
 	}
-	applyTemplateMessageContext(&err)
-	err.Message = cleanARMMessage(err.Code, err.Message)
-	return err
+}
+
+func applyStatusField(err *ARMError, mapping map[string]any) {
+	status := firstString(mapping, "status", "statusCode")
+	if status == "" || strings.EqualFold(status, err.Code) {
+		return
+	}
+	switch strings.ToLower(status) {
+	case "failed", "succeeded", "running", "canceled", "cancelled", "pending":
+		return
+	default:
+		err.Status = status
+	}
 }
 
 func parseNestedErrors(value any, depth int) []ARMError {
@@ -663,49 +776,51 @@ func parseOperationError(mapping map[string]any) ARMError {
 
 func dedupeARMErrors(input []ARMError) []ARMError {
 	seen := map[string]*ARMError{}
-	var addDetail func(parent, child *ARMError)
-	addDetail = func(parent, child *ARMError) {
-		key := errKey(*child)
-		for i := range parent.Details {
-			if errKey(parent.Details[i]) == key {
-				for j := range child.Details {
-					addDetail(&parent.Details[i], &child.Details[j])
-				}
-				return
-			}
-		}
-		parent.Details = append(parent.Details, *child)
-	}
-	var clone func(ARMError) *ARMError
-	clone = func(err ARMError) *ARMError {
-		key := errKey(err)
-		if existing, ok := seen[key]; ok {
-			for i := range err.Details {
-				if child := clone(err.Details[i]); child != nil {
-					addDetail(existing, child)
-				}
-			}
-			return nil
-		}
-		copyErr := err
-		copyErr.Details = nil
-		node := &copyErr
-		seen[key] = node
-		for i := range err.Details {
-			if child := clone(err.Details[i]); child != nil {
-				addDetail(node, child)
-			}
-		}
-		return node
-	}
 	output := make([]ARMError, 0, len(input))
 	for _, err := range input {
-		if node := clone(err); node != nil {
+		if node := dedupeARMError(err, seen); node != nil {
 			output = append(output, *node)
 		}
 	}
 	return output
 }
+
+func dedupeARMError(err ARMError, seen map[string]*ARMError) *ARMError {
+	key := errKey(err)
+	if existing, ok := seen[key]; ok {
+		mergeARMErrorChildren(existing, err.Details, seen)
+		return nil
+	}
+	copyErr := err
+	copyErr.Details = nil
+	node := &copyErr
+	seen[key] = node
+	mergeARMErrorChildren(node, err.Details, seen)
+	return node
+}
+
+func mergeARMErrorChildren(parent *ARMError, details []ARMError, seen map[string]*ARMError) {
+	for i := range details {
+		if child := dedupeARMError(details[i], seen); child != nil {
+			addARMErrorDetail(parent, child)
+		}
+	}
+}
+
+func addARMErrorDetail(parent, child *ARMError) {
+	key := errKey(*child)
+	for i := range parent.Details {
+		if errKey(parent.Details[i]) != key {
+			continue
+		}
+		for j := range child.Details {
+			addARMErrorDetail(&parent.Details[i], &child.Details[j])
+		}
+		return
+	}
+	parent.Details = append(parent.Details, *child)
+}
+
 func errKey(err ARMError) string {
 	return err.Code + "\x00" + err.Message + "\x00" + err.ResourceType + "\x00" + err.ResourceName + "\x00" + err.Target
 }
@@ -772,16 +887,25 @@ func firstString(mapping map[string]any, keys ...string) string {
 			return value
 		}
 	}
-	if keys[0] == "correlationId" || keys[0] == "deploymentId" {
-		// additionalInfo sometimes stores identifiers nested.
-		for _, key := range keys {
-			if value, ok := lookup(mapping, key); ok {
-				if nested, ok := value.(map[string]any); ok {
-					if v := firstString(nested, "value", "name", "id"); v != "" {
-						return v
-					}
-				}
-			}
+	if len(keys) == 0 || (keys[0] != "correlationId" && keys[0] != "deploymentId") {
+		return ""
+	}
+	return nestedIdentifier(mapping, keys)
+}
+
+func nestedIdentifier(mapping map[string]any, keys []string) string {
+	// additionalInfo sometimes stores identifiers nested.
+	for _, key := range keys {
+		value, ok := lookup(mapping, key)
+		if !ok {
+			continue
+		}
+		nested, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		if v := firstString(nested, "value", "name", "id"); v != "" {
+			return v
 		}
 	}
 	return ""

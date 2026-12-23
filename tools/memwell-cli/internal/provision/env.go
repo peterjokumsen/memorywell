@@ -22,6 +22,12 @@ const (
 	paramKeyVaultPrivateDnsZoneID = "foundation.keyVaultPrivateDnsZoneId"
 )
 
+const (
+	cacheHitReason       = "cache-hit"
+	whatIfCompleteDetail = "What-if analysis completed"
+	missingDepsReason    = "missing dependent outputs"
+)
+
 // ensureResourceGroup reports the group state and creates it when absent.
 func (o *Options) ensureResourceGroup(ctx context.Context) (string, int) {
 	cfg := o.Config
@@ -137,8 +143,8 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	opts.declareOperation(phaseFoundation, "", opCheckResourceGroup, "Check foundation resource group")
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:foundation", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "foundation", opts.saveFoundationOutputs) {
-		opts.skipOperation(phaseFoundation, "", opCheckResourceGroup, "cache-hit")
-		opts.skipPhase(phaseFoundation, "cache-hit")
+		opts.skipOperation(phaseFoundation, "", opCheckResourceGroup, cacheHitReason)
+		opts.skipPhase(phaseFoundation, cacheHitReason)
 		return 0
 	}
 	opts.startOperation(phaseFoundation, "", opCheckResourceGroup, "Check foundation resource group")
@@ -149,7 +155,7 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	}
 	detail := ""
 	if opts.Action == actionWhatIf {
-		detail = "What-if analysis completed"
+		detail = whatIfCompleteDetail
 	}
 	opts.completePhase(phaseFoundation, detail)
 	return 0
@@ -224,8 +230,8 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.declareOperation(phaseDatabases, "", opPrepare, "Validate database prerequisites")
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:databases", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "databases", opts.saveDatabasesOutputs) {
-		opts.skipOperation(phaseDatabases, "", opPrepare, "cache-hit")
-		opts.skipPhase(phaseDatabases, "cache-hit")
+		opts.skipOperation(phaseDatabases, "", opPrepare, cacheHitReason)
+		opts.skipPhase(phaseDatabases, cacheHitReason)
 		return 0
 	}
 	opts.startOperation(phaseDatabases, "", opPrepare, "Validate database prerequisites")
@@ -236,7 +242,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	}
 	detail := ""
 	if opts.Action == actionWhatIf {
-		detail = "What-if analysis completed"
+		detail = whatIfCompleteDetail
 	}
 	opts.completePhase(phaseDatabases, detail)
 	return 0
@@ -247,98 +253,134 @@ func provisionDatabasesWork(ctx context.Context, opts Options, fingerprint strin
 	opts.Log.Step("Provisioning databases...")
 	depName := opts.deploymentName(ctx) + "-databases"
 	outputs := opts.loadOutputs()
-	if opts.Action == actionWhatIf {
-		if missing := opts.missingWhatIfOutputs(outputs, []string{
-			outputFoundationIdentityPrincipalID,
-			paramPrivateEndpointsSubnetID,
-			paramCosmosPrivateDnsZoneID,
-		}); len(missing) > 0 {
-			opts.failOperation(phaseDatabases, "", opPrepare, "missing dependent outputs")
-			return opts.reportMissingDependencies(missing)
-		}
+	if rc := opts.validateDatabasesWhatIf(outputs); rc != 0 {
+		return rc
 	}
-	fid := outputs.GetString(outputFoundationIdentityPrincipalID)
-
-	if err := cfg.ValidateCosmos(); err != nil {
-		opts.Log.Error(err.Error())
-		opts.failOperation(phaseDatabases, "", opPrepare, "invalid Cosmos configuration")
-		return 1
-	}
-	if cfg.EnablePostgres && strings.TrimSpace(cfg.PostgresAdminPassword) == "" {
-		opts.Log.Error("POSTGRES_ADMIN_PASSWORD is required when ENABLE_POSTGRES=true.")
-		opts.failOperation(phaseDatabases, "", opPrepare, "missing Postgres admin password")
-		return 1
+	if rc := opts.validateDatabasesConfig(cfg); rc != 0 {
+		return rc
 	}
 	opts.runAzAccountSet(ctx)
 	opts.succeedOperation(phaseDatabases, "", opPrepare, "configuration valid")
 
-	opts.declareOperation(phaseDatabases, "", opResolveClientIP, "Resolve client IP")
-	clientIP := ""
-	postgresPrivate := opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false) &&
-		strings.TrimSpace(outputs.GetString(paramPrivateEndpointsSubnetID)) != "" &&
-		strings.TrimSpace(outputs.GetString(paramPostgresPrivateDnsZoneID)) != ""
-	if !cfg.EnablePostgres {
-		opts.skipOperation(phaseDatabases, "", opResolveClientIP, "Postgres disabled")
-	} else {
-		opts.startOperation(phaseDatabases, "", opResolveClientIP, "Resolve client IP")
-		clientIP = opts.curlClientIP(ctx)
-		if clientIP == "" {
-			if postgresPrivate {
-				opts.warnOperation(phaseDatabases, "", opResolveClientIP, "client IP unavailable; private endpoint does not need a firewall rule")
-			} else {
-				opts.failOperation(phaseDatabases, "", opResolveClientIP, "client IP unavailable for Postgres firewall rule")
-				opts.Log.Error("Could not determine a public client IP for Postgres; set CLIENT_IP, enable the Postgres private endpoint, or leave ENABLE_POSTGRES=false.")
-				return 1
-			}
-		} else {
-			opts.succeedOperation(phaseDatabases, "", opResolveClientIP, "client IP resolved")
-		}
-	}
-
-	opts.startOperation(phaseDatabases, "", opDeploy, "Deploy databases.bicep")
-	rc := opts.withDeploymentProgress(phaseDatabases, opDeploy, func() int {
-		return opts.runDatabasesDeployment(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "databases.bicep",
-			"keyVaultName="+cfg.VaultName,
-			"cosmosAccountName="+cfg.CosmosAccountName,
-			paramCosmosDatabase+cfg.CosmosDatabase,
-			"cosmosMode="+cfg.CosmosMode,
-			fmt.Sprintf("enableFreeTier=%t", cfg.CosmosFreeTier),
-			fmt.Sprintf("cosmosSharedThroughput=%d", cfg.CosmosSharedThroughput),
-			fmt.Sprintf("enablePostgres=%t", cfg.EnablePostgres),
-			"postgresKeyName="+opts.postgresKeyName(),
-			"postgresClientIp="+clientIP,
-			"postgresAdministratorPassword="+cfg.PostgresAdminPassword,
-			"developerPrincipalObjectId="+cfg.DeveloperObjectID,
-			fmt.Sprintf("identityPrincipalIds=['%s']", fid),
-			"privateEndpointsSubnetId="+outputs.GetString(paramPrivateEndpointsSubnetID),
-			"cosmosPrivateDnsZoneId="+outputs.GetString(paramCosmosPrivateDnsZoneID),
-			"postgresPrivateDnsZoneId="+outputs.GetString(paramPostgresPrivateDnsZoneID),
-			"keyVaultPrivateDnsZoneId="+outputs.GetString(paramKeyVaultPrivateDnsZoneID),
-			fmt.Sprintf("disableCosmosPublicNetworkAccess=%t", opts.envBool("DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS", true)),
-			fmt.Sprintf("enablePostgresPrivateEndpoint=%t", opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)),
-			fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", opts.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)),
-		)...)
-	})
+	clientIP, rc := opts.resolveDatabaseClientIP(ctx, cfg, outputs)
 	if rc != 0 {
 		return rc
 	}
-	if opts.Action == actionWhatIf {
-		if !opts.promptWhatIf() {
-			return 1
-		}
-		opts.Log.Detail("Databases what-if completed.")
+	if rc := opts.deployDatabases(ctx, depName, outputs, clientIP); rc != 0 {
+		return rc
+	}
+	return opts.finishDatabasesWork(ctx, depName, fingerprint)
+}
+
+func (o *Options) validateDatabasesWhatIf(outputs *config.Outputs) int {
+	if o.Action != actionWhatIf {
 		return 0
 	}
+	missing := o.missingWhatIfOutputs(outputs, []string{
+		outputFoundationIdentityPrincipalID,
+		paramPrivateEndpointsSubnetID,
+		paramCosmosPrivateDnsZoneID,
+	})
+	if len(missing) == 0 {
+		return 0
+	}
+	o.failOperation(phaseDatabases, "", opPrepare, missingDepsReason)
+	return o.reportMissingDependencies(missing)
+}
 
-	opts.startOperation(phaseDatabases, "", opSaveOutputs, "Save database outputs")
-	if opts.saveDatabasesOutputs(ctx, depName, false) != 0 {
-		opts.failOperation(phaseDatabases, "", opSaveOutputs, "saving database outputs failed")
+func (o *Options) validateDatabasesConfig(cfg config.Config) int {
+	if err := cfg.ValidateCosmos(); err != nil {
+		o.Log.Error(err.Error())
+		o.failOperation(phaseDatabases, "", opPrepare, "invalid Cosmos configuration")
 		return 1
 	}
-	opts.succeedOperation(phaseDatabases, "", opSaveOutputs, "")
-	opts.Log.Detail("Databases provisioned.")
-	if opts.Action == "create" {
-		opts.recordSuccess("env:databases", fingerprint)
+	if !cfg.EnablePostgres || strings.TrimSpace(cfg.PostgresAdminPassword) != "" {
+		return 0
+	}
+	o.Log.Error("POSTGRES_ADMIN_PASSWORD is required when ENABLE_POSTGRES=true.")
+	o.failOperation(phaseDatabases, "", opPrepare, "missing Postgres admin password")
+	return 1
+}
+
+func (o *Options) resolveDatabaseClientIP(ctx context.Context, cfg config.Config, outputs *config.Outputs) (string, int) {
+	const operationDescription = "Resolve client IP"
+	o.declareOperation(phaseDatabases, "", opResolveClientIP, operationDescription)
+	if !cfg.EnablePostgres {
+		o.skipOperation(phaseDatabases, "", opResolveClientIP, "Postgres disabled")
+		return "", 0
+	}
+	o.startOperation(phaseDatabases, "", opResolveClientIP, operationDescription)
+	clientIP := o.curlClientIP(ctx)
+	if clientIP != "" {
+		o.succeedOperation(phaseDatabases, "", opResolveClientIP, "client IP resolved")
+		return clientIP, 0
+	}
+	if postgresUsesPrivateNetworking(o, outputs) {
+		o.warnOperation(phaseDatabases, "", opResolveClientIP, "client IP unavailable; private endpoint does not need a firewall rule")
+		return "", 0
+	}
+	o.failOperation(phaseDatabases, "", opResolveClientIP, "client IP unavailable for Postgres firewall rule")
+	o.Log.Error("Could not determine a public client IP for Postgres; set CLIENT_IP, enable the Postgres private endpoint, or leave ENABLE_POSTGRES=false.")
+	return "", 1
+}
+
+func postgresUsesPrivateNetworking(opts *Options, outputs *config.Outputs) bool {
+	return opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false) &&
+		strings.TrimSpace(outputs.GetString(paramPrivateEndpointsSubnetID)) != "" &&
+		strings.TrimSpace(outputs.GetString(paramPostgresPrivateDnsZoneID)) != ""
+}
+
+func (o *Options) deployDatabases(ctx context.Context, depName string, outputs *config.Outputs, clientIP string) int {
+	cfg := o.Config
+	fid := outputs.GetString(outputFoundationIdentityPrincipalID)
+	o.startOperation(phaseDatabases, "", opDeploy, "Deploy databases.bicep")
+	return o.withDeploymentProgress(phaseDatabases, opDeploy, func() int {
+		return o.runDatabasesDeployment(ctx, cfg.RGName, depName, o.databasesDeploymentArgs(depName, outputs, fid, clientIP)...)
+	})
+}
+
+func (o *Options) databasesDeploymentArgs(depName string, outputs *config.Outputs, fid, clientIP string) []string {
+	cfg := o.Config
+	return o.deploymentArgs(depName, "databases.bicep",
+		"keyVaultName="+cfg.VaultName,
+		"cosmosAccountName="+cfg.CosmosAccountName,
+		paramCosmosDatabase+cfg.CosmosDatabase,
+		"cosmosMode="+cfg.CosmosMode,
+		fmt.Sprintf("enableFreeTier=%t", cfg.CosmosFreeTier),
+		fmt.Sprintf("cosmosSharedThroughput=%d", cfg.CosmosSharedThroughput),
+		fmt.Sprintf("enablePostgres=%t", cfg.EnablePostgres),
+		"postgresKeyName="+o.postgresKeyName(),
+		"postgresClientIp="+clientIP,
+		"postgresAdministratorPassword="+cfg.PostgresAdminPassword,
+		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
+		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
+		"privateEndpointsSubnetId="+outputs.GetString(paramPrivateEndpointsSubnetID),
+		"cosmosPrivateDnsZoneId="+outputs.GetString(paramCosmosPrivateDnsZoneID),
+		"postgresPrivateDnsZoneId="+outputs.GetString(paramPostgresPrivateDnsZoneID),
+		"keyVaultPrivateDnsZoneId="+outputs.GetString(paramKeyVaultPrivateDnsZoneID),
+		fmt.Sprintf("disableCosmosPublicNetworkAccess=%t", o.envBool("DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS", true)),
+		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", o.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)),
+		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", o.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)),
+	)
+}
+
+func (o *Options) finishDatabasesWork(ctx context.Context, depName, fingerprint string) int {
+	if o.Action == actionWhatIf {
+		if !o.promptWhatIf() {
+			return 1
+		}
+		o.Log.Detail("Databases what-if completed.")
+		return 0
+	}
+	o.startOperation(phaseDatabases, "", opSaveOutputs, "Save database outputs")
+	if o.saveDatabasesOutputs(ctx, depName, false) != 0 {
+		o.failOperation(phaseDatabases, "", opSaveOutputs, "saving database outputs failed")
+		return 1
+	}
+	o.succeedOperation(phaseDatabases, "", opSaveOutputs, "")
+	o.Log.Detail("Databases provisioned.")
+	if o.Action == "create" {
+		o.recordSuccess("env:databases", fingerprint)
 	}
 	return 0
 }
@@ -356,62 +398,86 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	)
 	opts.beginPhase(phaseFunctions, "")
 	opts.declareOperation(phaseFunctions, "", opPrepare, "Prepare functions deployment")
-	bicepCacheHit := false
-	if opts.Action == "create" && opts.shouldSkip(ctx, "env:functions", fingerprint) &&
-		opts.refreshCachedOutputs(ctx, "functions", opts.saveFunctionsOutputs) {
-		opts.skipOperation(phaseFunctions, "", opPrepare, "cache-hit")
-		bicepCacheHit = true
-		if opts.BicepOnly {
-			opts.skipPhase(phaseFunctions, "cache-hit")
-			return 0
-		}
+	bicepCacheHit, finished := opts.handleFunctionsCache(ctx, fingerprint)
+	if finished {
+		return 0
 	}
 	if !bicepCacheHit {
-		opts.startOperation(phaseFunctions, "", opPrepare, "Prepare functions deployment")
-		rc := provisionFunctionsWork(ctx, opts, outputs, fingerprint)
-		if rc != 0 {
-			opts.failPhase(phaseFunctions, rc, "functions deployment failed")
+		if rc := opts.runFunctionsBicep(ctx, outputs, fingerprint); rc != 0 {
 			return rc
 		}
 	}
 	if opts.Action == "create" && !opts.BicepOnly {
-		if opts.Publisher == nil {
-			if opts.requirePublisher {
-				opts.Log.Error("Publisher is not configured.")
-				opts.declareOperation(phaseFunctions, "", opPublishFunctions, "Publish Functions code")
-				opts.failOperation(phaseFunctions, "", opPublishFunctions, "publisher is not configured")
-				opts.failPhase(phaseFunctions, 1, "publisher is not configured")
-				return 1
-			}
-		} else {
-			opts.startOperation(phaseFunctions, "", opPublishFunctions, "Publish Functions code")
-			if pubRC := opts.Publisher.Functions(ctx, opts.IgnoreCache); pubRC != 0 {
-				opts.failOperation(phaseFunctions, "", opPublishFunctions, "publishing functions failed")
-				opts.failPhase(phaseFunctions, pubRC, "publishing functions failed")
-				return pubRC
-			}
-			opts.succeedOperation(phaseFunctions, "", opPublishFunctions, "")
-			opts.startOperation(phaseFunctions, "", opPublishBFF, "Publish BFF")
-			if pubRC := opts.Publisher.BFF(ctx, opts.IgnoreCache); pubRC != 0 {
-				opts.failOperation(phaseFunctions, "", opPublishBFF, "publishing BFF failed")
-				opts.failPhase(phaseFunctions, pubRC, "publishing BFF failed")
-				return pubRC
-			}
-			opts.succeedOperation(phaseFunctions, "", opPublishBFF, "")
-			opts.startOperation(phaseFunctions, "", opPublishWeb, "Publish web")
-			if pubRC := opts.Publisher.Web(ctx); pubRC != 0 {
-				opts.failOperation(phaseFunctions, "", opPublishWeb, "publishing web failed")
-				opts.failPhase(phaseFunctions, pubRC, "publishing web failed")
-				return pubRC
-			}
-			opts.succeedOperation(phaseFunctions, "", opPublishWeb, "")
+		if rc := opts.publishFunctionsArtifacts(ctx); rc != 0 {
+			return rc
 		}
 	}
 	detail := ""
 	if opts.Action == actionWhatIf {
-		detail = "What-if analysis completed"
+		detail = whatIfCompleteDetail
 	}
 	opts.completePhase(phaseFunctions, detail)
+	return 0
+}
+
+func (o *Options) handleFunctionsCache(ctx context.Context, fingerprint string) (cacheHit, finished bool) {
+	if o.Action != "create" || !o.shouldSkip(ctx, "env:functions", fingerprint) {
+		return false, false
+	}
+	if !o.refreshCachedOutputs(ctx, "functions", o.saveFunctionsOutputs) {
+		return false, false
+	}
+	o.skipOperation(phaseFunctions, "", opPrepare, cacheHitReason)
+	if !o.BicepOnly {
+		return true, false
+	}
+	o.skipPhase(phaseFunctions, cacheHitReason)
+	return true, true
+}
+
+func (o *Options) runFunctionsBicep(ctx context.Context, outputs *config.Outputs, fingerprint string) int {
+	o.startOperation(phaseFunctions, "", opPrepare, "Prepare functions deployment")
+	if rc := provisionFunctionsWork(ctx, *o, outputs, fingerprint); rc != 0 {
+		o.failPhase(phaseFunctions, rc, "functions deployment failed")
+		return rc
+	}
+	return 0
+}
+
+func (o *Options) publishFunctionsArtifacts(ctx context.Context) int {
+	if o.Publisher == nil {
+		if !o.requirePublisher {
+			return 0
+		}
+		o.Log.Error("Publisher is not configured.")
+		o.declareOperation(phaseFunctions, "", opPublishFunctions, "Publish Functions code")
+		o.failOperation(phaseFunctions, "", opPublishFunctions, "publisher is not configured")
+		o.failPhase(phaseFunctions, 1, "publisher is not configured")
+		return 1
+	}
+	if rc := o.publishFunctionsTarget(opPublishFunctions, "Publish Functions code", "publishing functions failed", func() int {
+		return o.Publisher.Functions(ctx, o.IgnoreCache)
+	}); rc != 0 {
+		return rc
+	}
+	if rc := o.publishFunctionsTarget(opPublishBFF, "Publish BFF", "publishing BFF failed", func() int {
+		return o.Publisher.BFF(ctx, o.IgnoreCache)
+	}); rc != 0 {
+		return rc
+	}
+	return o.publishFunctionsTarget(opPublishWeb, "Publish web", "publishing web failed", func() int {
+		return o.Publisher.Web(ctx)
+	})
+}
+
+func (o *Options) publishFunctionsTarget(operationID, description, failureReason string, publish func() int) int {
+	o.startOperation(phaseFunctions, "", operationID, description)
+	if rc := publish(); rc != 0 {
+		o.failOperation(phaseFunctions, "", operationID, failureReason)
+		o.failPhase(phaseFunctions, rc, failureReason)
+		return rc
+	}
+	o.succeedOperation(phaseFunctions, "", operationID, "")
 	return 0
 }
 
@@ -435,7 +501,7 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 			paramBffFunctionsSubnetID,
 		})
 		if len(missing) > 0 {
-			opts.failOperation(phaseFunctions, "", opPrepare, "missing dependent outputs")
+			opts.failOperation(phaseFunctions, "", opPrepare, missingDepsReason)
 			return opts.reportMissingDependencies(missing)
 		}
 	}
@@ -567,8 +633,8 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	opts.declareOperation(phaseEventGrid, "", opPrepare, "Prepare Event Grid deployment")
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:eventgrid", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "eventgrid", opts.saveEventGridOutputs) {
-		opts.skipOperation(phaseEventGrid, "", opPrepare, "cache-hit")
-		opts.skipPhase(phaseEventGrid, "cache-hit")
+		opts.skipOperation(phaseEventGrid, "", opPrepare, cacheHitReason)
+		opts.skipPhase(phaseEventGrid, cacheHitReason)
 		return 0
 	}
 	opts.startOperation(phaseEventGrid, "", opPrepare, "Prepare Event Grid deployment")
@@ -579,7 +645,7 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	}
 	detail := ""
 	if opts.Action == actionWhatIf {
-		detail = "What-if analysis completed"
+		detail = whatIfCompleteDetail
 	}
 	opts.completePhase(phaseEventGrid, detail)
 	return 0
@@ -598,7 +664,7 @@ func provisionEventGridWork(ctx context.Context, opts Options, outputs *config.O
 			outputFoundationMessagingQueueNamesCsv,
 		})
 		if len(missing) > 0 {
-			opts.failOperation(phaseEventGrid, "", opPrepare, "missing dependent outputs")
+			opts.failOperation(phaseEventGrid, "", opPrepare, missingDepsReason)
 			return opts.reportMissingDependencies(missing)
 		}
 	}

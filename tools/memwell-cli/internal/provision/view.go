@@ -22,6 +22,8 @@ const (
 	phaseValidation = "validation"
 )
 
+const notSetValue = "(not set)"
+
 func phaseTitle(id string) string {
 	switch id {
 	case phaseShared:
@@ -128,21 +130,21 @@ func headerFields(ctx context.Context, opts Options) []log.ViewField {
 		subscription = opts.Sub.SubscriptionName(ctx, cfg, false)
 	}
 	if subscription == "" || subscription == "(unknown)" {
-		subscription = displayOr(cfg.SubscriptionID, "(not set)")
+		subscription = displayOr(cfg.SubscriptionID, notSetValue)
 	}
 	fields := []log.ViewField{
-		{Label: "Environment", Value: displayOr(cfg.Environment, "(not set)")},
+		{Label: "Environment", Value: displayOr(cfg.Environment, notSetValue)},
 		{Label: "Subscription", Value: subscription},
-		{Label: "Region", Value: displayOr(cfg.Location, "(not set)")},
+		{Label: "Region", Value: displayOr(cfg.Location, notSetValue)},
 		{Label: "Action", Value: opts.Action + " (requested)"},
 		{Label: "Cache", Value: cacheBehaviour(opts)},
 	}
 	if opts.Log.Verbose() {
 		fields = append(fields,
-			log.ViewField{Label: "Subscription ID", Value: displayOr(cfg.SubscriptionID, "(not set)")},
-			log.ViewField{Label: "Environment RG", Value: displayOr(cfg.RGName, "(not set)")},
-			log.ViewField{Label: "Shared RG", Value: displayOr(cfg.SharedRGName, "(not set)")},
-			log.ViewField{Label: "Base name", Value: displayOr(cfg.BaseName, "(not set)")},
+			log.ViewField{Label: "Subscription ID", Value: displayOr(cfg.SubscriptionID, notSetValue)},
+			log.ViewField{Label: "Environment RG", Value: displayOr(cfg.RGName, notSetValue)},
+			log.ViewField{Label: "Shared RG", Value: displayOr(cfg.SharedRGName, notSetValue)},
+			log.ViewField{Label: "Base name", Value: displayOr(cfg.BaseName, notSetValue)},
 			log.ViewField{Label: "Deployment mode", Value: displayOr(opts.DeploymentMode, "all")},
 		)
 		if opts.Only != "" {
@@ -470,65 +472,95 @@ func (r *viewDeploymentReporter) DeploymentProgress(ev deploy.DeploymentProgress
 	}
 	switch ev.Kind {
 	case deploy.ProgressPreparing:
-		if len(ev.Verbose) > 0 {
-			v.SetOperationDetails(r.phaseID, "", r.operationID, ev.Verbose)
-		}
-		v.UpdateOperation(r.phaseID, "", r.operationID, ev.Stage)
+		r.progressPreparing(v, ev)
 	case deploy.ProgressSubmitting:
 		v.UpdateOperation(r.phaseID, "", r.operationID, ev.Stage)
 	case deploy.ProgressAccepted:
-		stage := ev.Stage
-		if stage == "" {
-			stage = "Waiting for Azure deployment acceptance"
-		}
-		stage = withLastCheck(stage, ev.LastCheck)
-		v.UpdateOperation(r.phaseID, "", r.operationID, stage)
-		r.reconcileResources(ev)
-		if ev.Heartbeat && !ev.StateChanged {
-			v.WaitOperation(r.phaseID, r.operationID, true)
-		}
+		r.progressAccepted(v, ev)
 	case deploy.ProgressStatus:
-		stage := ev.Stage
-		if stage == "" {
-			stage = "Provisioning resources"
-			if ev.State != "" {
-				stage += " (Azure state: " + ev.State + ")"
-			}
-		}
-		stage = withLastCheck(stage, ev.LastCheck)
-		v.UpdateOperation(r.phaseID, "", r.operationID, stage)
-		r.reconcileResources(ev)
-		if ev.Heartbeat && !ev.StateChanged {
-			v.WaitOperation(r.phaseID, r.operationID, true)
-		}
+		r.progressStatus(v, ev)
 	case deploy.ProgressWaiting:
-		stage := ev.Stage
-		if ev.State != "" && ev.Detail == "" {
-			stage += " (state: " + ev.State + ")"
-		}
-		v.UpdateOperation(r.phaseID, "", r.operationID, stage)
-		if ev.Heartbeat {
-			v.WaitOperation(r.phaseID, r.operationID, true)
-		}
+		r.progressWaiting(v, ev)
 	case deploy.ProgressTerminal:
-		if ev.Failure != nil {
-			failure := r.opts.viewFailureFromDeploy(r.phaseID, ev.Failure, ev.ExitCode)
-			if r.deferFailure {
-				r.pendingFailure = &failure
-				r.pendingCanceled = ev.Outcome == "canceled"
-				v.UpdateOperation(r.phaseID, "", r.operationID, "deployment attempt failed; checking retry eligibility")
-				return
-			}
-			r.recordFailure(failure, ev.Outcome == "canceled")
-			return
-		}
-		r.pendingFailure = nil
-		detail := ""
-		if ev.DryRun {
-			detail = "dry-run"
-		}
-		v.SucceedOperation(r.phaseID, "", r.operationID, detail)
+		r.progressTerminal(v, ev)
 	}
+}
+
+func (r *viewDeploymentReporter) progressPreparing(v *log.View, ev deploy.DeploymentProgress) {
+	if len(ev.Verbose) > 0 {
+		v.SetOperationDetails(r.phaseID, "", r.operationID, ev.Verbose)
+	}
+	r.updateStage(v, ev.Stage)
+}
+
+func (r *viewDeploymentReporter) progressAccepted(v *log.View, ev deploy.DeploymentProgress) {
+	stage := ev.Stage
+	if stage == "" {
+		stage = "Waiting for Azure deployment acceptance"
+	}
+	r.updateStage(v, withLastCheck(stage, ev.LastCheck))
+	r.reconcileResources(ev)
+	r.waitOnHeartbeat(v, ev.Heartbeat && !ev.StateChanged)
+}
+
+func (r *viewDeploymentReporter) progressStatus(v *log.View, ev deploy.DeploymentProgress) {
+	stage := ev.Stage
+	if stage == "" {
+		stage = provisioningStatusStage(ev.State)
+	}
+	r.updateStage(v, withLastCheck(stage, ev.LastCheck))
+	r.reconcileResources(ev)
+	r.waitOnHeartbeat(v, ev.Heartbeat && !ev.StateChanged)
+}
+
+func provisioningStatusStage(state string) string {
+	if state == "" {
+		return "Provisioning resources"
+	}
+	return "Provisioning resources (Azure state: " + state + ")"
+}
+
+func (r *viewDeploymentReporter) progressWaiting(v *log.View, ev deploy.DeploymentProgress) {
+	stage := ev.Stage
+	if ev.State != "" && ev.Detail == "" {
+		stage += " (state: " + ev.State + ")"
+	}
+	r.updateStage(v, stage)
+	r.waitOnHeartbeat(v, ev.Heartbeat)
+}
+
+func (r *viewDeploymentReporter) updateStage(v *log.View, stage string) {
+	v.UpdateOperation(r.phaseID, "", r.operationID, stage)
+}
+
+func (r *viewDeploymentReporter) waitOnHeartbeat(v *log.View, wait bool) {
+	if wait {
+		v.WaitOperation(r.phaseID, r.operationID, true)
+	}
+}
+
+func (r *viewDeploymentReporter) progressTerminal(v *log.View, ev deploy.DeploymentProgress) {
+	if ev.Failure != nil {
+		r.progressTerminalFailure(v, ev)
+		return
+	}
+	r.pendingFailure = nil
+	detail := ""
+	if ev.DryRun {
+		detail = "dry-run"
+	}
+	v.SucceedOperation(r.phaseID, "", r.operationID, detail)
+}
+
+func (r *viewDeploymentReporter) progressTerminalFailure(v *log.View, ev deploy.DeploymentProgress) {
+	failure := r.opts.viewFailureFromDeploy(r.phaseID, ev.Failure, ev.ExitCode)
+	if !r.deferFailure {
+		r.recordFailure(failure, ev.Outcome == "canceled")
+		return
+	}
+	r.pendingFailure = &failure
+	r.pendingCanceled = ev.Outcome == "canceled"
+	r.updateStage(v, "deployment attempt failed; checking retry eligibility")
 }
 
 func (r *viewDeploymentReporter) recordFailure(failure log.ViewFailure, canceled bool) {
@@ -560,51 +592,74 @@ func (r *viewDeploymentReporter) flushDeferredFailure() {
 
 func (r *viewDeploymentReporter) reconcileResources(ev deploy.DeploymentProgress) {
 	v := r.opts.view
-	if v == nil {
-		return
-	}
-	if !ev.OperationsAvailable {
-		// Preserve previously observed resource operations; do not invent
-		// completion states when Azure cannot provide an inventory.
+	if v == nil || !ev.OperationsAvailable {
 		return
 	}
 	for _, resource := range ev.Operations {
-		id := resourceOperationID(resource)
-		if id == "" {
-			continue
-		}
-		description := conciseResourceDescription(resource, ev.Deployment)
-		state, known := azureResourceViewState(resource.State)
-		current := v.OperationState(r.phaseID, id)
-		if current == "" {
-			if state == log.ViewPending || !known {
-				v.AddOperation(r.phaseID, r.operationID, id, description)
-			} else {
-				v.DeclareOperation(r.phaseID, r.operationID, id, description)
-			}
-		}
-		v.SetOperationDetails(r.phaseID, r.operationID, id, resourceOperationDetails(resource))
-		detail := resourceOperationDetail(resource, state, known)
-		switch {
-		case operationTerminal(current):
-			// Terminal observations are stable; retain completed/failed state.
-		case state == log.ViewDone && known:
-			v.SucceedOperation(r.phaseID, r.operationID, id, detail)
-		case state == log.ViewFailed && known:
-			v.FailOperation(r.phaseID, r.operationID, id, detail)
-		case state == log.ViewCanceled && known:
-			v.CancelOperation(r.phaseID, r.operationID, id, detail)
-		case state == log.ViewRunning && known:
-			if current == "" || current == log.ViewPending {
-				v.StartOperation(r.phaseID, r.operationID, id, description)
-			}
-			if detail != "" {
-				v.UpdateOperation(r.phaseID, r.operationID, id, detail)
-			}
-		case current == "":
-			// Unknown/pending observation: keep pending without claiming success.
-			v.UpdateOperation(r.phaseID, r.operationID, id, detail)
-		}
+		r.reconcileResource(v, ev.Deployment, resource)
+	}
+}
+
+func (r *viewDeploymentReporter) reconcileResource(v *log.View, deployment string, resource deploy.ProgressResource) {
+	id := resourceOperationID(resource)
+	if id == "" {
+		return
+	}
+	description := conciseResourceDescription(resource, deployment)
+	state, known := azureResourceViewState(resource.State)
+	current := v.OperationState(r.phaseID, id)
+	r.ensureReconciledOperation(v, id, description, current, state, known)
+	v.SetOperationDetails(r.phaseID, r.operationID, id, resourceOperationDetails(resource))
+	r.applyReconciledOperationState(v, resource, id, description, current, state, known)
+}
+
+func (r *viewDeploymentReporter) ensureReconciledOperation(v *log.View, id, description string, current log.ViewState, state log.ViewState, known bool) {
+	if current != "" {
+		return
+	}
+	if state == log.ViewPending || !known {
+		v.AddOperation(r.phaseID, r.operationID, id, description)
+		return
+	}
+	v.DeclareOperation(r.phaseID, r.operationID, id, description)
+}
+
+func (r *viewDeploymentReporter) applyReconciledOperationState(v *log.View, resource deploy.ProgressResource, id, description string, current log.ViewState, state log.ViewState, known bool) {
+	if operationTerminal(current) {
+		return
+	}
+	detail := resourceOperationDetail(resource, state, known)
+	if known && r.applyKnownOperationState(v, id, description, current, state, detail) {
+		return
+	}
+	if current == "" {
+		// Unknown/pending observation: keep pending without claiming success.
+		v.UpdateOperation(r.phaseID, r.operationID, id, detail)
+	}
+}
+
+func (r *viewDeploymentReporter) applyKnownOperationState(v *log.View, id, description string, current log.ViewState, state log.ViewState, detail string) bool {
+	switch state {
+	case log.ViewDone:
+		v.SucceedOperation(r.phaseID, r.operationID, id, detail)
+	case log.ViewFailed:
+		v.FailOperation(r.phaseID, r.operationID, id, detail)
+	case log.ViewCanceled:
+		v.CancelOperation(r.phaseID, r.operationID, id, detail)
+	case log.ViewRunning:
+		r.startOrUpdateRunningOperation(v, id, description, current, detail)
+	default:
+		return false
+	}
+	return true
+}
+
+func (r *viewDeploymentReporter) startOrUpdateRunningOperation(v *log.View, id, description string, current log.ViewState, detail string) {
+	if current == "" || current == log.ViewPending {
+		v.StartOperation(r.phaseID, r.operationID, id, description)
+	}
+	if detail != "" {
+		v.UpdateOperation(r.phaseID, r.operationID, id, detail)
 	}
 }
 

@@ -18,12 +18,17 @@ import (
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/failure"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
 const (
-	flagName  = "--name"
-	flagQuery = "--query"
+	flagName                  = "--name"
+	flagQuery                 = "--query"
+	flagResourceGroup         = "--resource-group"
+	flagSubscription          = "--subscription"
+	currentSubscriptionLabel  = "(current)"
+	provisioningStateProperty = "properties.provisioningState"
 )
 
 // Deployment runs Azure subscription deployments and related lookups.
@@ -172,53 +177,77 @@ func (d *Deployment) Run(ctx context.Context, rgName, deploymentName string, azA
 	cmd := az.AZ(append([]string{"deployment", "sub"}, azArgs...)...).WithEnv(d.Env...)
 	run := d.newDeploymentRun(cmd, rgName, deploymentName, azArgs, isWhatIf)
 	d.LastDiagnostic = nil
-
 	if d.Log.DryRun() {
-		d.reportPreparing(run)
+		return d.runDryRun(ctx, cmd, run)
+	}
+	return d.runDeployment(ctx, cmd, run, azArgs, isWhatIf)
+}
+
+func (d *Deployment) runDryRun(ctx context.Context, cmd az.Command, run *deploymentRun) int {
+	d.reportPreparing(run)
+	if d.Progress != nil {
+		d.emitProgress(run, DeploymentProgress{
+			Kind: ProgressSubmitting, Stage: "Simulating deployment (dry-run)", DryRun: true,
+			Elapsed: d.now().Sub(run.start),
+		})
+	}
+	code := d.Az.Run(ctx, cmd).ExitCode
+	elapsed := d.now().Sub(run.start)
+	if code != 0 {
+		message := fmt.Sprintf("Deployment %s failed in dry-run with exit code %d.", run.deploymentName, code)
 		if d.Progress != nil {
-			d.emitProgress(run, DeploymentProgress{
-				Kind: ProgressSubmitting, Stage: "Simulating deployment (dry-run)", DryRun: true,
-				Elapsed: d.now().Sub(run.start),
-			})
-		}
-		code := d.Az.Run(ctx, cmd).ExitCode
-		elapsed := d.now().Sub(run.start)
-		if code != 0 {
-			if d.Progress != nil {
-				d.finishSimpleFailure(run, code, elapsed, "dry-run deployment command failed", "Fix the local configuration or mocked command failure, then retry.", fmt.Sprintf("Deployment %s failed in dry-run with exit code %d.", deploymentName, code))
-			} else {
-				d.Log.Error(fmt.Sprintf("Deployment %s failed in dry-run with exit code %d.", deploymentName, code))
-			}
-			return code
-		}
-		if d.Progress != nil {
-			d.emitProgress(run, DeploymentProgress{
-				Kind: ProgressTerminal, Stage: "Deployment succeeded (dry-run)", Outcome: "succeeded", ExitCode: 0,
-				Elapsed: elapsed, DryRun: true, State: "Succeeded",
-				Verbose: []string{fmt.Sprintf("deployment %s succeeded in dry-run (elapsed %s)", deploymentName, formatDeploymentElapsed(elapsed))},
-			})
-			d.Log.Record("progress", fmt.Sprintf("Deployment %s: succeeded (dry-run; elapsed: %s).", deploymentName, formatDeploymentElapsed(elapsed)))
+			d.finishSimpleFailure(run, code, elapsed, "dry-run deployment command failed", "Fix the local configuration or mocked command failure, then retry.", message)
 		} else {
-			d.Log.Success(fmt.Sprintf("Deployment %s: succeeded (dry-run; elapsed: %s).", deploymentName, formatDeploymentElapsed(elapsed)))
+			d.Log.Error(message)
 		}
 		return code
 	}
+	d.reportDryRunSuccess(run, elapsed)
+	return code
+}
 
+func (d *Deployment) reportDryRunSuccess(run *deploymentRun, elapsed time.Duration) {
+	elapsedLabel := formatDeploymentElapsed(elapsed)
+	message := fmt.Sprintf("Deployment %s: succeeded (dry-run; elapsed: %s).", run.deploymentName, elapsedLabel)
+	if d.Progress != nil {
+		d.emitProgress(run, DeploymentProgress{
+			Kind: ProgressTerminal, Stage: "Deployment succeeded (dry-run)", Outcome: "succeeded", ExitCode: 0,
+			Elapsed: elapsed, DryRun: true, State: "Succeeded",
+			Verbose: []string{fmt.Sprintf("deployment %s succeeded in dry-run (elapsed %s)", run.deploymentName, elapsedLabel)},
+		})
+		d.Log.Record("progress", message)
+		return
+	}
+	d.Log.Success(message)
+}
+
+func (d *Deployment) runDeployment(ctx context.Context, cmd az.Command, run *deploymentRun, azArgs []string, isWhatIf bool) int {
 	d.reportPreparing(run)
 	d.Log.TraceCommand(cmd.Name, cmd.Args)
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	process, err := d.start(runCtx, cmd)
 	if err != nil {
-		if d.Progress != nil {
-			d.finishSimpleFailure(run, 127, d.now().Sub(run.start), "could not start deployment command", "Verify the Azure CLI is installed and run `az login`, then retry.", "Could not start "+cmd.String()+": "+err.Error())
-		} else {
-			d.Log.Error("Could not start " + cmd.String() + ": " + err.Error())
-			d.reportUnavailableLog()
-		}
+		d.reportStartFailure(cmd, run, err)
 		return 127
 	}
 	run.action = actionFromArgs(azArgs)
+	d.reportSubmitted(run, isWhatIf)
+	done := make(chan error, 1)
+	go func() { done <- process.Wait() }()
+	return d.poll(runCtx, cancel, process, done, run, isWhatIf)
+}
+
+func (d *Deployment) reportStartFailure(cmd az.Command, run *deploymentRun, err error) {
+	if d.Progress != nil {
+		d.finishSimpleFailure(run, 127, d.now().Sub(run.start), "could not start deployment command", "Verify the Azure CLI is installed and run `az login`, then retry.", "Could not start "+cmd.String()+": "+err.Error())
+		return
+	}
+	d.Log.Error("Could not start " + cmd.String() + ": " + err.Error())
+	d.reportUnavailableLog()
+}
+
+func (d *Deployment) reportSubmitted(run *deploymentRun, isWhatIf bool) {
 	if d.Progress != nil {
 		d.emitProgress(run, DeploymentProgress{
 			Kind: ProgressSubmitting, Stage: "Submitting deployment request", Elapsed: d.now().Sub(run.start),
@@ -226,16 +255,12 @@ func (d *Deployment) Run(ctx context.Context, rgName, deploymentName string, azA
 		if isWhatIf {
 			d.Log.Record("progress", "What-if submitted; no resources are created, so reporting elapsed time only.")
 		}
-	} else {
-		d.Log.Info(fmt.Sprintf("Deployment %s: submitting.", deploymentName))
-		if isWhatIf {
-			d.Log.Info("What-if submitted; no resources are created, so reporting elapsed time only.")
-		}
+		return
 	}
-
-	done := make(chan error, 1)
-	go func() { done <- process.Wait() }()
-	return d.poll(runCtx, cancel, process, done, run, isWhatIf)
+	d.Log.Info(fmt.Sprintf("Deployment %s: submitting.", run.deploymentName))
+	if isWhatIf {
+		d.Log.Info("What-if submitted; no resources are created, so reporting elapsed time only.")
+	}
 }
 
 func (d *Deployment) newDeploymentRun(cmd az.Command, rgName, deploymentName string, azArgs []string, isWhatIf bool) *deploymentRun {
@@ -244,18 +269,18 @@ func (d *Deployment) newDeploymentRun(cmd az.Command, rgName, deploymentName str
 	if len(cmd.Args) > 1 && cmd.Args[1] == "group" {
 		scope = "group"
 	}
-	if flagValueIn(azArgs, "--resource-group") != "" && scope == "sub" {
+	if flagValueIn(azArgs, flagResourceGroup) != "" && scope == "sub" {
 		scope = "group"
 	}
 	subscription := d.SubscriptionID
 	if subscription == "" {
-		subscription = flagValueIn(azArgs, "--subscription")
+		subscription = flagValueIn(azArgs, flagSubscription)
 	}
 	if subscription == "" {
 		subscription = os.Getenv("AZURE_SUBSCRIPTION_ID")
 	}
 	if subscription == "" {
-		subscription = "(current)"
+		subscription = currentSubscriptionLabel
 	}
 	environment := d.Environment
 	template := filepath.Base(flagValueIn(azArgs, "--template-file"))
@@ -355,47 +380,59 @@ func (d *Deployment) poll(ctx context.Context, cancel context.CancelFunc, proces
 			return d.finish(ctx, process, err, run)
 		case <-ticks:
 			now := d.now()
-			if d.Timeout > 0 && now.Sub(run.start) >= d.Timeout {
-				cancel()
-				elapsedDuration := now.Sub(run.start)
-				message := fmt.Sprintf(
-					"Deployment %s: timed out after %s (state: %s; last check: %s); no automatic retry was attempted.",
-					run.deploymentName, formatDeploymentElapsed(elapsedDuration), orUnknown(run.state), formatLastCheck(run.lastCheck),
-				)
-				if d.Progress != nil {
-					next := "inspect local configuration, then retry; the deployment request was not accepted before timeout."
-					if run.accepted {
-						next = "inspect the deployment state with the read-only command below and the full run log; no automatic retry was attempted."
-					}
-					failure := d.newTerminalFailure(run, 124, elapsedDuration, "deployment timed out", next, message)
-					d.emitTerminalProgress(run, "timed_out", "Deployment timed out", 124, elapsedDuration, failure)
-					d.recordFailure(failure)
-				} else {
-					d.Log.Error(message)
-					d.reportUnavailableLog()
-				}
-				return 124
+			if d.timeoutDue(run, now) {
+				return d.handleTimeout(run, cancel, now)
 			}
 			d.tick(ctx, run, isWhatIf)
 		case <-ctx.Done():
 			cancel()
-			elapsedDuration := d.now().Sub(run.start)
-			message := fmt.Sprintf(
-				"Deployment %s: canceled after %s (state: %s); no automatic retry was attempted.",
-				run.deploymentName, formatDeploymentElapsed(elapsedDuration), orUnknown(run.state),
-			)
-			if d.Progress != nil {
-				failure := d.newTerminalFailure(run, 130, elapsedDuration, "deployment canceled",
-					"rerun the deployment only when ready; no automatic retry was attempted.", message)
-				d.emitTerminalProgress(run, "canceled", "Deployment canceled", 130, elapsedDuration, failure)
-				d.recordFailure(failure)
-			} else {
-				d.Log.Error(message)
-				d.reportUnavailableLog()
-			}
-			return 130
+			return d.handleCanceled(run)
 		}
 	}
+}
+
+func (d *Deployment) timeoutDue(run *deploymentRun, now time.Time) bool {
+	return d.Timeout > 0 && now.Sub(run.start) >= d.Timeout
+}
+
+func (d *Deployment) handleTimeout(run *deploymentRun, cancel context.CancelFunc, now time.Time) int {
+	cancel()
+	elapsedDuration := now.Sub(run.start)
+	message := fmt.Sprintf(
+		"Deployment %s: timed out after %s (state: %s; last check: %s); no automatic retry was attempted.",
+		run.deploymentName, formatDeploymentElapsed(elapsedDuration), orUnknown(run.state), formatLastCheck(run.lastCheck),
+	)
+	if d.Progress == nil {
+		d.Log.Error(message)
+		d.reportUnavailableLog()
+		return 124
+	}
+	next := "inspect local configuration, then retry; the deployment request was not accepted before timeout."
+	if run.accepted {
+		next = "inspect the deployment state with the read-only command below and the full run log; no automatic retry was attempted."
+	}
+	failure := d.newTerminalFailure(run, 124, elapsedDuration, "deployment timed out", next, message)
+	d.emitTerminalProgress(run, "timed_out", "Deployment timed out", 124, elapsedDuration, failure)
+	d.recordFailure(failure)
+	return 124
+}
+
+func (d *Deployment) handleCanceled(run *deploymentRun) int {
+	elapsedDuration := d.now().Sub(run.start)
+	message := fmt.Sprintf(
+		"Deployment %s: canceled after %s (state: %s); no automatic retry was attempted.",
+		run.deploymentName, formatDeploymentElapsed(elapsedDuration), orUnknown(run.state),
+	)
+	if d.Progress == nil {
+		d.Log.Error(message)
+		d.reportUnavailableLog()
+		return 130
+	}
+	failure := d.newTerminalFailure(run, 130, elapsedDuration, "deployment canceled",
+		"rerun the deployment only when ready; no automatic retry was attempted.", message)
+	d.emitTerminalProgress(run, "canceled", "Deployment canceled", 130, elapsedDuration, failure)
+	d.recordFailure(failure)
+	return 130
 }
 
 func (d *Deployment) takeHeartbeat(run *deploymentRun, now time.Time) bool {
@@ -416,57 +453,77 @@ func (d *Deployment) tick(ctx context.Context, run *deploymentRun, isWhatIf bool
 	elapsed := formatDeploymentElapsed(elapsedDuration)
 	due := d.takeHeartbeat(run, now)
 	if isWhatIf {
-		if d.Progress != nil {
-			d.emitProgress(run, DeploymentProgress{
-				Kind: ProgressWaiting, Stage: "What-if analysis in progress",
-				Elapsed: elapsedDuration, LastCheck: now, Heartbeat: due, State: "Submitting",
-			})
-			return
-		}
-		if due {
-			d.Log.Info(fmt.Sprintf("  still running after ~%s (what-if analysis in progress).", elapsed))
-		}
+		d.tickWhatIf(run, now, elapsedDuration, elapsed, due)
 		return
 	}
 	state, result, ok := d.queryDeploymentState(ctx, run)
 	if !ok {
-		if !run.accepted {
-			if d.Progress != nil {
-				d.emitProgress(run, DeploymentProgress{
-					Kind: ProgressWaiting, Stage: "Waiting for Azure to accept deployment",
-					Elapsed: elapsedDuration, LastCheck: now, Heartbeat: due,
-				})
-				return
-			}
-			if due {
-				d.Log.Info(fmt.Sprintf(
-					"  still running after ~%s (deployment %s not yet observed as accepted; last check: %s).",
-					elapsed, run.deploymentName, formatLastCheck(now),
-				))
-			}
-			return
-		}
-		newError := firstNonEmpty(trimmed(result.Stderr), trimmed(result.Stdout), fmt.Sprintf("exit %d", result.ExitCode))
-		isNewError := run.statusError != newError
-		run.statusError = newError
-		if d.Progress != nil {
-			d.emitProgress(run, DeploymentProgress{
-				Kind: ProgressWaiting, Stage: "Waiting for Azure status; keeping last known state",
-				Detail: log.Redact(newError), State: run.state, Accepted: true,
-				Elapsed: elapsedDuration, LastCheck: run.lastCheck, Heartbeat: due || isNewError,
-				OperationsAvailable: run.operations.Available,
-				Verbose:             []string{"status check failed: " + log.Redact(newError)},
-			})
-			return
-		}
-		if due || isNewError {
-			d.Log.Warn(fmt.Sprintf(
-				"  still running after ~%s (deployment state: %s; status check failed: %s; details may be stale; deployment result is unchanged).",
-				elapsed, orUnknown(run.state), log.Redact(run.statusError),
-			))
-		}
+		d.tickStatusUnavailable(run, result, now, elapsedDuration, elapsed, due)
 		return
 	}
+	d.tickStatusAvailable(ctx, run, state, now, elapsedDuration, elapsed, due)
+}
+
+func (d *Deployment) tickWhatIf(run *deploymentRun, now time.Time, elapsedDuration time.Duration, elapsed string, due bool) {
+	if d.Progress != nil {
+		d.emitProgress(run, DeploymentProgress{
+			Kind: ProgressWaiting, Stage: "What-if analysis in progress",
+			Elapsed: elapsedDuration, LastCheck: now, Heartbeat: due, State: "Submitting",
+		})
+		return
+	}
+	if due {
+		d.Log.Info(fmt.Sprintf("  still running after ~%s (what-if analysis in progress).", elapsed))
+	}
+}
+
+func (d *Deployment) tickStatusUnavailable(run *deploymentRun, result az.Result, now time.Time, elapsedDuration time.Duration, elapsed string, due bool) {
+	if !run.accepted {
+		d.waitingForAcceptance(run, now, elapsedDuration, elapsed, due)
+		return
+	}
+	newError := firstNonEmpty(trimmed(result.Stderr), trimmed(result.Stdout), fmt.Sprintf("exit %d", result.ExitCode))
+	isNewError := run.statusError != newError
+	run.statusError = newError
+	d.reportStatusCheckFailure(run, now, elapsedDuration, elapsed, due || isNewError, isNewError)
+}
+
+func (d *Deployment) waitingForAcceptance(run *deploymentRun, now time.Time, elapsedDuration time.Duration, elapsed string, due bool) {
+	if d.Progress != nil {
+		d.emitProgress(run, DeploymentProgress{
+			Kind: ProgressWaiting, Stage: "Waiting for Azure to accept deployment",
+			Elapsed: elapsedDuration, LastCheck: now, Heartbeat: due,
+		})
+		return
+	}
+	if due {
+		d.Log.Info(fmt.Sprintf(
+			"  still running after ~%s (deployment %s not yet observed as accepted; last check: %s).",
+			elapsed, run.deploymentName, formatLastCheck(now),
+		))
+	}
+}
+
+func (d *Deployment) reportStatusCheckFailure(run *deploymentRun, now time.Time, elapsedDuration time.Duration, elapsed string, heartbeat, isNewError bool) {
+	if d.Progress != nil {
+		d.emitProgress(run, DeploymentProgress{
+			Kind: ProgressWaiting, Stage: "Waiting for Azure status; keeping last known state",
+			Detail: log.Redact(run.statusError), State: run.state, Accepted: true,
+			Elapsed: elapsedDuration, LastCheck: run.lastCheck, Heartbeat: heartbeat,
+			OperationsAvailable: run.operations.Available,
+			Verbose:             []string{"status check failed: " + log.Redact(run.statusError)},
+		})
+		return
+	}
+	if heartbeat || isNewError {
+		d.Log.Warn(fmt.Sprintf(
+			"  still running after ~%s (deployment state: %s; status check failed: %s; details may be stale; deployment result is unchanged).",
+			elapsed, orUnknown(run.state), log.Redact(run.statusError),
+		))
+	}
+}
+
+func (d *Deployment) tickStatusAvailable(ctx context.Context, run *deploymentRun, state string, now time.Time, elapsedDuration time.Duration, elapsed string, due bool) {
 	run.statusError = ""
 	run.lastCheck = now
 	stateChanged := state != run.state
@@ -475,66 +532,81 @@ func (d *Deployment) tick(ctx context.Context, run *deploymentRun, isWhatIf bool
 	run.operations = ops
 	if !run.accepted {
 		run.accepted = true
-		if d.Progress != nil {
-			event := DeploymentProgress{
-				Kind: ProgressAccepted, Stage: "Waiting for Azure deployment acceptance (Azure state: " + state + ")",
-				State: state, Accepted: true, Elapsed: elapsedDuration, LastCheck: now,
-				Heartbeat: due, StateChanged: stateChanged,
-				Verbose: []string{fmt.Sprintf(
-					"deployment %s accepted; Azure state %s; last check %s; %s",
-					run.deploymentName, state, formatLastCheck(now), ops.describe(),
-				)},
-			}
-			applyOperationProgress(&event, ops)
-			d.emitProgress(run, event)
-			return
-		}
-		d.Log.Info(fmt.Sprintf(
-			"Deployment %s: accepted/waiting (still running after ~%s; state: %s; elapsed: %s; last check: %s; %s).",
-			run.deploymentName, elapsed, state, elapsed, formatLastCheck(now), ops.describe(),
-		))
-		if ops.Available {
-			d.logOperationDetails(ops)
-		}
+		d.reportAcceptedState(run, state, now, elapsedDuration, elapsed, due, stateChanged, ops)
 		return
 	}
 	if d.Progress != nil {
-		stage := "Provisioning resources (Azure state: " + state + ")"
-		switch state {
-		case "Succeeded":
-			stage = "Azure state Succeeded; waiting for command exit"
-		case "Failed":
-			stage = "Azure state Failed; collecting diagnostics"
-		case "Canceled":
-			stage = "Azure state Canceled; collecting diagnostics"
-		}
+		d.emitStatusProgress(run, state, now, elapsedDuration, elapsed, due, stateChanged, ops)
+		return
+	}
+	d.reportStatusLog(run, state, elapsed, due, stateChanged, ops)
+}
+
+func (d *Deployment) reportAcceptedState(run *deploymentRun, state string, now time.Time, elapsedDuration time.Duration, elapsed string, due, stateChanged bool, ops operationSummary) {
+	if d.Progress != nil {
 		event := DeploymentProgress{
-			Kind: ProgressStatus, Stage: stage, State: state, Accepted: true,
-			Elapsed: elapsedDuration, LastCheck: now, Heartbeat: due, StateChanged: stateChanged,
+			Kind: ProgressAccepted, Stage: "Waiting for Azure deployment acceptance (Azure state: " + state + ")",
+			State: state, Accepted: true, Elapsed: elapsedDuration, LastCheck: now,
+			Heartbeat: due, StateChanged: stateChanged,
+			Verbose: []string{fmt.Sprintf(
+				"deployment %s accepted; Azure state %s; last check %s; %s",
+				run.deploymentName, state, formatLastCheck(now), ops.describe(),
+			)},
 		}
 		applyOperationProgress(&event, ops)
-		verbose := []string{fmt.Sprintf(
-			"deployment %s state %s; last check %s; elapsed %s",
-			run.deploymentName, state, formatLastCheck(now), elapsed,
-		)}
-		verbose = append(verbose, d.verboseOperationLines(ops)...)
-		event.Verbose = verbose
 		d.emitProgress(run, event)
 		return
 	}
-	if stateChanged || due {
-		phase := "resource provisioning"
-		unchanged := ""
-		if !stateChanged {
-			unchanged = "; state unchanged"
-		}
-		d.Log.Info(fmt.Sprintf(
-			"  still running after ~%s (deployment state: %s; phase: %s%s; elapsed: %s; last check: %s; %s).",
-			elapsed, state, phase, unchanged, elapsed, formatLastCheck(now), ops.describe(),
-		))
-		if stateChanged && ops.Available {
-			d.logOperationDetails(ops)
-		}
+	d.Log.Info(fmt.Sprintf(
+		"Deployment %s: accepted/waiting (still running after ~%s; state: %s; elapsed: %s; last check: %s; %s).",
+		run.deploymentName, elapsed, state, elapsed, formatLastCheck(now), ops.describe(),
+	))
+	if ops.Available {
+		d.logOperationDetails(ops)
+	}
+}
+
+func (d *Deployment) emitStatusProgress(run *deploymentRun, state string, now time.Time, elapsedDuration time.Duration, elapsed string, due, stateChanged bool, ops operationSummary) {
+	event := DeploymentProgress{
+		Kind: ProgressStatus, Stage: statusProgressStage(state), State: state, Accepted: true,
+		Elapsed: elapsedDuration, LastCheck: now, Heartbeat: due, StateChanged: stateChanged,
+	}
+	applyOperationProgress(&event, ops)
+	verbose := []string{fmt.Sprintf(
+		"deployment %s state %s; last check %s; elapsed %s",
+		run.deploymentName, state, formatLastCheck(now), elapsed,
+	)}
+	event.Verbose = append(verbose, d.verboseOperationLines(ops)...)
+	d.emitProgress(run, event)
+}
+
+func statusProgressStage(state string) string {
+	switch state {
+	case "Succeeded":
+		return "Azure state Succeeded; waiting for command exit"
+	case "Failed":
+		return "Azure state Failed; collecting diagnostics"
+	case "Canceled":
+		return "Azure state Canceled; collecting diagnostics"
+	default:
+		return "Provisioning resources (Azure state: " + state + ")"
+	}
+}
+
+func (d *Deployment) reportStatusLog(run *deploymentRun, state, elapsed string, due, stateChanged bool, ops operationSummary) {
+	if !stateChanged && !due {
+		return
+	}
+	unchanged := ""
+	if !stateChanged {
+		unchanged = "; state unchanged"
+	}
+	d.Log.Info(fmt.Sprintf(
+		"  still running after ~%s (deployment state: %s; phase: %s%s; elapsed: %s; last check: %s; %s).",
+		elapsed, state, "resource provisioning", unchanged, elapsed, formatLastCheck(run.lastCheck), ops.describe(),
+	))
+	if stateChanged && ops.Available {
+		d.logOperationDetails(ops)
 	}
 }
 
@@ -560,7 +632,7 @@ func (d *Deployment) verboseOperationLines(ops operationSummary) []string {
 }
 
 func (d *Deployment) queryDeploymentState(ctx context.Context, run *deploymentRun) (string, az.Result, bool) {
-	result := d.Az.Capture(ctx, d.showCommand(run, "properties.provisioningState", "tsv"), false)
+	result := d.Az.Capture(ctx, d.showCommand(run, provisioningStateProperty, "tsv"), false)
 	state := strings.TrimSpace(result.Stdout)
 	if result.ExitCode != 0 || state == "" {
 		return "", result, false
@@ -570,36 +642,36 @@ func (d *Deployment) queryDeploymentState(ctx context.Context, run *deploymentRu
 
 func (d *Deployment) showCommand(run *deploymentRun, query, output string) az.Command {
 	if run.scope == "group" {
-		args := []string{"deployment", "group", "show", "--resource-group", run.rgName, "--name", run.deploymentName}
-		if run.subscription != "" && run.subscription != "(current)" {
-			args = append(args, "--subscription", run.subscription)
+		args := []string{"deployment", "group", "show", flagResourceGroup, run.rgName, flagName, run.deploymentName}
+		if run.subscription != "" && run.subscription != currentSubscriptionLabel {
+			args = append(args, flagSubscription, run.subscription)
 		}
-		args = append(args, "--query", query, "-o", output)
+		args = append(args, flagQuery, query, "-o", output)
 		return az.AZ(args...)
 	}
-	args := []string{"deployment", "sub", "show", "--name", run.deploymentName}
-	if run.subscription != "" && run.subscription != "(current)" {
-		args = append(args, "--subscription", run.subscription)
+	args := []string{"deployment", "sub", "show", flagName, run.deploymentName}
+	if run.subscription != "" && run.subscription != currentSubscriptionLabel {
+		args = append(args, flagSubscription, run.subscription)
 	}
-	args = append(args, "--query", query, "-o", output)
+	args = append(args, flagQuery, query, "-o", output)
 	return az.AZ(args...)
 }
 
 func (d *Deployment) operationListCommand(run *deploymentRun) az.Command {
 	const query = "[].{id:properties.targetResource.id,resource:properties.targetResource.resourceName,type:properties.targetResource.resourceType,state:properties.provisioningState,status:properties.statusCode}"
 	if run.scope == "group" {
-		args := []string{"deployment", "operation", "group", "list", "--resource-group", run.rgName, "--name", run.deploymentName}
-		if run.subscription != "" && run.subscription != "(current)" {
-			args = append(args, "--subscription", run.subscription)
+		args := []string{"deployment", "operation", "group", "list", flagResourceGroup, run.rgName, flagName, run.deploymentName}
+		if run.subscription != "" && run.subscription != currentSubscriptionLabel {
+			args = append(args, flagSubscription, run.subscription)
 		}
-		args = append(args, "--query", query, "-o", "json")
+		args = append(args, flagQuery, query, "-o", "json")
 		return az.AZ(args...)
 	}
-	args := []string{"deployment", "operation", "sub", "list", "--name", run.deploymentName}
-	if run.subscription != "" && run.subscription != "(current)" {
-		args = append(args, "--subscription", run.subscription)
+	args := []string{"deployment", "operation", "sub", "list", flagName, run.deploymentName}
+	if run.subscription != "" && run.subscription != currentSubscriptionLabel {
+		args = append(args, flagSubscription, run.subscription)
 	}
-	args = append(args, "--query", query, "-o", "json")
+	args = append(args, flagQuery, query, "-o", "json")
 	return az.AZ(args...)
 }
 
@@ -680,59 +752,88 @@ func (d *Deployment) reportFailure(run *deploymentRun, fail *DeploymentFailure, 
 		d.Log.Warn("  Root cause: could not be determined from Azure's response.")
 	} else {
 		for i, cause := range fail.Causes {
-			if i == 0 {
-				d.Log.Error(fmt.Sprintf("Deployment %s failed: %s", run.deploymentName, cause.Title))
-			} else {
-				d.Log.Error(fmt.Sprintf("Deployment %s also failed: %s", run.deploymentName, cause.Title))
-			}
-			if cause.Resource != "" {
-				d.Log.Info("  Resource: " + cause.Resource)
-			} else if cause.ResourceType != "" {
-				d.Log.Info("  Resource: " + cause.ResourceType)
-			}
-			if cause.Path != "" || cause.Line > 0 || cause.Column > 0 {
-				path := cause.Path
-				if path == "" {
-					path = "<template>"
-				}
-				if cause.Line > 0 || cause.Column > 0 {
-					path += fmt.Sprintf(" (line %d, column %d)", cause.Line, cause.Column)
-				}
-				d.Log.Info("  Template path: " + path)
-			}
-			if cause.Code != "" || cause.Status != "" {
-				line := ""
-				if cause.Code != "" {
-					line = "Code: " + cause.Code
-				}
-				if cause.Status != "" {
-					if line != "" {
-						line += "  "
-					}
-					line += "Status: " + cause.Status
-				}
-				d.Log.Info("  " + line)
-			}
-			if cause.Explanation != "" {
-				d.Log.Info("  " + cause.Explanation)
-			}
-			if cause.Action != "" {
-				d.Log.Warn("  Recommended action: " + cause.Action)
-			}
+			d.reportFailureCause(run, cause, i)
 		}
 	}
 	if d.Log.Verbose() {
-		d.Log.Info("  Deployment: " + fmt.Sprintf("%s (%s deployment; subscription: %s; resource group: %s; template: %s; action: %s; elapsed: %s)",
-			run.deploymentName, run.scope, run.subscription, run.rgName, run.template, run.action, elapsed))
-		if fail != nil {
-			for _, line := range fail.Details {
-				d.Log.Error("  " + line)
-			}
-			for _, hint := range fail.Hints {
-				d.Log.Info("  Investigate: " + hint)
-			}
-		}
+		d.reportFailureVerbose(run, fail, elapsed)
 	}
+	d.reportFailureLog(code)
+}
+
+func (d *Deployment) reportFailureCause(run *deploymentRun, cause failure.Finding, index int) {
+	if index == 0 {
+		d.Log.Error(fmt.Sprintf("Deployment %s failed: %s", run.deploymentName, cause.Title))
+	} else {
+		d.Log.Error(fmt.Sprintf("Deployment %s also failed: %s", run.deploymentName, cause.Title))
+	}
+	if resource := failureResource(cause); resource != "" {
+		d.Log.Info("  Resource: " + resource)
+	}
+	if path := failureTemplatePath(cause); path != "" {
+		d.Log.Info("  Template path: " + path)
+	}
+	if line := failureCodeStatus(cause); line != "" {
+		d.Log.Info("  " + line)
+	}
+	if cause.Explanation != "" {
+		d.Log.Info("  " + cause.Explanation)
+	}
+	if cause.Action != "" {
+		d.Log.Warn("  Recommended action: " + cause.Action)
+	}
+}
+
+func failureResource(cause failure.Finding) string {
+	if cause.Resource != "" {
+		return cause.Resource
+	}
+	return cause.ResourceType
+}
+
+func failureTemplatePath(cause failure.Finding) string {
+	if cause.Path == "" && cause.Line == 0 && cause.Column == 0 {
+		return ""
+	}
+	path := cause.Path
+	if path == "" {
+		path = "<template>"
+	}
+	if cause.Line > 0 || cause.Column > 0 {
+		path += fmt.Sprintf(" (line %d, column %d)", cause.Line, cause.Column)
+	}
+	return path
+}
+
+func failureCodeStatus(cause failure.Finding) string {
+	line := ""
+	if cause.Code != "" {
+		line = "Code: " + cause.Code
+	}
+	if cause.Status != "" {
+		if line != "" {
+			line += "  "
+		}
+		line += "Status: " + cause.Status
+	}
+	return line
+}
+
+func (d *Deployment) reportFailureVerbose(run *deploymentRun, fail *DeploymentFailure, elapsed string) {
+	d.Log.Info("  Deployment: " + fmt.Sprintf("%s (%s deployment; subscription: %s; resource group: %s; template: %s; action: %s; elapsed: %s)",
+		run.deploymentName, run.scope, run.subscription, run.rgName, run.template, run.action, elapsed))
+	if fail == nil {
+		return
+	}
+	for _, line := range fail.Details {
+		d.Log.Error("  " + line)
+	}
+	for _, hint := range fail.Hints {
+		d.Log.Info("  Investigate: " + hint)
+	}
+}
+
+func (d *Deployment) reportFailureLog(code int) {
 	if path := d.Log.ConciseRunLogPath(); path != "" {
 		d.Log.Info("  Log: " + path)
 	} else {
@@ -740,6 +841,7 @@ func (d *Deployment) reportFailure(run *deploymentRun, fail *DeploymentFailure, 
 	}
 	d.Log.Info(fmt.Sprintf("  Exit code: %d", code))
 }
+
 func (d *Deployment) nextStep(run *deploymentRun, diag *DeploymentDiagnostic) string {
 	primary := diag.Primary()
 	reason := strings.ToLower(diag.FailureReason())
@@ -764,26 +866,26 @@ func (d *Deployment) investigationHints(run *deploymentRun) []string {
 	var hints []string
 	var showArgs []string
 	if run.scope == "group" {
-		showArgs = []string{"az", "deployment", "group", "show", "--resource-group", run.rgName, "--name", run.deploymentName}
+		showArgs = []string{"az", "deployment", "group", "show", flagResourceGroup, run.rgName, flagName, run.deploymentName}
 	} else {
-		showArgs = []string{"az", "deployment", "sub", "show", "--name", run.deploymentName}
+		showArgs = []string{"az", "deployment", "sub", "show", flagName, run.deploymentName}
 	}
-	if run.subscription != "" && run.subscription != "(current)" {
-		showArgs = append(showArgs, "--subscription", run.subscription)
+	if run.subscription != "" && run.subscription != currentSubscriptionLabel {
+		showArgs = append(showArgs, flagSubscription, run.subscription)
 	}
-	showArgs = append(showArgs, "--query", "properties.provisioningState")
+	showArgs = append(showArgs, flagQuery, provisioningStateProperty)
 	hints = append(hints, log.FormatCommand(showArgs))
 
 	var opArgs []string
 	if run.scope == "group" {
-		opArgs = []string{"az", "deployment", "operation", "group", "list", "--resource-group", run.rgName, "--name", run.deploymentName}
+		opArgs = []string{"az", "deployment", "operation", "group", "list", flagResourceGroup, run.rgName, flagName, run.deploymentName}
 	} else {
-		opArgs = []string{"az", "deployment", "operation", "sub", "list", "--name", run.deploymentName}
+		opArgs = []string{"az", "deployment", "operation", "sub", "list", flagName, run.deploymentName}
 	}
-	if run.subscription != "" && run.subscription != "(current)" {
-		opArgs = append(opArgs, "--subscription", run.subscription)
+	if run.subscription != "" && run.subscription != currentSubscriptionLabel {
+		opArgs = append(opArgs, flagSubscription, run.subscription)
 	}
-	opArgs = append(opArgs, "--query", "[].{resource:properties.targetResource.resourceName,type:properties.targetResource.resourceType,state:properties.provisioningState,status:properties.statusCode}", "-o", "json")
+	opArgs = append(opArgs, flagQuery, "[].{resource:properties.targetResource.resourceName,type:properties.targetResource.resourceType,state:properties.provisioningState,status:properties.statusCode}", "-o", "json")
 	hints = append(hints, log.FormatCommand(opArgs))
 	return hints
 }
@@ -1027,7 +1129,7 @@ func (d *Deployment) SubscriptionName(ctx context.Context, cfg config.Config, re
 		}
 	}
 	result := d.Az.Capture(ctx, az.AZ(
-		"account", "show", "--subscription", cfg.SubscriptionID, flagQuery, "name", "-o", "tsv",
+		"account", "show", flagSubscription, cfg.SubscriptionID, flagQuery, "name", "-o", "tsv",
 	), true)
 	name := strings.TrimSpace(result.Stdout)
 	if name == "" {
@@ -1068,7 +1170,7 @@ func (d *Deployment) VaultIsSoftDeleted(ctx context.Context, vaultName string) b
 // GroupProvisioningState returns the resource group state, or "absent".
 func (d *Deployment) GroupProvisioningState(ctx context.Context, rg string) string {
 	result := d.Az.Capture(ctx, az.AZ(
-		"group", "show", flagName, rg, flagQuery, "properties.provisioningState", "-o", "tsv",
+		"group", "show", flagName, rg, flagQuery, provisioningStateProperty, "-o", "tsv",
 	), false)
 	if result.ExitCode != 0 {
 		return "absent"
@@ -1082,7 +1184,7 @@ func (d *Deployment) GroupProvisioningState(ctx context.Context, rg string) stri
 func (d *Deployment) deploymentState(ctx context.Context, deploymentName string) string {
 	result := d.Az.Capture(ctx, az.AZ(
 		"deployment", "sub", "show", flagName, deploymentName,
-		flagQuery, "properties.provisioningState", "-o", "tsv",
+		flagQuery, provisioningStateProperty, "-o", "tsv",
 	), false)
 	if state := strings.TrimSpace(result.Stdout); state != "" {
 		return state

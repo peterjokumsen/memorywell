@@ -11,6 +11,11 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const (
+	checkPrerequisitesStep  = "check-prerequisites"
+	publishFunctionCodeStep = "publish-function-code"
+)
+
 // PublishFunctions deploys the .NET isolated Functions app.
 func PublishFunctions(ctx context.Context, opts Options) int {
 	opts.setDefaults()
@@ -33,35 +38,35 @@ func PublishFunctions(ctx context.Context, opts Options) int {
 		if !opts.LookPath("func") {
 			opts.Log.Error("Azure Functions Core Tools (func) not found.")
 			opts.Log.Error("Install it with: npm install -g azure-functions-core-tools@4 --unsafe-perm")
-			failedStep = "check-prerequisites"
+			failedStep = checkPrerequisitesStep
 			p.Fail()
 			rc = 1
 			return
 		}
 		opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
 		if rc = checkFunctionsPrerequisites(ctx, opts); rc != 0 {
-			failedStep = "check-prerequisites"
+			failedStep = checkPrerequisitesStep
 			p.Fail()
 			return
 		}
 		p.Advance()
-		completed = append(completed, "check-prerequisites")
+		completed = append(completed, checkPrerequisitesStep)
 
 		csproj := filepath.Join(opts.Config.Root, "backends", "workers", "MemoryWell.Workers.csproj")
 		if !fileExists(csproj) {
 			opts.Log.Error("Missing " + csproj)
-			failedStep = "publish-function-code"
+			failedStep = publishFunctionCodeStep
 			p.Fail()
 			rc = 1
 			return
 		}
 		if rc = publishFunctionCode(ctx, opts); rc != 0 {
-			failedStep = "publish-function-code"
+			failedStep = publishFunctionCodeStep
 			p.Fail()
 			return
 		}
 		p.Advance()
-		completed = append(completed, "publish-function-code")
+		completed = append(completed, publishFunctionCodeStep)
 
 		updateFunctionHost(ctx, opts)
 		p.Advance()

@@ -51,7 +51,7 @@ func (d *Deployment) finishSimpleFailure(run *deploymentRun, code int, elapsed t
 		Environment:   run.environment,
 		Template:      run.template,
 		Action:        run.action,
-		Operation:     "Deploy " + run.template,
+		Operation:     deployOperationPrefix + run.template,
 		Reason:        reason,
 		Code:          causes[0].Code,
 		Message:       causes[0].Message,
@@ -82,6 +82,8 @@ func (d *Deployment) finishSimpleFailure(run *deploymentRun, code int, elapsed t
 	))
 }
 
+const deployOperationPrefix = "Deploy "
+
 func (d *Deployment) newTerminalFailure(run *deploymentRun, code int, elapsed time.Duration, reason, nextStep, detail string) *DeploymentFailure {
 	causes := []failure.Finding{simpleFinding(reason, detail, nextStep, failedOperationStatus(run))}
 	return &DeploymentFailure{
@@ -92,7 +94,7 @@ func (d *Deployment) newTerminalFailure(run *deploymentRun, code int, elapsed ti
 		Environment:   run.environment,
 		Template:      run.template,
 		Action:        run.action,
-		Operation:     "Deploy " + run.template,
+		Operation:     deployOperationPrefix + run.template,
 		Reason:        reason,
 		Code:          causes[0].Code,
 		Message:       causes[0].Message,
@@ -119,8 +121,8 @@ func (d *Deployment) buildFailure(run *deploymentRun, diag *DeploymentDiagnostic
 		Environment:   run.environment,
 		Template:      run.template,
 		Action:        run.action,
-		Operation:     "Deploy " + run.template,
-		Reason:        "deployment failed",
+		Operation:     deployOperationPrefix + run.template,
+		Reason:        defaultFailureReason,
 		Context:       d.failureContext(run),
 		ExitCode:      code,
 		Elapsed:       elapsed,
@@ -128,43 +130,62 @@ func (d *Deployment) buildFailure(run *deploymentRun, diag *DeploymentDiagnostic
 		Accepted:      run.accepted,
 		LogPath:       d.Log.RunLogPath(),
 	}
-	if diag != nil {
-		fail.Details = diag.Lines()
-		fail.Reason = diag.FailureReason()
-		status := failedOperationStatus(run)
-		var failedOp *ResourceOperation
-		if len(run.operations.FailedOps) > 0 {
-			failedOp = &run.operations.FailedOps[0]
-		}
-		for _, root := range diag.RootErrors() {
-			finding := failure.Analyze(failure.Cause{
-				Code: root.Code, Message: root.Message, Resource: root.Resource,
-				ResourceType: root.ResourceType, Status: root.Status,
-				Path: root.Path, Line: root.Line, Column: root.Column,
-			})
-			if status != "" {
-				finding.Status = status
-			}
-			if failedOp != nil && finding.Resource == "" {
-				finding.Resource = failedOp.ResourceName
-				if finding.ResourceType == "" {
-					finding.ResourceType = failedOp.ResourceType
-				}
-			}
-			fail.Causes = append(fail.Causes, finding)
-		}
-		if len(fail.Causes) == 0 {
-			finding := failure.Analyze(failure.Cause{})
-			fail.Causes = []failure.Finding{finding}
-		}
-		primary := fail.Causes[0]
-		fail.Code = primary.Code
-		fail.Message = primary.Message
-		fail.Status = primary.Status
-		fail.NextStep = primary.Action
-		fail.Hints = d.investigationHints(run)
+	if diag == nil {
+		return fail
 	}
+	fail.Details = diag.Lines()
+	fail.Reason = diag.FailureReason()
+	fail.Causes = d.diagnosticCauses(run, diag)
+	if len(fail.Causes) == 0 {
+		fail.Causes = []failure.Finding{failure.Analyze(failure.Cause{})}
+	}
+	applyPrimaryFailureCause(fail, run, d)
 	return fail
+}
+
+func (d *Deployment) diagnosticCauses(run *deploymentRun, diag *DeploymentDiagnostic) []failure.Finding {
+	status, failedOp := diagnosticOperationContext(run)
+	var causes []failure.Finding
+	for _, root := range diag.RootErrors() {
+		finding := failure.Analyze(failure.Cause{
+			Code: root.Code, Message: root.Message, Resource: root.Resource,
+			ResourceType: root.ResourceType, Status: root.Status,
+			Path: root.Path, Line: root.Line, Column: root.Column,
+		})
+		if status != "" {
+			finding.Status = status
+		}
+		applyFailedOperationResource(&finding, failedOp)
+		causes = append(causes, finding)
+	}
+	return causes
+}
+
+func diagnosticOperationContext(run *deploymentRun) (string, *ResourceOperation) {
+	status := failedOperationStatus(run)
+	if len(run.operations.FailedOps) == 0 {
+		return status, nil
+	}
+	return status, &run.operations.FailedOps[0]
+}
+
+func applyFailedOperationResource(finding *failure.Finding, failedOp *ResourceOperation) {
+	if failedOp == nil || finding.Resource != "" {
+		return
+	}
+	finding.Resource = failedOp.ResourceName
+	if finding.ResourceType == "" {
+		finding.ResourceType = failedOp.ResourceType
+	}
+}
+
+func applyPrimaryFailureCause(fail *DeploymentFailure, run *deploymentRun, d *Deployment) {
+	primary := fail.Causes[0]
+	fail.Code = primary.Code
+	fail.Message = primary.Message
+	fail.Status = primary.Status
+	fail.NextStep = primary.Action
+	fail.Hints = d.investigationHints(run)
 }
 
 func simpleFinding(reason, detail, nextStep, status string) failure.Finding {

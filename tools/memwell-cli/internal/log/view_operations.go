@@ -490,98 +490,145 @@ func (v *View) renderOperationLinesLocked(op *viewOperation, now time.Time, widt
 
 func (v *View) renderPhaseLinesWithOperationsLocked(phase *viewPhase, now time.Time) []string {
 	width := v.log.Width()
-	indent := "  "
-	title := phase.spec.Title
-	plain := ""
-	state := phase.state
-	includeDetails := v.log.Verbose()
-	switch state {
-	case ViewPending:
-		plain = fmt.Sprintf("%s%s %s", indent, v.markerLocked(state, now), title)
-	case ViewRunning:
-		plain = fmt.Sprintf("%s%s %s", indent, v.markerLocked(state, now), title)
-		plain += " (" + formatViewDuration(now.Sub(phase.started)) + ")"
-	case ViewDone:
-		plain = fmt.Sprintf("%s%s %s", indent, v.markerLocked(state, now), title)
-		plain += " (" + formatViewDuration(phase.finished.Sub(phase.started)) + ")"
-		detail := phase.detail
-		if detail == "completed" {
-			detail = ""
-		}
-		summary := renderPhaseDoneSummary(phase)
-		switch {
-		case detail != "" && summary != "":
-			plain += " — " + detail + " · " + summary
-		case detail != "":
-			plain += " — " + detail
-		case summary != "":
-			plain += " — " + summary
-		}
-	case ViewSkipped:
-		plain = fmt.Sprintf("%s%s %s — skipped", indent, v.markerLocked(state, now), title)
-		if phase.skipReason != "" {
-			plain += " " + formatSkipReason(phase.skipReason)
-		}
-	case ViewWarning:
-		plain = fmt.Sprintf("%s%s %s — warning", indent, v.markerLocked(state, now), title)
-		if phase.detail != "" {
-			plain += " — " + phase.detail
-		}
-		plain += " (" + formatViewDuration(phase.finished.Sub(phase.started)) + ")"
-	case ViewFailed:
-		plain = fmt.Sprintf("%s%s %s — failed", indent, v.markerLocked(state, now), title)
-		if len(phase.ops) == 0 && phase.detail != "" {
-			plain += " — " + phase.detail
-		}
-		if !phase.finished.IsZero() {
-			plain += " (" + formatViewDuration(phase.finished.Sub(phase.started)) + ")"
-		}
-	case ViewCanceled:
-		plain = fmt.Sprintf("%s%s %s — canceled", indent, v.markerLocked(state, now), title)
-		if phase.detail != "" {
-			plain += " — " + phase.detail
-		}
-	case ViewNotRun:
-		plain = fmt.Sprintf("%s%s %s — not run", indent, v.markerLocked(state, now), title)
-	}
-	lines := []string{v.log.colorizeView(state, truncateViewLine(Redact(plain), width))}
-
-	showOperations := false
-	switch state {
-	case ViewRunning, ViewFailed, ViewWarning, ViewCanceled:
-		showOperations = true
-	case ViewDone:
-		showOperations = v.log.Verbose()
-	}
-	if showOperations && len(phase.ops) > 0 {
+	plain := v.phaseStatusLineLocked(phase, now)
+	lines := []string{v.log.colorizeView(phase.state, truncateViewLine(Redact(plain), width))}
+	if shouldShowPhaseOperations(phase.state, v.log.Verbose()) && len(phase.ops) > 0 {
 		for _, op := range phase.ops {
-			lines = append(lines, v.renderOperationLinesLocked(op, now, width, includeDetails)...)
+			lines = append(lines, v.renderOperationLinesLocked(op, now, width, v.log.Verbose())...)
 		}
 		return lines
 	}
-	// Legacy single-stage/notes fallback for callers not yet using operations.
-	if state == ViewRunning {
-		stageIndent := "      "
-		stage := Redact(phase.stage)
-		if stage == "" {
-			stage = Redact(phase.detail)
-		}
-		if stage != "" {
-			stageElapsed := now.Sub(phase.stageStart)
-			stageLine := fmt.Sprintf("%s%s %s (%s)", stageIndent, v.markerLocked(ViewRunning, now), stage, formatViewDuration(stageElapsed))
-			lines = append(lines, v.log.colorizeView(ViewRunning, truncateViewLine(Redact(stageLine), width)))
-		}
-		notes := phase.notes
-		if len(notes) > 4 {
-			notes = notes[len(notes)-4:]
-		}
-		for _, note := range notes {
-			opLine := fmt.Sprintf("%s· %s", stageIndent, Redact(note))
-			if !v.log.opts.Unicode {
-				opLine = fmt.Sprintf("%s- %s", stageIndent, Redact(note))
-			}
-			lines = append(lines, v.log.colorizeView(ViewPending, truncateViewLine(opLine, width)))
-		}
+	return append(lines, v.renderLegacyPhaseStageLocked(phase, now, width)...)
+}
+
+func (v *View) phaseStatusLineLocked(phase *viewPhase, now time.Time) string {
+	marker := v.markerLocked(phase.state, now)
+	title := phase.spec.Title
+	switch phase.state {
+	case ViewPending:
+		return fmt.Sprintf("  %s %s", marker, title)
+	case ViewRunning:
+		return v.runningPhaseLineLocked(phase, now, marker, title)
+	case ViewDone:
+		return v.donePhaseLineLocked(phase, marker, title)
+	case ViewSkipped:
+		return v.skippedPhaseLineLocked(phase, marker, title)
+	case ViewWarning:
+		return v.warningPhaseLineLocked(phase, now, marker, title)
+	case ViewFailed:
+		return v.failedPhaseLineLocked(phase, now, marker, title)
+	case ViewCanceled:
+		return v.canceledPhaseLineLocked(phase, marker, title)
+	case ViewNotRun:
+		return fmt.Sprintf("  %s %s — not run", marker, title)
+	default:
+		return ""
+	}
+}
+
+func (v *View) runningPhaseLineLocked(phase *viewPhase, now time.Time, marker, title string) string {
+	return fmt.Sprintf("  %s %s (%s)", marker, title, formatViewDuration(now.Sub(phase.started)))
+}
+
+func (v *View) donePhaseLineLocked(phase *viewPhase, marker, title string) string {
+	line := fmt.Sprintf("  %s %s (%s)", marker, title, formatViewDuration(phase.finished.Sub(phase.started)))
+	detail := phase.detail
+	if detail == "completed" {
+		detail = ""
+	}
+	summary := renderPhaseDoneSummary(phase)
+	return appendPhaseDetails(line, detail, summary)
+}
+
+func appendPhaseDetails(line, detail, summary string) string {
+	switch {
+	case detail != "" && summary != "":
+		return line + " — " + detail + " · " + summary
+	case detail != "":
+		return line + " — " + detail
+	case summary != "":
+		return line + " — " + summary
+	default:
+		return line
+	}
+}
+
+func (v *View) skippedPhaseLineLocked(phase *viewPhase, marker, title string) string {
+	line := fmt.Sprintf("  %s %s — skipped", marker, title)
+	if phase.skipReason != "" {
+		line += " " + formatSkipReason(phase.skipReason)
+	}
+	return line
+}
+
+func (v *View) warningPhaseLineLocked(phase *viewPhase, now time.Time, marker, title string) string {
+	line := fmt.Sprintf("  %s %s — warning", marker, title)
+	if phase.detail != "" {
+		line += " — " + phase.detail
+	}
+	return line + " (" + formatViewDuration(phase.finished.Sub(phase.started)) + ")"
+}
+
+func (v *View) failedPhaseLineLocked(phase *viewPhase, now time.Time, marker, title string) string {
+	line := fmt.Sprintf("  %s %s — failed", marker, title)
+	if len(phase.ops) == 0 && phase.detail != "" {
+		line += " — " + phase.detail
+	}
+	if !phase.finished.IsZero() {
+		line += " (" + formatViewDuration(phase.finished.Sub(phase.started)) + ")"
+	}
+	return line
+}
+
+func (v *View) canceledPhaseLineLocked(phase *viewPhase, marker, title string) string {
+	line := fmt.Sprintf("  %s %s — canceled", marker, title)
+	if phase.detail != "" {
+		line += " — " + phase.detail
+	}
+	return line
+}
+
+func shouldShowPhaseOperations(state ViewState, verbose bool) bool {
+	switch state {
+	case ViewRunning, ViewFailed, ViewWarning, ViewCanceled:
+		return true
+	case ViewDone:
+		return verbose
+	default:
+		return false
+	}
+}
+
+func (v *View) renderLegacyPhaseStageLocked(phase *viewPhase, now time.Time, width int) []string {
+	if phase.state != ViewRunning {
+		return nil
+	}
+	stageIndent := "      "
+	stage := Redact(phase.stage)
+	if stage == "" {
+		stage = Redact(phase.detail)
+	}
+	var lines []string
+	if stage != "" {
+		stageElapsed := now.Sub(phase.stageStart)
+		stageLine := fmt.Sprintf("%s%s %s (%s)", stageIndent, v.markerLocked(ViewRunning, now), stage, formatViewDuration(stageElapsed))
+		lines = append(lines, v.log.colorizeView(ViewRunning, truncateViewLine(Redact(stageLine), width)))
+	}
+	notes := phase.notes
+	if len(notes) > 4 {
+		notes = notes[len(notes)-4:]
+	}
+	for _, note := range notes {
+		lines = append(lines, v.renderPhaseNoteLine(phase, note, stageIndent, width))
 	}
 	return lines
+}
+
+func (v *View) renderPhaseNoteLine(phase *viewPhase, note, indent string, width int) string {
+	prefix := "·"
+	if !v.log.opts.Unicode {
+		prefix = "-"
+	}
+	opLine := fmt.Sprintf("%s%s %s", indent, prefix, Redact(note))
+	return v.log.colorizeView(ViewPending, truncateViewLine(opLine, width))
 }

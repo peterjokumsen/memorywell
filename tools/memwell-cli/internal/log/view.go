@@ -12,6 +12,8 @@ import (
 
 var viewANSIRE = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
+const unknownRootCauseTitle = "Root cause could not be determined"
+
 // ViewState is the lifecycle state of a provisioning phase or operation.
 type ViewState string
 
@@ -701,7 +703,18 @@ func (v *View) summaryLines(state ViewState, elapsed time.Duration, exitCode int
 }
 
 func (v *View) successSummaryLinesLocked(counts map[ViewState]int, elapsed time.Duration) []string {
-	lines := []string{"Provisioning complete"}
+	lines := []string{
+		"Provisioning complete",
+		successCountLine(counts),
+		"  Elapsed: " + formatViewDuration(elapsed),
+	}
+	lines = append(lines, v.successPhaseListLinesLocked()...)
+	lines = append(lines, v.successOutputLinesLocked()...)
+	lines = append(lines, v.successLogLinesLocked()...)
+	return lines
+}
+
+func successCountLine(counts map[ViewState]int) string {
 	countLine := fmt.Sprintf("  Completed: %d  Skipped: %d  Failed: %d", counts[ViewDone], counts[ViewSkipped], counts[ViewFailed])
 	if counts[ViewWarning] > 0 {
 		countLine += fmt.Sprintf("  Warning: %d", counts[ViewWarning])
@@ -709,8 +722,10 @@ func (v *View) successSummaryLinesLocked(counts map[ViewState]int, elapsed time.
 	if counts[ViewNotRun] > 0 {
 		countLine += fmt.Sprintf("  Not run: %d", counts[ViewNotRun])
 	}
-	lines = append(lines, countLine)
-	lines = append(lines, "  Elapsed: "+formatViewDuration(elapsed))
+	return countLine
+}
+
+func (v *View) successPhaseListLinesLocked() []string {
 	var notRun []string
 	var skipped []string
 	for _, phase := range v.phases {
@@ -725,27 +740,39 @@ func (v *View) successSummaryLinesLocked(counts map[ViewState]int, elapsed time.
 			skipped = append(skipped, entry)
 		}
 	}
+	return successPhaseListOutput(skipped, notRun)
+}
+
+func successPhaseListOutput(skipped, notRun []string) []string {
+	var lines []string
 	if len(skipped) > 0 {
 		lines = append(lines, "  Skipped phases: "+strings.Join(skipped, ", "))
 	}
 	if len(notRun) > 0 {
 		lines = append(lines, "  Not run: "+strings.Join(notRun, ", "))
 	}
-	if len(v.outputs) > 0 {
-		lines = append(lines, "  Outputs:")
-		for _, output := range v.outputs {
-			lines = append(lines, "    "+output)
-		}
+	return lines
+}
+
+func (v *View) successOutputLinesLocked() []string {
+	if len(v.outputs) == 0 {
+		return nil
 	}
-	logLabel := "Log"
-	if v.logPath != "" {
-		display := v.conciseLogPath(v.logPath)
-		lines = append(lines, "  "+logLabel+": "+display)
-		if v.log.Verbose() && display != v.logPath {
-			lines = append(lines, "  Full log: "+v.logPath)
-		}
-	} else {
-		lines = append(lines, "  "+logLabel+": unavailable (run logging disabled or not initialized)")
+	lines := []string{"  Outputs:"}
+	for _, output := range v.outputs {
+		lines = append(lines, "    "+output)
+	}
+	return lines
+}
+
+func (v *View) successLogLinesLocked() []string {
+	if v.logPath == "" {
+		return []string{"  Log: unavailable (run logging disabled or not initialized)"}
+	}
+	display := v.conciseLogPath(v.logPath)
+	lines := []string{"  Log: " + display}
+	if v.log.Verbose() && display != v.logPath {
+		lines = append(lines, "  Full log: "+v.logPath)
 	}
 	return lines
 }
@@ -756,134 +783,190 @@ func (v *View) failureSummaryLinesLocked(counts map[ViewState]int, elapsed time.
 		fmt.Sprintf("Provisioning failed (%s)", formatViewDuration(elapsed)),
 		"",
 	}
-	causes := v.effectiveFailureCausesLocked()
-	if len(causes) == 0 {
-		causes = []ViewFailureCause{{Title: "Root cause could not be determined"}}
-	}
+	causes := v.failureCausesOrFallbackLocked()
 	for i, cause := range causes {
 		if i > 0 {
 			lines = append(lines, "")
 		}
-		title := strings.TrimSpace(cause.Title)
-		if title == "" {
-			title = strings.TrimSpace(cause.Code)
-		}
-		if title == "" {
-			title = "Provisioning failed"
-		}
-		lines = append(lines, fmt.Sprintf("%s %s", v.markerLocked(ViewFailed, now), title))
-		lines = append(lines, "")
-
-		var fields []string
-		if i == 0 && v.failure != nil {
-			if phase := strings.TrimSpace(v.failure.PhaseTitle); phase != "" {
-				fields = append(fields, failureField("Phase:", phase))
-			}
-		}
-		if resource := strings.TrimSpace(cause.Resource); resource != "" {
-			fields = append(fields, failureField("Resource:", resource))
-		} else if resourceType := strings.TrimSpace(cause.ResourceType); resourceType != "" {
-			fields = append(fields, failureField("Resource:", resourceType))
-		}
-		if code := strings.TrimSpace(cause.Code); code != "" {
-			fields = append(fields, failureField("Code:", code))
-		}
-		if status := strings.TrimSpace(cause.Status); status != "" {
-			fields = append(fields, failureField("Status:", status))
-		}
-		lines = append(lines, fields...)
-
-		hasContext := len(fields) > 0
-		if path := strings.TrimSpace(cause.Path); path != "" || cause.Line > 0 || cause.Column > 0 {
-			if path == "" {
-				path = "<template>"
-			}
-			if cause.Line > 0 || cause.Column > 0 {
-				path += fmt.Sprintf(" (line %d, column %d)", cause.Line, cause.Column)
-			}
-			lines = append(lines, "  Template path: "+path)
-			hasContext = true
-		}
-
-		if explanation := strings.TrimSpace(cause.Explanation); explanation != "" {
-			if hasContext {
-				lines = append(lines, "")
-			}
-			lines = append(lines, "  "+explanation)
-		}
-		action := strings.TrimSpace(cause.Action)
-		if action == "" && i == 0 && v.failure != nil {
-			action = strings.TrimSpace(v.failure.Action)
-			if action == "" {
-				action = strings.TrimSpace(v.failure.NextStep)
-			}
-		}
-		if action != "" {
-			lines = append(lines, "", "Recommended action:", "  "+action)
-		}
+		lines = append(lines, v.failureCauseLinesLocked(i, cause, now)...)
 	}
-	if v.failure != nil {
-		if len(causes) == 1 && strings.TrimSpace(v.failure.RetryCommand) != "" {
-			lines = append(lines, "", "  "+strings.TrimSpace(v.failure.RetryCommand))
-		} else if len(causes) > 1 && strings.TrimSpace(v.failure.RetryCommand) != "" {
-			lines = append(lines, "", "Retry after resolving the cause(s):", "  "+strings.TrimSpace(v.failure.RetryCommand))
-		}
-		if len(v.failure.Details) > 0 {
-			lines = append(lines, "", "Details:")
-			for _, detail := range v.failure.Details {
-				detail = strings.TrimSpace(detail)
-				if detail != "" {
-					lines = append(lines, "  "+detail)
-				}
-			}
-		}
-		if v.log.Verbose() {
-			if len(v.failure.Context) > 0 {
-				lines = append(lines, "", "Context:")
-				for _, context := range v.failure.Context {
-					if strings.TrimSpace(context) != "" {
-						lines = append(lines, "  "+context)
-					}
-				}
-			}
-			if len(v.failure.Diagnostics) > 0 {
-				lines = append(lines, "", "Diagnostics:")
-				for _, diagnostic := range v.failure.Diagnostics {
-					if strings.TrimSpace(diagnostic) != "" {
-						lines = append(lines, "  "+diagnostic)
-					}
-				}
-			}
-			if len(v.failure.Hints) > 0 {
-				lines = append(lines, "", "Investigate:")
-				for _, hint := range v.failure.Hints {
-					if strings.TrimSpace(hint) != "" {
-						lines = append(lines, "  "+hint)
-					}
-				}
-			}
-		}
-	}
-	if v.log.Verbose() && len(v.outputs) > 0 {
-		label := "Unverified outputs (not proof of success):"
-		switch v.outputsState {
-		case ViewOutputsExisting:
-			label = "Existing resource references (not re-verified):"
-		case ViewOutputsUnavailable:
-			label = "Outputs unavailable:"
-		}
-		lines = append(lines, "", label)
-		for _, output := range v.outputs {
-			lines = append(lines, "  "+output)
-		}
-	}
-
+	lines = append(lines, v.failureExtraLinesLocked(len(causes))...)
+	lines = append(lines, v.failureOutputLinesLocked()...)
 	lines = append(lines, "", "Summary:")
-	completedMarker := v.markerLocked(ViewDone, now)
-	failedMarker := v.markerLocked(ViewFailed, now)
-	lines = append(lines, fmt.Sprintf("  %s %d completed", completedMarker, counts[ViewDone]))
+	lines = append(lines, v.failureCountLinesLocked(counts, now)...)
+	lines = append(lines, v.failureLogLinesLocked(exitCode)...)
+	return lines
+}
+
+func (v *View) failureCausesOrFallbackLocked() []ViewFailureCause {
+	causes := v.effectiveFailureCausesLocked()
+	if len(causes) == 0 {
+		return []ViewFailureCause{{Title: unknownRootCauseTitle}}
+	}
+	return causes
+}
+
+func (v *View) failureCauseLinesLocked(index int, cause ViewFailureCause, now time.Time) []string {
+	lines := []string{
+		fmt.Sprintf("%s %s", v.markerLocked(ViewFailed, now), failureCauseTitle(cause)),
+		"",
+	}
+	fields := v.failureCauseFieldsLocked(index, cause)
+	lines = append(lines, fields...)
+	hasContext := len(fields) > 0
+	if path := failureCauseTemplatePath(cause); path != "" {
+		lines = append(lines, "  Template path: "+path)
+		hasContext = true
+	}
+	if explanation := strings.TrimSpace(cause.Explanation); explanation != "" {
+		if hasContext {
+			lines = append(lines, "")
+		}
+		lines = append(lines, "  "+explanation)
+	}
+	if action := v.failureCauseActionLocked(index, cause); action != "" {
+		lines = append(lines, "", "Recommended action:", "  "+action)
+	}
+	return lines
+}
+
+func failureCauseTitle(cause ViewFailureCause) string {
+	title := strings.TrimSpace(cause.Title)
+	if title == "" {
+		title = strings.TrimSpace(cause.Code)
+	}
+	if title == "" {
+		return "Provisioning failed"
+	}
+	return title
+}
+
+func (v *View) failureCauseFieldsLocked(index int, cause ViewFailureCause) []string {
+	var fields []string
+	if index == 0 && v.failure != nil {
+		if phase := strings.TrimSpace(v.failure.PhaseTitle); phase != "" {
+			fields = append(fields, failureField("Phase:", phase))
+		}
+	}
+	if resource := failureCauseResource(cause); resource != "" {
+		fields = append(fields, failureField("Resource:", resource))
+	}
+	if code := strings.TrimSpace(cause.Code); code != "" {
+		fields = append(fields, failureField("Code:", code))
+	}
+	if status := strings.TrimSpace(cause.Status); status != "" {
+		fields = append(fields, failureField("Status:", status))
+	}
+	return fields
+}
+
+func failureCauseResource(cause ViewFailureCause) string {
+	if resource := strings.TrimSpace(cause.Resource); resource != "" {
+		return resource
+	}
+	return strings.TrimSpace(cause.ResourceType)
+}
+
+func failureCauseTemplatePath(cause ViewFailureCause) string {
+	path := strings.TrimSpace(cause.Path)
+	if path == "" && cause.Line == 0 && cause.Column == 0 {
+		return ""
+	}
+	if path == "" {
+		path = "<template>"
+	}
+	if cause.Line > 0 || cause.Column > 0 {
+		path += fmt.Sprintf(" (line %d, column %d)", cause.Line, cause.Column)
+	}
+	return path
+}
+
+func (v *View) failureCauseActionLocked(index int, cause ViewFailureCause) string {
+	action := strings.TrimSpace(cause.Action)
+	if action != "" || index != 0 || v.failure == nil {
+		return action
+	}
+	action = strings.TrimSpace(v.failure.Action)
+	if action == "" {
+		action = strings.TrimSpace(v.failure.NextStep)
+	}
+	return action
+}
+
+func (v *View) failureExtraLinesLocked(causeCount int) []string {
+	if v.failure == nil {
+		return nil
+	}
+	var lines []string
+	lines = append(lines, failureRetryLines(v.failure.RetryCommand, causeCount)...)
+	if len(v.failure.Details) > 0 {
+		lines = append(lines, "", "Details:")
+		for _, detail := range v.failure.Details {
+			if detail = strings.TrimSpace(detail); detail != "" {
+				lines = append(lines, "  "+detail)
+			}
+		}
+	}
+	if !v.log.Verbose() {
+		return lines
+	}
+	lines = append(lines, failureVerboseSection("Context:", v.failure.Context)...)
+	lines = append(lines, failureVerboseSection("Diagnostics:", v.failure.Diagnostics)...)
+	lines = append(lines, failureVerboseSection("Investigate:", v.failure.Hints)...)
+	return lines
+}
+
+func failureRetryLines(command string, causeCount int) []string {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return nil
+	}
+	if causeCount == 1 {
+		return []string{"", "  " + command}
+	}
+	if causeCount > 1 {
+		return []string{"", "Retry after resolving the cause(s):", "  " + command}
+	}
+	return nil
+}
+
+func failureVerboseSection(title string, values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	lines := []string{"", title}
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			lines = append(lines, "  "+value)
+		}
+	}
+	return lines
+}
+
+func (v *View) failureOutputLinesLocked() []string {
+	if !v.log.Verbose() || len(v.outputs) == 0 {
+		return nil
+	}
+	label := "Unverified outputs (not proof of success):"
+	switch v.outputsState {
+	case ViewOutputsExisting:
+		label = "Existing resource references (not re-verified):"
+	case ViewOutputsUnavailable:
+		label = "Outputs unavailable:"
+	}
+	lines := []string{"", label}
+	for _, output := range v.outputs {
+		lines = append(lines, "  "+output)
+	}
+	return lines
+}
+
+func (v *View) failureCountLinesLocked(counts map[ViewState]int, now time.Time) []string {
+	lines := []string{
+		fmt.Sprintf("  %s %d completed", v.markerLocked(ViewDone, now), counts[ViewDone]),
+	}
 	if counts[ViewFailed] > 0 || counts[ViewDone] == 0 {
-		lines = append(lines, fmt.Sprintf("  %s %d failed", failedMarker, counts[ViewFailed]))
+		lines = append(lines, fmt.Sprintf("  %s %d failed", v.markerLocked(ViewFailed, now), counts[ViewFailed]))
 	}
 	if counts[ViewSkipped] > 0 {
 		lines = append(lines, fmt.Sprintf("  %s %d skipped", v.markerLocked(ViewSkipped, now), counts[ViewSkipped]))
@@ -894,18 +977,19 @@ func (v *View) failureSummaryLinesLocked(counts map[ViewState]int, elapsed time.
 	if counts[ViewNotRun] > 0 {
 		lines = append(lines, fmt.Sprintf("  %s %d not run", v.markerLocked(ViewNotRun, now), counts[ViewNotRun]))
 	}
+	return lines
+}
 
+func (v *View) failureLogLinesLocked(exitCode int) []string {
 	path := v.conciseLogPath(v.logPath)
 	if v.logPath == "" {
 		path = "unavailable (run logging disabled or not initialized)"
 	}
-	lines = append(lines, "", "Log: "+path)
 	exit := exitCode
 	if exit == 0 {
 		exit = 1
 	}
-	lines = append(lines, "Exit code: "+strconv.Itoa(exit))
-	return lines
+	return []string{"", "Log: " + path, "Exit code: " + strconv.Itoa(exit)}
 }
 
 func failureField(label, value string) string {
@@ -915,7 +999,7 @@ func failureField(label, value string) string {
 func (v *View) effectiveFailureCausesLocked() []ViewFailureCause {
 	if v.failure == nil {
 		return []ViewFailureCause{{
-			Title:       "Root cause could not be determined",
+			Title:       unknownRootCauseTitle,
 			Explanation: "No structured failure details were recorded.",
 		}}
 	}
@@ -936,7 +1020,7 @@ func (v *View) effectiveFailureCausesLocked() []ViewFailureCause {
 		cause.Explanation = cause.Message
 	}
 	if cause.Title == "" || cause.Title == "Provisioning failed" {
-		cause.Title = "Root cause could not be determined"
+		cause.Title = unknownRootCauseTitle
 		if cause.Explanation == "" {
 			cause.Explanation = "No structured failure details were recorded."
 		}
@@ -1083,12 +1167,31 @@ func truncateViewLine(line string, width int) string {
 }
 
 func wrapViewLine(line string, width int) []string {
-	if width <= 0 {
+	if width <= 0 || fitsViewWidth(line, width) {
 		return []string{line}
 	}
-	if len([]rune(line)) <= width {
-		return []string{line}
+	firstPrefix, contPrefix := viewWrapPrefixes(line, width)
+	words := strings.Fields(strings.TrimLeft(line, " "))
+	if len(words) == 0 {
+		return []string{truncateViewLine(line, width)}
 	}
+	result := wrapWordsIntoLines(words, firstPrefix, contPrefix, width)
+	if len(result) == 0 {
+		result = append(result, truncateViewLine(line, width))
+	}
+	for i := range result {
+		if !fitsViewWidth(result[i], width) {
+			result[i] = truncateViewLine(result[i], width)
+		}
+	}
+	return result
+}
+
+func fitsViewWidth(value string, width int) bool {
+	return len([]rune(value)) <= width
+}
+
+func viewWrapPrefixes(line string, width int) (string, string) {
 	leading := 0
 	for leading < len(line) && line[leading] == ' ' {
 		leading++
@@ -1102,23 +1205,17 @@ func wrapViewLine(line string, width int) []string {
 		firstPrefix = ""
 		contPrefix = ""
 	}
-	words := strings.Fields(strings.TrimLeft(line, " "))
-	if len(words) == 0 {
-		return []string{truncateViewLine(line, width)}
-	}
-	var result []string
+	return firstPrefix, contPrefix
+}
+
+func wrapWordsIntoLines(words []string, firstPrefix, contPrefix string, width int) []string {
 	prefix := firstPrefix
-	current := prefix
+	current := firstPrefix
 	hasWord := false
+	var result []string
 	for _, word := range words {
-		separator := ""
-		if hasWord {
-			separator = " "
-		}
-		candidate := current + separator + word
-		if len([]rune(candidate)) <= width {
-			current = candidate
-			hasWord = true
+		if hasWord && fitsViewWidth(current+" "+word, width) {
+			current += " " + word
 			continue
 		}
 		if hasWord {
@@ -1127,42 +1224,43 @@ func wrapViewLine(line string, width int) []string {
 			current = prefix
 			hasWord = false
 		}
-		remaining := []rune(word)
-		for {
-			capacity := width - len([]rune(current))
-			if capacity < 1 {
-				if current != "" {
-					result = append(result, current)
-				}
-				current = contPrefix
-				capacity = width - len([]rune(current))
-				if capacity < 1 {
-					capacity = 1
-				}
-			}
-			if len(remaining) <= capacity {
-				current += string(remaining)
-				hasWord = true
-				break
-			}
-			result = append(result, current+string(remaining[:capacity]))
-			remaining = remaining[capacity:]
-			prefix = contPrefix
-			current = prefix
-		}
+		result, current, hasWord = appendWrappedWord(result, current, contPrefix, word, width)
 	}
 	if hasWord || (current != "" && current != prefix) {
 		result = append(result, current)
 	}
-	if len(result) == 0 {
-		result = append(result, truncateViewLine(line, width))
-	}
-	for i := range result {
-		if len([]rune(result[i])) > width {
-			result[i] = truncateViewLine(result[i], width)
-		}
-	}
 	return result
+}
+
+func appendWrappedWord(result []string, current, contPrefix, word string, width int) ([]string, string, bool) {
+	remaining := []rune(word)
+	for len(remaining) > 0 {
+		var capacity int
+		result, current, capacity = ensureViewWrapCapacity(result, current, contPrefix, width)
+		if len(remaining) <= capacity {
+			return result, current + string(remaining), true
+		}
+		result = append(result, current+string(remaining[:capacity]))
+		remaining = remaining[capacity:]
+		current = contPrefix
+	}
+	return result, current, false
+}
+
+func ensureViewWrapCapacity(result []string, current, contPrefix string, width int) ([]string, string, int) {
+	capacity := width - len([]rune(current))
+	if capacity >= 1 {
+		return result, current, capacity
+	}
+	if current != "" {
+		result = append(result, current)
+	}
+	current = contPrefix
+	capacity = width - len([]rune(current))
+	if capacity < 1 {
+		capacity = 1
+	}
+	return result, current, capacity
 }
 
 func isLogPathLine(line string) bool {

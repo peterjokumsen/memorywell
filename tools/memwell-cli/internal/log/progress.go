@@ -437,19 +437,26 @@ func progressSummary(p *Progress, elapsed time.Duration) string {
 func (l *Logger) renderProgressRow(p *Progress) string {
 	indent := strings.Repeat("  ", p.depth)
 	if p.kind == progressWait {
-		spin := "~"
-		if l.opts.Unicode {
-			spin = "◐"
-		}
-		if p.ended {
-			if l.opts.Unicode {
-				spin = "ℹ"
-			} else {
-				spin = "-"
-			}
-		}
-		return fmt.Sprintf("%s%s %s", indent, spin, p.description)
+		return l.renderWaitProgressRow(p, indent)
 	}
+	return l.renderBarProgressRow(p, indent)
+}
+
+func (l *Logger) renderWaitProgressRow(p *Progress, indent string) string {
+	spin := "~"
+	if l.opts.Unicode {
+		spin = "◐"
+	}
+	if p.ended {
+		spin = "-"
+		if l.opts.Unicode {
+			spin = "ℹ"
+		}
+	}
+	return fmt.Sprintf("%s%s %s", indent, spin, p.description)
+}
+
+func (l *Logger) renderBarProgressRow(p *Progress, indent string) string {
 	fraction := p.fractionLocked()
 	if fraction < 0 {
 		fraction = 0
@@ -464,16 +471,22 @@ func (l *Logger) renderProgressRow(p *Progress) string {
 		fillChar, emptyChar = "█", "░"
 	}
 	bar := strings.Repeat(fillChar, filled) + strings.Repeat(emptyChar, width-filled)
+	desc := progressRowDescription(p)
+	return fmt.Sprintf("%s[%s] %3d%% %s", indent, bar, int(math.Round(fraction*100)), desc)
+}
+
+func progressRowDescription(p *Progress) string {
 	desc := p.description
-	if p.skipReason != "" {
+	switch {
+	case p.skipReason != "":
 		desc += " [" + p.skipReason + "]"
-	} else if p.skipped > 0 && p.completed == 0 && p.failed == 0 && !p.ended {
+	case p.skipped > 0 && p.completed == 0 && p.failed == 0 && !p.ended:
 		desc += " [skipped]"
 	}
 	if p.failed > 0 {
 		desc += " [failed]"
 	}
-	return fmt.Sprintf("%s[%s] %3d%% %s", indent, bar, int(math.Round(fraction*100)), desc)
+	return desc
 }
 
 func (l *Logger) liveLinesLocked() []string {

@@ -7,7 +7,6 @@ param tags object = {}
 resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
   name: name
   location: location
-  tags: tags
   sku: {
     name: sku
     tier: sku
@@ -15,6 +14,7 @@ resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
   identity: {
     type: 'SystemAssigned'
   }
+  tags: tags
   properties: {}
 }
 

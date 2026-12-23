@@ -66,6 +66,8 @@ func IsGenericCode(code string) bool {
 }
 
 // Analyze classifies one extracted cause and returns human-readable guidance.
+const unknownRootCauseTitle = "Root cause could not be determined"
+
 func Analyze(cause Cause) Finding {
 	finding := Finding{
 		Code:         strings.TrimSpace(cause.Code),
@@ -204,14 +206,14 @@ func Analyze(cause Cause) Finding {
 
 	case IsGenericCode(finding.Code):
 		finding.Category = CategoryUnknown
-		finding.Title = "Root cause could not be determined"
+		finding.Title = unknownRootCauseTitle
 		finding.Explanation = "Azure reported a generic deployment failure without a more specific cause."
 		finding.Action = "Inspect the diagnostic log for the complete Azure error before retrying."
 		finding.RetryRecommended = false
 
 	case finding.Code == "" && finding.Message == "":
 		finding.Category = CategoryUnknown
-		finding.Title = "Root cause could not be determined"
+		finding.Title = unknownRootCauseTitle
 		finding.Explanation = "Azure did not provide a recognizable error code or message."
 		finding.Action = "Inspect the diagnostic log for the complete Azure response before retrying."
 		finding.RetryRecommended = false
@@ -219,7 +221,7 @@ func Analyze(cause Cause) Finding {
 	default:
 		finding.Category = CategoryUnknown
 		if finding.Code == "" {
-			finding.Title = "Root cause could not be determined"
+			finding.Title = unknownRootCauseTitle
 			finding.Explanation = defaultText(specificMessage,
 				"Azure returned an error response that could not be parsed.")
 			finding.Action = "Inspect the diagnostic log for the complete Azure response before retrying."

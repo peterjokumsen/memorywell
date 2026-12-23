@@ -743,6 +743,8 @@ func isTerminal(w io.Writer) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
+const localColoredFormat = "%s%s%s%s %s%s\n"
+
 // localBackend is the human-readable stderr renderer.
 type localBackend struct{}
 
@@ -761,13 +763,13 @@ func (localBackend) Emit(l *Logger, level Level, msg string) {
 	}
 	switch level {
 	case LevelStep:
-		l.writeConsole("%s%s%s%s %s%s\n", indent, l.cyan, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
+		l.writeConsole(localColoredFormat, indent, l.cyan, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelSuccess:
-		l.writeConsole("%s%s%s%s %s%s\n", indent, l.green, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
+		l.writeConsole(localColoredFormat, indent, l.green, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelWarn:
-		l.writeConsole("%s%s%s%s %s%s\n", indent, l.yellow, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
+		l.writeConsole(localColoredFormat, indent, l.yellow, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelError:
-		l.writeConsole("%s%s%s%s %s%s\n", indent, l.red, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
+		l.writeConsole(localColoredFormat, indent, l.red, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelDebug:
 		l.writeConsole("%s%s%s %s%s\n", indent, l.dim, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelInfo:
