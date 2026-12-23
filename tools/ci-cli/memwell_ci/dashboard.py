@@ -17,6 +17,7 @@ DEFAULT_MAX_CHARS = 60000
 MAX_TABLE_ITEMS = 100
 MAX_DIAGNOSTIC_ITEMS = 20
 MAX_TEXT_CHARS = 500
+NEEDS_ATTENTION = "### Needs attention"
 
 JOB_NAME_PATTERNS = {
     "validate": ("Validate workspace", "Validate Nx workspace"),
@@ -381,7 +382,7 @@ def _render_attention(report: dict[str, Any]) -> list[str]:
     reporting = str(report.get("reportingStatus") or "unknown")
     if not _has_attention_content(items, warnings, reporting):
         return []
-    lines = ["### Needs attention"]
+    lines = [NEEDS_ATTENTION]
     if items:
         lines.extend(items)
     else:
@@ -889,20 +890,20 @@ def _resource_lines(resource: dict[str, Any]) -> list[str]:
 
 
 def _credit_lines(resource: dict[str, Any]) -> list[str]:
-    credits = _dict(resource.get("credits"))
-    if not credits:
+    credit_info = _dict(resource.get("credits"))
+    if not credit_info:
         return []
     lines = [
-        f"- **Credits (measured):** {_status_text(credits.get('status'))} — {_md(credits.get('reason') or 'not exposed to CI')}"
+        f"- **Credits (measured):** {_status_text(credit_info.get('status'))} — {_md(credit_info.get('reason') or 'not exposed to CI')}"
     ]
-    estimate = _dict(credits.get("estimate"))
+    estimate = _dict(credit_info.get("estimate"))
     if estimate:
         lines.append(
-            f"- **Credits (estimate, not billed):** {_fmt_int(estimate.get('credits'))} credits — {_md(estimate.get('basis') or credits.get('estimateBasis') or 'estimate basis unavailable')}"
+            f"- **Credits (estimate, not billed):** {_fmt_int(estimate.get('credits'))} credits — {_md(estimate.get('basis') or credit_info.get('estimateBasis') or 'estimate basis unavailable')}"
         )
     else:
         lines.append(
-            f"- **Credits (estimate):** unavailable — {_md(credits.get('estimateBasis') or credits.get('reason') or 'no estimate issued')}"
+            f"- **Credits (estimate):** unavailable — {_md(credit_info.get('estimateBasis') or credit_info.get('reason') or 'no estimate issued')}"
         )
     return lines
 
@@ -1121,19 +1122,23 @@ def render_workflow_report(
     """Render a validated workflow report as failure-first Markdown."""
     if not isinstance(report, dict):
         return render_error_markdown("workflow report is not a JSON object", max_chars=max_chars)
-    sections: list[str] = []
-    sections.append("\n".join(_render_header(report)))
+    sections: list[str] = ["\n".join(_render_header(report))]
     attention = _render_attention(report)
     if attention:
         sections.append("\n".join(attention))
-    sections.append("\n".join(_render_context(report)))
-    sections.append("\n".join(_render_check_matrix(report)))
-    sections.append("\n".join(_render_nx(report)))
-    sections.append("\n".join(_render_workers_resources(report)))
-    sections.append("\n".join(_render_tests_coverage(report)))
-    sections.append("\n".join(_render_visual(report)))
-    sections.append("\n".join(_render_sonar_image(report)))
-    sections.append("\n".join(_render_links_drilldown(report)))
+    sections.extend(
+        "\n".join(lines)
+        for lines in (
+            _render_context(report),
+            _render_check_matrix(report),
+            _render_nx(report),
+            _render_workers_resources(report),
+            _render_tests_coverage(report),
+            _render_visual(report),
+            _render_sonar_image(report),
+            _render_links_drilldown(report),
+        )
+    )
     return _bound_markdown("\n\n".join(part for part in sections if part), max_chars)
 
 
@@ -1143,7 +1148,7 @@ def render_error_markdown(
     lines = [
         "## CI workflow dashboard — **UNKNOWN**",
         "",
-        "### Needs attention",
+        NEEDS_ATTENTION,
         f"- **Structured workflow report unavailable:** {_md(message, 500)}",
         "- Reporting failure is explicit; do not treat this run as validated. Existing job logs and native checks remain authoritative.",
         "- Inspect the `required` job logs and `ci-report-*` artifacts, then rerun the workflow if needed.",
@@ -1157,7 +1162,7 @@ def render_invalid_markdown(
     lines = [
         "## CI workflow dashboard — **UNKNOWN**",
         "",
-        "### Needs attention",
+        NEEDS_ATTENTION,
         "- **Structured workflow report failed contract validation:**",
     ]
     for error in errors[:10]:
