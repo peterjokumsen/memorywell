@@ -1,9 +1,24 @@
+"""Regression tests for the consolidated CI dashboard renderer.
+
+Only ``passing.md`` is a full-dashboard golden snapshot. Scenario fixtures are
+focused section snapshots paired with targeted assertions so unrelated dashboard
+changes only require updating the comprehensive passing snapshot.
+
+Regenerate snapshots intentionally from ``tools/ci-cli`` after an intended
+renderer change, then review the diff before committing::
+
+    UPDATE_DASHBOARD_SNAPSHOTS=1 python3 -m unittest tests.test_dashboard.DashboardGoldenTests
+    python3 -m unittest tests.test_dashboard
+"""
+
 from __future__ import annotations
 
 import contextlib
 import copy
+import difflib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,9 +29,21 @@ ROOT = Path(__file__).resolve().parents[3]
 REPORT_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "reports"
 GOLDEN = Path(__file__).resolve().parent / "fixtures" / "dashboard"
 REFERENCE_WORKFLOW = REPORT_FIXTURES / "reference-51279026798.workflow.json"
-FAILURE_IMAGE = REPORT_FIXTURES / "failure-image-sonar-green"
 SHA = "2116b7dfd4fd3a41700938629fa3d714d649aabe"
-FIXED_TIME = "2026-12-23T10:00:00Z"
+UPDATE_ENV = "UPDATE_DASHBOARD_SNAPSHOTS"
+CREDITS_REASON = (
+    "Nx Cloud credit usage is owner billing data; CI tokens do not expose a "
+    "reliable measured balance."
+)
+NO_ESTIMATE_BASIS = (
+    "No credit estimate issued because Cloud execution/resource reporting is "
+    "disabled, bypassed or unavailable for this invocation."
+)
+DISTRIBUTED_ESTIMATE_BASIS = (
+    "Upper bound using worker-template max workers x distributed Nx wall time "
+    "x published 10 credits per medium worker-minute, plus 500 credits per "
+    "CIPE and 10 credits per worker resource report."
+)
 ZERO_SUMMARY = {
     "total": 0,
     "passed": 0,
@@ -47,9 +74,25 @@ def reference_report() -> dict:
     return copy.deepcopy(load_json(REFERENCE_WORKFLOW))
 
 
-def freeze(report: dict) -> dict:
-    report["generatedAt"] = FIXED_TIME
-    return report
+def _gate_result(report: dict, job: str) -> dict:
+    return next(
+        item
+        for item in report["evidence"]["gate"]["results"]
+        if item.get("job") == job
+    )
+
+
+def _check(report: dict, check_id: str) -> dict:
+    return next(item for item in report["checks"] if item.get("id") == check_id)
+
+
+def _pilot_worker_counts() -> dict:
+    return {
+        "template": "pilot",
+        "kind": "dynamic",
+        "counts": {"small": 1, "medium": 2, "large": 3},
+        "maxWorkers": 3,
+    }
 
 
 def build_passing() -> dict:
@@ -57,15 +100,55 @@ def build_passing() -> dict:
 
 
 def build_failure_first() -> dict:
-    sources = [(path.stem, path) for path in sorted(FAILURE_IMAGE.glob("*.json"))]
-    report = reports.aggregate_reports(
-        sources,
-        expected_repository="peterjokumsen/memorywell",
-        expected_run_id=51279026798,
-        expected_run_attempt=1,
-        expected_candidate_sha=SHA,
+    report = reference_report()
+    report["status"] = "failure"
+    gate = report["evidence"]["gate"]
+    gate["status"] = "failure"
+    gate["failedJobs"] = ["ci-image"]
+    _gate_result(report, "ci-image").update(
+        {
+            "result": "failure",
+            "status": "failure",
+            "reason": "Candidate workspace image smoke test failed.",
+        }
     )
-    return freeze(report)
+    report["gate"] = gate
+    image = report["evidence"]["image"]
+    image["status"] = "failure"
+    image["verificationStatus"] = "failure"
+    _check(report, "ci-image-smoke")["status"] = "failure"
+    _check(report, "gate-ci-image").update(
+        {
+            "status": "failure",
+            "reason": "Candidate workspace image smoke test failed.",
+        }
+    )
+    _check(report, "required-gate").update(
+        {
+            "status": "failure",
+            "reason": "Required dependencies did not succeed: ci-image",
+        }
+    )
+    report["diagnostics"] = [
+        {
+            "severity": "error",
+            "code": "image-validation-not-passed",
+            "message": "CI image validation did not pass (mode: build, status: failure).",
+            "checkId": "ci-image",
+        },
+        {
+            "severity": "error",
+            "code": "required-job-not-succeeded",
+            "message": "Required job 'ci-image' did not succeed (result: failure).",
+            "checkId": "gate-ci-image",
+        },
+        {
+            "severity": "error",
+            "code": "gate-failed",
+            "message": "Required gate failed because these jobs did not succeed: ci-image.",
+        },
+    ]
+    return report
 
 
 def build_no_affected() -> dict:
@@ -101,7 +184,7 @@ def build_no_affected() -> dict:
         "incompatibleData": False,
         "invalidTaskEntries": 0,
     }
-    return freeze(report)
+    return report
 
 
 def build_fork_limited_auth() -> dict:
@@ -112,13 +195,6 @@ def build_fork_limited_auth() -> dict:
     report["invalidProducers"] = []
     report["producers"] = [
         item for item in report["producers"] if item.get("producer") != "sonar"
-    ]
-    report["diagnostics"] = [
-        {
-            "severity": "warning",
-            "code": "sonar-fork-unavailable",
-            "message": "Fork pull request: SonarCloud analysis skipped because OIDC is unavailable.",
-        }
     ]
     report["checks"] = [
         item for item in report["checks"] if item.get("producer") != "sonar"
@@ -133,13 +209,22 @@ def build_fork_limited_auth() -> dict:
     gate["status"] = "failure"
     gate["forkPr"] = True
     gate["failedJobs"] = ["sonar"]
-    for result in gate["results"]:
-        if result.get("job") == "sonar":
-            result["result"] = "skipped"
-            result["status"] = "skipped"
-            result["reason"] = "Fork pull requests do not receive OIDC tokens."
+    _gate_result(report, "sonar").update(
+        {
+            "result": "skipped",
+            "status": "skipped",
+            "reason": "Fork pull requests do not receive OIDC tokens.",
+        }
+    )
     report["gate"] = gate
-    return freeze(report)
+    report["diagnostics"] = [
+        {
+            "severity": "warning",
+            "code": "sonar-fork-unavailable",
+            "message": "Fork pull request: SonarCloud analysis skipped because OIDC is unavailable.",
+        }
+    ]
+    return report
 
 
 def build_no_cloud_fallback() -> dict:
@@ -161,12 +246,7 @@ def build_no_cloud_fallback() -> dict:
         "cleanupAttempted": True,
         "cleanupSucceeded": True,
         "stopReason": "quota-exhausted",
-        "counts": {
-            "template": "pilot",
-            "kind": "dynamic",
-            "counts": {"small": 1, "medium": 2, "large": 3},
-            "maxWorkers": 3,
-        },
+        "counts": _pilot_worker_counts(),
     }
     nx["fallback"] = {
         "used": True,
@@ -178,23 +258,30 @@ def build_no_cloud_fallback() -> dict:
         "status": "unavailable",
         "source": "nx-cloud-local-metrics",
         "mode": "non-distributed",
-        "reason": "Resource usage collection is unavailable because this invocation ran without Nx Cloud (quota-exhausted).",
+        "reason": (
+            "Resource usage collection is unavailable because this invocation "
+            "ran without Nx Cloud (quota-exhausted)."
+        ),
         "credits": {
             "status": "unavailable",
             "measured": None,
-            "reason": "Nx Cloud credit usage is owner billing data; CI tokens do not expose a reliable measured balance.",
+            "reason": CREDITS_REASON,
             "estimate": None,
-            "estimateBasis": "No credit estimate issued because Cloud execution/resource reporting is disabled, bypassed or unavailable for this invocation.",
+            "estimateBasis": NO_ESTIMATE_BASIS,
         },
     }
     report["diagnostics"] = [
         {
             "severity": "warning",
             "code": "nx-local-fallback",
-            "message": "Distributed execution fell back to bounded clean local validation (quota-exhausted); see Nx workflow logs and resource links.",
+            "message": (
+                "Distributed execution fell back to bounded clean local "
+                "validation (quota-exhausted); see Nx workflow logs and "
+                "resource links."
+            ),
         }
     ]
-    return freeze(report)
+    return report
 
 
 def build_distributed() -> dict:
@@ -211,33 +298,32 @@ def build_distributed() -> dict:
         "cleanupAttempted": True,
         "cleanupSucceeded": True,
         "stopReason": "completed",
-        "counts": {
-            "template": "pilot",
-            "kind": "dynamic",
-            "counts": {"small": 1, "medium": 2, "large": 3},
-            "maxWorkers": 3,
-        },
+        "counts": _pilot_worker_counts(),
     }
     nx["fallback"] = {"used": False}
     nx["resourceUsage"] = {
         "status": "unavailable",
         "source": "nx-cloud-local-metrics",
         "mode": "distributed",
-        "reason": "Worker CPU/memory timelines are collected in Nx Cloud's Resource usage reports; no coordinator-local metrics were captured. Open the Nx Cloud run's Resource usage tab.",
+        "reason": (
+            "Worker CPU/memory timelines are collected in Nx Cloud's Resource "
+            "usage reports; no coordinator-local metrics were captured. Open "
+            "the Nx Cloud run's Resource usage tab."
+        ),
         "runUrl": nx["cloud"]["runUrl"],
         "credits": {
             "status": "unavailable",
             "measured": None,
-            "reason": "Nx Cloud credit usage is owner billing data; CI tokens do not expose a reliable measured balance.",
+            "reason": CREDITS_REASON,
             "estimate": {
                 "credits": 1160,
                 "kind": "estimate",
-                "basis": "Upper bound using worker-template max workers x distributed Nx wall time x published 10 credits per medium worker-minute, plus 500 credits per CIPE and 10 credits per worker resource report.",
+                "basis": DISTRIBUTED_ESTIMATE_BASIS,
             },
-            "estimateBasis": "Upper bound using worker-template max workers x distributed Nx wall time x published 10 credits per medium worker-minute, plus 500 credits per CIPE and 10 credits per worker resource report.",
+            "estimateBasis": DISTRIBUTED_ESTIMATE_BASIS,
         },
     }
-    return freeze(report)
+    return report
 
 
 def build_unavailable_baseline() -> dict:
@@ -266,29 +352,58 @@ def build_unavailable_baseline() -> dict:
             "branch": "nx-cloud-setup",
         }
     }
-    return freeze(report)
+    return report
 
 
-def build_cases() -> dict[str, dict]:
-    return {
-        "passing": build_passing(),
-        "failure-image-sonar-green": build_failure_first(),
-        "no-affected": build_no_affected(),
-        "fork-limited-auth": build_fork_limited_auth(),
-        "no-cloud-fallback": build_no_cloud_fallback(),
-        "distributed": build_distributed(),
-        "unavailable-baseline": build_unavailable_baseline(),
-    }
+def _normalize_snapshot(text: str) -> str:
+    return text.rstrip("\n") + "\n"
+
+
+def _slice_markdown(markdown: str, start_marker: str, end_marker: str) -> str:
+    start = markdown.index(start_marker)
+    end = markdown.find(end_marker, start + len(start_marker))
+    if end == -1:
+        end = len(markdown)
+    return markdown[start:end].rstrip()
 
 
 class DashboardGoldenTests(unittest.TestCase):
-    def test_render_cases_match_golden_markdown_fixtures(self):
-        for name, report in build_cases().items():
-            with self.subTest(case=name):
-                self.assertEqual(reports.validate_workflow_report(report), [])
-                rendered = dashboard.render_workflow_report(report)
-                golden = (GOLDEN / f"{name}.md").read_text(encoding="utf-8")
-                self.assertEqual(rendered + "\n", golden)
+    def _assert_snapshot(self, name: str, actual: str) -> None:
+        normalized = _normalize_snapshot(actual)
+        path = GOLDEN / name
+        if os.environ.get(UPDATE_ENV) == "1":
+            path.write_text(normalized, encoding="utf-8")
+            return
+        if not path.is_file():
+            self.fail(
+                f"Missing dashboard snapshot {name}. Regenerate intentionally with "
+                "UPDATE_DASHBOARD_SNAPSHOTS=1 from tools/ci-cli."
+            )
+        expected = path.read_text(encoding="utf-8")
+        if expected == normalized:
+            return
+        diff = "\n".join(
+            difflib.unified_diff(
+                expected.splitlines(),
+                normalized.splitlines(),
+                fromfile=f"fixtures/dashboard/{name}",
+                tofile="rendered dashboard",
+                lineterm="",
+            )
+        )
+        self.fail(
+            f"Dashboard snapshot mismatch: {name}\n"
+            "Regenerate intentionally with:\n"
+            "  cd tools/ci-cli && UPDATE_DASHBOARD_SNAPSHOTS=1 "
+            "python3 -m unittest tests.test_dashboard.DashboardGoldenTests\n\n"
+            f"{diff}"
+        )
+
+    def test_passing_dashboard_matches_comprehensive_snapshot(self):
+        report = build_passing()
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self._assert_snapshot("passing.md", rendered)
 
     def test_passing_dashboard_reports_authoritative_evidence_first(self):
         rendered = dashboard.render_workflow_report(build_passing())
@@ -296,44 +411,108 @@ class DashboardGoldenTests(unittest.TestCase):
         self.assertIn("**Cache hit rate:** 7/67 (10.4%)", rendered)
         self.assertIn("total 69", rendered)
         self.assertIn("| Validate Nx workspace | required | success |", rendered)
-        self.assertIn("**Compared screenshots (measured):** changed 38 · new 54 · removed 0 · unchanged 42", rendered)
+        self.assertIn(
+            "**Compared screenshots (measured):** changed 38 · new 54 · removed 0 · unchanged 42",
+            rendered,
+        )
         self.assertIn("**SonarCloud:** success · gate OK", rendered)
 
-    def test_failure_first_dashboard_puts_failed_gate_before_success_info(self):
-        rendered = dashboard.render_workflow_report(build_failure_first())
-        self.assertIn("## CI workflow dashboard — **FAIL**", rendered)
-        self.assertLess(rendered.index("### Needs attention"), rendered.index("### Run context"))
+    def test_failure_first_scenario_snapshot_and_gate_semantics(self):
+        report = build_failure_first()
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self._assert_snapshot(
+            "failure-image-sonar-green.attention.md",
+            _slice_markdown(rendered, "### Needs attention", "### Run context"),
+        )
+        self.assertLess(
+            rendered.index("### Needs attention"), rendered.index("### Run context")
+        )
         self.assertIn("**Required gate failed** for: ci-image", rendered)
-        self.assertIn("**CI image validation**:", rendered)
+        self.assertIn("| CI image validation | required | **failure** |", rendered)
         self.assertIn("**SonarCloud:** success · gate OK", rendered)
         self.assertIn("**Workspace image:** **failure**", rendered)
 
-    def test_no_affected_and_unavailable_baseline_never_fabricate_values(self):
-        no_affected = dashboard.render_workflow_report(build_no_affected())
-        self.assertIn("**No affected tasks:** yes", no_affected)
-        self.assertIn("**Cache hit rate:** unavailable", no_affected)
-        self.assertNotIn("0/0 (", no_affected)
-        unavailable = dashboard.render_workflow_report(build_unavailable_baseline())
-        self.assertIn("**Baseline:** **unavailable**", unavailable)
-        self.assertIn("**Screenshot comparison counts:** unavailable", unavailable)
-        self.assertNotIn("Compared screenshots", unavailable)
-        self.assertNotIn("changed 38", unavailable)
+    def test_no_affected_scenario_snapshot_and_unavailable_cache_rate(self):
+        report = build_no_affected()
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self._assert_snapshot(
+            "no-affected.nx.md",
+            _slice_markdown(
+                rendered,
+                "### Nx execution and cache",
+                "### Workers, resources and credits",
+            ),
+        )
+        self.assertIn("**No affected tasks:** yes", rendered)
+        self.assertIn("**Cache hit rate:** unavailable", rendered)
+        self.assertNotIn("0/0 (", rendered)
 
-    def test_fork_fallback_and_distributed_states_are_explicit(self):
-        fork = dashboard.render_workflow_report(build_fork_limited_auth())
-        self.assertIn("**Reporting status:** partial", fork)
-        self.assertIn("Fork pull requests do not receive OIDC tokens.", fork)
-        self.assertIn("**SonarCloud:** unavailable", fork)
-        fallback = dashboard.render_workflow_report(build_no_cloud_fallback())
-        self.assertIn("**Execution mode:** local-fallback", fallback)
-        self.assertIn("**Nx Cloud:** quota-exhausted", fallback)
-        self.assertIn("**Local fallback:** used (quota-exhausted)", fallback)
-        self.assertIn("**Credits (estimate):** unavailable", fallback)
-        distributed = dashboard.render_workflow_report(build_distributed())
-        self.assertIn("**Execution mode:** distributed", distributed)
-        self.assertIn("small=1, medium=2, large=3, kind dynamic, max 3", distributed)
-        self.assertIn("**Credits (estimate, not billed):** 1160 credits", distributed)
-        self.assertIn("Nx Cloud resource view:", distributed)
+    def test_fork_limited_auth_scenario_snapshot_and_sonar_absence(self):
+        report = build_fork_limited_auth()
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self._assert_snapshot(
+            "fork-limited-auth.reporting.md",
+            _slice_markdown(rendered, "### Needs attention", "### Run context"),
+        )
+        self.assertIn("**Reporting status:** partial", rendered)
+        self.assertIn("Fork pull requests do not receive OIDC tokens.", rendered)
+        self.assertIn("**SonarCloud:** unavailable", rendered)
+
+    def test_no_cloud_fallback_scenario_snapshot_and_fallback_semantics(self):
+        report = build_no_cloud_fallback()
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self._assert_snapshot(
+            "no-cloud-fallback.workers.md",
+            _slice_markdown(
+                rendered,
+                "### Workers, resources and credits",
+                "### Tests, coverage and visual evidence",
+            ),
+        )
+        self.assertIn("**Execution mode:** local-fallback", rendered)
+        self.assertIn("**Nx Cloud:** quota-exhausted", rendered)
+        self.assertIn("**Local fallback:** used (quota-exhausted)", rendered)
+        self.assertIn("**Credits (estimate):** unavailable", rendered)
+
+    def test_distributed_scenario_snapshot_and_estimate(self):
+        report = build_distributed()
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self._assert_snapshot(
+            "distributed.workers.md",
+            _slice_markdown(
+                rendered,
+                "### Workers, resources and credits",
+                "### Tests, coverage and visual evidence",
+            ),
+        )
+        self.assertIn("**Execution mode:** distributed", rendered)
+        self.assertIn(
+            "small=1, medium=2, large=3, kind dynamic, max 3", rendered
+        )
+        self.assertIn("**Credits (estimate, not billed):** 1160 credits", rendered)
+        self.assertIn("Nx Cloud resource view:", rendered)
+
+    def test_unavailable_baseline_scenario_snapshot_and_no_fabricated_counts(self):
+        report = build_unavailable_baseline()
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self._assert_snapshot(
+            "unavailable-baseline.visual.md",
+            _slice_markdown(
+                rendered,
+                "**Visual regression evidence**",
+                "\n### SonarCloud",
+            ),
+        )
+        self.assertIn("**Baseline:** **unavailable**", rendered)
+        self.assertIn("**Screenshot comparison counts:** unavailable", rendered)
+        self.assertNotIn("Compared screenshots", rendered)
+        self.assertNotIn("changed 38", rendered)
 
     def test_escaping_redaction_and_output_bounds(self):
         report = reference_report()
@@ -395,7 +574,9 @@ class DashboardCliTests(unittest.TestCase):
                 ]
             )
             self.assertEqual(code, 0, stdout + stderr)
-            expected = (GOLDEN / "passing.md").read_text(encoding="utf-8")
+            expected = _normalize_snapshot(
+                dashboard.render_workflow_report(build_passing())
+            )
             self.assertEqual(output.read_text(encoding="utf-8"), expected)
             self.assertEqual(summary.read_text(encoding="utf-8"), expected)
 

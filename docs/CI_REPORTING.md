@@ -236,9 +236,27 @@ continues. `required` failures are never hidden by reporting errors.
   coverage totals, visual provenance/counts, exact Sonar analysis, image
   validation and gate evidence; `failure-image-sonar-green` proves a green
   Sonar result cannot mask a failing image validation) and
-  `tools/ci-cli/tests/fixtures/dashboard/` (golden Markdown for passing,
-  failure-first, no-affected, fork/limited-auth, no-cloud/fallback, distributed
-  and unavailable-baseline reports).
+  `tools/ci-cli/tests/fixtures/dashboard/`.
+- Dashboard snapshots: `passing.md` is the single comprehensive golden
+  dashboard snapshot. Other scenarios reuse the shared reference workflow
+  fixture with minimal overrides and snapshot only their focused sections
+  (`failure-image-sonar-green.attention.md`, `fork-limited-auth.reporting.md`,
+  `no-affected.nx.md`, `no-cloud-fallback.workers.md`,
+  `distributed.workers.md`, `unavailable-baseline.visual.md`) alongside
+  targeted assertions. Snapshot mismatches print a unified diff and a
+  regeneration hint.
+- Regenerate dashboard snapshots deliberately after an intended renderer
+  change, then inspect the diff before committing:
+
+  ```sh
+  cd tools/ci-cli
+  UPDATE_DASHBOARD_SNAPSHOTS=1 python3 -m unittest tests.test_dashboard.DashboardGoldenTests
+  python3 -m unittest tests.test_dashboard
+  ```
+
+  Do not set `UPDATE_DASHBOARD_SNAPSHOTS` in CI; normal test runs are
+  read-only and fail on mismatches.
+
 - Tests: `pnpm exec nx run ci-cli:test` and `test:coverage`.
 
 ## Consolidated dashboard
