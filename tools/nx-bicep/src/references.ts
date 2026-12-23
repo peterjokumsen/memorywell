@@ -40,7 +40,7 @@ function isWordStart(char: string): boolean {
 }
 
 function isWordPart(char: string): boolean {
-  return /[A-Za-z0-9_]/.test(char);
+  return /\w/.test(char);
 }
 
 function readInterpolation(source: string, start: number): QuotedStringResult {
@@ -335,13 +335,15 @@ function parseReferenceAt(tokens: Token[], index: number): ReferenceParseResult 
 export function parseBicepReferences(source: string): RawBicepReference[] {
   const tokens = lexBicep(source);
   const references: RawBicepReference[] = [];
-  for (let index = 0; index < tokens.length; index += 1) {
+  let index = 0;
+  while (index < tokens.length) {
     const result = parseReferenceAt(tokens, index);
     if (!result) {
+      index += 1;
       continue;
     }
     references.push(result.reference);
-    index = result.nextIndex;
+    index = result.nextIndex + 1;
   }
   return references;
 }

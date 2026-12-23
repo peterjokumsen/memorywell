@@ -1,5 +1,4 @@
 import { analyzeProjectReferences, type ProjectReferenceAnalysis } from './analysis.js';
-import { createDependencies } from './dependencies.js';
 import {
   compareStrings,
   createProjectConfiguration,
@@ -74,9 +73,9 @@ function collectReachableSharedInputs(
   const visited = new Set<string>();
   const queue = [root];
   const shared = new Set<string>();
-  for (let index = 0; index < queue.length; index += 1) {
-    const current = queue[index];
-    if (visited.has(current)) {
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || visited.has(current)) {
       continue;
     }
     visited.add(current);
@@ -177,7 +176,7 @@ export const createNodes = [
   },
 ] as const;
 
-export { createDependencies };
+export { createDependencies } from './dependencies.js';
 
 export { analyzeProjectReferences, classifyExternalReference } from './analysis.js';
 export {
