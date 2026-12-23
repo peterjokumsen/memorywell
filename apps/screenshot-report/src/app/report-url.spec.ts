@@ -28,7 +28,7 @@ function context(entries: ScreenshotManifestEntry[] = [baseEntry]) {
 }
 
 describe('report URL state', () => {
-  it('serializes defaults as an empty query and round-trips encoded values and stable screenshot identity', () => {
+  it('serializes defaults as an empty query and round-trips encoded multi-select values and stable screenshot identity', () => {
     const defaults: ReportUrlSnapshot = {
       filters: defaultFilters(),
       sortKey: 'default',
@@ -47,12 +47,13 @@ describe('report URL state', () => {
     };
     const snapshot: ReportUrlSnapshot = {
       filters: {
-        platform: 'mobile',
-        app: weirdEntry.app,
-        device: weirdEntry.device,
-        state: weirdEntry.state,
-        theme: 'dark',
-        status: 'attention',
+        search: 'weird identity',
+        platforms: ['mobile'],
+        apps: [weirdEntry.app],
+        devices: [weirdEntry.device],
+        states: [weirdEntry.state],
+        themes: ['dark'],
+        statuses: ['changed', 'new', 'removed'],
       },
       sortKey: 'largest-change',
       view: 'changes',
@@ -71,8 +72,10 @@ describe('report URL state', () => {
     expect(serialized).not.toContain(' ');
 
     const raw = new URLSearchParams(serialized.slice(1));
-    expect(raw.get('platform')).toBe('mobile');
-    expect(raw.get('app')).toBe(weirdEntry.app);
+    expect(raw.get('q')).toBe('weird identity');
+    expect(raw.getAll('platform')).toEqual(['mobile']);
+    expect(raw.getAll('app')).toEqual([weirdEntry.app]);
+    expect(raw.getAll('status')).toEqual(['changed', 'new', 'removed']);
     expect(raw.get('shot')).toBe(
       encodeScreenshotIdentity({
         platform: weirdEntry.platform,
@@ -104,36 +107,76 @@ describe('report URL state', () => {
     expect(matrixForMatrixDefault).not.toContain('view=');
   });
 
-  it('restores legacy filter-only links and ignores unknown query fields', () => {
-    const parsed = parseReportUrlState('?platform=web&status=changed&utm_source=email', context());
+  it('parses repeated multi-select params deterministically and normalizes repeated defaults', () => {
+    const darkMobile = {
+      ...baseEntry,
+      platform: 'mobile' as const,
+      device: 'pixel-7',
+      state: 'populated-dark',
+    };
+    const parsed = parseReportUrlState(
+      '?platform=web&platform=mobile&app=web-dashboard&app=web-dashboard&device=desktop-chrome&device=pixel-7&state=populated-dark&theme=dark&theme=light&status=unchanged&status=changed&q=+populated+',
+      context([baseEntry, darkMobile]),
+    );
+    expect(parsed.notices).toEqual([]);
+    expect(parsed.filters).toEqual({
+      search: 'populated',
+      platforms: ['web', 'mobile'],
+      apps: ['web-dashboard'],
+      devices: ['desktop-chrome', 'pixel-7'],
+      states: ['populated-dark'],
+      themes: ['dark', 'light'],
+      statuses: ['unchanged', 'changed'],
+    });
+    const reserialized = new URLSearchParams(
+      serializeReportUrlState({ ...parsed, screenshot: null, viewerMode: null }).slice(1),
+    );
+    expect(reserialized.getAll('platform')).toEqual(['mobile', 'web']);
+    expect(reserialized.getAll('state')).toEqual(['populated-dark']);
+    expect(reserialized.getAll('theme')).toEqual(['dark', 'light']);
+    expect(reserialized.getAll('status')).toEqual(['changed', 'unchanged']);
+  });
+
+  it('restores legacy filter-only links and legacy attention status mapping', () => {
+    const parsed = parseReportUrlState(
+      '?platform=web&status=attention&utm_source=email',
+      context(),
+    );
     expect(parsed.notices).toEqual([]);
     expect(parsed.filters).toEqual({
       ...defaultFilters(),
-      platform: 'web',
-      status: 'changed',
+      platforms: ['web'],
+      statuses: ['changed', 'new', 'removed'],
     });
     expect(parsed.sortKey).toBe('default');
     expect(parsed.view).toBe('gallery');
     expect(parsed.screenshotEntry).toBeNull();
+
+    const all = parseReportUrlState('?platform=all&status=all', context());
+    expect(all.filters).toEqual(defaultFilters());
   });
 
-  it('reports clear fallback notices and resets invalid known fields', () => {
+  it('reports clear fallback notices and ignores invalid known fields', () => {
     const parsed = parseReportUrlState(
-      '?platform=desktop&app=missing&device=unknown&state=gone&theme=sepia&status=weird&sort=random&view=table&mode=zoom&shot=0',
+      '?platform=desktop&platform=web&app=missing&device=unknown&state=gone&theme=sepia&status=weird&status=changed&sort=random&view=table&mode=zoom&shot=0',
       context(),
     );
-    expect(parsed.filters).toEqual(defaultFilters());
+    expect(parsed.filters).toEqual({
+      ...defaultFilters(),
+      platforms: ['web'],
+      statuses: ['changed'],
+    });
     expect(parsed.sortKey).toBe('default');
     expect(parsed.view).toBe('gallery');
     expect(parsed.screenshotEntry).toBeNull();
     const text = parsed.notices.join('\n');
     for (const expected of [
-      'Unknown platform filter "desktop" was reset to All.',
-      'Unknown app filter "missing" was reset to All.',
-      'Unknown device filter "unknown" was reset to All.',
-      'Unknown state filter "gone" was reset to All.',
-      'Unknown theme filter "sepia" was reset to All.',
-      'Unknown status filter "weird" was reset to All.',
+      'Unknown platform filter "desktop" was ignored.',
+      'Unknown app filter "missing" was ignored.',
+      'Unknown device filter "unknown" was ignored.',
+      'Unknown state filter "gone" was ignored.',
+      'Unknown theme filter "sepia" was ignored.',
+      'Unknown status filter "weird" was ignored.',
       'Unknown sort option "random" was reset to Default order.',
       'Unknown view "table" was reset to Gallery.',
       'Unknown viewer mode "zoom" was ignored.',
@@ -174,7 +217,8 @@ describe('report URL state', () => {
     expect(ambiguous.notices.join(' ')).toContain('is ambiguous in this report');
 
     const darkUnavailable = parseReportUrlState('?theme=dark', context([baseEntry]));
-    expect(darkUnavailable.filters.theme).toBe(ALL_FILTER);
+    expect(darkUnavailable.filters.themes).toEqual([]);
     expect(darkUnavailable.notices.join(' ')).toContain('unavailable in this report');
+    expect(ALL_FILTER).toBe('all');
   });
 });

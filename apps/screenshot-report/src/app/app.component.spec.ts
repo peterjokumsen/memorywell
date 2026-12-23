@@ -7,6 +7,7 @@ import {
   type ScreenshotManifestEntry,
 } from './manifest';
 import { ReportDataService } from './report-data.service';
+import { defaultFilters } from './report-filters';
 import { REPORT_THEME_ATTRIBUTE, REPORT_THEME_STORAGE_KEY } from './report-theme';
 
 const changed: ScreenshotManifestEntry = {
@@ -108,6 +109,12 @@ afterEach(() => {
     // Storage may be unavailable in a test environment.
   }
 });
+
+function appCountsOf(root: HTMLElement): string[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('.app-count-chip')).map((chip) =>
+    (chip.textContent ?? '').replace(/\s+/g, ' ').trim(),
+  );
+}
 
 function visit(url: string): void {
   window.history.replaceState(null, '', url);
@@ -347,23 +354,29 @@ describe('AppComponent viewer', () => {
     expect(requestFullscreen).toHaveBeenCalled();
   });
 
-  it('filters by platform and status including changed/new/removed only', async () => {
+  it('filters by multi-select platform and status including changed/new/removed only', async () => {
     const fixture = await render();
     const element = fixture.nativeElement as HTMLElement;
-    const platformSelect = element.querySelector<HTMLSelectElement>(
-      '[data-testid="filter-platform"]',
+    const platformCheckbox = element.querySelector<HTMLInputElement>(
+      '[data-testid="filter-platform"] input[value="mobile"]',
     );
-    platformSelect!.value = 'mobile';
-    platformSelect!.dispatchEvent(new Event('change'));
+    platformCheckbox!.checked = true;
+    platformCheckbox!.dispatchEvent(new Event('change'));
     fixture.detectChanges();
+    expect(fixture.componentInstance.filters().platforms).toEqual(['mobile']);
     expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
 
     fixture.componentInstance.resetFilters();
     fixture.detectChanges();
-    const statusSelect = element.querySelector<HTMLSelectElement>('[data-testid="filter-status"]');
-    statusSelect!.value = 'attention';
-    statusSelect!.dispatchEvent(new Event('change'));
+    for (const status of ['changed', 'new', 'removed']) {
+      const checkbox = element.querySelector<HTMLInputElement>(
+        `[data-testid="filter-status"] input[value="${status}"]`,
+      );
+      checkbox!.checked = true;
+      checkbox!.dispatchEvent(new Event('change'));
+    }
     fixture.detectChanges();
+    expect(fixture.componentInstance.filters().statuses).toEqual(['changed', 'new', 'removed']);
     expect(element.querySelectorAll('.entry-card')).toHaveLength(3);
     expect(element.textContent).toContain('Showing 3 of 4 screenshots');
   });
@@ -414,24 +427,24 @@ describe('AppComponent viewer', () => {
 
     changedCard!.click();
     fixture.detectChanges();
-    expect(fixture.componentInstance.filters().status).toBe('changed');
+    expect(fixture.componentInstance.filters().statuses).toEqual(['changed']);
     expect(changedCard!.getAttribute('aria-pressed')).toBe('true');
     expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
     expect(element.textContent).toContain('Showing 1 of 4 screenshots');
 
     changedCard!.click();
     fixture.detectChanges();
-    expect(fixture.componentInstance.filters().status).toBe('all');
+    expect(fixture.componentInstance.filters().statuses).toEqual([]);
     expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
 
     const newCard = element.querySelector<HTMLButtonElement>('.summary-new')!;
     newCard.click();
     fixture.detectChanges();
-    expect(fixture.componentInstance.filters().status).toBe('new');
+    expect(fixture.componentInstance.filters().statuses).toEqual(['new']);
     expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
     totalCard.click();
     fixture.detectChanges();
-    expect(fixture.componentInstance.filters().status).toBe('all');
+    expect(fixture.componentInstance.filters().statuses).toEqual([]);
     expect(totalCard.getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -687,9 +700,9 @@ describe('AppComponent viewer', () => {
     expect(window.location.pathname).toBe('/pr/42/');
     expect(window.location.search).toContain('shot=web%2Fweb-dashboard');
     expect(fixture.componentInstance.filters()).toMatchObject({
-      app: 'web-dashboard',
-      theme: 'light',
-      status: 'changed',
+      apps: ['web-dashboard'],
+      themes: ['light'],
+      statuses: ['changed'],
     });
     expect(fixture.componentInstance.sortKey()).toBe('largest-change');
     expect(fixture.componentInstance.reportView()).toBe('changes');
@@ -713,7 +726,7 @@ describe('AppComponent viewer', () => {
     fixture.detectChanges();
     expect(pushSpy).toHaveBeenCalled();
     const filteredUrl = `${window.location.pathname}${window.location.search}`;
-    expect(window.location.search).toContain('status=attention');
+    expect(window.location.search).toContain('status=changed');
 
     clickButton(
       element.querySelector('[data-status="changed"]') as HTMLElement,
@@ -728,14 +741,14 @@ describe('AppComponent viewer', () => {
     window.dispatchEvent(new PopStateEvent('popstate'));
     fixture.detectChanges();
     expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
-    expect(fixture.componentInstance.filters().status).toBe('attention');
+    expect(fixture.componentInstance.filters().statuses).toEqual(['changed', 'new', 'removed']);
     expect(element.querySelectorAll('.entry-card')).toHaveLength(3);
 
     window.history.replaceState(null, '', screenshotUrl);
     window.dispatchEvent(new PopStateEvent('popstate'));
     fixture.detectChanges();
     expect(viewer(element).textContent).toContain('web-dashboard');
-    expect(fixture.componentInstance.filters().status).toBe('attention');
+    expect(fixture.componentInstance.filters().statuses).toEqual(['changed', 'new', 'removed']);
   });
 
   it('copies filtered-view and selected-screenshot links with mutable latest-report context', async () => {
@@ -827,7 +840,7 @@ describe('AppComponent viewer', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
     expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
-    expect(element.textContent).toContain('Unknown status filter "weird" was reset to All.');
+    expect(element.textContent).toContain('Unknown status filter "weird" was ignored.');
     expect(element.textContent).toContain('is not present in this report');
     expect(window.location.pathname).toBe('/pr/7/');
   });
@@ -847,17 +860,24 @@ describe('AppComponent viewer', () => {
       makeManifest({ entries: all, summary: summarizeEntries(all) }),
     );
     const element = fixture.nativeElement as HTMLElement;
-    expect(fixture.componentInstance.filters().theme).toBe('dark');
+    expect(fixture.componentInstance.filters().themes).toEqual(['dark']);
     expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
     expect(element.querySelector('.entry-card h3')?.textContent).toBe('populated-dark');
     expect(element.querySelector('[data-testid="filter-theme"]')).not.toBeNull();
     expect(element.textContent).toContain('Showing 1 of 5 screenshots');
 
-    const themeSelect = element.querySelector<HTMLSelectElement>('[data-testid="filter-theme"]');
-    themeSelect!.value = 'light';
-    themeSelect!.dispatchEvent(new Event('change'));
+    const darkCheckbox = element.querySelector<HTMLInputElement>(
+      '[data-testid="filter-theme"] input[value="dark"]',
+    );
+    darkCheckbox!.checked = false;
+    darkCheckbox!.dispatchEvent(new Event('change'));
+    const lightCheckbox = element.querySelector<HTMLInputElement>(
+      '[data-testid="filter-theme"] input[value="light"]',
+    );
+    lightCheckbox!.checked = true;
+    lightCheckbox!.dispatchEvent(new Event('change'));
     fixture.detectChanges();
-    expect(fixture.componentInstance.filters().theme).toBe('light');
+    expect(fixture.componentInstance.filters().themes).toEqual(['light']);
     expect(window.location.search).toContain('theme=light');
     expect(element.textContent).not.toContain('Unknown theme filter');
   });
@@ -962,12 +982,14 @@ describe('AppComponent viewer', () => {
     element.querySelector<HTMLButtonElement>('[data-testid="view-changes"]')!.click();
     fixture.detectChanges();
     expect(fixture.componentInstance.reportView()).toBe('changes');
-    expect(fixture.componentInstance.filters().device).toBe('desktop-chrome');
-    expect(element.textContent).toContain('Showing 1 of 4 screenshots');
+    expect(fixture.componentInstance.filters().devices).toEqual(['desktop-chrome']);
+    expect(element.textContent).toContain('Showing 2 of 4 screenshots');
     expect(element.querySelectorAll('.entry-card')).toHaveLength(1);
     expect(element.querySelector('.entry-card')?.getAttribute('data-status')).toBe('changed');
-    const deviceSelect = element.querySelector<HTMLSelectElement>('[data-testid="filter-device"]');
-    expect(deviceSelect?.value).toBe('desktop-chrome');
+    const deviceCheckbox = element.querySelector<HTMLInputElement>(
+      '[data-testid="filter-device"] input[value="desktop-chrome"]',
+    );
+    expect(deviceCheckbox?.checked).toBe(true);
 
     fixture.componentInstance.updateFilter('device', 'iphone-15');
     fixture.componentInstance.updateFilter('device', 'desktop-chrome');
@@ -1006,7 +1028,7 @@ describe('AppComponent viewer', () => {
     expect(fixture.componentInstance.themePreference()).toBe('system');
     expect(fixture.componentInstance.resolvedReportTheme()).toBe('dark');
     expect(document.documentElement.getAttribute(REPORT_THEME_ATTRIBUTE)).toBe('dark');
-    expect(fixture.componentInstance.filters().theme).toBe('all');
+    expect(fixture.componentInstance.filters().themes).toEqual([]);
 
     clickButton(element, 'Light');
     fixture.detectChanges();
@@ -1015,7 +1037,7 @@ describe('AppComponent viewer', () => {
     expect(document.documentElement.getAttribute(REPORT_THEME_ATTRIBUTE)).toBe('light');
     expect(localStorage.getItem(REPORT_THEME_STORAGE_KEY)).toBe('light');
     expect(element.querySelector('.entry-card img')?.getAttribute('src')).toBe(imageSource);
-    expect(fixture.componentInstance.filters().theme).toBe('all');
+    expect(fixture.componentInstance.filters().themes).toEqual([]);
 
     for (const listener of listeners) {
       listener({ matches: true } as MediaQueryListEvent);
@@ -1119,5 +1141,203 @@ describe('AppComponent viewer', () => {
     expect(element.querySelectorAll('.matrix-table').length).toBeGreaterThan(0);
     expect(element.textContent).toContain('Not present');
     expect(element.textContent).not.toContain('Missing');
+  });
+
+  it('syncs search, multi-select filters, active chips and per-app counts with the URL', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    const appCounts = Array.from(element.querySelectorAll<HTMLElement>('.app-count-chip')).map(
+      (chip) => chip.textContent?.replace(/\s+/g, ' ').trim(),
+    );
+    expect(appCounts).toEqual(['mobile-app 1', 'web-dashboard 1', 'web-shell 1', 'web-timeline 1']);
+
+    const search = element.querySelector<HTMLInputElement>('[data-testid="filter-search"]')!;
+    search.value = 'desktop';
+    search.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().search).toBe('desktop');
+    expect(window.location.search).toContain('q=desktop');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
+    expect(element.textContent).toContain('Showing 2 of 4 screenshots');
+    expect(element.querySelector('[data-testid="active-filters"]')?.textContent).toContain(
+      'Search: desktop',
+    );
+    element.querySelector<HTMLButtonElement>('[aria-label="Remove Search: desktop"]')!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().search).toBe('');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
+
+    for (const app of ['web-dashboard', 'web-shell']) {
+      const checkbox = element.querySelector<HTMLInputElement>(
+        `[data-testid="filter-app"] input[value="${app}"]`,
+      )!;
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event('change'));
+    }
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().apps).toEqual(['web-dashboard', 'web-shell']);
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
+    expect(element.textContent).toContain('Showing 2 of 4 screenshots');
+    expect(new URLSearchParams(window.location.search).getAll('app')).toEqual([
+      'web-dashboard',
+      'web-shell',
+    ]);
+    expect(appCountsOf(element)).toEqual([
+      'mobile-app 1',
+      'web-dashboard 1',
+      'web-shell 1',
+      'web-timeline 1',
+    ]);
+
+    element.querySelector<HTMLButtonElement>('[aria-label="Remove App: web-shell"]')!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().apps).toEqual(['web-dashboard']);
+    expect(appCountsOf(element)).toEqual([
+      'mobile-app 1',
+      'web-dashboard 1',
+      'web-shell 1',
+      'web-timeline 1',
+    ]);
+
+    search.value = 'does-not-exist';
+    search.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(element.querySelector('[data-testid="filter-empty"]')?.textContent).toContain(
+      'No screenshots match the current search and filters',
+    );
+    element.querySelector<HTMLButtonElement>('[data-testid="filter-empty"] button')!.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters()).toEqual(defaultFilters());
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
+  });
+
+  it('collapses application groups accessibly and collapses unchanged only in Changes view', async () => {
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    const firstGroup = element.querySelector<HTMLElement>('.report-group')!;
+    const toggle = firstGroup.querySelector<HTMLButtonElement>('.group-toggle')!;
+    const panelId = toggle.getAttribute('aria-controls');
+    expect(panelId).toBeTruthy();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(element.querySelector<HTMLElement>(`#${panelId}`)?.hidden).toBe(false);
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(element.querySelector<HTMLElement>(`#${panelId}`)?.hidden).toBe(true);
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
+    element.querySelector<HTMLButtonElement>('[data-testid="view-changes"]')!.click();
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(3);
+    expect(element.textContent).toContain('Showing 4 of 4 screenshots');
+    const unchangedToggle = element.querySelector<HTMLButtonElement>(
+      '[data-testid="unchanged-toggle"]',
+    )!;
+    expect(unchangedToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(unchangedToggle.textContent).toContain('Show 1 unchanged screenshot');
+    unchangedToggle.click();
+    fixture.detectChanges();
+    expect(unchangedToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
+
+    element.querySelector<HTMLButtonElement>('[data-testid="view-gallery"]')!.click();
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(4);
+    expect(element.querySelector('[data-status="unchanged"]')).not.toBeNull();
+
+    fixture.componentInstance.updateView('matrix');
+    fixture.detectChanges();
+    expect(element.textContent).toContain('Unchanged');
+    expect(element.querySelector('[data-testid="unchanged-toggle"]')).toBeNull();
+  });
+
+  it('uses capture theme metadata for screenshot content filtering without coupling it to report theme', async () => {
+    const expected = [
+      {
+        platform: 'web' as const,
+        app: 'web-dashboard',
+        device: 'desktop-chrome',
+        state: 'populated',
+        theme: 'dark' as const,
+      },
+    ];
+    const fixture = await render(async () =>
+      makeManifest({
+        entries: [changed],
+        summary: summarizeEntries([changed]),
+        expected,
+        capture: { status: 'succeeded', scope: 'full', complete: true },
+      }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    const darkCheckbox = element.querySelector<HTMLInputElement>(
+      '[data-testid="filter-theme"] input[value="dark"]',
+    );
+    expect(darkCheckbox).not.toBeNull();
+    darkCheckbox!.checked = true;
+    darkCheckbox!.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().themes).toEqual(['dark']);
+    expect(element.querySelectorAll('.matrix-cell').length).toBeGreaterThan(0);
+    clickButton(element, 'Light');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.filters().themes).toEqual(['dark']);
+    expect(window.location.search).toContain('theme=dark');
+  });
+
+  it('handles a large synthetic fixture with lazy thumbnails and multi-select filtering', async () => {
+    const largeEntries: ScreenshotManifestEntry[] = Array.from({ length: 120 }, (_, index) => {
+      const app = `web-app-${String(index % 8).padStart(2, '0')}`;
+      const device = ['desktop-chrome', 'ipad-gen-7', 'pixel-7'][index % 3];
+      const state = `state-${String(index).padStart(3, '0')}${index % 5 === 0 ? '-dark' : ''}`;
+      const status = (['changed', 'new', 'removed', 'unchanged'] as const)[index % 4];
+      const images =
+        status === 'changed'
+          ? {
+              current: `images/current/${app}/${device}/${state}.png`,
+              previous: `images/previous/${app}/${device}/${state}.png`,
+              diff: `images/diff/${app}/${device}/${state}.png`,
+            }
+          : status === 'removed'
+            ? { previous: `images/previous/${app}/${device}/${state}.png` }
+            : { current: `images/current/${app}/${device}/${state}.png` };
+      return {
+        platform: index % 10 === 0 ? 'mobile' : 'web',
+        app,
+        device,
+        state,
+        status,
+        images,
+        ...(status === 'changed' ? { diffPixels: 1, comparisonPixels: 100 } : {}),
+      };
+    });
+    const fixture = await render(async () =>
+      makeManifest({ entries: largeEntries, summary: summarizeEntries(largeEntries) }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(120);
+    const thumbnails = Array.from(element.querySelectorAll<HTMLImageElement>('.entry-card img'));
+    expect(thumbnails.length).toBeGreaterThan(0);
+    expect(thumbnails.every((image) => image.getAttribute('loading') === 'lazy')).toBe(true);
+    expect(element.textContent).toContain('Showing 120 of 120 screenshots');
+
+    const platform = element.querySelector<HTMLInputElement>(
+      '[data-testid="filter-platform"] input[value="mobile"]',
+    )!;
+    platform.checked = true;
+    platform.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.entry-card')).toHaveLength(12);
+    expect(element.textContent).toContain('Showing 12 of 120 screenshots');
+
+    const sort = element.querySelector<HTMLSelectElement>('[data-testid="sort-order"]')!;
+    sort.value = 'status';
+    sort.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.sortKey()).toBe('status');
+    expect(window.location.search).toContain('sort=status');
   });
 });

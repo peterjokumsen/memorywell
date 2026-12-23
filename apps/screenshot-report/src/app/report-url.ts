@@ -2,13 +2,16 @@ import {
   SCREENSHOT_STATUSES,
   type ScreenshotManifestEntry,
   type ScreenshotPlatform,
+  type ScreenshotStatus,
 } from './manifest';
 import {
   ALL_FILTER,
+  SCREENSHOT_THEMES,
   defaultFilters,
+  normalizedSearchValue,
   type FilterOptions,
   type ReportFilters,
-  type StatusFilter,
+  type ScreenshotTheme,
 } from './report-filters';
 import { REPORT_SORT_OPTIONS, type ReportSortKey } from './report-metrics';
 
@@ -25,7 +28,7 @@ export const VIEWER_MODES = [
 ] as const;
 export type ViewerMode = (typeof VIEWER_MODES)[number];
 
-export const THEME_FILTERS = ['all', 'light', 'dark'] as const;
+export const THEME_FILTERS = [ALL_FILTER, ...SCREENSHOT_THEMES] as const;
 export type ThemeFilter = (typeof THEME_FILTERS)[number];
 
 export interface ScreenshotIdentity {
@@ -52,8 +55,6 @@ export interface ParsedReportUrlState extends ReportUrlSnapshot {
   screenshotEntry: ScreenshotManifestEntry | null;
   notices: string[];
 }
-
-type OptionFilterField = 'platform' | 'app' | 'device' | 'state';
 
 export function screenshotIdentityKey(identity: ScreenshotIdentity): string {
   return `${identity.platform}/${identity.app}/${identity.device}/${identity.state}`;
@@ -85,14 +86,17 @@ export function serializeReportUrlState(
   defaultView: ReportView = 'gallery',
 ): string {
   const params = new URLSearchParams();
-  appendFilter(params, 'platform', state.filters.platform);
-  appendFilter(params, 'app', state.filters.app);
-  appendFilter(params, 'device', state.filters.device);
-  appendFilter(params, 'state', state.filters.state);
-  appendFilter(params, 'theme', state.filters.theme);
-  if (state.filters.status !== ALL_FILTER) {
-    params.set('status', state.filters.status);
+  const filters = state.filters;
+  const search = normalizedSearchValue(filters.search);
+  if (search) {
+    params.set('q', search);
   }
+  appendValues(params, 'platform', filters.platforms);
+  appendValues(params, 'app', filters.apps);
+  appendValues(params, 'device', filters.devices);
+  appendValues(params, 'state', filters.states);
+  appendValues(params, 'theme', filters.themes);
+  appendValues(params, 'status', filters.statuses);
   if (state.sortKey !== 'default') {
     params.set('sort', state.sortKey);
   }
@@ -109,9 +113,9 @@ export function serializeReportUrlState(
   return query ? `?${query}` : '';
 }
 
-function appendFilter(params: URLSearchParams, name: string, value: string): void {
-  if (value !== ALL_FILTER) {
-    params.set(name, value);
+function appendValues(params: URLSearchParams, name: string, values: readonly string[]): void {
+  for (const value of [...new Set(values)].sort((left, right) => left.localeCompare(right))) {
+    params.append(name, value);
   }
 }
 
@@ -122,18 +126,31 @@ export function parseReportUrlState(
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
   const notices: string[] = [];
   const filters = defaultFilters();
-  applyOptionFilter(
-    filters,
+  filters.search = normalizedSearchValue(params.get('q') ?? '');
+  applyStringFilters(
     'platform',
-    params.get('platform'),
+    params.getAll('platform'),
     context.options.platforms,
+    filters.platforms,
     notices,
   );
-  applyOptionFilter(filters, 'app', params.get('app'), context.options.apps, notices);
-  applyOptionFilter(filters, 'device', params.get('device'), context.options.devices, notices);
-  applyOptionFilter(filters, 'state', params.get('state'), context.options.states, notices);
-  applyThemeFilter(filters, params.get('theme'), context.options.themes, notices);
-  applyStatusFilter(filters, params.get('status'), notices);
+  applyStringFilters('app', params.getAll('app'), context.options.apps, filters.apps, notices);
+  applyStringFilters(
+    'device',
+    params.getAll('device'),
+    context.options.devices,
+    filters.devices,
+    notices,
+  );
+  applyStringFilters(
+    'state',
+    params.getAll('state'),
+    context.options.states,
+    filters.states,
+    notices,
+  );
+  applyThemeFilters(params.getAll('theme'), context.options.themes, filters.themes, notices);
+  applyStatusFilters(params.getAll('status'), filters.statuses, notices);
   const sortKey = parseSortKey(params.get('sort'), notices);
   const view = parseView(params.get('view'), notices);
   const selected = resolveScreenshot(params.get('shot'), context.entries, notices);
@@ -149,46 +166,71 @@ export function parseReportUrlState(
   };
 }
 
-function applyOptionFilter(
-  filters: ReportFilters,
-  field: OptionFilterField,
-  value: string | null,
-  allowed: string[],
+function applyStringFilters(
+  field: 'platform' | 'app' | 'device' | 'state',
+  values: readonly string[],
+  allowed: readonly string[],
+  target: string[],
   notices: string[],
 ): void {
-  if (value === null || value === ALL_FILTER) return;
-  if (allowed.includes(value)) {
-    filters[field] = value;
-    return;
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (!value || value === ALL_FILTER || seen.has(value)) continue;
+    seen.add(value);
+    if (allowed.includes(value)) {
+      target.push(value);
+    } else {
+      notices.push(`Unknown ${field} filter "${value}" was ignored.`);
+    }
   }
-  notices.push(`Unknown ${field} filter "${value}" was reset to All.`);
 }
 
-function applyThemeFilter(
-  filters: ReportFilters,
-  value: string | null,
-  allowedThemes: string[],
+function applyThemeFilters(
+  values: readonly string[],
+  allowedThemes: readonly ScreenshotTheme[],
+  target: ScreenshotTheme[],
   notices: string[],
 ): void {
-  if (value === null || value === ALL_FILTER) return;
-  if (!(THEME_FILTERS as readonly string[]).includes(value)) {
-    notices.push(`Unknown theme filter "${value}" was reset to All.`);
-    return;
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (!value || value === ALL_FILTER || seen.has(value)) continue;
+    seen.add(value);
+    if (!(THEME_FILTERS as readonly string[]).includes(value)) {
+      notices.push(`Unknown theme filter "${value}" was ignored.`);
+      continue;
+    }
+    if (!(allowedThemes as readonly string[]).includes(value)) {
+      notices.push(`Theme filter "${value}" is unavailable in this report and was ignored.`);
+      continue;
+    }
+    target.push(value as ScreenshotTheme);
   }
-  if (!allowedThemes.includes(value)) {
-    notices.push(`Theme filter "${value}" is unavailable in this report and was reset to All.`);
-    return;
-  }
-  filters.theme = value;
 }
 
-function applyStatusFilter(filters: ReportFilters, value: string | null, notices: string[]): void {
-  if (value === null || value === ALL_FILTER) return;
-  if (value === 'attention' || (SCREENSHOT_STATUSES as readonly string[]).includes(value)) {
-    filters.status = value as StatusFilter;
-    return;
+function applyStatusFilters(
+  values: readonly string[],
+  target: ScreenshotStatus[],
+  notices: string[],
+): void {
+  const seen = new Set<string>();
+  const add = (status: ScreenshotStatus): void => {
+    if (!target.includes(status)) target.push(status);
+  };
+  for (const value of values) {
+    if (!value || value === ALL_FILTER || seen.has(value)) continue;
+    seen.add(value);
+    if (value === 'attention') {
+      add('changed');
+      add('new');
+      add('removed');
+      continue;
+    }
+    if ((SCREENSHOT_STATUSES as readonly string[]).includes(value)) {
+      add(value as ScreenshotStatus);
+      continue;
+    }
+    notices.push(`Unknown status filter "${value}" was ignored.`);
   }
-  notices.push(`Unknown status filter "${value}" was reset to All.`);
 }
 
 function parseSortKey(value: string | null, notices: string[]): ReportSortKey {

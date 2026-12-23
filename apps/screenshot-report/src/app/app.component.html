@@ -235,93 +235,27 @@
       </p>
     </section>
   } @else {
-    <section class="filters" aria-label="Screenshot filters">
-      <fieldset class="view-switcher" aria-label="Report view">
-        @for (view of reportViews; track view) {
-          <button
-            type="button"
-            class="reset-button"
-            [class.is-active]="reportView() === view"
-            [attr.aria-pressed]="reportView() === view"
-            [attr.data-testid]="'view-' + view"
-            (click)="updateView(view)"
-          >
-            {{ viewLabel(view) }}
-          </button>
-        }
-      </fieldset>
-      <div class="filter-grid">
-        <label class="filter-field">
-          <span>Platform</span>
-          <select
-            data-testid="filter-platform"
-            [value]="filters().platform"
-            (change)="updateFilter('platform', $any($event.target).value)"
-          >
-            <option [value]="allFilter">All platforms</option>
-            @for (platform of options().platforms; track platform) {
-              <option [value]="platform">{{ platform }}</option>
-            }
-          </select>
-        </label>
-
-        <label class="filter-field">
-          <span>App</span>
-          <select
-            data-testid="filter-app"
-            [value]="filters().app"
-            (change)="updateFilter('app', $any($event.target).value)"
-          >
-            <option [value]="allFilter">All apps</option>
-            @for (app of options().apps; track app) {
-              <option [value]="app">{{ app }}</option>
-            }
-          </select>
-        </label>
-
-        <label class="filter-field">
-          <span>Device</span>
-          <select
-            data-testid="filter-device"
-            [value]="filters().device"
-            (change)="updateFilter('device', $any($event.target).value)"
-          >
-            <option [value]="allFilter">All devices</option>
-            @for (device of options().devices; track device) {
-              <option [value]="device">{{ device }}</option>
-            }
-          </select>
-        </label>
-
-        <label class="filter-field">
-          <span>State</span>
-          <select
-            data-testid="filter-state"
-            [value]="filters().state"
-            (change)="updateFilter('state', $any($event.target).value)"
-          >
-            <option [value]="allFilter">All states</option>
-            @for (state of options().states; track state) {
-              <option [value]="state">{{ state }}</option>
-            }
-          </select>
-        </label>
-
-        <label class="filter-field">
-          <span>Theme</span>
-          <select
-            data-testid="filter-theme"
-            [value]="filters().theme"
-            (change)="updateFilter('theme', $any($event.target).value)"
-          >
-            <option [value]="allFilter">All themes</option>
-            @for (theme of options().themes; track theme) {
-              <option [value]="theme">{{ theme }}</option>
-            }
-          </select>
-        </label>
-
-        <label class="filter-field">
+    <section
+      class="filters filter-toolbar"
+      aria-label="Screenshot filters"
+      data-testid="filter-toolbar"
+    >
+      <div class="toolbar-top">
+        <fieldset class="view-switcher" aria-label="Report view">
+          @for (view of reportViews; track view) {
+            <button
+              type="button"
+              class="reset-button"
+              [class.is-active]="reportView() === view"
+              [attr.aria-pressed]="reportView() === view"
+              [attr.data-testid]="'view-' + view"
+              (click)="updateView(view)"
+            >
+              {{ viewLabel(view) }}
+            </button>
+          }
+        </fieldset>
+        <label class="sort-field">
           <span>Sort</span>
           <select
             data-testid="sort-order"
@@ -333,47 +267,223 @@
             }
           </select>
         </label>
-
-        <label class="filter-field">
-          <span>Status</span>
-          <select
-            data-testid="filter-status"
-            [value]="filters().status"
-            (change)="updateFilter('status', $any($event.target).value)"
-          >
-            <option value="all">All statuses</option>
-            <option value="attention">Only changed/new/removed</option>
-            <option value="changed">Changed</option>
-            <option value="new">New</option>
-            <option value="removed">Removed</option>
-            <option value="unchanged">Unchanged</option>
-          </select>
-        </label>
       </div>
-      <div class="filter-actions">
-        <p class="result-count" aria-live="polite">
-          Showing {{ formatInteger(displayedCount()) }} of
-          {{ formatInteger(entries().length) }} screenshots
-        </p>
-        <div class="filter-buttons">
-          <button
-            type="button"
-            class="reset-button"
-            data-testid="copy-view-link"
-            (click)="copyFilteredViewLink()"
-          >
-            Copy view link
-          </button>
-          <button
-            type="button"
-            class="reset-button"
-            [disabled]="!hasActiveFilters()"
-            (click)="resetFilters()"
-          >
-            Reset filters
-          </button>
+
+      <div class="search-row">
+        <label class="search-field">
+          <span>Search screenshots</span>
+          <input
+            type="search"
+            data-testid="filter-search"
+            [value]="filters().search"
+            placeholder="App, state, or platform/app/device/state"
+            autocomplete="off"
+            (input)="updateSearch($any($event.target).value)"
+          />
+        </label>
+        <div class="filter-actions">
+          <p class="result-count" aria-live="polite">
+            Showing {{ formatInteger(displayedCount()) }} of
+            {{ formatInteger(entries().length) }} screenshots
+          </p>
+          <div class="filter-buttons">
+            <button
+              type="button"
+              class="reset-button"
+              data-testid="copy-view-link"
+              (click)="copyFilteredViewLink()"
+            >
+              Copy view link
+            </button>
+            <button
+              type="button"
+              class="reset-button"
+              data-testid="clear-filters"
+              [disabled]="!hasActiveFilters()"
+              (click)="resetFilters()"
+            >
+              Clear all
+            </button>
+          </div>
         </div>
       </div>
+
+      <div class="filter-menu-grid" aria-label="Multi-select filters">
+        <details class="filter-menu" data-testid="filter-platform">
+          <summary class="filter-menu-summary">
+            <span>Platform</span>
+            <span class="filter-selection">{{ filterSelectionLabel('platform') }}</span>
+          </summary>
+          <fieldset class="filter-options">
+            <legend>Platform</legend>
+            @if (options().platforms.length === 0) {
+              <p class="filter-options-empty">No platforms available</p>
+            }
+            @for (option of options().platforms; track option) {
+              <label class="filter-option">
+                <input
+                  type="checkbox"
+                  [attr.value]="option"
+                  [checked]="isFilterSelected('platform', option)"
+                  (change)="toggleFilter('platform', option)"
+                />
+                <span>{{ option }}</span>
+              </label>
+            }
+          </fieldset>
+        </details>
+
+        <details class="filter-menu" data-testid="filter-app">
+          <summary class="filter-menu-summary">
+            <span>App</span>
+            <span class="filter-selection">{{ filterSelectionLabel('app') }}</span>
+          </summary>
+          <fieldset class="filter-options">
+            <legend>App</legend>
+            @if (options().apps.length === 0) {
+              <p class="filter-options-empty">No apps available</p>
+            }
+            @for (option of options().apps; track option) {
+              <label class="filter-option">
+                <input
+                  type="checkbox"
+                  [attr.value]="option"
+                  [checked]="isFilterSelected('app', option)"
+                  (change)="toggleFilter('app', option)"
+                />
+                <span>{{ option }}</span>
+                <span class="filter-option-count">{{ formatInteger(appCountForApp(option)) }}</span>
+              </label>
+            }
+          </fieldset>
+        </details>
+
+        <details class="filter-menu" data-testid="filter-device">
+          <summary class="filter-menu-summary">
+            <span>Device</span>
+            <span class="filter-selection">{{ filterSelectionLabel('device') }}</span>
+          </summary>
+          <fieldset class="filter-options">
+            <legend>Device</legend>
+            @if (options().devices.length === 0) {
+              <p class="filter-options-empty">No devices available</p>
+            }
+            @for (option of options().devices; track option) {
+              <label class="filter-option">
+                <input
+                  type="checkbox"
+                  [attr.value]="option"
+                  [checked]="isFilterSelected('device', option)"
+                  (change)="toggleFilter('device', option)"
+                />
+                <span>{{ option }}</span>
+              </label>
+            }
+          </fieldset>
+        </details>
+
+        <details class="filter-menu" data-testid="filter-state">
+          <summary class="filter-menu-summary">
+            <span>State</span>
+            <span class="filter-selection">{{ filterSelectionLabel('state') }}</span>
+          </summary>
+          <fieldset class="filter-options filter-options--wide">
+            <legend>State</legend>
+            @if (options().states.length === 0) {
+              <p class="filter-options-empty">No states available</p>
+            }
+            @for (option of options().states; track option) {
+              <label class="filter-option">
+                <input
+                  type="checkbox"
+                  [attr.value]="option"
+                  [checked]="isFilterSelected('state', option)"
+                  (change)="toggleFilter('state', option)"
+                />
+                <span>{{ option }}</span>
+              </label>
+            }
+          </fieldset>
+        </details>
+
+        <details class="filter-menu" data-testid="filter-theme">
+          <summary class="filter-menu-summary">
+            <span>Screenshot theme</span>
+            <span class="filter-selection">{{ filterSelectionLabel('theme') }}</span>
+          </summary>
+          <fieldset class="filter-options">
+            <legend>Screenshot content theme</legend>
+            @for (option of options().themes; track option) {
+              <label class="filter-option">
+                <input
+                  type="checkbox"
+                  [attr.value]="option"
+                  [checked]="isFilterSelected('theme', option)"
+                  (change)="toggleFilter('theme', option)"
+                />
+                <span>{{ option }}</span>
+              </label>
+            }
+          </fieldset>
+        </details>
+
+        <details class="filter-menu" data-testid="filter-status">
+          <summary class="filter-menu-summary">
+            <span>Status</span>
+            <span class="filter-selection">{{ filterSelectionLabel('status') }}</span>
+          </summary>
+          <fieldset class="filter-options">
+            <legend>Status</legend>
+            @for (status of screenshotStatuses; track status) {
+              <label class="filter-option">
+                <input
+                  type="checkbox"
+                  [attr.value]="status"
+                  [checked]="isFilterSelected('status', status)"
+                  (change)="toggleFilter('status', status)"
+                />
+                <span class="status-icon" aria-hidden="true">{{ statusIcon(status) }}</span>
+                <span>{{ status }}</span>
+              </label>
+            }
+          </fieldset>
+        </details>
+      </div>
+
+      @if (appCounts().length > 0) {
+        <div class="app-counts" aria-label="Filtered screenshots by application">
+          @for (item of appCounts(); track item.platform + '/' + item.app) {
+            <button
+              type="button"
+              class="app-count-chip"
+              [class.is-active]="isFilterSelected('app', item.app)"
+              [attr.aria-pressed]="isFilterSelected('app', item.app)"
+              (click)="toggleFilter('app', item.app)"
+            >
+              {{ item.app }}
+              <span class="app-count-value">{{ formatInteger(item.count) }}</span>
+            </button>
+          }
+        </div>
+      }
+
+      @if (activeChips().length > 0) {
+        <div class="active-filters" data-testid="active-filters">
+          <span class="active-filters-label">Active filters:</span>
+          @for (chip of activeChips(); track chip.field + '/' + chip.value) {
+            <button
+              type="button"
+              class="filter-chip"
+              [attr.aria-label]="'Remove ' + chip.label"
+              (click)="removeActiveFilter(chip)"
+            >
+              {{ chip.label }}
+              <span aria-hidden="true">×</span>
+            </button>
+          }
+        </div>
+      }
+
       <p class="url-mutability-note">
         <strong>Latest report link — mutable:</strong> copied links point at the latest published
         report for this path and are not an immutable historical snapshot. Current run context:
@@ -389,209 +499,328 @@
       }
     </section>
 
-    @if (reportView() === 'matrix') {
+    @if (filteredEntries().length === 0) {
+      <section class="state-message filter-empty" data-testid="filter-empty">
+        <h2>No screenshots match the current search and filters</h2>
+        <p>Adjust the search or clear all filters to see screenshots again.</p>
+        <button type="button" class="reset-button" (click)="resetFilters()">
+          Clear all filters
+        </button>
+      </section>
+    } @else if (reportView() === 'matrix') {
       @if (matrixGroups().length === 0) {
-        <p class="state-message">No screenshots or expected coverage match the current filters.</p>
+        <section class="state-message filter-empty">
+          <h2>No screenshots or expected coverage match the current search and filters.</h2>
+          <button type="button" class="reset-button" (click)="resetFilters()">
+            Clear all filters
+          </button>
+        </section>
       } @else {
         <div class="report-groups">
           @for (group of matrixGroups(); track group.platform + '/' + group.app) {
             <section
-              class="report-group matrix-group"
+              class="report-group app-group matrix-group"
               [attr.data-platform]="group.platform"
               [attr.data-app]="group.app"
             >
               <header class="group-header">
-                <h2>{{ group.app }}</h2>
+                <button
+                  type="button"
+                  class="reset-button group-toggle"
+                  [attr.aria-expanded]="!isGroupCollapsed(group.platform, group.app)"
+                  [attr.aria-controls]="groupPanelId(group.platform, group.app)"
+                  (click)="toggleGroup(group.platform, group.app)"
+                >
+                  <span class="group-chevron" aria-hidden="true">{{
+                    isGroupCollapsed(group.platform, group.app) ? '▸' : '▾'
+                  }}</span>
+                  <span>{{ group.app }}</span>
+                </button>
                 <span class="platform-chip">{{ group.platform }}</span>
+                <span class="group-count">{{ group.rows.length }} states</span>
               </header>
-              <section
-                class="matrix-scroll"
-                [attr.aria-label]="'Comparison matrix for ' + group.app"
+              <div
+                [id]="groupPanelId(group.platform, group.app)"
+                [hidden]="isGroupCollapsed(group.platform, group.app)"
               >
-                <table class="matrix-table">
-                  <caption class="matrix-caption">
-                    {{
-                      group.app
-                    }}
-                    comparison matrix by state and device
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">State</th>
-                      @for (device of group.devices; track device) {
-                        <th scope="col">{{ device }}</th>
-                      }
-                    </tr>
-                  </thead>
-                  <tbody>
-                    @for (row of group.rows; track row.state) {
+                <section
+                  class="matrix-scroll"
+                  [attr.aria-label]="'Comparison matrix for ' + group.app"
+                >
+                  <table class="matrix-table">
+                    <caption class="matrix-caption">
+                      {{
+                        group.app
+                      }}
+                      comparison matrix by state and device
+                    </caption>
+                    <thead>
                       <tr>
-                        <th scope="row">
-                          <span class="matrix-state">{{ row.state }}</span>
-                          <span class="theme-chip">{{ row.theme }}</span>
-                        </th>
-                        @for (cell of row.cells; track cell.key) {
-                          <td>
-                            @if (cell.entry; as entry) {
-                              <button
-                                type="button"
-                                [class]="'matrix-cell status-badge ' + cell.cssClass"
-                                [attr.aria-label]="
-                                  'Open ' +
-                                  entry.state +
-                                  ' on ' +
-                                  cell.device +
-                                  ' (' +
-                                  cell.label +
-                                  ')'
-                                "
-                                (click)="openEntry(entry)"
-                              >
-                                <span class="status-icon" aria-hidden="true">{{
-                                  statusIcon(cell.outcome)
-                                }}</span>
-                                {{ cell.label }}
-                              </button>
-                            } @else {
-                              <span [class]="'matrix-cell matrix-cell--static ' + cell.cssClass">
-                                <span class="status-icon" aria-hidden="true">{{
-                                  statusIcon(cell.outcome)
-                                }}</span>
-                                {{ cell.label }}
-                              </span>
-                            }
-                          </td>
+                        <th scope="col">State</th>
+                        @for (device of group.devices; track device) {
+                          <th scope="col">{{ device }}</th>
                         }
                       </tr>
-                    }
-                  </tbody>
-                </table>
-              </section>
+                    </thead>
+                    <tbody>
+                      @for (row of group.rows; track row.state) {
+                        <tr>
+                          <th scope="row">
+                            <span class="matrix-state">{{ row.state }}</span>
+                            <span class="theme-chip">{{ row.theme }}</span>
+                          </th>
+                          @for (cell of row.cells; track cell.key) {
+                            <td>
+                              @if (cell.entry; as entry) {
+                                <button
+                                  type="button"
+                                  [class]="'matrix-cell status-badge ' + cell.cssClass"
+                                  [attr.aria-label]="
+                                    'Open ' +
+                                    entry.state +
+                                    ' on ' +
+                                    cell.device +
+                                    ' (' +
+                                    cell.label +
+                                    ')'
+                                  "
+                                  (click)="openEntry(entry)"
+                                >
+                                  <span class="status-icon" aria-hidden="true">{{
+                                    statusIcon(cell.outcome)
+                                  }}</span>
+                                  {{ cell.label }}
+                                </button>
+                              } @else {
+                                <span [class]="'matrix-cell matrix-cell--static ' + cell.cssClass">
+                                  <span class="status-icon" aria-hidden="true">{{
+                                    statusIcon(cell.outcome)
+                                  }}</span>
+                                  {{ cell.label }}
+                                </span>
+                              }
+                            </td>
+                          }
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </section>
+              </div>
             </section>
           }
         </div>
       }
-    } @else if (groups().length === 0) {
-      <p class="state-message">
-        {{
-          reportView() === 'changes'
-            ? 'No changed, new or removed screenshots match the current filters.'
-            : 'No screenshots match the current filters.'
-        }}
-      </p>
     } @else {
-      <div class="report-groups">
-        @for (group of groups(); track group.platform + '/' + group.app + '/' + group.device) {
-          <section class="report-group">
-            <header class="group-header">
-              <h2>{{ group.app }} · {{ group.device }}</h2>
-              <span class="platform-chip">{{ group.platform }}</span>
-            </header>
-            <div class="gallery-grid">
-              @for (entry of group.entries; track entry.state + '/' + entry.status) {
-                <article class="entry-card" [attr.data-status]="entry.status">
-                  <header class="entry-header">
-                    <h3>{{ entry.state }}</h3>
-                    <span [class]="'status-badge status-' + entry.status">
-                      <span class="status-icon" aria-hidden="true">{{
-                        statusIcon(entry.status)
-                      }}</span>
-                      {{ entry.status }}
-                    </span>
-                  </header>
+      @if (reportView() === 'changes') {
+        <section class="changes-summary" aria-label="Changes view summary">
+          <p>
+            <strong>{{ changeEntries().length }}</strong> changed/new/removed screenshot{{
+              changeEntries().length === 1 ? '' : 's'
+            }}
+            match the current filters.
+          </p>
+          @if (unchangedEntries().length > 0) {
+            <button
+              type="button"
+              class="reset-button unchanged-toggle"
+              data-testid="unchanged-toggle"
+              [attr.aria-expanded]="showUnchangedInChanges()"
+              aria-controls="changes-unchanged"
+              (click)="toggleUnchangedInChanges()"
+            >
+              {{ showUnchangedInChanges() ? 'Hide' : 'Show' }}
+              {{ formatInteger(unchangedEntries().length) }} unchanged screenshot{{
+                unchangedEntries().length === 1 ? '' : 's'
+              }}
+            </button>
+          }
+        </section>
+      }
+      @if (galleryGroups().length === 0) {
+        <p class="state-message">
+          {{
+            reportView() === 'changes'
+              ? 'No changed, new or removed screenshots match the current filters. Unchanged matches stay collapsed above.'
+              : 'No screenshots match the current filters.'
+          }}
+        </p>
+      } @else {
+        <div
+          class="report-groups"
+          [attr.id]="reportView() === 'changes' ? 'changes-unchanged' : null"
+        >
+          @for (group of galleryGroups(); track group.platform + '/' + group.app) {
+            <section class="report-group app-group">
+              <header class="group-header">
+                <button
+                  type="button"
+                  class="reset-button group-toggle"
+                  [attr.aria-expanded]="!isGroupCollapsed(group.platform, group.app)"
+                  [attr.aria-controls]="groupPanelId(group.platform, group.app)"
+                  (click)="toggleGroup(group.platform, group.app)"
+                >
+                  <span class="group-chevron" aria-hidden="true">{{
+                    isGroupCollapsed(group.platform, group.app) ? '▸' : '▾'
+                  }}</span>
+                  <span>{{ group.app }}</span>
+                </button>
+                <span class="platform-chip">{{ group.platform }}</span>
+                <span class="group-count">
+                  {{ formatInteger(group.entries.length) }} screenshot{{
+                    group.entries.length === 1 ? '' : 's'
+                  }}
+                </span>
+              </header>
+              <div
+                class="group-body"
+                [id]="groupPanelId(group.platform, group.app)"
+                [hidden]="isGroupCollapsed(group.platform, group.app)"
+              >
+                @for (deviceGroup of group.devices; track deviceGroup.device) {
+                  <section
+                    class="device-group"
+                    [attr.aria-label]="group.app + ' on ' + deviceGroup.device"
+                  >
+                    <header class="device-header">
+                      <h3>{{ deviceGroup.device }}</h3>
+                      <span class="device-count">
+                        {{ formatInteger(deviceGroup.entries.length) }} screenshot{{
+                          deviceGroup.entries.length === 1 ? '' : 's'
+                        }}
+                      </span>
+                    </header>
+                    <div class="gallery-grid">
+                      @for (
+                        entry of deviceGroup.entries;
+                        track entry.platform +
+                          '/' +
+                          entry.app +
+                          '/' +
+                          entry.device +
+                          '/' +
+                          entry.state
+                      ) {
+                        <article class="entry-card" [attr.data-status]="entry.status">
+                          <header class="entry-header">
+                            <h3>{{ entry.state }}</h3>
+                            <span [class]="'status-badge status-' + entry.status">
+                              <span class="status-icon" aria-hidden="true">{{
+                                statusIcon(entry.status)
+                              }}</span>
+                              {{ entry.status }}
+                            </span>
+                          </header>
 
-                  @if (entry.status === 'changed') {
-                    <div class="compare-grid">
-                      @if (entry.images.previous) {
-                        <figure class="compare-figure">
-                          <figcaption>Previous</figcaption>
-                          <button
-                            type="button"
-                            class="image-button"
-                            [attr.aria-label]="
-                              imageCaption(entry, 'Previous') + ' — open comparison viewer'
-                            "
-                            (click)="openEntry(entry, 'baseline')"
-                          >
-                            <img
-                              [src]="entry.images.previous"
-                              [alt]="'Previous screenshot of ' + entry.app + ' ' + entry.state"
-                              loading="lazy"
-                            />
-                          </button>
-                        </figure>
-                      }
-                      @if (entry.images.current) {
-                        <figure class="compare-figure">
-                          <figcaption>Current</figcaption>
-                          <button
-                            type="button"
-                            class="image-button"
-                            [attr.aria-label]="
-                              imageCaption(entry, 'Current') + ' — open comparison viewer'
-                            "
-                            (click)="openEntry(entry, 'current')"
-                          >
-                            <img
-                              [src]="entry.images.current"
-                              [alt]="'Current screenshot of ' + entry.app + ' ' + entry.state"
-                              loading="lazy"
-                            />
-                          </button>
-                        </figure>
-                      }
-                      @if (entry.images.diff) {
-                        <figure class="compare-figure">
-                          <figcaption>Pixel diff</figcaption>
-                          <button
-                            type="button"
-                            class="image-button"
-                            [attr.aria-label]="
-                              imageCaption(entry, 'Pixel diff') + ' — open comparison viewer'
-                            "
-                            (click)="openEntry(entry, 'diff')"
-                          >
-                            <img
-                              [src]="entry.images.diff"
-                              [alt]="'Pixel diff of ' + entry.app + ' ' + entry.state"
-                              loading="lazy"
-                            />
-                          </button>
-                        </figure>
+                          @if (entry.status === 'changed') {
+                            <div class="compare-grid">
+                              @if (entry.images.previous) {
+                                <figure class="compare-figure">
+                                  <figcaption>Previous</figcaption>
+                                  <button
+                                    type="button"
+                                    class="image-button"
+                                    [attr.aria-label]="
+                                      imageCaption(entry, 'Previous') + ' — open comparison viewer'
+                                    "
+                                    (click)="openEntry(entry, 'baseline')"
+                                  >
+                                    <img
+                                      [src]="entry.images.previous"
+                                      [alt]="
+                                        'Previous screenshot of ' + entry.app + ' ' + entry.state
+                                      "
+                                      loading="lazy"
+                                      decoding="async"
+                                    />
+                                  </button>
+                                </figure>
+                              }
+                              @if (entry.images.current) {
+                                <figure class="compare-figure">
+                                  <figcaption>Current</figcaption>
+                                  <button
+                                    type="button"
+                                    class="image-button"
+                                    [attr.aria-label]="
+                                      imageCaption(entry, 'Current') + ' — open comparison viewer'
+                                    "
+                                    (click)="openEntry(entry, 'current')"
+                                  >
+                                    <img
+                                      [src]="entry.images.current"
+                                      [alt]="
+                                        'Current screenshot of ' + entry.app + ' ' + entry.state
+                                      "
+                                      loading="lazy"
+                                      decoding="async"
+                                    />
+                                  </button>
+                                </figure>
+                              }
+                              @if (entry.images.diff) {
+                                <figure class="compare-figure">
+                                  <figcaption>Pixel diff</figcaption>
+                                  <button
+                                    type="button"
+                                    class="image-button"
+                                    [attr.aria-label]="
+                                      imageCaption(entry, 'Pixel diff') +
+                                      ' — open comparison viewer'
+                                    "
+                                    (click)="openEntry(entry, 'diff')"
+                                  >
+                                    <img
+                                      [src]="entry.images.diff"
+                                      [alt]="'Pixel diff of ' + entry.app + ' ' + entry.state"
+                                      loading="lazy"
+                                      decoding="async"
+                                    />
+                                  </button>
+                                </figure>
+                              }
+                            </div>
+                            <p class="diff-stats">{{ metricText(entry) }}</p>
+                            <button
+                              type="button"
+                              class="reset-button inspect-button"
+                              (click)="openEntry(entry)"
+                            >
+                              Inspect comparison
+                            </button>
+                          } @else {
+                            @let imageSource = entry.images.current ?? entry.images.previous;
+                            @if (imageSource) {
+                              <button
+                                type="button"
+                                class="image-button thumbnail-button"
+                                [attr.aria-label]="
+                                  imageCaption(entry, entry.status) + ' — open viewer'
+                                "
+                                (click)="openEntry(entry)"
+                              >
+                                <img
+                                  [src]="imageSource"
+                                  [alt]="
+                                    entry.status + ' screenshot of ' + entry.app + ' ' + entry.state
+                                  "
+                                  loading="lazy"
+                                  decoding="async"
+                                />
+                              </button>
+                            }
+                            <p class="diff-stats">{{ metricText(entry) }}</p>
+                          }
+                        </article>
                       }
                     </div>
-                    <p class="diff-stats">{{ metricText(entry) }}</p>
-                    <button
-                      type="button"
-                      class="reset-button inspect-button"
-                      (click)="openEntry(entry)"
-                    >
-                      Inspect comparison
-                    </button>
-                  } @else {
-                    @let imageSource = entry.images.current ?? entry.images.previous;
-                    @if (imageSource) {
-                      <button
-                        type="button"
-                        class="image-button thumbnail-button"
-                        [attr.aria-label]="imageCaption(entry, entry.status) + ' — open viewer'"
-                        (click)="openEntry(entry)"
-                      >
-                        <img
-                          [src]="imageSource"
-                          [alt]="entry.status + ' screenshot of ' + entry.app + ' ' + entry.state"
-                          loading="lazy"
-                        />
-                      </button>
-                    }
-                    <p class="diff-stats">{{ metricText(entry) }}</p>
-                  }
-                </article>
-              }
-            </div>
-          </section>
-        }
-      </div>
+                  </section>
+                }
+              </div>
+            </section>
+          }
+        </div>
+      }
     }
   }
 
