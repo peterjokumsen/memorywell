@@ -93,5 +93,6 @@
     "releaseTag": {
       "pattern": "{projectName}@{version}"
     }
-  }
+  },
+  "nxCloudId": "6b2b69e47a77246c1e9e17d9"
 }
