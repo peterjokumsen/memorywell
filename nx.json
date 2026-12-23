@@ -7,6 +7,9 @@
     "test": {
       "cache": true
     },
+    "test:coverage": {
+      "cache": true
+    },
     "lint": {
       "cache": true
     },
@@ -16,6 +19,15 @@
         "^build",
         { "projects": ["web-shell", "web-dashboard"], "target": "build" }
       ],
+      "cache": false
+    },
+    "e2e-ci*": {
+      "cache": false
+    },
+    "e2e-ci--**": {
+      "cache": false
+    },
+    "e2e-ci--*/**": {
       "cache": false
     }
   },
@@ -30,7 +42,30 @@
     "@nx/playwright/plugin"
   ],
   "namedInputs": {
-    "default": ["{projectRoot}/**/*"],
+    "sharedGlobals": [
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/pnpm-lock.yaml",
+      "{workspaceRoot}/pnpm-workspace.yaml",
+      "{workspaceRoot}/Directory.Build.props",
+      "{workspaceRoot}/.editorconfig",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/eslint.config.mjs",
+      "{workspaceRoot}/vitest.apps.config.ts",
+      "{workspaceRoot}/.github/docker/workspace/**/*",
+      "{workspaceRoot}/.github/actions/build-workspace-image/**/*",
+      "{workspaceRoot}/tools/memwell-cli/go.mod",
+      "{workspaceRoot}/tools/memwell-cli/go.sum",
+      { "env": "WORKSPACE_IMAGE" }
+    ],
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "!{projectRoot}/**/bin/**/*",
+      "!{projectRoot}/**/obj/**/*",
+      "!{projectRoot}/**/dist/**/*",
+      "!{projectRoot}/**/coverage/**/*",
+      "!{projectRoot}/**/TestResults/**/*"
+    ],
     "production": [
       "default",
       "!{projectRoot}/**/*.Tests/**/*",

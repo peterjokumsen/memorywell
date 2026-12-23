@@ -6,7 +6,8 @@
     "build": {
       "executor": "@memorywell/api-plugin:build",
       "dependsOn": ["^build"],
-      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
+      "inputs": ["default"],
+      "outputs": ["{projectRoot}/bin", "{projectRoot}/obj"]
     },
     "test": {
       "executor": "@memorywell/api-plugin:test",
@@ -18,11 +19,21 @@
           "results-directory": "../../../coverage/backends/functions/tests"
         }
       },
-      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
+      "inputs": ["default"]
     },
     "lint": {
       "executor": "@memorywell/api-plugin:lint",
-      "inputs": ["{projectRoot}/**/*", "{workspaceRoot}/Directory.Build.props"]
+      "inputs": ["default"]
+    },
+    "test:coverage": {
+      "executor": "@memorywell/api-plugin:test",
+      "dependsOn": ["build", "^build"],
+      "outputs": ["{workspaceRoot}/coverage/backends/functions/tests"],
+      "options": {
+        "collect": "XPlat Code Coverage",
+        "results-directory": "../../../coverage/backends/functions/tests"
+      },
+      "inputs": ["default"]
     }
   }
 }

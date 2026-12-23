@@ -29,6 +29,7 @@ DEFAULT_REGISTRATION_INTERVAL_SECONDS = 5
 DEFAULT_LOG_CHARS = 6000
 DEFAULT_TOTAL_LOG_CHARS = 24000
 MAX_ATTEMPTS = 3
+DEFAULT_REQUIRED_CHECKS = ("Required", "SonarCloud Code Analysis")
 PR_VIEW_FIELDS = (
     "number,url,state,isDraft,headRefName,headRefOid,"
     "baseRefName,baseRefOid,statusCheckRollup"
@@ -236,12 +237,49 @@ def list_checks(
 
 
 def _required_names(require_checks: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(name.strip() for name in require_checks if name.strip())
+    names: list[str] = []
+    seen: set[str] = set()
+    for raw in (*DEFAULT_REQUIRED_CHECKS, *require_checks):
+        name = raw.strip()
+        if not name or name.casefold() in seen:
+            continue
+        seen.add(name.casefold())
+        names.append(name)
+    return tuple(names)
 
 
 def _missing_required(checks: list[dict[str, Any]], required: tuple[str, ...]) -> list[str]:
     names = {str(item.get("name") or "").casefold() for item in checks}
     return [name for name in required if name.casefold() not in names]
+
+
+def _check_passed(check: dict[str, Any]) -> bool:
+    bucket = str(check.get("bucket") or "").lower()
+    state = str(check.get("state") or "").upper()
+    return bucket == "pass" and state == "SUCCESS"
+
+
+def _required_not_passed(
+    checks: list[dict[str, Any]], required: tuple[str, ...]
+) -> list[dict[str, Any]]:
+    by_name = {
+        str(item.get("name") or "").casefold(): item for item in checks
+    }
+    failures: list[dict[str, Any]] = []
+    for name in required:
+        item = by_name.get(name.casefold())
+        if item is None or _check_passed(item):
+            continue
+        failures.append(
+            {
+                "name": str(item.get("name") or name),
+                "bucket": str(item.get("bucket") or ""),
+                "state": str(item.get("state") or ""),
+                "link": str(item.get("link") or ""),
+                "description": sanitize_text(str(item.get("description") or ""), 500),
+            }
+        )
+    return failures
 
 
 def wait_for_checks_registered(
@@ -379,6 +417,21 @@ def diagnose_pr(
     _ensure_open(before)
     checks = list_checks(runner, pr, repo)
     failed_checks = [check for check in checks if _failure_reason(check)]
+    required_failures = _required_not_passed(checks, _required_names(()))
+    scheduled_names = {str(item.get("name") or "").casefold() for item in failed_checks}
+    for item in required_failures:
+        if item["name"].casefold() in scheduled_names:
+            continue
+        failed_checks.append(
+            {
+                "name": item["name"],
+                "bucket": item["bucket"],
+                "state": item["state"],
+                "link": item["link"],
+                "description": item["description"] or "Required check did not pass",
+                "workflow": "",
+            }
+        )
     failures: list[dict[str, Any]] = []
     cache: dict[tuple[str, str], tuple[bool, str, str]] = {}
     remaining = max_total_chars
@@ -391,6 +444,13 @@ def diagnose_pr(
             min(max_log_chars, max(0, remaining)) if remaining > 0 else 0,
             cache,
         )
+        if not _check_passed(check):
+            required_note = (
+                f"Required check is {record.get('state') or 'unknown'}/"
+                f"{record.get('bucket') or 'unknown'}, not SUCCESS."
+            )
+            existing_note = record.get("note")
+            record["note"] = f"{existing_note} {required_note}" if existing_note else required_note
         if record.get("logExcerpt"):
             remaining = max(0, remaining - len(record["logExcerpt"]))
         failures.append(record)
@@ -484,6 +544,38 @@ def watch_pr(
             "diagnostic": diagnostic,
         }
     checks = list_checks(runner, pr, repo)
+    required = _required_names(require_checks)
+    missing = _missing_required(checks, required)
+    if missing:
+        raise ChecksNotRegisteredError(
+            f"Required checks did not register for {str(after.get('headRefOid') or '')[:12]} "
+            f"after watch completed (missing={missing})"
+        )
+    required_failures = _required_not_passed(checks, required)
+    if required_failures:
+        return {
+            **base_result,
+            "status": "checks-failed",
+            "exit_code": 1,
+            "requiredFailures": required_failures,
+            "watchOutput": (
+                "Required checks did not pass: "
+                + ", ".join(
+                    f"{item['name']}={item['state'] or item['bucket']}"
+                    for item in required_failures
+                )
+            ),
+            "summary": _check_summary(checks),
+            "checks": [
+                {
+                    "name": str(item.get("name") or ""),
+                    "bucket": str(item.get("bucket") or ""),
+                    "state": str(item.get("state") or ""),
+                    "link": str(item.get("link") or ""),
+                }
+                for item in checks
+            ],
+        }
     return {
         **base_result,
         "status": "passed",
@@ -529,6 +621,11 @@ def format_watch_text(result: dict[str, Any]) -> str:
         f"{result.get('status')}"
     )
     lines = [header]
+    for failure in result.get("requiredFailures", []) or []:
+        lines.append(
+            f"- required check {failure.get('name')}: "
+            f"{failure.get('state') or failure.get('bucket') or 'unknown'} {failure.get('link') or ''}".rstrip()
+        )
     if result.get("diagnostic"):
         lines.append(format_diagnostic_text(result["diagnostic"]))
     elif result.get("watchOutput"):

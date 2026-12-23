@@ -21,14 +21,19 @@ merge approval remain unchanged.
 
    `pr-watch` captures `headRefOid`, `headRefName`, `baseRefName`,
    `baseRefOid` and PR state, rejects closed PRs, waits a bounded time
-   (`--registration-grace`, default 120s) for reported checks to appear on the
-   current head, and then runs the blocking
-   `gh pr checks <pr> --watch --fail-fast` command. Use `--required-only` to
-   watch only branch-protection required checks; by default all reported CI
-   and SonarCloud checks are watched. `--require-check NAME` can ensure named
-   checks (for example stacked/cumulative CI jobs) registered before watching.
-   If `gh run watch` is preferred for one run, use
-   `gh run watch <run-id> --exit-status` as the blocking equivalent.
+   (`--registration-grace`, default 120s) for the required checks to register
+   on the current head, and then runs the blocking
+   `gh pr checks <pr> --watch --fail-fast` command. The default required checks
+   are the aggregate `Required` check and `SonarCloud Code Analysis`
+   (registered by the GitHub Actions and SonarCloud integrations); both must
+   be present on the current head and report real `SUCCESS`, including on
+   stacked child PRs. `--require-check NAME` adds more named checks. An empty
+   check list, missing required check, `SKIPPED`/`NEUTRAL`/cancelled state, or
+   an external Sonar-only pass is never treated as success. Use
+   `--required-only` only as an additional branch-protection filter; it does
+   not diminish the default required checks. If `gh run watch` is preferred
+   for one run, use `gh run watch <run-id> --exit-status` as the blocking
+   equivalent.
 
 3. A passing watch returns exit code 0. On failure it automatically runs
    `pr-diagnose` (disable with `--no-diagnose`) and prints a concise summary
@@ -57,7 +62,7 @@ merge approval remain unchanged.
 | Code | Meaning                                                    | Action                                                                  |
 | ---- | ---------------------------------------------------------- | ----------------------------------------------------------------------- |
 | 0    | All watched checks passed on the current candidate         | Stop; human review/merge remains                                        |
-| 1    | Checks failed on the current candidate                     | Read diagnostics, fix root cause, push, revalidate                      |
+| 1    | Checks failed or a required check did not report `SUCCESS` | Read diagnostics, fix root cause, push, revalidate                      |
 | 2    | Invalid input, `gh` error or malformed response            | Fix environment/arguments; do not assume green                          |
 | 3    | PR closed/merged                                           | Stop; do not remediate a closed PR                                      |
 | 4    | Head SHA changed during validation (stale checks)          | Rerun against the latest head candidate                                 |
@@ -71,7 +76,13 @@ Stacked child PRs target supported stack parent branches; `pr-watch` does not
 assume `main`. Always validate against the candidate's current head and base,
 because stacked cumulative checks change after parent updates, rebases,
 retargeting, or stale-run cancellation. Do not reuse check results from an
-earlier head or base.
+earlier head or base. Even though mutable stack branches have no ruleset gate
+to keep rebases pushable, both `Required` and `SonarCloud Code Analysis` must
+be registered and genuinely successful on the latest candidate before a stack
+merge is considered validated. For fork PRs, SonarCloud is intentionally
+unavailable (no OIDC token); `Required` fails with that explicit reason and no
+agent may bypass it—the owner must approve verification of the exact candidate.
+No workflow, secret, App or AI provider configuration is added by this process.
 
 ## Attempt limit and resumable handover
 
@@ -139,8 +150,11 @@ pnpm exec nx run ci-cli:test
 pnpm exec nx run ci-cli:test:coverage
 ```
 
-Tests cover blocking watch invocation, check-registration waiting, stale head
-and changed-base detection, closed/cancelled/timeout handling, sanitized log
-retrieval, external-check passthrough, persisted attempt limits across commits
-and handovers, and the CI scope/Sonar/release tooling. No workflow, secret, App
-or AI provider configuration is added by this process.
+Tests cover blocking watch invocation, default `Required`/`SonarCloud Code
+Analysis` registration and real-success enforcement (including skipped,
+neutral, missing and empty check lists), stale head and changed-base
+detection, closed/cancelled/timeout handling, sanitized log retrieval,
+external-check passthrough, persisted attempt limits across commits and
+handovers, image applicability, mandatory coverage verification, and the CI
+scope/Sonar/release tooling. No workflow, secret, App or AI provider
+configuration is added by this process.

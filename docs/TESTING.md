@@ -8,44 +8,65 @@ commands are listed in the repository's `AGENTS.md`.
 
 ## Continuous integration coverage
 
-`.github/workflows/ci.yml` currently runs on PRs targeting the supported stack
-bases (`main`, `feat/**`, `fix/**`, `chore/*`) and on pushes to `main`:
+`.github/workflows/ci.yml` runs on PRs targeting the supported stack bases
+(`main`, `feat/**`, `fix/**`, `chore/*`), pushes to `main`, `merge_group` when
+enabled, and manual dispatch:
 
-- pre-commit hooks across all files
-- Nx-discovered .NET 10 lint, build, and affected tests with Coverlet coverage
-- affected Angular/web lint, build, and tests with Vitest coverage
-- Playwright E2E tests for affected web apps and the BFF, with reports, traces,
-  and structured results published from CI
-- affected agnostic TS library tests with Vitest coverage
-- Go tests for the automation CLI with coverage
-- Bicep build and formatting checks
-- Bash syntax, ShellCheck, shell logging self-checks, and docs duplication
+- one consolidated `validate` job resolves the cumulative scope once and runs
+  the unified Nx graph (`lint build test:coverage` across .NET, Angular,
+  agnostic TS, Go and Python projects), with mandatory coverage-output
+  verification and a single `coverage` artifact plus summaries
+- pre-commit hooks across all files, Nx/.NET/Go formatting, shell syntax,
+  ShellCheck, logging self-check, Bicep build/validation, conformance,
+  documentation duplication, and mandatory formatting checks run in the same
+  consolidated setup without per-platform dependency installs
+- separate web and BFF Playwright E2E jobs preserve reports, traces,
+  structured results, screenshot baselines/comparison/provenance and artifact
+  consumers
+- `workspace-image` validates the candidate CI image in the required graph
+  whenever its Docker/workflow inputs changed (or scope is unknown/full) and
+  records an explicit successful no-op otherwise; trusted `main` still
+  publishes separately with smoke-before-publish and retries
+- `sonar` verifies the exact current analysis quality gate with OIDC; fork PRs
+  skip Sonar and fail the aggregate with an explicit unavailable message
+- the always-evaluated `Required` job aggregates every mandatory job with
+  `if: always()`, failing closed on any missing/failed/cancelled/skipped
+  dependency and writing a decision summary
 
 PR jobs check out the actual head commit and validate the cumulative affected
 scope against current `main` (covering stacked parent + child changes), with a
-full platform fallback when git ancestry/base resolution is unavailable or
-ambiguous. Stack creation, linking, and restacking use the `gh stack`
-extension; stack branch rules, scope fallback, and required-check details live
-in [`STACKED_PRS.md`](STACKED_PRS.md). Sonar analysis and gate verification run
-after the test jobs and are documented in [`SONAR.md`](SONAR.md).
+full fallback when git ancestry/base resolution is unavailable or ambiguous.
+Deterministic Nx targets use the cache with audited inputs/outputs and separate
+trusted-main/read-only-PR Nx Cloud credentials; E2E/Sonar/publish are never
+cached and forks run locally without credentials. `fresh-validation` is the
+narrow diagnostic cache bypass. Stack creation, linking, and restacking use the
+`gh stack` extension; stack branch rules, scope fallback, cache policy, owner
+ruleset migration and required-check details live in
+[`STACKED_PRS.md`](STACKED_PRS.md). Sonar analysis and gate verification are
+documented in [`SONAR.md`](SONAR.md) and image validation in
+[`CI_WORKSPACE_IMAGE.md`](CI_WORKSPACE_IMAGE.md).
 
-Coverage runs publish GitHub Actions artifacts (`coverage-*`) and write a
-Markdown summary to the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is
-collected for affected projects only and does not enforce minimum thresholds.
-`tools/ci-cli` (`memwell_ci` CLI, exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, Sonar
-gate verifier, release orchestrator, and agent-driven PR validation tooling
-(`pr-watch`, `pr-diagnose`, persisted `attempts` budget) with unit/fixture
-tests (`pnpm exec nx run ci-cli:test` / `test:coverage`). The agent validation
+Coverage runs publish the `coverage` artifact and write Markdown summaries to
+the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is collected for affected
+projects only and does not enforce minimum thresholds; missing mandatory
+coverage outputs fail the validation job. `tools/ci-cli` (`memwell_ci` CLI,
+exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, image
+applicability resolver, coverage verifier, Sonar gate verifier, release
+orchestrator, and agent-driven PR validation tooling (`pr-watch`,
+`pr-diagnose`, persisted `attempts` budget) with unit/fixture tests
+(`pnpm exec nx run ci-cli:test` / `test:coverage`). `pr-watch` requires
+registered real-`SUCCESS` `Required` and `SonarCloud Code Analysis` checks for
+the current head/base/run, including on stack branches. The agent validation
 lifecycle, stale/base/cancellation handling and resumable handover procedures
 are documented in [`REMEDIATION.md`](REMEDIATION.md).
 
 In CI the Playwright configs add `github` and `junit` reporters to the Nx
 preset's HTML (and CI blob) reporters. Reports and traces stay under
 `dist/.playwright/apps/<project>/` and `dist/.playwright/bffs/<project>/`; the
-`web` and `dotnet` jobs upload them as artifacts with `if: always()`, publish
-the JUnit XML as a GitHub check run, and append a concise pass/fail summary to
-`$GITHUB_STEP_SUMMARY`. This applies to both affected-PR runs and full
-`main`/`workflow_dispatch` runs.
+`web-e2e` and `bff-e2e` jobs upload them as artifacts with `if: always()`,
+publish the JUnit XML as a GitHub check run, and append a concise pass/fail
+summary to `$GITHUB_STEP_SUMMARY`. This applies to both affected-PR runs and
+full `main`/`workflow_dispatch` runs.
 
 ### Web screenshot matrix
 

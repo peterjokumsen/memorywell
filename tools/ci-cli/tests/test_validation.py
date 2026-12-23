@@ -85,7 +85,11 @@ class FakeGh:
         self.logs: dict[tuple[str, str], val.CommandResult] = {}
         self.repo_stdout = REPO
         self.default_snapshot = snapshot()
-        self.default_checks = [check("Lint & formatting", link="https://example.test/1")]
+        self.default_checks = [
+            check("Required"),
+            check("SonarCloud Code Analysis", workflow="SonarCloud"),
+            check("Lint & formatting", link="https://example.test/1"),
+        ]
 
     def __call__(self, args: list[str], timeout: int | None = None) -> val.CommandResult:
         self.calls.append((list(args), timeout))
@@ -159,7 +163,15 @@ class WatchAndDiagnoseTests(unittest.TestCase):
     def test_watch_passed_waits_for_registration(self):
         fake = FakeGh()
         fake.check_batches = deque(
-            [[], [check("Tests (tools)"), check("SonarCloud analysis")]]
+            [
+                [],
+                [
+                    check("Tests (tools)"),
+                    check("SonarCloud analysis"),
+                    check("Required"),
+                    check("SonarCloud Code Analysis"),
+                ],
+            ]
         )
         fake.watch_results = deque([result(0, "all checks passed")])
         clock = FakeClock()
@@ -175,7 +187,7 @@ class WatchAndDiagnoseTests(unittest.TestCase):
         )
         self.assertEqual(outcome["status"], "passed")
         self.assertEqual(outcome["exit_code"], 0)
-        self.assertEqual(outcome["summary"]["passed"], 2)
+        self.assertEqual(outcome["summary"]["passed"], 4)
         self.assertTrue(clock.sleeps)
         watch_calls = [
             args for args, _ in fake.calls if "--watch" in args and args[:2] == ["pr", "checks"]
@@ -207,7 +219,9 @@ class WatchAndDiagnoseTests(unittest.TestCase):
         self.assertTrue(clock.sleeps)
 
         fake = FakeGh()
-        fake.check_batches = deque([[check("x")], [check("y")]])
+        fake.check_batches = deque(
+            [[check("x")], [check("Required"), check("SonarCloud Code Analysis")]]
+        )
         val.wait_for_checks_registered(
             fake, 292, REPO, snapshot(), grace_seconds=5, clock=FakeClock().clock
         )
@@ -251,7 +265,12 @@ class WatchAndDiagnoseTests(unittest.TestCase):
             link="https://github.com/peterjokumsen/memorywell/actions/runs/123/job/456",
             description="test failure",
         )
-        fake.default_checks = [failed_check, check("Lint & formatting")]
+        fake.default_checks = [
+            failed_check,
+            check("Lint & formatting"),
+            check("Required"),
+            check("SonarCloud Code Analysis"),
+        ]
         fake.watch_results = deque([result(1, "Tests (tools) failed")])
         raw_log = (
             "\x1b[31mFAIL test_something failed\x1b[0m\n"
@@ -390,12 +409,82 @@ class WatchAndDiagnoseTests(unittest.TestCase):
         self.assertIn("ERROR: bad", text)
         self.assertIn("note", text)
 
+    def test_required_checks_must_register_and_be_successful(self):
+        self.assertEqual(
+            val.DEFAULT_REQUIRED_CHECKS,
+            ("Required", "SonarCloud Code Analysis"),
+        )
+        self.assertEqual(
+            val._required_names(("Extra",)),
+            ("Required", "SonarCloud Code Analysis", "Extra"),
+        )
+        for bad_name, bad_bucket, bad_state in (
+            ("Required", "skipping", "SKIPPED"),
+            ("Required", "pending", "NEUTRAL"),
+            ("SonarCloud Code Analysis", "skipping", "SKIPPED"),
+        ):
+            bad_check = check(bad_name, bucket=bad_bucket, state=bad_state)
+            other = (
+                check("SonarCloud Code Analysis")
+                if bad_name == "Required"
+                else check("Required")
+            )
+            fake = FakeGh()
+            fake.check_batches = deque([
+                [check("Required"), check("SonarCloud Code Analysis")],
+                [bad_check, other, check("Lint & formatting")],
+            ])
+            fake.watch_results = deque([result(0)])
+            outcome = val.watch_pr(
+                fake,
+                292,
+                REPO,
+                registration_grace=0,
+                clock=FakeClock().clock,
+                sleep=FakeClock().sleep,
+            )
+            self.assertEqual(outcome["status"], "checks-failed")
+            self.assertEqual(outcome["exit_code"], 1)
+            self.assertTrue(outcome["requiredFailures"])
+            self.assertIn(bad_check["name"], val.format_watch_text(outcome))
+
+        # A watch result of 0 must not hide required checks missing after watch.
+        fake = FakeGh()
+        fake.check_batches = deque([
+            [check("Required"), check("SonarCloud Code Analysis")],
+            [check("Lint & formatting")],
+        ])
+        fake.watch_results = deque([result(0)])
+        with self.assertRaises(val.ChecksNotRegisteredError):
+            val.watch_pr(
+                fake,
+                292,
+                REPO,
+                registration_grace=0,
+                clock=FakeClock().clock,
+                sleep=FakeClock().sleep,
+            )
+
+        # A skipped required aggregate is surfaced by diagnostics too.
+        fake = FakeGh()
+        fake.default_checks = [
+            check("Required", bucket="skipping", state="SKIPPED"),
+            check("SonarCloud Code Analysis"),
+        ]
+        diagnostic = val.diagnose_pr(fake, 292, REPO)
+        self.assertEqual(len(diagnostic["failures"]), 1)
+        self.assertIn("not SUCCESS", diagnostic["failures"][0]["note"])
+
 
 class FakeGhWatchFail(FakeGh):
     def __init__(self) -> None:
         super().__init__()
         self.watch_results = deque([result(1, "watch output failure")])
-        self.default_checks = [check("failed", bucket="fail", state="FAILURE")]
+        self.default_checks = [
+            check("failed", bucket="fail", state="FAILURE"),
+            check("Required"),
+            check("SonarCloud Code Analysis"),
+        ]
 
 
 class AttemptTests(unittest.TestCase):

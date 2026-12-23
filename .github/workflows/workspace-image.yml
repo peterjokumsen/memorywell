@@ -1,19 +1,47 @@
 name: workspace-image
 
-# Builds, smoke-tests, and publishes the prebuilt CI workspace container.
-# PRs touching image-related paths validate the build without pushing; pushes
-# to main touching those paths publish linux/amd64 images to GHCR and update
-# the WORKSPACE_IMAGE repository variable through the release GitHub App.
+# Builds, smoke-tests and publishes the prebuilt CI workspace container.
+# Pull requests validate the candidate image inside the required ci workflow
+# (through workflow_call); standalone pushes to main and manual dispatches use
+# the same composite build/smoke logic and publish only from trusted main.
 on:
-  pull_request:
-    paths:
-      - '.github/docker/workspace/**'
-      - '.github/workflows/workspace-image.yml'
-    types: [opened, synchronize, reopened]
+  workflow_call:
+    inputs:
+      mode:
+        description: validate (called by ci) or publish
+        required: false
+        type: string
+        default: validate
+      scope-mode:
+        description: Cumulative scope mode (affected or full) for image applicability
+        required: false
+        type: string
+        default: ''
+      scope-base:
+        description: Resolved scope base commit for image applicability
+        required: false
+        type: string
+        default: ''
+      scope-head:
+        description: Resolved scope head commit for image applicability
+        required: false
+        type: string
+        default: ''
+      fresh-validation:
+        description: Bypass Docker build cache for one diagnostic run
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      RELEASE_APP_ID:
+        required: false
+      RELEASE_APP_PRIVATE_KEY:
+        required: false
   push:
     branches: [main]
     paths:
       - '.github/docker/workspace/**'
+      - '.github/actions/build-workspace-image/**'
       - '.github/workflows/workspace-image.yml'
   workflow_dispatch:
 
@@ -28,8 +56,79 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/memorywell-workspace
 
 jobs:
-  workspace-image:
-    name: Build and smoke-test workspace image
+  validate:
+    name: Validate workspace image
+    if: ${{ inputs.mode == 'validate' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Resolve workspace image applicability
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          INPUT_SCOPE_MODE: ${{ inputs['scope-mode'] }}
+          INPUT_SCOPE_BASE: ${{ inputs['scope-base'] }}
+          INPUT_SCOPE_HEAD: ${{ inputs['scope-head'] }}
+        run: |
+          set -euo pipefail
+          scope_mode="$INPUT_SCOPE_MODE"
+          scope_base="$INPUT_SCOPE_BASE"
+          scope_head="$INPUT_SCOPE_HEAD"
+          if [[ -z "$scope_mode" ]]; then
+            resolved="$(./tools/shims/ci_resolve-scope \
+              --event-name "$EVENT_NAME" \
+              --base-sha "$BASE_SHA" \
+              --head-sha "$HEAD_SHA")"
+            scope_mode="$(printf '%s\n' "$resolved" | sed -n 's/^mode=//p')"
+            scope_base="$(printf '%s\n' "$resolved" | sed -n 's/^base=//p')"
+            scope_head="$(printf '%s\n' "$resolved" | sed -n 's/^head=//p')"
+          fi
+          image_scope="$(./tools/shims/ci_image-scope \
+            --scope-mode "$scope_mode" \
+            --scope-base "$scope_base" \
+            --scope-head "$scope_head")"
+          printf '%s\n' "$image_scope" >> "$GITHUB_OUTPUT"
+          mode="$(printf '%s\n' "$image_scope" | sed -n 's/^mode=//p')"
+          reason="$(printf '%s\n' "$image_scope" | sed -n 's/^reason=//p')"
+          matched="$(printf '%s\n' "$image_scope" | sed -n 's/^matched=//p')"
+          echo "Workspace image scope: mode=${mode} reason=${reason} scope_mode=${scope_mode} base=${scope_base:-n/a} head=${scope_head:-n/a} matched=${matched:-none}"
+          {
+            echo "### Workspace image validation"
+            echo "- Decision: **${mode}** (${reason})"
+            echo "- Scope: ${scope_mode} base=\`${scope_base:-n/a}\` head=\`${scope_head:-n/a}\`"
+            echo "- Matched image inputs: ${matched:-none}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build and smoke-test candidate workspace image
+        if: steps.scope.outputs.mode == 'build'
+        uses: ./.github/actions/build-workspace-image
+        with:
+          image-ref: memorywell-workspace:candidate-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          cache-from: |
+            type=gha,scope=workspace-image-main
+            type=gha,scope=workspace-image-pr-${{ github.event.pull_request.number || github.run_id }}
+          cache-to: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && inputs['fresh-validation'] != true && format('type=gha,scope=workspace-image-pr-{0},mode=max', github.event.pull_request.number) || '' }}
+
+      - name: Record explicit workspace image no-op
+        if: steps.scope.outputs.mode != 'build'
+        run: |
+          set -euo pipefail
+          echo "Workspace image unchanged by the verified scope; explicit successful no-op." >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Build, smoke-test and publish workspace image
+    if: ${{ inputs.mode != 'validate' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -39,6 +138,9 @@ jobs:
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
 
       - name: Resolve image tags
         id: tags
@@ -50,22 +152,12 @@ jobs:
           echo "immutable_tag=${immutable_tag}" >> "$GITHUB_OUTPUT"
           echo "immutable_ref=${image}:${immutable_tag}" >> "$GITHUB_OUTPUT"
 
-      - name: Build workspace image
-        run: |
-          set -euo pipefail
-          docker build \
-            --platform linux/amd64 \
-            --file .github/docker/workspace/Dockerfile \
-            --tag "${{ steps.tags.outputs.immutable_ref }}" \
-            .github/docker/workspace
-
-      - name: Smoke-test workspace image
-        run: |
-          set -euo pipefail
-          docker run --rm --platform linux/amd64 \
-            --volume "$PWD/.github/docker/workspace:/workspace-src:ro" \
-            "${{ steps.tags.outputs.immutable_ref }}" \
-            bash /workspace-src/smoke-test.sh
+      - name: Build and smoke-test candidate workspace image
+        uses: ./.github/actions/build-workspace-image
+        with:
+          image-ref: ${{ steps.tags.outputs.immutable_ref }}
+          cache-from: type=gha,scope=workspace-image-main
+          cache-to: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'type=gha,scope=workspace-image-main,mode=max' || format('type=gha,scope=workspace-image-untrusted-{0},mode=max', github.run_id) }}
 
       - name: Log in to GHCR
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
@@ -100,6 +192,11 @@ jobs:
           }
           push_with_retry "$immutable_ref"
           push_with_retry "${image}:latest"
+          {
+            echo "### Workspace image published"
+            echo "- Immutable: \`${immutable_ref}\`"
+            echo "- Mutable: \`${image}:latest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create release GitHub App token
         id: app-token

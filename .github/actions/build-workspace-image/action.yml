@@ -1,0 +1,60 @@
+name: Build and smoke-test workspace image
+description: Build the candidate workspace image and run the shared smoke test on it.
+
+inputs:
+  image-ref:
+    description: Local image reference to build and test
+    required: true
+  cache-from:
+    description: Optional BuildKit cache-from configuration (newline separated)
+    required: false
+    default: ''
+  cache-to:
+    description: Optional BuildKit cache-to configuration
+    required: false
+    default: ''
+
+outputs:
+  image-id:
+    description: Docker image ID for the tested candidate
+    value: ${{ steps.record.outputs.image-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+    - name: Build candidate workspace image
+      uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      with:
+        context: .github/docker/workspace
+        file: .github/docker/workspace/Dockerfile
+        platforms: linux/amd64
+        load: true
+        push: false
+        tags: ${{ inputs.image-ref }}
+        cache-from: ${{ inputs.cache-from }}
+        cache-to: ${{ inputs.cache-to }}
+
+    - name: Smoke-test candidate workspace image
+      shell: bash
+      run: |
+        set -euo pipefail
+        docker run --rm --platform linux/amd64 \
+          --volume "$GITHUB_WORKSPACE/.github/docker/workspace:/workspace-src:ro" \
+          "${{ inputs.image-ref }}" \
+          bash /workspace-src/smoke-test.sh
+
+    - name: Record candidate image ID
+      id: record
+      shell: bash
+      run: |
+        set -euo pipefail
+        image_id="$(docker image inspect --format '{{.Id}}' "${{ inputs.image-ref }}")"
+        echo "image-id=${image_id}" >> "$GITHUB_OUTPUT"
+        {
+          echo "### Workspace image candidate"
+          echo "- Tested reference: \`${{ inputs.image-ref }}\`"
+          echo "- Image ID: \`${image_id}\`"
+        } >> "$GITHUB_STEP_SUMMARY"
