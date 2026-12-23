@@ -143,12 +143,19 @@ describe('discoverBicepProjectDescriptors', () => {
     ]);
     expect(result.errors).toEqual([]);
     expect(result.descriptors.map((item) => item.name)).toEqual(['alpha', 'zeta']);
-    expect(createProjectConfiguration(result.descriptors[0])).toEqual({
+    const configuration = createProjectConfiguration(result.descriptors[0]);
+    expect(configuration).toMatchObject({
       name: 'alpha',
       root: 'alpha',
       projectType: 'library',
       tags: ['platform:bicep', 'scope:infra', 'platform:tools'],
     });
+    expect(Object.keys(configuration.targets as Record<string, unknown>)).toEqual([
+      'build',
+      'lint',
+      'format:check',
+      'format',
+    ]);
   });
 
   it('supports nested manifests', () => {

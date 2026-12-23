@@ -353,10 +353,13 @@ func TestGenerateEnvCommand(t *testing.T) {
 func TestValidateBicepCommand(t *testing.T) {
 	rc, _, _ := newRunContext(t)
 	infra := filepath.Join(rc.Config.Root, "infra")
-	if err := os.MkdirAll(infra, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(infra, "modules"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(infra, "main.bicep"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(infra, "modules", "storage.bicep"), []byte("y"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rc.Az = &az.Fake{Handler: func(az.Command) az.Result { return az.Result{Stdout: "{}"} }}
@@ -364,8 +367,50 @@ func TestValidateBicepCommand(t *testing.T) {
 	if code := Run(context.Background(), rc, []string{"validate", "bicep", "--outdir", out, "--skip-params"}); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
+	if _, err := os.Stat(filepath.Join(out, "infra", "main.json")); err != nil {
+		t.Fatalf("expected compiled output: %v", err)
+	}
 	if code := Run(context.Background(), rc, []string{"validate", "bogus"}); code != 2 {
 		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestValidateBicepCommandOperationFlags(t *testing.T) {
+	t.Setenv("BICEP_MODE", "bicep")
+	rc, _, _ := newRunContext(t)
+	infra := filepath.Join(rc.Config.Root, "infra")
+	if err := os.MkdirAll(infra, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	formatted := "targetScope = 'subscription'\n"
+	if err := os.WriteFile(filepath.Join(infra, "main.bicep"), []byte(formatted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if cmd.Name != "bicep" {
+			t.Fatalf("unexpected command %s", cmd.String())
+		}
+		switch cmd.Args[0] {
+		case "lint":
+			return az.Result{}
+		case "format":
+			return az.Result{Stdout: formatted}
+		default:
+			t.Fatalf("unexpected command %s", cmd.String())
+			return az.Result{}
+		}
+	}}
+	args := []string{"validate", "bicep", "--root", "infra", "--files", "infra/main.bicep", "--operation", "format-check"}
+	if code := Run(context.Background(), rc, args); code != 0 {
+		t.Fatalf("format-check code = %d", code)
+	}
+	args = []string{"validate", "bicep", "--root", "infra", "--files", "infra/main.bicep", "--operation", "lint"}
+	if code := Run(context.Background(), rc, args); code != 0 {
+		t.Fatalf("lint code = %d", code)
+	}
+	args = []string{"validate", "bicep", "--operation", "bogus"}
+	if code := Run(context.Background(), rc, args); code != 1 {
+		t.Fatalf("bogus operation code = %d", code)
 	}
 }
 

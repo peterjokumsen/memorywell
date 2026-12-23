@@ -44,11 +44,13 @@ export const createNodes = [
 
 export {
   compareStrings,
+  createBicepTargetInputs,
   createProjectConfiguration,
   DEFAULT_EXCLUDED_DIRS,
   DEFAULT_INCLUDE_GLOBS,
   discoverBicepProjectDescriptors,
   findOwnedBicepFiles,
+  findProjectManifestPaths,
   hasExplicitNxProjectConfig,
 } from './discovery.js';
 export { globToRegExp, matchesAnyGlob, matchesGlob, validateGlob } from './glob.js';
