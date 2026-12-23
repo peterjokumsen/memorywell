@@ -16,8 +16,10 @@ from .validation import sanitize_text
 DEFAULT_MAX_CHARS = 20000
 MAX_TABLE_ITEMS = 100
 MAX_SUMMARY_DETAIL_ITEMS = 10
+MAX_ATTENTION_ITEMS = 20
 MAX_DIAGNOSTIC_ITEMS = 20
 MAX_TEXT_CHARS = 500
+DETAILS_CLOSE = "</details>"
 NEEDS_ATTENTION = "### Needs attention"
 
 JOB_NAME_PATTERNS = {
@@ -132,7 +134,7 @@ def _table(headers: list[str], rows: Iterable[list[str]]) -> list[str]:
 
 
 def _details(summary: str, body: list[str]) -> list[str]:
-    return [f"<details><summary>{_md(summary, 300)}</summary>", "", *body, "", "</details>"]
+    return [f"<details><summary>{_md(summary, 300)}</summary>", "", *body, "", DETAILS_CLOSE]
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -252,10 +254,14 @@ def _gate_attention(report: dict[str, Any], results: list[dict[str, Any]]) -> li
         if item.get("result") != "success"
     ]
     if failed:
+        shown = failed[:MAX_SUMMARY_DETAIL_ITEMS]
+        remainder = len(failed) - len(shown)
+        note = f" (+{remainder} more in `ci-report-workflow` JSON)" if remainder else ""
         return [
             "**Required gate failed** for: "
-            + ", ".join(_md(job) for job in failed)
+            + ", ".join(_md(job) for job in shown)
             + "."
+            + note
         ]
     return [
         "**Required gate result is unavailable/unknown**; see missing report details below."
@@ -266,8 +272,12 @@ def _result_attention(
     report: dict[str, Any], results: list[dict[str, Any]]
 ) -> list[str]:
     items: list[str] = []
+    omitted = 0
     for result in results:
         if result.get("result") == "success":
+            continue
+        if len(items) >= MAX_ATTENTION_ITEMS:
+            omitted += 1
             continue
         blocked = _blocked_reason(results, result)
         reason = blocked or result.get("reason") or f"result: {result.get('result') or 'missing'}"
@@ -275,21 +285,29 @@ def _result_attention(
         items.append(
             f"- **{_md(label)}**: {_status_text(result.get('status'))} — {_md(reason)} ({_job_link(report, str(result.get('job')))})"
         )
+    if omitted:
+        items.append(f"- _{omitted} more dependency results in `ci-report-workflow` JSON._")
     return items
 
 
 def _check_attention(report: dict[str, Any]) -> list[str]:
     items: list[str] = []
+    omitted = 0
     failing = {"failure", "cancelled", "unavailable", "unknown"}
     for check in _list(report.get("checks")):
         if not isinstance(check, dict):
             continue
         if check.get("required") and check.get("status") in failing:
+            if len(items) >= MAX_ATTENTION_ITEMS:
+                omitted += 1
+                continue
             label = _md(check.get("label") or check.get("id"))
             reason = _md(check.get("reason") or "no reason recorded")
             items.append(
                 f"- **{label}** ({_md(check.get('producer'))}): {_status_text(check.get('status'))} — {reason}"
             )
+    if omitted:
+        items.append(f"- _{omitted} more failing checks in `ci-report-workflow` JSON._")
     return items
 
 
@@ -697,8 +715,25 @@ def _nx_slowest_lines(aggregate: dict[str, Any]) -> list[str]:
     return ["", *_details("Slowest Nx tasks (top 5)", _table(["Task", "Project", "Target", "Duration"], rows))]
 
 
+def _summary_count(value: Any) -> int:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return 0
+
+
+def _ordered_breakdown(items: list[Any]) -> list[dict[str, Any]]:
+    entries = [item for item in items if isinstance(item, dict)]
+    return sorted(
+        entries,
+        key=lambda item: (
+            -_summary_count(item.get("failed")),
+            -_summary_count(item.get("tasks")),
+        ),
+    )
+
+
 def _nx_target_lines(aggregate: dict[str, Any]) -> list[str]:
-    by_target = _list(aggregate.get("byTarget"))
+    by_target = _ordered_breakdown(_list(aggregate.get("byTarget")))
     if not by_target:
         return []
     rows = [
@@ -714,14 +749,14 @@ def _nx_target_lines(aggregate: dict[str, Any]) -> list[str]:
     body = _table(["Target", "Tasks", "Failed", "Cache hits", "Cache misses"], rows)
     if len(by_target) > len(rows):
         body.append(
-            f"\n_Showing {len(rows)} of {len(by_target)} targets; full breakdown in "
-            "`ci-report-workflow` JSON._"
+            f"\n_Showing {len(rows)} of {len(by_target)} targets (failed first); full "
+            "breakdown in `ci-report-workflow` JSON._"
         )
     return ["", *_details("Target breakdown", body)]
 
 
 def _nx_project_lines(aggregate: dict[str, Any]) -> list[str]:
-    by_project = _list(aggregate.get("byProject"))
+    by_project = _ordered_breakdown(_list(aggregate.get("byProject")))
     if not by_project:
         return []
     selected = by_project[:MAX_SUMMARY_DETAIL_ITEMS]
@@ -738,8 +773,8 @@ def _nx_project_lines(aggregate: dict[str, Any]) -> list[str]:
     body = _table(["Project", "Tasks", "Failed", "Cache hits", "Cache misses"], rows)
     if len(by_project) > len(rows):
         body.append(
-            f"\n_Showing {len(rows)} of {len(by_project)} projects; full breakdown in "
-            "`ci-report-workflow` JSON._"
+            f"\n_Showing {len(rows)} of {len(by_project)} projects (failed first); full "
+            "breakdown in `ci-report-workflow` JSON._"
         )
     return ["", *_details(f"Project breakdown ({len(by_project)})", body)]
 
@@ -1187,7 +1222,7 @@ def _links_table_lines(report: dict[str, Any]) -> list[str]:
         lines.append(f"- {_link(link.get('label') or 'link', link.get('url'))} ({_md(link.get('kind'))})")
     if len(links) > MAX_TABLE_ITEMS:
         lines.append(f"\n_Showing {MAX_TABLE_ITEMS} of {len(links)} links._")
-    lines.extend(["", "</details>"])
+    lines.extend(["", DETAILS_CLOSE])
     return lines
 
 
@@ -1239,6 +1274,21 @@ def _render_links_drilldown(report: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _truncate_prefix(text: str, budget: int) -> str:
+    if budget <= 0:
+        return ""
+    prefix = text[:budget]
+    if len(prefix) < len(text) and "\n" in prefix:
+        prefix = prefix.rsplit("\n", 1)[0]
+    return prefix.rstrip()
+
+
+def _open_details_suffix(prefix: str) -> str:
+    opens = prefix.count("<details>")
+    closes = prefix.count(DETAILS_CLOSE)
+    return "".join(f"\n{DETAILS_CLOSE}" for _ in range(max(0, opens - closes)))
+
+
 def _bound_markdown(text: str, max_chars: int) -> str:
     if max_chars <= 0:
         max_chars = DEFAULT_MAX_CHARS
@@ -1247,7 +1297,20 @@ def _bound_markdown(text: str, max_chars: int) -> str:
     notice = "\n\n> Consolidated dashboard truncated to stay within the configured output bound. See `ci-report-workflow` for the complete structured report.\n"
     if max_chars <= len(notice):
         return notice[:max_chars]
-    return text[: max_chars - len(notice)].rstrip() + notice
+    prefix = text[: max_chars - len(notice)]
+    suffix = _open_details_suffix(prefix)
+    for _ in range(4):
+        budget = max(0, max_chars - len(notice) - len(suffix))
+        prefix = _truncate_prefix(text, budget)
+        updated = _open_details_suffix(prefix)
+        if updated == suffix:
+            break
+        suffix = updated
+    if len(prefix) + len(suffix) + len(notice) > max_chars:
+        budget = max(0, max_chars - len(notice) - len(suffix))
+        prefix = _truncate_prefix(text, budget)
+        suffix = _open_details_suffix(prefix)
+    return prefix + suffix + notice
 
 
 def render_workflow_report(

@@ -315,10 +315,11 @@ overrides the authoritative `Required` gate:
 - **Compact detail policy:** healthy runs lead with gate/reporting status,
   authoritative required checks and essential totals. Per-invocation,
   per-project, per-task, resource-group and verification-message detail is
-  collapsed and capped (10 rows/messages, failed Nx tasks first, resource
-  groups ordered by peak memory), with notes pointing to the complete
-  `ci-report-workflow` JSON. Failure diagnostics and failed-check context are
-  never capped away.
+  collapsed and capped (10 rows/messages, failed Nx tasks/targets/projects
+  first, resource groups ordered by peak memory), with notes pointing to the
+  complete `ci-report-workflow` JSON. Failure diagnostics stay at the top and
+  are summarized with bounded counts/notes rather than dropping detail; the
+  complete diagnostics are in JSON.
 
 ## Job summaries and annotations
 
@@ -342,8 +343,10 @@ overrides the authoritative `Required` gate:
   skipped tests never create annotations; only actionable failed-test
   file/line annotations remain.
 - Matching coverage summary Markdown is redirected to files under
-  `ci-reports/` for diagnostics; only the structured JSON is consumed by the
-  report/dashboard.
+  `ci-reports/` and uploaded with `ci-report-validate` for diagnostics; only
+  the structured JSON is consumed by the report/dashboard. Coverage summary
+  commands no longer mask exit failures with `|| true`; the authoritative
+  mandatory-coverage verification remains separate.
 - `check logging` runs with `LOG_FORMAT=local` in the validation job so its
   level-exercise self-check does not create fake `::error::`/`::warning::` or
   duplicate success annotations on green runs; it still validates logging

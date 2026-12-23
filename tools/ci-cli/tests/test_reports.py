@@ -579,7 +579,7 @@ class ProducerBuilderTests(unittest.TestCase):
     def test_failed_or_invalid_e2e_tests_never_become_a_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            e2e = root / "dist/.playwright/bffs/web-bff"
+            e2e = root / "dist/.playwright/backends/bff"
             e2e.mkdir(parents=True)
             (e2e / "junit.xml").write_text(
                 '<testsuites tests="2" failures="1" errors="0" skipped="0" time="1.0">'

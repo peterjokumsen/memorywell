@@ -1717,7 +1717,7 @@ def _e2e_platform(producer: str) -> str:
 
 
 def _e2e_junit_pattern(producer: str) -> str:
-    subdir = "apps" if producer == "web-e2e" else "bffs"
+    subdir = "apps" if producer == "web-e2e" else "backends"
     return f"dist/.playwright/{subdir}/*/junit.xml"
 
 

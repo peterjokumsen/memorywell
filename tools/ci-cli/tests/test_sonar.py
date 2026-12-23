@@ -21,11 +21,10 @@ class SonarTests(unittest.TestCase):
         )
         return path
 
-    def test_success_and_pending_summary(self):
+    def test_success_and_pending_poll(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             metadata = self.metadata(root)
-            summary = root / "summary.md"
             calls = {"task": 0}
             now = {"time": 0.0}
 
@@ -53,12 +52,9 @@ class SonarTests(unittest.TestCase):
                 http_get=http_get,
                 sleep=sleep,
                 clock=lambda: now["time"],
-                summary_path=str(summary),
             )
             self.assertIn("passed", message)
             self.assertEqual(calls["task"], 2)
-            self.assertIn("SonarCloud quality gate", summary.read_text())
-            self.assertIn("new_bugs", summary.read_text())
 
     def test_failure_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -237,10 +233,8 @@ class SonarTests(unittest.TestCase):
                 },
             )()
             original_verify = sonar.verify_sonar_gate
-            saw_summary_path = {"value": "unset"}
 
             def fake_verify(metadata_path, token, timeout, poll, **kwargs):
-                saw_summary_path["value"] = kwargs.get("summary_path")
                 payload = {
                     "schemaVersion": 1,
                     "status": "success",
@@ -264,7 +258,6 @@ class SonarTests(unittest.TestCase):
                 with contextlib.redirect_stdout(stdout):
                     self.assertEqual(sonar._cmd_verify(args), 0)
                 self.assertTrue(report.is_file())
-                self.assertIsNone(saw_summary_path["value"])
                 self.assertFalse(step_summary.exists())
             finally:
                 sonar.verify_sonar_gate = original_verify

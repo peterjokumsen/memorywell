@@ -84,7 +84,7 @@ All recorded checks succeeded or were not applicable; full per-producer check ro
 | web-admin-invite-claim | 3 | 0 | 0 | 3 |
 | web-capture | 3 | 0 | 0 | 3 |
 
-_Showing 10 of 28 projects; full breakdown in `ci-report-workflow` JSON._
+_Showing 10 of 28 projects (failed first); full breakdown in `ci-report-workflow` JSON._
 
 </details>
 

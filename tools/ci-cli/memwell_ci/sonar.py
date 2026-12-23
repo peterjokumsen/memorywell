@@ -57,13 +57,6 @@ def parse_metadata(path: Path) -> tuple[str, str, str]:
     return project_key, server_url, ce_task_id
 
 
-def _append_summary(path: str | None, lines: list[str]) -> None:
-    if not path:
-        return
-    with open(path, "a", encoding="utf-8") as handle:
-        handle.write("\n".join(lines) + "\n")
-
-
 def _task_status(task: dict[str, Any], ce_task_id: str) -> str:
     status = str(task.get("status") or "")
     if status == "SUCCESS":
@@ -108,28 +101,6 @@ def _gate_conditions(project_status: dict[str, Any]) -> list[Any]:
     return conditions if isinstance(conditions, list) else []
 
 
-def _summary_lines(
-    project_key: str,
-    analysis_id: str,
-    gate_status: str,
-    conditions: list[Any],
-) -> list[str]:
-    lines = [
-        "### SonarCloud quality gate",
-        f"- Project: `{project_key}`",
-        f"- Analysis: `{analysis_id}`",
-        f"- Status: **{gate_status or 'unknown'}**",
-    ]
-    for condition in conditions:
-        if isinstance(condition, dict):
-            lines.append(
-                f"- {condition.get('metric')}: {condition.get('actualValue', '?')} "
-                f"(threshold {condition.get('comparator', '?')}: "
-                f"{condition.get('errorThreshold', '?')}) — {condition.get('status', '?')}"
-            )
-    return lines
-
-
 def _failed_conditions(conditions: list[Any]) -> str:
     failed = [
         f"{item.get('metric')}: actual={item.get('actualValue', '?')} "
@@ -161,7 +132,6 @@ def verify_sonar_gate(
     http_get: Callable[[str, str], dict[str, Any]] = _http_get_json,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
-    summary_path: str | None = None,
     report_path: Path | None = None,
 ) -> str:
     payload: dict[str, Any] = {
@@ -203,9 +173,6 @@ def verify_sonar_gate(
         conditions = _gate_conditions(project_status)
         payload["gateStatus"] = gate_status or "unknown"
         payload["conditions"] = conditions
-        _append_summary(
-            summary_path, _summary_lines(project_key, analysis_id, gate_status, conditions)
-        )
         if gate_status != "OK":
             message = (
                 f"SonarCloud quality gate did not pass for analysis {analysis_id} "
@@ -222,6 +189,7 @@ def verify_sonar_gate(
         payload["error"] = str(error)
         _write_report(report_path, payload)
         raise
+
 
 def configure_parser(subparsers: object) -> None:
     parser = subparsers.add_parser("verify-sonar-gate", help="Verify SonarCloud quality gate")

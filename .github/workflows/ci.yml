@@ -418,7 +418,11 @@ jobs:
         with:
           name: ci-report-validate
           if-no-files-found: error
-          path: ci-reports/validate.json
+          path: |
+            ci-reports/validate.json
+            ci-reports/coverage-dotnet.md
+            ci-reports/coverage-web.md
+            ci-reports/coverage-ci-cli.md
 
       - name: Ensure Nx Cloud workers are stopped
         if: always()

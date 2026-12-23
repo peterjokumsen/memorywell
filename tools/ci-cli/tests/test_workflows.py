@@ -203,6 +203,16 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("> \"$CI_REPORT_DIR/coverage-dotnet.md\"", ci_text)
         self.assertIn("> \"$CI_REPORT_DIR/coverage-web.md\"", ci_text)
         self.assertIn("> \"$CI_REPORT_DIR/coverage-ci-cli.md\"", ci_text)
+        upload_validate = ci_text.split("- name: Upload structured validation report", 1)[1].split(
+            "- name:", 1
+        )[0]
+        for path in (
+            "ci-reports/validate.json",
+            "ci-reports/coverage-dotnet.md",
+            "ci-reports/coverage-web.md",
+            "ci-reports/coverage-ci-cli.md",
+        ):
+            self.assertIn(path, upload_validate)
         self.assertIn("write-summary: 'false'", image_text)
         self.assertIn("inputs.write-summary", image_action)
         self.assertIn("CI image unchanged by the verified scope", image_text)
