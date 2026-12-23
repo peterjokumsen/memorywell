@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
-	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
 )
 
 // ProvisionShared deploys the shared resource group and container registry.
@@ -18,10 +17,7 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 	if rc := validateDeploymentNames(opts); rc != 0 {
 		return rc
 	}
-	fingerprint := cache.FileFingerprint(
-		filepath.Join(cfg.Root, "infra", "shared.bicep"),
-		filepath.Join(cfg.Root, "infra", "shared.bicepparam"),
-	)
+	fingerprint := opts.infraFingerprint("registryType=" + cfg.RegistryMode)
 	if opts.Action == "create" && !opts.BicepOnly && opts.shouldSkip(ctx, "shared", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "shared", opts.saveSharedOutputs) {
 		return 0

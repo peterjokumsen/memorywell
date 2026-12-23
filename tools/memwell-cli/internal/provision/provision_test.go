@@ -394,10 +394,7 @@ func TestProvisionSharedRejectsBlankResourceGroupBeforeMutation(t *testing.T) {
 
 func TestProvisionSharedIgnoreCacheStillPassesDerivedEnv(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
-	fingerprint := cache.FileFingerprint(
-		filepath.Join(opts.Config.Root, "infra", "shared.bicep"),
-		filepath.Join(opts.Config.Root, "infra", "shared.bicepparam"),
-	)
+	fingerprint := cache.InfraFingerprint(opts.Config.Root, "registryType=acr")
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "shared", fingerprint, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
@@ -471,10 +468,7 @@ func containsValue(values []string, want string) bool {
 
 func TestProvisionSharedCacheHit(t *testing.T) {
 	opts, buf, rec := newProvisionOptions(t)
-	fingerprint := cache.FileFingerprint(
-		filepath.Join(opts.Config.Root, "infra", "shared.bicep"),
-		filepath.Join(opts.Config.Root, "infra", "shared.bicepparam"),
-	)
+	fingerprint := cache.InfraFingerprint(opts.Config.Root, "registryType=acr")
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "shared", fingerprint, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
@@ -679,11 +673,11 @@ func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 		name string
 		fp   string
 	}{
-		{"env:foundation", cache.InfraFingerprint(opts.Config.Root, queues, "enablePostgres=false", "enablePostgresPrivateEndpoint=false", "enableKeyVaultPrivateEndpoint=false")},
-		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues)},
+		{"env:foundation", cache.InfraFingerprint(opts.Config.Root, queues, "enablePostgres=false", "enablePostgresPrivateEndpoint=false", "enableKeyVaultPrivateEndpoint=false", "registryType=acr")},
+		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues, "registryType=acr")},
 		{"env:eventgrid", cache.InfraFingerprint(opts.Config.Root, queues, queues)},
 		{"env:functions", cache.InfraFingerprint(opts.Config.Root, queues, "out-1")},
-		{"env:containerapp", cache.InfraFingerprint(opts.Config.Root, queues, "out-1")},
+		{"env:containerapp", cache.InfraFingerprint(opts.Config.Root, queues, "out-1", "registryType=acr")},
 	} {
 		cache.Record(entries, unit.name, unit.fp, "")
 	}
@@ -815,7 +809,7 @@ func TestProvisionContainerAppCacheHitWithoutMatchingDeploymentRedeploys(t *test
 		result := provisioningHandler(cmd)
 		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
 	}
-	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "")
+	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "", "registryType=acr")
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "env:containerapp", fp, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
