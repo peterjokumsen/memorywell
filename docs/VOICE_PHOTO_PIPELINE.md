@@ -21,10 +21,11 @@ disabled; canonical originals are never expired by an automatic policy.
 
 ## Current code
 
-- `backends/api` exposes `POST /uploads`, but currently reads the request body
-  and returns filename/size metadata; it does not persist the file to Blob
-  Storage or enqueue a job.
-- `backends/functions/queue_transcription` receives `voice.received` from the
+- `backends/bff` exposes `POST /api/uploads` (compatibility metadata endpoint),
+  but currently reads the request body, returns filename/size metadata and
+  emits the `voice.received` event; it does not persist the file to Blob
+  Storage (the real upload flow remains #109).
+- `backends/workers/queue_transcription` receives `voice.received` from the
   `transcription` Storage Queue (direct Event Grid delivery) and logs
   metadata-only fields. It does not currently call a speech-to-text service or
   write a transcript (owned by #109).
@@ -71,7 +72,7 @@ The management policy uses environment-specific windows passed from
   preserve authorized retrieval/export/restore and be validated first.
 - Rehydration from Cold (or a future Archive policy) is an explicit operation:
   promote the blob back to Hot/Cool (`az storage blob set-tier --tier Hot` with
-  managed identity/RBAC) or read through the authenticated API, then verify
+  managed identity/RBAC) or read through the authenticated BFF, then verify
   hash/fidelity against the canonical original. Document the rehydration
   request and expected latency; do not assume archive tiers are instantly
   readable.

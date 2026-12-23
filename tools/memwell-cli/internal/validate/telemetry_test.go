@@ -83,12 +83,6 @@ func TestAppTelemetryConfigProbe(t *testing.T) {
 		{"name":"OTEL_TRACES_SAMPLER_ARG","value":"0.25"},
 		{"name":"Logging__LogLevel__Default","value":"Warning"}
 	]`
-	healthyContainerEnv := `[
-		{"name":"APPLICATIONINSIGHTS_CONNECTION_STRING","value":"InstrumentationKey=abc"},
-		{"name":"OTEL_SERVICE_NAME","value":"memorywell-api"},
-		{"name":"OTEL_TRACES_SAMPLER_ARG","value":"1.0"},
-		{"name":"Logging__LogLevel__Default","value":"Information"}
-	]`
 	tests := []struct {
 		name      string
 		probe     AppTelemetryConfigProbe
@@ -129,23 +123,6 @@ func TestAppTelemetryConfigProbe(t *testing.T) {
 			},
 			wantFails: 1,
 			wantOut:   "OTEL_SERVICE_NAME=wrong-service",
-		},
-		{
-			name:  "container app configured",
-			probe: AppTelemetryConfigProbe{kind: "containerapp", appName: "ca-mw-dev", service: "memorywell-api"},
-			handler: func(az.Command) az.Result {
-				return az.Result{Stdout: healthyContainerEnv}
-			},
-			wantOut: "configured",
-		},
-		{
-			name:  "container app malformed",
-			probe: AppTelemetryConfigProbe{kind: "containerapp", appName: "ca-mw-dev", service: "memorywell-api"},
-			handler: func(az.Command) az.Result {
-				return az.Result{Stdout: "{bad"}
-			},
-			wantFails: 1,
-			wantOut:   "could not parse",
 		},
 	}
 	for _, tt := range tests {
@@ -258,8 +235,6 @@ func TestRunTelemetry(t *testing.T) {
 			return az.Result{ExitCode: 1}
 		case strings.Contains(joined, "functionapp config appsettings"):
 			return az.Result{ExitCode: 1}
-		case strings.Contains(joined, "containerapp show"):
-			return az.Result{ExitCode: 1}
 		case strings.Contains(joined, "workspace show"):
 			return az.Result{ExitCode: 1}
 		}
@@ -268,7 +243,7 @@ func TestRunTelemetry(t *testing.T) {
 	if code := RunTelemetry(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d\n%s", code, buf.String())
 	}
-	if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 5") {
+	if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 4") {
 		t.Fatalf("output = %s", buf.String())
 	}
 }

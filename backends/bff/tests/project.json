@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "backends-bff-tests",
+  "tags": ["platform:dotnet"],
+  "targets": {
+    "build": {
+      "executor": "@memorywell/api-plugin:build",
+      "dependsOn": ["^build"],
+      "inputs": ["default"],
+      "outputs": ["{projectRoot}/bin", "{projectRoot}/obj"]
+    },
+    "test": {
+      "executor": "@memorywell/api-plugin:test",
+      "dependsOn": ["build", "^build"],
+      "outputs": ["{workspaceRoot}/coverage/backends/bff/tests"],
+      "configurations": {
+        "coverage": {
+          "collect": "XPlat Code Coverage",
+          "results-directory": "../../../coverage/backends/bff/tests"
+        }
+      },
+      "inputs": ["default"]
+    },
+    "lint": {
+      "executor": "@memorywell/api-plugin:lint",
+      "inputs": ["default"]
+    },
+    "test:coverage": {
+      "executor": "@memorywell/api-plugin:test",
+      "dependsOn": ["build", "^build"],
+      "outputs": ["{workspaceRoot}/coverage/backends/bff/tests"],
+      "options": {
+        "collect": "XPlat Code Coverage",
+        "results-directory": "../../../coverage/backends/bff/tests"
+      },
+      "inputs": ["default"]
+    }
+  }
+}

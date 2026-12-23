@@ -73,7 +73,7 @@ func (o *Options) matchLatestDeployment(latest map[string]string, entry deployme
 	if entry.Env != o.Config.Environment {
 		return
 	}
-	for _, unit := range []string{"foundation", "databases", "functions", "eventgrid", "containerapp"} {
+	for _, unit := range []string{"foundation", "databases", "functions", "eventgrid"} {
 		if strings.HasSuffix(entry.Name, "-"+unit) {
 			latest[unit] = entry.Name
 		}
@@ -209,7 +209,6 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 	networkFields := sameFields(
 		"vnetId",
 		"vnetName",
-		"containerAppsSubnetId",
 		"privateEndpointsSubnetId",
 		"coreFunctionsSubnetId",
 		"bffFunctionsSubnetId",
@@ -241,7 +240,6 @@ func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, exis
 		"cosmosMode",
 		"cosmosFreeTierEnabled",
 		"cosmosSharedThroughput",
-		"ghcrTokenSecretName",
 	)
 }
 
@@ -252,6 +250,7 @@ func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, exis
 			fields: sameFields(
 				"functionAppName",
 				"functionAppFqdn",
+				"webAppUrl",
 			),
 		},
 		outputUnit{
@@ -271,34 +270,9 @@ func (o *Options) saveEventGridOutputs(ctx context.Context, depName string, exis
 	)
 }
 
-func (o *Options) saveContainerAppOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	return o.saveSingleUnit(ctx, depName, "containerapp", existingOnly,
-		"appName",
-		"fqdn",
-		"webAppUrl",
-		"managedEnvironmentId",
-	)
-}
-
-func (o *Options) saveSharedOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	if o.Config.IsGHCR() {
-		outputs := o.loadOutputs()
-		outputs.SetUnit("shared", map[string]any{"registryName": "", "loginServer": ""})
-		o.saveOutputs(outputs)
-		return 0
-	}
-	fields := sameFields("registryName", "loginServer")
-	values, err := o.fetchOutputFields(ctx, depName, existingOnly, fields)
-	if err != nil {
-		return 1
-	}
-	expectedLogin := o.Config.SharedACRName + ".azurecr.io"
-	if values[1] != expectedLogin {
-		o.Log.Error("Login server mismatch (expected " + expectedLogin + ")")
-		return 1
-	}
+func (o *Options) saveSharedOutputs(_ context.Context, _ string, _ bool) int {
 	outputs := o.loadOutputs()
-	outputs.SetUnit("shared", outputMap(fields, values))
+	outputs.SetUnit("shared", map[string]any{})
 	o.saveOutputs(outputs)
 	return 0
 }

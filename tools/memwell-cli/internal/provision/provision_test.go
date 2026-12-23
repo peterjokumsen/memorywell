@@ -55,8 +55,6 @@ func provisioningHandler(cmd az.Command) az.Result {
 		return az.Result{Stdout: "user-oid\n"}
 	case strings.Contains(joined, "role assignment"):
 		return az.Result{}
-	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "registryName"):
-		return az.Result{Stdout: "acrmw\tacrmw.azurecr.io\n"}
 	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "properties.provisioningState"):
 		return az.Result{Stdout: "Succeeded\n"}
 	case strings.Contains(joined, "deployment sub list"):
@@ -65,8 +63,7 @@ func provisioningHandler(cmd az.Command) az.Result {
 			{"name":"mw-d-latest-foundation","base":"mw","env":"dev"},
 			{"name":"mw-d-latest-databases","base":"mw","env":"dev"},
 			{"name":"mw-d-latest-functions","base":"mw","env":"dev"},
-			{"name":"mw-d-latest-eventgrid","base":"mw","env":"dev"},
-			{"name":"mw-d-latest-containerapp","base":"mw","env":"dev"}
+			{"name":"mw-d-latest-eventgrid","base":"mw","env":"dev"}
 		]`}
 	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "--query"):
 		query := flagValue(cmd.Args, "--query")
@@ -118,15 +115,12 @@ func queryOutputNames(query string) []string {
 	return names
 }
 
-const testRegistryFingerprint = "registryType=acr"
-
 func newProvisionOptions(t *testing.T) (Options, *bytes.Buffer, *recorder) {
 	t.Helper()
 	buf := &bytes.Buffer{}
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
 	cfg := config.FromEnv(t.TempDir(), map[string]string{
 		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "LOCATION": "westeurope", "SUBSCRIPTION_ID": "sub",
-		"REGISTRY": config.RegistryModeACR,
 	})
 	cfg.CacheDir = t.TempDir()
 	rec := &recorder{}
@@ -339,18 +333,11 @@ func TestProvisionShared(t *testing.T) {
 	}
 	for _, want := range []string{
 		"BASE_NAME=mw", "LOCATION=westeurope", "SHARED_RG_NAME=rg-mw-shared",
-		"RG_NAME=rg-mw-dev", "DEPLOY_ACR=true",
+		"RG_NAME=rg-mw-dev",
 	} {
 		if !containsValue(rec.deployments[0].Env, want) {
 			t.Fatalf("deployment env missing %q: %v", want, rec.deployments[0].Env)
 		}
-	}
-	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if outputs.GetString("shared.loginServer") != "acrmw.azurecr.io" {
-		t.Fatalf("shared outputs = %+v", outputs.Shared)
 	}
 	if entries := cache.Load(opts.Config.ProvisionCachePath()); !entries["shared"].Success {
 		t.Fatalf("cache = %+v", entries)
@@ -397,7 +384,7 @@ func TestProvisionSharedRejectsBlankResourceGroupBeforeMutation(t *testing.T) {
 
 func TestProvisionSharedIgnoreCacheStillPassesDerivedEnv(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
-	fingerprint := cache.InfraFingerprint(opts.Config.Root, testRegistryFingerprint)
+	fingerprint := cache.InfraFingerprint(opts.Config.Root)
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "shared", fingerprint, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
@@ -415,70 +402,15 @@ func TestProvisionSharedIgnoreCacheStillPassesDerivedEnv(t *testing.T) {
 	}
 }
 
-func TestProvisionSharedUsesGHCRWithoutAcrByDefault(t *testing.T) {
-	opts, _, rec := newProvisionOptions(t)
-	root, cacheDir := opts.Config.Root, opts.Config.CacheDir
-	opts.Config = config.FromEnv(root, map[string]string{
-		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "LOCATION": "westeurope", "SUBSCRIPTION_ID": "sub",
-		"GITHUB_REPOSITORY": "owner/repo", "GHCR_TOKEN": "secret-token",
-	})
-	opts.Config.CacheDir = cacheDir
-	if code := ProvisionShared(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	if len(rec.deployments) != 1 {
-		t.Fatalf("deployments = %d", len(rec.deployments))
-	}
-	if !containsValue(rec.deployments[0].Env, "DEPLOY_ACR=false") {
-		t.Fatalf("default registry must not provision ACR: env = %v", rec.deployments[0].Env)
+func TestPreflightDoesNotRequireRegistryCredentials(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	if code := Preflight(context.Background(), &opts, "all"); code != 0 {
+		t.Fatalf("code = %d, want 0", code)
 	}
 }
 
-func TestPreflightRequiresGHCRTokenWhenGHCRIsDefault(t *testing.T) {
-	opts, buf, _ := newProvisionOptions(t)
-	root, cacheDir := opts.Config.Root, opts.Config.CacheDir
-	opts.Config = config.FromEnv(root, map[string]string{
-		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "LOCATION": "westeurope", "SUBSCRIPTION_ID": "sub",
-		"GITHUB_REPOSITORY": "owner/repo",
-	})
-	opts.Config.CacheDir = cacheDir
-	if code := Preflight(context.Background(), &opts, "all"); code != 1 {
-		t.Fatalf("code = %d, want 1", code)
-	}
-	if !strings.Contains(buf.String(), "GHCR_TOKEN or GITHUB_TOKEN is required") {
-		t.Fatalf("output = %q", buf.String())
-	}
-}
-
-func TestProvisionSharedGHCRDisablesAcr(t *testing.T) {
+func TestProvisionDatabasesDoesNotRequireRegistrySecret(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
-	opts.Config.RegistryMode = "ghcr"
-	opts.Config.GitHubOwner = "owner"
-	opts.Config.GHCRToken = "secret"
-	if code := ProvisionShared(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	if len(rec.deployments) != 1 {
-		t.Fatalf("deployments = %d", len(rec.deployments))
-	}
-	if !containsValue(rec.deployments[0].Env, "DEPLOY_ACR=false") {
-		t.Fatalf("env = %v", rec.deployments[0].Env)
-	}
-	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if outputs.GetString("shared.loginServer") != "" {
-		t.Fatalf("shared outputs = %+v", outputs.Shared)
-	}
-}
-
-func TestProvisionDatabasesPassesGHCRSecret(t *testing.T) {
-	opts, _, rec := newProvisionOptions(t)
-	// Empty RegistryMode exercises the default GHCR selection.
-	opts.Config.RegistryMode = ""
-	opts.Config.GitHubOwner = "owner"
-	opts.Config.GHCRToken = "secret"
 	opts.Config.CosmosMode = "serverless"
 	opts.SkipVerify = true
 	if code := ProvisionDatabases(context.Background(), opts); code != 0 {
@@ -488,11 +420,8 @@ func TestProvisionDatabasesPassesGHCRSecret(t *testing.T) {
 		t.Fatalf("deployments = %d", len(rec.deployments))
 	}
 	args := strings.Join(rec.deployments[0].Args, " ")
-	if !strings.Contains(args, "ghcrToken=secret") || !strings.Contains(args, "ghcrTokenSecretName=ghcr-token") {
+	if strings.Contains(args, "ghcrToken") {
 		t.Fatalf("args = %s", args)
-	}
-	if strings.Contains(rec.deployments[0].String(), "secret") {
-		t.Fatalf("token leaked into logged command: %s", rec.deployments[0].String())
 	}
 }
 
@@ -507,7 +436,7 @@ func containsValue(values []string, want string) bool {
 
 func TestProvisionSharedCacheHit(t *testing.T) {
 	opts, buf, rec := newProvisionOptions(t)
-	fingerprint := cache.InfraFingerprint(opts.Config.Root, testRegistryFingerprint)
+	fingerprint := cache.InfraFingerprint(opts.Config.Root)
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "shared", fingerprint, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
@@ -521,13 +450,6 @@ func TestProvisionSharedCacheHit(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "cache-hit") {
 		t.Fatalf("output = %q", buf.String())
-	}
-	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if outputs.GetString("shared.loginServer") != "acrmw.azurecr.io" {
-		t.Fatalf("shared outputs = %+v", outputs.Shared)
 	}
 }
 
@@ -632,11 +554,6 @@ func TestProvisionEnvOnlyDatabases(t *testing.T) {
 
 type stubPublisher struct{ calls []string }
 
-func (s *stubPublisher) Containers(_ context.Context, tag string, updateApps bool) int {
-	s.calls = append(s.calls, fmt.Sprintf("containers:%s:%t", tag, updateApps))
-	return 0
-}
-
 func (s *stubPublisher) Functions(_ context.Context, ignoreCache bool) int {
 	s.calls = append(s.calls, fmt.Sprintf("functions:%t", ignoreCache))
 	return 0
@@ -668,20 +585,20 @@ func TestProvisionEnvFullFlowPublishes(t *testing.T) {
 	if code := ProvisionEnv(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
-	if len(rec.deployments) != 5 {
-		t.Fatalf("deployments = %d, want 5\n%s", len(rec.deployments), buf.String())
+	if len(rec.deployments) != 4 {
+		t.Fatalf("deployments = %d, want 4\n%s", len(rec.deployments), buf.String())
 	}
 	var templates []string
 	for _, cmd := range rec.deployments {
 		templates = append(templates, flagValue(cmd.Args, "--template-file"))
 	}
-	wantOrder := []string{"foundation.bicep", "databases.bicep", "eventgrid.bicep", "functions.bicep", "containerapp.bicep"}
+	wantOrder := []string{"foundation.bicep", "databases.bicep", "eventgrid.bicep", "functions.bicep"}
 	for i, wantTemplate := range wantOrder {
 		if !strings.HasSuffix(templates[i], wantTemplate) {
 			t.Fatalf("deployment %d = %s, want template %s (order=%v)", i, templates[i], wantTemplate, templates)
 		}
 	}
-	want := []string{"functions:false", "bff:false", "containers:latest:true", "web"}
+	want := []string{"functions:false", "bff:false", "web"}
 	if strings.Join(publisher.calls, ",") != strings.Join(want, ",") {
 		t.Fatalf("publisher calls = %v, want %v", publisher.calls, want)
 	}
@@ -689,19 +606,15 @@ func TestProvisionEnvFullFlowPublishes(t *testing.T) {
 		t.Fatalf("validator calls = %d", validator.calls)
 	}
 	outputs, _ := config.LoadOutputs(opts.Config.OutputsPath())
-	if outputs.GetString("bff.functionAppFqdn") != "out-3" {
+	if outputs.GetString("bff.functionAppFqdn") != "out-4" {
 		t.Fatalf("bff outputs = %+v", outputs.BFF)
-	}
-	if outputs.GetString("containerapp.managedEnvironmentId") != "out-3" {
-		t.Fatalf("containerapp outputs = %+v", outputs.ContainerApp)
 	}
 }
 
 func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
 	stale := &config.Outputs{
-		Foundation:   map[string]any{"identityId": "stale-id", "messagingQueueNamesCsv": strings.Join(MessagingQueues, ",")},
-		ContainerApp: map[string]any{"fqdn": "stale-fqdn", "webAppUrl": "https://stale.example"},
+		Foundation: map[string]any{"identityId": "stale-id", "messagingQueueNamesCsv": strings.Join(MessagingQueues, ",")},
 	}
 	if err := stale.Save(opts.Config.OutputsPath()); err != nil {
 		t.Fatal(err)
@@ -712,11 +625,10 @@ func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 		name string
 		fp   string
 	}{
-		{"env:foundation", cache.InfraFingerprint(opts.Config.Root, queues, "enablePostgres=false", "enablePostgresPrivateEndpoint=false", "enableKeyVaultPrivateEndpoint=false", testRegistryFingerprint)},
-		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues, testRegistryFingerprint)},
+		{"env:foundation", cache.InfraFingerprint(opts.Config.Root, queues, "enablePostgres=false", "enablePostgresPrivateEndpoint=false", "enableKeyVaultPrivateEndpoint=false")},
+		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues)},
 		{"env:eventgrid", cache.InfraFingerprint(opts.Config.Root, queues, queues)},
 		{"env:functions", cache.InfraFingerprint(opts.Config.Root, queues, "out-1")},
-		{"env:containerapp", cache.InfraFingerprint(opts.Config.Root, queues, "out-1", testRegistryFingerprint)},
 	} {
 		cache.Record(entries, unit.name, unit.fp, "")
 	}
@@ -737,11 +649,11 @@ func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 	if outputs.GetString("foundation.identityId") != "out-0" {
 		t.Fatalf("foundation = %+v", outputs.Foundation)
 	}
-	if outputs.GetString("containerapp.fqdn") != "out-1" {
-		t.Fatalf("containerapp = %+v", outputs.ContainerApp)
+	if outputs.GetString("functions.functionAppFqdn") != "out-1" {
+		t.Fatalf("functions = %+v", outputs.Functions)
 	}
-	if outputs.GetString("containerapp.webAppUrl") != "out-2" {
-		t.Fatalf("containerapp = %+v", outputs.ContainerApp)
+	if outputs.GetString("functions.webAppUrl") != "out-2" {
+		t.Fatalf("functions = %+v", outputs.Functions)
 	}
 }
 
@@ -830,7 +742,7 @@ func TestProvisionFoundationCacheIncludesConditionalNetworkFlags(t *testing.T) {
 	}
 }
 
-func TestProvisionContainerAppCacheHitWithoutMatchingDeploymentRedeploys(t *testing.T) {
+func TestProvisionFunctionsCacheHitWithoutMatchingDeploymentRedeploys(t *testing.T) {
 	opts, buf, rec := newProvisionOptions(t)
 	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
 		if strings.Contains(strings.Join(cmd.Args, " "), "deployment sub list") {
@@ -848,13 +760,13 @@ func TestProvisionContainerAppCacheHitWithoutMatchingDeploymentRedeploys(t *test
 		result := provisioningHandler(cmd)
 		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
 	}
-	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "", testRegistryFingerprint)
+	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "")
 	entries := map[string]cache.Entry{}
-	cache.Record(entries, "env:containerapp", fp, "")
+	cache.Record(entries, "env:functions", fp, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
 		t.Fatal(err)
 	}
-	if code := ProvisionContainerApp(context.Background(), opts); code != 0 {
+	if code := ProvisionFunctions(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
 	if len(rec.deployments) != 1 {
@@ -867,8 +779,8 @@ func TestProvisionContainerAppCacheHitWithoutMatchingDeploymentRedeploys(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outputs.GetString("containerapp.fqdn") != "out-1" {
-		t.Fatalf("containerapp = %+v", outputs.ContainerApp)
+	if outputs.GetString("functions.functionAppFqdn") != "out-1" {
+		t.Fatalf("functions = %+v", outputs.Functions)
 	}
 }
 
@@ -1041,8 +953,8 @@ func TestProvisionEnvWhatIf(t *testing.T) {
 	if code := ProvisionEnv(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d output=%s", code, buf.String())
 	}
-	if len(rec.deployments) != 5 {
-		t.Fatalf("deployments = %d, want 5", len(rec.deployments))
+	if len(rec.deployments) != 4 {
+		t.Fatalf("deployments = %d, want 4", len(rec.deployments))
 	}
 	for _, cmd := range rec.deployments {
 		if !strings.Contains(cmd.String(), "what-if") {
@@ -1058,8 +970,8 @@ func TestProvisionAllSucceeds(t *testing.T) {
 	if code := ProvisionAll(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
-	if len(rec.deployments) != 6 {
-		t.Fatalf("deployments = %d, want shared + 5 env", len(rec.deployments))
+	if len(rec.deployments) != 5 {
+		t.Fatalf("deployments = %d, want shared + 4 env", len(rec.deployments))
 	}
 }
 

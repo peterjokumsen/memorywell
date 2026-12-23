@@ -152,7 +152,7 @@ resource containersLoop 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/cont
 ]
 
 // Cosmos data-plane roles are defined under the account (<account>/sqlRoleDefinitions/...), not under Microsoft.Authorization, so
-// they cannot use subscriptionResourceId() the way acr-pull.bicep does.
+// they cannot use subscriptionResourceId() the way ordinary role assignments do.
 //
 // 00000000-0000-0000-0000-000000000002 = Built-in Data **Contributor**.
 // …0001 is Built-in Data **Reader**, which is easy to mistake for it: the ids

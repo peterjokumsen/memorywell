@@ -197,7 +197,7 @@ Add **variables** (Settings → Secrets and variables → Actions → Variables 
 
 ### Shared RG lock
 
-`SHARED_LOCK` controls what happens to `rg-<base>-shared` (the ACR):
+`SHARED_LOCK` controls what happens to `rg-<base>-shared` (shared budget and any legacy shared resources such as an existing ACR):
 
 | `delete_shared` input | Scheduled nightly run | Manual run                                     |
 | --------------------- | --------------------- | ---------------------------------------------- |
@@ -212,8 +212,9 @@ scheduled shared deletion. If the shared RG is deliberately deleted, recreate
 it with `./tools/shims/provision shared` and confirm dependent environments
 first.
 
-Note that `az login`/RBAC aside, the ACR deletion is what makes the next deploy
-slow — recreate it with `./tools/shims/provision shared`.
+Note that `az login`/RBAC aside, deletion of shared resources can make the next
+deploy slower — recreate the shared group with
+`./tools/shims/provision shared`.
 
 ---
 

@@ -2,9 +2,6 @@
 type EnvironmentType = 'dev' | 'test' | 'prod'
 
 @export()
-type DeploymentMode = 'all' | 'container-apps' | 'databases'
-
-@export()
 type SecretKeys = {
   @description('Key used for Postgres connection string')
   postgres: string
@@ -12,21 +9,15 @@ type SecretKeys = {
 
 @export()
 type GlobalInputs = {
-  @description('Name of ACR')
-  acrName: string
   @description('Cosmos Account Name')
   cosmosAccountName: string
   @description('Name of Key Vault')
   keyVaultName: string
 
-  @description('Mode of deployment, to choose resources deployed')
-  mode: DeploymentMode
   @description('The location of the resources.')
   location: string
   @description('The base name for all resources.')
   baseName: string
-  @description('Container image to use for the container app.')
-  containerImage: string
   @description('The environment name.')
   environment: EnvironmentType
   @description('Client IP for Postgres access.')

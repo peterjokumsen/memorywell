@@ -34,17 +34,12 @@ describe('isKebabCaseRoute', () => {
 describe('findApiRouteViolations', () => {
   it('returns no violations for a clean workspace', () => {
     const root = makeTempDir();
-    mkdirSync(join(root, 'bffs/web-bff/Functions'), { recursive: true });
-    mkdirSync(join(root, 'backends/api/Endpoints'), { recursive: true });
+    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
     mkdirSync(join(root, 'libs/ts-lib-api-client/src'), { recursive: true });
 
     writeFileSync(
-      join(root, 'bffs/web-bff/Functions/BffFunctions.cs'),
+      join(root, 'backends/bff/Functions/BffFunctions.cs'),
       'Route = "alias-history"\nRoute = "households/{id}"\n',
-    );
-    writeFileSync(
-      join(root, 'backends/api/Endpoints/ProxyEndpoints.cs'),
-      'private static readonly string[] Entities =\n[\n  "households",\n  "alias-history",\n];\n',
     );
     writeFileSync(
       join(root, 'libs/ts-lib-api-client/src/bff-client.ts'),
@@ -56,19 +51,19 @@ describe('findApiRouteViolations', () => {
 
   it('reports camelCase route violations', () => {
     const root = makeTempDir();
-    mkdirSync(join(root, 'bffs/web-bff/Functions'), { recursive: true });
-    writeFileSync(join(root, 'bffs/web-bff/Functions/BffFunctions.cs'), 'Route = "aliasHistory"\n');
+    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
+    writeFileSync(join(root, 'backends/bff/Functions/BffFunctions.cs'), 'Route = "aliasHistory"\n');
 
     expect(findApiRouteViolations(root)).toContain(
-      'bffs/web-bff/Functions/BffFunctions.cs: Route "aliasHistory" is not kebab-case',
+      'backends/bff/Functions/BffFunctions.cs: Route "aliasHistory" is not kebab-case',
     );
   });
 
   it('accepts nested kebab-case routes with parameters', () => {
     const root = makeTempDir();
-    mkdirSync(join(root, 'bffs/web-bff/Functions'), { recursive: true });
+    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
     writeFileSync(
-      join(root, 'bffs/web-bff/Functions/BffFunctions.cs'),
+      join(root, 'backends/bff/Functions/BffFunctions.cs'),
       'Route = "review/alias/{flagId}/apply"\n',
     );
 
@@ -77,14 +72,14 @@ describe('findApiRouteViolations', () => {
 
   it('rejects nested routes containing a non-kebab-case segment', () => {
     const root = makeTempDir();
-    mkdirSync(join(root, 'bffs/web-bff/Functions'), { recursive: true });
+    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
     writeFileSync(
-      join(root, 'bffs/web-bff/Functions/BffFunctions.cs'),
+      join(root, 'backends/bff/Functions/BffFunctions.cs'),
       'Route = "review/alias/{flagId}/applyAlias"\n',
     );
 
     expect(findApiRouteViolations(root)).toContain(
-      'bffs/web-bff/Functions/BffFunctions.cs: Route "review/alias/{flagId}/applyAlias" is not kebab-case',
+      'backends/bff/Functions/BffFunctions.cs: Route "review/alias/{flagId}/applyAlias" is not kebab-case',
     );
   });
 });

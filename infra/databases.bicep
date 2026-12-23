@@ -20,9 +20,6 @@ param cosmosMode string = 'serverless'
 param enableFreeTier bool = false
 @minValue(400)
 param cosmosSharedThroughput int = 400
-param ghcrTokenSecretName string = 'ghcr-token'
-@secure()
-param ghcrToken string = ''
 @minValue(7)
 @maxValue(35)
 param postgresBackupRetentionDays int = 7
@@ -39,15 +36,12 @@ param enablePostgresPrivateEndpoint bool = false
 param enableKeyVaultPrivateEndpoint bool = false
 
 var globalInputs GlobalInputs = {
-  acrName: ''
   cosmosAccountName: cosmosAccountName
   cosmosDatabase: cosmosDatabase
   keyVaultName: keyVaultName
-  mode: 'all'
   location: location
   baseName: baseName
   environment: environment
-  containerImage: ''
   postgresClientIp: postgresClientIp
   developerPrincipalObjectId: environment != 'dev' ? '' : developerPrincipalObjectId
   keys: { postgres: postgresKeyName }
@@ -114,13 +108,6 @@ module postgresConn './modules/secret.bicep' = {
   params: { inputs: inputs, secretName: postgresKeyName, secretValue: postgres.outputs.connectionString }
 }
 
-module ghcrTokenSecret './modules/secret.bicep' = if (!empty(ghcrToken)) {
-  name: '${deployment().name}-ghcr-token'
-  scope: rg
-  params: { inputs: inputs, secretName: ghcrTokenSecretName, secretValue: ghcrToken }
-  dependsOn: [keyVault]
-}
-
 output keyVaultUri string = keyVault.outputs.keyVaultUri
 output cosmosAccountEndpoint string = cosmos.outputs.accountEndpoint
 output cosmosDatabaseName string = cosmos.outputs.databaseName
@@ -128,7 +115,6 @@ output postgresServerName string = postgres.outputs.serverName
 output cosmosMode string = cosmos.outputs.mode
 output cosmosFreeTierEnabled bool = cosmos.outputs.freeTierEnabled
 output cosmosSharedThroughput int = cosmos.outputs.sharedThroughput
-output ghcrTokenSecretName string = ghcrTokenSecretName
 output cosmosBackupPolicyType string = cosmos.outputs.backupPolicyType
 output cosmosContinuousBackupTier string = cosmos.outputs.continuousBackupTier
 output cosmosPublicNetworkAccess string = cosmos.outputs.publicNetworkAccess

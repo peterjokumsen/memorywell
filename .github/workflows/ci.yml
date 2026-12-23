@@ -327,8 +327,7 @@ jobs:
         run: |
           ./tools/shims/memwell summarize-coverage --label ".NET" \
             --json "$CI_REPORT_DIR/coverage-dotnet.json" \
-            'coverage/backends/*/tests/**/coverage.cobertura.xml' \
-            'coverage/bffs/*/tests/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY" || true
+            'coverage/backends/*/tests/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Summarize web and agnostic coverage
         id: coverage-summary-web
@@ -764,9 +763,9 @@ jobs:
           name: playwright-report-bff
           if-no-files-found: ignore
           path: |
-            dist/.playwright/bffs/*/playwright-report
-            dist/.playwright/bffs/*/junit.xml
-            dist/.playwright/bffs/*/blob-report
+            dist/.playwright/backends/*/playwright-report
+            dist/.playwright/backends/*/junit.xml
+            dist/.playwright/backends/*/blob-report
 
       - name: Upload BFF Playwright test output artifacts
         id: upload-bff-playwright-output
@@ -775,7 +774,7 @@ jobs:
         with:
           name: playwright-test-output-bff
           if-no-files-found: ignore
-          path: dist/.playwright/bffs/*/test-output
+          path: dist/.playwright/backends/*/test-output
 
       - name: Publish BFF E2E test results
         id: bff-e2e-results
@@ -783,7 +782,7 @@ jobs:
         uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
         with:
           name: BFF E2E tests
-          path: dist/.playwright/bffs/*/junit.xml
+          path: dist/.playwright/backends/*/junit.xml
           reporter: java-junit
           fail-on-error: 'false'
           fail-on-empty: 'false'

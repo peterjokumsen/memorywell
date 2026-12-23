@@ -288,8 +288,6 @@ func registerDeploymentMock(registry *log.MockRegistry) {
 func mockDeploymentShow(argv []string) string {
 	text := argText(argv)
 	switch {
-	case strings.Contains(text, "registryName") || strings.Contains(text, "loginServer"):
-		return "acrmemwell\tacrmemwell.azurecr.io\n"
 	case strings.Contains(text, "outputs"):
 		return "mock\tmock\n"
 	case strings.Contains(text, "properties.error"):

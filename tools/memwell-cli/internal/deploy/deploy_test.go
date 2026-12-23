@@ -85,11 +85,7 @@ func TestFetchOutputsDryRun(t *testing.T) {
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
 	logger.SetDryRun(true)
 	dep := &Deployment{Az: &az.Fake{}, Log: logger}
-	out, err := dep.FetchOutputs(context.Background(), "dep", "registryName", 2)
-	if err != nil || out != "acrmemwell\tacrmemwell.azurecr.io" {
-		t.Fatalf("out = %q, err = %v", out, err)
-	}
-	out, err = dep.FetchOutputs(context.Background(), "dep", "other", 3)
+	out, err := dep.FetchOutputs(context.Background(), "dep", "other", 3)
 	if err != nil || out != "mock\tmock\tmock" {
 		t.Fatalf("out = %q, err = %v", out, err)
 	}

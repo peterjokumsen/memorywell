@@ -157,7 +157,6 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 	foundation := readRepoFile(t, "infra/foundation.bicep")
 	for _, want := range []string{
 		"./modules/network.bicep",
-		"containerAppsSubnetId",
 		"privateEndpointsSubnetId",
 		"cosmosPrivateDnsZoneId",
 	} {
@@ -168,7 +167,6 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 	network := readRepoFile(t, "infra/modules/network.bicep")
 	for _, want := range []string{
 		"Microsoft.Network/virtualNetworks",
-		"Microsoft.App/environments",
 		"snet-private-endpoints",
 		"privatelink.documents.azure.com",
 		"privatelink.postgres.database.azure.com",
@@ -220,10 +218,28 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 			t.Errorf("cosmos.bicep missing private networking wiring %s", want)
 		}
 	}
-	managedEnv := readRepoFile(t, "infra/modules/managed-environment.bicep")
-	if !strings.Contains(managedEnv, "vnetConfiguration") ||
-		!strings.Contains(managedEnv, "infrastructureSubnetId") {
-		t.Error("managed-environment.bicep must integrate the Container Apps environment with the VNet")
+	for _, removed := range []string{
+		"infra/containerapp.bicep",
+		"infra/modules/containerapp.bicep",
+		"infra/modules/managed-environment.bicep",
+		"infra/modules/acr.bicep",
+		"infra/modules/acr-pull.bicep",
+	} {
+		if _, err := os.Stat(filepath.Join(repoRoot(t), removed)); err == nil {
+			t.Errorf("obsolete API container/registry template %s still present", removed)
+		}
+	}
+	networkText := readRepoFile(t, "infra/modules/network.bicep")
+	if strings.Contains(networkText, "containerAppsSubnet") || strings.Contains(networkText, "Microsoft.App/environments") {
+		t.Error("network.bicep must not provision the retired Container Apps subnet")
+	}
+	bffModule := readRepoFile(t, "infra/modules/bff-function.bicep")
+	if !strings.Contains(bffModule, "authsettingsV2") || !strings.Contains(bffModule, "requireAuthentication: true") {
+		t.Error("bff-function.bicep must keep Easy Auth authentication in front of the BFF")
+	}
+	functionsTemplate := readRepoFile(t, "infra/functions.bicep")
+	if !strings.Contains(functionsTemplate, "./modules/swa.bicep") || !strings.Contains(functionsTemplate, "output webAppUrl") {
+		t.Error("functions.bicep must own the Static Web App deployment")
 	}
 	for _, file := range []string{"infra/modules/functions.bicep", "infra/modules/bff-function.bicep"} {
 		if !strings.Contains(readRepoFile(t, file), "virtualNetworkSubnetId") {

@@ -60,7 +60,7 @@ in-use namespace without a safe drain.
 - `infra/modules/eventgrid.bicep`: explicit topics/subscriptions, retry policy
   (30 attempts/24h), storage blob DLQ; `dlqalert.bicep` alerts on DLQ depth.
 - Handler idempotency/replay tests in
-  `backends/shared/tests/MessagingIdempotencyTests.cs` cover duplicate Guardian
+  `backends/core/tests/MessagingIdempotencyTests.cs` cover duplicate Guardian
   delivery, duplicate alias requests, owner review/alias updates across worker
   restart, and out-of-order `alias.updated` before `alias.requested`; existing
   tests cover repeated memory upserts, deterministic event IDs, digest upsert

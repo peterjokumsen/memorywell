@@ -19,7 +19,7 @@ Phases 1–7 and 9 complete; Phase 8 is intentionally skipped.
 
 ## Checklist
 
-- [x] Inventory `apps/`, `libs/`, `backends/`, `bffs/`, `scripts/`, `infra/`,
+- [x] Inventory `apps/`, `libs/`, `backends/`, `scripts/`, `infra/`,
       and `docs/`.
 - [x] Split roadmap, as-built architecture, UX intent, and verification
       scenarios into focused documents; move cost guidance to `HOSTING.md` and

@@ -9,7 +9,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 )
 
-// ProvisionShared deploys the shared resource group and container registry.
+// ProvisionShared deploys the shared resource group and budget.
 func ProvisionShared(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
@@ -17,7 +17,7 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 	if rc := validateDeploymentNames(opts); rc != 0 {
 		return rc
 	}
-	fingerprint := opts.infraFingerprint(paramRegistryType + cfg.RegistryMode)
+	fingerprint := opts.infraFingerprint()
 	if opts.Action == "create" && !opts.BicepOnly && opts.shouldSkip(ctx, "shared", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "shared", opts.saveSharedOutputs) {
 		return 0
@@ -35,13 +35,11 @@ func ProvisionShared(ctx context.Context, opts Options) int {
 		fmt.Sprintf("Subscription=%s (%s)", opts.SubscriptionName(ctx), cfg.SubscriptionID),
 		"Shared resource group="+cfg.SharedRGName,
 		"RG state="+sharedState,
-		"Registry="+cfg.RegistryMode,
-		"Registry target="+cfg.RegistryLoginServer(),
 		"Location="+cfg.Location,
 		"Deployment="+sharedDeployment,
 	)
 
-	opts.Sub.Env = append(cfg.DerivedEnv(), fmt.Sprintf("DEPLOY_ACR=%t", !cfg.IsGHCR()))
+	opts.Sub.Env = cfg.DerivedEnv()
 	rc := opts.Sub.Run(ctx, cfg.SharedRGName, sharedDeployment,
 		opts.Action,
 		"--location", cfg.Location,

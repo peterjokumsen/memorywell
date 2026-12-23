@@ -90,15 +90,15 @@ without its conversation history.
 ## Stack & Layout
 
 - **Stack:** Nx 24 monorepo (`pnpm` 12.21, Node 24, `@nx/dotnet`), Angular 22
-  Native Federation MFEs, .NET 10 ASP.NET Core API (`backends/api`), .NET 10
-  isolated Azure Functions (`bffs/web-bff`, `backends/functions`), Bicep
+  Native Federation MFEs, .NET 10 isolated Azure Functions (`backends/bff`,
+  `backends/workers`), shared .NET Core library (`backends/core`), Bicep
   (`infra/`), Go 1.27 automation CLI (`tools/memwell-cli`).
-- **Layout:** `apps/web-shell`, `apps/web-*`, `libs/*`, `bffs/web-bff`,
-  `backends/*`, `tools/*`, `infra/`, `scripts/` (Cosmos emulator launcher),
-  `bruno/`. See `docs/ARCHITECTURE.md` for details,
-  `docs/CI_REPORTING.md` for structured CI reports/report contract/baseline
-  and `docs/CI_WORKERS.md` for the opt-in Nx Cloud worker pilot, no-Cloud
-  switch and safe fallback.
+- **Layout:** `apps/web-shell`, `apps/web-*`, `libs/*`, `backends/bff`,
+  `backends/workers`, `backends/core`, `tools/*`, `infra/`,
+  `scripts/` (Cosmos emulator launcher), `bruno/`. See `docs/ARCHITECTURE.md`
+  for details, `docs/CI_REPORTING.md` for structured CI reports/report
+  contract/baseline and `docs/CI_WORKERS.md` for the opt-in Nx Cloud worker
+  pilot, no-Cloud switch and safe fallback.
 
 ## Maintainability & Cognitive Complexity
 
@@ -157,7 +157,7 @@ changed functions during implementation, not only after a Sonar failure.
 ## Commands
 
 - **Install:** `pnpm install` and `dotnet restore MemoryWell.slnx`
-- **.NET:** `pnpm exec nx run-many -t build test -p "MemoryWell.*"`
+- **.NET:** `pnpm exec nx run-many -t build test -p "backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests"`
 - **Web:** `pnpm build:web` / `pnpm test:web` /
   `CI=true pnpm exec nx test <project>`
 - **API Types:** `cd libs/ts-lib-api-types && npm run generate` (BFF on `:7071`)
@@ -177,7 +177,7 @@ changed functions during implementation, not only after a Sonar failure.
   owner ruleset rules.
 - **Infra, Shell & Docs:** `./tools/shims/validate bicep`, `./tools/shims/check logging`,
   `./tools/shims/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
-- **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`, `dev:api`,
+- **Dev:** `pnpm dev:all` (or `dev:cosmos`, `dev:azurite`, `dev:bff`,
   `dev:web`)
 
 ## Guardrails & Safety

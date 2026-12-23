@@ -4,8 +4,7 @@
   "version": "0.0.0",
   "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0",
   "scripts": {
-    "dev:api": "cd backends/api && dotnet run --launch-profile http",
-    "dev:bff": "cd bffs/web-bff && func start --port 7071",
+    "dev:bff": "cd backends/bff && func start --port 7071",
     "dev:cosmos": "bash scripts/run-cosmos-emulator.sh",
     "dev:azurite": "npx --yes azurite --silent --location /tmp/opencode/azurite",
     "dev:shell": "pnpm exec nx serve web-shell",

@@ -16,7 +16,9 @@ class ReleaseTests(unittest.TestCase):
         def runner(args: list[str]) -> str:
             calls.append(list(args))
             if args[:4] == ["pnpm", "exec", "nx", "show"]:
-                return json.dumps(["proj-a", "proj-a.Tests", "proj-b", "proj-c"])
+                return json.dumps(
+                    ["proj-a", "backends-bff-tests", "proj-b", "proj-c"]
+                )
             if args[:3] == ["git", "tag", "--list"]:
                 return "proj-b@1.0.0\n" if "proj-b" in args[-1] else ""
             return ""
@@ -35,6 +37,24 @@ class ReleaseTests(unittest.TestCase):
             return ""
 
         self.assertEqual(release.run_release(runner=none_runner), ["No releasable projects found."])
+
+    def test_legacy_release_tags_are_recognized_for_renamed_backend_projects(self):
+        calls: list[list[str]] = []
+
+        def runner(args: list[str]) -> str:
+            calls.append(list(args))
+            if args[:4] == ["pnpm", "exec", "nx", "show"]:
+                return json.dumps(["backends-bff", "backends-bff-tests", "backends-core"])
+            if args[:3] == ["git", "tag", "--list"]:
+                return "MemoryWell.WebBff@0.1.2\n" if args[-1].startswith("MemoryWell.WebBff@") else ""
+            return ""
+
+        messages = release.run_release(dry_run=True, runner=runner)
+        self.assertIn("Running conventional releases for: backends-bff", messages[1])
+        self.assertIn("Running first releases at 0.1.0 for: backends-core", messages[0])
+        release_calls = [call for call in calls if call[:4] == ["pnpm", "exec", "nx", "release"]]
+        self.assertTrue(any("--projects=backends-bff" in call for call in release_calls))
+        self.assertTrue(any("--first-release" in call and "--projects=backends-core" in call for call in release_calls))
 
     def test_runner_failure_and_cli(self):
         original = release._run

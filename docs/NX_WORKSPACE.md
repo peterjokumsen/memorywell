@@ -11,9 +11,9 @@ The current project list is:
 - `web-shell` — Angular 22 Native Federation host in `apps/web-shell`
 - `web-dashboard`, `web-timeline`, `web-capture`, `web-chat`, `web-review`, `web-admin`, `web-admin-invite-claim` — Angular 22 remote micro-frontends in `apps/web-*`
 - `@memorywell/ts-lib-api-types`, `ts-lib-domain`, `ts-lib-api-client`, `web-lib-auth`, `web-lib-ui` — shared libraries in `libs/`
-- `MemoryWell.Api` / `MemoryWell.Api.Tests` — ASP.NET Core API and tests
-- `MemoryWell.WebBff` / `MemoryWell.WebBff.Tests` — isolated Functions BFF and tests
-- `MemoryWell.Functions` / `MemoryWell.Functions.Tests` — background Functions and tests
+- `backends-bff` / `backends-bff-tests` — isolated Functions BFF and tests in `backends/bff`
+- `backends-workers` / `backends-workers-tests` — background Functions and tests in `backends/workers`
+- `backends-core` / `backends-core-tests` — shared Core library and tests in `backends/core`
 - `memwell-cli` — Go automation CLI in `tools/memwell-cli` with `build`, `test`, `test:coverage`, `lint`, `serve`, and `tidy` targets
 - `ci-cli` — Python CI automation CLI in `tools/ci-cli` with `test`, `test:coverage`, and `lint` targets (scope resolution, Sonar gate verification, release orchestration, agent-driven PR validation/diagnostics, versioned structured report collection/validation/aggregation, and the bounded Nx Cloud worker/fallback wrapper; shims under `tools/shims/ci*`)
 - `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, `test`, and `check-web-deps` executors
@@ -27,14 +27,19 @@ and maps MSBuild project references into the Nx graph. Use `pnpm nx show
 projects` to inspect the project list and `pnpm nx show project <name>` to
 inspect a project's configured targets.
 
-Run `pnpm nx run-many -t build test -p "MemoryWell.*"` to build and test the
-.NET projects. Available targets differ by project; do not assume every project
-has build, test, and lint targets.
+Run `pnpm nx run-many -t build test -p "backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests"`
+to build and test the .NET projects. Available targets differ by project; do
+not assume every project has build, test, and lint targets. `nx.json` keeps
+`affected.legacy: true` so a shared Core change selects the BFF/Workers hosts
+and their test projects (and a host-only change selects that host and its
+tests). Test projects are excluded from release/versioning by explicit
+project/path checks rather than broad namespace globs.
 
 ## Other workspace areas
 
-- `bffs/` — .NET isolated Azure Functions backend-for-frontend
-- `backends/` — ASP.NET Core API and .NET isolated Azure Functions
+- `backends/bff` — .NET isolated Azure Functions backend-for-frontend
+- `backends/workers` — .NET isolated Azure Functions background workers
+- `backends/core` — shared .NET domain/application library and tests
 - `scripts/` — Cosmos emulator launcher
 - `tools/` — Go/Python automation CLIs, workspace-local Nx plugins, and shims
 - `infra/` — Bicep templates

@@ -23,15 +23,12 @@ param coreFunctionsSubnetId string = ''
 param bffFunctionsSubnetId string = ''
 
 var globalInputs GlobalInputs = {
-  acrName: ''
   cosmosAccountName: ''
   cosmosDatabase: ''
   keyVaultName: ''
-  mode: 'all'
   location: location
   baseName: baseName
   environment: environment
-  containerImage: ''
   postgresClientIp: ''
   developerPrincipalObjectId: ''
   keys: { postgres: '' }
@@ -86,7 +83,18 @@ module bffFunction './modules/bff-function.bicep' = {
   }
 }
 
+module swa './modules/swa.bicep' = {
+  name: '${deployment().name}-swa'
+  scope: rg
+  params: {
+    appInsightsConnectionString: appInsightsConnectionString
+    name: 'web-${baseName}'
+    location: location
+  }
+}
+
 output functionAppName string = coreFunctions.outputs.appName
 output functionAppFqdn string = coreFunctions.outputs.defaultHostname
 output bffFunctionAppName string = bffFunction.outputs.appName
 output bffFunctionAppFqdn string = bffFunction.outputs.defaultHostname
+output webAppUrl string = swa.outputs.appUrl

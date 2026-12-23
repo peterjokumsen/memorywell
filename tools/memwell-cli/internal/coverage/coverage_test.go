@@ -177,7 +177,7 @@ func TestParseLCOV(t *testing.T) {
 
 func TestNameFor(t *testing.T) {
 	tests := map[string]string{
-		"/repo/backends/api/tests/TestResults/coverage.cobertura.xml": "api",
+		"/repo/backends/bff/tests/TestResults/coverage.cobertura.xml": "bff",
 		"/repo/apps/web/coverage/coverage-summary.json":               "web",
 		"/repo/apps/web/coverage/lcov.info":                           "web",
 		"/x/y/coverage.xml":                                           "y",

@@ -1,8 +1,5 @@
 name: dev
 variables:
-  - name: api_url
-    value: https://ca-memwell-dev.braverock-289defa1.westeurope.azurecontainerapps.io
-    description: Deployed API Container App FQDN
   - name: fns_url
     value: https://func-memwell-dev.azurewebsites.net
     description: Deployed Function App base URL (no /api suffix)

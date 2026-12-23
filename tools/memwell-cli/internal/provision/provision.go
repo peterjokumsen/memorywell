@@ -24,7 +24,6 @@ import (
 
 // Publisher is implemented by the publish command.
 type Publisher interface {
-	Containers(ctx context.Context, tag string, updateApps bool) int
 	Functions(ctx context.Context, ignoreCache bool) int
 	BFF(ctx context.Context, ignoreCache bool) int
 	Web(ctx context.Context) int
@@ -36,7 +35,7 @@ type Validator interface {
 }
 
 // Sub-step names accepted by --only.
-var EnvSubSteps = []string{"foundation", "databases", "functions", "eventgrid", "containerapp"}
+var EnvSubSteps = []string{"foundation", "databases", "functions", "eventgrid"}
 
 // MessagingQueues mirrors infra/modules/storage.bicep and eventgrid.bicep. One
 // independent queue per consumer; memory.recorded fans out to three queues.
@@ -69,7 +68,6 @@ const (
 	paramEnvironment                            = "environment="
 	paramResourceGroupName                      = "resourceGroupName="
 	paramCosmosDatabase                         = "cosmosDatabase="
-	paramRegistryType                           = "registryType="
 	actionWhatIf                                = "what-if"
 	outputFoundationIdentityID                  = "foundation.identityId"
 	outputFoundationIdentityClientID            = "foundation.identityClientId"
@@ -82,11 +80,9 @@ const (
 	outputFunctionsFunctionAppName              = "functions.functionAppName"
 	outputEventGridDomainEndpoint               = "eventgrid.eventGridDomainEndpoint"
 	outputFoundationStorageAccountName          = "foundation.storageAccountName"
-	deploymentModeContainerApps                 = "container-apps"
 	stepProvisionDatabases                      = "provision-databases"
 	stepProvisionFunctions                      = "provision-functions"
 	stepProvisionEventGrid                      = "provision-eventgrid"
-	stepProvisionContainerApp                   = "provision-containerapp"
 )
 
 type deploymentState struct {
@@ -186,14 +182,6 @@ func Preflight(ctx context.Context, opts *Options, _ string) int {
 	}
 	if cfg.Location == "" {
 		opts.Log.Warn("LOCATION is not set; some deployments may fail.")
-	}
-	if err := cfg.ValidateRegistry(); err != nil {
-		opts.Log.Error(err.Error())
-		return 1
-	}
-	if cfg.IsGHCR() && strings.TrimSpace(cfg.GHCRToken) == "" {
-		opts.Log.Error("GHCR_TOKEN or GITHUB_TOKEN is required when REGISTRY=ghcr.")
-		return 1
 	}
 	if !opts.LookPath("az") {
 		opts.Log.Error("Required tool not found on PATH: az")

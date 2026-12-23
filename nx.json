@@ -17,7 +17,10 @@
       "dependsOn": [
         "build",
         "^build",
-        { "projects": ["web-shell", "web-dashboard"], "target": "build" }
+        {
+          "projects": ["web-shell", "web-dashboard"],
+          "target": "build"
+        }
       ],
       "cache": false
     },
@@ -55,7 +58,9 @@
       "{workspaceRoot}/.github/actions/build-workspace-image/**/*",
       "{workspaceRoot}/tools/memwell-cli/go.mod",
       "{workspaceRoot}/tools/memwell-cli/go.sum",
-      { "env": "WORKSPACE_IMAGE" }
+      {
+        "env": "WORKSPACE_IMAGE"
+      }
     ],
     "default": [
       "{projectRoot}/**/*",
@@ -107,7 +112,7 @@
   },
   "analytics": true,
   "release": {
-    "projects": ["*", "!*Tests", "!*Tests*"],
+    "projects": ["*", "!backends-bff-tests", "!backends-workers-tests", "!backends-core-tests"],
     "projectsRelationship": "independent",
     "git": {
       "commit": true,
@@ -116,18 +121,23 @@
       "pushArgs": "origin HEAD"
     },
     "version": {
-      "conventionalCommits": true
+      "conventionalCommits": true,
+      "fallbackCurrentVersionResolver": "disk"
     },
     "changelog": {
       "workspaceChangelog": false,
       "projectChangelogs": {
         "createRelease": false,
         "file": "{projectRoot}/CHANGELOG.md"
-      }
+      },
+      "automaticFromRef": true
     },
     "releaseTag": {
       "pattern": "{projectName}@{version}"
     }
   },
-  "nxCloudId": "6b2b69e47a77246c1e9e17d9"
+  "nxCloudId": "6b2b69e47a77246c1e9e17d9",
+  "affected": {
+    "legacy": true
+  }
 }

@@ -1,5 +1,5 @@
 {
-  "azureFunctions.projectSubpath": "bffs/web-bff",
+  "azureFunctions.projectSubpath": "backends/bff",
   "editor.formatOnSave": true,
   "editor.trimAutoWhitespace": true,
   "files.eol": "\n",

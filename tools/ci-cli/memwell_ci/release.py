@@ -6,6 +6,30 @@ import json
 import subprocess
 from typing import Callable
 
+TEST_PROJECTS = frozenset(
+    {
+        "backends-bff-tests",
+        "backends-workers-tests",
+        "backends-core-tests",
+    }
+)
+LEGACY_TAG_PREFIXES = {
+    "backends-bff": "MemoryWell.WebBff",
+    "backends-workers": "MemoryWell.Functions",
+    "backends-core": "MemoryWell.Core",
+}
+
+
+def _is_test_project(name: str) -> bool:
+    return name in TEST_PROJECTS or name.endswith(".Tests")
+
+
+def _has_release_tags(project: str, run: Callable[[list[str]], str]) -> bool:
+    prefixes = [project]
+    if legend := LEGACY_TAG_PREFIXES.get(project):
+        prefixes.append(legend)
+    return any(run(["git", "tag", "--list", f"{prefix}@*"]).strip() for prefix in prefixes)
+
 
 def _run(args: list[str]) -> str:
     completed = subprocess.run(args, capture_output=True, text=True, check=False)
@@ -21,12 +45,11 @@ def run_release(
     run = runner or _run
     dry_flag = ["--dry-run"] if dry_run else []
     projects = json.loads(run(["pnpm", "exec", "nx", "show", "projects", "--json"]))
-    project_names = [item for item in projects if "Tests" not in item]
+    project_names = [item for item in projects if not _is_test_project(item)]
     first_release: list[str] = []
     released: list[str] = []
     for project in project_names:
-        tags = run(["git", "tag", "--list", f"{project}@*"])
-        if tags.strip():
+        if _has_release_tags(project, run):
             released.append(project)
         else:
             first_release.append(project)
