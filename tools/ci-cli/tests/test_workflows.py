@@ -89,6 +89,7 @@ class WorkflowContractTests(unittest.TestCase):
         required_block = ci_text.split("\n  required:\n", 1)[1]
         self.assertIn("name: Required", required_block)
         self.assertIn("if: always()", required_block)
+        self.assertIn("uses: actions/checkout@", required_block)
         for dependency in ["validate", "web-e2e", "bff-e2e", "sonar", "ci-image"]:
             self.assertIn(dependency, required_block.split("steps:", 1)[0])
         self.assertIn("SonarCloud is unavailable for fork pull requests", required_block)

@@ -238,8 +238,12 @@ class ProducerBuilderTests(unittest.TestCase):
             outage = reports.build_validate_report(
                 outage_report_dir, env, auto_discover_nx=False
             )
+            self.assertEqual(reports.validate_producer_report(outage), [])
             self.assertEqual(
                 outage["evidence"]["nx"]["cloud"]["state"], "cloud-outage"
+            )
+            self.assertEqual(
+                outage["evidence"]["nx"]["resourceUsage"]["status"], "unavailable"
             )
             self.assertEqual(
                 outage["evidence"]["nx"]["invocations"][0]["summary"]["total"], 0

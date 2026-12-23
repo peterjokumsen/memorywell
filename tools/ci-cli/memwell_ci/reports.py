@@ -118,6 +118,7 @@ CLOUD_STATES = {
     "bypassed",
     "auth-failed",
     "quota-exhausted",
+    "cloud-outage",
     "outage",
     "unavailable",
     "unknown",
