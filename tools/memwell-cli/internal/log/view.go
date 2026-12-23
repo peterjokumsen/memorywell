@@ -179,6 +179,7 @@ func (v *View) Start() {
 	lines := v.headerLines()
 	v.writeLines(lines)
 	v.log.StartView(v.Snapshot)
+	v.log.setViewWarningSink(v.handleWarning)
 	if v.log.ttyProgress() {
 		v.startRefreshLoop()
 	}
@@ -636,6 +637,7 @@ func (v *View) Finish(exitCode int) {
 
 	tty := v.log.ttyProgress()
 	v.stopRefreshLoop()
+	v.log.setViewWarningSink(nil)
 	v.log.FinishView()
 	if failureToLog != nil {
 		v.recordFailureDiagnostics(failureToLog)
@@ -1204,6 +1206,8 @@ func (v *View) stylePermanentLine(line string) string {
 		trimmed == "Details:", strings.HasPrefix(trimmed, "Unverified outputs"),
 		strings.HasPrefix(trimmed, "Existing resource references"):
 		return v.log.bold + line + v.log.reset
+	case strings.HasPrefix(trimmed, "[warning]"):
+		return v.log.yellow + line + v.log.reset
 	case strings.HasPrefix(trimmed, "Log:"), strings.HasPrefix(trimmed, "Full log:"):
 		return v.log.dim + line + v.log.reset
 	default:

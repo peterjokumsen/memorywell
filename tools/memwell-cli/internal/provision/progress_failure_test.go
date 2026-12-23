@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
@@ -389,6 +390,49 @@ func TestProvisionServerBusyBeforeAfterFixtures(t *testing.T) {
 		if !strings.Contains(string(before), want) {
 			t.Errorf("before fixture missing legacy noisy detail %q", want)
 		}
+	}
+}
+
+func TestProvisionOutputRetryWarningRendersUnderSaveDatabaseOutputs(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	logger := log.New(fixedLogOptions(opts.Config.Root, buf, 120, false, false, false, log.FormatLocal))
+	opts.Log = logger
+	opts.Sub.Log = logger
+	outputCalls := 0
+	fake := &az.Fake{Handler: func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		if strings.Contains(joined, "deployment sub show") &&
+			strings.Contains(joined, "databases") &&
+			strings.Contains(joined, "properties.outputs") &&
+			strings.Contains(joined, "--query") {
+			outputCalls++
+			if outputCalls == 1 {
+				return az.Result{Stdout: "out-0\n"}
+			}
+		}
+		return provisioningHandler(cmd)
+	}}
+	opts.Az = fake
+	opts.Sub.Az = fake
+	opts.Sub.OutputAttempts = 2
+	opts.Sub.OutputDelay = 10 * time.Second
+	opts.Only = "databases"
+	opts.SkipVerify = true
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	out := buf.String()
+	running := strings.Index(out, "[running] Save database outputs")
+	warning := strings.Index(out, "[warning] Attempt 1/2: outputs not yet available, retrying in 10s...")
+	succeeded := strings.Index(out, "[succeeded] Save database outputs")
+	if running < 0 || warning < 0 || succeeded < 0 || !(running < warning && warning < succeeded) {
+		t.Fatalf("retry warning not rendered under Save database outputs:\n%s", out)
+	}
+	if strings.Contains(out[:running], "Attempt 1/2") {
+		t.Fatalf("retry warning rendered above the active operation:\n%s", out)
+	}
+	if !strings.Contains(out, "    [warning] Attempt 1/2: outputs not yet available, retrying in 10s...") {
+		t.Fatalf("retry warning indentation missing:\n%s", out)
 	}
 }
 

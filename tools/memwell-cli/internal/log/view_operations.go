@@ -18,6 +18,7 @@ type viewOperation struct {
 	finished    time.Time
 	depth       int
 	details     []string
+	warnings    []string
 	children    []*viewOperation
 }
 
@@ -334,6 +335,59 @@ func (v *View) operationIndent(op *viewOperation) string {
 	return strings.Repeat("  ", depth)
 }
 
+// activeOperationLocked returns the most recently started running operation.
+// Equal timestamps prefer the later traversal entry so nested children and
+// subsequently started operations win.
+func (v *View) activeOperationLocked() (*viewPhase, *viewOperation) {
+	var bestPhase *viewPhase
+	var best *viewOperation
+	var bestStarted time.Time
+	for _, phase := range v.phases {
+		var walk func([]*viewOperation)
+		walk = func(ops []*viewOperation) {
+			for _, op := range ops {
+				if op.state == ViewRunning && (best == nil || !op.started.Before(bestStarted)) {
+					bestPhase = phase
+					best = op
+					bestStarted = op.started
+				}
+				walk(op.children)
+			}
+		}
+		walk(phase.ops)
+	}
+	return bestPhase, best
+}
+
+// handleWarning records an active warning under the operation being
+// performed. It returns false when no running operation exists so the caller
+// can fall back to normal console warning output.
+func (v *View) handleWarning(msg string) bool {
+	clean := strings.TrimSpace(Redact(msg))
+	if clean == "" {
+		return true
+	}
+	v.mu.Lock()
+	phase, op := v.activeOperationLocked()
+	if phase == nil || op == nil {
+		v.mu.Unlock()
+		return false
+	}
+	op.warnings = append(op.warnings, clean)
+	var nonTTY string
+	if !v.log.ttyProgress() {
+		nonTTY = fmt.Sprintf("%s  [warning] %s", v.operationIndent(op), clean)
+	}
+	phaseID, opID := phase.spec.ID, op.id
+	v.mu.Unlock()
+	if nonTTY != "" {
+		v.writeLines([]string{nonTTY})
+	}
+	v.log.Record("operation-warning", fmt.Sprintf("%s/%s warning: %s", phaseID, opID, clean))
+	v.log.RefreshView()
+	return true
+}
+
 func stateLabel(state ViewState) string {
 	switch state {
 	case ViewDone:
@@ -418,6 +472,10 @@ func (v *View) renderOperationLinesLocked(op *viewOperation, now time.Time, widt
 		text += " (" + formatViewDuration(end.Sub(op.started)) + ")"
 	}
 	lines := []string{v.log.colorizeView(op.state, truncateViewLine(Redact(text), width))}
+	for _, warning := range op.warnings {
+		warningLine := fmt.Sprintf("%s  %s %s", indent, v.markerLocked(ViewWarning, now), Redact(warning))
+		lines = append(lines, v.log.colorizeView(ViewWarning, truncateViewLine(warningLine, width)))
+	}
 	if includeDetails {
 		for _, detail := range op.details {
 			line := fmt.Sprintf("%s  %s", indent, Redact(detail))

@@ -539,6 +539,86 @@ func TestViewConciseAndFullLogPath(t *testing.T) {
 	}
 }
 
+func TestViewWarningsRenderUnderActiveOperation(t *testing.T) {
+	logPath := t.TempDir() + "/run.log"
+	buf := &bytes.Buffer{}
+	logger := New(Options{
+		Root: t.TempDir(), Format: FormatLocal, Out: buf, Data: &bytes.Buffer{},
+		Unicode: false, Width: 120, Now: fixedClock,
+	})
+	logger.SetRunLogPath(logPath)
+	v := NewView(logger, "MemoryWell provisioning - all", nil, logPath, []ViewPhaseSpec{
+		{ID: "databases", Title: "Provisioning databases"},
+	})
+	v.Start()
+	v.BeginPhase("databases", "")
+	v.StartOperation("databases", "", "save-outputs", "Save database outputs")
+	logger.Warn("Attempt 1/2: outputs not yet available, retrying in 10s...")
+	v.SucceedOperation("databases", "", "save-outputs", "")
+	v.FinishPhase("databases", "")
+	v.Finish(0)
+	out := buf.String()
+	running := strings.Index(out, "[running] Save database outputs")
+	warning := strings.Index(out, "[warning] Attempt 1/2: outputs not yet available, retrying in 10s...")
+	succeeded := strings.Index(out, "[succeeded] Save database outputs")
+	if running < 0 || warning < 0 || succeeded < 0 || !(running < warning && warning < succeeded) {
+		t.Fatalf("warning not rendered between operation start/end:\n%s", out)
+	}
+	if warning < running || strings.Contains(out[:running], "Attempt 1/2") {
+		t.Fatalf("warning was rendered above the operation:\n%s", out)
+	}
+	if !strings.Contains(out, "    [warning] Attempt 1/2: outputs not yet available, retrying in 10s...") {
+		t.Fatalf("warning missing operation indentation:\n%s", out)
+	}
+	logData, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logData), "databases/save-outputs warning: Attempt 1/2") {
+		t.Fatalf("run log missing operation-scoped warning:\n%s", logData)
+	}
+
+	tty := true
+	ttyBuf := &bytes.Buffer{}
+	ttyLogger := New(Options{
+		Root: t.TempDir(), Format: FormatLocal, Out: ttyBuf, Data: &bytes.Buffer{},
+		TTY: &tty, Unicode: true, Color: false, Width: 120, Now: fixedClock,
+		RefreshInterval: time.Hour,
+	})
+	tv := NewView(ttyLogger, "MemoryWell provisioning - all", nil, "logs/run.log", []ViewPhaseSpec{
+		{ID: "databases", Title: "Provisioning databases"},
+	})
+	tv.Start()
+	tv.BeginPhase("databases", "")
+	tv.StartOperation("databases", "", "save-outputs", "Save database outputs")
+	ttyLogger.Warn("Attempt 1/2: outputs not yet available, retrying in 10s...")
+	snapshot := strings.Join(tv.Snapshot(), "\n")
+	opIndex := strings.Index(snapshot, "Save database outputs")
+	warnIndex := strings.Index(snapshot, "⚠ Attempt 1/2: outputs not yet available, retrying in 10s...")
+	if opIndex < 0 || warnIndex <= opIndex {
+		t.Fatalf("TTY warning not rendered under active operation:\n%s", snapshot)
+	}
+	tv.SucceedOperation("databases", "", "save-outputs", "")
+	tv.FinishPhase("databases", "")
+	tv.Finish(0)
+
+	fallbackBuf := &bytes.Buffer{}
+	fallbackLogger := New(Options{
+		Root: t.TempDir(), Format: FormatLocal, Out: fallbackBuf, Data: &bytes.Buffer{},
+		Unicode: false, Width: 120, Now: fixedClock,
+	})
+	fv := NewView(fallbackLogger, "MemoryWell provisioning - all", nil, "", []ViewPhaseSpec{
+		{ID: "databases", Title: "Provisioning databases"},
+	})
+	fv.Start()
+	fv.BeginPhase("databases", "")
+	fallbackLogger.Warn("warning without an active operation")
+	if !strings.Contains(fallbackBuf.String(), "WARN: warning without an active operation") {
+		t.Fatalf("fallback warning missing when no operation running:\n%s", fallbackBuf.String())
+	}
+	fv.Finish(0)
+}
+
 func TestViewFailureDiagnosticsAreVerboseOnlyButAlwaysLogged(t *testing.T) {
 	logPath := t.TempDir() + "/run.log"
 	run := func(verbose bool) (string, string) {

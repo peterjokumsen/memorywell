@@ -40,11 +40,11 @@ MemoryWell provisioning - all
     Preparing/validating template databases.bicep
     Submitting deployment request
     deployment attempt failed; checking retry eligibility
-WARN: Databases deployment hit a transient PostgreSQL busy failure (attempt 1/3); retrying in 10s...
+    [warning] Databases deployment hit a transient PostgreSQL busy failure (attempt 1/3); retrying in 10s...
     Preparing/validating template databases.bicep
     Submitting deployment request
     deployment attempt failed; checking retry eligibility
-WARN: Databases deployment hit a transient PostgreSQL busy failure (attempt 2/3); retrying in 20s...
+    [warning] Databases deployment hit a transient PostgreSQL busy failure (attempt 2/3); retrying in 20s...
     Preparing/validating template databases.bicep
     Submitting deployment request
     deployment attempt failed; checking retry eligibility

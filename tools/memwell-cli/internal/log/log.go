@@ -108,6 +108,7 @@ type Logger struct {
 	// legacy console emits while a View owns the terminal. quiet is the
 	// scoped preflight/legacy silence flag and is independent of View ownership.
 	liveProvider func() []string
+	warningSink  func(string) bool
 	viewActive   bool
 	quiet        bool
 
@@ -307,6 +308,15 @@ func (l *Logger) SetQuiet(value bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.quiet = value
+}
+
+// setViewWarningSink installs the active View's warning handler. Warnings
+// return true when attached to a running operation and false to fall back to
+// normal console rendering.
+func (l *Logger) setViewWarningSink(sink func(string) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.warningSink = sink
 }
 
 // StartView activates quiet console ownership for a structured View and
@@ -681,12 +691,24 @@ func shellQuote(arg string) string {
 
 func (l *Logger) emit(level Level, section, msg string) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.appendRunLogLocked(section, msg)
 	if (l.quiet || l.viewActive) && level != LevelError && level != LevelWarn {
+		l.mu.Unlock()
+		return
+	}
+	if l.viewActive && level == LevelWarn && l.warningSink != nil {
+		sink := l.warningSink
+		l.mu.Unlock()
+		if sink(msg) {
+			return
+		}
+		l.mu.Lock()
+		l.backend.Emit(l, level, msg)
+		l.mu.Unlock()
 		return
 	}
 	l.backend.Emit(l, level, msg)
+	l.mu.Unlock()
 }
 
 func (l *Logger) writeLine(msg string) {

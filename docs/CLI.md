@@ -59,6 +59,9 @@ structured provisioning view instead of raw diagnostic streams:
   counts (verbose mode keeps the complete history visible); failed/warning
   phases stay expanded with their failed/skipped operations and reasons.
   Operation lifecycle events are also recorded in the run log.
+- Warnings emitted while an operation is running (for example output-fetch or
+  busy-server retry attempts) are recorded under that operation in the live
+  checklist and append-only history instead of printing above the checklist.
 - Running phases show an indeterminate spinner plus elapsed time. A lightweight
   renderer timer (~125ms) advances spinner frames and repaints elapsed time
   independently of provisioning events or Azure polling, so silent or blocked
