@@ -550,3 +550,94 @@ func Run(label string, paths []string, out io.Writer) int {
 	_, _ = io.WriteString(out, RenderMarkdown(label, reports))
 	return 0
 }
+
+// JSONReportEntry is one coverage report in the machine-readable summary.
+type JSONReportEntry struct {
+	Name            string   `json:"name"`
+	LinesCovered    int      `json:"linesCovered"`
+	LinesTotal      int      `json:"linesTotal"`
+	LinePercent     *float64 `json:"linePercent"`
+	BranchesCovered *int     `json:"branchesCovered"`
+	BranchesTotal   *int     `json:"branchesTotal"`
+	BranchPercent   *float64 `json:"branchPercent"`
+}
+
+// JSONTotals aggregates all report entries with the same semantics as the
+// Markdown table totals.
+type JSONTotals struct {
+	LinesCovered    int      `json:"linesCovered"`
+	LinesTotal      int      `json:"linesTotal"`
+	LinePercent     *float64 `json:"linePercent"`
+	BranchesCovered *int     `json:"branchesCovered"`
+	BranchesTotal   *int     `json:"branchesTotal"`
+	BranchPercent   *float64 `json:"branchPercent"`
+}
+
+// JSONReport is the versioned structured coverage summary contract.
+type JSONReport struct {
+	SchemaVersion int               `json:"schemaVersion"`
+	Label         string            `json:"label"`
+	Reports       []JSONReportEntry `json:"reports"`
+	Totals        JSONTotals        `json:"totals"`
+}
+
+// BuildJSON builds the structured coverage summary from parsed reports.
+func BuildJSON(label string, reports []Report) JSONReport {
+	out := JSONReport{
+		SchemaVersion: 1,
+		Label:         label,
+		Reports:       make([]JSONReportEntry, 0, len(reports)),
+	}
+	totalLinesCovered, totalLines := 0, 0
+	totalBranchesCovered, totalBranches := 0, 0
+	hasBranches := false
+	for _, report := range reports {
+		out.Reports = append(out.Reports, JSONReportEntry{
+			Name:            report.Name,
+			LinesCovered:    report.LinesCovered,
+			LinesTotal:      report.LinesTotal,
+			LinePercent:     report.LinePct(),
+			BranchesCovered: report.BranchesCovered,
+			BranchesTotal:   report.BranchesTotal,
+			BranchPercent:   report.BranchPct(),
+		})
+		totalLinesCovered += report.LinesCovered
+		totalLines += report.LinesTotal
+		if report.BranchesCovered != nil {
+			totalBranchesCovered += *report.BranchesCovered
+		}
+		if report.BranchesTotal != nil {
+			totalBranches += *report.BranchesTotal
+			if *report.BranchesTotal != 0 {
+				hasBranches = true
+			}
+		}
+	}
+	out.Totals = JSONTotals{
+		LinesCovered: totalLinesCovered,
+		LinesTotal:   totalLines,
+		LinePercent:  pct(totalLinesCovered, totalLines),
+	}
+	if hasBranches {
+		out.Totals.BranchesCovered = intPtr(totalBranchesCovered)
+		out.Totals.BranchesTotal = intPtr(totalBranches)
+		out.Totals.BranchPercent = pct(totalBranchesCovered, totalBranches)
+	}
+	return out
+}
+
+// WriteJSON writes the versioned JSON coverage summary to path.
+func WriteJSON(label string, paths []string, path string) error {
+	report := BuildJSON(label, LoadReports(Discover(paths)))
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, data, 0o644)
+}

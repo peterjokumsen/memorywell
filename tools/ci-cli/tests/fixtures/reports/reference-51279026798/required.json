@@ -1,0 +1,134 @@
+{
+  "checks": [
+    {
+      "durationSeconds": null,
+      "id": "gate-validate",
+      "label": "Validate Nx workspace",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "gate-web-e2e",
+      "label": "E2E (web)",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "gate-bff-e2e",
+      "label": "E2E (BFF)",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "gate-sonar",
+      "label": "SonarCloud analysis",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "gate-ci-image",
+      "label": "CI image validation",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "required-gate",
+      "label": "Required aggregate gate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    }
+  ],
+  "diagnostics": [],
+  "evidence": {
+    "gate": {
+      "authoritative": true,
+      "failedJobs": [],
+      "forkPr": false,
+      "required": true,
+      "results": [
+        {
+          "job": "validate",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        },
+        {
+          "job": "web-e2e",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        },
+        {
+          "job": "bff-e2e",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        },
+        {
+          "job": "sonar",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        },
+        {
+          "job": "ci-image",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        }
+      ],
+      "status": "success"
+    }
+  },
+  "generatedAt": "2026-12-23T07:53:15Z",
+  "kind": "ci-producer-report",
+  "links": [
+    {
+      "kind": "run",
+      "label": "Workflow run",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798"
+    }
+  ],
+  "producer": "required",
+  "provenance": {
+    "collectedBy": "tools/ci-cli memwell_ci.reports v1",
+    "fixture": true,
+    "fixtureSource": "reference workflow run 51279026798 (PR #343); values from job logs/artifacts",
+    "job": "required",
+    "producer": "required"
+  },
+  "run": {
+    "candidate": {
+      "baseRef": "main",
+      "baseSha": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+      "pullRequest": 343,
+      "ref": "nx-cloud-setup",
+      "sha": "2116b7dfd4fd3a41700938629fa3d714d649aabe"
+    },
+    "event": "pull_request",
+    "repository": "peterjokumsen/memorywell",
+    "runAttempt": 1,
+    "runId": 51279026798,
+    "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798",
+    "workflow": "ci"
+  },
+  "schemaVersion": 1,
+  "scope": null,
+  "status": "success"
+}

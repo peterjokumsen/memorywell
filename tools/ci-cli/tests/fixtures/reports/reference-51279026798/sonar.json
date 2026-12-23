@@ -1,0 +1,88 @@
+{
+  "checks": [
+    {
+      "durationSeconds": null,
+      "id": "sonar-begin",
+      "label": "SonarCloud scanner begin",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "sonar-build",
+      "label": ".NET build for SonarCloud",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "sonar-end",
+      "label": "SonarCloud scanner end",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "sonar-gate",
+      "label": "Exact SonarCloud quality gate verification",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    }
+  ],
+  "diagnostics": [],
+  "evidence": {
+    "sonar": {
+      "analysisId": "0fa6ac27-2d3d-4701-9b60-93b69d2164b9",
+      "ceTaskId": null,
+      "conditions": [],
+      "gateStatus": "OK",
+      "projectKey": "peterjokumsen_memorywell",
+      "reason": null,
+      "status": "success"
+    }
+  },
+  "generatedAt": "2026-12-23T07:52:40Z",
+  "kind": "ci-producer-report",
+  "links": [
+    {
+      "kind": "run",
+      "label": "Workflow run",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798"
+    },
+    {
+      "kind": "check",
+      "label": "SonarCloud dashboard",
+      "url": "https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&analysisId=0fa6ac27-2d3d-4701-9b60-93b69d2164b9"
+    }
+  ],
+  "producer": "sonar",
+  "provenance": {
+    "collectedBy": "tools/ci-cli memwell_ci.reports v1",
+    "fixture": true,
+    "fixtureSource": "reference workflow run 51279026798 (PR #343); values from job logs/artifacts",
+    "job": "sonar",
+    "producer": "sonar"
+  },
+  "run": {
+    "candidate": {
+      "baseRef": "main",
+      "baseSha": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+      "pullRequest": 343,
+      "ref": "nx-cloud-setup",
+      "sha": "2116b7dfd4fd3a41700938629fa3d714d649aabe"
+    },
+    "event": "pull_request",
+    "repository": "peterjokumsen/memorywell",
+    "runAttempt": 1,
+    "runId": 51279026798,
+    "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798",
+    "workflow": "ci"
+  },
+  "schemaVersion": 1,
+  "scope": null,
+  "status": "success"
+}

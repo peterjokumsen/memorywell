@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -154,8 +156,115 @@ class SonarTests(unittest.TestCase):
             metadata = "missing"
             timeout = 1
             poll = 1
+            report = ""
 
         self.assertEqual(sonar._cmd_verify(Args()), 1)
+
+    def test_structured_report_success_failure_and_missing_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata = self.metadata(root)
+            report = root / "sonar-verify.json"
+
+            def http_get(url: str, token: str):
+                if "/api/ce/task" in url:
+                    return {"task": {"status": "SUCCESS", "analysisId": "A1"}}
+                return {
+                    "projectStatus": {
+                        "status": "OK",
+                        "conditions": [
+                            {
+                                "metric": "new_bugs",
+                                "actualValue": "0",
+                                "comparator": "GT",
+                                "errorThreshold": "0",
+                                "status": "OK",
+                            }
+                        ],
+                    }
+                }
+
+            sonar.verify_sonar_gate(
+                metadata, "tok", http_get=http_get, report_path=report
+            )
+            payload = json.loads(report.read_text())
+            self.assertEqual(payload["schemaVersion"], 1)
+            self.assertEqual(payload["status"], "success")
+            self.assertEqual(payload["projectKey"], "proj")
+            self.assertEqual(payload["analysisId"], "A1")
+            self.assertEqual(payload["gateStatus"], "OK")
+            self.assertEqual(len(payload["conditions"]), 1)
+
+            def failed_gate(url: str, token: str):
+                if "/api/ce/task" in url:
+                    return {"task": {"status": "SUCCESS", "analysisId": "A2"}}
+                return {"projectStatus": {"status": "ERROR", "conditions": []}}
+
+            with self.assertRaisesRegex(sonar.SonarGateError, "did not pass"):
+                sonar.verify_sonar_gate(
+                    metadata, "tok", http_get=failed_gate, report_path=report
+                )
+            failed = json.loads(report.read_text())
+            self.assertEqual(failed["status"], "failure")
+            self.assertEqual(failed["gateStatus"], "ERROR")
+            self.assertIn("did not pass", failed["error"])
+
+            with self.assertRaisesRegex(sonar.SonarGateError, "not found"):
+                sonar.verify_sonar_gate(
+                    root / "missing-metadata.txt",
+                    "tok",
+                    http_get=http_get,
+                    report_path=report,
+                )
+            missing = json.loads(report.read_text())
+            self.assertEqual(missing["status"], "failure")
+            self.assertIn("not found", missing["error"])
+
+    def test_cli_writes_report_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata = self.metadata(root)
+            report = root / "report.json"
+            args = type(
+                "Args",
+                (),
+                {
+                    "metadata": str(metadata),
+                    "timeout": 1,
+                    "poll": 1,
+                    "report": str(report),
+                },
+            )()
+            original_verify = sonar.verify_sonar_gate
+
+            def fake_verify(metadata_path, token, timeout, poll, **kwargs):
+                payload = {
+                    "schemaVersion": 1,
+                    "status": "success",
+                    "projectKey": "proj",
+                    "ceTaskId": "T1",
+                    "analysisId": "A1",
+                    "gateStatus": "OK",
+                    "conditions": [],
+                    "error": None,
+                }
+                kwargs["report_path"].write_text(json.dumps(payload))
+                return "ok"
+
+            try:
+                sonar.verify_sonar_gate = fake_verify
+                original_env = sonar.os.environ.get("SONAR_TOKEN")
+                sonar.os.environ["SONAR_TOKEN"] = "tok"
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    self.assertEqual(sonar._cmd_verify(args), 0)
+                self.assertTrue(report.is_file())
+            finally:
+                sonar.verify_sonar_gate = original_verify
+                if original_env is None:
+                    sonar.os.environ.pop("SONAR_TOKEN", None)
+                else:
+                    sonar.os.environ["SONAR_TOKEN"] = original_env
 
 
 if __name__ == "__main__":

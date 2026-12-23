@@ -25,6 +25,26 @@ inputs:
     required: false
     default: 'false'
 
+outputs:
+  scope_mode:
+    description: Resolved scope mode (affected or full)
+    value: ${{ steps.scope.outputs.mode }}
+  scope_reason:
+    description: Resolved scope reason
+    value: ${{ steps.scope.outputs.reason }}
+  scope_base:
+    description: Resolved cumulative base SHA
+    value: ${{ steps.scope.outputs.base }}
+  scope_head:
+    description: Resolved candidate head SHA
+    value: ${{ steps.scope.outputs.head }}
+  scope_incremental_base:
+    description: Immediate base merge-base SHA
+    value: ${{ steps.scope.outputs.incremental_base }}
+  scope_cumulative_base:
+    description: Cumulative main merge-base SHA
+    value: ${{ steps.scope.outputs.cumulative_base }}
+
 runs:
   using: composite
   steps:

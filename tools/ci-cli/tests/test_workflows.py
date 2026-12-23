@@ -167,6 +167,45 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("comparison_status", provenance_action)
         self.assertIn("baselineSelection", provenance_action)
 
+    def test_structured_reports_are_wired_without_changing_required_semantics(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        image_text = (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8")
+        nx_action = NX_ACTION.read_text(encoding="utf-8")
+        self.assertIn("./tools/shims/ci report collect validate", ci_text)
+        self.assertIn("./tools/shims/ci report collect web-e2e", ci_text)
+        self.assertIn("./tools/shims/ci report collect bff-e2e", ci_text)
+        self.assertIn("./tools/shims/ci report collect sonar", ci_text)
+        self.assertIn("./tools/shims/ci report collect required", ci_text)
+        self.assertIn("./tools/shims/ci report collect ci-image", image_text)
+        self.assertIn("./tools/shims/ci report aggregate", ci_text)
+        self.assertIn("--fetch-run-timings", ci_text)
+        self.assertIn("NX_PROFILE: ci-reports/nx-profile.json", ci_text)
+        self.assertIn("NX_CLOUD_METRICS_DIRECTORY: ci-reports/nx-metrics", ci_text)
+        self.assertIn("--json \"$CI_REPORT_DIR/coverage-dotnet.json\"", ci_text)
+        self.assertIn("--json \"$CI_REPORT_DIR/coverage-web.json\"", ci_text)
+        self.assertIn("--json \"$CI_REPORT_DIR/coverage-ci-cli.json\"", ci_text)
+        self.assertIn("--report .sonarqube/sonar-verify.json", ci_text)
+        for artifact in [
+            "ci-report-validate",
+            "ci-report-web-e2e",
+            "ci-report-bff-e2e",
+            "ci-report-sonar",
+            "ci-report-ci-image",
+            "ci-report-workflow",
+        ]:
+            self.assertIn(f"name: {artifact}", ci_text + image_text)
+        for output in [
+            "scope_mode",
+            "scope_reason",
+            "scope_base",
+            "scope_head",
+            "scope_incremental_base",
+            "scope_cumulative_base",
+        ]:
+            self.assertIn(output, nx_action)
+        self.assertIn("permissions:\n      contents: read\n      actions: read", ci_text)
+        self.assertIn("ci-reports/ci-report.json", ci_text)
+
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [
             "ci",

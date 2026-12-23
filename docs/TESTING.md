@@ -52,9 +52,17 @@ projects only and does not enforce minimum thresholds; missing mandatory
 coverage outputs fail the validation job. `tools/ci-cli` (`memwell_ci` CLI,
 exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, image
 applicability resolver, coverage verifier, Sonar gate verifier, release
-orchestrator, and agent-driven PR validation tooling (`pr-watch`,
-`pr-diagnose`, persisted `attempts` budget) with unit/fixture tests
-(`pnpm exec nx run ci-cli:test` / `test:coverage`). `pr-watch` requires
+orchestrator, agent-driven PR validation tooling (`pr-watch`, `pr-diagnose`,
+persisted `attempts` budget) and versioned structured CI reporting
+(`ci report collect|validate|aggregate`, contract and reference-run fixtures in
+`tools/ci-cli/tests/fixtures/reports/`) with unit/fixture tests
+(`pnpm exec nx run ci-cli:test` / `test:coverage`). CI producers write
+`ci-report-*` JSON artifacts and `required` aggregates them into
+`ci-report-workflow` without changing existing summaries, artifacts or gate
+semantics; see [`CI_REPORTING.md`](CI_REPORTING.md) for the contract, cache
+denominator, resource baseline, visual provenance and credit-estimate rules.
+`memwell summarize-coverage --json <path>` writes the versioned coverage JSON
+consumed by the validation report. `pr-watch` requires
 registered real-`SUCCESS` `Required` and `SonarCloud Code Analysis` checks for
 the current head/base/run, including on stack branches. The agent validation
 lifecycle, stale/base/cancellation handling and resumable handover procedures

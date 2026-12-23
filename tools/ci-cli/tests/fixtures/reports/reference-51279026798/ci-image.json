@@ -1,0 +1,81 @@
+{
+  "checks": [
+    {
+      "durationSeconds": null,
+      "id": "ci-image-build",
+      "label": "Build candidate workspace image",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "ci-image-smoke",
+      "label": "Smoke-test candidate workspace image",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    }
+  ],
+  "diagnostics": [],
+  "evidence": {
+    "image": {
+      "candidateRef": "memorywell-workspace:candidate-2116b7dfd4fd3a41700938629fa3d714d649aabe",
+      "imageId": null,
+      "matchedInputs": [".github/workflows/ci.yml"],
+      "mode": "build",
+      "reason": "matched-inputs",
+      "scope": {
+        "base": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+        "head": "2116b7dfd4fd3a41700938629fa3d714d649aabe",
+        "mode": "affected"
+      },
+      "status": "success",
+      "verificationStatus": "success"
+    }
+  },
+  "generatedAt": "2026-12-23T07:51:25Z",
+  "kind": "ci-producer-report",
+  "links": [
+    {
+      "kind": "run",
+      "label": "Workflow run",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798"
+    }
+  ],
+  "producer": "ci-image",
+  "provenance": {
+    "collectedBy": "tools/ci-cli memwell_ci.reports v1",
+    "fixture": true,
+    "fixtureSource": "reference workflow run 51279026798 (PR #343); values from job logs/artifacts",
+    "job": "ci-image",
+    "producer": "ci-image"
+  },
+  "run": {
+    "candidate": {
+      "baseRef": "main",
+      "baseSha": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+      "pullRequest": 343,
+      "ref": "nx-cloud-setup",
+      "sha": "2116b7dfd4fd3a41700938629fa3d714d649aabe"
+    },
+    "event": "pull_request",
+    "repository": "peterjokumsen/memorywell",
+    "runAttempt": 1,
+    "runId": 51279026798,
+    "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798",
+    "workflow": "ci"
+  },
+  "schemaVersion": 1,
+  "scope": {
+    "base": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+    "cumulativeBase": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+    "head": "2116b7dfd4fd3a41700938629fa3d714d649aabe",
+    "incrementalBase": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+    "mode": "affected",
+    "reason": "pr-cumulative",
+    "validationMode": "affected",
+    "validationReason": "pr-cumulative"
+  },
+  "status": "success"
+}

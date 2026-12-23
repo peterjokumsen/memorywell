@@ -1,0 +1,1956 @@
+{
+  "checks": [
+    {
+      "durationSeconds": null,
+      "id": "pre-commit",
+      "label": "Fast pre-commit hooks",
+      "producer": "validate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "format-nx",
+      "label": "Nx formatting",
+      "producer": "validate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "format-dotnet",
+      "label": ".NET formatting",
+      "producer": "validate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "format-go",
+      "label": "Go formatting",
+      "producer": "validate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "shell-logging",
+      "label": "Shell syntax, ShellCheck and logging",
+      "producer": "validate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "bicep-build",
+      "label": "Compile Bicep templates",
+      "producer": "validate",
+      "reason": "Bicep build and format skipped on an exact build/bicep cache hit.",
+      "required": true,
+      "status": "not-applicable"
+    },
+    {
+      "durationSeconds": null,
+      "id": "bicep-format",
+      "label": "Bicep formatting",
+      "producer": "validate",
+      "reason": "Bicep build and format skipped on an exact build/bicep cache hit.",
+      "required": true,
+      "status": "not-applicable"
+    },
+    {
+      "durationSeconds": null,
+      "id": "conformance",
+      "label": "Nx conformance checks",
+      "producer": "validate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "docs-duplication",
+      "label": "Documentation duplication",
+      "producer": "validate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": 194.0,
+      "id": "nx-validation",
+      "label": "Unified Nx lint, build and test:coverage",
+      "producer": "validate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "coverage-verification",
+      "label": "Mandatory coverage outputs",
+      "producer": "validate",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "coverage-summary-dotnet",
+      "label": ".NET coverage summary",
+      "producer": "validate",
+      "reason": null,
+      "required": false,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "coverage-summary-web",
+      "label": "Web and agnostic coverage summary",
+      "producer": "validate",
+      "reason": null,
+      "required": false,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "coverage-summary-tools",
+      "label": "Tools coverage summary",
+      "producer": "validate",
+      "reason": null,
+      "required": false,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "e2e-tests",
+      "label": "Playwright E2E tests",
+      "producer": "web-e2e",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "visual-baseline",
+      "label": "Screenshot baseline selection",
+      "producer": "web-e2e",
+      "reason": null,
+      "required": false,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "visual-comparison",
+      "label": "Screenshot comparison",
+      "producer": "web-e2e",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "visual-provenance",
+      "label": "Screenshot report provenance",
+      "producer": "web-e2e",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "visual-artifact",
+      "label": "Screenshot diff artifact",
+      "producer": "web-e2e",
+      "reason": null,
+      "required": false,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "test-publisher",
+      "label": "Published E2E test results",
+      "producer": "web-e2e",
+      "reason": null,
+      "required": false,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "e2e-tests",
+      "label": "Playwright E2E tests",
+      "producer": "bff-e2e",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "test-publisher",
+      "label": "Published E2E test results",
+      "producer": "bff-e2e",
+      "reason": null,
+      "required": false,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "sonar-begin",
+      "label": "SonarCloud scanner begin",
+      "producer": "sonar",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "sonar-build",
+      "label": ".NET build for SonarCloud",
+      "producer": "sonar",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "sonar-end",
+      "label": "SonarCloud scanner end",
+      "producer": "sonar",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "sonar-gate",
+      "label": "Exact SonarCloud quality gate verification",
+      "producer": "sonar",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "ci-image-build",
+      "label": "Build candidate workspace image",
+      "producer": "ci-image",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "ci-image-smoke",
+      "label": "Smoke-test candidate workspace image",
+      "producer": "ci-image",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "gate-validate",
+      "label": "Validate Nx workspace",
+      "producer": "required",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "gate-web-e2e",
+      "label": "E2E (web)",
+      "producer": "required",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "gate-bff-e2e",
+      "label": "E2E (BFF)",
+      "producer": "required",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "gate-sonar",
+      "label": "SonarCloud analysis",
+      "producer": "required",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "gate-ci-image",
+      "label": "CI image validation",
+      "producer": "required",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    },
+    {
+      "durationSeconds": null,
+      "id": "required-gate",
+      "label": "Required aggregate gate",
+      "producer": "required",
+      "reason": null,
+      "required": true,
+      "status": "success"
+    }
+  ],
+  "diagnostics": [],
+  "evidence": {
+    "coverage": {
+      "groups": [
+        {
+          "id": "dotnet",
+          "label": ".NET",
+          "reports": [
+            {
+              "branchPercent": 25.498753117206984,
+              "branchesCovered": 409,
+              "branchesTotal": 1604,
+              "linePercent": 33.77659574468085,
+              "linesCovered": 1397,
+              "linesTotal": 4136,
+              "name": "3cf6ad79-74b7-4be1-94db-3fd4e44fd1f5"
+            },
+            {
+              "branchPercent": 36.66958041958042,
+              "branchesCovered": 839,
+              "branchesTotal": 2288,
+              "linePercent": 40.61710573800072,
+              "linesCovered": 2251,
+              "linesTotal": 5542,
+              "name": "5fb9c53e-c783-4900-ab37-799f0203cc25"
+            },
+            {
+              "branchPercent": 65.88785046728972,
+              "branchesCovered": 987,
+              "branchesTotal": 1498,
+              "linePercent": 80.29931972789116,
+              "linesCovered": 2951,
+              "linesTotal": 3675,
+              "name": "818638b1-d6df-4c51-b66c-c13dae137999"
+            },
+            {
+              "branchPercent": 22.494669509594882,
+              "branchesCovered": 422,
+              "branchesTotal": 1876,
+              "linePercent": 32.27536879749665,
+              "linesCovered": 1444,
+              "linesTotal": 4474,
+              "name": "8e4e30e0-a3f7-4dd1-b011-3bdd35d6980a"
+            }
+          ],
+          "source": "ci-reports/coverage-dotnet.json",
+          "status": "available",
+          "totals": {
+            "branchPercent": 36.56757500688136,
+            "branchesCovered": 2657,
+            "branchesTotal": 7266,
+            "linePercent": 45.11695742413194,
+            "linesCovered": 8043,
+            "linesTotal": 17827
+          }
+        },
+        {
+          "id": "web-agnostic",
+          "label": "Web and agnostic libs",
+          "reports": [
+            {
+              "branchPercent": 84.66898954703834,
+              "branchesCovered": 972,
+              "branchesTotal": 1148,
+              "linePercent": 93.48659003831418,
+              "linesCovered": 1708,
+              "linesTotal": 1827,
+              "name": "screenshot-report"
+            },
+            {
+              "branchPercent": 78.49462365591397,
+              "branchesCovered": 73,
+              "branchesTotal": 93,
+              "linePercent": 84.17266187050359,
+              "linesCovered": 117,
+              "linesTotal": 139,
+              "name": "ts-lib-api-client"
+            },
+            {
+              "branchPercent": 87.2340425531915,
+              "branchesCovered": 41,
+              "branchesTotal": 47,
+              "linePercent": 100,
+              "linesCovered": 43,
+              "linesTotal": 43,
+              "name": "ts-lib-domain"
+            },
+            {
+              "branchPercent": 80.28169014084507,
+              "branchesCovered": 228,
+              "branchesTotal": 284,
+              "linePercent": 90.99804305283757,
+              "linesCovered": 465,
+              "linesTotal": 511,
+              "name": "web-admin"
+            },
+            {
+              "branchPercent": 65,
+              "branchesCovered": 13,
+              "branchesTotal": 20,
+              "linePercent": 87.5,
+              "linesCovered": 28,
+              "linesTotal": 32,
+              "name": "web-admin-invite-claim"
+            },
+            {
+              "branchPercent": 61.53846153846154,
+              "branchesCovered": 16,
+              "branchesTotal": 26,
+              "linePercent": 80.76923076923077,
+              "linesCovered": 42,
+              "linesTotal": 52,
+              "name": "web-capture"
+            },
+            {
+              "branchPercent": 58.333333333333336,
+              "branchesCovered": 14,
+              "branchesTotal": 24,
+              "linePercent": 75,
+              "linesCovered": 30,
+              "linesTotal": 40,
+              "name": "web-chat"
+            },
+            {
+              "branchPercent": 84.78260869565217,
+              "branchesCovered": 117,
+              "branchesTotal": 138,
+              "linePercent": 96.15384615384616,
+              "linesCovered": 275,
+              "linesTotal": 286,
+              "name": "web-dashboard"
+            },
+            {
+              "branchPercent": 79.3103448275862,
+              "branchesCovered": 92,
+              "branchesTotal": 116,
+              "linePercent": 90.2439024390244,
+              "linesCovered": 148,
+              "linesTotal": 164,
+              "name": "web-lib-auth"
+            },
+            {
+              "branchPercent": 80.95238095238095,
+              "branchesCovered": 17,
+              "branchesTotal": 21,
+              "linePercent": 76.81159420289855,
+              "linesCovered": 53,
+              "linesTotal": 69,
+              "name": "web-lib-ui"
+            },
+            {
+              "branchPercent": 93.60000000000001,
+              "branchesCovered": 117,
+              "branchesTotal": 125,
+              "linePercent": 97.46835443037975,
+              "linesCovered": 231,
+              "linesTotal": 237,
+              "name": "web-review"
+            },
+            {
+              "branchPercent": 87.85046728971963,
+              "branchesCovered": 94,
+              "branchesTotal": 107,
+              "linePercent": 98.7878787878788,
+              "linesCovered": 163,
+              "linesTotal": 165,
+              "name": "web-shell"
+            },
+            {
+              "branchPercent": 91.8918918918919,
+              "branchesCovered": 34,
+              "branchesTotal": 37,
+              "linePercent": 90,
+              "linesCovered": 54,
+              "linesTotal": 60,
+              "name": "web-timeline"
+            }
+          ],
+          "source": "ci-reports/coverage-web.json",
+          "status": "available",
+          "totals": {
+            "branchPercent": 83.62305580969807,
+            "branchesCovered": 1828,
+            "branchesTotal": 2186,
+            "linePercent": 92.60689655172413,
+            "linesCovered": 3357,
+            "linesTotal": 3625
+          }
+        },
+        {
+          "id": "ci-cli",
+          "label": "CI CLI",
+          "reports": [
+            {
+              "branchPercent": null,
+              "branchesCovered": 0,
+              "branchesTotal": 0,
+              "linePercent": 96.41255605381166,
+              "linesCovered": 860,
+              "linesTotal": 892,
+              "name": "ci-cli"
+            }
+          ],
+          "source": "ci-reports/coverage-ci-cli.json",
+          "status": "available",
+          "totals": {
+            "branchPercent": null,
+            "branchesCovered": null,
+            "branchesTotal": null,
+            "linePercent": 96.41255605381166,
+            "linesCovered": 860,
+            "linesTotal": 892
+          }
+        },
+        {
+          "id": "go-cli",
+          "label": "Go CLI",
+          "reports": [],
+          "source": "go tool cover -func",
+          "status": "available",
+          "totals": {
+            "linePercent": 84.2
+          }
+        }
+      ],
+      "reason": null,
+      "status": "success",
+      "verification": {
+        "messages": [
+          "MemoryWell.Api.Tests: verified 1 coverage report(s)",
+          "MemoryWell.Core.Tests: verified 1 coverage report(s)",
+          "MemoryWell.Functions.Tests: verified 1 coverage report(s)",
+          "MemoryWell.WebBff.Tests: verified 1 coverage report(s)",
+          "ci-cli: verified 1 coverage report(s)",
+          "memwell-cli: verified 1 coverage report(s)",
+          "screenshot-report: verified 2 coverage report(s)",
+          "ts-lib-api-client: verified 2 coverage report(s)",
+          "ts-lib-domain: verified 2 coverage report(s)",
+          "web-admin: verified 2 coverage report(s)",
+          "web-shell: verified 2 coverage report(s)"
+        ],
+        "required": true,
+        "status": "success"
+      }
+    },
+    "gate": {
+      "authoritative": true,
+      "failedJobs": [],
+      "forkPr": false,
+      "required": true,
+      "results": [
+        {
+          "job": "validate",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        },
+        {
+          "job": "web-e2e",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        },
+        {
+          "job": "bff-e2e",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        },
+        {
+          "job": "sonar",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        },
+        {
+          "job": "ci-image",
+          "reason": null,
+          "required": true,
+          "result": "success",
+          "status": "success"
+        }
+      ],
+      "status": "success"
+    },
+    "image": {
+      "candidateRef": "memorywell-workspace:candidate-2116b7dfd4fd3a41700938629fa3d714d649aabe",
+      "imageId": null,
+      "matchedInputs": [".github/workflows/ci.yml"],
+      "mode": "build",
+      "reason": "matched-inputs",
+      "scope": {
+        "base": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+        "head": "2116b7dfd4fd3a41700938629fa3d714d649aabe",
+        "mode": "affected"
+      },
+      "status": "success",
+      "verificationStatus": "success"
+    },
+    "nx": {
+      "aggregate": {
+        "byProject": [
+          {
+            "cacheHits": 3,
+            "cacheMisses": 0,
+            "failed": 0,
+            "project": "memwell-cli",
+            "tasks": 4
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "MemoryWell.Api.Tests",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "MemoryWell.Core.Tests",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "MemoryWell.Functions.Tests",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "MemoryWell.WebBff.Tests",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 2,
+            "failed": 0,
+            "project": "ci-cli",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 1,
+            "cacheMisses": 2,
+            "failed": 0,
+            "project": "screenshot-report",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "web-admin",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "web-admin-invite-claim",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "web-capture",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "web-chat",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "web-dashboard",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "web-review",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "web-shell",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 3,
+            "failed": 0,
+            "project": "web-timeline",
+            "tasks": 3
+          },
+          {
+            "cacheHits": 1,
+            "cacheMisses": 1,
+            "failed": 0,
+            "project": "@memorywell/api-plugin",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 1,
+            "cacheMisses": 1,
+            "failed": 0,
+            "project": "@memorywell/web-plugin",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 2,
+            "failed": 0,
+            "project": "MemoryWell.Api",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 2,
+            "failed": 0,
+            "project": "MemoryWell.Core",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 2,
+            "failed": 0,
+            "project": "MemoryWell.Functions",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 2,
+            "failed": 0,
+            "project": "MemoryWell.WebBff",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 2,
+            "failed": 0,
+            "project": "ts-lib-api-client",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 1,
+            "cacheMisses": 1,
+            "failed": 0,
+            "project": "ts-lib-domain",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 2,
+            "failed": 0,
+            "project": "web-lib-auth",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 2,
+            "failed": 0,
+            "project": "web-lib-ui",
+            "tasks": 2
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 1,
+            "failed": 0,
+            "project": "@memorywell/ts-lib-api-types",
+            "tasks": 1
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 1,
+            "failed": 0,
+            "project": "web-lib-e2e",
+            "tasks": 1
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 1,
+            "failed": 0,
+            "project": "web-lib-federation",
+            "tasks": 1
+          }
+        ],
+        "byTarget": [
+          {
+            "cacheHits": 1,
+            "cacheMisses": 27,
+            "failed": 0,
+            "target": "lint",
+            "tasks": 28
+          },
+          {
+            "cacheHits": 4,
+            "cacheMisses": 17,
+            "failed": 0,
+            "target": "test:coverage",
+            "tasks": 21
+          },
+          {
+            "cacheHits": 2,
+            "cacheMisses": 16,
+            "failed": 0,
+            "target": "build",
+            "tasks": 18
+          },
+          {
+            "cacheHits": 0,
+            "cacheMisses": 0,
+            "failed": 0,
+            "target": "ensure-coverage-dir",
+            "tasks": 2
+          }
+        ],
+        "cacheHitRateDenominator": "cacheableObserved (localCacheHits + remoteCacheHits + cacheMisses)",
+        "cacheHitRatePercent": 10.45,
+        "cacheMisses": 60,
+        "cacheableObserved": 67,
+        "cancelled": 0,
+        "failed": 0,
+        "failedTasks": [],
+        "incompatibleData": false,
+        "invalidTaskEntries": 0,
+        "invocations": 1,
+        "localCacheHits": 0,
+        "nonCacheable": 2,
+        "passed": 69,
+        "remoteCacheHits": 7,
+        "skipped": 0,
+        "slowestTasks": [
+          {
+            "durationSeconds": 15.4,
+            "id": "web-chat:build",
+            "project": "web-chat",
+            "target": "build"
+          },
+          {
+            "durationSeconds": 14.2,
+            "id": "web-shell:test:coverage",
+            "project": "web-shell",
+            "target": "test:coverage"
+          },
+          {
+            "durationSeconds": 9.0,
+            "id": "screenshot-report:test:coverage",
+            "project": "screenshot-report",
+            "target": "test:coverage"
+          }
+        ],
+        "tasksTruncated": false,
+        "total": 69,
+        "unknown": 0,
+        "unknownCache": 0
+      },
+      "cloud": {
+        "reason": "Nx Cloud invocation used workspace credentials.",
+        "runUrl": "https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1",
+        "state": "enabled"
+      },
+      "executionMode": "local",
+      "executionReason": "Non-distributed local Nx execution (reference run 51279026798).",
+      "invocations": [
+        {
+          "available": true,
+          "command": "nx affected -t lint build test:coverage --base=e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3 --head=2116b7dfd4fd3a41700938629fa3d714d649aabe --parallel=2",
+          "durationSeconds": 194.0,
+          "exitCode": 0,
+          "finishedAt": "2026-12-23T07:49:29Z",
+          "id": "nx-validation",
+          "mode": "local",
+          "scope": "affected",
+          "startedAt": "2026-12-23T07:46:15Z",
+          "summary": {
+            "cacheHitRateDenominator": "cacheableObserved (localHits + remoteHits + cacheMisses)",
+            "cacheHitRatePercent": 10.45,
+            "cacheMisses": 60,
+            "cacheableObserved": 67,
+            "cancelled": 0,
+            "failed": 0,
+            "localCacheHits": 0,
+            "nonCacheable": 2,
+            "passed": 69,
+            "remoteCacheHits": 7,
+            "skipped": 0,
+            "tasksTruncated": false,
+            "total": 69,
+            "unknown": 0,
+            "unknownCache": 0
+          },
+          "tasks": [
+            {
+              "cache": "remote-hit",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "ts-lib-domain:test:coverage",
+              "project": "ts-lib-domain",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "remote-hit",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "screenshot-report:build",
+              "project": "screenshot-report",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "remote-hit",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "memwell-cli:lint",
+              "project": "memwell-cli",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "remote-hit",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "memwell-cli:build",
+              "project": "memwell-cli",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "remote-hit",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "@memorywell/api-plugin:test:coverage",
+              "project": "@memorywell/api-plugin",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "remote-hit",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "@memorywell/web-plugin:test:coverage",
+              "project": "@memorywell/web-plugin",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "non-cacheable",
+              "cacheable": false,
+              "durationSeconds": null,
+              "id": "memwell-cli:ensure-coverage-dir",
+              "project": "memwell-cli",
+              "status": "success",
+              "target": "ensure-coverage-dir"
+            },
+            {
+              "cache": "remote-hit",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "memwell-cli:test:coverage",
+              "project": "memwell-cli",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "non-cacheable",
+              "cacheable": false,
+              "durationSeconds": null,
+              "id": "ci-cli:ensure-coverage-dir",
+              "project": "ci-cli",
+              "status": "success",
+              "target": "ensure-coverage-dir"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "ts-lib-domain:lint",
+              "project": "ts-lib-domain",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "ts-lib-api-client:lint",
+              "project": "ts-lib-api-client",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "ts-lib-api-client:test:coverage",
+              "project": "ts-lib-api-client",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Core:build",
+              "project": "MemoryWell.Core",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-lib-federation:lint",
+              "project": "web-lib-federation",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Api:build",
+              "project": "MemoryWell.Api",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Functions:build",
+              "project": "MemoryWell.Functions",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.WebBff:build",
+              "project": "MemoryWell.WebBff",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Core.Tests:build",
+              "project": "MemoryWell.Core.Tests",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Api.Tests:build",
+              "project": "MemoryWell.Api.Tests",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.WebBff.Tests:build",
+              "project": "MemoryWell.WebBff.Tests",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Functions.Tests:build",
+              "project": "MemoryWell.Functions.Tests",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-lib-auth:lint",
+              "project": "web-lib-auth",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-lib-auth:test:coverage",
+              "project": "web-lib-auth",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-lib-e2e:lint",
+              "project": "web-lib-e2e",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-lib-ui:lint",
+              "project": "web-lib-ui",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-lib-ui:test:coverage",
+              "project": "web-lib-ui",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Core:lint",
+              "project": "MemoryWell.Core",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Functions:lint",
+              "project": "MemoryWell.Functions",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Api:lint",
+              "project": "MemoryWell.Api",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-admin-invite-claim:lint",
+              "project": "web-admin-invite-claim",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.WebBff:lint",
+              "project": "MemoryWell.WebBff",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-admin-invite-claim:build",
+              "project": "web-admin-invite-claim",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-admin-invite-claim:test:coverage",
+              "project": "web-admin-invite-claim",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "screenshot-report:lint",
+              "project": "screenshot-report",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Functions.Tests:lint",
+              "project": "MemoryWell.Functions.Tests",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "screenshot-report:test:coverage",
+              "project": "screenshot-report",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "@memorywell/ts-lib-api-types:lint",
+              "project": "@memorywell/ts-lib-api-types",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Core.Tests:lint",
+              "project": "MemoryWell.Core.Tests",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Api.Tests:lint",
+              "project": "MemoryWell.Api.Tests",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-dashboard:lint",
+              "project": "web-dashboard",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-dashboard:build",
+              "project": "web-dashboard",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.WebBff.Tests:lint",
+              "project": "MemoryWell.WebBff.Tests",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-timeline:lint",
+              "project": "web-timeline",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-dashboard:test:coverage",
+              "project": "web-dashboard",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-timeline:build",
+              "project": "web-timeline",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "@memorywell/api-plugin:lint",
+              "project": "@memorywell/api-plugin",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-timeline:test:coverage",
+              "project": "web-timeline",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "@memorywell/web-plugin:lint",
+              "project": "@memorywell/web-plugin",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-capture:lint",
+              "project": "web-capture",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-capture:test:coverage",
+              "project": "web-capture",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-review:lint",
+              "project": "web-review",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-capture:build",
+              "project": "web-capture",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-review:test:coverage",
+              "project": "web-review",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-review:build",
+              "project": "web-review",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-admin:lint",
+              "project": "web-admin",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-admin:test:coverage",
+              "project": "web-admin",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-admin:build",
+              "project": "web-admin",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-shell:lint",
+              "project": "web-shell",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-shell:test:coverage",
+              "project": "web-shell",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-chat:lint",
+              "project": "web-chat",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-shell:build",
+              "project": "web-shell",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-chat:test:coverage",
+              "project": "web-chat",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "ci-cli:lint",
+              "project": "ci-cli",
+              "status": "success",
+              "target": "lint"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "web-chat:build",
+              "project": "web-chat",
+              "status": "success",
+              "target": "build"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "ci-cli:test:coverage",
+              "project": "ci-cli",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Core.Tests:test:coverage",
+              "project": "MemoryWell.Core.Tests",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Api.Tests:test:coverage",
+              "project": "MemoryWell.Api.Tests",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.WebBff.Tests:test:coverage",
+              "project": "MemoryWell.WebBff.Tests",
+              "status": "success",
+              "target": "test:coverage"
+            },
+            {
+              "cache": "miss",
+              "cacheable": true,
+              "durationSeconds": null,
+              "id": "MemoryWell.Functions.Tests:test:coverage",
+              "project": "MemoryWell.Functions.Tests",
+              "status": "success",
+              "target": "test:coverage"
+            }
+          ]
+        }
+      ],
+      "resourceUsage": {
+        "credits": {
+          "estimate": {
+            "basis": "Published BYO CI pricing (2026-12-23): 500 credits per CI pipeline execution + 10 credits per non-distributed resource report on the same machine.",
+            "components": [
+              {
+                "credits": 500,
+                "name": "ci-pipeline-execution"
+              },
+              {
+                "credits": 10,
+                "name": "non-distributed-resource-report"
+              }
+            ],
+            "credits": 510,
+            "excludes": "Other CI runs, provisioning/idle/shutdown and any unmeasured usage.",
+            "kind": "estimate"
+          },
+          "estimateBasis": "Published BYO CI pricing (2026-12-23): 500 credits per CI pipeline execution + 10 credits per non-distributed resource report on the same machine.",
+          "measured": null,
+          "reason": "Nx Cloud credit usage is owner billing data; CI tokens do not expose a reliable measured balance.",
+          "status": "unavailable"
+        },
+        "mode": "non-distributed",
+        "reason": "Raw resource metrics were not collected by the reference run; the resource usage report is available only in the Nx Cloud UI for this historical run.",
+        "runUrl": "https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1",
+        "source": "nx-cloud-local-metrics",
+        "status": "unavailable"
+      }
+    },
+    "sonar": {
+      "analysisId": "0fa6ac27-2d3d-4701-9b60-93b69d2164b9",
+      "ceTaskId": null,
+      "conditions": [],
+      "gateStatus": "OK",
+      "projectKey": "peterjokumsen_memorywell",
+      "reason": null,
+      "status": "success"
+    },
+    "tests": [
+      {
+        "durationSeconds": null,
+        "failed": 0,
+        "id": "web-e2e",
+        "label": "Web E2E tests",
+        "passed": 199,
+        "platform": "angular",
+        "producer": "web-e2e",
+        "reason": null,
+        "skipped": 4,
+        "source": "junit-xml",
+        "status": "passed",
+        "suites": null,
+        "total": 203
+      },
+      {
+        "durationSeconds": null,
+        "failed": 0,
+        "id": "bff-e2e",
+        "label": "BFF E2E tests",
+        "passed": 6,
+        "platform": "dotnet",
+        "producer": "bff-e2e",
+        "reason": null,
+        "skipped": 0,
+        "source": "junit-xml",
+        "status": "passed",
+        "suites": null,
+        "total": 6
+      }
+    ],
+    "visual": {
+      "baseline": {
+        "label": "nightly-web-screenshots.yml run #51024562222",
+        "provenance": {
+          "branch": "main",
+          "capturedAt": "2026-12-22T09:44:15Z",
+          "commit": "86217e874ad6932c3656b8d6ba2f372d2d760d5b",
+          "runId": 51024562222,
+          "runUrl": "https://github.com/peterjokumsen/memorywell/actions/runs/51024562222",
+          "scope": "full",
+          "status": "succeeded"
+        },
+        "reason": null,
+        "status": "valid"
+      },
+      "capture": {
+        "scope": "affected",
+        "status": "succeeded"
+      },
+      "comparison": {
+        "comparable": true,
+        "complete": true,
+        "counts": {
+          "changed": 38,
+          "new": 54,
+          "removed": 0,
+          "unchanged": 42
+        },
+        "reason": null,
+        "status": "compared"
+      },
+      "counts": {
+        "changed": 38,
+        "new": 54,
+        "removed": 0,
+        "unchanged": 42
+      },
+      "provenance": {
+        "baseline": {
+          "branch": "main",
+          "capturedAt": "2026-12-22T09:44:15Z",
+          "commit": "86217e874ad6932c3656b8d6ba2f372d2d760d5b",
+          "runId": 51024562222,
+          "runUrl": "https://github.com/peterjokumsen/memorywell/actions/runs/51024562222",
+          "scope": "full",
+          "status": "succeeded"
+        },
+        "capture": {
+          "scope": "affected",
+          "status": "succeeded"
+        },
+        "comparison": {
+          "comparable": true,
+          "complete": true,
+          "counts": {
+            "changed": 38,
+            "new": 54,
+            "removed": 0,
+            "unchanged": 42
+          },
+          "reason": null,
+          "status": "compared"
+        },
+        "current": {
+          "branch": "nx-cloud-setup",
+          "capturedAt": "2026-12-23T07:50:45Z",
+          "commit": "2116b7dfd4fd3a41700938629fa3d714d649aabe",
+          "pullRequest": 343,
+          "runId": 51279026798,
+          "runUrl": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798",
+          "scope": "affected",
+          "status": "succeeded"
+        }
+      },
+      "scope": "affected",
+      "status": "compared"
+    }
+  },
+  "gate": {
+    "authoritative": true,
+    "failedJobs": [],
+    "forkPr": false,
+    "required": true,
+    "results": [
+      {
+        "job": "validate",
+        "reason": null,
+        "required": true,
+        "result": "success",
+        "status": "success"
+      },
+      {
+        "job": "web-e2e",
+        "reason": null,
+        "required": true,
+        "result": "success",
+        "status": "success"
+      },
+      {
+        "job": "bff-e2e",
+        "reason": null,
+        "required": true,
+        "result": "success",
+        "status": "success"
+      },
+      {
+        "job": "sonar",
+        "reason": null,
+        "required": true,
+        "result": "success",
+        "status": "success"
+      },
+      {
+        "job": "ci-image",
+        "reason": null,
+        "required": true,
+        "result": "success",
+        "status": "success"
+      }
+    ],
+    "status": "success"
+  },
+  "generatedAt": "2026-12-23T09:30:10Z",
+  "invalidProducers": [],
+  "kind": "ci-workflow-report",
+  "links": [
+    {
+      "kind": "run",
+      "label": "Workflow run",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798"
+    },
+    {
+      "kind": "cloud",
+      "label": "Nx Cloud run",
+      "url": "https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1"
+    },
+    {
+      "kind": "artifact",
+      "label": "Screenshot diff artifact",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640162345"
+    },
+    {
+      "kind": "artifact",
+      "label": "Screenshot artifact",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17639487900"
+    },
+    {
+      "kind": "artifact",
+      "label": "Playwright report artifact",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640601044"
+    },
+    {
+      "kind": "artifact",
+      "label": "Playwright report artifact",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640440652"
+    },
+    {
+      "kind": "check",
+      "label": "SonarCloud dashboard",
+      "url": "https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&analysisId=0fa6ac27-2d3d-4701-9b60-93b69d2164b9"
+    },
+    {
+      "kind": "cloud",
+      "label": "Nx Cloud resource usage run",
+      "url": "https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1"
+    },
+    {
+      "kind": "job",
+      "label": "Job: E2E (BFF)",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862208"
+    },
+    {
+      "kind": "job",
+      "label": "Job: E2E (web)",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862453"
+    },
+    {
+      "kind": "job",
+      "label": "Job: Validate workspace",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862566"
+    },
+    {
+      "kind": "job",
+      "label": "Job: SonarCloud analysis",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774535"
+    },
+    {
+      "kind": "job",
+      "label": "Job: Workspace image / Validate workspace image",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774939"
+    },
+    {
+      "kind": "job",
+      "label": "Job: Required",
+      "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158406242379"
+    }
+  ],
+  "missingProducers": [],
+  "noAffected": false,
+  "producers": [
+    {
+      "generatedAt": "2026-12-23T07:50:00Z",
+      "label": "Validate Nx workspace",
+      "producer": "validate",
+      "source": "validate.json",
+      "status": "success"
+    },
+    {
+      "generatedAt": "2026-12-23T07:50:58Z",
+      "label": "E2E (web)",
+      "producer": "web-e2e",
+      "source": "web-e2e.json",
+      "status": "success"
+    },
+    {
+      "generatedAt": "2026-12-23T07:46:50Z",
+      "label": "E2E (BFF)",
+      "producer": "bff-e2e",
+      "source": "bff-e2e.json",
+      "status": "success"
+    },
+    {
+      "generatedAt": "2026-12-23T07:52:40Z",
+      "label": "SonarCloud analysis",
+      "producer": "sonar",
+      "source": "sonar.json",
+      "status": "success"
+    },
+    {
+      "generatedAt": "2026-12-23T07:51:25Z",
+      "label": "CI image validation",
+      "producer": "ci-image",
+      "source": "ci-image.json",
+      "status": "success"
+    },
+    {
+      "generatedAt": "2026-12-23T07:53:15Z",
+      "label": "Required",
+      "producer": "required",
+      "source": "required.json",
+      "status": "success"
+    }
+  ],
+  "reportingStatus": "complete",
+  "run": {
+    "candidate": {
+      "baseRef": "main",
+      "baseSha": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+      "pullRequest": 343,
+      "ref": "nx-cloud-setup",
+      "sha": "2116b7dfd4fd3a41700938629fa3d714d649aabe"
+    },
+    "event": "pull_request",
+    "repository": "peterjokumsen/memorywell",
+    "runAttempt": 1,
+    "runId": 51279026798,
+    "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798",
+    "workflow": "ci"
+  },
+  "schemaVersion": 1,
+  "scope": {
+    "base": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+    "cumulativeBase": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+    "head": "2116b7dfd4fd3a41700938629fa3d714d649aabe",
+    "incrementalBase": "e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3",
+    "mode": "affected",
+    "reason": "pr-cumulative",
+    "validationMode": "affected",
+    "validationReason": "pr-cumulative"
+  },
+  "status": "success",
+  "timings": {
+    "completedJobSeconds": 1011.0,
+    "elapsedSeconds": 496.0,
+    "jobs": [
+      {
+        "completedAt": "2026-12-23T07:46:47Z",
+        "conclusion": "success",
+        "durationSeconds": 107.0,
+        "id": 158401862208,
+        "name": "E2E (BFF)",
+        "startedAt": "2026-12-23T07:45:00Z",
+        "status": "completed",
+        "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862208"
+      },
+      {
+        "completedAt": "2026-12-23T07:50:56Z",
+        "conclusion": "success",
+        "durationSeconds": 356.0,
+        "id": 158401862453,
+        "name": "E2E (web)",
+        "startedAt": "2026-12-23T07:45:00Z",
+        "status": "completed",
+        "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862453"
+      },
+      {
+        "completedAt": "2026-12-23T07:50:02Z",
+        "conclusion": "success",
+        "durationSeconds": 301.0,
+        "id": 158401862566,
+        "name": "Validate workspace",
+        "startedAt": "2026-12-23T07:45:01Z",
+        "status": "completed",
+        "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862566"
+      },
+      {
+        "completedAt": "2026-12-23T07:52:38Z",
+        "conclusion": "success",
+        "durationSeconds": 141.0,
+        "id": 158404774535,
+        "name": "SonarCloud analysis",
+        "startedAt": "2026-12-23T07:50:17Z",
+        "status": "completed",
+        "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774535"
+      },
+      {
+        "completedAt": "2026-12-23T07:51:23Z",
+        "conclusion": "success",
+        "durationSeconds": 73.0,
+        "id": 158404774939,
+        "name": "Workspace image / Validate workspace image",
+        "startedAt": "2026-12-23T07:50:10Z",
+        "status": "completed",
+        "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774939"
+      },
+      {
+        "completedAt": "2026-12-23T07:53:16Z",
+        "conclusion": "success",
+        "durationSeconds": 33.0,
+        "id": 158406242379,
+        "name": "Required",
+        "startedAt": "2026-12-23T07:52:43Z",
+        "status": "completed",
+        "url": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158406242379"
+      }
+    ],
+    "now": "2026-12-23T07:53:16Z",
+    "reason": null,
+    "scope": "elapsed through report generation (not final workflow wall time)",
+    "source": "github-actions-api",
+    "status": "available"
+  }
+}

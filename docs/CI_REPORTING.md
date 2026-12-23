@@ -1,0 +1,194 @@
+# CI structured reports
+
+CI jobs write small, versioned JSON producer reports alongside the existing
+native checks, job logs and artifacts. The always-evaluated `Required` job
+validates them and writes one aggregated workflow report artifact for later
+rendering. Existing Markdown summaries, coverage/E2E/Playwright/Pages artifacts
+and the authoritative `Required` and `SonarCloud Code Analysis` gates are
+unchanged.
+
+## Contract v1
+
+Contract version: `schemaVersion: 1`.
+
+- **Producer report** (`kind: "ci-producer-report"`): written by `validate`,
+  `web-e2e`, `bff-e2e`, `sonar`, `ci-image` and `required` as artifact
+  `ci-report-<producer>` (file `<producer>.json`).
+- **Workflow report** (`kind: "ci-workflow-report"`): written by the `required`
+  job as artifact `ci-report-workflow` (`ci-report.json`). It validates and
+  aggregates compatible producer reports for the exact current
+  repository/run/attempt/candidate.
+
+Every report records `generatedAt`, run identity (`repository`, `workflow`,
+`runId`, `runAttempt`, `event`, `url`), candidate identity (`sha`, `ref`,
+`baseRef`, `baseSha`, `pullRequest`) and scope (`mode`, `reason`,
+`validationMode`, `validationReason`, bases and head). Producer reports also
+record:
+
+- `status`: `success`, `failure`, `cancelled`, `skipped`, `not-run`,
+  `not-applicable`, `blocked`, `unavailable` or `unknown`.
+- `checks`: each check `id`, `label`, `required`, `status`,
+  `durationSeconds` (when available) and `reason`. Expected skips such as the
+  Bicep cache hit are `not-applicable` with an explicit reason; missing or
+  unavailable evidence is `unknown`/`unavailable`, never `success`.
+- Owned `evidence` sections:
+  - `validate`: `nx` (execution mode/reason, Cloud state, invocations/tasks,
+    aggregate cache metrics, resource usage and credits) and `coverage`
+    (verification result and per-platform groups).
+  - `web-e2e`: `tests` (JUnit XML counts) and `visual` (capture, baseline,
+    provenance and comparison evidence).
+  - `bff-e2e`: `tests`.
+  - `sonar`: exact analysis metadata and quality-gate outcome from
+    `ci verify-sonar-gate --report .sonarqube/sonar-verify.json`.
+  - `ci-image`: applicability decision, matched inputs, build/smoke outcome,
+    candidate reference and image ID when available.
+  - `required`: authoritative dependency gate results.
+- `links`: only `http(s)` links with `run`, `job`, `artifact`, `cloud`,
+  `report`, `docs`, `check` or `pages` kinds.
+- `diagnostics`: bounded, sanitized `error`/`warning`/`info` entries.
+- `provenance`: producer/job/collector metadata, including `fixture: true` for
+  checked-in regression fixtures.
+
+Arrays, strings and diagnostic excerpts are bounded. Secret/token patterns
+and private keys are redacted before writing; raw Nx output is never embedded
+in report artifacts.
+
+## Nx tasks and cache metrics
+
+Structured Nx data comes from Nx's own machine-readable outputs for the
+installed Nx version, not from rendered Markdown:
+
+- `NX_PROFILE=ci-reports/nx-profile.json` (Chrome trace task timings/statuses)
+- Nx's `run.json` (`nx-run.json`, copied from Nx's cache directory after the
+  unified invocation), which distinguishes remote/local cache hits and misses.
+- `nx.json` `targetDefaults` and project configs for cacheability.
+
+Each invocation records task `id`, `project`, `target`, `status`, `cache`
+(`local-hit`, `remote-hit`, `miss`, `non-cacheable`, `none` or `unknown`),
+`cacheable`, duration (when available) and hash. Invocation summaries and the
+workflow aggregate count:
+
+- `total`, `passed`, `failed`, `skipped`, `cancelled`, `unknown`
+- `localCacheHits`, `remoteCacheHits`, `cacheMisses`, `nonCacheable`,
+  `unknownCache`
+- `cacheableObserved` = `localCacheHits + remoteCacheHits + cacheMisses`
+- `cacheHitRatePercent` = hits / `cacheableObserved` × 100, or `null` when
+  there are no cacheable observed tasks.
+
+Non-cacheable and unknown-cache tasks are excluded from the hit-rate
+denominator and counted separately; skipped/cancelled tasks are not cache
+hits. The Nx CLI's displayed "cache hit percentage" may use a different
+denominator (for example all tasks including non-cacheable ones). Comparable
+invocation arrays are aggregated once per invocation ID; duplicate identical
+reports do not double-count, and conflicting duplicate IDs are flagged as
+incompatible data. A missing/unavailable invocation yields `null`, not zero.
+
+Nx Cloud state is explicit: `enabled`, `disabled` (`NX_NO_CLOUD=true`),
+`bypassed` (`--skip-nx-cache`), `auth-failed`, `quota-exhausted`, `outage`,
+`unavailable` (no token) or `unknown`. A Cloud failure never changes a task
+result or turns a failed task into success.
+
+## Non-distributed resource baseline
+
+Nx Cloud resource usage reports are enabled for both distributed and
+non-distributed runs in the owner-confirmed workspace settings (2026-12-23).
+`validate` sets `NX_CLOUD_METRICS_DIRECTORY=ci-reports/nx-metrics`; Nx Cloud
+writes raw process NDJSON there when collection is active in CI. The collector
+parses it locally (no new credentials or API calls) and records:
+
+- mode (`non-distributed` or `distributed`), source
+  `nx-cloud-local-metrics`, sample count, first/last timestamps and duration
+- tracked CPU as cores (raw CPU `100` = one fully used core, divided by 100)
+  with average and peak, plus per-group metrics
+- tracked RSS memory in MiB (bytes / 1,048,576) with average and peak
+- process groups by `groupId`/`groupType` (`Task`, `Batch`, `MainCLI`,
+  `Daemon`, unattributed). Batch tasks are not divided equally; command lines,
+  paths and other sensitive process metadata are never emitted.
+
+Missing, disabled, malformed or empty metrics are reported as `unavailable`
+or `invalid` with a reason. Resource metrics are optional and never fail an
+otherwise valid validation. Reports link to the Nx Cloud CIPE (`runUrl`) when
+captured; raw CPU/memory timelines remain in Nx Cloud.
+
+Credits are not exposed reliably to CI tokens: `credits.measured` stays
+`null`/`unavailable`. The report may include a clearly labelled `estimate`
+using the published BYO CI pricing snapshot (2026-12-23: 500 credits per CIPE
+plus 10 credits per non-distributed resource report on one machine, so 510 for
+one local run). Estimates exclude other runs, provisioning/idle/shutdown and
+unmeasured usage, and are never presented as billed amounts. The owner checks
+the actual balance in Nx Cloud; the dated snapshot (Hobby 50,000/month;
+1,500 consumed; 48,500 remaining at confirmation) is not a live balance and
+does not authorize paid upgrades.
+
+Owner handoff for the baseline: open the CIPE in Nx Cloud and verify the
+**Resource usage** view for a new non-distributed run; use the organization
+usage/billing view to compare credit consumption. Do not change plan, add-ons
+or other live settings from CI/repository code.
+
+## Test, coverage and visual evidence
+
+- Coverage JSON comes from `memwell summarize-coverage --json <path>` (the
+  existing Go Cobertura/Istanbul/LCOV parsers), including per-report and total
+  line/branch percentages, or `null` when unavailable. Go statement coverage
+  is captured from `go tool cover -func`. Mandatory output verification status
+  and messages are recorded separately; a no-project affected run is
+  `not-applicable`, not zero coverage.
+- E2E test counts come from Playwright JUnit XML. `empty` (zero tests),
+  `not-collected` (no report produced), `unavailable`/`invalid` and genuine
+  `passed`/`failed` results are distinct.
+- Screenshot evidence comes from the existing `report-metadata.json` and
+  `results.json` plus baseline selection outputs. Baseline status is `valid`,
+  `awaiting-baseline`, `unavailable`, `incompatible`, `invalid` or `unknown`.
+  A baseline reported `available` without run/commit provenance is `invalid`.
+  Comparison counts are only present when baseline is `valid`, comparison is
+  `compared` with `complete: true`, and results are valid; otherwise counts are
+  `null` and a reason is recorded. Missing baselines are informational and do
+  not fail the build. Current-run, baseline-run and comparison provenance are
+  preserved; PR #225's verification is unchanged.
+
+## Aggregation, reruns and missing data
+
+`required` downloads `ci-report-*` artifacts, writes its own report, and runs:
+
+```sh
+./tools/shims/ci report collect validate --output ci-reports/validate.json
+./tools/shims/ci report aggregate \
+  --input-dir ci-reports/artifacts \
+  --report ci-reports/required.json \
+  --output ci-reports/ci-report.json \
+  --repository "$GITHUB_REPOSITORY" \
+  --run-id "$GITHUB_RUN_ID" \
+  --run-attempt "$GITHUB_RUN_ATTEMPT" \
+  --candidate-sha "$CANDIDATE_SHA" \
+  --fetch-run-timings
+./tools/shims/ci report validate --report ci-reports/ci-report.json
+```
+
+The aggregator checks repository, run ID, run attempt and candidate SHA.
+Malformed, duplicate, stale or mismatched producer reports are rejected into
+`invalidProducers` with `diagnostics`; missing reports are listed in
+`missingProducers`. `reportingStatus` is `complete`, `partial` or `invalid`.
+The aggregated `status` mirrors the authoritative `Required` gate; missing
+evidence never fabricates success. On partial GitHub reruns, only reports
+matching the current run attempt/candidate are accepted.
+
+When requested, `--fetch-run-timings` uses the existing read-only GitHub token
+with `actions: read` to capture job URLs/durations and elapsed time through
+report generation (not final workflow wall time). If the API is unavailable or
+unauthorized, `timings.status` is `unavailable` with a reason and reporting
+continues. `required` failures are never hidden by reporting errors.
+
+## Commands and fixtures
+
+- `./tools/shims/ci report collect <producer> --report-dir ci-reports --output <file>`
+- `./tools/shims/ci report validate --report <file>`
+- `./tools/shims/ci report aggregate ...`
+- Contract/regression fixtures: `tools/ci-cli/tests/fixtures/reports/`
+  (`reference-51279026798` captures the reference run's task/cache list,
+  coverage totals, visual provenance/counts, exact Sonar analysis, image
+  validation and gate evidence; `failure-image-sonar-green` proves a green
+  Sonar result cannot mask a failing image validation).
+- Tests: `pnpm exec nx run ci-cli:test` and `test:coverage`.
+
+The consolidated failure-first dashboard is introduced by the dashboard PR in
+the #349 stack; this contract keeps existing per-job summaries until then.
