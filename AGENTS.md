@@ -97,6 +97,36 @@ without its conversation history.
   `backends/*`, `tools/*`, `infra/`, `scripts/` (Cosmos emulator launcher),
   `bruno/`. See `docs/ARCHITECTURE.md` for details.
 
+## Maintainability & Cognitive Complexity
+
+Treat automation, CI utilities, CLI scripts and infrastructure tooling as
+production code, regardless of language. Apply these guidelines to new and
+changed functions during implementation, not only after a Sonar failure.
+
+- Target cognitive complexity of 8 or less per function; never exceed the
+  configured Sonar threshold (historically 15 for Python S3776). Prefer at
+  most two levels of control-flow nesting. Review functions exceeding roughly
+  30 executable lines for decomposition. These are design heuristics, not
+  reasons to fragment cohesive logic or obscure the control flow.
+- Give functions and modules one clear responsibility; separate orchestration,
+  validation, decisions, I/O, error handling and presentation where useful.
+  Prefer guard clauses/early returns, named predicates for complex conditions
+  and declarative mappings or dispatch when clearer than branching. Reuse
+  existing helpers; avoid speculative abstractions or metric-only extraction.
+- **Python:** Keep CLI entry points thin; place reusable logic in the owning
+  project's modules per Script Ownership & CI Integration below. Type function
+  parameters and return values; prefer typed data structures over loosely
+  structured dictionaries when appropriate. Isolate subprocess, Azure,
+  network and filesystem interactions from independently testable decision
+  logic; preserve behavior, error/exit contracts and useful diagnostics.
+- Before opening or updating a PR, review added/changed functions against
+  these budgets and run the owning project's configured Nx lint, complexity
+  and test checks where available. Fix violations at the root cause and report
+  checks that could not be performed. Cyclomatic complexity and local
+  cognitive-complexity estimates are not equivalent to Sonar S3776; the
+  configured Sonar gate remains authoritative. Never suppress rules, relax
+  thresholds, exclude files or reduce coverage to obtain a green gate.
+
 ## Script Ownership & CI Integration
 
 - Every reusable script must have an identifiable owning Nx project. Colocate
