@@ -40,7 +40,7 @@ defaults:
 
 jobs:
   validate:
-    name: Validate workspace
+    name: Validate Nx workspace
     runs-on: ubuntu-latest
     container:
       image: ${{ vars.WORKSPACE_IMAGE }}
@@ -48,11 +48,6 @@ jobs:
     environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
     permissions:
       contents: read
-    outputs:
-      scope_mode: ${{ steps.scope.outputs.mode }}
-      validation_mode: ${{ steps.scope.outputs.validation_mode }}
-      scope_base: ${{ steps.scope.outputs.base }}
-      scope_head: ${{ steps.scope.outputs.head }}
     env:
       # Trusted protected main writes the shared Nx Cloud cache; PR/merge-group
       # runs only ever receive the read-only token. Forks get no token at all.
@@ -813,14 +808,10 @@ jobs:
             --metadata .sonarqube/report-task.txt \
             --timeout 600
 
-  workspace-image:
-    name: Workspace image
-    needs: [validate]
-    uses: ./.github/workflows/workspace-image-validate.yml
+  ci-image:
+    name: CI image validation
+    uses: ./.github/workflows/ci-image-validate.yml
     with:
-      scope-mode: ${{ needs.validate.outputs.scope_mode }}
-      scope-base: ${{ needs.validate.outputs.scope_base }}
-      scope-head: ${{ needs.validate.outputs.scope_head }}
       fresh-validation: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
 
   required:
@@ -829,7 +820,7 @@ jobs:
     container:
       image: ${{ vars.WORKSPACE_IMAGE }}
     timeout-minutes: 5
-    needs: [validate, web-e2e, bff-e2e, sonar, workspace-image]
+    needs: [validate, web-e2e, bff-e2e, sonar, ci-image]
     if: always()
     permissions:
       contents: read
@@ -841,7 +832,7 @@ jobs:
           WEB_E2E_RESULT: ${{ needs['web-e2e'].result }}
           BFF_E2E_RESULT: ${{ needs['bff-e2e'].result }}
           SONAR_RESULT: ${{ needs.sonar.result }}
-          WORKSPACE_IMAGE_RESULT: ${{ needs['workspace-image'].result }}
+          CI_IMAGE_RESULT: ${{ needs['ci-image'].result }}
           FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -873,10 +864,10 @@ jobs:
           check_job web-e2e "$WEB_E2E_RESULT"
           check_job bff-e2e "$BFF_E2E_RESULT"
           check_job sonar "$SONAR_RESULT"
-          check_job workspace-image "$WORKSPACE_IMAGE_RESULT"
+          check_job ci-image "$CI_IMAGE_RESULT"
           if [[ "$failed" == "true" ]]; then
             echo "- Aggregate result: **FAIL**" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "- Aggregate result: **PASS** (all required validation, E2E, Sonar exact-analysis and workspace-image checks succeeded)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Aggregate result: **PASS** (all required validation, E2E, Sonar exact-analysis and CI image checks succeeded)" >> "$GITHUB_STEP_SUMMARY"
           echo "Required CI gate passed."

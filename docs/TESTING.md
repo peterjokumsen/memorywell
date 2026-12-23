@@ -23,7 +23,7 @@ enabled, and manual dispatch:
 - separate web and BFF Playwright E2E jobs preserve reports, traces,
   structured results, screenshot baselines/comparison/provenance and artifact
   consumers
-- `workspace-image` validates the candidate CI image in the required graph
+- `ci-image` validates the candidate CI image in parallel in the required graph
   whenever its Docker/workflow inputs changed (or scope is unknown/full) and
   records an explicit successful no-op otherwise; trusted `main` still
   publishes separately with smoke-before-publish and retries

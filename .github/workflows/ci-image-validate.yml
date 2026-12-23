@@ -1,26 +1,11 @@
-name: workspace-image-validate
+name: ci-image-validate
 
-# Read-only candidate validation for the prebuilt CI workspace image, called
+# Read-only candidate validation for the prebuilt CI toolchain image, called
 # from the required ci workflow. Trusted publishing lives only in
 # workspace-image.yml on main push/manual dispatch.
 on:
   workflow_call:
     inputs:
-      scope-mode:
-        description: Cumulative scope mode (affected or full) for image applicability
-        required: false
-        type: string
-        default: ''
-      scope-base:
-        description: Resolved scope base commit for image applicability
-        required: false
-        type: string
-        default: ''
-      scope-head:
-        description: Resolved scope head commit for image applicability
-        required: false
-        type: string
-        default: ''
       fresh-validation:
         description: Bypass Docker build cache for one diagnostic run
         required: false
@@ -28,7 +13,7 @@ on:
         default: false
 
 concurrency:
-  group: workspace-image-validate-${{ github.ref }}
+  group: ci-image-validate-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -36,7 +21,7 @@ permissions:
 
 jobs:
   validate:
-    name: Validate workspace image
+    name: Validate CI image
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -49,29 +34,21 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Resolve workspace image applicability
+      - name: Resolve image applicability
         id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          INPUT_SCOPE_MODE: ${{ inputs['scope-mode'] }}
-          INPUT_SCOPE_BASE: ${{ inputs['scope-base'] }}
-          INPUT_SCOPE_HEAD: ${{ inputs['scope-head'] }}
         run: |
           set -euo pipefail
-          scope_mode="$INPUT_SCOPE_MODE"
-          scope_base="$INPUT_SCOPE_BASE"
-          scope_head="$INPUT_SCOPE_HEAD"
-          if [[ -z "$scope_mode" ]]; then
-            resolved="$(./tools/shims/ci_resolve-scope \
-              --event-name "$EVENT_NAME" \
-              --base-sha "$BASE_SHA" \
-              --head-sha "$HEAD_SHA")"
-            scope_mode="$(printf '%s\n' "$resolved" | sed -n 's/^mode=//p')"
-            scope_base="$(printf '%s\n' "$resolved" | sed -n 's/^base=//p')"
-            scope_head="$(printf '%s\n' "$resolved" | sed -n 's/^head=//p')"
-          fi
+          resolved="$(./tools/shims/ci_resolve-scope \
+            --event-name "$EVENT_NAME" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA")"
+          scope_mode="$(printf '%s\n' "$resolved" | sed -n 's/^mode=//p')"
+          scope_base="$(printf '%s\n' "$resolved" | sed -n 's/^base=//p')"
+          scope_head="$(printf '%s\n' "$resolved" | sed -n 's/^head=//p')"
           image_scope="$(./tools/shims/ci_image-scope \
             --scope-mode "$scope_mode" \
             --scope-base "$scope_base" \
@@ -80,15 +57,15 @@ jobs:
           mode="$(printf '%s\n' "$image_scope" | sed -n 's/^mode=//p')"
           reason="$(printf '%s\n' "$image_scope" | sed -n 's/^reason=//p')"
           matched="$(printf '%s\n' "$image_scope" | sed -n 's/^matched=//p')"
-          echo "Workspace image scope: mode=${mode} reason=${reason} scope_mode=${scope_mode} base=${scope_base:-n/a} head=${scope_head:-n/a} matched=${matched:-none}"
+          echo "CI image scope: mode=${mode} reason=${reason} scope_mode=${scope_mode} base=${scope_base:-n/a} head=${scope_head:-n/a} matched=${matched:-none}"
           {
-            echo "### Workspace image validation"
+            echo "### CI image validation"
             echo "- Decision: **${mode}** (${reason})"
             echo "- Scope: ${scope_mode} base=\`${scope_base:-n/a}\` head=\`${scope_head:-n/a}\`"
             echo "- Matched image inputs: ${matched:-none}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build and smoke-test candidate workspace image
+      - name: Build and smoke-test candidate CI image
         if: steps.scope.outputs.mode == 'build'
         uses: ./.github/actions/build-workspace-image
         with:
@@ -98,8 +75,8 @@ jobs:
             type=gha,scope=workspace-image-pr-${{ github.event.pull_request.number || github.run_id }}
           cache-to: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && inputs['fresh-validation'] != true && format('type=gha,scope=workspace-image-pr-{0},mode=max', github.event.pull_request.number) || '' }}
 
-      - name: Record explicit workspace image no-op
+      - name: Record explicit CI image no-op
         if: steps.scope.outputs.mode != 'build'
         run: |
           set -euo pipefail
-          echo "Workspace image unchanged by the verified scope; explicit successful no-op." >> "$GITHUB_STEP_SUMMARY"
+          echo "CI image unchanged by the verified scope; explicit successful no-op." >> "$GITHUB_STEP_SUMMARY"

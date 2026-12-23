@@ -29,10 +29,12 @@ keep using `actions/setup-java`.
 
 ## Triggers, candidate validation and publishing
 
-`.github/workflows/workspace-image-validate.yml` is a read-only reusable
-workflow called by `.github/workflows/ci.yml`; `.github/workflows/workspace-image.yml`
-is the separate trusted workflow that runs on pushes to `main` touching image
-inputs or manual `workflow_dispatch`:
+`.github/workflows/ci-image-validate.yml` is a read-only reusable
+workflow called by `.github/workflows/ci.yml` as the independent `ci-image`
+job (it resolves its own scope and does not wait for Nx workspace
+validation); `.github/workflows/workspace-image.yml` is the separate trusted
+workflow that runs on pushes to `main` touching image inputs or manual
+`workflow_dispatch`:
 
 - **Pull requests:** the required `ci` workflow calls the reusable validate job
   on every supported PR. The shared Python image-scope check
@@ -41,7 +43,7 @@ inputs or manual `workflow_dispatch`:
   - rebuild when `.github/docker/workspace/**`,
     `.github/actions/build-workspace-image/**`,
     `.github/workflows/workspace-image.yml`,
-    `.github/workflows/workspace-image-validate.yml` or
+    `.github/workflows/ci-image-validate.yml` or
     `.github/workflows/ci.yml` changed;
   - explicit successful no-op when the cumulative range is known and none of
     those inputs changed;

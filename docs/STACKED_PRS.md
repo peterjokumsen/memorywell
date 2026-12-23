@@ -147,8 +147,8 @@ without additional workflows, secrets or GitHub Apps.
 (`github.event.pull_request.head.sha`), not the synthetic merge commit. The
 consolidated `validate` job resolves its range once through
 `./tools/shims/ci_resolve-scope`; the web and BFF E2E jobs use the same
-resolver via `.github/actions/nx-affected`, and the reusable workspace-image
-validate job consumes the already-resolved scope:
+resolver via `.github/actions/nx-affected`; the independent reusable CI image
+validation workflow resolves its own scope in parallel with Nx validation:
 
 - **Incremental range:** merge-base of the immediate PR base (`base.sha`) and
   the candidate head.
@@ -162,7 +162,7 @@ validate job consumes the already-resolved scope:
   merge-base, jobs run every project with `run-many` instead of skipping work.
   Pushes to `main` and manual dispatches also run the full Nx test/coverage
   suite and relevant full E2E suites regardless of the changed-file range, while
-  workspace-image applicability still uses the verified changed-file range
+  CI image applicability still uses the verified changed-file range
   (with full fallback).
 
 The consolidated validation job runs the unified Nx graph
@@ -312,7 +312,7 @@ Checked on 2026-12-22 via the GitHub API before the #344 migration:
   candidate before merging stacked PRs (agents never merge).
 - The `ci` workflow's `Required` job is the complete merge-gate aggregate. It
   uses explicit `needs`, `if: always()` and a fail-closed result check over
-  `validate`, `web-e2e`, `bff-e2e`, `sonar` and `workspace-image`; no missing,
+  `validate`, `web-e2e`, `bff-e2e`, `sonar` and `ci-image`; no missing,
   failed, cancelled, skipped or indeterminate dependency produces green. It
   is always present on every supported PR (including docs-only/no-affected,
   stacked child, edited/retargeted/reopened/synchronize) and on `merge_group`

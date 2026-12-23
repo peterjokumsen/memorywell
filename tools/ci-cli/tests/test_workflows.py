@@ -24,12 +24,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(
             sorted(path.name for path in WORKFLOWS.glob("*.yml")),
             [
+                "ci-image-validate.yml",
                 "ci.yml",
                 "nightly-web-screenshots.yml",
                 "publish-pr-screenshot-report.yml",
                 "release.yml",
                 "teardown.yml",
-                "workspace-image-validate.yml",
                 "workspace-image.yml",
             ],
         )
@@ -64,13 +64,13 @@ class WorkflowContractTests(unittest.TestCase):
             NX_ACTION,
             WORKFLOWS / "release.yml",
             WORKFLOWS / "workspace-image.yml",
-            WORKFLOWS / "workspace-image-validate.yml",
+            WORKFLOWS / "ci-image-validate.yml",
         ]:
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(".github/scripts", text)
         ci_text = CI.read_text(encoding="utf-8")
         self.assertIn("./tools/shims/ci_resolve-scope", ci_text)
-        self.assertIn("./tools/shims/ci_image-scope", (WORKFLOWS / "workspace-image-validate.yml").read_text(encoding="utf-8"))
+        self.assertIn("./tools/shims/ci_image-scope", (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_verify-sonar-gate", ci_text)
         self.assertIn("coverage==7.18.0", ci_text)
         self.assertIn("./tools/shims/ci_resolve-scope", NX_ACTION.read_text(encoding="utf-8"))
@@ -89,7 +89,7 @@ class WorkflowContractTests(unittest.TestCase):
         required_block = ci_text.split("\n  required:\n", 1)[1]
         self.assertIn("name: Required", required_block)
         self.assertIn("if: always()", required_block)
-        for dependency in ["validate", "web-e2e", "bff-e2e", "sonar", "workspace-image"]:
+        for dependency in ["validate", "web-e2e", "bff-e2e", "sonar", "ci-image"]:
             self.assertIn(dependency, required_block.split("steps:", 1)[0])
         self.assertIn("SonarCloud is unavailable for fork pull requests", required_block)
         self.assertIn("NX_CLOUD_READ_TOKEN", ci_text)
@@ -105,7 +105,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_workspace_image_candidate_validation_and_trusted_publish(self):
         image_text = (WORKFLOWS / "workspace-image.yml").read_text(encoding="utf-8")
-        validate_text = (WORKFLOWS / "workspace-image-validate.yml").read_text(encoding="utf-8")
+        validate_text = (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8")
         ci_text = CI.read_text(encoding="utf-8")
         action_text = (
             ROOT / ".github" / "actions" / "build-workspace-image" / "action.yml"
@@ -115,7 +115,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("workflow_call:", validate_text)
         self.assertNotIn("packages: write", validate_text)
         self.assertNotIn("RELEASE_APP", validate_text)
-        self.assertIn("uses: ./.github/workflows/workspace-image-validate.yml", ci_text)
+        self.assertIn("uses: ./.github/workflows/ci-image-validate.yml", ci_text)
+        ci_image_job = ci_text.split("\n  ci-image:\n", 1)[1].split("\n  required:\n", 1)[0]
+        self.assertNotIn("needs:", ci_image_job)
+        self.assertNotIn("scope-mode:", ci_image_job)
         self.assertIn("uses: ./.github/actions/build-workspace-image", validate_text)
         self.assertIn("uses: ./.github/actions/build-workspace-image", image_text)
         self.assertIn("push: false", action_text)
@@ -126,7 +129,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("packages: write", image_text)
         self.assertIn("push_with_retry", image_text)
         self.assertIn("gh variable set WORKSPACE_IMAGE", image_text)
-        self.assertIn("Record explicit workspace image no-op", validate_text)
+        self.assertIn("Record explicit CI image no-op", validate_text)
 
     def test_all_workflow_actions_are_pinned(self):
         for path in WORKFLOWS.glob("*.yml"):

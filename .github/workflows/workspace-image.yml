@@ -2,7 +2,7 @@ name: workspace-image
 
 # Builds, smoke-tests and publishes the prebuilt CI workspace container from
 # trusted main pushes or manual dispatches. Pull requests validate the
-# candidate image read-only via workspace-image-validate.yml called from ci.yml;
+# candidate image read-only via ci-image-validate.yml called from ci.yml;
 # both paths share the same build/smoke composite action.
 on:
   push:

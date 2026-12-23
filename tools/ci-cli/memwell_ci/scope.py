@@ -23,7 +23,7 @@ IMAGE_INPUT_PATHS = (
 )
 IMAGE_INPUT_FILES = (
     ".github/workflows/workspace-image.yml",
-    ".github/workflows/workspace-image-validate.yml",
+    ".github/workflows/ci-image-validate.yml",
     ".github/workflows/ci.yml",
 )
 
