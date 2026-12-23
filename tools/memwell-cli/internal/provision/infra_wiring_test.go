@@ -66,7 +66,7 @@ func TestEventGridUsesDirectManagedIdentityStorageQueues(t *testing.T) {
 		"deadLetterWithResourceIdentity",
 		"endpointType: 'StorageBlob'",
 		"blobContainerName: deadLetterStorage.containerName",
-		"c6a89b2d-59bc-44d0-9896-0f6e12d7b80d",
+		"c6a89b2d-59bc-44d0-9896-0f6e12d7b80a",
 		"ba92f5b4-2d11-453d-a403-e96b0029c9fe",
 		"d5a91429-5739-47e2-a06b-3470a27159e7",
 		"maxDeliveryAttempts: 30",

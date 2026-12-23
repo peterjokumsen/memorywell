@@ -95,7 +95,7 @@ var routes routeDetails[] = [
 // dead-letter writer. The Event Grid domain system-assigned identity delivers
 // directly to Storage Queues without webhook endpoints or Function keys.
 var eventGridDataSenderRoleId = 'd5a91429-5739-47e2-a06b-3470a27159e7'
-var storageQueueDataMessageSenderRoleId = 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80d'
+var storageQueueDataMessageSenderRoleId = 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80a'
 var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 
 var resolvedStorageAccountName = empty(storageAccountName) ? last(split(storageAccountId, '/')) : storageAccountName
