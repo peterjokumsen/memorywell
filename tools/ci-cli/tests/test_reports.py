@@ -952,7 +952,7 @@ class AggregationTests(unittest.TestCase):
         self.assertEqual(aggregate["timings"]["status"], "unavailable")
         self.assertEqual(
             aggregate["missingProducers"],
-            ["validate", "web-e2e", "bff-e2e", "sonar", "ci-image", "required"],
+            ["validate", "web-e2e", "bff-e2e", "sonar", "required"],
         )
 
     def _aggregate_nx_case(

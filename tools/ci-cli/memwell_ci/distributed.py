@@ -292,8 +292,6 @@ def _start_workers(
 ) -> CommandResult:
     child_env = {key: value for key, value in env.items() if key != "NX_NO_CLOUD"}
     command = ["pnpm", "exec", "nx-cloud", "start-workers", "--workers", template]
-    if env.get("WORKSPACE_IMAGE"):
-        command.extend(["--forward-vars", "WORKSPACE_IMAGE"])
     result = runner(command, child_env, root)
     if result.output:
         _emit(result.output)
@@ -465,15 +463,12 @@ class _NxValidateRun:
         self.meta["workers"]["cleanupSucceeded"] = result.returncode == 0
 
     def _start_workers_attempt(self) -> CommandResult:
-        forwarded = ""
-        if self.env.get("WORKSPACE_IMAGE"):
-            forwarded = " --forward-vars WORKSPACE_IMAGE"
         started = self.now()
         result = _start_workers(self.root, self.env, self.worker_template, self.runner)
         self._record_attempt(
             "worker-start",
             "start-workers",
-            "pnpm exec nx-cloud start-workers --workers " + self.worker_template + forwarded,
+            "pnpm exec nx-cloud start-workers --workers " + self.worker_template,
             started,
             self.now(),
             result.returncode,

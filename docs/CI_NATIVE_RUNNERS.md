@@ -1,11 +1,12 @@
 # Native CI runners and pinned toolchains
 
-GitHub-hosted `ubuntu-24.04` runners execute the core CI jobs directly:
-`validate`, `web-e2e`, `bff-e2e`, `sonar` and the lightweight `Required`
-aggregate gate. These jobs do not pull the prebuilt workspace container.
-The remaining release, teardown, nightly screenshot, PR screenshot-report and
-workspace-image consumers stay on the existing image until their migration is
-validated; see [`CI_WORKSPACE_IMAGE.md`](CI_WORKSPACE_IMAGE.md).
+All CI workflows (`ci.yml`, `release.yml`, `teardown.yml`,
+`nightly-web-screenshots.yml`, `publish-pr-screenshot-report.yml`) execute
+directly on pinned `ubuntu-24.04` runners. The former universal workspace
+container and image validation/publish workflows were retired after parity
+validation; see [`CI_WORKSPACE_IMAGE.md`](CI_WORKSPACE_IMAGE.md) for the
+owner-only cleanup/rollback record. The `Required` aggregate job is a
+lightweight native gate job.
 
 ## Pinned versions and ownership
 
@@ -28,7 +29,8 @@ truth for native CI tools:
 - `functions-version`: Azure Functions Core Tools 4.16.1 (installed only for
   `bff-e2e`, whose Playwright `webServer` runs
   `func start --port 7071 --dotnet-isolated`; other jobs do not install it)
-- `java-version`: JDK 21 (Zulu via `actions/setup-java`)
+- `java-version`: JDK 21 (prefer runner `JAVA_HOME_21_X64`, fallback Zulu via
+  `actions/setup-java`)
 - `sonarscanner-version`: `dotnet-sonarscanner` 12.2.0
 
 `.github/actions/setup-native-toolchain/action.yml` installs only missing or
@@ -49,20 +51,25 @@ required them; the action does not install Azure CLI or browsers globally.
 
 ## Job matrix
 
-| Job        | Native tools                                                                                            | Removed container-only work  |
-| ---------- | ------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `validate` | Node/pnpm + frozen install, .NET restore, Go, Python + pre-commit + coverage, Bicep                     | Universal toolchain image    |
-| `web-e2e`  | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies | Universal toolchain image    |
-| `bff-e2e`  | Node/pnpm + frozen install, .NET restore, Go (Nx graph)                                                 | Universal toolchain image    |
-| `sonar`    | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                  | Node/pnpm not needed         |
-| `Required` | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                 | Container init (~83% of job) |
+| Job               | Native tools                                                                                              | Removed container-only work  |
+| ----------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `validate`        | Node/pnpm + frozen install, .NET restore, Go, Python + pre-commit + coverage, Bicep                       | Universal toolchain image    |
+| `web-e2e`         | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies   | Universal toolchain image    |
+| `bff-e2e`         | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start` | Universal toolchain image    |
+| `sonar`           | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                    | Node/pnpm not needed         |
+| `release`         | Node/pnpm + frozen install, .NET SDK for Nx graph, Go, Python where the release CLI runs                  | Universal toolchain image    |
+| `release` cleanup | Preinstalled `gh` and a GitHub App token only                                                             | All language toolchains      |
+| `teardown`        | Go for the CLI, preinstalled `az` and standard runner tools                                               | Node/.NET/Python image       |
+| `nightly`/reports | Node/pnpm + frozen install, Go; Playwright only for nightly capture; `NX_DOTNET_DISABLE=true`             | .NET/unused tools and image  |
+| `Required`        | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                   | Container init (~83% of job) |
 
 Playwright browsers and Playwright versioned cache keys are handled only by
 jobs that run browser tests. `validate` and `sonar` keep their separate
 boundaries: `sonar` still runs the instrumented build, scanner `begin`/`end`
 lifecycle and exact-candidate quality-gate verification. Coverage artifacts,
 structured `ci-report-*` JSON, `Required` aggregation and the exact
-`SonarCloud Code Analysis` gate remain unchanged.
+`SonarCloud Code Analysis` gate remain unchanged. The `ci-image` job was
+removed from the gate once no consumer required candidate image validation.
 
 ## Caches and trust
 
@@ -166,8 +173,8 @@ manifests are not global inputs, while transitive `^production` and target
 ## Regression tests
 
 `tools/ci-cli/tests/test_workflows.py` verifies runner pinning, absence of
-containers or `WORKSPACE_IMAGE` in core jobs, pinned setup actions, exact
-version files, per-job minimal tool requests, Required shallow checkout,
+containers or `WORKSPACE_IMAGE` in every CI workflow, pinned setup actions,
+exact version files, per-job minimal tool requests, Required shallow checkout,
 scope/preflight/no-op wiring, cache keys and the workflow/Sonar/coverage/report
 contract. `test_nx_inputs.py` asserts platform input boundaries and IDs,
 `test_preflight.py` covers graph summaries, filtering, temporary cleanup and

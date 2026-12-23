@@ -104,7 +104,7 @@ Target inputs include the project and dependency sources (via `default` and
 `^default`), `nx.json`, plugin source, Go validator source and go.mod/go.sum,
 plus a runtime `bicep --version` input so toolchain changes invalidate cache
 entries. Validation targets depend on `memwell-cli:build`. The executors
-require standalone `bicep >= 0.48.1` (workspace image pin `0.48.1`; newer is
+require standalone `bicep >= 0.48.1` (workspace toolchain pin `0.48.1`; newer is
 allowed with a warning and changes the runtime cache input), no `az` fallback,
 and fail with an actionable error when the CLI is missing, too old, or
 unparseable. Compilation and checks never write JSON beside Bicep sources or

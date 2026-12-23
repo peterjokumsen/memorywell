@@ -9,8 +9,7 @@ on:
     types: [completed]
 
 env:
-  # Keep the pnpm store at a stable path that actions/cache can restore inside
-  # the job container, independent of the runner's HOME override.
+  # Keep the pnpm store at a stable path shared by setup-native-toolchain.
   pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
 
 defaults:
@@ -25,9 +24,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion != 'cancelled' &&
       github.event.workflow_run.pull_requests[0].base.ref == 'main' }}
-    runs-on: ubuntu-latest
-    container:
-      image: ${{ vars.WORKSPACE_IMAGE }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     continue-on-error: true
     permissions:
@@ -37,6 +34,8 @@ jobs:
       id-token: write
       issues: write
       pull-requests: write
+    env:
+      NX_DOTNET_DISABLE: 'true'
     environment:
       name: github-pages
       url: ${{ format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
@@ -48,22 +47,12 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Restore pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Set up native screenshot report toolchain
+        uses: ./.github/actions/setup-native-toolchain
         with:
-          path: /home/runner/.local/share/pnpm/store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Restore Go caches
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+          node: 'true'
+          install-node-deps: 'true'
+          go: 'true'
 
       # github-pages environment cannot also load nx-cloud-read; setup skips
       # safely without a token and preserves the existing local Nx cache path.

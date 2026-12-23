@@ -3,16 +3,12 @@
 # validation job. GitHub Actions remains the orchestrator; only the unified
 # cacheable `lint build format:check test:coverage` Nx graph is distributed when the
 # bounded `distribute-workers` pilot is explicitly enabled. E2E, SonarCloud,
-# workspace-image validation and privileged steps stay on GitHub Actions.
+# image publishing and privileged steps stay on GitHub Actions.
 launch-templates:
   memorywell-polyglot:
     resource-class: docker_linux_amd64/medium
     image: ubuntu24.04-node24.22-v3
     env:
-      # Forwarded with `nx-cloud start-workers --forward-vars WORKSPACE_IMAGE`
-      # so worker task environments share the coordinator workspace identity
-      # input used by nx.json sharedGlobals.
-      WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       DOTNET_NOLOGO: '1'
       NX_SKIP_ATOMIZER_VALIDATION: 'false'
@@ -23,22 +19,27 @@ launch-templates:
       - name: Install workspace toolchains
         script: |
           set -euo pipefail
-          DOCKERFILE=".github/docker/workspace/Dockerfile"
-          PNPM_VERSION="$(sed -n 's/^ARG PNPM_VERSION=//p' "$DOCKERFILE")"
-          PYTHON_VERSION="$(sed -n 's/^ARG PYTHON_VERSION=//p' "$DOCKERFILE")"
-          BICEP_VERSION="$(sed -n 's/^ARG BICEP_VERSION=//p' "$DOCKERFILE")"
-          GO_VERSION="$(sed -n 's/^FROM golang:\([0-9.]*\) AS go-toolchain$/\1/p' "$DOCKERFILE")"
-          : "${PNPM_VERSION:?PNPM_VERSION missing from Dockerfile}"
-          : "${PYTHON_VERSION:?PYTHON_VERSION missing from Dockerfile}"
-          : "${BICEP_VERSION:?BICEP_VERSION missing from Dockerfile}"
-          : "${GO_VERSION:?GO_VERSION missing from Dockerfile}"
+          NODE_MAJOR="$(tr -d '[:space:]' < .github/toolchains/node-version)"
+          PNPM_VERSION="$(tr -d '[:space:]' < .github/toolchains/pnpm-version)"
+          PYTHON_VERSION="$(tr -d '[:space:]' < .github/toolchains/python-version)"
+          BICEP_VERSION="$(tr -d '[:space:]' < .github/toolchains/bicep-version)"
+          GO_VERSION="$(tr -d '[:space:]' < .github/toolchains/go-version)"
+          DOTNET_CHANNEL="$(tr -d '[:space:]' < .github/toolchains/dotnet-version)"
+          DOTNET_CHANNEL="${DOTNET_CHANNEL%.*}"
+          : "${NODE_MAJOR:?node version missing}"
+          : "${PNPM_VERSION:?pnpm version missing}"
+          : "${PYTHON_VERSION:?python version missing}"
+          : "${BICEP_VERSION:?bicep version missing}"
+          : "${GO_VERSION:?go version missing}"
+          : "${DOTNET_CHANNEL:?dotnet channel missing}"
+          test "$(node -p 'process.versions.node.split(".")[0]')" = "${NODE_MAJOR}"
 
-          # pnpm pinned to the workspace image's exact version.
+          # pnpm pinned to the checked-out toolchain file.
           sudo npm install -g "pnpm@${PNPM_VERSION}" --ignore-scripts
           sudo node "$(npm root -g)/pnpm/install.js"
           pnpm --version
 
-          # Python 3.11 (same minor as the workspace image) and coverage tooling.
+          # Python pinned to the checked-out toolchain file and coverage tooling.
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends software-properties-common
           sudo add-apt-repository -y ppa:deadsnakes/ppa
@@ -49,34 +50,39 @@ launch-templates:
           ln -sf "/usr/bin/python${PYTHON_VERSION}" "$HOME/.local/bin/python3"
           ln -sf "/usr/bin/python${PYTHON_VERSION}" "$HOME/.local/bin/python"
           "python${PYTHON_VERSION}" -m ensurepip --upgrade >/dev/null 2>&1 || true
+          COVERAGE_VERSION="$(tr -d '[:space:]' < .github/toolchains/coverage-version)"
           "python${PYTHON_VERSION}" -m pip install --user --break-system-packages \
             --disable-pip-version-check --no-warn-script-location \
-            --only-binary=:all: 'coverage==7.18.0'
+            --only-binary=:all: "coverage==${COVERAGE_VERSION}"
 
-          # Exact Go toolchain version from the workspace image Dockerfile.
+          # Exact Go toolchain version from the checked-out toolchain file.
           GO_ROOT="$HOME/.local/go${GO_VERSION}"
           if [[ ! -x "${GO_ROOT}/bin/go" ]]; then
             mkdir -p "$(dirname "$GO_ROOT")"
-            curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tgz
+            curl -fsSL --retry 3 --retry-delay 2 "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tgz
             rm -rf "$GO_ROOT"
             mkdir -p "$GO_ROOT"
             tar -C "$GO_ROOT" --strip-components=1 -xzf /tmp/go.tgz
             rm -f /tmp/go.tgz
           fi
 
-          # .NET 10 SDK (same major as the workspace image; dotnet restore runs
+          # .NET SDK channel from the checked-out toolchain file (restore runs
           # in the next init step).
           if [[ ! -x "$HOME/.dotnet/dotnet" ]]; then
             curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-            bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+            bash /tmp/dotnet-install.sh --channel "${DOTNET_CHANNEL}" --install-dir "$HOME/.dotnet"
             rm -f /tmp/dotnet-install.sh
           fi
 
-          # Bicep pinned to the workspace image's version; inferred Bicep Nx targets use it.
+          # Bicep pinned to the checked-out toolchain version and checksum for
+          # inferred Bicep Nx targets.
           mkdir -p "$HOME/.local/bin"
+          BICEP_SHA="$(tr -d '[:space:]' < .github/toolchains/bicep-linux-x64.sha256)"
           if [[ ! -x "$HOME/.local/bin/bicep" ]]; then
-            curl -fsSL "https://github.com/Azure/bicep/releases/download/v${BICEP_VERSION}/bicep-linux-x64" \
+            curl -fsSL --retry 3 --retry-delay 2 \
+              "https://github.com/Azure/bicep/releases/download/v${BICEP_VERSION}/bicep-linux-x64" \
               -o "$HOME/.local/bin/bicep"
+            printf '%s  %s\n' "${BICEP_SHA}" "$HOME/.local/bin/bicep" | sha256sum -c -
             chmod +x "$HOME/.local/bin/bicep"
           fi
 

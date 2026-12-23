@@ -194,7 +194,6 @@ jobs:
             tools/shims/generate_env
             tools/shims/ci
             tools/shims/ci_resolve-scope
-            tools/shims/ci_image-scope
             tools/shims/ci_verify-sonar-gate
             tools/shims/ci_release
             tools/shims/ci_pr-watch
@@ -231,7 +230,7 @@ jobs:
             --base "$SCOPE_BASE" \
             --head "$SCOPE_HEAD" \
             --targets lint,build,format:check,test:coverage \
-            --parallel 2 \
+            --parallel 3 \
             --report-dir "$CI_REPORT_DIR" \
             --distribute "${NX_DISTRIBUTE_WORKERS:-false}" \
             --fresh "${FRESH_VALIDATION:-false}" \
@@ -1004,17 +1003,11 @@ jobs:
           if-no-files-found: error
           path: ci-reports/sonar.json
 
-  ci-image:
-    name: CI image validation
-    uses: ./.github/workflows/ci-image-validate.yml
-    with:
-      fresh-validation: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
-
   required:
     name: Required
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [validate, web-e2e, bff-e2e, sonar, ci-image]
+    needs: [validate, web-e2e, bff-e2e, sonar]
     if: always()
     permissions:
       contents: read
@@ -1053,7 +1046,6 @@ jobs:
           WEB_E2E_RESULT: ${{ needs['web-e2e'].result }}
           BFF_E2E_RESULT: ${{ needs['bff-e2e'].result }}
           SONAR_RESULT: ${{ needs.sonar.result }}
-          CI_IMAGE_RESULT: ${{ needs['ci-image'].result }}
           FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail
@@ -1073,7 +1065,6 @@ jobs:
           check_job web-e2e "$WEB_E2E_RESULT"
           check_job bff-e2e "$BFF_E2E_RESULT"
           check_job sonar "$SONAR_RESULT"
-          check_job ci-image "$CI_IMAGE_RESULT"
           if [[ "$failed" == "true" ]]; then
             exit 1
           fi
@@ -1105,7 +1096,6 @@ jobs:
           WEB_E2E_RESULT: ${{ needs['web-e2e'].result }}
           BFF_E2E_RESULT: ${{ needs['bff-e2e'].result }}
           SONAR_RESULT: ${{ needs.sonar.result }}
-          CI_IMAGE_RESULT: ${{ needs['ci-image'].result }}
           FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail

@@ -115,7 +115,7 @@ describe('Bicep version parsing', () => {
     const newer = checkBicepVersion('Bicep CLI version 0.49.0');
     expect(newer.ok).toBe(true);
     expect(newer.version).toBe('0.49.0');
-    expect(newer.warning).toContain('newer than the workspace image pin');
+    expect(newer.warning).toContain('newer than the workspace toolchain pin');
     const older = checkBicepVersion('Bicep CLI version 0.47.0');
     expect(older.ok).toBe(false);
     expect(older.error).toContain(`older than the required minimum ${MINIMUM_BICEP_VERSION}`);
@@ -172,7 +172,7 @@ describe('executeBicepTask', () => {
       return { code: 0, stdout: '', stderr: '' };
     });
     await expect(executeBicepTask('lint', context, deps)).resolves.toEqual({ success: true });
-    expect(warnings[0]).toContain('newer than the workspace image pin');
+    expect(warnings[0]).toContain('newer than the workspace toolchain pin');
   });
 
   it('fails fast for missing, unparseable, or older Bicep CLI before invoking Go', async () => {

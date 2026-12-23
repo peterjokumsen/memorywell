@@ -16,8 +16,10 @@ reports and artifacts.
 Contract version: `schemaVersion: 1`.
 
 - **Producer report** (`kind: "ci-producer-report"`): written by `validate`,
-  `web-e2e`, `bff-e2e`, `sonar`, `ci-image` and `required` as artifact
-  `ci-report-<producer>` (file `<producer>.json`).
+  `web-e2e`, `bff-e2e`, `sonar` and `required` as artifact
+  `ci-report-<producer>` (file `<producer>.json`). Historical `ci-image`
+  reports remain readable for archived runs/fixtures; current CI neither
+  produces nor requires them.
 - **Workflow report** (`kind: "ci-workflow-report"`): written by the `required`
   job as artifact `ci-report-workflow` (`ci-report.json` and rendered
   `ci-report.md`). It validates and aggregates compatible producer reports for
@@ -48,8 +50,9 @@ record:
   - `bff-e2e`: `tests`.
   - `sonar`: exact analysis metadata and quality-gate outcome from
     `ci verify-sonar-gate --report .sonarqube/sonar-verify.json`.
-  - `ci-image`: applicability decision, matched inputs, build/smoke outcome,
-    candidate reference and image ID when available.
+  - `ci-image` (legacy read-only compatibility): applicability decision,
+    matched inputs, build/smoke outcome, candidate reference and image ID when
+    available.
   - `required`: authoritative dependency gate results.
 - `links`: only `http(s)` links with `run`, `job`, `artifact`, `cloud`,
   `report`, `docs`, `check` or `pages` kinds.
@@ -199,6 +202,11 @@ or other live settings from CI/repository code.
   not fail the build. Current-run, baseline-run and comparison provenance are
   preserved; PR #225's verification is unchanged.
 
+Unaffected E2E preflight no-ops are reported through
+`E2E_NOT_APPLICABLE_REASON`: the required E2E check is `not-applicable`, the
+test record is `not-run` with that reason (never fabricated zero counts), and
+web visual evidence is `not-applicable` with no comparison counts.
+
 ## Aggregation, reruns and missing data
 
 `required` downloads `ci-report-*` artifacts, writes its own report, and runs:
@@ -246,8 +254,9 @@ continues. `required` failures are never hidden by reporting errors.
 - Contract/regression fixtures: `tools/ci-cli/tests/fixtures/reports/`
   (`reference-51279026798` captures the reference run's task/cache list,
   coverage totals, visual provenance/counts, exact Sonar analysis, image
-  validation and gate evidence; `failure-image-sonar-green` proves a green
-  Sonar result cannot mask a failing image validation) and
+  validation and gate evidence; the legacy `failure-image-sonar-green` fixture
+  proves historical green Sonar results cannot mask a failing mandatory report)
+  and
   `tools/ci-cli/tests/fixtures/dashboard/`.
 - Dashboard snapshots: `passing.md` is the single comprehensive golden
   dashboard snapshot. Other scenarios reuse the shared reference workflow
@@ -303,12 +312,13 @@ overrides the authoritative `Required` gate:
   local-fallback mode, worker template/counts/lifecycle, local-fallback reason,
   measured CPU/memory metrics or unavailable reason with the Nx Cloud resource
   link, and measured versus clearly labelled estimate credits.
-- **Tests, coverage, visual, Sonar and image evidence:** structured counts per
+- **Tests, coverage, visual and Sonar evidence** (plus legacy image evidence
+  when reading historical reports): structured counts per
   platform/producer including workspace test records, or explicit
-  unavailable/not-collected states without fabricated zero counts; coverage
-  totals and verification messages; valid baseline
+  unavailable/not-collected/not-applicable states without fabricated zero
+  counts; coverage totals and verification messages; valid baseline
   provenance or explicit unavailable/incomparable status with comparison counts
-  withheld; exact Sonar analysis/gate outcome; image applicability and result.
+  withheld; exact Sonar analysis/gate outcome.
 - **Drill-down:** compact direct-links bullets, diagnostic details and
   report/artifact names. Untrusted text is sanitized/redacted and escaped for
   Markdown/HTML, unsafe URLs are rendered as text, and output is bounded by
@@ -327,10 +337,10 @@ overrides the authoritative `Required` gate:
 
 - The `Required` dashboard is the only CI-workflow writer to
   `$GITHUB_STEP_SUMMARY`. Scope, coverage, E2E result, visual-diff, Sonar gate
-  and image scope/candidate steps keep structured JSON, native checks, logs
+  and candidate steps keep structured JSON, native checks, logs
   and artifacts but do not write competing panels. Standalone workflows
-  (`workspace-image`, `nightly-web-screenshots`,
-  `publish-pr-screenshot-report`, `teardown`) keep their own summaries because
+  (`nightly-web-screenshots`, `publish-pr-screenshot-report`, `teardown`,
+  `release`) keep their own summaries because
   they have no aggregated dashboard.
 - `dorny/test-reporter` (`v3.3.1`, pinned) runs with
   `use-actions-summary: 'false'` (no step-summary duplication),

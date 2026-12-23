@@ -167,7 +167,7 @@ changed functions during implementation, not only after a Sonar failure.
 - **CI CLI (`tools/ci-cli`):** `pnpm exec nx run ci-cli:test`,
   `pnpm exec nx run ci-cli:test:coverage`, `pnpm exec nx run ci-cli:lint`;
   workflow and PR validation helpers live here, not under `.github/scripts`;
-  use the shims `./tools/shims/ci_resolve-scope`, `./tools/shims/ci_image-scope`,
+  use the shims `./tools/shims/ci_resolve-scope`,
   `./tools/shims/ci verify-coverage`, `./tools/shims/ci_pr-watch --pr <n>`,
   `./tools/shims/ci_pr-diagnose --pr <n>`, and
   `./tools/shims/ci_attempts status|record --pr <n>`.
@@ -175,8 +175,8 @@ changed functions during implementation, not only after a Sonar failure.
   [`docs/CI_NATIVE_RUNNERS.md`](docs/CI_NATIVE_RUNNERS.md).
   CI requires the `Required` aggregate and `SonarCloud Code Analysis` checks to
   register and succeed on the latest candidate (including stack branches); see
-  `docs/STACKED_PRS.md` and `docs/CI_WORKSPACE_IMAGE.md` for cache, image and
-  owner ruleset rules.
+  `docs/STACKED_PRS.md`, `docs/CI_NATIVE_RUNNERS.md` and
+  `docs/CI_WORKSPACE_IMAGE.md` for cache, toolchain and owner ruleset rules.
 - **Bicep (`infra`):** `pnpm exec nx run infra:build`, `pnpm exec nx run infra:lint`, `pnpm exec nx run infra:format:check`, `pnpm exec nx run infra:format` (manifest/target/cache/dependency details in `docs/NX_WORKSPACE.md`)
 - **Infra, Shell & Docs:** `./tools/shims/validate bicep` (legacy), `./tools/shims/check logging`,
   `./tools/shims/cost`, `pnpm docs:dup`, `pre-commit run --all-files`
@@ -228,9 +228,10 @@ changed functions during implementation, not only after a Sonar failure.
   and hand over with evidence when exhausted. No additional AI API keys, GitHub Apps, secrets or
   remediation workflows are required or allowed. Preserve quality gates and
   human review/merge; see [`docs/REMEDIATION.md`](docs/REMEDIATION.md) and the
-  `agent-ci-validation` skill. Nx cache policy, candidate image validation and
-  owner ruleset steps are documented in [`docs/STACKED_PRS.md`](docs/STACKED_PRS.md)
-  and [`docs/CI_WORKSPACE_IMAGE.md`](docs/CI_WORKSPACE_IMAGE.md).
+  `agent-ci-validation` skill. Nx cache policy, candidate validation and
+  owner ruleset steps are documented in [`docs/STACKED_PRS.md`](docs/STACKED_PRS.md),
+  [`docs/CI_NATIVE_RUNNERS.md`](docs/CI_NATIVE_RUNNERS.md) and
+  [`docs/CI_WORKSPACE_IMAGE.md`](docs/CI_WORKSPACE_IMAGE.md).
 
 ## Sub-Agent Delegation (OpenCode)
 
