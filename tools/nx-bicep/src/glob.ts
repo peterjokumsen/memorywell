@@ -52,7 +52,8 @@ function expandBraces(pattern: string): string[] {
 
 function globToRegExpSource(pattern: string): string {
   let source = '';
-  for (let index = 0; index < pattern.length; index += 1) {
+  let index = 0;
+  while (index < pattern.length) {
     const char = pattern[index];
     if (char === '*') {
       index = appendStarSegment(pattern, index, (value) => {
@@ -60,11 +61,8 @@ function globToRegExpSource(pattern: string): string {
       });
       continue;
     }
-    if (char === '?') {
-      source += '[^/]';
-      continue;
-    }
-    source += escapeRegExp(char);
+    source += char === '?' ? '[^/]' : escapeRegExp(char);
+    index += 1;
   }
   return source;
 }
@@ -76,14 +74,14 @@ function appendStarSegment(
 ): number {
   if (pattern[index + 1] !== '*') {
     append('[^/]*');
-    return index;
+    return index + 1;
   }
   if (pattern[index + 2] === '/') {
     append('(?:.*/)?');
-    return index + 2;
+    return index + 3;
   }
   append('.*');
-  return index + 1;
+  return index + 2;
 }
 
 export function globToRegExp(pattern: string): RegExp {
