@@ -139,7 +139,7 @@ public sealed class ConsumerEventLedger(
         }
     }
 
-    private async Task<JObject> ReloadAsync(
+    private static async Task<JObject> ReloadAsync(
         IConditionalDocumentStore store,
         JObject observed,
         string consumer,
