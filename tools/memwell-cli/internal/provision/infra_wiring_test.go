@@ -26,46 +26,56 @@ func readRepoFile(t *testing.T, relative string) string {
 	return string(data)
 }
 
-func TestServiceBusRoleWiringCoversEveryConsumedSubscription(t *testing.T) {
-	functions := readRepoFile(t, "infra/functions.bicep")
-	if !strings.Contains(functions, "param identityPrincipalId string") {
-		t.Fatal("functions.bicep must accept the Function App identity principal id")
-	}
-	if !strings.Contains(functions, "identityPrincipalIds: [identityPrincipalId]") {
-		t.Fatal("functions.bicep must pass the deployed identity principal to the Service Bus module")
-	}
-
-	serviceBus := readRepoFile(t, "infra/modules/servicebus.bicep")
-	for _, pair := range []string{
-		"{ topic: recordedTopic, sub: embeddingSub }",
-		"{ topic: recordedTopic, sub: digestSub }",
-		"{ topic: recordedTopic, sub: guardianSub }",
-		"{ topic: flaggedTopic, sub: ownerReviewSub }",
-		"{ topic: aliasRequestedTopic, sub: guardianSub }",
-		"{ topic: aliasUpdatedTopic, sub: guardianSub }",
+func TestStorageQueueWiringCoversEveryConsumedRoute(t *testing.T) {
+	storage := readRepoFile(t, "infra/modules/storage.bicep")
+	for _, want := range []string{
+		"queueServices/queues@2023-01-01",
+		"messagingQueues",
+		"${queueName}-poison",
+		"messagingQueueNamesCsv",
+		"eventgrid-dlq",
 	} {
-		if !strings.Contains(serviceBus, pair) {
-			t.Errorf("servicebus.bicep receiver roles missing %s", pair)
+		if !strings.Contains(storage, want) {
+			t.Errorf("storage.bicep missing %s", want)
 		}
 	}
-	if !strings.Contains(serviceBus, "{ name: flaggedTopic, subs: [ownerReviewSub] }") {
-		t.Error("memory.flagged must have an owner-review subscription")
+	for _, queue := range MessagingQueues {
+		if !strings.Contains(storage, "'"+queue+"'") {
+			t.Errorf("storage.bicep missing queue %s", queue)
+		}
 	}
-	if strings.Contains(serviceBus, "identityPrincipalIds: []") {
-		t.Error("functions.bicep must not pass an empty identityPrincipalIds array")
+	foundation := readRepoFile(t, "infra/foundation.bicep")
+	if !strings.Contains(foundation, "messagingQueueNamesCsv") {
+		t.Error("foundation.bicep must output messagingQueueNamesCsv")
 	}
 }
 
-func TestEventGridPublisherRoleWiringAndTopics(t *testing.T) {
+func TestEventGridUsesDirectManagedIdentityStorageQueues(t *testing.T) {
 	eventGrid := readRepoFile(t, "infra/modules/eventgrid.bicep")
-	if !strings.Contains(eventGrid, "d5a91429-5739-47e2-a06b-3470a27159e7") {
-		t.Error("eventgrid.bicep must grant the Event Grid Data Sender role")
+	for _, forbidden := range []string{"WebHook", "endpointType: 'WebHook'", "functionKey", "functionHandlerBaseUrl", "functionEndpoints"} {
+		if strings.Contains(eventGrid, forbidden) {
+			t.Errorf("eventgrid.bicep must not contain webhook/function-key plumbing %q", forbidden)
+		}
 	}
-	if !strings.Contains(eventGrid, "scope: domain") {
-		t.Error("publisher role assignment must be scoped to the domain")
-	}
-	if strings.Contains(eventGrid, "memory.archived") {
-		t.Error("memory.archived should not be provisioned")
+	for _, want := range []string{
+		"identity: {",
+		"type: 'SystemAssigned'",
+		"deliveryWithResourceIdentity",
+		"endpointType: 'StorageQueue'",
+		"queueName: route.queue",
+		"deadLetterWithResourceIdentity",
+		"endpointType: 'StorageBlob'",
+		"blobContainerName: deadLetterStorage.containerName",
+		"c6a89b2d-59bc-44d0-9896-0f6e12d7b80d",
+		"ba92f5b4-2d11-453d-a403-e96b0029c9fe",
+		"d5a91429-5739-47e2-a06b-3470a27159e7",
+		"maxDeliveryAttempts: 30",
+		"eventTimeToLiveInMinutes: 1440",
+		"invite-claimed",
+	} {
+		if !strings.Contains(eventGrid, want) {
+			t.Errorf("eventgrid.bicep missing %s", want)
+		}
 	}
 	for _, topic := range []string{
 		"checkin.due",
@@ -76,7 +86,69 @@ func TestEventGridPublisherRoleWiringAndTopics(t *testing.T) {
 		"alias.updated",
 	} {
 		if !strings.Contains(eventGrid, topic) {
-			t.Errorf("eventgrid.bicep missing active topic %s", topic)
+			t.Errorf("eventgrid.bicep missing consumed event type %s", topic)
+		}
+	}
+	if strings.Contains(eventGrid, "memory.archived") {
+		t.Error("memory.archived should not be provisioned")
+	}
+	// Every logical queue in the storage module must have its Event Grid route.
+	for _, queue := range MessagingQueues {
+		if !strings.Contains(eventGrid, "queue: '"+queue+"'") {
+			t.Errorf("eventgrid.bicep missing StorageQueue route for %s", queue)
+		}
+	}
+	// Three independent memory.recorded subscriptions/queues (no shared competing queue).
+	for _, queue := range []string{"memory-writer", "memory-digest", "guardian-review"} {
+		if !strings.Contains(eventGrid, "eventType: 'memory.recorded'") || !strings.Contains(eventGrid, "queue: '"+queue+"'") {
+			t.Errorf("eventgrid.bicep missing independent memory.recorded route to %s", queue)
+		}
+	}
+	if strings.Count(eventGrid, "eventType: 'memory.recorded'") != 3 {
+		t.Error("memory.recorded must have three independent consumer subscriptions")
+	}
+	if strings.Contains(eventGrid, "queue: 'invite-claimed'") || strings.Contains(eventGrid, "eventType: 'invite.claimed'") {
+		t.Error("invite.claimed should remain a publication-only topic with no invented consumer")
+	}
+}
+
+func TestFunctionsAndProvisioningHaveNoWebhookOrServiceBusDefault(t *testing.T) {
+	for _, relative := range []string{"infra/functions.bicep", "infra/eventgrid.bicep", "infra/modules/functions.bicep"} {
+		content := readRepoFile(t, relative)
+		for _, forbidden := range []string{"functionKey", "functionHandlerBaseUrl", "ServiceBusConnection", "servicebus.bicep", "Microsoft.ServiceBus/namespaces"} {
+			if strings.Contains(content, forbidden) {
+				t.Errorf("%s must not contain legacy messaging plumbing %q", relative, forbidden)
+			}
+		}
+	}
+	functions := readRepoFile(t, "infra/modules/functions.bicep")
+	for _, want := range []string{
+		"8a0f0c08-91a1-4084-bc3d-661d67233fed",
+		"storageQueueDataMessageProcessorId",
+		"queueResources[i]",
+		"consumedQueues",
+	} {
+		if !strings.Contains(functions, want) {
+			t.Errorf("functions.bicep missing queue processor wiring %s", want)
+		}
+	}
+	dlq := readRepoFile(t, "infra/modules/dlqalert.bicep")
+	if strings.Contains(dlq, "Microsoft.ServiceBus") {
+		t.Error("dlqalert.bicep must not alert on Service Bus")
+	}
+	for _, want := range []string{"storageAccountId", "QueueMessageCount", "DeadLetteredEventCount", "DeliveryFailureCount", "poisonQueueNames"} {
+		if !strings.Contains(dlq, want) {
+			t.Errorf("dlqalert.bicep missing %s", want)
+		}
+	}
+	// Service Bus modules are removed from default infrastructure.
+	for _, relative := range []string{
+		"infra/modules/servicebus.bicep",
+		"infra/modules/servicebus-roles.bicep",
+		"infra/modules/servicebus-subs.bicep",
+	} {
+		if _, err := os.Stat(filepath.Join(repoRoot(t), relative)); err == nil {
+			t.Errorf("obsolete Service Bus module %s still present", relative)
 		}
 	}
 }

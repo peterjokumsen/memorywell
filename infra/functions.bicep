@@ -14,17 +14,13 @@ param cosmosAccountEndpoint string
 param cosmosDatabase string
 param identityId string
 param identityClientId string
-param identityPrincipalId string
 param appInsightsConnectionString string
 param corsAllowedOrigins string = ''
 param keyVaultUri string
 param postgresConnKey string
 param eventGridDomainEndpoint string = ''
-param privateEndpointsSubnetId string = ''
 param coreFunctionsSubnetId string = ''
 param bffFunctionsSubnetId string = ''
-param serviceBusPrivateDnsZoneId string = ''
-param enableServiceBusPrivateEndpoint bool = false
 
 var globalInputs GlobalInputs = {
   acrName: ''
@@ -50,18 +46,6 @@ var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: reso
 
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }
 
-module serviceBus './modules/servicebus.bicep' = {
-  name: '${deployment().name}-sb'
-  scope: rg
-  params: {
-    inputs: inputs
-    identityPrincipalIds: [identityPrincipalId]
-    privateEndpointsSubnetId: privateEndpointsSubnetId
-    serviceBusPrivateDnsZoneId: serviceBusPrivateDnsZoneId
-    enablePrivateEndpoint: enableServiceBusPrivateEndpoint
-  }
-}
-
 module coreFunctions './modules/functions.bicep' = {
   name: '${deployment().name}-core'
   scope: rg
@@ -69,7 +53,6 @@ module coreFunctions './modules/functions.bicep' = {
     inputs: inputs
     storageAccountName: storageAccountName
     deploymentContainerName: deploymentContainerName
-    serviceBusNamespace: serviceBus.outputs.namespaceName
     cosmosAccountEndpoint: cosmosAccountEndpoint
     cosmosDatabase: cosmosDatabase
     identityClientId: identityClientId
@@ -80,15 +63,6 @@ module coreFunctions './modules/functions.bicep' = {
     postgresConnKey: postgresConnKey
     eventGridDomainEndpoint: eventGridDomainEndpoint
     functionsSubnetId: coreFunctionsSubnetId
-  }
-}
-
-module dlqAlert './modules/dlqalert.bicep' = {
-  name: '${deployment().name}-dlqalert'
-  scope: rg
-  params: {
-    inputs: inputs
-    serviceBusNamespace: serviceBus.outputs.namespaceName
   }
 }
 
@@ -112,10 +86,7 @@ module bffFunction './modules/bff-function.bicep' = {
   }
 }
 
-output serviceBusNamespaceName string = serviceBus.outputs.namespaceName
 output functionAppName string = coreFunctions.outputs.appName
 output functionAppFqdn string = coreFunctions.outputs.defaultHostname
-output eventHandlerBaseUrl string = coreFunctions.outputs.eventHandlerBaseUrl
 output bffFunctionAppName string = bffFunction.outputs.appName
 output bffFunctionAppFqdn string = bffFunction.outputs.defaultHostname
-output dlqAlertId string = dlqAlert.outputs.id

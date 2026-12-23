@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
@@ -13,14 +14,13 @@ import (
 )
 
 const (
-	paramPrivateEndpointsSubnetID   = "foundation.privateEndpointsSubnetId"
-	paramCoreFunctionsSubnetID      = "foundation.coreFunctionsSubnetId"
-	paramBffFunctionsSubnetID       = "foundation.bffFunctionsSubnetId"
-	paramServiceBusPrivateDnsZoneID = "foundation.serviceBusPrivateDnsZoneId"
-	paramContainerAppsSubnetID      = "foundation.containerAppsSubnetId"
-	paramCosmosPrivateDnsZoneID     = "foundation.cosmosPrivateDnsZoneId"
-	paramPostgresPrivateDnsZoneID   = "foundation.postgresPrivateDnsZoneId"
-	paramKeyVaultPrivateDnsZoneID   = "foundation.keyVaultPrivateDnsZoneId"
+	paramPrivateEndpointsSubnetID = "foundation.privateEndpointsSubnetId"
+	paramCoreFunctionsSubnetID    = "foundation.coreFunctionsSubnetId"
+	paramBffFunctionsSubnetID     = "foundation.bffFunctionsSubnetId"
+	paramContainerAppsSubnetID    = "foundation.containerAppsSubnetId"
+	paramCosmosPrivateDnsZoneID   = "foundation.cosmosPrivateDnsZoneId"
+	paramPostgresPrivateDnsZoneID = "foundation.postgresPrivateDnsZoneId"
+	paramKeyVaultPrivateDnsZoneID = "foundation.keyVaultPrivateDnsZoneId"
 )
 
 // ensureResourceGroup reports the group state and creates it when absent.
@@ -93,6 +93,10 @@ func (o *Options) deploymentArgs(depName, template string, extra ...string) []st
 	return append(args, extra...)
 }
 
+func (o *Options) infraFingerprint(inputs ...string) string {
+	return cache.InfraFingerprint(o.Config.Root, inputs...)
+}
+
 func (o *Options) envBool(name string, fallback bool) bool {
 	value := strings.TrimSpace(o.Lookup(name))
 	if value == "" {
@@ -117,7 +121,7 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-foundation")
-	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "foundation.bicep"))
+	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","))
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:foundation", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "foundation", opts.saveFoundationOutputs) {
 		return 0
@@ -167,7 +171,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-databases")
-	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "databases.bicep"))
+	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","))
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:databases", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "databases", opts.saveDatabasesOutputs) {
 		return 0
@@ -245,29 +249,31 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-functions")
-	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "functions.bicep"))
+	outputs := opts.loadOutputs()
+	fingerprint := opts.infraFingerprint(
+		strings.Join(MessagingQueues, ","),
+		outputs.GetString(outputEventGridDomainEndpoint),
+	)
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:functions", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "functions", opts.saveFunctionsOutputs) {
 		return 0
 	}
 	opts.Log.Step("Provisioning functions...")
 	depName := opts.deploymentName(ctx) + "-functions"
-	outputs := opts.loadOutputs()
 	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			outputFoundationIdentityID,
 			outputFoundationIdentityClientID,
-			outputFoundationIdentityPrincipalID,
 			"foundation.storageAccountName",
 			"foundation.deploymentContainerName",
 			"foundation.bffDeploymentContainerName",
 			outputFoundationAppInsightsConnectionString,
 			outputDatabasesCosmosAccountEndpoint,
 			outputDatabasesCosmosDatabaseName,
-			paramPrivateEndpointsSubnetID,
+			outputDatabasesKeyVaultUri,
+			outputEventGridDomainEndpoint,
 			paramCoreFunctionsSubnetID,
 			paramBffFunctionsSubnetID,
-			paramServiceBusPrivateDnsZoneID,
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
@@ -283,17 +289,13 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		paramCosmosDatabase+outputs.GetString(outputDatabasesCosmosDatabaseName),
 		"identityId="+outputs.GetString(outputFoundationIdentityID),
 		"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
-		"identityPrincipalId="+outputs.GetString(outputFoundationIdentityPrincipalID),
 		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
 		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
 		"postgresConnKey="+opts.postgresKeyName(),
 		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
-		"privateEndpointsSubnetId="+outputs.GetString(paramPrivateEndpointsSubnetID),
 		"coreFunctionsSubnetId="+outputs.GetString(paramCoreFunctionsSubnetID),
 		"bffFunctionsSubnetId="+outputs.GetString(paramBffFunctionsSubnetID),
-		"serviceBusPrivateDnsZoneId="+outputs.GetString(paramServiceBusPrivateDnsZoneID),
-		fmt.Sprintf("enableServiceBusPrivateEndpoint=%t", opts.envBool("ENABLE_SERVICEBUS_PRIVATE_ENDPOINT", false)),
 	)...)
 	if rc != 0 {
 		return rc
@@ -316,46 +318,80 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	return 0
 }
 
-// ProvisionEventGrid deploys Event Grid topics and subscriptions.
+func validateMessagingQueueRouting(queueCSV string) []string {
+	available := map[string]bool{}
+	for _, entry := range strings.Split(queueCSV, ",") {
+		if name := strings.TrimSpace(entry); name != "" {
+			available[name] = true
+		}
+	}
+	var missing []string
+	for _, required := range MessagingQueues {
+		if !available[required] {
+			missing = append(missing, required)
+		}
+	}
+	return missing
+}
+
+// validateMessagingQueueOutputs prevents Event Grid subscriptions from being
+// deployed when the foundation storage queues are missing or stale.
+func (o *Options) validateMessagingQueueOutputs(outputs *config.Outputs) int {
+	queueCSV := outputs.GetString(outputFoundationMessagingQueueNamesCsv)
+	missing := validateMessagingQueueRouting(queueCSV)
+	if len(missing) > 0 {
+		o.Log.Error("Storage queue routing is incomplete or missing: " + strings.Join(missing, ", "))
+		o.Log.Error("Provision/refresh the foundation storage queues before Event Grid subscriptions.")
+		return 1
+	}
+	return 0
+}
+
+// ProvisionEventGrid deploys the Event Grid domain, direct Storage Queue
+// subscriptions and messaging alerts independently of Function app startup.
 func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-eventgrid")
-	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "eventgrid.bicep"))
+	outputs := opts.loadOutputs()
+	fingerprint := opts.infraFingerprint(
+		strings.Join(MessagingQueues, ","),
+		outputs.GetString(outputFoundationMessagingQueueNamesCsv),
+	)
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:eventgrid", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "eventgrid", opts.saveEventGridOutputs) {
 		return 0
 	}
 	opts.Log.Step("Provisioning eventgrid...")
 	depName := opts.deploymentName(ctx) + "-eventgrid"
-	outputs := opts.loadOutputs()
 	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			outputFoundationIdentityPrincipalID,
 			"foundation.storageAccountId",
+			outputFoundationStorageAccountName,
 			"foundation.dlqContainerName",
-			outputFunctionsFunctionAppName,
-			outputFunctionsEventHandlerBaseUrl,
+			outputFoundationMessagingQueueNamesCsv,
 		})
 		if len(missing) > 0 {
 			return opts.reportMissingDependencies(missing)
 		}
 	}
-
-	opts.runAzAccountSet(ctx)
-	functionKey, rc := opts.eventGridFunctionKey(ctx, outputs)
-	if rc != 0 {
-		return rc
+	if rc := opts.validateMessagingQueueOutputs(outputs); rc != 0 {
+		if opts.Log.DryRun() {
+			opts.Log.Warn("Dry-run continuing with incomplete storage queue routing output.")
+		} else {
+			return rc
+		}
 	}
 
-	rc = opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "eventgrid.bicep",
+	opts.runAzAccountSet(ctx)
+	args := opts.deploymentArgs(depName, "eventgrid.bicep",
 		"identityPrincipalId="+outputs.GetString(outputFoundationIdentityPrincipalID),
 		"storageAccountId="+outputs.GetString("foundation.storageAccountId"),
+		"storageAccountName="+outputs.GetString(outputFoundationStorageAccountName),
 		"dlqContainerName="+outputs.GetString("foundation.dlqContainerName"),
-		"functionHandlerBaseUrl="+outputs.GetString(outputFunctionsEventHandlerBaseUrl),
-		"functionKey="+functionKey,
-		"deployEventSubscriptions=true",
-	)...)
+	)
+	rc := opts.runEventGridDeployment(ctx, cfg.RGName, depName, args)
 	if rc != 0 {
 		return rc
 	}
@@ -369,10 +405,6 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	if opts.saveEventGridOutputs(ctx, depName, false) != 0 {
 		return 1
 	}
-	outputs = opts.loadOutputs()
-	if opts.Action == "create" {
-		opts.updateEventGridAppSettings(ctx, outputs)
-	}
 	opts.Log.Success("Event Grid provisioned.")
 	if opts.Action == "create" {
 		opts.recordSuccess("env:eventgrid", fingerprint)
@@ -380,41 +412,42 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	return 0
 }
 
-func (o *Options) eventGridFunctionKey(ctx context.Context, outputs *config.Outputs) (string, int) {
-	if o.Action == actionWhatIf {
-		return "what-if", 0
+func (o *Options) runEventGridDeployment(ctx context.Context, rgName, depName string, args []string) int {
+	const maxAttempts = 5
+	for attempt := 1; ; attempt++ {
+		rc := o.Sub.Run(ctx, rgName, depName, args...)
+		if rc == 0 {
+			return 0
+		}
+		if attempt >= maxAttempts || !isRbacPropagationFailure(o.Sub.LastOutput) {
+			return rc
+		}
+		delay := time.Duration(attempt) * 5 * time.Second
+		o.Log.Warn(fmt.Sprintf(
+			"Event Grid deployment hit a transient RBAC propagation failure (attempt %d/%d); retrying in %s...",
+			attempt, maxAttempts, delay,
+		))
+		if o.Sleep != nil {
+			o.Sleep(delay)
+		}
 	}
-	keyResult := o.Az.Capture(ctx, az.AZ(
-		"functionapp", "keys", "list",
-		flagName, outputs.GetString(outputFunctionsFunctionAppName),
-		"--resource-group", o.Config.RGName,
-		"--query", "functionKeys.default",
-		"-o", "tsv",
-	), false)
-	functionKey := trim(keyResult.Stdout)
-	if functionKey == "" {
-		o.Log.Error("Could not read the Function App event handler key.")
-		return "", 1
-	}
-	return functionKey, 0
 }
 
-func (o *Options) updateEventGridAppSettings(ctx context.Context, outputs *config.Outputs) {
-	domainEndpoint := outputs.GetString(outputEventGridDomainEndpoint)
-	for _, appName := range []string{
-		outputs.GetString(outputFunctionsFunctionAppName),
-		outputs.GetString("bff.functionAppName"),
+func isRbacPropagationFailure(output string) bool {
+	lower := strings.ToLower(output)
+	for _, marker := range []string{
+		"authorizationfailed",
+		"does not have authorization",
+		"is not authorized to perform",
+		"linkedauthorizationfailed",
+		"role assignment",
+		"principal does not exist",
 	} {
-		if appName == "" {
-			continue
+		if strings.Contains(lower, marker) {
+			return true
 		}
-		o.Az.Run(ctx, az.AZ(
-			"functionapp", "config", "appsettings", "set",
-			"--name", appName,
-			"--resource-group", o.Config.RGName,
-			"--settings", "EVENT_GRID_DOMAIN_ENDPOINT="+domainEndpoint,
-		))
 	}
+	return false
 }
 
 // ProvisionContainerApp deploys the API Container App.
@@ -422,14 +455,14 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-containerapp")
-	fingerprint := cache.FileFingerprint(filepath.Join(cfg.Root, "infra", "containerapp.bicep"))
+	outputs := opts.loadOutputs()
+	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","), outputs.GetString(outputEventGridDomainEndpoint))
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:containerapp", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "containerapp", opts.saveContainerAppOutputs) {
 		return 0
 	}
 	opts.Log.Step("Provisioning containerapp...")
 	depName := opts.deploymentName(ctx) + "-containerapp"
-	outputs := opts.loadOutputs()
 	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			outputFoundationIdentityID,

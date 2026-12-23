@@ -42,6 +42,20 @@ resource sa 'Microsoft.Storage/storageAccounts@2023-01-01' = {
   }
 }
 
+// Direct Event Grid -> Storage Queue delivery queues. Keep names identical to
+// infra/modules/eventgrid.bicep and backends/functions queue triggers.
+var messagingQueues = [
+  'cadence'
+  'transcription'
+  'memory-writer'
+  'memory-digest'
+  'guardian-review'
+  'owner-review'
+  'alias-requested'
+  'alias-updated'
+]
+var poisonQueues = [for queueName in messagingQueues: '${queueName}-poison']
+
 resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-01-01' = {
   parent: sa
   name: 'default'
@@ -68,6 +82,25 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-01-01'
     }
   }
 }
+
+resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-01-01' = {
+  parent: sa
+  name: 'default'
+}
+
+resource messagingQueueResources 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' = [
+  for queueName in messagingQueues: {
+    parent: queueService
+    name: queueName
+  }
+]
+
+resource poisonQueueResources 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' = [
+  for queueName in poisonQueues: {
+    parent: queueService
+    name: queueName
+  }
+]
 
 resource dlqContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' = {
   parent: blobService
@@ -165,4 +198,7 @@ output deploymentContainerName string = deploymentContainer.name
 output bffDeploymentContainerName string = bffDeploymentContainer.name
 output mediaDerivedContainerName string = mediaDerivedContainer.name
 output temporaryUploadsContainerName string = temporaryUploadsContainer.name
+output messagingQueueNames array = messagingQueues
+output poisonQueueNames array = poisonQueues
+output messagingQueueNamesCsv string = join(messagingQueues, ',')
 output staticWebsiteEndpoint string = sa.properties.primaryEndpoints.web

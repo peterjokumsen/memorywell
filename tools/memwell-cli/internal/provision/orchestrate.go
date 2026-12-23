@@ -23,7 +23,7 @@ func ProvisionEnv(ctx context.Context, opts Options) int {
 	completed := []string{"provision-foundation"}
 
 	for _, stepFn := range []func(context.Context, Options, *[]string) int{
-		stepDatabases, stepFunctions, stepEventGrid, stepContainerApp,
+		stepDatabases, stepEventGrid, stepFunctions, stepContainerApp,
 	} {
 		if rc := stepFn(ctx, opts, &completed); rc != Skipped && rc != 0 {
 			return rc

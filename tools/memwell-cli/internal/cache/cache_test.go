@@ -3,6 +3,7 @@ package cache
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -126,5 +127,25 @@ func TestLoadNullCache(t *testing.T) {
 	Record(entries, "unit", "fp", "")
 	if !Skip(entries, "unit", "fp", false) {
 		t.Fatal("record after null cache failed")
+	}
+}
+
+func TestInfraFingerprintIncludesTransitiveModulesAndRouteInputs(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "infra", "foundation.bicep"), "foundation")
+	writeFile(t, filepath.Join(root, "infra", "modules", "storage.bicep"), "queues v1")
+	first := InfraFingerprint(root)
+	if first != InfraFingerprint(root) {
+		t.Fatal("infra fingerprint not deterministic")
+	}
+	writeFile(t, filepath.Join(root, "infra", "modules", "storage.bicep"), "queues v2")
+	if second := InfraFingerprint(root); second == first {
+		t.Fatal("transitive module change must invalidate fingerprint")
+	}
+	if routeChanged := InfraFingerprint(root, "queue-routes-v1"); routeChanged == InfraFingerprint(root) {
+		t.Fatal("route input must affect fingerprint")
+	}
+	if !strings.EqualFold(InfraFingerprint(root, "queue-routes-v1"), InfraFingerprint(root, "queue-routes-v1")) {
+		t.Fatal("route input fingerprint not deterministic")
 	}
 }

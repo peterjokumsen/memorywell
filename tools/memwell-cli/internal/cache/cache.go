@@ -91,6 +91,39 @@ func FileFingerprint(paths ...string) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
+// InfraFingerprint hashes every file under infra/ plus any route/config inputs.
+// Provision steps use it instead of a single template hash so transitive module
+// changes, storage queue definitions and route inputs cannot be skipped by a
+// stale cache hit.
+func InfraFingerprint(root string, inputs ...string) string {
+	hash := sha256.New()
+	base := filepath.Join(root, "infra")
+	var files []string
+	_ = filepath.WalkDir(base, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return nil
+		}
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	})
+	sort.Strings(files)
+	for _, rel := range files {
+		hash.Write([]byte(rel))
+		hash.Write([]byte{0})
+		hashFile(hash, filepath.Join(root, filepath.FromSlash(rel)))
+		hash.Write([]byte{0})
+	}
+	for _, input := range inputs {
+		hash.Write([]byte("\x00input\x00"))
+		hash.Write([]byte(input))
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
 var publishSkipDirs = map[string]bool{
 	".git": true, "bin": true, "obj": true, "node_modules": true,
 	"__pycache__": true, "dist": true, "out": true,

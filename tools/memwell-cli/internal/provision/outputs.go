@@ -198,6 +198,7 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 		"deploymentContainerName",
 		"bffDeploymentContainerName",
 		"dlqContainerName",
+		"messagingQueueNamesCsv",
 		"monitorCustomerId",
 		"monitorWorkspaceId",
 		"monitorApiVersion",
@@ -253,8 +254,6 @@ func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, exis
 			fields: sameFields(
 				"functionAppName",
 				"functionAppFqdn",
-				"eventHandlerBaseUrl",
-				"serviceBusNamespaceName",
 			),
 		},
 		outputUnit{

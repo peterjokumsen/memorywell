@@ -51,8 +51,6 @@ func provisioningHandler(cmd az.Command) az.Result {
 		return az.Result{Stdout: "Succeeded\n"}
 	case strings.Contains(joined, "group create"):
 		return az.Result{}
-	case strings.Contains(joined, "functionapp keys list"):
-		return az.Result{Stdout: "fn-key\n"}
 	case strings.Contains(joined, "ad signed-in-user"):
 		return az.Result{Stdout: "user-oid\n"}
 	case strings.Contains(joined, "role assignment"):
@@ -72,10 +70,17 @@ func provisioningHandler(cmd az.Command) az.Result {
 		]`}
 	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "--query"):
 		query := flagValue(cmd.Args, "--query")
-		count := strings.Count(query, "properties.outputs.")
-		fields := make([]string, count)
-		for i := range fields {
-			fields[i] = fmt.Sprintf("out-%d", i)
+		names := queryOutputNames(query)
+		fields := make([]string, len(names))
+		for i, name := range names {
+			switch name {
+			case "messagingQueueNamesCsv":
+				fields[i] = strings.Join(MessagingQueues, ",")
+			case "poisonQueueNamesCsv":
+				fields[i] = "poison"
+			default:
+				fields[i] = fmt.Sprintf("out-%d", i)
+			}
 		}
 		return az.Result{Stdout: strings.Join(fields, "\t") + "\n"}
 	case strings.Contains(joined, "deployment sub show"):
@@ -91,6 +96,26 @@ func flagValue(args []string, flag string) string {
 		}
 	}
 	return ""
+}
+
+func queryOutputNames(query string) []string {
+	var names []string
+	const prefix = "properties.outputs."
+	remaining := query
+	for {
+		idx := strings.Index(remaining, prefix)
+		if idx < 0 {
+			break
+		}
+		remaining = remaining[idx+len(prefix):]
+		end := strings.Index(remaining, ".value")
+		if end < 0 {
+			break
+		}
+		names = append(names, remaining[:end])
+		remaining = remaining[end:]
+	}
+	return names
 }
 
 func newProvisionOptions(t *testing.T) (Options, *bytes.Buffer, *recorder) {
@@ -613,6 +638,16 @@ func TestProvisionEnvFullFlowPublishes(t *testing.T) {
 	if len(rec.deployments) != 5 {
 		t.Fatalf("deployments = %d, want 5\n%s", len(rec.deployments), buf.String())
 	}
+	var templates []string
+	for _, cmd := range rec.deployments {
+		templates = append(templates, flagValue(cmd.Args, "--template-file"))
+	}
+	wantOrder := []string{"foundation.bicep", "databases.bicep", "eventgrid.bicep", "functions.bicep", "containerapp.bicep"}
+	for i, wantTemplate := range wantOrder {
+		if !strings.HasSuffix(templates[i], wantTemplate) {
+			t.Fatalf("deployment %d = %s, want template %s (order=%v)", i, templates[i], wantTemplate, templates)
+		}
+	}
 	want := []string{"functions:false", "bff:false", "containers:latest:true", "web"}
 	if strings.Join(publisher.calls, ",") != strings.Join(want, ",") {
 		t.Fatalf("publisher calls = %v, want %v", publisher.calls, want)
@@ -621,7 +656,7 @@ func TestProvisionEnvFullFlowPublishes(t *testing.T) {
 		t.Fatalf("validator calls = %d", validator.calls)
 	}
 	outputs, _ := config.LoadOutputs(opts.Config.OutputsPath())
-	if outputs.GetString("bff.functionAppFqdn") != "out-5" {
+	if outputs.GetString("bff.functionAppFqdn") != "out-3" {
 		t.Fatalf("bff outputs = %+v", outputs.BFF)
 	}
 	if outputs.GetString("containerapp.managedEnvironmentId") != "out-3" {
@@ -632,22 +667,25 @@ func TestProvisionEnvFullFlowPublishes(t *testing.T) {
 func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
 	stale := &config.Outputs{
-		Foundation:   map[string]any{"identityId": "stale-id"},
+		Foundation:   map[string]any{"identityId": "stale-id", "messagingQueueNamesCsv": strings.Join(MessagingQueues, ",")},
 		ContainerApp: map[string]any{"fqdn": "stale-fqdn", "webAppUrl": "https://stale.example"},
 	}
 	if err := stale.Save(opts.Config.OutputsPath()); err != nil {
 		t.Fatal(err)
 	}
 	entries := map[string]cache.Entry{}
-	for _, unit := range []struct{ name, file string }{
-		{"env:foundation", "foundation.bicep"},
-		{"env:databases", "databases.bicep"},
-		{"env:functions", "functions.bicep"},
-		{"env:eventgrid", "eventgrid.bicep"},
-		{"env:containerapp", "containerapp.bicep"},
+	queues := strings.Join(MessagingQueues, ",")
+	for _, unit := range []struct {
+		name string
+		fp   string
+	}{
+		{"env:foundation", cache.InfraFingerprint(opts.Config.Root, queues)},
+		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues)},
+		{"env:eventgrid", cache.InfraFingerprint(opts.Config.Root, queues, queues)},
+		{"env:functions", cache.InfraFingerprint(opts.Config.Root, queues, "out-1")},
+		{"env:containerapp", cache.InfraFingerprint(opts.Config.Root, queues, "out-1")},
 	} {
-		fp := cache.FileFingerprint(filepath.Join(opts.Config.Root, "infra", unit.file))
-		cache.Record(entries, unit.name, fp, "")
+		cache.Record(entries, unit.name, unit.fp, "")
 	}
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
 		t.Fatal(err)
@@ -692,7 +730,7 @@ func TestProvisionContainerAppCacheHitWithoutMatchingDeploymentRedeploys(t *test
 		result := provisioningHandler(cmd)
 		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
 	}
-	fp := cache.FileFingerprint(filepath.Join(opts.Config.Root, "infra", "containerapp.bicep"))
+	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "")
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "env:containerapp", fp, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
@@ -858,7 +896,7 @@ func TestProvisionSharedBicepOnly(t *testing.T) {
 }
 
 func TestProvisionEnvWhatIf(t *testing.T) {
-	opts, _, rec := newProvisionOptions(t)
+	opts, buf, rec := newProvisionOptions(t)
 	opts.Action = "what-if"
 	outputs := &config.Outputs{}
 	outputs.SetUnit("foundation", map[string]any{
@@ -871,17 +909,19 @@ func TestProvisionEnvWhatIf(t *testing.T) {
 		"postgresPrivateDnsZoneId": "pg-dns", "keyVaultPrivateDnsZoneId": "kv-dns",
 		"coreFunctionsSubnetId": "fn-subnet", "bffFunctionsSubnetId": "bff-subnet",
 		"serviceBusPrivateDnsZoneId": "sb-dns", "containerAppsSubnetId": "aca-subnet",
+		"messagingQueueNamesCsv": strings.Join(MessagingQueues, ","),
 	})
 	outputs.SetUnit("databases", map[string]any{
 		"cosmosAccountEndpoint": "e", "cosmosDatabaseName": "db",
 		"keyVaultUri": "kv", "postgresServerName": "pg",
 	})
-	outputs.SetUnit("functions", map[string]any{"functionAppName": "fn", "functionHandlerBaseUrl": "u", "eventHandlerBaseUrl": "u"})
+	outputs.SetUnit("eventgrid", map[string]any{"eventGridDomainName": "evg", "eventGridDomainEndpoint": "ep"})
+	outputs.SetUnit("functions", map[string]any{"functionAppName": "fn", "functionAppFqdn": "f"})
 	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
 		t.Fatal(err)
 	}
 	if code := ProvisionEnv(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
+		t.Fatalf("code = %d output=%s", code, buf.String())
 	}
 	if len(rec.deployments) != 5 {
 		t.Fatalf("deployments = %d, want 5", len(rec.deployments))
@@ -1014,5 +1054,118 @@ func TestLoadOutputsPreservesCorruptFile(t *testing.T) {
 	matches, _ := filepath.Glob(path + ".corrupt-*")
 	if len(matches) != 1 {
 		t.Fatalf("backup files = %v", matches)
+	}
+}
+
+func eventGridTestOutputs(t *testing.T, opts Options, queueCSV string) {
+	t.Helper()
+	outputs := &config.Outputs{}
+	outputs.SetUnit("foundation", map[string]any{
+		"identityPrincipalId":    "p",
+		"identityId":             "i",
+		"identityClientId":       "c",
+		"storageAccountName":     "st",
+		"storageAccountId":       "sid",
+		"dlqContainerName":       "eventgrid-dlq",
+		"messagingQueueNamesCsv": queueCSV,
+	})
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProvisionEventGridUsesQueueRoutingWithoutFunctionKeys(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	eventGridTestOutputs(t, opts, strings.Join(MessagingQueues, ","))
+	if code := ProvisionEventGrid(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d output=%s", code, buf.String())
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d, want 1", len(rec.deployments))
+	}
+	args := strings.Join(rec.deployments[0].Args, " ")
+	for _, want := range []string{
+		"template-file " + filepath.Join(opts.Config.Root, "infra", "eventgrid.bicep"),
+		"identityPrincipalId=p", "storageAccountId=sid", "storageAccountName=st", "dlqContainerName=eventgrid-dlq",
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("eventgrid deployment missing %q: %s", want, args)
+		}
+	}
+	for _, forbidden := range []string{"functionKey", "functionHandlerBaseUrl", "functionAppName", "functionapp keys"} {
+		if strings.Contains(args, forbidden) {
+			t.Errorf("eventgrid deployment must not contain %q: %s", forbidden, args)
+		}
+		for _, cmd := range opts.Az.(*az.Fake).Captured() {
+			if strings.Contains(cmd.String(), forbidden) {
+				t.Errorf("captured command must not contain %q: %s", forbidden, cmd.String())
+			}
+		}
+		for _, cmd := range opts.Az.(*az.Fake).Ran() {
+			if strings.Contains(cmd.String(), forbidden) {
+				t.Errorf("run command must not contain %q: %s", forbidden, cmd.String())
+			}
+		}
+	}
+	for _, cmd := range opts.Az.(*az.Fake).Ran() {
+		joined := cmd.String()
+		if strings.Contains(joined, "functionapp config appsettings") {
+			t.Errorf("eventgrid provisioning must not patch app settings: %s", joined)
+		}
+	}
+}
+
+func TestProvisionEventGridRejectsMissingStorageQueue(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	missing := strings.Join(MessagingQueues[:len(MessagingQueues)-1], ",")
+	eventGridTestOutputs(t, opts, missing)
+	if code := ProvisionEventGrid(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want none", len(rec.deployments))
+	}
+	if !strings.Contains(buf.String(), "alias-updated") {
+		t.Fatalf("missing queue not reported: %s", buf.String())
+	}
+}
+
+func TestProvisionEventGridRetriesTransientRbacPropagationFailure(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	eventGridTestOutputs(t, opts, strings.Join(MessagingQueues, ","))
+	attempts := 0
+	opts.Sub.Start = func(_ context.Context, cmd az.Command) (deploy.Process, error) {
+		attempts++
+		if attempts == 1 {
+			return &fakeProcess{exitCode: 1, stderr: "ERROR: AuthorizationFailed: principal does not have authorization to perform action"}, nil
+		}
+		result := provisioningHandler(cmd)
+		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
+	}
+	var sleeps []time.Duration
+	opts.Sleep = func(d time.Duration) { sleeps = append(sleeps, d) }
+	if code := ProvisionEventGrid(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d, want 0", code)
+	}
+	if attempts != 2 || len(sleeps) != 1 {
+		t.Fatalf("attempts=%d sleeps=%v, want 2/1", attempts, sleeps)
+	}
+}
+
+func TestProvisionEventGridDoesNotRetryPermanentFailure(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	eventGridTestOutputs(t, opts, strings.Join(MessagingQueues, ","))
+	attempts := 0
+	opts.Sub.Start = func(_ context.Context, _ az.Command) (deploy.Process, error) {
+		attempts++
+		return &fakeProcess{exitCode: 1, stderr: "ERROR: InvalidTemplate: malformed route definition"}, nil
+	}
+	var sleeps []time.Duration
+	opts.Sleep = func(d time.Duration) { sleeps = append(sleeps, d) }
+	if code := ProvisionEventGrid(context.Background(), opts); code == 0 {
+		t.Fatal("permanent failure must fail")
+	}
+	if attempts != 1 || len(sleeps) != 0 {
+		t.Fatalf("attempts=%d sleeps=%v, want 1/0", attempts, sleeps)
 	}
 }

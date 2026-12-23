@@ -12,6 +12,7 @@ func TestOutputsRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".provision-outputs.json")
 	outputs := &Outputs{}
 	outputs.SetUnit("foundation", map[string]any{"identityPrincipalId": "principal", "storageAccountName": "st"})
+	outputs.SetUnit("eventgrid", map[string]any{"eventGridDomainEndpoint": "https://evg.example/api/events"})
 	outputs.SetUnit("shared", map[string]any{"registryName": "acr", "loginServer": "acr.azurecr.io"})
 	if err := outputs.Save(path); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -31,6 +32,9 @@ func TestOutputsRoundTrip(t *testing.T) {
 	}
 	if got := loaded.GetString("foundation.identityPrincipalId"); got != "principal" {
 		t.Errorf("GetString = %q", got)
+	}
+	if got := loaded.GetString("eventgrid.eventGridDomainEndpoint"); got != "https://evg.example/api/events" {
+		t.Errorf("eventgrid output = %q", got)
 	}
 	if got := loaded.Get("shared.loginServer"); got != "acr.azurecr.io" {
 		t.Errorf("Get = %v", got)
