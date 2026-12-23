@@ -84,9 +84,9 @@ separate alerts.
 ## Security and access
 
 - Event Grid domain has a system-assigned managed identity. Event subscriptions
-  use `deliveryWithResourceIdentity` (Storage Queue Data Message Sender scoped
-  to each queue) and `deadLetterWithResourceIdentity` (Storage Blob Data
-  Contributor scoped to the `eventgrid-dlq` container).
+  use `deliveryWithResourceIdentity` (Storage Queue Data Message Sender) and
+  `deadLetterWithResourceIdentity` (Storage Blob Data Contributor), both scoped
+  to the environment storage account as required by Event Grid validation.
 - Function App user-assigned identity receives Storage Queue Data Message
   Processor on the consumed and poison queues; existing account-level host
   storage roles remain for Flex `AzureWebJobsStorage` managed-identity state.

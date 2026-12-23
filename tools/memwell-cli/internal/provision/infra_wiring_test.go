@@ -110,6 +110,12 @@ func TestEventGridUsesDirectManagedIdentityStorageQueues(t *testing.T) {
 	if strings.Contains(eventGrid, "queue: 'invite-claimed'") || strings.Contains(eventGrid, "eventType: 'invite.claimed'") {
 		t.Error("invite.claimed should remain a publication-only topic with no invented consumer")
 	}
+	if strings.Contains(eventGrid, "scope: queues[") {
+		t.Error("Event Grid sender role must be scoped to the storage account, not individual queues")
+	}
+	if got := strings.Count(eventGrid, "scope: storage"); got != 2 {
+		t.Errorf("eventgrid.bicep storage-account role assignments = %d, want 2", got)
+	}
 }
 
 func TestOptionalPostgresWiringDefaultsOff(t *testing.T) {

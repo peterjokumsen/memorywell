@@ -47,8 +47,9 @@ until a product flow requires one.
 The three `memory.recorded` routes are **independent** subscriptions/queues, so
 fan-out is native Event Grid delivery and never competing consumers on a shared
 queue. Event Grid managed identity receives **Storage Queue Data Message
-Sender** scoped to each queue and **Storage Blob Data Contributor** scoped to
-`eventgrid-dlq`. The Function App identity receives **Storage Queue Data Message
+Sender** and **Storage Blob Data Contributor** on the environment storage
+account (required by Event Grid destination validation for queue delivery and
+the `eventgrid-dlq` dead-letter container). The Function App identity receives **Storage Queue Data Message
 Processor** on the consumed and poison queues (existing account-level host
 storage roles remain for `AzureWebJobsStorage`). No keys, connection strings or
 SAS tokens are used in this delivery path.

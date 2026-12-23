@@ -131,7 +131,8 @@ corresponding Bicep modules; `./tools/shims/memwell publish functions` and
   system-assigned managed identity, explicit domain topics, one StorageQueue
   subscription per consumed route using
   `deliveryWithResourceIdentity`/`deadLetterWithResourceIdentity`, least-
-  privilege queue-sender/blob-DLQ roles and 30-attempt/24h retry. There are no
+  privilege queue-sender/blob roles on the environment storage account and
+  30-attempt/24h retry. There are no
   webhook destinations, Function keys or handshake routes; `invite.claimed` is
   provisioned with no consumer.
 - `infra/modules/functions.bicep` removes Service Bus settings and grants the
