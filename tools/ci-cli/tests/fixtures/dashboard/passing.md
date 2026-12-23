@@ -6,6 +6,7 @@
 - **Candidate:** `2116b7dfd4fd3a41700938629fa3d714d649aabe` · ref `nx-cloud-setup` · PR [#343](https://github.com/peterjokumsen/memorywell/pull/343)
 - **Base:** `e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3` · ref `main`
 - **Scope:** affected (pr-cumulative) · validation: affected (pr-cumulative)
+- **Scope refs:** base `e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3` · head `2116b7dfd4fd3a41700938629fa3d714d649aabe` · incremental base `e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3` · cumulative base `e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3`
 - **No affected tasks:** no
 - **Workflow run:** [51279026798 (attempt 1)](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798) · event `pull_request`
 - **Report generated:** `2026-12-23T09:30:10Z`
@@ -74,6 +75,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `nx-validation` | local | affected | `nx affected -t lint build test:coverage --base=e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3 --head=2116b7dfd4fd3a41700938629fa3d714d649aabe --parallel=2` | 3m 14s | 0 | 69 | 7 remote / 0 local / 60 miss |
 
+- **Nx task metadata:** available — available invocations 1 · unavailable 0 · incomplete 0
 - **Cache hit rate:** 7/67 (10.4%) — measured denominator: cacheableObserved (localCacheHits + remoteCacheHits + cacheMisses)
 - **Tasks:** total 69 · passed 69 · failed 0 · skipped 0 · cancelled 0 · unknown 0
 - **Cache breakdown:** remote hits 7 · local hits 0 · misses 60 · non-cacheable 2 · unknown cache 0
@@ -225,6 +227,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Web E2E tests | angular | passed | 199 | 0 | 4 | 203 | unavailable | - |
 | BFF E2E tests | dotnet | passed | 6 | 0 | 0 | 6 | unavailable | - |
+| Workspace tests | workspace | not-collected | unavailable | unavailable | unavailable | unavailable | unavailable | No structured workspace JUnit report was produced; existing coverage artifacts do not contain test counts. |
 
 _Zero tests (`empty`), missing reports (`not-collected`/`unavailable`) and genuine passes are reported distinctly._
 

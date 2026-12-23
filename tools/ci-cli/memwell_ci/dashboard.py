@@ -402,6 +402,25 @@ def _scope_summary(scope: dict[str, Any]) -> str:
     return f"{_md(mode)} ({_md(reason)})"
 
 
+def _scope_ref(value: Any, scope: dict[str, Any]) -> str:
+    text = str(value or "").strip()
+    if text:
+        return _code(text)
+    if scope.get("mode") == "full" or scope.get("validationMode") == "full":
+        return "unavailable (full validation)"
+    return "unavailable"
+
+
+def _scope_refs_line(scope: dict[str, Any]) -> str:
+    return (
+        "- **Scope refs:** "
+        f"base {_scope_ref(scope.get('base'), scope)} · "
+        f"head {_scope_ref(scope.get('head'), scope)} · "
+        f"incremental base {_scope_ref(scope.get('incrementalBase'), scope)} · "
+        f"cumulative base {_scope_ref(scope.get('cumulativeBase'), scope)}"
+    )
+
+
 def _render_context(report: dict[str, Any]) -> list[str]:
     run = _run_info(report)
     candidate = _candidate(report)
@@ -420,6 +439,7 @@ def _render_context(report: dict[str, Any]) -> list[str]:
         f"- **Candidate:** {_code(candidate.get('sha'))} · ref {_code(candidate.get('ref'))} · PR {pr_text}",
         f"- **Base:** {_code(candidate.get('baseSha'))} · ref {_code(candidate.get('baseRef'))}",
         f"- **Scope:** {_scope_summary(scope)} · validation: {_md(scope.get('validationMode'))} ({_md(scope.get('validationReason'))})",
+        _scope_refs_line(scope),
         f"- **No affected tasks:** {_bool_text(report.get('noAffected'))}",
         f"- **Workflow run:** {_link(f'{run_id} (attempt {attempt})', run_url)} · event {_code(run.get('event'))}",
         f"- **Report generated:** {_code(report.get('generatedAt'))}",
@@ -508,23 +528,35 @@ def _nx_state_line(nx: dict[str, Any]) -> str:
     return f"- **Nx Cloud:** {_md(state)} — {_md(cloud.get('reason') or 'no reason')}"
 
 
+def _invocation_tasks_text(invocation: dict[str, Any], summary: dict[str, Any]) -> str:
+    if invocation.get("available") is False:
+        reason = _md(invocation.get("unavailableReason") or "no task evidence")
+        return f"unavailable — {reason}"
+    text = _fmt_int(summary.get("total"))
+    notes: list[str] = []
+    if invocation.get("metadataComplete") is False:
+        notes.append("partial metadata")
+    if summary.get("tasksTruncated"):
+        notes.append("truncated")
+    return f"{text} ({'; '.join(notes)})" if notes else text
+
+
+def _invocation_cache_text(invocation: dict[str, Any], summary: dict[str, Any]) -> str:
+    if invocation.get("available") is False:
+        return "unavailable"
+    return (
+        f"{_fmt_int(summary.get('remoteCacheHits'))} remote / "
+        f"{_fmt_int(summary.get('localCacheHits'))} local / "
+        f"{_fmt_int(summary.get('cacheMisses'))} miss"
+    )
+
+
 def _nx_invocation_rows(invocations: list[Any]) -> list[list[str]]:
     rows: list[list[str]] = []
     for invocation in invocations:
         if not isinstance(invocation, dict):
             continue
         summary = _dict(invocation.get("summary"))
-        available = invocation.get("available")
-        if available is False:
-            tasks_text = f"unavailable — {_md(invocation.get('unavailableReason') or 'no task evidence')}"
-            cache_text = "unavailable"
-        else:
-            tasks_text = _fmt_int(summary.get("total"))
-            cache_text = (
-                f"{_fmt_int(summary.get('remoteCacheHits'))} remote / "
-                f"{_fmt_int(summary.get('localCacheHits'))} local / "
-                f"{_fmt_int(summary.get('cacheMisses'))} miss"
-            )
         rows.append(
             [
                 _code(invocation.get("id")),
@@ -533,34 +565,87 @@ def _nx_invocation_rows(invocations: list[Any]) -> list[list[str]]:
                 _code(invocation.get("command"), 160),
                 _fmt_duration(invocation.get("durationSeconds")),
                 _fmt_int(invocation.get("exitCode")),
-                tasks_text,
-                cache_text,
+                _invocation_tasks_text(invocation, summary),
+                _invocation_cache_text(invocation, summary),
             ]
         )
     return rows
 
 
+def _nx_metadata_state(aggregate: dict[str, Any]) -> str:
+    available = aggregate.get("availableInvocations")
+    if not isinstance(available, int) or isinstance(available, bool):
+        available = 0
+    complete = (
+        aggregate.get("tasksAvailable") is True
+        and aggregate.get("incompatibleData") is not True
+    )
+    if complete and available > 0:
+        return "available"
+    if available > 0:
+        return "partial"
+    return "unavailable"
+
+
+def _nx_metadata_line(aggregate: dict[str, Any]) -> str:
+    state = _nx_metadata_state(aggregate)
+    counts = (
+        f"available invocations {_fmt_int(aggregate.get('availableInvocations'))} · "
+        f"unavailable {_fmt_int(aggregate.get('unavailableInvocations'))} · "
+        f"incomplete {_fmt_int(aggregate.get('incompleteInvocations'))}"
+    )
+    if state == "available":
+        return f"- **Nx task metadata:** available — {counts}"
+    if state == "partial":
+        return (
+            f"- **Nx task metadata:** **partial** — {counts}; totals cover recorded "
+            "metadata only and do not imply complete coverage."
+        )
+    return (
+        f"- **Nx task metadata:** **unavailable** — {counts}; task counts and "
+        "cache values were not inferred."
+    )
+
+
+def _nx_rate_text(aggregate: dict[str, Any], denominator: str) -> str:
+    rate = aggregate.get("cacheHitRatePercent")
+    if not isinstance(rate, (int, float)) or isinstance(rate, bool):
+        return "unavailable"
+    remote = aggregate.get("remoteCacheHits")
+    local = aggregate.get("localCacheHits")
+    hits = (remote if isinstance(remote, int) and not isinstance(remote, bool) else 0) + (
+        local if isinstance(local, int) and not isinstance(local, bool) else 0
+    )
+    return f"{_fmt_int(hits)}/{denominator} ({_fmt_percent(rate)})"
+
+
+def _nx_cache_detail_lines(aggregate: dict[str, Any]) -> list[str]:
+    return [
+        f"- **Tasks:** total {_fmt_int(aggregate.get('total'))} · passed {_fmt_int(aggregate.get('passed'))} · failed {_fmt_int(aggregate.get('failed'))} · skipped {_fmt_int(aggregate.get('skipped'))} · cancelled {_fmt_int(aggregate.get('cancelled'))} · unknown {_fmt_int(aggregate.get('unknown'))}",
+        f"- **Cache breakdown:** remote hits {_fmt_int(aggregate.get('remoteCacheHits'))} · local hits {_fmt_int(aggregate.get('localCacheHits'))} · misses {_fmt_int(aggregate.get('cacheMisses'))} · non-cacheable {_fmt_int(aggregate.get('nonCacheable'))} · unknown cache {_fmt_int(aggregate.get('unknownCache'))}",
+    ]
+
+
 def _nx_cache_lines(aggregate: dict[str, Any]) -> list[str]:
     denied = _dict(aggregate)
-    total = _fmt_int(denied.get("total"))
+    metadata = _nx_metadata_line(denied)
+    if _nx_metadata_state(denied) == "unavailable":
+        return [
+            metadata,
+            "- **Cache hit rate:** unavailable — no trustworthy Nx task metadata",
+            "- **Tasks:** unavailable — no task totals recorded",
+            "- **Cache breakdown:** unavailable — no cache measurements recorded",
+        ]
     denominator = _fmt_int(denied.get("cacheableObserved"))
-    rate = denied.get("cacheHitRatePercent")
-    if isinstance(rate, (int, float)) and not isinstance(rate, bool):
-        hits = _fmt_int(
-            (denied.get("remoteCacheHits") if isinstance(denied.get("remoteCacheHits"), int) else 0)
-            + (denied.get("localCacheHits") if isinstance(denied.get("localCacheHits"), int) else 0)
-        )
-        rate_text = f"{hits}/{denominator} ({_fmt_percent(rate)})"
-    else:
-        rate_text = "unavailable"
+    rate_text = _nx_rate_text(denied, denominator)
     denominator_label = _md(
         denied.get("cacheHitRateDenominator")
         or "cacheableObserved (localCacheHits + remoteCacheHits + cacheMisses)"
     )
     return [
+        metadata,
         f"- **Cache hit rate:** {rate_text} — measured denominator: {denominator_label}",
-        f"- **Tasks:** total {total} · passed {_fmt_int(denied.get('passed'))} · failed {_fmt_int(denied.get('failed'))} · skipped {_fmt_int(denied.get('skipped'))} · cancelled {_fmt_int(denied.get('cancelled'))} · unknown {_fmt_int(denied.get('unknown'))}",
-        f"- **Cache breakdown:** remote hits {_fmt_int(denied.get('remoteCacheHits'))} · local hits {_fmt_int(denied.get('localCacheHits'))} · misses {_fmt_int(denied.get('cacheMisses'))} · non-cacheable {_fmt_int(denied.get('nonCacheable'))} · unknown cache {_fmt_int(denied.get('unknownCache'))}",
+        *_nx_cache_detail_lines(denied),
     ]
 
 

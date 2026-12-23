@@ -242,7 +242,8 @@ continues. `required` failures are never hidden by reporting errors.
   fixture with minimal overrides and snapshot only their focused sections
   (`failure-image-sonar-green.attention.md`, `fork-limited-auth.reporting.md`,
   `no-affected.nx.md`, `no-cloud-fallback.workers.md`,
-  `distributed.workers.md`, `unavailable-baseline.visual.md`) alongside
+  `distributed.workers.md`, `unavailable-baseline.visual.md`,
+  `scope-refs.context.md`, `unavailable-nx-metadata.nx.md`) alongside
   targeted assertions. Snapshot mismatches print a unified diff and a
   regeneration hint.
 - Regenerate dashboard snapshots deliberately after an intended renderer
@@ -272,21 +273,28 @@ overrides the authoritative `Required` gate:
   diagnostic commands point to `gh run view --log-failed` and the #286
   `ci_pr-watch` / `ci_pr-diagnose` helpers.
 - **Run context:** candidate/base SHAs and refs, PR/run/attempt links, scope and
-  validation reason, true no-affected status, and measured elapsed time when
-  available (explicitly unavailable otherwise).
+  validation reason, exact scope base/head, incremental base and cumulative
+  base (or explicit full-validation fallback), true/unknown/unavailable
+  no-affected status, and measured elapsed time when available (explicitly
+  unavailable otherwise).
 - **Check matrix:** required checks, including expected not-applicable and
   no-op outcomes, with status, duration when collected, and direct job links;
   the authoritative gate decision remains the `Required` check result.
-- **Nx execution and cache:** per-invocation task/cache/duration evidence,
-  slowest/failed tasks and target/project breakdowns, cache hit rate with the
-  documented denominator, and explicit Cloud disabled/bypassed/outage/auth/
-  quota/unavailable states. Missing evidence is `unavailable`, never zero.
+- **Nx execution and cache:** per-invocation task/cache/duration evidence with
+  partial/truncated metadata notes, aggregate task-metadata availability
+  (available/partial/unavailable), slowest/failed tasks and target/project
+  breakdowns, cache hit rate with the documented denominator, and explicit
+  Cloud disabled/bypassed/outage/auth/quota/unavailable states. Missing or
+  incompatible metadata renders unknown/unavailable values, never zero, and
+  remains distinct from a verified empty task graph.
 - **Workers, resources and credits:** explicit local, distributed, no-cloud or
   local-fallback mode, worker template/counts/lifecycle, local-fallback reason,
   measured CPU/memory metrics or unavailable reason with the Nx Cloud resource
   link, and measured versus clearly labelled estimate credits.
-- **Tests, coverage, visual, Sonar and image evidence:** structured counts or
-  unavailable states; coverage totals and verification messages; valid baseline
+- **Tests, coverage, visual, Sonar and image evidence:** structured counts per
+  platform/producer including workspace test records, or explicit
+  unavailable/not-collected states without fabricated zero counts; coverage
+  totals and verification messages; valid baseline
   provenance or explicit unavailable/incomparable status with comparison counts
   withheld; exact Sonar analysis/gate outcome; image applicability and result.
 - **Drill-down:** links table, diagnostic details and report/artifact names.

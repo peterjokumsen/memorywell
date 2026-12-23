@@ -40,9 +40,16 @@ NO_ESTIMATE_BASIS = (
     "disabled, bypassed or unavailable for this invocation."
 )
 DISTRIBUTED_ESTIMATE_BASIS = (
-    "Upper bound using worker-template max workers x distributed Nx wall time "
-    "x published 10 credits per medium worker-minute, plus 500 credits per "
-    "CIPE and 10 credits per worker resource report."
+    "Estimate using published BYO CI rates (2026-12-23): 500 credits per "
+    "CIPE, 10 credits per medium Linux AMD64 worker-minute, and 10 credits "
+    "per worker resource report; worker minutes use max worker count x "
+    "distributed Nx wall time rounded up to whole minutes once. Excludes "
+    "worker startup/idle/shutdown, fewer workers than the template maximum, "
+    "other runs and unmeasured usage. Not a billed amount."
+)
+WORKSPACE_TEST_REASON = (
+    "No structured workspace JUnit report was produced; existing coverage "
+    "artifacts do not contain test counts."
 )
 ZERO_SUMMARY = {
     "total": 0,
@@ -172,6 +179,7 @@ def build_no_affected() -> dict:
             "exitCode": 0,
             "tasks": [],
             "summary": dict(ZERO_SUMMARY),
+            "metadataComplete": True,
         }
     ]
     nx["aggregate"] = {
@@ -183,7 +191,117 @@ def build_no_affected() -> dict:
         "byProject": [],
         "incompatibleData": False,
         "invalidTaskEntries": 0,
+        "availableInvocations": 1,
+        "unavailableInvocations": 0,
+        "incompleteInvocations": 0,
+        "tasksAvailable": True,
     }
+    return report
+
+
+def build_stacked_scope() -> dict:
+    report = reference_report()
+    scope = report["scope"]
+    scope.update(
+        {
+            "base": "1" * 40,
+            "head": SHA,
+            "incrementalBase": "2" * 40,
+            "cumulativeBase": "3" * 40,
+            "reason": "stacked-pr",
+            "validationReason": "pr-cumulative",
+        }
+    )
+    report["run"]["candidate"].update(
+        {"baseSha": "1" * 40, "baseRef": "feat/349-nx-cloud-workers"}
+    )
+    return report
+
+
+def build_unavailable_nx_metadata() -> dict:
+    report = reference_report()
+    report["noAffected"] = None
+    nx = report["evidence"]["nx"]
+    nx["executionMode"] = "local"
+    nx["executionReason"] = (
+        "Non-distributed local Nx execution; Nx profile/run metadata was unavailable."
+    )
+    reason = (
+        "Nx metadata unavailable: nx-profile.json and nx-run.json were missing; "
+        "task totals were not inferred."
+    )
+    nx["invocations"] = [
+        {
+            "id": "nx-validation",
+            "command": "pnpm exec nx affected -t lint build test:coverage --parallel=2",
+            "mode": "local",
+            "scope": "affected",
+            "available": False,
+            "unavailableReason": reason,
+            "metadataComplete": False,
+            "startedAt": "2026-12-23T09:26:56Z",
+            "finishedAt": "2026-12-23T09:27:08Z",
+            "durationSeconds": 12.0,
+            "exitCode": 0,
+            "tasks": [],
+            "summary": {
+                **ZERO_SUMMARY,
+                "total": None,
+                "passed": None,
+                "failed": None,
+                "skipped": None,
+                "cancelled": None,
+                "unknown": None,
+                "localCacheHits": None,
+                "remoteCacheHits": None,
+                "cacheMisses": None,
+                "nonCacheable": None,
+                "unknownCache": None,
+                "cacheableObserved": None,
+            },
+        }
+    ]
+    aggregate = nx["aggregate"]
+    for key in (
+        "total",
+        "passed",
+        "failed",
+        "skipped",
+        "cancelled",
+        "unknown",
+        "localCacheHits",
+        "remoteCacheHits",
+        "cacheMisses",
+        "nonCacheable",
+        "unknownCache",
+        "cacheableObserved",
+        "cacheHitRatePercent",
+    ):
+        aggregate[key] = None
+    aggregate.update(
+        {
+            "invocations": 1,
+            "availableInvocations": 0,
+            "unavailableInvocations": 1,
+            "incompleteInvocations": 0,
+            "tasksAvailable": False,
+            "incompatibleData": True,
+            "invalidTaskEntries": 0,
+            "tasksTruncated": False,
+            "failedTasks": [],
+            "slowestTasks": [],
+            "byTarget": [],
+            "byProject": [],
+        }
+    )
+    report["diagnostics"] = [
+        {
+            "severity": "warning",
+            "code": "nx-evidence-unavailable",
+            "message": reason,
+            "checkId": "nx-validation",
+        }
+    ]
     return report
 
 
@@ -316,9 +434,20 @@ def build_distributed() -> dict:
             "measured": None,
             "reason": CREDITS_REASON,
             "estimate": {
-                "credits": 1160,
+                "credits": 630,
                 "kind": "estimate",
                 "basis": DISTRIBUTED_ESTIMATE_BASIS,
+                "components": [
+                    {"name": "ci-pipeline-execution", "credits": 500},
+                    {
+                        "name": "worker-minutes-estimate",
+                        "credits": 100,
+                        "workerMinutes": 9.7,
+                        "billedWorkerMinutes": 10,
+                        "maxWorkers": 3,
+                    },
+                    {"name": "worker-resource-reports-estimate", "credits": 30},
+                ],
             },
             "estimateBasis": DISTRIBUTED_ESTIMATE_BASIS,
         },
@@ -416,6 +545,104 @@ class DashboardGoldenTests(unittest.TestCase):
             rendered,
         )
         self.assertIn("**SonarCloud:** success · gate OK", rendered)
+        self.assertIn(
+            "| Workspace tests | workspace | not-collected | unavailable | "
+            "unavailable | unavailable | unavailable | unavailable | "
+            f"{WORKSPACE_TEST_REASON} |",
+            rendered,
+        )
+
+    def test_stacked_and_retargeted_scope_snapshot(self):
+        report = build_stacked_scope()
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self._assert_snapshot(
+            "scope-refs.context.md",
+            _slice_markdown(rendered, "### Run context", "### Check matrix"),
+        )
+        self.assertIn(
+            f"base `{'1' * 40}` · head `{SHA}` · incremental base `{'2' * 40}` · "
+            f"cumulative base `{'3' * 40}`",
+            rendered,
+        )
+
+    def test_full_validation_scope_refs_show_unavailable_fallback(self):
+        report = reference_report()
+        report["scope"].update(
+            {
+                "mode": "full",
+                "validationMode": "full",
+                "reason": "full-validation",
+                "validationReason": "full-validation",
+                "base": "",
+                "head": "",
+                "incrementalBase": "",
+                "cumulativeBase": "",
+            }
+        )
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn(
+            "base unavailable (full validation) · head unavailable (full validation) · "
+            "incremental base unavailable (full validation) · "
+            "cumulative base unavailable (full validation)",
+            rendered,
+        )
+
+    def test_unavailable_nx_metadata_snapshot_on_successful_gate(self):
+        report = build_unavailable_nx_metadata()
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        nx_section = _slice_markdown(
+            rendered,
+            "### Nx execution and cache",
+            "### Workers, resources and credits",
+        )
+        self._assert_snapshot("unavailable-nx-metadata.nx.md", nx_section)
+        self.assertIn("**No affected tasks:** unavailable", rendered)
+        self.assertIn("- **Nx task metadata:** **unavailable**", nx_section)
+        self.assertIn("**Cache hit rate:** unavailable", nx_section)
+        self.assertIn("- **Tasks:** unavailable", nx_section)
+        self.assertNotIn("total 0", nx_section)
+        self.assertIn("**PASS**", rendered)
+        self.assertIn("**Gate decision:** success (authoritative)", rendered)
+
+    def test_partial_nx_invocation_metadata_is_annotated(self):
+        report = reference_report()
+        nx = report["evidence"]["nx"]
+        nx["invocations"][0]["metadataComplete"] = False
+        nx["aggregate"]["incompleteInvocations"] = 1
+        nx["aggregate"]["incompatibleData"] = True
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn("- **Nx task metadata:** **partial**", rendered)
+        self.assertIn("69 (partial metadata)", rendered)
+
+    def test_workspace_test_evidence_counts_when_collected(self):
+        report = reference_report()
+        workspace = next(
+            item
+            for item in report["evidence"]["tests"]
+            if item["id"] == "workspace-tests"
+        )
+        workspace.update(
+            {
+                "status": "passed",
+                "total": 12,
+                "passed": 11,
+                "failed": 0,
+                "skipped": 1,
+                "durationSeconds": 3.5,
+                "source": "junit-xml",
+                "reason": None,
+            }
+        )
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn(
+            "| Workspace tests | workspace | passed | 11 | 0 | 1 | 12 | 3.5s | - |",
+            rendered,
+        )
 
     def test_failure_first_scenario_snapshot_and_gate_semantics(self):
         report = build_failure_first()
@@ -494,7 +721,7 @@ class DashboardGoldenTests(unittest.TestCase):
         self.assertIn(
             "small=1, medium=2, large=3, kind dynamic, max 3", rendered
         )
-        self.assertIn("**Credits (estimate, not billed):** 1160 credits", rendered)
+        self.assertIn("**Credits (estimate, not billed):** 630 credits", rendered)
         self.assertIn("Nx Cloud resource view:", rendered)
 
     def test_unavailable_baseline_scenario_snapshot_and_no_fabricated_counts(self):

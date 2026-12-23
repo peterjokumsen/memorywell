@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `nx-validation` | no-op | affected | `pnpm exec nx affected -t lint build test:coverage --base=base --head=head` | 0.4s | 0 | 0 | 0 remote / 0 local / 0 miss |
 
+- **Nx task metadata:** available — available invocations 1 · unavailable 0 · incomplete 0
 - **Cache hit rate:** unavailable — measured denominator: cacheableObserved (localCacheHits + remoteCacheHits + cacheMisses)
 - **Tasks:** total 0 · passed 0 · failed 0 · skipped 0 · cancelled 0 · unknown 0
 - **Cache breakdown:** remote hits 0 · local hits 0 · misses 0 · non-cacheable 0 · unknown cache 0
