@@ -5,6 +5,14 @@ CI jobs use a public prebuilt container image
 installed on every job. The image is `linux/amd64` only and is based on
 `ubuntu:24.04`.
 
+> **Transition note:** the core `validate`, `web-e2e`, `bff-e2e`, `sonar` and
+> `Required` jobs in `.github/workflows/ci.yml` now run natively on pinned
+> `ubuntu-24.04` runners with per-job toolchains and no longer consume this
+> image; see [`CI_NATIVE_RUNNERS.md`](CI_NATIVE_RUNNERS.md). Release, teardown,
+> nightly screenshots, PR screenshot publication and candidate-image
+> validation keep the image until their own migration and parity validation
+> complete.
+
 ## Contents
 
 The image includes toolchains only (no project dependencies):

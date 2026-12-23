@@ -1,0 +1,654 @@
+name: Set up native CI toolchain
+description: >-
+  Use compatible preinstalled runner tools and install only missing or
+  incompatible pinned toolchains with verified checksums, caches and
+  job-specific runtime dependencies.
+
+inputs:
+  node:
+    description: Ensure pinned Node.js major and pnpm are available
+    required: false
+    default: 'false'
+  install-node-deps:
+    description: Restore pnpm store and run frozen pnpm install
+    required: false
+    default: 'false'
+  dotnet:
+    description: Ensure the pinned .NET SDK band is available
+    required: false
+    default: 'false'
+  restore-dotnet:
+    description: Restore NuGet packages and the .NET solution
+    required: false
+    default: 'false'
+  go:
+    description: Ensure a compatible pinned Go toolchain is available
+    required: false
+    default: 'false'
+  download-go-modules:
+    description: Download Go modules for tools/memwell-cli
+    required: false
+    default: 'false'
+  python:
+    description: Ensure the pinned Python minor is available
+    required: false
+    default: 'false'
+  install-coverage:
+    description: Install the pinned Python coverage tool for the active Python
+    required: false
+    default: 'false'
+  install-pre-commit:
+    description: Install the pinned pre-commit tool in an isolated virtualenv
+    required: false
+    default: 'false'
+  bicep:
+    description: Ensure a compatible verified Bicep CLI is available
+    required: false
+    default: 'false'
+  functions:
+    description: Ensure pinned Azure Functions Core Tools are available
+    required: false
+    default: 'false'
+  java:
+    description: Ensure pinned JDK 21 is available
+    required: false
+    default: 'false'
+  playwright:
+    description: Install Chromium shell and only missing OS dependencies for Playwright
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve pinned toolchain versions
+      id: versions
+      shell: bash
+      run: |
+        set -euo pipefail
+        read_version() {
+          local value
+          value="$(tr -d '[:space:]' < "$1")"
+          test -n "$value" || { echo "::error::Missing pinned version in $1" >&2; exit 1; }
+          printf '%s' "$value"
+        }
+        node="$(read_version .github/toolchains/node-version)"
+        pnpm="$(read_version .github/toolchains/pnpm-version)"
+        dotnet="$(read_version .github/toolchains/dotnet-version)"
+        go="$(read_version .github/toolchains/go-version)"
+        python="$(read_version .github/toolchains/python-version)"
+        bicep="$(read_version .github/toolchains/bicep-version)"
+        functions="$(read_version .github/toolchains/functions-version)"
+        java="$(read_version .github/toolchains/java-version)"
+        {
+          echo "node=${node}"
+          echo "pnpm=${pnpm}"
+          echo "dotnet=${dotnet}"
+          echo "go=${go}"
+          echo "python=${python}"
+          echo "bicep=${bicep}"
+          echo "functions=${functions}"
+          echo "java=${java}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Detect compatible preinstalled tools
+      id: detect
+      shell: bash
+      env:
+        REQUEST_NODE: ${{ inputs.node }}
+        REQUEST_DOTNET: ${{ inputs.dotnet }}
+        REQUEST_GO: ${{ inputs.go }}
+        REQUEST_PYTHON: ${{ inputs.python }}
+        REQUEST_BICEP: ${{ inputs.bicep }}
+        REQUEST_FUNCTIONS: ${{ inputs.functions }}
+        REQUEST_JAVA: ${{ inputs.java }}
+        EXPECTED_NODE: ${{ steps.versions.outputs.node }}
+        EXPECTED_PNPM: ${{ steps.versions.outputs.pnpm }}
+        EXPECTED_DOTNET: ${{ steps.versions.outputs.dotnet }}
+        EXPECTED_GO: ${{ steps.versions.outputs.go }}
+        EXPECTED_PYTHON: ${{ steps.versions.outputs.python }}
+        EXPECTED_BICEP: ${{ steps.versions.outputs.bicep }}
+        EXPECTED_FUNCTIONS: ${{ steps.versions.outputs.functions }}
+        EXPECTED_JAVA: ${{ steps.versions.outputs.java }}
+      run: |
+        set -uo pipefail
+        version_ge() {
+          local actual="$1"
+          local required="$2"
+          local sorted
+          sorted="$(printf '%s\n%s\n' "$required" "$actual" | LC_ALL=C sort -V)"
+          [[ "${sorted%%$'\n'*}" == "$required" ]]
+        }
+        node_compatible=false
+        node_version=""
+        pnpm_compatible=false
+        pnpm_version=""
+        if [[ "$REQUEST_NODE" == "true" ]] && command -v node >/dev/null 2>&1; then
+          raw="$(node --version 2>/dev/null || true)"
+          raw="${raw#v}"
+          if [[ "${raw%%.*}" == "${EXPECTED_NODE%%.*}" ]]; then
+            node_compatible=true
+            node_version="$raw"
+          fi
+        fi
+        if [[ "$REQUEST_NODE" == "true" ]] && command -v pnpm >/dev/null 2>&1; then
+          raw="$(pnpm --version 2>/dev/null || true)"
+          if [[ "$raw" == "$EXPECTED_PNPM" ]]; then
+            pnpm_compatible=true
+            pnpm_version="$raw"
+          fi
+        fi
+        dotnet_compatible=false
+        dotnet_version=""
+        if [[ "$REQUEST_DOTNET" == "true" ]] && command -v dotnet >/dev/null 2>&1; then
+          raw="$(dotnet --version 2>/dev/null || true)"
+          dotnet_prefix="${EXPECTED_DOTNET%.x}."
+          if [[ "$raw" == "$dotnet_prefix"* ]]; then
+            dotnet_compatible=true
+            dotnet_version="$raw"
+          fi
+        fi
+        go_compatible=false
+        go_version=""
+        if [[ "$REQUEST_GO" == "true" ]] && command -v go >/dev/null 2>&1; then
+          raw="$(go version 2>/dev/null || true)"
+          raw="${raw#go version }"
+          raw="${raw%% *}"
+          raw="${raw#go}"
+          if [[ "$raw" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "${raw%.*}" == "${EXPECTED_GO%.*}" ]] && version_ge "$raw" "$EXPECTED_GO"; then
+            go_compatible=true
+            go_version="$raw"
+          fi
+        fi
+        python_compatible=false
+        python_bin=""
+        python_version=""
+        if [[ "$REQUEST_PYTHON" == "true" ]]; then
+          python_candidates=(
+            "$(command -v python 2>/dev/null || true)"
+            "$(command -v "python${EXPECTED_PYTHON}" 2>/dev/null || true)"
+            "$(command -v python3 2>/dev/null || true)"
+          )
+          for candidate in "${python_candidates[@]}"; do
+            [ -n "$candidate" ] || continue
+            raw="$("$candidate" --version 2>&1 || true)"
+            if [[ "$raw" == "Python ${EXPECTED_PYTHON}."* ]]; then
+              python_compatible=true
+              python_bin="$candidate"
+              python_version="${raw#Python }"
+              break
+            fi
+          done
+        fi
+        java_compatible=false
+        java_bin=""
+        java_home=""
+        if [[ "$REQUEST_JAVA" == "true" ]]; then
+          java_var="JAVA_HOME_${EXPECTED_JAVA}_X64"
+          java_env_home="${!java_var:-}"
+          if [ -n "$java_env_home" ] && [ -x "$java_env_home/bin/java" ]; then
+            raw="$("$java_env_home/bin/java" -version 2>&1 || true)"
+            if grep -Eq "version \"${EXPECTED_JAVA}(\.|\")" <<<"$raw"; then
+              java_compatible=true
+              java_bin="$java_env_home/bin/java"
+              java_home="$java_env_home"
+            fi
+          fi
+          if [[ "$java_compatible" == "false" ]] && command -v java >/dev/null 2>&1; then
+            raw="$(java -version 2>&1 || true)"
+            if grep -Eq "version \"${EXPECTED_JAVA}(\.|\")" <<<"$raw"; then
+              java_compatible=true
+              java_bin="$(command -v java)"
+              java_home="$(dirname "$(dirname "$java_bin")")"
+            fi
+          fi
+        fi
+        bicep_compatible=false
+        bicep_bin=""
+        if [[ "$REQUEST_BICEP" == "true" ]] && command -v bicep >/dev/null 2>&1; then
+          raw="$(bicep --version 2>/dev/null || true)"
+          bicep_version="$(printf '%s\n' "$raw" | awk '/Bicep CLI version/ { print $4; exit }')"
+          if [[ -n "$bicep_version" && "${bicep_version%%.*}" == "${EXPECTED_BICEP%%.*}" ]] && version_ge "$bicep_version" "$EXPECTED_BICEP"; then
+            bicep_compatible=true
+            bicep_bin="$(command -v bicep)"
+          fi
+        fi
+        functions_compatible=false
+        functions_bin=""
+        if [[ "$REQUEST_FUNCTIONS" == "true" ]] && command -v func >/dev/null 2>&1; then
+          raw="$(func --version 2>/dev/null || true)"
+          if [[ "$raw" == "$EXPECTED_FUNCTIONS" ]]; then
+            functions_compatible=true
+            functions_bin="$(command -v func)"
+          fi
+        fi
+        {
+          echo "node_compatible=${node_compatible}"
+          echo "node_version=${node_version}"
+          echo "pnpm_compatible=${pnpm_compatible}"
+          echo "pnpm_version=${pnpm_version}"
+          echo "dotnet_compatible=${dotnet_compatible}"
+          echo "dotnet_version=${dotnet_version}"
+          echo "go_compatible=${go_compatible}"
+          echo "go_version=${go_version}"
+          echo "python_compatible=${python_compatible}"
+          echo "python_bin=${python_bin}"
+          echo "python_version=${python_version}"
+          echo "java_compatible=${java_compatible}"
+          echo "java_bin=${java_bin}"
+          echo "java_home=${java_home}"
+          echo "bicep_compatible=${bicep_compatible}"
+          echo "bicep_bin=${bicep_bin}"
+          echo "functions_compatible=${functions_compatible}"
+          echo "functions_bin=${functions_bin}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Set up Node.js
+      if: inputs.node == 'true' && steps.detect.outputs.node_compatible != 'true'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ steps.versions.outputs.node }}
+        check-latest: false
+
+    - name: Set up pnpm
+      if: inputs.node == 'true' && steps.detect.outputs.pnpm_compatible != 'true'
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: ${{ steps.versions.outputs.pnpm }}
+        run_install: false
+
+    - name: Verify Node.js and pnpm
+      id: node
+      if: inputs.node == 'true'
+      shell: bash
+      env:
+        EXPECTED_NODE: ${{ steps.versions.outputs.node }}
+        EXPECTED_PNPM: ${{ steps.versions.outputs.pnpm }}
+      run: |
+        set -euo pipefail
+        node_bin="$(command -v node)"
+        node_version="$(node --version)"
+        node_version="${node_version#v}"
+        test "${node_version%%.*}" = "${EXPECTED_NODE%%.*}"
+        pnpm_version="$(pnpm --version)"
+        test "$pnpm_version" = "$EXPECTED_PNPM"
+        {
+          echo "node_version=${node_version}"
+          echo "pnpm_version=${pnpm_version}"
+        } >> "$GITHUB_OUTPUT"
+        echo "Node ${node_version} / pnpm ${pnpm_version} (${node_bin})"
+
+    - name: Set up Go
+      if: inputs.go == 'true' && steps.detect.outputs.go_compatible != 'true'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ steps.versions.outputs.go }}
+        cache: false
+
+    - name: Verify Go
+      id: go
+      if: inputs.go == 'true'
+      shell: bash
+      env:
+        EXPECTED_GO: ${{ steps.versions.outputs.go }}
+      run: |
+        set -euo pipefail
+        go_version="$(go version)"
+        go_version="${go_version#go version }"
+        version_only="${go_version%% *}"
+        version_only="${version_only#go}"
+        [[ "$version_only" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        [[ "${version_only%.*}" == "${EXPECTED_GO%.*}" ]]
+        sorted_go_versions="$(printf '%s\n%s\n' "$EXPECTED_GO" "$version_only" | LC_ALL=C sort -V)"
+        earliest="${sorted_go_versions%%$'\n'*}"
+        test "$earliest" = "$EXPECTED_GO"
+        echo "go_version=${version_only}" >> "$GITHUB_OUTPUT"
+        go version
+
+    - name: Set up .NET
+      if: inputs.dotnet == 'true' && steps.detect.outputs.dotnet_compatible != 'true'
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: ${{ steps.versions.outputs.dotnet }}
+
+    - name: Verify .NET
+      id: dotnet
+      if: inputs.dotnet == 'true'
+      shell: bash
+      env:
+        EXPECTED_DOTNET: ${{ steps.versions.outputs.dotnet }}
+      run: |
+        set -euo pipefail
+        dotnet_version="$(dotnet --version)"
+        dotnet_prefix="${EXPECTED_DOTNET%.x}."
+        [[ "$dotnet_version" == "$dotnet_prefix"* ]]
+        echo "dotnet_version=${dotnet_version}" >> "$GITHUB_OUTPUT"
+        printf 'dotnet %s (%s)\n' "$dotnet_version" "$(command -v dotnet)"
+
+    - name: Set up Python
+      if: inputs.python == 'true' && steps.detect.outputs.python_compatible != 'true'
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ steps.versions.outputs.python }}
+
+    - name: Prepare Python
+      id: python
+      if: inputs.python == 'true'
+      shell: bash
+      env:
+        EXPECTED_PYTHON: ${{ steps.versions.outputs.python }}
+        DETECTED_PYTHON_BIN: ${{ steps.detect.outputs.python_bin }}
+      run: |
+        set -euo pipefail
+        python_bin="${DETECTED_PYTHON_BIN:-$(command -v python)}"
+        python_version="$("$python_bin" --version 2>&1)"
+        [[ "$python_version" == "Python ${EXPECTED_PYTHON}."* ]]
+        python_version="${python_version#Python }"
+        mkdir -p "$HOME/.local/bin"
+        ln -sf "$python_bin" "$HOME/.local/bin/python"
+        ln -sf "$python_bin" "$HOME/.local/bin/python3"
+        ln -sf "$python_bin" "$HOME/.local/bin/python${EXPECTED_PYTHON}"
+        printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
+        user_site="$("$python_bin" -c 'import site; print(site.getusersitepackages())')"
+        {
+          echo "python_version=${python_version}"
+          echo "python_major_minor=${python_version%.*}"
+          echo "user_site=${user_site}"
+        } >> "$GITHUB_OUTPUT"
+        echo "Python ${python_version} (${python_bin})"
+
+    - name: Set up Java
+      if: inputs.java == 'true' && steps.detect.outputs.java_compatible != 'true'
+      uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
+      with:
+        java-version: ${{ steps.versions.outputs.java }}
+        distribution: zulu
+
+    - name: Prepare Java
+      id: java
+      if: inputs.java == 'true'
+      shell: bash
+      env:
+        EXPECTED_JAVA: ${{ steps.versions.outputs.java }}
+        DETECTED_JAVA_BIN: ${{ steps.detect.outputs.java_bin }}
+        DETECTED_JAVA_HOME: ${{ steps.detect.outputs.java_home }}
+      run: |
+        set -euo pipefail
+        if [[ -n "$DETECTED_JAVA_BIN" && -x "$DETECTED_JAVA_BIN" ]]; then
+          java_bin="$DETECTED_JAVA_BIN"
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$java_bin" "$HOME/.local/bin/java"
+          printf '%s\n' "$(dirname "$java_bin")" >> "$GITHUB_PATH"
+          if [[ -n "$DETECTED_JAVA_HOME" ]]; then
+            echo "JAVA_HOME=${DETECTED_JAVA_HOME}" >> "$GITHUB_ENV"
+          fi
+        else
+          java_bin="$(command -v java)"
+        fi
+        java_version="$("$java_bin" -version 2>&1)"
+        printf '%s\n' "$java_version"
+        grep -Eq "version \"${EXPECTED_JAVA}(\.|\")" <<<"$java_version"
+
+    - name: Restore pnpm store
+      if: inputs.node == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.local/share/pnpm/store
+        key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node_version }}-${{ steps.node.outputs.pnpm_version }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: |
+          pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node_version }}-${{ steps.node.outputs.pnpm_version }}-
+
+    - name: Restore Go caches
+      if: inputs.go == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go_version }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
+        restore-keys: |
+          go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go_version }}-
+
+    - name: Restore NuGet package cache
+      if: inputs.restore-dotnet == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.nuget/packages
+        key: nuget-${{ runner.os }}-${{ runner.arch }}-dotnet-${{ steps.dotnet.outputs.dotnet_version }}-${{ hashFiles('global.json', 'Directory.Build.props', 'MemoryWell.slnx', '**/*.csproj', '**/packages.lock.json') }}
+        restore-keys: |
+          nuget-${{ runner.os }}-${{ runner.arch }}-dotnet-${{ steps.dotnet.outputs.dotnet_version }}-
+
+    - name: Restore pip download cache
+      if: inputs.install-coverage == 'true' || inputs.install-pre-commit == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.cache/pip
+        key: pip-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}-${{ hashFiles('.github/toolchains/coverage-version', '.github/toolchains/pre-commit-version') }}
+        restore-keys: |
+          pip-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}-
+
+    - name: Restore pre-commit hook cache
+      if: inputs.install-pre-commit == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.cache/pre-commit
+        key: pre-commit-env-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}-${{ hashFiles('.pre-commit-config.yaml') }}
+        restore-keys: |
+          pre-commit-env-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}-
+
+    - name: Restore pre-commit virtualenv
+      if: inputs.install-pre-commit == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.cache/memorywell/pre-commit-venv
+        key: pre-commit-venv-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}-${{ hashFiles('.github/toolchains/pre-commit-version') }}
+
+    - name: Restore Python coverage package cache
+      if: inputs.install-coverage == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ steps.python.outputs.user_site }}
+        key: coverage-site-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}-${{ hashFiles('.github/toolchains/coverage-version') }}
+
+    - name: Restore Bicep CLI cache
+      if: inputs.bicep == 'true' && steps.detect.outputs.bicep_compatible != 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.local/share/memorywell/bin/bicep
+        key: bicep-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.bicep }}-${{ hashFiles('.github/toolchains/bicep-linux-x64.sha256') }}
+
+    - name: Restore Azure Functions Core Tools cache
+      if: inputs.functions == 'true' && steps.detect.outputs.functions_compatible != 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.local/share/memorywell/functions
+        key: functions-core-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.functions }}-${{ hashFiles('.github/toolchains/node-version') }}
+
+    - name: Install workspace dependencies
+      if: inputs.install-node-deps == 'true'
+      shell: bash
+      run: pnpm install --frozen-lockfile
+
+    - name: Install Python coverage tooling
+      if: inputs.install-coverage == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(tr -d '[:space:]' < .github/toolchains/coverage-version)"
+        installed="$(python -m coverage --version 2>/dev/null || true)"
+        if [[ "$installed" != *"$version"* ]]; then
+          python -m pip install --user \
+            --disable-pip-version-check \
+            --no-warn-script-location \
+            --only-binary=:all: "coverage==${version}"
+        fi
+        python -m coverage --version
+
+    - name: Install pre-commit
+      if: inputs.install-pre-commit == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(tr -d '[:space:]' < .github/toolchains/pre-commit-version)"
+        venv="$HOME/.cache/memorywell/pre-commit-venv"
+        if ! "$venv/bin/python" -c "import importlib.metadata as m; raise SystemExit(m.version('pre-commit') != '${version}')" 2>/dev/null; then
+          rm -rf "$venv"
+          python -m venv "$venv"
+          "$venv/bin/python" -m pip install \
+            --disable-pip-version-check \
+            --only-binary=:all: "pre-commit==${version}"
+        fi
+        mkdir -p "$HOME/.local/bin"
+        ln -sf "$venv/bin/pre-commit" "$HOME/.local/bin/pre-commit"
+        printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
+        "$venv/bin/pre-commit" --version
+
+    - name: Download Go modules
+      if: inputs.go == 'true' && inputs.download-go-modules == 'true'
+      shell: bash
+      working-directory: tools/memwell-cli
+      run: go mod download
+
+    - name: Restore .NET solution
+      if: inputs.restore-dotnet == 'true'
+      shell: bash
+      run: dotnet restore MemoryWell.slnx
+
+    - name: Ensure verified Bicep CLI
+      if: inputs.bicep == 'true'
+      shell: bash
+      env:
+        EXPECTED_BICEP: ${{ steps.versions.outputs.bicep }}
+        PREINSTALLED_BICEP: ${{ steps.detect.outputs.bicep_compatible }}
+        PREINSTALLED_BICEP_BIN: ${{ steps.detect.outputs.bicep_bin }}
+      run: |
+        set -euo pipefail
+        version_ge() {
+          local actual="$1"
+          local required="$2"
+          local sorted
+          sorted="$(printf '%s\n%s\n' "$required" "$actual" | LC_ALL=C sort -V)"
+          [[ "${sorted%%$'\n'*}" == "$required" ]]
+        }
+        verify_compatible_version() {
+          local output="$1"
+          local version
+          version="$(printf '%s\n' "$output" | awk '/Bicep CLI version/ { print $4; exit }')"
+          [[ -n "$version" ]]
+          [[ "${version%%.*}" == "${EXPECTED_BICEP%%.*}" ]]
+          version_ge "$version" "$EXPECTED_BICEP"
+        }
+        if [[ "$PREINSTALLED_BICEP" == "true" && -x "$PREINSTALLED_BICEP_BIN" ]]; then
+          bicep_bin="$PREINSTALLED_BICEP_BIN"
+          bicep_version="$("$bicep_bin" --version)"
+          verify_compatible_version "$bicep_version"
+          echo "Using compatible preinstalled $bicep_version (${bicep_bin})."
+        else
+          if [[ "$RUNNER_OS" != "Linux" || "$RUNNER_ARCH" != "X64" ]]; then
+            echo "::error::Pinned Bicep binary supports Linux X64 runners only (got ${RUNNER_OS}/${RUNNER_ARCH})."
+            exit 1
+          fi
+          dest="$HOME/.local/share/memorywell/bin/bicep"
+          expected_sha="$(tr -d '[:space:]' < .github/toolchains/bicep-linux-x64.sha256)"
+          if [[ -L "$dest" || ! -f "$dest" ]]; then
+            rm -f "$dest"
+          fi
+          if [[ -f "$dest" ]]; then
+            cached_sha="$(sha256sum "$dest" | awk '{ print $1 }')"
+            if [[ "$cached_sha" != "$expected_sha" ]]; then
+              echo "::warning::Cached Bicep CLI checksum mismatch; removing and redownloading."
+              rm -f "$dest"
+            fi
+          fi
+          if [[ ! -f "$dest" ]]; then
+            mkdir -p "$(dirname "$dest")"
+            tmp="${dest}.tmp"
+            rm -f "$tmp"
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+              -fsSL --retry 3 --retry-delay 2 \
+              "https://github.com/Azure/bicep/releases/download/v${EXPECTED_BICEP}/bicep-linux-x64" \
+              -o "$tmp"
+            actual_sha="$(sha256sum "$tmp" | awk '{ print $1 }')"
+            if [[ "$actual_sha" != "$expected_sha" ]]; then
+              rm -f "$tmp"
+              echo "::error::Bicep CLI checksum mismatch (expected ${expected_sha}, got ${actual_sha})."
+              exit 1
+            fi
+            chmod +x "$tmp"
+            mv "$tmp" "$dest"
+          fi
+          final_sha="$(sha256sum "$dest" | awk '{ print $1 }')"
+          if [[ "$final_sha" != "$expected_sha" ]]; then
+            rm -f "$dest"
+            echo "::error::Bicep CLI checksum verification failed before execution (expected ${expected_sha}, got ${final_sha})."
+            exit 1
+          fi
+          bicep_bin="$dest"
+          bicep_version="$("$bicep_bin" --version)"
+          verify_compatible_version "$bicep_version"
+          echo "Using verified ${bicep_version} (${bicep_bin})."
+        fi
+        mkdir -p "$HOME/.local/bin"
+        ln -sf "$bicep_bin" "$HOME/.local/bin/bicep"
+        printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
+        printf '%s\n' "$bicep_version"
+
+    - name: Ensure Azure Functions Core Tools
+      if: inputs.functions == 'true'
+      shell: bash
+      env:
+        EXPECTED_FUNCTIONS: ${{ steps.versions.outputs.functions }}
+        PREINSTALLED_FUNCTIONS: ${{ steps.detect.outputs.functions_compatible }}
+        PREINSTALLED_FUNCTIONS_BIN: ${{ steps.detect.outputs.functions_bin }}
+      run: |
+        set -euo pipefail
+        if [[ "$PREINSTALLED_FUNCTIONS" == "true" && -x "$PREINSTALLED_FUNCTIONS_BIN" ]]; then
+          func_bin="$PREINSTALLED_FUNCTIONS_BIN"
+        else
+          root="$HOME/.local/share/memorywell/functions"
+          func_bin="$root/node_modules/.bin/func"
+          if [[ ! -x "$func_bin" ]]; then
+            mkdir -p "$root"
+            npm install --prefix "$root" --ignore-scripts --no-audit --no-fund \
+              "azure-functions-core-tools@${EXPECTED_FUNCTIONS}"
+          fi
+        fi
+        func_version="$("$func_bin" --version)"
+        printf '%s\n' "$func_version"
+        [[ "$func_version" == *"$EXPECTED_FUNCTIONS"* ]]
+        mkdir -p "$HOME/.local/bin"
+        ln -sf "$func_bin" "$HOME/.local/bin/func"
+        printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Resolve Playwright version
+      if: inputs.playwright == 'true'
+      id: playwright
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -d node_modules/@playwright/test
+        version="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
+        test -n "$version"
+        echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Playwright browsers
+      if: inputs.playwright == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+    - name: Install Playwright Chromium shell and required runtime dependencies
+      if: inputs.playwright == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        pnpm exec playwright install --only-shell chromium
+        if ! deps_report="$(pnpm exec playwright install-deps --dry-run chromium-headless-shell 2>&1)"; then
+          echo "Playwright OS dependencies missing; installing required packages."
+          printf '%s\n' "$deps_report"
+          pnpm exec playwright install-deps chromium-headless-shell
+        else
+          echo "Playwright OS dependencies already present; skipping package installation."
+        fi
+        test -d "$HOME/.cache/ms-playwright"

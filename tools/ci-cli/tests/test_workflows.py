@@ -44,10 +44,14 @@ class WorkflowContractTests(unittest.TestCase):
                 continue
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
-    def test_workflows_consume_workspace_image_without_setup_action(self):
+    def test_core_ci_jobs_run_native_on_pinned_ubuntu(self):
         self.assertFalse((ROOT / ".github" / "actions" / "setup-workspace").exists())
+        ci_text = CI.read_text(encoding="utf-8")
+        self.assertNotIn("container:", ci_text)
+        self.assertNotIn("vars.WORKSPACE_IMAGE", ci_text)
+        self.assertNotIn("runs-on: ubuntu-latest", ci_text)
+        self.assertEqual(ci_text.count("runs-on: ubuntu-24.04"), 5)
         for name in [
-            "ci.yml",
             "nightly-web-screenshots.yml",
             "publish-pr-screenshot-report.yml",
             "release.yml",
@@ -72,7 +76,14 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("./tools/shims/ci_resolve-scope", ci_text)
         self.assertIn("./tools/shims/ci_image-scope", (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_verify-sonar-gate", ci_text)
-        self.assertIn("coverage==7.18.0", ci_text)
+        self.assertEqual(
+            (ROOT / ".github" / "toolchains" / "coverage-version").read_text().strip(),
+            "7.18.0",
+        )
+        action_text = (
+            ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("coverage==${version}", action_text)
         self.assertIn("./tools/shims/ci_resolve-scope", NX_ACTION.read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_release", (WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
 
@@ -100,6 +111,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("required:", ci_text)
         required_block = ci_text.split("\n  required:\n", 1)[1]
         self.assertIn("name: Required", required_block)
+        self.assertIn("runs-on: ubuntu-24.04", required_block)
+        self.assertNotIn("container:", required_block)
+        self.assertNotIn("WORKSPACE_IMAGE", required_block)
+        self.assertIn("fetch-depth: 1", required_block)
         self.assertIn("if: always()", required_block)
         self.assertIn("uses: actions/checkout@", required_block)
         for dependency in ["validate", "web-e2e", "bff-e2e", "sonar", "ci-image"]:
@@ -347,7 +362,7 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotIn(forbidden, ci_text)
         # Explicit no-cloud mode applies to every Nx job, including E2E builds.
         self.assertEqual(ci_text.count("inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true'"), 3)
-        self.assertEqual(ci_text.count("WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}"), 3)
+        self.assertNotIn("WORKSPACE_IMAGE", ci_text)
 
     def test_nx_cloud_setup_precedes_first_nx_command(self):
         setup_path = ROOT / ".github" / "actions" / "nx-cloud-setup" / "action.yml"
@@ -439,6 +454,99 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn(".github/actions/nx-cloud-setup", docs)
         stacked_docs = (ROOT / "docs" / "STACKED_PRS.md").read_text(encoding="utf-8")
         self.assertIn(".github/actions/nx-cloud-setup", stacked_docs)
+
+    def test_native_toolchain_setup_is_pinned_and_selected_per_consumer(self):
+        action_path = ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
+        action_text = action_path.read_text(encoding="utf-8")
+        self.assertIn("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce", action_text)
+        self.assertIn("pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115", action_text)
+        self.assertIn("actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73", action_text)
+        self.assertIn("actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5", action_text)
+        self.assertIn("actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", action_text)
+        self.assertIn("actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a", action_text)
+        self.assertIn("pnpm install --frozen-lockfile", action_text)
+        self.assertIn("dotnet restore MemoryWell.slnx", action_text)
+        self.assertIn("go mod download", action_text)
+        self.assertIn("sha256sum", action_text)
+        self.assertIn("install --only-shell chromium", action_text)
+        self.assertIn("install-deps --dry-run chromium-headless-shell", action_text)
+        self.assertIn("install-deps chromium-headless-shell", action_text)
+        self.assertNotIn("--with-deps", action_text)
+        self.assertNotIn("GITHUB_STEP_SUMMARY", action_text)
+        for unsafe_pipeline in ["| grep -Fq", "| grep -Eq", "| grep -q"]:
+            self.assertNotIn(unsafe_pipeline, action_text)
+        self.assertIn("dotnet_version=\"$(dotnet --version)\"", action_text)
+        self.assertNotIn('"$venv/bin" >> "$GITHUB_PATH"', action_text)
+        self.assertIn('ln -sf "$venv/bin/pre-commit" "$HOME/.local/bin/pre-commit"', action_text)
+        for flag in ["node", "dotnet", "go", "python", "java", "bicep", "functions"]:
+            self.assertIn(
+                f"steps.detect.outputs.{flag}_compatible != 'true'", action_text
+            )
+        self.assertIn('cached_sha="$(sha256sum "$dest"', action_text)
+        self.assertIn("Cached Bicep CLI checksum mismatch", action_text)
+        bicep_step = action_text.split("- name: Ensure verified Bicep CLI", 1)[1].split(
+            "- name: Ensure Azure Functions Core Tools", 1
+        )[0]
+        else_branch = bicep_step.split("        else\n", 1)[1]
+        self.assertLess(
+            else_branch.index('cached_sha="$(sha256sum "$dest"'),
+            else_branch.index('bicep_version="$("$bicep_bin" --version)"'),
+        )
+        self.assertIn("coverage-site-${{ runner.os }}", action_text)
+        self.assertIn("path: ${{ steps.python.outputs.user_site }}", action_text)
+        self.assertIn('node_version="${node_version#v}"', action_text)
+        self.assertIn('dotnet_prefix="${EXPECTED_DOTNET%.x}."', action_text)
+        self.assertIn("sort -V", action_text)
+        self.assertNotIn("| sort -V | head", action_text)
+        ci_text = CI.read_text(encoding="utf-8")
+        bff_block = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
+        self.assertIn("functions: 'true'", bff_block)
+        self.assertIn(
+            "func start --port 7071 --dotnet-isolated",
+            (ROOT / "backends" / "bff" / "playwright.config.mts").read_text(encoding="utf-8"),
+        )
+        self.assertNotIn("dotnet sonarscanner --version", ci_text)
+        self.assertIn("Installed dotnet-sonarscanner", CI.read_text(encoding="utf-8"))
+        self.assertNotIn("azure-cli", action_text)
+        self.assertNotIn("setup-workspace", action_text)
+
+        toolchain = ROOT / ".github" / "toolchains"
+        global_json = (ROOT / "global.json").read_text(encoding="utf-8")
+        self.assertIn('"version": "10.0.100"', global_json)
+        self.assertIn('"rollForward": "latestFeature"', global_json)
+        self.assertIn("dotnet_version=\"$(dotnet --version)\"", action_text)
+        self.assertEqual((toolchain / "node-version").read_text().strip(), "24")
+        self.assertEqual((toolchain / "go-version").read_text().strip(), "1.27.4")
+        self.assertEqual((toolchain / "python-version").read_text().strip(), "3.11")
+        self.assertEqual((toolchain / "bicep-version").read_text().strip(), "0.48.1")
+        self.assertEqual((toolchain / "functions-version").read_text().strip(), "4.16.1")
+        self.assertEqual((toolchain / "java-version").read_text().strip(), "21")
+        self.assertEqual((toolchain / "sonarscanner-version").read_text().strip(), "12.2.0")
+        self.assertRegex((toolchain / "bicep-linux-x64.sha256").read_text().strip(), r"^[0-9a-f]{64}$")
+        package = (ROOT / "package.json").read_text(encoding="utf-8")
+        pnpm_version = (toolchain / "pnpm-version").read_text().strip()
+        self.assertIn(f"pnpm@{pnpm_version}+", package)
+
+        ci_text = CI.read_text(encoding="utf-8")
+        setup_ref = "uses: ./.github/actions/setup-native-toolchain"
+        self.assertEqual(ci_text.count(setup_ref), 4)
+        validate = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
+        web = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
+        bff = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
+        sonar = ci_text.split("\n  sonar:\n", 1)[1].split("\n  ci-image:\n", 1)[0]
+        for expected in ["node: 'true'", "install-node-deps: 'true'", "dotnet: 'true'", "go: 'true'", "python: 'true'", "install-coverage: 'true'", "install-pre-commit: 'true'", "bicep: 'true'"]:
+            self.assertIn(expected, validate)
+        for expected in ["node: 'true'", "install-node-deps: 'true'", "go: 'true'", "playwright: 'true'"]:
+            self.assertIn(expected, web)
+        self.assertNotIn("dotnet:", web)
+        self.assertNotIn("bicep:", web)
+        for expected in ["node: 'true'", "install-node-deps: 'true'", "dotnet: 'true'", "restore-dotnet: 'true'", "go: 'true'", "functions: 'true'"]:
+            self.assertIn(expected, bff)
+        self.assertNotIn("playwright:", bff)
+        for expected in ["dotnet: 'true'", "restore-dotnet: 'true'", "go: 'true'", "download-go-modules: 'true'", "python: 'true'", "java: 'true'"]:
+            self.assertIn(expected, sonar)
+        self.assertNotIn("node:", sonar)
+        self.assertNotIn("bicep:", sonar)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [

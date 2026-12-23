@@ -171,6 +171,8 @@ changed functions during implementation, not only after a Sonar failure.
   `./tools/shims/ci verify-coverage`, `./tools/shims/ci_pr-watch --pr <n>`,
   `./tools/shims/ci_pr-diagnose --pr <n>`, and
   `./tools/shims/ci_attempts status|record --pr <n>`.
+  Core CI jobs use native pinned toolchains documented in
+  [`docs/CI_NATIVE_RUNNERS.md`](docs/CI_NATIVE_RUNNERS.md).
   CI requires the `Required` aggregate and `SonarCloud Code Analysis` checks to
   register and succeed on the latest candidate (including stack branches); see
   `docs/STACKED_PRS.md` and `docs/CI_WORKSPACE_IMAGE.md` for cache, image and
