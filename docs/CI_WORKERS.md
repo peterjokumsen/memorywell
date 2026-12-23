@@ -97,7 +97,9 @@ validation report records observed worker lifecycle/template/counts/wall time
 and links to the Nx Cloud run, leaving worker CPU/memory as unavailable unless
 a supported read-only source is available. No privileged API token is added.
 Accessing the Nx Cloud Public API from CI remains best-effort only and is not a
-reporting requirement.
+reporting requirement. The consolidated `Required` dashboard renders the
+execution mode, worker lifecycle, local fallback classification, resource
+availability and measured/estimate credit separation for each run.
 
 ## Credit safeguards and measurements
 

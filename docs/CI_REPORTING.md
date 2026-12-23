@@ -2,10 +2,11 @@
 
 CI jobs write small, versioned JSON producer reports alongside the existing
 native checks, job logs and artifacts. The always-evaluated `Required` job
-validates them and writes one aggregated workflow report artifact for later
-rendering. Existing Markdown summaries, coverage/E2E/Playwright/Pages artifacts
-and the authoritative `Required` and `SonarCloud Code Analysis` gates are
-unchanged.
+validates them, writes one aggregated workflow report artifact and renders the
+failure-first consolidated Markdown dashboard into the run summary. Existing
+per-job logs, native checks, coverage/E2E/Playwright/Pages artifacts and the
+authoritative `Required` and `SonarCloud Code Analysis` gates are unchanged;
+the duplicate Required summary table is replaced by the consolidated dashboard.
 
 ## Contract v1
 
@@ -15,9 +16,9 @@ Contract version: `schemaVersion: 1`.
   `web-e2e`, `bff-e2e`, `sonar`, `ci-image` and `required` as artifact
   `ci-report-<producer>` (file `<producer>.json`).
 - **Workflow report** (`kind: "ci-workflow-report"`): written by the `required`
-  job as artifact `ci-report-workflow` (`ci-report.json`). It validates and
-  aggregates compatible producer reports for the exact current
-  repository/run/attempt/candidate.
+  job as artifact `ci-report-workflow` (`ci-report.json` and rendered
+  `ci-report.md`). It validates and aggregates compatible producer reports for
+  the exact current repository/run/attempt/candidate.
 
 Every report records `generatedAt`, run identity (`repository`, `workflow`,
 `runId`, `runAttempt`, `event`, `url`), candidate identity (`sha`, `ref`,
@@ -202,6 +203,10 @@ or other live settings from CI/repository code.
   --candidate-sha "$CANDIDATE_SHA" \
   --fetch-run-timings
 ./tools/shims/ci report validate --report ci-reports/ci-report.json
+./tools/shims/ci report render \
+  --report ci-reports/ci-report.json \
+  --output ci-reports/ci-report.md \
+  --summary-file "$GITHUB_STEP_SUMMARY"
 ```
 
 The aggregator checks repository, run ID, run attempt and candidate SHA.
@@ -223,14 +228,56 @@ continues. `required` failures are never hidden by reporting errors.
 - `./tools/shims/ci report collect <producer> --report-dir ci-reports --output <file>`
 - `./tools/shims/ci report validate --report <file>`
 - `./tools/shims/ci report aggregate ...`
+- `./tools/shims/ci report render --report <workflow.json> [--output <md>] [--summary-file <file>]`
 - `./tools/shims/ci nx-validate ...` / `./tools/shims/ci nx-stop-workers ...`
   (worker pilot, safe fallback, explicit no-Cloud switch)
 - Contract/regression fixtures: `tools/ci-cli/tests/fixtures/reports/`
   (`reference-51279026798` captures the reference run's task/cache list,
   coverage totals, visual provenance/counts, exact Sonar analysis, image
   validation and gate evidence; `failure-image-sonar-green` proves a green
-  Sonar result cannot mask a failing image validation).
+  Sonar result cannot mask a failing image validation) and
+  `tools/ci-cli/tests/fixtures/dashboard/` (golden Markdown for passing,
+  failure-first, no-affected, fork/limited-auth, no-cloud/fallback, distributed
+  and unavailable-baseline reports).
 - Tests: `pnpm exec nx run ci-cli:test` and `test:coverage`.
 
-The consolidated failure-first dashboard is introduced by the dashboard PR in
-the #349 stack; this contract keeps existing per-job summaries until then.
+## Consolidated dashboard
+
+`./tools/shims/ci report render` consumes a validated workflow report and emits
+one deterministic, bounded Markdown dashboard. It never recalculates or
+overrides the authoritative `Required` gate:
+
+- **Failure-first:** overall gate result and diagnostics appear before success
+  information; failed, missing, cancelled or unexpected mandatory checks list
+  their reason and job link, upstream-blocked checks (for example Sonar after a
+  failed validate) are explained, and failed Nx tasks are called out. Required
+  diagnostic commands point to `gh run view --log-failed` and the #286
+  `ci_pr-watch` / `ci_pr-diagnose` helpers.
+- **Run context:** candidate/base SHAs and refs, PR/run/attempt links, scope and
+  validation reason, true no-affected status, and measured elapsed time when
+  available (explicitly unavailable otherwise).
+- **Check matrix:** required checks, including expected not-applicable and
+  no-op outcomes, with status, duration when collected, and direct job links;
+  the authoritative gate decision remains the `Required` check result.
+- **Nx execution and cache:** per-invocation task/cache/duration evidence,
+  slowest/failed tasks and target/project breakdowns, cache hit rate with the
+  documented denominator, and explicit Cloud disabled/bypassed/outage/auth/
+  quota/unavailable states. Missing evidence is `unavailable`, never zero.
+- **Workers, resources and credits:** explicit local, distributed, no-cloud or
+  local-fallback mode, worker template/counts/lifecycle, local-fallback reason,
+  measured CPU/memory metrics or unavailable reason with the Nx Cloud resource
+  link, and measured versus clearly labelled estimate credits.
+- **Tests, coverage, visual, Sonar and image evidence:** structured counts or
+  unavailable states; coverage totals and verification messages; valid baseline
+  provenance or explicit unavailable/incomparable status with comparison counts
+  withheld; exact Sonar analysis/gate outcome; image applicability and result.
+- **Drill-down:** links table, diagnostic details and report/artifact names.
+  Untrusted text is sanitized/redacted and escaped for Markdown/HTML, unsafe
+  URLs are rendered as text, and output is bounded by `--max-chars`.
+
+If the aggregated workflow report is missing, malformed or fails contract
+validation, the renderer writes an explicit `UNKNOWN` diagnostic dashboard with
+a nonzero exit status to the summary/output and never implies success. A
+cancelled workflow or runner setup failure may prevent the final job from
+running at all; existing logs and native checks remain authoritative in that
+case. Reporting failures never make a failing or missing required check green.

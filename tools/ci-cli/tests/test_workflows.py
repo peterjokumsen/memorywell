@@ -190,6 +190,18 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("./tools/shims/ci report collect ci-image", image_text)
         self.assertIn("./tools/shims/ci report aggregate", ci_text)
         self.assertIn("--fetch-run-timings", ci_text)
+        self.assertIn("./tools/shims/ci report render", ci_text)
+        self.assertIn('--summary-file "$GITHUB_STEP_SUMMARY"', ci_text)
+        self.assertIn("ci-reports/ci-report.md", ci_text)
+        self.assertNotIn("### Required CI gate", ci_text)
+        self.assertLess(
+            ci_text.index("Aggregate structured CI reports"),
+            ci_text.index("Render consolidated CI dashboard"),
+        )
+        self.assertLess(
+            ci_text.index("Render consolidated CI dashboard"),
+            ci_text.index("Upload aggregated workflow report"),
+        )
         self.assertIn("--report-dir \"$CI_REPORT_DIR\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-dotnet.json\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-web.json\"", ci_text)

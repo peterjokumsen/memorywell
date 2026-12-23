@@ -25,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import evidence
+from . import dashboard, evidence
 from .validation import ValidationError, sanitize_text
 
 SCHEMA_VERSION = 1
@@ -3649,6 +3649,59 @@ def _cmd_aggregate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_render_payload(path: Path) -> tuple[Any | None, str | None]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), None
+    except OSError as error:
+        return None, f"workflow report is missing or unreadable ({error})"
+    except json.JSONDecodeError as error:
+        return None, f"workflow report is not valid JSON ({error})"
+
+
+def _render_payload(payload: Any, max_chars: int) -> tuple[str, str | None]:
+    if not isinstance(payload, dict):
+        message = "workflow report is not a JSON object"
+        return dashboard.render_error_markdown(message, max_chars=max_chars), message
+    errors = validate_workflow_report(payload)
+    if errors:
+        message = "; ".join(errors[:5])
+        return dashboard.render_invalid_markdown(errors, max_chars=max_chars), message
+    return dashboard.render_workflow_report(payload, max_chars=max_chars), None
+
+
+def _write_render_output(path: Path, markdown: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(markdown if markdown.endswith("\n") else markdown + "\n", encoding="utf-8")
+
+
+def _append_summary(path: Path, markdown: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(markdown if markdown.endswith("\n") else markdown + "\n")
+
+
+def _cmd_render(args: argparse.Namespace) -> int:
+    max_chars = args.max_chars if args.max_chars > 0 else dashboard.DEFAULT_MAX_CHARS
+    payload, read_error = _read_render_payload(Path(args.report))
+    if read_error is not None:
+        markdown = dashboard.render_error_markdown(read_error, max_chars=max_chars)
+        failure = read_error
+    else:
+        markdown, failure = _render_payload(payload, max_chars)
+    if args.output:
+        _write_render_output(Path(args.output), markdown)
+    if args.summary_file:
+        _append_summary(Path(args.summary_file), markdown)
+    if failure is not None:
+        print(f"::error::Cannot render consolidated CI dashboard: {failure}", flush=True)
+        return 1
+    if args.output or args.summary_file:
+        print(f"Rendered CI workflow dashboard ({len(markdown)} chars)")
+    else:
+        print(markdown)
+    return 0
+
+
 def configure_parser(subparsers: Any) -> None:
     report = subparsers.add_parser(
         "report",
@@ -3678,3 +3731,12 @@ def configure_parser(subparsers: Any) -> None:
     aggregate.add_argument("--candidate-sha", default="")
     aggregate.add_argument("--fetch-run-timings", action="store_true")
     aggregate.set_defaults(func=_cmd_aggregate)
+
+    render = report_sub.add_parser(
+        "render", help="Render a validated workflow report as failure-first Markdown"
+    )
+    render.add_argument("--report", required=True)
+    render.add_argument("--output", default="")
+    render.add_argument("--summary-file", default="")
+    render.add_argument("--max-chars", type=int, default=dashboard.DEFAULT_MAX_CHARS)
+    render.set_defaults(func=_cmd_render)

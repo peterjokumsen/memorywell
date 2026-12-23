@@ -11,3 +11,5 @@ LICENSE
 **/generated.ts
 **/*.generated.ts
 **/types.generated.ts
+
+tools/ci-cli/tests/fixtures/dashboard/
