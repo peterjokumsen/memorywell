@@ -116,8 +116,11 @@ jobs:
           name: Web E2E tests
           path: dist/.playwright/apps/*/junit.xml
           reporter: java-junit
-          fail-on-error: 'false'
+          fail-on-error: 'true'
           fail-on-empty: 'false'
+          only-summary: 'true'
+          list-files: 'failed'
+          max-annotations: '10'
           use-actions-summary: 'false'
 
       - name: Summarize web E2E results

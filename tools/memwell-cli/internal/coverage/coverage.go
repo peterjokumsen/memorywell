@@ -78,11 +78,18 @@ func baseDirFor(raw string) string {
 		}
 		return raw
 	}
-	if parent := filepath.Dir(raw); parent != "" {
-		return parent
+	base := filepath.Dir(raw)
+	for base != "." && base != string(filepath.Separator) && strings.ContainsAny(base, "*?[") {
+		parent := filepath.Dir(base)
+		if parent == base {
+			break
+		}
+		base = parent
 	}
-	wd, _ := os.Getwd()
-	return wd
+	if info, err := os.Stat(base); err == nil && info.IsDir() {
+		return base
+	}
+	return filepath.Dir(raw)
 }
 
 func safePath(path, baseDir string) bool {

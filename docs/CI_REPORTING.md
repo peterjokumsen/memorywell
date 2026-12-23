@@ -3,10 +3,13 @@
 CI jobs write small, versioned JSON producer reports alongside the existing
 native checks, job logs and artifacts. The always-evaluated `Required` job
 validates them, writes one aggregated workflow report artifact and renders the
-failure-first consolidated Markdown dashboard into the run summary. Existing
-per-job logs, native checks, coverage/E2E/Playwright/Pages artifacts and the
-authoritative `Required` and `SonarCloud Code Analysis` gates are unchanged;
-the duplicate Required summary table is replaced by the consolidated dashboard.
+failure-first consolidated Markdown dashboard as the single CI job-summary
+panel. Existing per-job logs, native checks, coverage/E2E/Playwright/Pages
+artifacts and the authoritative `Required` and `SonarCloud Code Analysis` gates
+are unchanged; the duplicate Required summary table and the other CI job
+summary panels (scope, coverage, E2E results, visual diff, Sonar gate and image
+scope/candidate) are removed because the same evidence is in the structured
+reports and artifacts.
 
 ## Contract v1
 
@@ -171,12 +174,19 @@ or other live settings from CI/repository code.
 - Coverage JSON comes from `memwell summarize-coverage --json <path>` (the
   existing Go Cobertura/Istanbul/LCOV parsers), including per-report and total
   line/branch percentages, or `null` when unavailable. Go statement coverage
-  is captured from `go tool cover -func`. Mandatory output verification status
+  is captured from `go tool cover -func`. Glob inputs with wildcard parent
+  directories resolve against their static ancestor before symlink-safe path
+  checks; empty or malformed JSON summaries are `unavailable`/`invalid`, never
+  `available` with fabricated zero totals. Mandatory output verification status
   and messages are recorded separately; a no-project affected run is
-  `not-applicable`, not zero coverage.
+  `not-applicable`, not zero coverage, and its empty groups are also
+  `not-applicable`.
 - E2E test counts come from Playwright JUnit XML. `empty` (zero tests),
   `not-collected` (no report produced), `unavailable`/`invalid` and genuine
-  `passed`/`failed` results are distinct.
+  `passed`/`failed` results are distinct. Malformed reports stay `invalid`
+  even when the E2E step also failed. On non-PR runs screenshot capture and
+  comparison are intentionally `not-applicable` and do not emit a
+  baseline-not-comparable warning.
 - Screenshot evidence comes from the existing `report-metadata.json` and
   `results.json` plus baseline selection outputs. Baseline status is `valid`,
   `awaiting-baseline`, `unavailable`, `incompatible`, `invalid` or `unknown`.
@@ -297,9 +307,50 @@ overrides the authoritative `Required` gate:
   totals and verification messages; valid baseline
   provenance or explicit unavailable/incomparable status with comparison counts
   withheld; exact Sonar analysis/gate outcome; image applicability and result.
-- **Drill-down:** links table, diagnostic details and report/artifact names.
-  Untrusted text is sanitized/redacted and escaped for Markdown/HTML, unsafe
-  URLs are rendered as text, and output is bounded by `--max-chars`.
+- **Drill-down:** compact direct-links bullets, diagnostic details and
+  report/artifact names. Untrusted text is sanitized/redacted and escaped for
+  Markdown/HTML, unsafe URLs are rendered as text, and output is bounded by
+  `--max-chars` (compact default 20,000 chars, failure-first so important
+  failure context is preserved).
+- **Compact detail policy:** healthy runs lead with gate/reporting status,
+  authoritative required checks and essential totals. Per-invocation,
+  per-project, per-task, resource-group and verification-message detail is
+  collapsed and capped (10 rows/messages, failed Nx tasks/targets/projects
+  first, resource groups ordered by peak memory), with notes pointing to the
+  complete `ci-report-workflow` JSON. Failure diagnostics stay at the top and
+  are summarized with bounded counts/notes rather than dropping detail; the
+  complete diagnostics are in JSON.
+
+## Job summaries and annotations
+
+- The `Required` dashboard is the only CI-workflow writer to
+  `$GITHUB_STEP_SUMMARY`. Scope, coverage, E2E result, visual-diff, Sonar gate
+  and image scope/candidate steps keep structured JSON, native checks, logs
+  and artifacts but do not write competing panels. Standalone workflows
+  (`workspace-image`, `nightly-web-screenshots`,
+  `publish-pr-screenshot-report`, `teardown`) keep their own summaries because
+  they have no aggregated dashboard.
+- `dorny/test-reporter` (`v3.3.1`, pinned) runs with
+  `use-actions-summary: 'false'` (no step-summary duplication),
+  `only-summary: 'true'` and `list-files: 'failed'` (native check shows only
+  failed result-file rows, so green runs have no file-table summary or
+  repeated passing/skipped test detail), `max-annotations: '10'` (bounded
+  failure annotations; identical failure errors across multiple JUnit files
+  are merged by the reporter), `fail-on-error: 'true'` (failed tests produce a
+  failing native check and step, never a misleading green check) and
+  `fail-on-empty: 'false'` (missing/empty reports stay explicit
+  `not-collected`/warning evidence in the structured report). Successful and
+  skipped tests never create annotations; only actionable failed-test
+  file/line annotations remain.
+- Matching coverage summary Markdown is redirected to files under
+  `ci-reports/` and uploaded with `ci-report-validate` for diagnostics; only
+  the structured JSON is consumed by the report/dashboard. Coverage summary
+  commands no longer mask exit failures with `|| true`; the authoritative
+  mandatory-coverage verification remains separate.
+- `check logging` runs with `LOG_FORMAT=local` in the validation job so its
+  level-exercise self-check does not create fake `::error::`/`::warning::` or
+  duplicate success annotations on green runs; it still validates logging
+  output in the job log.
 
 If the aggregated workflow report is missing, malformed or fails contract
 validation, the renderer writes an explicit `UNKNOWN` diagnostic dashboard with

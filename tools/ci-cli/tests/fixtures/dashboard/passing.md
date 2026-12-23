@@ -1,5 +1,5 @@
 ## CI workflow dashboard — **PASS**
-> Schema v1 · generated `2026-12-23T09:30:10Z` · consolidated report
+> Schema v1 · reporting complete · generated `2026-12-23T09:30:10Z` · consolidated report
 
 ### Run context
 
@@ -9,7 +9,6 @@
 - **Scope refs:** base `e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3` · head `2116b7dfd4fd3a41700938629fa3d714d649aabe` · incremental base `e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3` · cumulative base `e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3`
 - **No affected tasks:** no
 - **Workflow run:** [51279026798 (attempt 1)](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798) · event `pull_request`
-- **Report generated:** `2026-12-23T09:30:10Z`
 - **Elapsed (measured):** 8m 16s through report generation (not final workflow wall time); completed job time 16m 51s
 
 ### Check matrix
@@ -26,44 +25,9 @@
 
 **Gate decision:** success (authoritative)
 
-<details><summary>All recorded checks (34)</summary>
+<details><summary>All recorded checks (34): 2 not-applicable · 32 success</summary>
 
-| Check | Producer | Requirement | Status | Reason |
-| --- | --- | --- | --- | --- |
-| Fast pre-commit hooks | validate | required | success | - |
-| Nx formatting | validate | required | success | - |
-| .NET formatting | validate | required | success | - |
-| Go formatting | validate | required | success | - |
-| Shell syntax, ShellCheck and logging | validate | required | success | - |
-| Compile Bicep templates | validate | required | not-applicable | Bicep build and format skipped on an exact build/bicep cache hit. |
-| Bicep formatting | validate | required | not-applicable | Bicep build and format skipped on an exact build/bicep cache hit. |
-| Nx conformance checks | validate | required | success | - |
-| Documentation duplication | validate | required | success | - |
-| Unified Nx lint, build and test:coverage | validate | required | success | - |
-| Mandatory coverage outputs | validate | required | success | - |
-| .NET coverage summary | validate | informational | success | - |
-| Web and agnostic coverage summary | validate | informational | success | - |
-| Tools coverage summary | validate | informational | success | - |
-| Playwright E2E tests | web-e2e | required | success | - |
-| Screenshot baseline selection | web-e2e | informational | success | - |
-| Screenshot comparison | web-e2e | required | success | - |
-| Screenshot report provenance | web-e2e | required | success | - |
-| Screenshot diff artifact | web-e2e | informational | success | - |
-| Published E2E test results | web-e2e | informational | success | - |
-| Playwright E2E tests | bff-e2e | required | success | - |
-| Published E2E test results | bff-e2e | informational | success | - |
-| SonarCloud scanner begin | sonar | required | success | - |
-| .NET build for SonarCloud | sonar | required | success | - |
-| SonarCloud scanner end | sonar | required | success | - |
-| Exact SonarCloud quality gate verification | sonar | required | success | - |
-| Build candidate workspace image | ci-image | required | success | - |
-| Smoke-test candidate workspace image | ci-image | required | success | - |
-| Validate Nx workspace | required | required | success | - |
-| E2E (web) | required | required | success | - |
-| E2E (BFF) | required | required | success | - |
-| SonarCloud analysis | required | required | success | - |
-| CI image validation | required | required | success | - |
-| Required aggregate gate | required | required | success | - |
+All recorded checks succeeded or were not applicable; full per-producer check rows are in `ci-report-workflow` JSON.
 
 </details>
 
@@ -71,16 +35,20 @@
 - **Execution mode:** local — Non-distributed local Nx execution (reference run 51279026798).
 - **Nx Cloud:** enabled — Nx Cloud invocation used workspace credentials. · [Nx Cloud run](https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1)
 
+<details><summary>Nx invocations (1)</summary>
+
 | Invocation | Mode | Scope | Command | Duration | Exit | Tasks | Cache |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `nx-validation` | local | affected | `nx affected -t lint build test:coverage --base=e60bba6f39e598f6b4e5bfa8a6facc14fe1286a3 --head=2116b7dfd4fd3a41700938629fa3d714d649aabe --parallel=2` | 3m 14s | 0 | 69 | 7 remote / 0 local / 60 miss |
+
+</details>
 
 - **Nx task metadata:** available — available invocations 1 · unavailable 0 · incomplete 0
 - **Cache hit rate:** 7/67 (10.4%) — measured denominator: cacheableObserved (localCacheHits + remoteCacheHits + cacheMisses)
 - **Tasks:** total 69 · passed 69 · failed 0 · skipped 0 · cancelled 0 · unknown 0
 - **Cache breakdown:** remote hits 7 · local hits 0 · misses 60 · non-cacheable 2 · unknown cache 0
 
-<details><summary>Slowest Nx tasks</summary>
+<details><summary>Slowest Nx tasks (top 5)</summary>
 
 | Task | Project | Target | Duration |
 | --- | --- | --- | --- |
@@ -115,24 +83,8 @@
 | web-admin | 3 | 0 | 0 | 3 |
 | web-admin-invite-claim | 3 | 0 | 0 | 3 |
 | web-capture | 3 | 0 | 0 | 3 |
-| web-chat | 3 | 0 | 0 | 3 |
-| web-dashboard | 3 | 0 | 0 | 3 |
-| web-review | 3 | 0 | 0 | 3 |
-| web-shell | 3 | 0 | 0 | 3 |
-| web-timeline | 3 | 0 | 0 | 3 |
-| @memorywell/api-plugin | 2 | 0 | 1 | 1 |
-| @memorywell/web-plugin | 2 | 0 | 1 | 1 |
-| MemoryWell.Api | 2 | 0 | 0 | 2 |
-| MemoryWell.Core | 2 | 0 | 0 | 2 |
-| MemoryWell.Functions | 2 | 0 | 0 | 2 |
-| MemoryWell.WebBff | 2 | 0 | 0 | 2 |
-| ts-lib-api-client | 2 | 0 | 0 | 2 |
-| ts-lib-domain | 2 | 0 | 1 | 1 |
-| web-lib-auth | 2 | 0 | 0 | 2 |
-| web-lib-ui | 2 | 0 | 0 | 2 |
-| @memorywell/ts-lib-api-types | 1 | 0 | 0 | 1 |
-| web-lib-e2e | 1 | 0 | 0 | 1 |
-| web-lib-federation | 1 | 0 | 0 | 1 |
+
+_Showing 10 of 28 projects (failed first); full breakdown in `ci-report-workflow` JSON._
 
 </details>
 
@@ -150,65 +102,8 @@
 | `memwell-cli:test:coverage` | success | remote-hit | unavailable |
 | `ci-cli:ensure-coverage-dir` | success | non-cacheable | unavailable |
 | `ts-lib-domain:lint` | success | miss | unavailable |
-| `ts-lib-api-client:lint` | success | miss | unavailable |
-| `ts-lib-api-client:test:coverage` | success | miss | unavailable |
-| `MemoryWell.Core:build` | success | miss | unavailable |
-| `web-lib-federation:lint` | success | miss | unavailable |
-| `MemoryWell.Api:build` | success | miss | unavailable |
-| `MemoryWell.Functions:build` | success | miss | unavailable |
-| `MemoryWell.WebBff:build` | success | miss | unavailable |
-| `MemoryWell.Core.Tests:build` | success | miss | unavailable |
-| `MemoryWell.Api.Tests:build` | success | miss | unavailable |
-| `MemoryWell.WebBff.Tests:build` | success | miss | unavailable |
-| `MemoryWell.Functions.Tests:build` | success | miss | unavailable |
-| `web-lib-auth:lint` | success | miss | unavailable |
-| `web-lib-auth:test:coverage` | success | miss | unavailable |
-| `web-lib-e2e:lint` | success | miss | unavailable |
-| `web-lib-ui:lint` | success | miss | unavailable |
-| `web-lib-ui:test:coverage` | success | miss | unavailable |
-| `MemoryWell.Core:lint` | success | miss | unavailable |
-| `MemoryWell.Functions:lint` | success | miss | unavailable |
-| `MemoryWell.Api:lint` | success | miss | unavailable |
-| `web-admin-invite-claim:lint` | success | miss | unavailable |
-| `MemoryWell.WebBff:lint` | success | miss | unavailable |
-| `web-admin-invite-claim:build` | success | miss | unavailable |
-| `web-admin-invite-claim:test:coverage` | success | miss | unavailable |
-| `screenshot-report:lint` | success | miss | unavailable |
-| `MemoryWell.Functions.Tests:lint` | success | miss | unavailable |
-| `screenshot-report:test:coverage` | success | miss | unavailable |
-| `@memorywell/ts-lib-api-types:lint` | success | miss | unavailable |
-| `MemoryWell.Core.Tests:lint` | success | miss | unavailable |
-| `MemoryWell.Api.Tests:lint` | success | miss | unavailable |
-| `web-dashboard:lint` | success | miss | unavailable |
-| `web-dashboard:build` | success | miss | unavailable |
-| `MemoryWell.WebBff.Tests:lint` | success | miss | unavailable |
-| `web-timeline:lint` | success | miss | unavailable |
-| `web-dashboard:test:coverage` | success | miss | unavailable |
-| `web-timeline:build` | success | miss | unavailable |
-| `@memorywell/api-plugin:lint` | success | miss | unavailable |
-| `web-timeline:test:coverage` | success | miss | unavailable |
-| `@memorywell/web-plugin:lint` | success | miss | unavailable |
-| `web-capture:lint` | success | miss | unavailable |
-| `web-capture:test:coverage` | success | miss | unavailable |
-| `web-review:lint` | success | miss | unavailable |
-| `web-capture:build` | success | miss | unavailable |
-| `web-review:test:coverage` | success | miss | unavailable |
-| `web-review:build` | success | miss | unavailable |
-| `web-admin:lint` | success | miss | unavailable |
-| `web-admin:test:coverage` | success | miss | unavailable |
-| `web-admin:build` | success | miss | unavailable |
-| `web-shell:lint` | success | miss | unavailable |
-| `web-shell:test:coverage` | success | miss | unavailable |
-| `web-chat:lint` | success | miss | unavailable |
-| `web-shell:build` | success | miss | unavailable |
-| `web-chat:test:coverage` | success | miss | unavailable |
-| `ci-cli:lint` | success | miss | unavailable |
-| `web-chat:build` | success | miss | unavailable |
-| `ci-cli:test:coverage` | success | miss | unavailable |
-| `MemoryWell.Core.Tests:test:coverage` | success | miss | unavailable |
-| `MemoryWell.Api.Tests:test:coverage` | success | miss | unavailable |
-| `MemoryWell.WebBff.Tests:test:coverage` | success | miss | unavailable |
-| `MemoryWell.Functions.Tests:test:coverage` | success | miss | unavailable |
+
+_Showing 10 of 69 tasks (failed first); full task evidence is in `ci-report-workflow` JSON._
 
 </details>
 
@@ -254,7 +149,7 @@ _Zero tests (`empty`), missing reports (`not-collected`/`unavailable`) and genui
 - ts-lib-api-client: verified 2 coverage report(s)
 - ts-lib-domain: verified 2 coverage report(s)
 - web-admin: verified 2 coverage report(s)
-- web-shell: verified 2 coverage report(s)
+- _1 more message in `ci-report-workflow` JSON._
 
 </details>
 
@@ -278,22 +173,24 @@ _Zero tests (`empty`), missing reports (`not-collected`/`unavailable`) and genui
 
 ### Links and drill-down
 
-| Link | Kind | URL |
-| --- | --- | --- |
-| [Workflow run](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798) | run | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798` |
-| [Nx Cloud run](https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1) | cloud | `https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1` |
-| [Screenshot diff artifact](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640162345) | artifact | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640162345` |
-| [Screenshot artifact](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17639487900) | artifact | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17639487900` |
-| [Playwright report artifact](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640601044) | artifact | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640601044` |
-| [Playwright report artifact](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640440652) | artifact | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640440652` |
-| [SonarCloud dashboard](https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&analysisId=0fa6ac27-2d3d-4701-9b60-93b69d2164b9) | check | `https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&analysisId=0fa6ac27-2d3d-4701-9b60-93b69d2164b9` |
-| [Nx Cloud resource usage run](https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1) | cloud | `https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1` |
-| [Job: E2E (BFF)](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862208) | job | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862208` |
-| [Job: E2E (web)](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862453) | job | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862453` |
-| [Job: Validate workspace](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862566) | job | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862566` |
-| [Job: SonarCloud analysis](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774535) | job | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774535` |
-| [Job: Workspace image / Validate workspace image](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774939) | job | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774939` |
-| [Job: Required](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158406242379) | job | `https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158406242379` |
+<details><summary>Direct links (14)</summary>
+
+- [Workflow run](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798) (run)
+- [Nx Cloud run](https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1) (cloud)
+- [Screenshot diff artifact](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640162345) (artifact)
+- [Screenshot artifact](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17639487900) (artifact)
+- [Playwright report artifact](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640601044) (artifact)
+- [Playwright report artifact](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/artifacts/17640440652) (artifact)
+- [SonarCloud dashboard](https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&analysisId=0fa6ac27-2d3d-4701-9b60-93b69d2164b9) (check)
+- [Nx Cloud resource usage run](https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1) (cloud)
+- [Job: E2E (BFF)](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862208) (job)
+- [Job: E2E (web)](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862453) (job)
+- [Job: Validate workspace](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158401862566) (job)
+- [Job: SonarCloud analysis](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774535) (job)
+- [Job: Workspace image / Validate workspace image](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158404774939) (job)
+- [Job: Required](https://github.com/peterjokumsen/memorywell/actions/runs/51279026798/job/158406242379) (job)
+
+</details>
 
 - **Report artifacts:** `ci-report-workflow` (`ci-report.json`, `ci-report.md`); producer reports: `ci-report-validate`, `ci-report-web-e2e`, `ci-report-bff-e2e`, `ci-report-sonar`, `ci-report-ci-image`, `ci-report-required`.
 - **Raw evidence:** job logs, `coverage` artifact, Playwright report/test-output/screenshot artifacts, and Nx Cloud run/resource views linked above.

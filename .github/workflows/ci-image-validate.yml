@@ -61,12 +61,6 @@ jobs:
           reason="$(printf '%s\n' "$image_scope" | sed -n 's/^reason=//p')"
           matched="$(printf '%s\n' "$image_scope" | sed -n 's/^matched=//p')"
           echo "CI image scope: mode=${mode} reason=${reason} scope_mode=${scope_mode} base=${scope_base:-n/a} head=${scope_head:-n/a} matched=${matched:-none}"
-          {
-            echo "### CI image validation"
-            echo "- Decision: **${mode}** (${reason})"
-            echo "- Scope: ${scope_mode} base=\`${scope_base:-n/a}\` head=\`${scope_head:-n/a}\`"
-            echo "- Matched image inputs: ${matched:-none}"
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build and smoke-test candidate CI image
         id: image-build
@@ -74,6 +68,7 @@ jobs:
         uses: ./.github/actions/build-workspace-image
         with:
           image-ref: memorywell-workspace:candidate-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          write-summary: 'false'
           cache-from: |
             type=gha,scope=workspace-image-main
             type=gha,scope=workspace-image-pr-${{ github.event.pull_request.number || github.run_id }}
@@ -84,7 +79,7 @@ jobs:
         if: steps.scope.outputs.mode != 'build'
         run: |
           set -euo pipefail
-          echo "CI image unchanged by the verified scope; explicit successful no-op." >> "$GITHUB_STEP_SUMMARY"
+          echo "CI image unchanged by the verified scope; explicit successful no-op."
 
       - name: Collect structured CI image report
         if: always()

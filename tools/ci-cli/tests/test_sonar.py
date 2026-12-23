@@ -21,11 +21,10 @@ class SonarTests(unittest.TestCase):
         )
         return path
 
-    def test_success_and_pending_summary(self):
+    def test_success_and_pending_poll(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             metadata = self.metadata(root)
-            summary = root / "summary.md"
             calls = {"task": 0}
             now = {"time": 0.0}
 
@@ -53,12 +52,9 @@ class SonarTests(unittest.TestCase):
                 http_get=http_get,
                 sleep=sleep,
                 clock=lambda: now["time"],
-                summary_path=str(summary),
             )
             self.assertIn("passed", message)
             self.assertEqual(calls["task"], 2)
-            self.assertIn("SonarCloud quality gate", summary.read_text())
-            self.assertIn("new_bugs", summary.read_text())
 
     def test_failure_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -225,6 +221,7 @@ class SonarTests(unittest.TestCase):
             root = Path(tmp)
             metadata = self.metadata(root)
             report = root / "report.json"
+            step_summary = root / "step-summary.md"
             args = type(
                 "Args",
                 (),
@@ -254,17 +251,24 @@ class SonarTests(unittest.TestCase):
             try:
                 sonar.verify_sonar_gate = fake_verify
                 original_env = sonar.os.environ.get("SONAR_TOKEN")
+                original_summary = sonar.os.environ.get("GITHUB_STEP_SUMMARY")
                 sonar.os.environ["SONAR_TOKEN"] = "tok"
+                sonar.os.environ["GITHUB_STEP_SUMMARY"] = str(step_summary)
                 stdout = io.StringIO()
                 with contextlib.redirect_stdout(stdout):
                     self.assertEqual(sonar._cmd_verify(args), 0)
                 self.assertTrue(report.is_file())
+                self.assertFalse(step_summary.exists())
             finally:
                 sonar.verify_sonar_gate = original_verify
                 if original_env is None:
                     sonar.os.environ.pop("SONAR_TOKEN", None)
                 else:
                     sonar.os.environ["SONAR_TOKEN"] = original_env
+                if original_summary is None:
+                    sonar.os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                else:
+                    sonar.os.environ["GITHUB_STEP_SUMMARY"] = original_summary
 
 
 if __name__ == "__main__":

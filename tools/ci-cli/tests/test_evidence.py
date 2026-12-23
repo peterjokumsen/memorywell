@@ -351,6 +351,19 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(
                 evidence.load_coverage_group(path, "web", "Web")["status"], "invalid"
             )
+            path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 1,
+                        "label": "Web",
+                        "reports": [],
+                        "totals": {"linesCovered": 0, "linesTotal": 0},
+                    }
+                )
+            )
+            empty = evidence.load_coverage_group(path, "web", "Web")
+            self.assertEqual(empty["status"], "unavailable")
+            self.assertIn("no report entries", empty["reason"])
 
 
 if __name__ == "__main__":

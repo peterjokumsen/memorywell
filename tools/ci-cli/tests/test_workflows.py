@@ -178,6 +178,69 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("comparison_status", provenance_action)
         self.assertIn("baselineSelection", provenance_action)
 
+    def test_only_required_dashboard_writes_job_summary(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        image_text = (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8")
+        nx_action = NX_ACTION.read_text(encoding="utf-8")
+        image_action = (
+            ROOT / ".github" / "actions" / "build-workspace-image" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(ci_text.count("GITHUB_STEP_SUMMARY"), 1)
+        self.assertEqual(ci_text.count('--summary-file "$GITHUB_STEP_SUMMARY"'), 1)
+        self.assertNotIn("GITHUB_STEP_SUMMARY", image_text)
+        self.assertNotIn("GITHUB_STEP_SUMMARY", nx_action)
+        self.assertNotIn("### CI validation scope", ci_text)
+        self.assertNotIn("### Web E2E tests", ci_text)
+        self.assertNotIn("### BFF E2E tests", ci_text)
+        self.assertNotIn("Summarize web visual changes", ci_text)
+        self.assertNotIn("Summarize web E2E results", ci_text)
+        self.assertNotIn("Summarize BFF E2E results", ci_text)
+        self.assertNotIn(">> \"$GITHUB_STEP_SUMMARY\" || true", ci_text)
+        self.assertIn("LOG_FORMAT=local ./tools/shims/check logging", ci_text)
+        self.assertIn("--json \"$CI_REPORT_DIR/coverage-dotnet.json\"", ci_text)
+        self.assertIn("--json \"$CI_REPORT_DIR/coverage-web.json\"", ci_text)
+        self.assertIn("--json \"$CI_REPORT_DIR/coverage-ci-cli.json\"", ci_text)
+        self.assertIn("> \"$CI_REPORT_DIR/coverage-dotnet.md\"", ci_text)
+        self.assertIn("> \"$CI_REPORT_DIR/coverage-web.md\"", ci_text)
+        self.assertIn("> \"$CI_REPORT_DIR/coverage-ci-cli.md\"", ci_text)
+        upload_validate = ci_text.split("- name: Upload structured validation report", 1)[1].split(
+            "- name:", 1
+        )[0]
+        for path in (
+            "ci-reports/validate.json",
+            "ci-reports/coverage-dotnet.md",
+            "ci-reports/coverage-web.md",
+            "ci-reports/coverage-ci-cli.md",
+        ):
+            self.assertIn(path, upload_validate)
+        self.assertIn("write-summary: 'false'", image_text)
+        self.assertIn("inputs.write-summary", image_action)
+        self.assertIn("CI image unchanged by the verified scope", image_text)
+
+    def test_test_reporter_annotation_and_native_check_policy(self):
+        nightly_text = (WORKFLOWS / "nightly-web-screenshots.yml").read_text(
+            encoding="utf-8"
+        )
+        expected_inputs = [
+            "use-actions-summary: 'false'",
+            "only-summary: 'true'",
+            "list-files: 'failed'",
+            "max-annotations: '10'",
+            "fail-on-error: 'true'",
+            "fail-on-empty: 'false'",
+        ]
+        for path, text, count in [
+            (CI, CI.read_text(encoding="utf-8"), 2),
+            (WORKFLOWS / "nightly-web-screenshots.yml", nightly_text, 1),
+        ]:
+            blocks = text.split("uses: dorny/test-reporter@")[1:]
+            self.assertEqual(len(blocks), count, path.name)
+            for block in blocks:
+                reporter_block = block.split("\n      - name:", 1)[0]
+                for line in expected_inputs:
+                    self.assertIn(line, reporter_block, path.name)
+        self.assertNotIn("fail-on-error: 'false'", CI.read_text(encoding="utf-8"))
+
     def test_structured_reports_are_wired_without_changing_required_semantics(self):
         ci_text = CI.read_text(encoding="utf-8")
         image_text = (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8")

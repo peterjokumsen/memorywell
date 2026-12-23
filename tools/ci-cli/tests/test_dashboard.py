@@ -537,9 +537,23 @@ class DashboardGoldenTests(unittest.TestCase):
     def test_passing_dashboard_reports_authoritative_evidence_first(self):
         rendered = dashboard.render_workflow_report(build_passing())
         self.assertTrue(rendered.startswith("## CI workflow dashboard — **PASS**"))
+        self.assertIn("> Schema v1 · reporting complete", rendered)
+        self.assertLessEqual(len(rendered), 16000)
+        self.assertNotIn("Consolidated dashboard truncated", rendered)
+        self.assertLess(len(rendered), dashboard.DEFAULT_MAX_CHARS)
         self.assertIn("**Cache hit rate:** 7/67 (10.4%)", rendered)
         self.assertIn("total 69", rendered)
         self.assertIn("| Validate Nx workspace | required | success |", rendered)
+        self.assertIn("All recorded checks (34):", rendered)
+        self.assertIn("Direct links (14)", rendered)
+        self.assertIn(
+            "_Showing 10 of 69 tasks (failed first); full task evidence is in `ci-report-workflow` JSON._",
+            rendered,
+        )
+        self.assertIn(
+            "_Showing 10 of 28 projects (failed first); full breakdown in `ci-report-workflow` JSON._",
+            rendered,
+        )
         self.assertIn(
             "**Compared screenshots (measured):** changed 38 · new 54 · removed 0 · unchanged 42",
             rendered,
@@ -551,6 +565,133 @@ class DashboardGoldenTests(unittest.TestCase):
             f"{WORKSPACE_TEST_REASON} |",
             rendered,
         )
+
+    def test_main_push_not_applicable_visual_is_healthy_without_attention(self):
+        report = reference_report()
+        report["run"]["event"] = "push"
+        report["run"]["candidate"]["pullRequest"] = None
+        report["evidence"]["visual"] = reports._not_applicable_visual(
+            {
+                "VISUAL_SCOPE": "full",
+                "RUN_ID": "51279026798",
+                "RUN_URL": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798",
+                "CANDIDATE_SHA": SHA,
+                "CANDIDATE_REF": "main",
+            }
+        )
+        report["diagnostics"] = []
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertNotIn("### Needs attention", rendered)
+        self.assertIn("**Baseline:** **unavailable**", rendered)
+        self.assertIn("Screenshot capture and comparison run only on pull_request events", rendered)
+
+    def test_failing_tests_are_visible_with_actionable_diagnostics(self):
+        report = reference_report()
+        report["status"] = "failure"
+        report["evidence"]["tests"][0].update({"status": "failed", "failed": 2, "passed": 197})
+        report["diagnostics"] = [
+            {
+                "severity": "error",
+                "code": "e2e-tests-not-passed",
+                "message": "Web E2E tests did not produce a passing, non-empty test result (failed).",
+                "checkId": "e2e-tests",
+                "url": "https://github.com/peterjokumsen/memorywell/runs/158607936911",
+            }
+        ]
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn("### Needs attention", rendered)
+        self.assertIn("e2e-tests-not-passed", rendered)
+        self.assertIn(
+            "| Web E2E tests | angular | **failed** | 197 | 2 | 4 | 203 |",
+            rendered,
+        )
+
+    def test_nx_breakdowns_prioritize_failed_entries(self):
+        report = reference_report()
+        aggregate = report["evidence"]["nx"]["aggregate"]
+        aggregate["byProject"] = [
+            {
+                "project": f"passing-{index}",
+                "tasks": 10,
+                "failed": 0,
+                "cacheHits": 0,
+                "cacheMisses": 0,
+            }
+            for index in range(12)
+        ] + [
+            {
+                "project": "failing-project",
+                "tasks": 1,
+                "failed": 2,
+                "cacheHits": 0,
+                "cacheMisses": 1,
+            }
+        ]
+        aggregate["byTarget"] = [
+            {
+                "target": f"passing-target-{index}",
+                "tasks": 10,
+                "failed": 0,
+                "cacheHits": 0,
+                "cacheMisses": 0,
+            }
+            for index in range(12)
+        ] + [
+            {
+                "target": "failing-target",
+                "tasks": 1,
+                "failed": 3,
+                "cacheHits": 0,
+                "cacheMisses": 1,
+            }
+        ]
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn("| failing-project | 1 | 2 |", rendered)
+        self.assertIn("| failing-target | 1 | 3 |", rendered)
+
+    def test_truncation_balances_details_and_caps_attention(self):
+        report = reference_report()
+        full = dashboard.render_workflow_report(report)
+        spans = []
+        start = 0
+        while True:
+            open_at = full.find("<details>", start)
+            if open_at < 0:
+                break
+            close_at = full.find("</details>", open_at)
+            spans.append((open_at, close_at))
+            start = open_at + 1
+        open_at, close_at = max(spans, key=lambda pair: pair[1] - pair[0])
+        cut = open_at + (close_at - open_at) // 2
+        bounded = dashboard.render_workflow_report(report, max_chars=cut)
+        self.assertLessEqual(len(bounded), cut)
+        self.assertIn("Consolidated dashboard truncated", bounded)
+        self.assertEqual(bounded.count("<details>"), bounded.count("</details>"))
+
+        checks = [
+            {
+                "label": f"Failing check {index}",
+                "producer": "validate",
+                "required": True,
+                "status": "failure",
+                "reason": "boom",
+            }
+            for index in range(25)
+        ]
+        attention = dashboard._check_attention({"checks": checks})
+        self.assertEqual(len(attention), dashboard.MAX_ATTENTION_ITEMS + 1)
+        self.assertIn(
+            f"{25 - dashboard.MAX_ATTENTION_ITEMS} more failing checks",
+            attention[-1],
+        )
+        gate_items = dashboard._gate_attention(
+            {"status": "failure"},
+            [{"job": f"job-{index}", "result": "failure"} for index in range(12)],
+        )
+        self.assertIn("+2 more", gate_items[0])
 
     def test_stacked_and_retargeted_scope_snapshot(self):
         report = build_stacked_scope()

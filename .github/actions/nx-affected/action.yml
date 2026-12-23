@@ -79,15 +79,6 @@ runs:
         incremental_base="$(printf '%s\n' "$scope" | sed -n 's/^incremental_base=//p')"
         cumulative_base="$(printf '%s\n' "$scope" | sed -n 's/^cumulative_base=//p')"
         echo "CI scope (${INPUT_PLATFORM} / ${INPUT_TARGET}): mode=${mode} reason=${reason} head=${head:-unavailable} incremental_base=${incremental_base:-n/a} cumulative_base=${cumulative_base:-n/a}"
-        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-          {
-            echo "### CI scope: ${INPUT_PLATFORM} / ${INPUT_TARGET}"
-            echo "- Mode: **${mode}** (${reason})"
-            echo "- Head: \`${head:-unavailable}\`"
-            echo "- Incremental base: \`${incremental_base:-n/a}\`"
-            echo "- Cumulative base: \`${cumulative_base:-n/a}\`"
-          } >>"$GITHUB_STEP_SUMMARY"
-        fi
 
     - name: Run Nx target(s)
       shell: bash

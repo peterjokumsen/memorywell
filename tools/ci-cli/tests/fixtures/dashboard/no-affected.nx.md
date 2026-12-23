@@ -2,9 +2,13 @@
 - **Execution mode:** no-op — No affected Nx projects in scope; local no-op.
 - **Nx Cloud:** enabled — Nx Cloud invocation used workspace credentials. · [Nx Cloud run](https://cloud.nx.app/cipes/6b2b7c2f97562d8df88d2ce1)
 
+<details><summary>Nx invocations (1)</summary>
+
 | Invocation | Mode | Scope | Command | Duration | Exit | Tasks | Cache |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `nx-validation` | no-op | affected | `pnpm exec nx affected -t lint build test:coverage --base=base --head=head` | 0.4s | 0 | 0 | 0 remote / 0 local / 0 miss |
+
+</details>
 
 - **Nx task metadata:** available — available invocations 1 · unavailable 0 · incomplete 0
 - **Cache hit rate:** unavailable — measured denominator: cacheableObserved (localCacheHits + remoteCacheHits + cacheMisses)
