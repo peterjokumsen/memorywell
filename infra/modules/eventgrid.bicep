@@ -105,6 +105,26 @@ var defaultRetryPolicy resourceInput<'Microsoft.EventGrid/domains/eventSubscript
   eventTimeToLiveInMinutes: 1440 // 24h
 }
 
+resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' existing = {
+  name: resolvedStorageAccountName
+}
+
+resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-01-01' existing = {
+  parent: storage
+  name: 'default'
+}
+
+resource queues 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' existing = [
+  for queueName in eventGridQueueNames: {
+    parent: queueService
+    name: queueName
+  }
+]
+
+resource dlqContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' existing = if (!empty(deadLetterStorage.storageAccountId)) {
+  name: '${resolvedStorageAccountName}/default/${deadLetterStorage.containerName}'
+}
+
 // =====================================================================
 // Event Grid custom domain for app-level events
 // =====================================================================
@@ -149,22 +169,6 @@ resource publisherRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   }
 ]
 
-resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' existing = {
-  name: resolvedStorageAccountName
-}
-
-resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-01-01' existing = {
-  parent: storage
-  name: 'default'
-}
-
-resource queues 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' existing = [
-  for queueName in eventGridQueueNames: {
-    parent: queueService
-    name: queueName
-  }
-]
-
 resource queueSenderRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for i in range(0, length(eventGridQueueNames)): {
     scope: queues[i]
@@ -179,10 +183,6 @@ resource queueSenderRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' =
     }
   }
 ]
-
-resource dlqContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' existing = if (!empty(deadLetterStorage.storageAccountId)) {
-  name: '${resolvedStorageAccountName}/default/${deadLetterStorage.containerName}'
-}
 
 resource deadLetterRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deadLetterStorage.storageAccountId)) {
   scope: dlqContainer

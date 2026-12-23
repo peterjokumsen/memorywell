@@ -52,16 +52,10 @@ var appInsightsAppSettings = empty(appInsightsConnectionString)
   ? []
   : [{ name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }]
 
-// Storage role assignments for the Function App's user-assigned identity.
-resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' existing = {
-  name: storageAccountName
-}
-
 var storageBlobDataOwnerId = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
 var storageTableDataContributorId = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
 var storageQueueDataContributorId = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
 var storageQueueDataMessageProcessorId = '8a0f0c08-91a1-4084-bc3d-661d67233fed'
-
 // Event Grid direct-delivery queues consumed by this Function App plus their
 // poison queues. Keep in sync with infra/modules/storage.bicep and
 // infra/modules/eventgrid.bicep.
@@ -77,6 +71,22 @@ var consumedQueues = [
 ]
 var poisonQueues = [for queueName in consumedQueues: '${queueName}-poison']
 var storageQueueNames = concat(consumedQueues, poisonQueues)
+// Storage role assignments for the Function App's user-assigned identity.
+resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' existing = {
+  name: storageAccountName
+}
+
+resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-01-01' existing = {
+  parent: storage
+  name: 'default'
+}
+
+resource queueResources 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' existing = [
+  for queueName in storageQueueNames: {
+    parent: queueService
+    name: queueName
+  }
+]
 
 resource blobDataOwner 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: storage
@@ -107,18 +117,6 @@ resource queueDataContributor 'Microsoft.Authorization/roleAssignments@2022-04-0
     principalType: 'ServicePrincipal'
   }
 }
-
-resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-01-01' existing = {
-  parent: storage
-  name: 'default'
-}
-
-resource queueResources 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' existing = [
-  for queueName in storageQueueNames: {
-    parent: queueService
-    name: queueName
-  }
-]
 
 // Least-privilege message processor rights on exactly the consumed/poison
 // queues. The account-level queue contributor remains for Flex host storage
