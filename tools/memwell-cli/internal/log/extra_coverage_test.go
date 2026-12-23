@@ -623,3 +623,29 @@ func TestViewErrorsRenderUnderActiveOperation(t *testing.T) {
 	}
 	fv.Finish(0)
 }
+
+func TestViewFailureSummaryDeduplicatesRecommendedActions(t *testing.T) {
+	logger := New(Options{
+		Root: t.TempDir(), Format: FormatLocal, Out: &bytes.Buffer{}, Data: &bytes.Buffer{},
+		Width: 120, Now: fixedClock,
+	})
+	v := NewView(logger, "MemoryWell provisioning - all", nil, "", []ViewPhaseSpec{
+		{ID: "eventgrid", Title: "Provisioning eventgrid"},
+	})
+	v.failure = &ViewFailure{Causes: []ViewFailureCause{
+		{Title: "Azure authorization failed", Resource: "subscription-a", Action: "Grant the required Azure role."},
+		{Title: "Azure authorization failed", Resource: "subscription-b", Action: "Grant the required Azure role."},
+		{Title: "Azure authorization failed", Resource: "subscription-c", Action: "Different recovery action."},
+	}}
+	lines := strings.Join(v.failureSummaryLinesLocked(map[ViewState]int{ViewFailed: 1}, time.Second, 1), "\n")
+	if got := strings.Count(lines, "Recommended action:"); got != 2 {
+		t.Fatalf("Recommended action count = %d, want 2 unique actions:\n%s", got, lines)
+	}
+	if got := strings.Count(lines, "Grant the required Azure role."); got != 1 {
+		t.Fatalf("duplicate recommendation count = %d, want 1:\n%s", got, lines)
+	}
+	if !strings.Contains(lines, "subscription-a") || !strings.Contains(lines, "subscription-b") ||
+		!strings.Contains(lines, "Different recovery action.") {
+		t.Fatalf("failure summary missing cause/action detail:\n%s", lines)
+	}
+}

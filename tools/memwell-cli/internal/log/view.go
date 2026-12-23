@@ -785,11 +785,12 @@ func (v *View) failureSummaryLinesLocked(counts map[ViewState]int, elapsed time.
 		"",
 	}
 	causes := v.failureCausesOrFallbackLocked()
+	shownActions := map[string]bool{}
 	for i, cause := range causes {
 		if i > 0 {
 			lines = append(lines, "")
 		}
-		lines = append(lines, v.failureCauseLinesLocked(i, cause, now)...)
+		lines = append(lines, v.failureCauseLinesLocked(i, cause, now, shownActions)...)
 	}
 	lines = append(lines, v.failureExtraLinesLocked(len(causes))...)
 	lines = append(lines, v.failureOutputLinesLocked()...)
@@ -807,7 +808,7 @@ func (v *View) failureCausesOrFallbackLocked() []ViewFailureCause {
 	return causes
 }
 
-func (v *View) failureCauseLinesLocked(index int, cause ViewFailureCause, now time.Time) []string {
+func (v *View) failureCauseLinesLocked(index int, cause ViewFailureCause, now time.Time, shownActions map[string]bool) []string {
 	lines := []string{
 		fmt.Sprintf("%s %s", v.markerLocked(ViewFailed, now), failureCauseTitle(cause)),
 		"",
@@ -825,7 +826,8 @@ func (v *View) failureCauseLinesLocked(index int, cause ViewFailureCause, now ti
 		}
 		lines = append(lines, "  "+explanation)
 	}
-	if action := v.failureCauseActionLocked(index, cause); action != "" {
+	if action := v.failureCauseActionLocked(index, cause); action != "" && !shownActions[action] {
+		shownActions[action] = true
 		lines = append(lines, "", "Recommended action:", "  "+action)
 	}
 	return lines
