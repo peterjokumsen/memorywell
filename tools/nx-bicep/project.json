@@ -16,7 +16,7 @@
       "cache": true,
       "outputs": ["{workspaceRoot}/coverage/tools/nx-bicep"],
       "options": {
-        "command": "npx vitest run --root tools/nx-bicep --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/tools/nx-bicep"
+        "command": "npx vitest run tools/nx-bicep --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=coverage/tools/nx-bicep"
       }
     }
   }
