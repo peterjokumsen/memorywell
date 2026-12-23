@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createNodes, name } from './index.js';
+import { BICEP_PLUGIN_FILES_GLOB, createNodes, name } from './index.js';
 
 const workspaceRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const tempDirs: string[] = [];
@@ -33,9 +33,12 @@ const createNodesFunction = createNodes[1] as (
 ) => Array<readonly [string, { projects: Record<string, Record<string, unknown>> }]>;
 
 describe('nx-bicep createNodes', () => {
-  it('names and matches the bicep project manifest pattern', () => {
+  it('names and matches Bicep project manifests and source files for graph invalidation', () => {
     expect(name).toBe('@memorywell/nx-bicep');
-    expect(createNodes[0]).toBe('**/bicep.project.json');
+    expect(createNodes[0]).toBe(BICEP_PLUGIN_FILES_GLOB);
+    expect(createNodes[0]).toContain('bicep.project.json');
+    expect(createNodes[0]).toContain('*.bicep');
+    expect(createNodes[0]).toContain('*.bicepparam');
   });
 
   it('discovers the workspace infra project without runtime Bicep calls', async () => {
@@ -78,7 +81,9 @@ describe('nx-bicep createNodes', () => {
       { exclude: ['other/bicep.project.json'] },
       { workspaceRoot: root, nxJsonConfiguration: {} },
     );
-    expect(results.map(([file]) => file)).toEqual(['infra/bicep.project.json']);
+    const byFile = Object.fromEntries(results.map(([file, result]) => [file, result]));
+    expect(byFile['infra/bicep.project.json'].projects?.infra).toBeDefined();
+    expect(byFile['other/bicep.project.json']).toEqual({});
   });
 
   it('fails graph construction with actionable diagnostics for invalid manifests', async () => {
@@ -90,6 +95,16 @@ describe('nx-bicep createNodes', () => {
         nxJsonConfiguration: {},
       }),
     ).toThrow('nx-bicep project discovery failed');
+  });
+
+  it('returns empty results for matched Bicep source files without a manifest', async () => {
+    const root = makeTempDir();
+    writeFile(root, 'infra/main.bicep', '');
+    const results = await createNodesFunction(['infra/main.bicep'], undefined, {
+      workspaceRoot: root,
+      nxJsonConfiguration: {},
+    });
+    expect(results).toEqual([['infra/main.bicep', {}]]);
   });
 
   it('returns no nodes when there are no manifests', async () => {

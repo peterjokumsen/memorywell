@@ -168,6 +168,12 @@ corresponding Bicep modules; `./tools/shims/memwell publish functions` and
     workspace image pin `0.48.1`; newer versions are accepted with a warning)
     and depend on `memwell-cli:build`. All validation targets are cacheable
     except `format`; the Bicep CLI version is a runtime cache input.
+- Local module/import/`using`/load references create Nx project dependency
+  edges and cache inputs; immutable external `br:`/`ts:` references are
+  restored before build/lint, while mutable or unresolved references are
+  reported and disable caching conservatively. See
+  [`NX_WORKSPACE.md`](NX_WORKSPACE.md) for the supported syntax and cache
+  contract.
 - Run read-only resource validation with `./tools/shims/validate resources`
   (includes Application Insights configuration and recent telemetry ingestion),
   or telemetry-only probes with `./tools/shims/validate telemetry`. See
