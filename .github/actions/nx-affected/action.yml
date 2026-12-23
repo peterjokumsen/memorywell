@@ -24,6 +24,30 @@ inputs:
     description: Bypass Nx local/remote cache for one diagnostic validation run
     required: false
     default: 'false'
+  scope-mode:
+    description: Optional pre-resolved scope mode
+    required: false
+    default: ''
+  scope-reason:
+    description: Optional pre-resolved scope reason
+    required: false
+    default: ''
+  scope-base:
+    description: Optional pre-resolved affected base SHA
+    required: false
+    default: ''
+  scope-head:
+    description: Optional pre-resolved candidate head SHA
+    required: false
+    default: ''
+  scope-incremental-base:
+    description: Optional pre-resolved immediate base merge-base SHA
+    required: false
+    default: ''
+  scope-cumulative-base:
+    description: Optional pre-resolved cumulative base merge-base SHA
+    required: false
+    default: ''
 
 outputs:
   scope_mode:
@@ -57,27 +81,45 @@ runs:
         HEAD_SHA: ${{ inputs.head-sha || github.event.pull_request.head.sha || github.sha }}
         INPUT_PLATFORM: ${{ inputs.platform }}
         INPUT_TARGET: ${{ inputs.target }}
+        INPUT_SCOPE_MODE: ${{ inputs.scope-mode }}
+        INPUT_SCOPE_REASON: ${{ inputs.scope-reason }}
+        INPUT_SCOPE_BASE: ${{ inputs.scope-base }}
+        INPUT_SCOPE_HEAD: ${{ inputs.scope-head }}
+        INPUT_SCOPE_INCREMENTAL_BASE: ${{ inputs.scope-incremental-base }}
+        INPUT_SCOPE_CUMULATIVE_BASE: ${{ inputs.scope-cumulative-base }}
       run: |
         set -euo pipefail
-        if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "merge_group" ]]; then
-          scope="$(./tools/shims/ci_resolve-scope \
-            --event-name "$EVENT_NAME" \
-            --base-sha "$BASE_SHA" \
-            --head-sha "$HEAD_SHA")"
+        if [[ -n "$INPUT_SCOPE_MODE" ]]; then
+          printf 'mode=%s\nreason=%s\nbase=%s\nhead=%s\nincremental_base=%s\ncumulative_base=%s\n' \
+            "$INPUT_SCOPE_MODE" "$INPUT_SCOPE_REASON" "$INPUT_SCOPE_BASE" \
+            "$INPUT_SCOPE_HEAD" "$INPUT_SCOPE_INCREMENTAL_BASE" "$INPUT_SCOPE_CUMULATIVE_BASE" \
+            >> "$GITHUB_OUTPUT"
+          mode="$INPUT_SCOPE_MODE"
+          reason="$INPUT_SCOPE_REASON"
+          head="$INPUT_SCOPE_HEAD"
+          incremental_base="$INPUT_SCOPE_INCREMENTAL_BASE"
+          cumulative_base="$INPUT_SCOPE_CUMULATIVE_BASE"
         else
-          # Main pushes and manual dispatches keep full validation/E2E coverage.
-          resolved_head="$HEAD_SHA"
-          if [[ -z "$resolved_head" ]]; then
-            resolved_head="$(git rev-parse HEAD)"
+          if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "merge_group" ]]; then
+            scope="$(./tools/shims/ci_resolve-scope \
+              --event-name "$EVENT_NAME" \
+              --base-sha "$BASE_SHA" \
+              --head-sha "$HEAD_SHA")"
+          else
+            # Main pushes and manual dispatches keep full validation/E2E coverage.
+            resolved_head="$HEAD_SHA"
+            if [[ -z "$resolved_head" ]]; then
+              resolved_head="$(git rev-parse HEAD)"
+            fi
+            scope="$(printf 'mode=full\nreason=non-pr-full\nbase=\nhead=%s\nincremental_base=\ncumulative_base=\n' "$resolved_head")"
           fi
-          scope="$(printf 'mode=full\nreason=non-pr-full\nbase=\nhead=%s\nincremental_base=\ncumulative_base=\n' "$resolved_head")"
+          printf '%s\n' "$scope" >>"$GITHUB_OUTPUT"
+          mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"
+          reason="$(printf '%s\n' "$scope" | sed -n 's/^reason=//p')"
+          head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
+          incremental_base="$(printf '%s\n' "$scope" | sed -n 's/^incremental_base=//p')"
+          cumulative_base="$(printf '%s\n' "$scope" | sed -n 's/^cumulative_base=//p')"
         fi
-        printf '%s\n' "$scope" >>"$GITHUB_OUTPUT"
-        mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"
-        reason="$(printf '%s\n' "$scope" | sed -n 's/^reason=//p')"
-        head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
-        incremental_base="$(printf '%s\n' "$scope" | sed -n 's/^incremental_base=//p')"
-        cumulative_base="$(printf '%s\n' "$scope" | sed -n 's/^cumulative_base=//p')"
         echo "CI scope (${INPUT_PLATFORM} / ${INPUT_TARGET}): mode=${mode} reason=${reason} head=${head:-unavailable} incremental_base=${incremental_base:-n/a} cumulative_base=${cumulative_base:-n/a}"
 
     - name: Run Nx target(s)

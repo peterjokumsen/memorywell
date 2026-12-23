@@ -1,0 +1,92 @@
+name: Resolve CI scope
+description: Resolve the stack-aware affected/full git range once for downstream steps.
+
+inputs:
+  base-sha:
+    description: Immediate base commit SHA (PR base or push event.before)
+    required: false
+    default: ''
+  head-sha:
+    description: Candidate head commit SHA (defaults to PR head, merge group or github.sha)
+    required: false
+    default: ''
+  non-pr-reason:
+    description: Validation reason used for push, schedule or manual dispatch runs
+    required: false
+    default: main-or-manual-full
+
+outputs:
+  mode:
+    description: Resolved scope mode (affected or full)
+    value: ${{ steps.scope.outputs.mode }}
+  reason:
+    description: Resolved scope reason
+    value: ${{ steps.scope.outputs.reason }}
+  base:
+    description: Resolved cumulative base SHA
+    value: ${{ steps.scope.outputs.base }}
+  head:
+    description: Resolved candidate head SHA
+    value: ${{ steps.scope.outputs.head }}
+  incremental_base:
+    description: Immediate base merge-base SHA
+    value: ${{ steps.scope.outputs.incremental_base }}
+  cumulative_base:
+    description: Cumulative main merge-base SHA
+    value: ${{ steps.scope.outputs.cumulative_base }}
+  validation_mode:
+    description: Validation mode (affected for eligible PR ranges, full otherwise)
+    value: ${{ steps.scope.outputs.validation_mode }}
+  validation_reason:
+    description: Validation reason
+    value: ${{ steps.scope.outputs.validation_reason }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve stack-aware git scope
+      id: scope
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ inputs.base-sha }}
+        HEAD_SHA: ${{ inputs.head-sha || github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+        NON_PR_REASON: ${{ inputs.non-pr-reason }}
+      run: |
+        set -euo pipefail
+        if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "merge_group" ]]; then
+          scope="$(./tools/shims/ci_resolve-scope \
+            --event-name "$EVENT_NAME" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA")"
+        else
+          scope="$(./tools/shims/ci_resolve-scope \
+            --event-name "$EVENT_NAME" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" || true)"
+          # Push, schedule and manual dispatch always validate the full workspace.
+          resolved_head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
+          if [[ -z "$resolved_head" ]]; then
+            resolved_head="$HEAD_SHA"
+          fi
+          if [[ -z "$resolved_head" ]]; then
+            resolved_head="$(git rev-parse HEAD)"
+          fi
+          scope="$(printf 'mode=full\nreason=%s\nbase=\nhead=%s\nincremental_base=\ncumulative_base=\n' "$NON_PR_REASON" "$resolved_head")"
+        fi
+        printf '%s\n' "$scope" >> "$GITHUB_OUTPUT"
+        mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"
+        reason="$(printf '%s\n' "$scope" | sed -n 's/^reason=//p')"
+        base="$(printf '%s\n' "$scope" | sed -n 's/^base=//p')"
+        head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
+        incremental_base="$(printf '%s\n' "$scope" | sed -n 's/^incremental_base=//p')"
+        cumulative_base="$(printf '%s\n' "$scope" | sed -n 's/^cumulative_base=//p')"
+        validation_mode="$mode"
+        validation_reason="$reason"
+        if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "merge_group" ]]; then
+          validation_mode="full"
+          validation_reason="$NON_PR_REASON"
+        fi
+        echo "validation_mode=${validation_mode}" >> "$GITHUB_OUTPUT"
+        echo "validation_reason=${validation_reason}" >> "$GITHUB_OUTPUT"
+        echo "CI scope: mode=${mode} reason=${reason} validation_mode=${validation_mode} (${validation_reason}) base=${base:-n/a} head=${head:-n/a} incremental_base=${incremental_base:-n/a} cumulative_base=${cumulative_base:-n/a}"

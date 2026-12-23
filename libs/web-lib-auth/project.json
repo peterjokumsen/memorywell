@@ -15,14 +15,16 @@
         "coverage": {
           "command": "npx vitest run --root libs/web-lib-auth --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/libs/web-lib-auth"
         }
-      }
+      },
+      "inputs": ["default", "nodeShared", "webTooling", "^production"]
     },
     "test:coverage": {
       "executor": "nx:run-commands",
       "outputs": ["{workspaceRoot}/coverage/libs/web-lib-auth"],
       "options": {
         "command": "npx vitest run --root libs/web-lib-auth --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/libs/web-lib-auth"
-      }
+      },
+      "inputs": ["default", "nodeShared", "webTooling", "^production"]
     }
   }
 }

@@ -5,7 +5,16 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import coverage, distributed, release, reports, scope, sonar, validation
+from . import (
+    coverage,
+    distributed,
+    preflight,
+    release,
+    reports,
+    scope,
+    sonar,
+    validation,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -16,6 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
     sonar.configure_parser(subparsers)
     release.configure_parser(subparsers)
     validation.configure_parser(subparsers)
+    preflight.configure_parser(subparsers)
     reports.configure_parser(subparsers)
     distributed.configure_parser(subparsers)
     return parser

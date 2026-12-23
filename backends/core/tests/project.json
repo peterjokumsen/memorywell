@@ -6,7 +6,7 @@
     "build": {
       "executor": "@memorywell/api-plugin:build",
       "dependsOn": ["^build"],
-      "inputs": ["default"],
+      "inputs": ["default", "dotnetShared"],
       "outputs": ["{projectRoot}/bin", "{projectRoot}/obj"]
     },
     "test": {
@@ -19,11 +19,11 @@
           "results-directory": "../../../coverage/backends/core/tests"
         }
       },
-      "inputs": ["default"]
+      "inputs": ["default", "dotnetShared"]
     },
     "lint": {
       "executor": "@memorywell/api-plugin:lint",
-      "inputs": ["default"]
+      "inputs": ["default", "dotnetShared"]
     },
     "test:coverage": {
       "executor": "@memorywell/api-plugin:test",
@@ -33,7 +33,7 @@
         "collect": "XPlat Code Coverage",
         "results-directory": "../../../coverage/backends/core/tests"
       },
-      "inputs": ["default"]
+      "inputs": ["default", "dotnetShared"]
     }
   }
 }

@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+NX_JSON = ROOT / "nx.json"
+
+
+def load_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def named_inputs(nx: dict, name: str) -> list[str]:
+    values: list[str] = []
+    for item in nx["namedInputs"].get(name, []):
+        if isinstance(item, str) and item in nx["namedInputs"] and item not in {
+            "default",
+            "production",
+        }:
+            values.extend(named_inputs(nx, item))
+        else:
+            values.append(item)
+    return values
+
+
+class NxInputBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.nx = load_json(NX_JSON)
+
+    def test_shared_globals_do_not_leak_platform_or_image_inputs(self):
+        self.assertNotIn("sharedGlobals", self.nx["namedInputs"])
+        joined = json.dumps(self.nx)
+        for forbidden in ["WORKSPACE_IMAGE", ".github/docker", "workspace-image", "build-workspace-image"]:
+            self.assertNotIn(forbidden, joined)
+        self.assertEqual(self.nx["namedInputs"]["default"][0], "{projectRoot}/**/*")
+        self.assertNotIn("sharedGlobals", self.nx["namedInputs"]["default"])
+
+    def test_platform_named_inputs_are_narrow_and_versioned(self):
+        node = set(named_inputs(self.nx, "nodeShared"))
+        dotnet = set(named_inputs(self.nx, "dotnetShared"))
+        go = set(named_inputs(self.nx, "goShared"))
+        python = set(named_inputs(self.nx, "pythonShared"))
+        self.assertIn("{workspaceRoot}/pnpm-lock.yaml", node)
+        self.assertIn("{workspaceRoot}/.github/toolchains/node-version", node)
+        self.assertIn("{workspaceRoot}/.github/toolchains/pnpm-version", node)
+        self.assertNotIn("{workspaceRoot}/tools/memwell-cli/go.mod", node)
+        self.assertNotIn("{workspaceRoot}/Directory.Build.props", node)
+        self.assertIn("{workspaceRoot}/Directory.Build.props", dotnet)
+        self.assertIn("{workspaceRoot}/MemoryWell.slnx", dotnet)
+        self.assertIn("{workspaceRoot}/.github/toolchains/dotnet-version", dotnet)
+        self.assertIn("{workspaceRoot}/global.json", dotnet)
+        self.assertNotIn("{workspaceRoot}/pnpm-lock.yaml", dotnet)
+        self.assertNotIn("{workspaceRoot}/tools/memwell-cli/go.mod", dotnet)
+        self.assertIn("{workspaceRoot}/tools/memwell-cli/go.mod", go)
+        self.assertIn("{workspaceRoot}/tools/memwell-cli/go.sum", go)
+        self.assertIn("{workspaceRoot}/.github/toolchains/go-version", go)
+        self.assertNotIn("{workspaceRoot}/pnpm-lock.yaml", go)
+        self.assertNotIn("{workspaceRoot}/Directory.Build.props", go)
+        self.assertIn("{workspaceRoot}/.github/toolchains/python-version", python)
+        self.assertIn("{workspaceRoot}/.github/toolchains/coverage-version", python)
+        self.assertNotIn("{workspaceRoot}/pnpm-lock.yaml", python)
+        for shared in (node, dotnet, go, python):
+            self.assertIn(
+                "{workspaceRoot}/.github/actions/setup-native-toolchain/action.yml",
+                shared,
+            )
+
+    def test_every_project_declares_matching_platform_inputs(self):
+        expected = {
+            "platform:dotnet": "dotnetShared",
+            "platform:angular": "nodeShared",
+            "platform:agnostic": "nodeShared",
+        }
+        for path in sorted(ROOT.glob("**/project.json")):
+            if "node_modules" in path.parts or ".nx" in path.parts:
+                continue
+            data = load_json(path)
+            relative = path.parent.relative_to(ROOT).as_posix()
+            tags = set(data.get("tags", []))
+            if relative == "tools/memwell-cli":
+                shared = {"goShared"}
+            elif relative == "tools/ci-cli":
+                shared = {"pythonShared"}
+            elif "platform:dotnet" in tags:
+                shared = {"dotnetShared"}
+            else:
+                shared = {"nodeShared"}
+                if "platform:angular" in tags:
+                    shared.add("webTooling")
+            for name, target in data.get("targets", {}).items():
+                if name in {"serve", "clean", "watch", "tidy", "ensure-coverage-dir"}:
+                    continue
+                inputs = target.get("inputs", [])
+                self.assertTrue(shared.issubset(inputs), f"{relative}:{name} {inputs}")
+                self.assertIn("default", inputs, f"{relative}:{name}")
+                for item in inputs:
+                    if item.startswith("{workspaceRoot}"):
+                        self.assertNotIn("WORKSPACE_IMAGE", item)
+                        self.assertNotIn("docker", item)
+            if "platform:dotnet" in tags:
+                for name, target in data.get("targets", {}).items():
+                    inputs = target.get("inputs", [])
+                    self.assertNotIn("nodeShared", inputs, f"{relative}:{name}")
+                    self.assertNotIn("goShared", inputs, f"{relative}:{name}")
+            if "platform:angular" in tags:
+                for name, target in data.get("targets", {}).items():
+                    inputs = target.get("inputs", [])
+                    self.assertNotIn("dotnetShared", inputs, f"{relative}:{name}")
+                    self.assertNotIn("goShared", inputs, f"{relative}:{name}")
+            for tag, expected_input in expected.items():
+                if tag in tags:
+                    for name, target in data.get("targets", {}).items():
+                        if name not in {"serve", "clean", "watch", "tidy", "ensure-coverage-dir"}:
+                            self.assertIn(expected_input, target.get("inputs", []))
+
+
+if __name__ == "__main__":
+    unittest.main()

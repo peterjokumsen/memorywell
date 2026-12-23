@@ -1414,14 +1414,18 @@ def _visual_scope(env: dict[str, str], capture_info: dict[str, Any]) -> str:
     return "unknown"
 
 
-def _not_applicable_visual(env: dict[str, str]) -> dict[str, Any]:
+def _not_applicable_visual(env: dict[str, str], reason: str | None = None) -> dict[str, Any]:
     scope_value = _visual_scope(env, {})
-    reason = "Screenshot comparison is not applicable to this event."
+    comparison_reason = reason or "Screenshot comparison is not applicable to this event."
+    baseline_reason = (
+        reason
+        or "Screenshot capture and comparison run only on pull_request events in ci.yml."
+    )
     comparison = {
         "status": "not-run",
         "complete": False,
         "comparable": False,
-        "reason": reason,
+        "reason": comparison_reason,
         "counts": None,
     }
     return {
@@ -1429,7 +1433,7 @@ def _not_applicable_visual(env: dict[str, str]) -> dict[str, Any]:
         "scope": scope_value,
         "baseline": {
             "status": "unavailable",
-            "reason": "Screenshot capture and comparison run only on pull_request events in ci.yml.",
+            "reason": baseline_reason,
             "label": "not captured",
             "provenance": None,
         },
@@ -1777,8 +1781,12 @@ def _apply_visual_check(
 ) -> None:
     if visual["status"] == "not-applicable":
         item["status"] = "not-applicable"
+        comparison_reason = (visual.get("comparison") or {}).get("reason")
+        default_reason = "Screenshot capture/comparison runs only on pull_request events in ci.yml."
         item["reason"] = (
-            "Screenshot capture/comparison runs only on pull_request events in ci.yml."
+            comparison_reason
+            if comparison_reason and comparison_reason != "Screenshot comparison is not applicable to this event."
+            else default_reason
         )
         return
     if check_id != "visual-baseline":
@@ -1917,17 +1925,32 @@ def build_e2e_report(producer: str, env: dict[str, str]) -> dict[str, Any]:
     outcome_key = "CAPTURE_OUTCOME" if producer == "web-e2e" else "E2E_OUTCOME"
     outcome = _env(env, outcome_key)
     report_url = _env(env, "TEST_REPORT_URL")
+    not_applicable_reason = _env(env, "E2E_NOT_APPLICABLE_REASON")
     test_record = _e2e_test_record(producer, junit, outcome, report_url)
+    if not_applicable_reason:
+        test_record["status"] = "not-run"
+        test_record["reason"] = not_applicable_reason
     checks: list[dict[str, Any]] = []
-    capture = _env_check(env, "e2e-tests", "Playwright E2E tests", outcome_key, required=True)
+    capture = _env_check(
+        env,
+        "e2e-tests",
+        "Playwright E2E tests",
+        outcome_key,
+        required=True,
+        not_applicable_reason_env="E2E_NOT_APPLICABLE_REASON",
+    )
     if capture is not None:
         checks.append(capture)
     test_link = _link("Test report", report_url, "report")
     evidence_sections: dict[str, Any] = {"tests": [test_record]}
     visual = None
     if producer == "web-e2e":
-        visual = _visual_evidence(
-            env, applicable=_env(env, "VISUAL_APPLICABLE", "true").lower() != "false"
+        visual = (
+            _not_applicable_visual(env, reason=not_applicable_reason)
+            if not_applicable_reason
+            else _visual_evidence(
+                env, applicable=_env(env, "VISUAL_APPLICABLE", "true").lower() != "false"
+            )
         )
         evidence_sections["visual"] = visual
         checks.extend(_web_e2e_checks(env, visual))

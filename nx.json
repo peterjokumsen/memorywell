@@ -46,26 +46,43 @@
     "@memorywell/nx-bicep"
   ],
   "namedInputs": {
-    "sharedGlobals": [
+    "nativeToolchain": ["{workspaceRoot}/.github/actions/setup-native-toolchain/action.yml"],
+    "nodeShared": [
+      "nativeToolchain",
       "{workspaceRoot}/package.json",
       "{workspaceRoot}/pnpm-lock.yaml",
       "{workspaceRoot}/pnpm-workspace.yaml",
-      "{workspaceRoot}/Directory.Build.props",
-      "{workspaceRoot}/.editorconfig",
       "{workspaceRoot}/tsconfig.base.json",
       "{workspaceRoot}/eslint.config.mjs",
       "{workspaceRoot}/vitest.apps.config.ts",
-      "{workspaceRoot}/.github/docker/workspace/**/*",
-      "{workspaceRoot}/.github/actions/build-workspace-image/**/*",
+      "{workspaceRoot}/.github/toolchains/node-version",
+      "{workspaceRoot}/.github/toolchains/pnpm-version"
+    ],
+    "webTooling": ["{workspaceRoot}/tools/web-plugin/**/*"],
+    "apiTooling": ["{workspaceRoot}/tools/api-plugin/**/*"],
+    "dotnetShared": [
+      "nativeToolchain",
+      "apiTooling",
+      "{workspaceRoot}/Directory.Build.props",
+      "{workspaceRoot}/.editorconfig",
+      "{workspaceRoot}/MemoryWell.slnx",
+      "{workspaceRoot}/.github/toolchains/dotnet-version",
+      "{workspaceRoot}/global.json"
+    ],
+    "goShared": [
+      "nativeToolchain",
+      "{workspaceRoot}/.github/toolchains/go-version",
       "{workspaceRoot}/tools/memwell-cli/go.mod",
-      "{workspaceRoot}/tools/memwell-cli/go.sum",
-      {
-        "env": "WORKSPACE_IMAGE"
-      }
+      "{workspaceRoot}/tools/memwell-cli/go.sum"
+    ],
+    "pythonShared": [
+      "nativeToolchain",
+      "{workspaceRoot}/.github/toolchains/python-version",
+      "{workspaceRoot}/.github/toolchains/coverage-version",
+      "{workspaceRoot}/.github/toolchains/pre-commit-version"
     ],
     "default": [
       "{projectRoot}/**/*",
-      "sharedGlobals",
       "!{projectRoot}/**/bin/**/*",
       "!{projectRoot}/**/obj/**/*",
       "!{projectRoot}/**/dist/**/*",
