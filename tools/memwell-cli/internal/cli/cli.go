@@ -216,8 +216,8 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("teardown", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
 	purgeVault := fs.Bool("purge-vault", false, "purge the soft-deleted Key Vault")
-	shared := fs.Bool("shared", false, "also delete the shared resource group")
-	allowShared := fs.Bool("allow-shared-delete", false, "explicitly authorize deleting the shared resource group")
+	shared := fs.Bool("shared", false, "also delete the shared resource group (implies --allow-shared-delete)")
+	allowShared := fs.Bool("allow-shared-delete", false, "explicitly authorize deleting the shared resource group (implied by --shared)")
 	dryRun := fs.Bool(dryRunFlag, false, "inventory and validate without deleting anything")
 	yes := fs.Bool("yes", false, teardownYesUsage)
 	fs.BoolVar(yes, "y", false, teardownYesUsage)
@@ -243,7 +243,7 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 		PurgeVault:        *purgeVault,
 		Shared:            *shared,
 		Yes:               rc.Yes,
-		AllowSharedDelete: *allowShared,
+		AllowSharedDelete: *allowShared || *shared,
 	})
 }
 

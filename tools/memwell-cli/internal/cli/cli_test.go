@@ -451,6 +451,32 @@ func TestTeardownCommand(t *testing.T) {
 	}
 }
 
+func TestTeardownCommandSharedImpliesAllowSharedDelete(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	rc.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		switch {
+		case strings.Contains(joined, "group exists") && strings.Contains(joined, "rg-mw-shared"):
+			return az.Result{Stdout: "true\n"}
+		case strings.Contains(joined, "group exists"):
+			return az.Result{Stdout: "false\n"}
+		}
+		return az.Result{}
+	}}
+	if code := Run(context.Background(), rc, []string{"teardown", "--shared", "--yes"}); code != 0 {
+		t.Fatalf("teardown --shared --yes code = %d", code)
+	}
+	deletedShared := false
+	for _, cmd := range rc.Az.(*az.Fake).Ran() {
+		if len(cmd.Args) > 3 && cmd.Args[0] == "group" && cmd.Args[1] == "delete" && cmd.Args[3] == "rg-mw-shared" {
+			deletedShared = true
+		}
+	}
+	if !deletedShared {
+		t.Fatal("teardown --shared did not delete the shared resource group")
+	}
+}
+
 func TestPublishCommandRetiresContainersTarget(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{"publish", "containers", "--dry-run"}); code != 2 {

@@ -23,9 +23,10 @@ Teardown is **fail-closed and classification-gated**:
 - Destructive runs require `--yes` (the workflow passes it after the dry-run
   review); non-interactive runs without `--yes` fail closed. Manual interactive
   runs prompt for confirmation.
-- `--shared` only succeeds with both `--allow-shared-delete` and
-  `TEARDOWN_ALLOW_SHARED_DELETE=true`. Scheduled runs never delete the shared
-  resource group; manual `delete_shared: true` is an explicit override.
+- `--shared` deletes the shared resource group and implies
+  `--allow-shared-delete` (the explicit flag remains accepted for
+  compatibility). Scheduled runs never delete the shared resource group; manual
+  `delete_shared: true` remains an explicit workflow override.
 
 The shared resource group (`rg-<base>-shared`, holding shared dependencies) is
 **kept** by default — see [Shared RG lock](#shared-rg-lock).
@@ -204,10 +205,10 @@ Add **variables** (Settings → Secrets and variables → Actions → Variables 
 
 `SHARED_LOCK` controls what happens to `rg-<base>-shared` (shared budget and any legacy shared resources such as an existing ACR):
 
-| `delete_shared` input | Scheduled nightly run | Manual run                                     |
-| --------------------- | --------------------- | ---------------------------------------------- |
-| not set / `false`     | kept                  | kept                                           |
-| `true`                | kept (ignored)        | deleted after explicit `--allow-shared-delete` |
+| `delete_shared` input | Scheduled nightly run | Manual run                                                |
+| --------------------- | --------------------- | --------------------------------------------------------- |
+| not set / `false`     | kept                  | kept                                                      |
+| `true`                | kept (ignored)        | deleted with `--shared` (implies `--allow-shared-delete`) |
 
 The shared resource group is persistent and is **never** deleted by the
 nightly schedule. A manual run must set `delete_shared: true`, which sets

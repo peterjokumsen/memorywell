@@ -109,7 +109,7 @@ func Run(ctx context.Context, opts Options) int {
 		deleteShared(ctx, opts)
 	} else {
 		opts.Log.Info("Shared resource group " + cfg.SharedRGName +
-			" kept (pass --shared with explicit --allow-shared-delete to delete it too).")
+			" kept (pass --shared to delete it too).")
 	}
 	return 0
 }
