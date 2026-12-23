@@ -118,6 +118,10 @@ class NxValidateTests(unittest.TestCase):
             cleaner_calls.append(Path(path))
             return []
 
+        runtime_kwargs = {"clean_outputs": kwargs.pop("clean_outputs", cleaner)}
+        for key in ("runner", "now"):
+            if key in kwargs:
+                runtime_kwargs[key] = kwargs.pop(key)
         defaults = {
             "mode": "affected",
             "base": BASE,
@@ -127,7 +131,7 @@ class NxValidateTests(unittest.TestCase):
             "report_dir": report_dir,
             "root": root,
             "env": snapshot_env(),
-            "clean_outputs": cleaner,
+            "runtime": distributed.ValidationRuntime(**runtime_kwargs),
         }
         defaults.update(kwargs)
         meta = distributed.run_nx_validate(**defaults)
@@ -268,8 +272,10 @@ class NxValidateTests(unittest.TestCase):
             root=Path(report_dir).parent,
             env=snapshot_env(),
             distribute=True,
-            runner=FakeRunner(side_effects=[failing_nx]),
-            clean_outputs=lambda root: [],
+            runtime=distributed.ValidationRuntime(
+                runner=FakeRunner(side_effects=[failing_nx]),
+                clean_outputs=lambda root: [],
+            ),
         )
         self.assertEqual(meta_failed["executionMode"], "local-fallback")
         self.assertEqual(meta_failed["exitCode"], 1)
@@ -331,8 +337,10 @@ class NxValidateTests(unittest.TestCase):
                 root=root,
                 env=snapshot_env(),
                 distribute=True,
-                runner=runner,
-                clean_outputs=lambda path: cleaner_calls.append(path) or [],
+                runtime=distributed.ValidationRuntime(
+                    runner=runner,
+                    clean_outputs=lambda path: cleaner_calls.append(path) or [],
+                ),
             )
             self.assertEqual(meta["executionMode"], "distributed")
             self.assertEqual(meta["exitCode"], 1)
@@ -374,8 +382,10 @@ class NxValidateTests(unittest.TestCase):
                 root=root,
                 env=snapshot_env(),
                 distribute=True,
-                runner=outage_runner,
-                clean_outputs=lambda path: cleaner_calls.append(path) or [],
+                runtime=distributed.ValidationRuntime(
+                    runner=outage_runner,
+                    clean_outputs=lambda path: cleaner_calls.append(path) or [],
+                ),
             )
             self.assertEqual(meta["executionMode"], "local-fallback")
             self.assertEqual(meta["cloudState"], "cloud-outage")
@@ -405,8 +415,10 @@ class NxValidateTests(unittest.TestCase):
                 root=root,
                 env=snapshot_env(),
                 distribute=True,
-                runner=FakeRunner(side_effects=[ambiguous_effect]),
-                clean_outputs=lambda path: cleaner_calls.append(path) or [],
+                runtime=distributed.ValidationRuntime(
+                    runner=FakeRunner(side_effects=[ambiguous_effect]),
+                    clean_outputs=lambda path: cleaner_calls.append(path) or [],
+                ),
             )
             self.assertEqual(ambiguous["executionMode"], "distributed")
             self.assertEqual(ambiguous["exitCode"], 1)
@@ -437,7 +449,9 @@ class NxValidateTests(unittest.TestCase):
                     root=root,
                     env=snapshot_env(),
                     distribute=True,
-                    runner=FakeRunner(side_effects=[cancel_effect]),
+                    runtime=distributed.ValidationRuntime(
+                        runner=FakeRunner(side_effects=[cancel_effect])
+                    ),
                 )
             self.assertTrue(any("stop-all-workers" in call for call in calls))
             meta = json.loads((report_dir / "nx-exec.json").read_text())
@@ -552,7 +566,7 @@ class NxValidateTests(unittest.TestCase):
                 report_dir=report_dir,
                 root=root,
                 env=snapshot_env(),
-                runner=runner,
+                runtime=distributed.ValidationRuntime(runner=runner),
             )
             self.assertEqual(meta_empty["targets"], ["lint", "build", "test:coverage"])
             # Malformed meta is ignored by cleanup helper; stop failure is reported explicitly.
@@ -601,9 +615,11 @@ class NxValidateTests(unittest.TestCase):
                 fresh=False,
                 no_cloud=False,
                 worker_template="pilot",
-                runner=FakeRunner(),
-                now=distributed.utc_now,
-                clean_outputs=lambda path: [],
+                runtime=distributed.ValidationRuntime(
+                    runner=FakeRunner(),
+                    now=distributed.utc_now,
+                    clean_outputs=lambda path: [],
+                ),
             )
             run._cleanup_after_cancel()
             self.assertFalse(run.meta["workers"]["started"])

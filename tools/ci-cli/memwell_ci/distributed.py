@@ -123,13 +123,12 @@ def _remove_dotnet_outputs_in_dir(directory: Path, root: Path, removed: list[str
 
 def _dotnet_output_dirs(base: Path) -> list[Path]:
     outputs: list[Path] = []
+    skipped = {"bin", "obj", "node_modules"}
     for dirpath, dirnames, _ in os.walk(base):
-        if "node_modules" in dirnames:
-            dirnames.remove("node_modules")
-        for name in list(dirnames):
-            if name in {"bin", "obj"}:
-                outputs.append(Path(dirpath) / name)
-                dirnames.remove(name)
+        outputs.extend(
+            Path(dirpath) / name for name in dirnames if name in {"bin", "obj"}
+        )
+        dirnames[:] = [name for name in dirnames if name not in skipped]
     return outputs
 
 
@@ -314,6 +313,13 @@ def _now() -> str:
     return utc_now()
 
 
+@dataclasses.dataclass(frozen=True)
+class ValidationRuntime:
+    runner: Runner = _default_runner
+    now: Callable[[], str] = _now
+    clean_outputs: Callable[[Path], list[str]] = clean_generated_outputs
+
+
 class _NxValidateRun:
     def __init__(
         self,
@@ -330,9 +336,7 @@ class _NxValidateRun:
         fresh: bool,
         no_cloud: bool,
         worker_template: str,
-        runner: Runner,
-        now: Callable[[], str],
-        clean_outputs: Callable[[Path], list[str]],
+        runtime: ValidationRuntime,
     ) -> None:
         self.mode = mode
         self.base = base
@@ -346,9 +350,9 @@ class _NxValidateRun:
         self.fresh = fresh
         self.no_cloud = no_cloud
         self.worker_template = worker_template
-        self.runner = runner
-        self.now = now
-        self.clean_outputs = clean_outputs
+        self.runner = runtime.runner
+        self.now = runtime.now
+        self.clean_outputs = runtime.clean_outputs
         self.template_counts = parse_worker_template_counts(
             root / ".nx" / "pipelines" / "ci.yaml", worker_template
         )
@@ -358,7 +362,7 @@ class _NxValidateRun:
         self.env_no_cloud = _truthy(self.env.get("NX_NO_CLOUD"))
         self.meta: dict[str, Any] = {
             "schemaVersion": 1,
-            "requestedAt": now(),
+            "requestedAt": self.now(),
             "finishedAt": None,
             "mode": mode,
             "base": base,
@@ -695,9 +699,7 @@ def run_nx_validate(
     fresh: bool = False,
     no_cloud: bool = False,
     worker_template: str = DEFAULT_WORKER_TEMPLATE,
-    runner: Runner = _default_runner,
-    now: Callable[[], str] = _now,
-    clean_outputs: Callable[[Path], list[str]] = clean_generated_outputs,
+    runtime: ValidationRuntime | None = None,
 ) -> dict[str, Any]:
     if mode not in {"affected", "full"}:
         raise ValidationError(f"Unsupported validation mode: {mode}")
@@ -719,9 +721,7 @@ def run_nx_validate(
         fresh=fresh,
         no_cloud=no_cloud,
         worker_template=worker_template,
-        runner=runner,
-        now=now,
-        clean_outputs=clean_outputs,
+        runtime=runtime or ValidationRuntime(),
     )
     return run.run()
 
@@ -834,8 +834,8 @@ def _cmd_nx_validate(args: argparse.Namespace) -> int:
 def _cmd_nx_stop_workers(args: argparse.Namespace) -> int:
     env = dict(os.environ)
     report_dir = Path(args.report_dir or env.get("CI_REPORT_DIR", "ci-reports"))
-    success = stop_workers_best_effort(report_dir, Path.cwd(), env)
-    return 0 if success else 0
+    stop_workers_best_effort(report_dir, Path.cwd(), env)
+    return 0
 
 
 def configure_parser(subparsers: Any) -> None:
