@@ -57,13 +57,15 @@ templates.
 
 ## Container image registry (GHCR migration, #128)
 
-- Registry selection is `REGISTRY` or `IMAGE_REGISTRY` (`acr` default,
-  `ghcr` opt-in). `GHCR_OWNER` or `GITHUB_REPOSITORY` supplies the owner;
-  `GHCR_TOKEN` or `GITHUB_TOKEN` supplies the publish PAT. Tokens are sent to
-  `docker login` via stdin and `--password` values are redacted from command
-  logs; never commit them or echo them in outputs.
-- With `REGISTRY=ghcr`, `publish containers` builds locally with `docker build`
-  and pushes to `ghcr.io/<owner>/<image>:<tag>` using immutable
+- Registry selection is `REGISTRY` or `IMAGE_REGISTRY` (**`ghcr` default for new
+  environments**, `acr` explicit rollback). `GHCR_OWNER` or
+  `GITHUB_REPOSITORY` supplies the owner; `GHCR_TOKEN` or `GITHUB_TOKEN`
+  supplies the publish PAT. Tokens are sent to `docker login` via stdin and
+  `--password` values are redacted from command logs; never commit them or
+  echo them in outputs. Preflight/provision fails before mutation if the GHCR
+  owner or token is missing.
+- With `REGISTRY=ghcr` (default), `publish containers` builds locally with
+  `docker build` and pushes to `ghcr.io/<owner>/<image>:<tag>` using immutable
   `<env>-<timestamp>-publish` and mutable tags, then updates Container Apps
   with `az containerapp registry set` and immutable image references.
 - Runtime pulls use a private GHCR read PAT stored in Key Vault
@@ -74,12 +76,14 @@ templates.
   with a least-privilege read token is the safer default. Use a publish token
   scoped to `write:packages` for the repository and a separate read-only token
   for runtime pulls.
-- `deployAcr` remains optional in `shared.bicep`; shared provisioning passes
-  `DEPLOY_ACR=false` when GHCR is selected so ACR is not provisioned by default.
-  `REGISTRY=acr` remains the rollback path; remove an existing idle ACR only
-  after confirming no dependent environments/tags and obtaining explicit owner
-  approval. Record the observed registry saving via #239 rather than assuming a
-  fixed monthly amount.
+- `deployAcr` is **optional and false by default** (`shared.bicep` and
+  `shared.bicepparam`); shared provisioning passes `DEPLOY_ACR=false` for the
+  GHCR default so new environments provision no ACR. Explicit `REGISTRY=acr`
+  (and `DEPLOY_ACR=true`) preserves ACR publish/pull and rollback compatibility.
+  Existing shared ACR resources remain until owner-approved retirement after
+  confirming no environment/tag depends on them; ARM omission is not deletion.
+  Record the observed registry saving via #239 rather than assuming a fixed
+  monthly amount.
 - Image hygiene: `.dockerignore` excludes `.env*`, tests, `.git` and publish
   metadata; verify image layers/config and scan before any public visibility.
   Publish, pull, health/readiness and rollback are validated with immutable
@@ -118,9 +122,11 @@ templates.
 - Configure explicit CORS origins with `CORS_ALLOWED_ORIGINS` (for example the
   Static Web App URL). The API and BFF reject or omit wildcard/any-origin CORS
   policies.
-- ACR is optional (`deployAcr` param, default `true`) and teardownable via
-  `teardown --shared --allow-shared-delete`; idle cost target is $0 when
-  removed. See #128 for the GHCR migration.
+- ACR is optional (`deployAcr` param, default `false`; GHCR is the default
+  registry) and teardownable via `teardown --shared --allow-shared-delete`;
+  explicit `REGISTRY=acr` preserves the rollback path. Idle cost target is $0
+  when no ACR is provisioned or an existing one is retired; see #128 for the
+  GHCR migration.
 - Foundation creates a VNet with Container Apps, Function App integration and
   private endpoint subnets plus private DNS zones. Cosmos DB uses a private
   endpoint and has public network access disabled by default. Postgres and Key

@@ -23,7 +23,9 @@ func newRunContext(t *testing.T) (*RunContext, *bytes.Buffer, *bytes.Buffer) {
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
 	logger := log.New(log.Options{Out: stderr, Data: stdout, Format: log.FormatLocal})
-	cfg := config.FromEnv(t.TempDir(), map[string]string{"BASE_NAME": "mw", "SUBSCRIPTION_ID": "sub"})
+	cfg := config.FromEnv(t.TempDir(), map[string]string{
+		"BASE_NAME": "mw", "SUBSCRIPTION_ID": "sub", "REGISTRY": config.RegistryModeACR,
+	})
 	cfg.CacheDir = t.TempDir()
 	return &RunContext{
 		Config:   cfg,

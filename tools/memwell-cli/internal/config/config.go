@@ -23,10 +23,12 @@ const (
 	// DefaultCosmosMode keeps serverless hosting unless explicitly changed.
 	DefaultCosmosMode         = "serverless"
 	DefaultCosmosThroughputRU = 400
-	// DefaultRegistryMode preserves ACR behavior until GHCR is selected.
-	DefaultRegistryMode = "acr"
+	// RegistryModeACR selects Azure Container Registry (explicit rollback).
+	RegistryModeACR = "acr"
 	// RegistryModeGHCR selects GitHub Container Registry.
 	RegistryModeGHCR = "ghcr"
+	// DefaultRegistryMode uses GHCR for new environments to avoid default ACR cost.
+	DefaultRegistryMode = RegistryModeGHCR
 	// DefaultGHCRTokenSecretName is the Key Vault secret holding the pull PAT.
 	DefaultGHCRTokenSecretName = "ghcr-token"
 )
@@ -219,7 +221,7 @@ func (c Config) ValidateRegistry() error {
 	if mode == "" {
 		mode = DefaultRegistryMode
 	}
-	if mode != DefaultRegistryMode && mode != RegistryModeGHCR {
+	if mode != RegistryModeACR && mode != RegistryModeGHCR {
 		return fmt.Errorf("invalid REGISTRY/IMAGE_REGISTRY %q (expected acr or ghcr)", mode)
 	}
 	if mode == RegistryModeGHCR {

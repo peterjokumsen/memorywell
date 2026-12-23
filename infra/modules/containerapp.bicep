@@ -7,7 +7,7 @@ param identityId string
 param identityClientId string
 param acrLoginServer string
 @allowed(['acr', 'ghcr'])
-param registryType string = 'acr'
+param registryType string = 'ghcr'
 param ghcrUsername string = ''
 param ghcrTokenSecretName string = 'ghcr-token'
 param monitorCustomerId string

@@ -11,7 +11,7 @@ param budgetContactEmails array = []
 param budgetContactRoles array = []
 param budgetThresholds array = [50, 80, 100]
 param budgetForecastThresholds array = [100]
-param deployAcr bool = true
+param deployAcr bool = false
 
 var tags = {
   BaseName: baseName

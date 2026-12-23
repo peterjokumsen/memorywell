@@ -10,7 +10,7 @@ param resourceGroupName string
 param sharedResourceGroupName string
 param acrName string
 @allowed(['acr', 'ghcr'])
-param registryType string = 'acr'
+param registryType string = 'ghcr'
 param developerPrincipalObjectId string
 param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
 

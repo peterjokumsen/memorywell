@@ -190,6 +190,10 @@ func Preflight(ctx context.Context, opts *Options, _ string) int {
 		opts.Log.Error(err.Error())
 		return 1
 	}
+	if cfg.IsGHCR() && strings.TrimSpace(cfg.GHCRToken) == "" {
+		opts.Log.Error("GHCR_TOKEN or GITHUB_TOKEN is required when REGISTRY=ghcr.")
+		return 1
+	}
 	if !opts.LookPath("az") {
 		opts.Log.Error("Required tool not found on PATH: az")
 		return 1

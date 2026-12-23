@@ -22,7 +22,7 @@ param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-hellowo
 param corsAllowedOrigins string = ''
 param eventGridDomainEndpoint string = ''
 @allowed(['acr', 'ghcr'])
-param registryType string = 'acr'
+param registryType string = 'ghcr'
 param ghcrUsername string = ''
 param ghcrTokenSecretName string = 'ghcr-token'
 param containerAppsSubnetId string = ''
