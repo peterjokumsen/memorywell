@@ -217,7 +217,9 @@ artifact with job timings/links (read-only `actions: read`). Producer or
 reporting failures are explicit and cannot mark a failed or missing check
 green; the `Required` job remains authoritative. Contract fields, redaction,
 cache-denominator rules, the non-distributed resource/credit baseline and
-fixtures live in [`CI_REPORTING.md`](CI_REPORTING.md).
+fixtures live in [`CI_REPORTING.md`](CI_REPORTING.md); the opt-in Nx Cloud
+Workers pilot, `.nx/pipelines/ci.yaml`, explicit no-Cloud switch and safe local
+fallback live in [`CI_WORKERS.md`](CI_WORKERS.md).
 
 ### Nx cache policy
 

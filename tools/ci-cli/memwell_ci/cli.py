@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import coverage, release, reports, scope, sonar, validation
+from . import coverage, distributed, release, reports, scope, sonar, validation
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -17,6 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
     release.configure_parser(subparsers)
     validation.configure_parser(subparsers)
     reports.configure_parser(subparsers)
+    distributed.configure_parser(subparsers)
     return parser
 
 

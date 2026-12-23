@@ -1,0 +1,146 @@
+# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+# Bring-your-own-CI Nx Cloud Workers configuration for the MemoryWell
+# validation job. GitHub Actions remains the orchestrator; only the unified
+# cacheable `lint build test:coverage` Nx graph is distributed when the
+# bounded `distribute-workers` pilot is explicitly enabled. E2E, SonarCloud,
+# workspace-image validation and privileged steps stay on GitHub Actions.
+launch-templates:
+  memorywell-polyglot:
+    resource-class: docker_linux_amd64/medium
+    image: ubuntu24.04-node24.22-v3
+    env:
+      # Forwarded with `nx-cloud start-workers --forward-vars WORKSPACE_IMAGE`
+      # so worker task environments share the coordinator workspace identity
+      # input used by nx.json sharedGlobals.
+      WORKSPACE_IMAGE: ${{ vars.WORKSPACE_IMAGE }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      NX_SKIP_ATOMIZER_VALIDATION: 'false'
+    init-steps:
+      - name: Checkout
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+
+      - name: Install workspace toolchains
+        script: |
+          set -euo pipefail
+          DOCKERFILE=".github/docker/workspace/Dockerfile"
+          PNPM_VERSION="$(sed -n 's/^ARG PNPM_VERSION=//p' "$DOCKERFILE")"
+          PYTHON_VERSION="$(sed -n 's/^ARG PYTHON_VERSION=//p' "$DOCKERFILE")"
+          BICEP_VERSION="$(sed -n 's/^ARG BICEP_VERSION=//p' "$DOCKERFILE")"
+          GO_VERSION="$(sed -n 's/^FROM golang:\([0-9.]*\) AS go-toolchain$/\1/p' "$DOCKERFILE")"
+          : "${PNPM_VERSION:?PNPM_VERSION missing from Dockerfile}"
+          : "${PYTHON_VERSION:?PYTHON_VERSION missing from Dockerfile}"
+          : "${BICEP_VERSION:?BICEP_VERSION missing from Dockerfile}"
+          : "${GO_VERSION:?GO_VERSION missing from Dockerfile}"
+
+          # pnpm pinned to the workspace image's exact version.
+          sudo npm install -g "pnpm@${PNPM_VERSION}" --ignore-scripts
+          sudo node "$(npm root -g)/pnpm/install.js"
+          pnpm --version
+
+          # Python 3.11 (same minor as the workspace image) and coverage tooling.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends software-properties-common
+          sudo add-apt-repository -y ppa:deadsnakes/ppa
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "python${PYTHON_VERSION}" "python${PYTHON_VERSION}-venv"
+          sudo ln -sf "/usr/bin/python${PYTHON_VERSION}" "/usr/local/bin/python${PYTHON_VERSION}"
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "/usr/bin/python${PYTHON_VERSION}" "$HOME/.local/bin/python3"
+          ln -sf "/usr/bin/python${PYTHON_VERSION}" "$HOME/.local/bin/python"
+          "python${PYTHON_VERSION}" -m ensurepip --upgrade >/dev/null 2>&1 || true
+          "python${PYTHON_VERSION}" -m pip install --user --break-system-packages \
+            --disable-pip-version-check --no-warn-script-location \
+            --only-binary=:all: 'coverage==7.18.0'
+
+          # Exact Go toolchain version from the workspace image Dockerfile.
+          GO_ROOT="$HOME/.local/go${GO_VERSION}"
+          if [[ ! -x "${GO_ROOT}/bin/go" ]]; then
+            mkdir -p "$(dirname "$GO_ROOT")"
+            curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tgz
+            rm -rf "$GO_ROOT"
+            mkdir -p "$GO_ROOT"
+            tar -C "$GO_ROOT" --strip-components=1 -xzf /tmp/go.tgz
+            rm -f /tmp/go.tgz
+          fi
+
+          # .NET 10 SDK (same major as the workspace image; dotnet restore runs
+          # in the next init step).
+          if [[ ! -x "$HOME/.dotnet/dotnet" ]]; then
+            curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+            bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+            rm -f /tmp/dotnet-install.sh
+          fi
+
+          # Bicep pinned to the workspace image's version (ready for #347).
+          mkdir -p "$HOME/.local/bin"
+          if [[ ! -x "$HOME/.local/bin/bicep" ]]; then
+            curl -fsSL "https://github.com/Azure/bicep/releases/download/v${BICEP_VERSION}/bicep-linux-x64" \
+              -o "$HOME/.local/bin/bicep"
+            chmod +x "$HOME/.local/bin/bicep"
+          fi
+
+          {
+            echo "PATH=${GO_ROOT}/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}"
+            echo "DOTNET_ROOT=${HOME}/.dotnet"
+            echo "GOTOOLCHAIN=local"
+          } >> "$NX_CLOUD_ENV"
+          test "$(pnpm --version)" = "${PNPM_VERSION}"
+          "${GO_ROOT}/bin/go" version | grep -Fq "go${GO_VERSION}"
+          "$HOME/.dotnet/dotnet" --version | grep -Eq '^10\.'
+          "python${PYTHON_VERSION}" --version | grep -Fq "Python ${PYTHON_VERSION}"
+          "python${PYTHON_VERSION}" -m coverage --version >/dev/null
+          "$HOME/.local/bin/bicep" --version | grep -Fq "${BICEP_VERSION}"
+
+      - name: Install node modules
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
+
+      - name: Restore .NET solution and Go modules
+        script: |
+          set -euo pipefail
+          dotnet restore MemoryWell.slnx
+          (cd tools/memwell-cli && go mod download)
+
+worker-templates:
+  # Bounded dynamic pilot: starts with one medium worker and adds workers up to
+  # three based on remaining work after cache hits. Default distribution stays
+  # off until the benchmark gate in docs/CI_WORKERS.md is satisfied.
+  pilot:
+    small: 1 memorywell-polyglot
+    medium: 2 memorywell-polyglot
+    large: 3 memorywell-polyglot
+    stop-after:
+      - lint
+      - build
+      - test:coverage
+    fail-after: 0
+
+  # Fixed-count benchmark templates used only by workflow_dispatch trials.
+  benchmark-1:
+    workers: 1 memorywell-polyglot
+    stop-after:
+      - lint
+      - build
+      - test:coverage
+    fail-after: 0
+  benchmark-2:
+    workers: 2 memorywell-polyglot
+    stop-after:
+      - lint
+      - build
+      - test:coverage
+    fail-after: 0
+  benchmark-3:
+    workers: 3 memorywell-polyglot
+    stop-after:
+      - lint
+      - build
+      - test:coverage
+    fail-after: 0
+  benchmark-4:
+    workers: 4 memorywell-polyglot
+    stop-after:
+      - lint
+      - build
+      - test:coverage
+    fail-after: 0
