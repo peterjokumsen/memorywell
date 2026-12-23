@@ -319,6 +319,7 @@ jobs:
         with:
           name: coverage
           if-no-files-found: error
+          include-hidden-files: true
           path: coverage
 
   web-e2e:
