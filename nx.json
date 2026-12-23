@@ -121,14 +121,16 @@
       "pushArgs": "origin HEAD"
     },
     "version": {
-      "conventionalCommits": true
+      "conventionalCommits": true,
+      "fallbackCurrentVersionResolver": "disk"
     },
     "changelog": {
       "workspaceChangelog": false,
       "projectChangelogs": {
         "createRelease": false,
         "file": "{projectRoot}/CHANGELOG.md"
-      }
+      },
+      "automaticFromRef": true
     },
     "releaseTag": {
       "pattern": "{projectName}@{version}"
