@@ -193,8 +193,13 @@ func (l *Logger) Data() io.Writer { return l.opts.Data }
 // Format reports the active backend.
 func (l *Logger) Format() Format { return l.opts.Format }
 
-// CI reports whether GitHub-flavoured output is active.
+// CI reports whether GitHub-flavoured output is active. An explicit TTY
+// override (used by deterministic tests) keeps local format authoritative even
+// when the surrounding environment is GitHub Actions.
 func (l *Logger) CI() bool {
+	if l.opts.TTY != nil {
+		return l.opts.Format == FormatGitHub
+	}
 	return l.opts.Format == FormatGitHub || os.Getenv("GITHUB_ACTIONS") == "true"
 }
 
