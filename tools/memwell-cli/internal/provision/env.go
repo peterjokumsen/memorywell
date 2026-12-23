@@ -121,7 +121,20 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-foundation")
-	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","))
+	enablePostgres := opts.envBool("ENABLE_POSTGRES", false)
+	enablePostgresPrivateEndpoint := opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)
+	enableKeyVaultPrivateEndpoint := opts.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)
+	if enablePostgresPrivateEndpoint && !enablePostgres {
+		opts.Log.Error("ENABLE_POSTGRES_PRIVATE_ENDPOINT=true requires ENABLE_POSTGRES=true so the PostgreSQL private DNS zone is provisioned.")
+		return 1
+	}
+	fingerprint := opts.infraFingerprint(
+		strings.Join(MessagingQueues, ","),
+		fmt.Sprintf("enablePostgres=%t", enablePostgres),
+		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
+		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", enableKeyVaultPrivateEndpoint),
+		paramRegistryType+cfg.RegistryMode,
+	)
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:foundation", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "foundation", opts.saveFoundationOutputs) {
 		return 0
@@ -142,8 +155,11 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "foundation.bicep",
 		"sharedResourceGroupName="+cfg.SharedRGName,
 		"acrName="+cfg.SharedACRName,
-		"registryType="+cfg.RegistryMode,
+		paramRegistryType+cfg.RegistryMode,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
+		fmt.Sprintf("enablePostgres=%t", enablePostgres),
+		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
+		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", enableKeyVaultPrivateEndpoint),
 	)...)
 	if rc != 0 {
 		return rc
@@ -171,7 +187,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-databases")
-	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","))
+	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","), paramRegistryType+cfg.RegistryMode)
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:databases", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "databases", opts.saveDatabasesOutputs) {
 		return 0
@@ -456,7 +472,11 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-containerapp")
 	outputs := opts.loadOutputs()
-	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","), outputs.GetString(outputEventGridDomainEndpoint))
+	fingerprint := opts.infraFingerprint(
+		strings.Join(MessagingQueues, ","),
+		outputs.GetString(outputEventGridDomainEndpoint),
+		paramRegistryType+cfg.RegistryMode,
+	)
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:containerapp", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "containerapp", opts.saveContainerAppOutputs) {
 		return 0
@@ -492,7 +512,7 @@ func ProvisionContainerApp(ctx context.Context, opts Options) int {
 	}
 	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "containerapp.bicep",
 		"acrLoginServer="+cfg.RegistryLoginServer(),
-		"registryType="+cfg.RegistryMode,
+		paramRegistryType+cfg.RegistryMode,
 		"ghcrUsername="+cfg.GitHubOwner,
 		"ghcrTokenSecretName="+ghcrSecret,
 		"identityId="+outputs.GetString(outputFoundationIdentityID),

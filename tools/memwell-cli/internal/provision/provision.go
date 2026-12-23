@@ -69,6 +69,7 @@ const (
 	paramEnvironment                            = "environment="
 	paramResourceGroupName                      = "resourceGroupName="
 	paramCosmosDatabase                         = "cosmosDatabase="
+	paramRegistryType                           = "registryType="
 	actionWhatIf                                = "what-if"
 	outputFoundationIdentityID                  = "foundation.identityId"
 	outputFoundationIdentityClientID            = "foundation.identityClientId"

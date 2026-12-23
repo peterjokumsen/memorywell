@@ -215,9 +215,7 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 		"bffFunctionsSubnetId",
 		"cosmosPrivateDnsZoneId",
 		"postgresPrivateDnsZoneId",
-		"serviceBusPrivateDnsZoneId",
 		"keyVaultPrivateDnsZoneId",
-		"blobPrivateDnsZoneId",
 	)
 	values, err := o.fetchOutputFields(ctx, depName, existingOnly, networkFields)
 	if err != nil {

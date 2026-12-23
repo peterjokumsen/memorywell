@@ -13,6 +13,9 @@ param acrName string
 param registryType string = 'ghcr'
 param developerPrincipalObjectId string
 param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
+param enablePostgres bool = false
+param enablePostgresPrivateEndpoint bool = false
+param enableKeyVaultPrivateEndpoint bool = false
 
 var globalInputs GlobalInputs = {
   acrName: acrName
@@ -42,7 +45,12 @@ resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: r
 module network './modules/network.bicep' = {
   name: '${deployment().name}-network'
   scope: rg
-  params: { inputs: inputs }
+  params: {
+    inputs: inputs
+    enablePostgres: enablePostgres
+    enablePostgresPrivateEndpoint: enablePostgresPrivateEndpoint
+    enableKeyVaultPrivateEndpoint: enableKeyVaultPrivateEndpoint
+  }
 }
 
 module identity './modules/identity.bicep' = {
@@ -115,6 +123,4 @@ output coreFunctionsSubnetId string = network.outputs.coreFunctionsSubnetId
 output bffFunctionsSubnetId string = network.outputs.bffFunctionsSubnetId
 output cosmosPrivateDnsZoneId string = network.outputs.cosmosPrivateDnsZoneId
 output postgresPrivateDnsZoneId string = network.outputs.postgresPrivateDnsZoneId
-output serviceBusPrivateDnsZoneId string = network.outputs.serviceBusPrivateDnsZoneId
 output keyVaultPrivateDnsZoneId string = network.outputs.keyVaultPrivateDnsZoneId
-output blobPrivateDnsZoneId string = network.outputs.blobPrivateDnsZoneId

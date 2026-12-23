@@ -118,6 +118,8 @@ func queryOutputNames(query string) []string {
 	return names
 }
 
+const testRegistryFingerprint = "registryType=acr"
+
 func newProvisionOptions(t *testing.T) (Options, *bytes.Buffer, *recorder) {
 	t.Helper()
 	buf := &bytes.Buffer{}
@@ -395,10 +397,7 @@ func TestProvisionSharedRejectsBlankResourceGroupBeforeMutation(t *testing.T) {
 
 func TestProvisionSharedIgnoreCacheStillPassesDerivedEnv(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
-	fingerprint := cache.FileFingerprint(
-		filepath.Join(opts.Config.Root, "infra", "shared.bicep"),
-		filepath.Join(opts.Config.Root, "infra", "shared.bicepparam"),
-	)
+	fingerprint := cache.InfraFingerprint(opts.Config.Root, testRegistryFingerprint)
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "shared", fingerprint, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
@@ -508,10 +507,7 @@ func containsValue(values []string, want string) bool {
 
 func TestProvisionSharedCacheHit(t *testing.T) {
 	opts, buf, rec := newProvisionOptions(t)
-	fingerprint := cache.FileFingerprint(
-		filepath.Join(opts.Config.Root, "infra", "shared.bicep"),
-		filepath.Join(opts.Config.Root, "infra", "shared.bicepparam"),
-	)
+	fingerprint := cache.InfraFingerprint(opts.Config.Root, testRegistryFingerprint)
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "shared", fingerprint, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
@@ -716,11 +712,11 @@ func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 		name string
 		fp   string
 	}{
-		{"env:foundation", cache.InfraFingerprint(opts.Config.Root, queues)},
-		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues)},
+		{"env:foundation", cache.InfraFingerprint(opts.Config.Root, queues, "enablePostgres=false", "enablePostgresPrivateEndpoint=false", "enableKeyVaultPrivateEndpoint=false", testRegistryFingerprint)},
+		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues, testRegistryFingerprint)},
 		{"env:eventgrid", cache.InfraFingerprint(opts.Config.Root, queues, queues)},
 		{"env:functions", cache.InfraFingerprint(opts.Config.Root, queues, "out-1")},
-		{"env:containerapp", cache.InfraFingerprint(opts.Config.Root, queues, "out-1")},
+		{"env:containerapp", cache.InfraFingerprint(opts.Config.Root, queues, "out-1", testRegistryFingerprint)},
 	} {
 		cache.Record(entries, unit.name, unit.fp, "")
 	}
@@ -749,6 +745,91 @@ func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 	}
 }
 
+func TestProvisionFoundationConditionalNetworkFlags(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want []string
+	}{
+		{
+			name: "defaults disabled",
+			env:  map[string]string{},
+			want: []string{"enablePostgres=false", "enablePostgresPrivateEndpoint=false", "enableKeyVaultPrivateEndpoint=false"},
+		},
+		{
+			name: "enabled",
+			env: map[string]string{
+				"ENABLE_POSTGRES":                  "true",
+				"ENABLE_POSTGRES_PRIVATE_ENDPOINT": "true",
+				"ENABLE_KEYVAULT_PRIVATE_ENDPOINT": "true",
+			},
+			want: []string{"enablePostgres=true", "enablePostgresPrivateEndpoint=true", "enableKeyVaultPrivateEndpoint=true"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, _, rec := newProvisionOptions(t)
+			opts.Lookup = func(name string) string { return tt.env[name] }
+			opts.SkipVerify = true
+			if code := ProvisionFoundation(context.Background(), opts); code != 0 {
+				t.Fatalf("code = %d", code)
+			}
+			if len(rec.deployments) != 1 {
+				t.Fatalf("deployments = %d, want 1", len(rec.deployments))
+			}
+			args := strings.Join(rec.deployments[0].Args, " ")
+			for _, want := range tt.want {
+				if !strings.Contains(args, want) {
+					t.Errorf("foundation args missing %q: %s", want, args)
+				}
+			}
+		})
+	}
+}
+
+func TestProvisionFoundationRejectsPostgresPrivateEndpointWithoutPostgres(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Lookup = func(name string) string {
+		if name == "ENABLE_POSTGRES_PRIVATE_ENDPOINT" {
+			return "true"
+		}
+		return ""
+	}
+	if code := ProvisionFoundation(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want none", len(rec.deployments))
+	}
+	if !strings.Contains(buf.String(), "requires ENABLE_POSTGRES=true") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionFoundationCacheIncludesConditionalNetworkFlags(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.SkipVerify = true
+	env := map[string]string{"ENABLE_POSTGRES": "false"}
+	opts.Lookup = func(name string) string { return env[name] }
+	if code := ProvisionFoundation(context.Background(), opts); code != 0 {
+		t.Fatalf("first code = %d", code)
+	}
+	if code := ProvisionFoundation(context.Background(), opts); code != 0 {
+		t.Fatalf("second code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments after same flags = %d, want cache hit", len(rec.deployments))
+	}
+	env["ENABLE_POSTGRES"] = "true"
+	env["ENABLE_POSTGRES_PRIVATE_ENDPOINT"] = "true"
+	if code := ProvisionFoundation(context.Background(), opts); code != 0 {
+		t.Fatalf("third code = %d", code)
+	}
+	if len(rec.deployments) != 2 {
+		t.Fatalf("deployments after flag change = %d, want redeploy", len(rec.deployments))
+	}
+}
+
 func TestProvisionContainerAppCacheHitWithoutMatchingDeploymentRedeploys(t *testing.T) {
 	opts, buf, rec := newProvisionOptions(t)
 	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
@@ -767,7 +848,7 @@ func TestProvisionContainerAppCacheHitWithoutMatchingDeploymentRedeploys(t *test
 		result := provisioningHandler(cmd)
 		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
 	}
-	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "")
+	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "", testRegistryFingerprint)
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "env:containerapp", fp, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {

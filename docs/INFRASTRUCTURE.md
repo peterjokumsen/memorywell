@@ -29,13 +29,20 @@ per environment with parameterized address prefixes and three subnets:
 - `snet-functions` and `snet-bff-functions` (`/24` each, delegated to
   `Microsoft.Web/serverFarms`) for the core Functions and BFF VNet integration.
 
-Private DNS zones for Cosmos DB (`privatelink.documents.azure.com`),
-PostgreSQL (`privatelink.postgres.database.azure.com`), Service Bus
-(`privatelink.servicebus.windows.net`), Key Vault
-(`privatelink.vaultcore.azure.net`) and Blob storage
-(`privatelink.blob.core.windows.net`) are linked to the VNet. The Service Bus
-DNS zone/output remains for migration compatibility and #141 coordination;
-new environments provision no Service Bus namespace.
+Private DNS zones are created only for enabled private endpoints:
+
+- Cosmos DB (`privatelink.documents.azure.com`) is always created with its
+  private endpoint by default.
+- PostgreSQL (`privatelink.postgres.database.azure.com`) is created only when
+  both `ENABLE_POSTGRES=true` and `ENABLE_POSTGRES_PRIVATE_ENDPOINT=true`.
+- Key Vault (`privatelink.vaultcore.azure.net`) is created only when
+  `ENABLE_KEYVAULT_PRIVATE_ENDPOINT=true`.
+- Service Bus (`privatelink.servicebus.windows.net`) and Blob
+  (`privatelink.blob.core.windows.net`) zones are not provisioned by default:
+  the current topology has no Service Bus or Storage private endpoints. Any
+  existing zones in live resource groups are left untouched by deployments
+  (ARM omission does not delete resources) and can be retired only with owner
+  approval after confirming no endpoint depends on them.
 
 - Cosmos DB gets a private endpoint (`Sql` group) by default and its
   `publicNetworkAccess` is disabled when the private endpoint is configured
@@ -44,9 +51,10 @@ new environments provision no Service Bus namespace.
   reusable `infra/modules/private-endpoint.bicep` module but are opt-in
   (`ENABLE_POSTGRES_PRIVATE_ENDPOINT`, `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
   default `false`) so existing public firewall/managed-identity paths and cost
-  stay controlled until an owner approves the extra endpoints. Legacy Service
-  Bus private endpoint wiring is retained only for existing-environment
-  compatibility; new defaults have no Service Bus namespace.
+  stay controlled until an owner approves the extra endpoints. PostgreSQL DNS
+  also requires `ENABLE_POSTGRES=true`; Key Vault DNS follows
+  `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`. No Service Bus private endpoint or DNS
+  zone is provisioned by default.
 - The Container Apps environment uses the infrastructure subnet; the API and
   both Function Apps use their delegated subnets for outbound private endpoint
   resolution.
@@ -60,7 +68,7 @@ enabling optional endpoints:
 | ------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
 | VNet, subnets, DNS links              | $0                                      | Azure does not charge for the VNet/subnet resources                                   |
 | Private endpoint                      | ~$0.01/hour (~$7.30/month) per endpoint | Billed hourly plus data processed (~$0.01/GB)                                         |
-| Private DNS zone                      | ~$0.50/month per zone                   | Plus a small query charge; five zones are created                                     |
+| Private DNS zone                      | ~$0.50/month per zone                   | Plus a small query charge; only zones for enabled endpoints are created               |
 | Cosmos DB private endpoint            | ~$7.30/month                            | Required for the default private Cosmos topology                                      |
 | Postgres/Key Vault optional endpoints | ~$7.30/month each                       | Enable only when the service must be isolated; keep RBAC/Entra auth and TLS otherwise |
 
