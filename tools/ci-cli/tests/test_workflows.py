@@ -108,6 +108,11 @@ class WorkflowContractTests(unittest.TestCase):
         # Nx validation and both E2E jobs must use the shared workspace setup once.
         self.assertEqual(ci_text.count("name: Resolve CI scope once"), 1)
         self.assertIn("name: coverage", ci_text)
+        coverage_block = ci_text.split("- name: Upload coverage artifacts", 1)[1].split(
+            "- name:", 1
+        )[0]
+        self.assertIn("include-hidden-files: true", coverage_block)
+        self.assertIn(".no-coverage", ci_text)
 
     def test_workspace_image_candidate_validation_and_trusted_publish(self):
         image_text = (WORKFLOWS / "workspace-image.yml").read_text(encoding="utf-8")
