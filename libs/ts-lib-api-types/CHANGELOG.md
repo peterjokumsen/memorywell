@@ -1,3 +1,7 @@
+## 0.1.3 (2026-12-23)
+
+This was a version bump only for @memorywell/ts-lib-api-types to align it with other projects, there were no code changes.
+
 ## 0.1.2 (2026-12-22)
 
 ### 🚀 Features
