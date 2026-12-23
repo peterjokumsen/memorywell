@@ -11,10 +11,12 @@
       "options": {
         "main": "./cmd/memwell",
         "outputPath": "dist/memwell"
-      }
+      },
+      "inputs": ["default", "goShared"]
     },
     "test": {
-      "executor": "@nx-go/nx-go:test"
+      "executor": "@nx-go/nx-go:test",
+      "inputs": ["default", "goShared"]
     },
     "test:coverage": {
       "executor": "@nx-go/nx-go:test",
@@ -24,7 +26,8 @@
       "options": {
         "cover": true,
         "coverProfile": "../../coverage/tools/memwell-cli/coverage.out"
-      }
+      },
+      "inputs": ["default", "goShared"]
     },
     "ensure-coverage-dir": {
       "cache": false,
@@ -38,7 +41,8 @@
       "options": {
         "linter": "go",
         "args": ["vet"]
-      }
+      },
+      "inputs": ["default", "goShared"]
     },
     "serve": {
       "executor": "@nx-go/nx-go:serve",

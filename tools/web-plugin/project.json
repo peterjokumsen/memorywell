@@ -6,13 +6,15 @@
   "tags": ["scope:shared", "platform:tools"],
   "targets": {
     "check-web-deps": {
-      "executor": "@memorywell/web-plugin:check-web-deps"
+      "executor": "@memorywell/web-plugin:check-web-deps",
+      "inputs": ["default", "nodeShared"]
     },
     "test": {
       "executor": "nx:run-commands",
       "options": {
         "command": "npx vitest run --root tools/web-plugin"
-      }
+      },
+      "inputs": ["default", "nodeShared", "^production"]
     },
     "test:coverage": {
       "executor": "nx:run-commands",
@@ -20,7 +22,8 @@
       "outputs": ["{workspaceRoot}/coverage/tools/web-plugin"],
       "options": {
         "command": "npx vitest run --root tools/web-plugin --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/tools/web-plugin"
-      }
+      },
+      "inputs": ["default", "nodeShared", "^production"]
     }
   }
 }

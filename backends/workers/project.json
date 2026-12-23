@@ -7,12 +7,12 @@
     "build": {
       "executor": "@memorywell/api-plugin:build",
       "dependsOn": ["^build"],
-      "inputs": ["default"],
+      "inputs": ["default", "dotnetShared"],
       "outputs": ["{projectRoot}/bin", "{projectRoot}/obj"]
     },
     "lint": {
       "executor": "@memorywell/api-plugin:lint",
-      "inputs": ["default"]
+      "inputs": ["default", "dotnetShared"]
     }
   }
 }

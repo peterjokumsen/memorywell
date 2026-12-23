@@ -7,7 +7,8 @@
   "targets": {
     "build": {
       "executor": "@memorywell/web-plugin:build",
-      "outputs": ["{workspaceRoot}/dist/apps/web-dashboard"]
+      "outputs": ["{workspaceRoot}/dist/apps/web-dashboard"],
+      "inputs": ["default", "nodeShared", "webTooling", "^production"]
     },
     "serve": {
       "executor": "@memorywell/web-plugin:serve",
@@ -17,7 +18,13 @@
     },
     "test": {
       "executor": "@memorywell/web-plugin:test",
-      "inputs": ["default", "{workspaceRoot}/vitest.apps.config.ts"],
+      "inputs": [
+        "default",
+        "{workspaceRoot}/vitest.apps.config.ts",
+        "nodeShared",
+        "webTooling",
+        "^production"
+      ],
       "outputs": ["{workspaceRoot}/coverage/apps/web-dashboard"],
       "configurations": {
         "coverage": {
@@ -27,7 +34,13 @@
     },
     "test:coverage": {
       "executor": "@memorywell/web-plugin:test",
-      "inputs": ["default", "{workspaceRoot}/vitest.apps.config.ts"],
+      "inputs": [
+        "default",
+        "{workspaceRoot}/vitest.apps.config.ts",
+        "nodeShared",
+        "webTooling",
+        "^production"
+      ],
       "outputs": ["{workspaceRoot}/coverage/apps/web-dashboard"],
       "options": {
         "coverage": true

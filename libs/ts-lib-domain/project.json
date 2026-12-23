@@ -9,7 +9,8 @@
       "executor": "nx:run-commands",
       "options": {
         "command": "npx vitest run --root libs/ts-lib-domain"
-      }
+      },
+      "inputs": ["default", "nodeShared", "^production"]
     },
     "test:coverage": {
       "executor": "nx:run-commands",
@@ -17,7 +18,8 @@
       "outputs": ["{workspaceRoot}/coverage/libs/ts-lib-domain"],
       "options": {
         "command": "npx vitest run --root libs/ts-lib-domain --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/libs/ts-lib-domain"
-      }
+      },
+      "inputs": ["default", "nodeShared", "^production"]
     }
   }
 }

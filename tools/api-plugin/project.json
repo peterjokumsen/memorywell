@@ -6,13 +6,15 @@
   "tags": ["scope:shared", "platform:tools"],
   "targets": {
     "check-api-routes": {
-      "executor": "@memorywell/api-plugin:check-api-routes"
+      "executor": "@memorywell/api-plugin:check-api-routes",
+      "inputs": ["default", "nodeShared"]
     },
     "test": {
       "executor": "nx:run-commands",
       "options": {
         "command": "npx vitest run --root tools/api-plugin"
-      }
+      },
+      "inputs": ["default", "nodeShared", "^production"]
     },
     "test:coverage": {
       "executor": "nx:run-commands",
@@ -20,7 +22,8 @@
       "outputs": ["{workspaceRoot}/coverage/tools/api-plugin"],
       "options": {
         "command": "npx vitest run --root tools/api-plugin --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/tools/api-plugin"
-      }
+      },
+      "inputs": ["default", "nodeShared", "^production"]
     }
   }
 }

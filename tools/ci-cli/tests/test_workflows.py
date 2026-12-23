@@ -73,7 +73,11 @@ class WorkflowContractTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(".github/scripts", text)
         ci_text = CI.read_text(encoding="utf-8")
-        self.assertIn("./tools/shims/ci_resolve-scope", ci_text)
+        resolve_action = (
+            ROOT / ".github" / "actions" / "resolve-ci-scope" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("./tools/shims/ci_resolve-scope", resolve_action)
+        self.assertIn("uses: ./.github/actions/resolve-ci-scope", ci_text)
         self.assertIn("./tools/shims/ci_image-scope", (WORKFLOWS / "ci-image-validate.yml").read_text(encoding="utf-8"))
         self.assertIn("./tools/shims/ci_verify-sonar-gate", ci_text)
         self.assertEqual(
@@ -128,7 +132,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("\n        args+=(--skip-nx-cache)\n        echo \"Running", NX_ACTION.read_text(encoding="utf-8"))
         self.assertIn("FRESH_VALIDATION", NX_ACTION.read_text(encoding="utf-8"))
         # Nx validation and both E2E jobs must use the shared workspace setup once.
-        self.assertEqual(ci_text.count("name: Resolve CI scope once"), 1)
+        self.assertEqual(ci_text.count("name: Resolve CI scope once"), 3)
+        self.assertEqual(ci_text.count("uses: ./.github/actions/resolve-ci-scope"), 3)
         self.assertIn("name: coverage", ci_text)
         coverage_block = ci_text.split("- name: Upload coverage artifacts", 1)[1].split(
             "- name:", 1
@@ -529,12 +534,22 @@ class WorkflowContractTests(unittest.TestCase):
 
         ci_text = CI.read_text(encoding="utf-8")
         setup_ref = "uses: ./.github/actions/setup-native-toolchain"
-        self.assertEqual(ci_text.count(setup_ref), 4)
+        self.assertEqual(ci_text.count(setup_ref), 7)
         validate = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
         web = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
         bff = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
         sonar = ci_text.split("\n  sonar:\n", 1)[1].split("\n  ci-image:\n", 1)[0]
-        for expected in ["node: 'true'", "install-node-deps: 'true'", "dotnet: 'true'", "go: 'true'", "python: 'true'", "install-coverage: 'true'", "install-pre-commit: 'true'", "bicep: 'true'"]:
+        for expected in [
+            "node: 'true'",
+            "install-node-deps: 'true'",
+            "dotnet: 'true'",
+            "go: 'true'",
+            "python: 'true'",
+            "install-pre-commit: 'true'",
+            "bicep: ${{ steps.plan.outputs.has_bicep_tasks != 'false' }}",
+            "restore-dotnet: ${{ steps.plan.outputs.has_dotnet_tasks != 'false' }}",
+            "install-coverage: ${{ steps.plan.outputs.needs_python_coverage != 'false' }}",
+        ]:
             self.assertIn(expected, validate)
         for expected in ["node: 'true'", "install-node-deps: 'true'", "go: 'true'", "playwright: 'true'"]:
             self.assertIn(expected, web)
@@ -547,6 +562,46 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn(expected, sonar)
         self.assertNotIn("node:", sonar)
         self.assertNotIn("bicep:", sonar)
+
+    def test_cache_keys_and_scope_preflight_wiring(self):
+        action_text = (
+            ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
+        ).read_text(encoding="utf-8")
+        for expected in [
+            "pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node_version }}-${{ steps.node.outputs.pnpm_version }}",
+            "go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go_version }}-",
+            "nuget-${{ runner.os }}-${{ runner.arch }}-dotnet-${{ steps.dotnet.outputs.dotnet_version }}",
+            "pip-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
+            "pre-commit-env-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
+            "pre-commit-venv-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
+            "coverage-site-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
+            "bicep-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.bicep }}",
+            "functions-core-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.functions }}",
+            "playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}",
+        ]:
+            self.assertIn(expected, action_text)
+        for unsafe in ["path: ~/.nuget/packages/obj", "path: dist", "path: coverage", "path: ~/.ssh"]:
+            self.assertNotIn(unsafe, action_text)
+        ci_text = CI.read_text(encoding="utf-8")
+        self.assertEqual(ci_text.count("./tools/shims/ci plan"), 3)
+        self.assertIn("name: Plan Nx tasks from the dependency graph", ci_text)
+        self.assertIn("name: Plan web E2E tasks from the Nx graph", ci_text)
+        self.assertIn("name: Plan BFF E2E tasks from the Nx graph", ci_text)
+        self.assertIn("has_tasks == 'false'", ci_text)
+        self.assertIn("has_dotnet_tasks != 'false'", ci_text)
+        self.assertIn("needs_python_coverage != 'false'", ci_text)
+        self.assertIn("Record explicit unaffected web E2E no-op", ci_text)
+        self.assertIn("Record explicit unaffected BFF E2E no-op", ci_text)
+        self.assertIn("E2E_NOT_APPLICABLE_REASON:", ci_text)
+        self.assertIn("NX_DOTNET_DISABLE: 'true'", ci_text)
+        self.assertIn("scope-mode: ${{ steps.scope.outputs.mode }}", ci_text)
+        nx_action = NX_ACTION.read_text(encoding="utf-8")
+        self.assertIn("INPUT_SCOPE_MODE", nx_action)
+        self.assertIn("./tools/shims/ci_resolve-scope", nx_action)
+        self.assertIn("has_bicep_tasks != 'false'", ci_text)
+        self.assertIn("--targets lint,build,format:check,test:coverage", ci_text)
+        self.assertNotIn("bicep-build-cache", ci_text)
+        self.assertNotIn("Build every bicep file", ci_text)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [
