@@ -10,7 +10,7 @@ for children to revisit later.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — as-built component map
 - [`docs/TESTING.md`](docs/TESTING.md) — cross-cutting verification scenarios
 - Focused implementation docs: `docs/INFRASTRUCTURE.md`,
-  `docs/DB_SCHEMA_CURRENT.md`, `docs/WEB_API_BFF.md`, `docs/EVENTS.md`,
+  `docs/DB_SCHEMA_CURRENT.md`, `docs/WEB_API_BFF.md`, `docs/API_CONSOLIDATION.md`, `docs/EVENTS.md`,
   `docs/FRONTEND.md`, `docs/VOICE_PHOTO_PIPELINE.md`, `docs/OBSERVABILITY.md`,
   and `docs/HOSTING.md`
 - [`AGENTS.md`](AGENTS.md) — agent commands and repository guardrails
@@ -28,7 +28,7 @@ for children to revisit later.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs pre-commit, API/BFF/Functions/web/tools tests,
+`.github/workflows/ci.yml` runs pre-commit, BFF/Workers/Core/web/tools tests,
 the web build and lint, Bicep validation/formatting, shell checks, and
 documentation duplication checks.
 

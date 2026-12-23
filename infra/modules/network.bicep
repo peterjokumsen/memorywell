@@ -2,7 +2,6 @@ import { ResourceGroupInputs } from './_types.bicep'
 
 param inputs ResourceGroupInputs
 param vnetAddressPrefix string = '10.20.0.0/16'
-param containerAppsSubnetPrefix string = '10.20.0.0/23'
 param privateEndpointsSubnetPrefix string = '10.20.4.0/24'
 param coreFunctionsSubnetPrefix string = '10.20.5.0/24'
 param bffFunctionsSubnetPrefix string = '10.20.6.0/24'
@@ -23,22 +22,6 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
         vnetAddressPrefix
       ]
     }
-  }
-}
-
-resource containerAppsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
-  parent: vnet
-  name: 'snet-containerapps'
-  properties: {
-    addressPrefix: containerAppsSubnetPrefix
-    delegations: [
-      {
-        name: 'containerapps'
-        properties: {
-          serviceName: 'Microsoft.App/environments'
-        }
-      }
-    ]
   }
 }
 
@@ -145,7 +128,6 @@ resource keyVaultDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@
 
 output vnetId string = vnet.id
 output vnetName string = vnet.name
-output containerAppsSubnetId string = containerAppsSubnet.id
 output privateEndpointsSubnetId string = privateEndpointsSubnet.id
 output coreFunctionsSubnetId string = coreFunctionsSubnet.id
 output bffFunctionsSubnetId string = bffFunctionsSubnet.id

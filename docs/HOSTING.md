@@ -8,12 +8,15 @@ approach zero, excluding durable data and necessary safeguards.
 
 ## Hosting configuration
 
-- `infra/containerapp.bicep` defines the Static Web App and Container App. The
-  Container App scales from zero to one replica (`minReplicas: 0`).
-- `infra/functions.bicep` deploys the Functions and BFF apps on Flex
-  Consumption with no always-ready instances. Background consumers are
-  Storage Queue triggers on the existing environment StorageV2 account; no
-  always-ready or warm-up instances are provisioned.
+- `infra/functions.bicep` deploys the background Workers app, the Web BFF and the
+  Static Web App (Standard, SWA-linked backend). Both Function apps run on Flex
+  Consumption with no always-ready instances. Background consumers are Storage
+  Queue triggers on the existing environment StorageV2 account; no
+  always-ready or warm-up instances are provisioned. There is no product
+  Container App or runtime container image.
+- The Web BFF owns HTTP endpoints and OpenAPI behind Easy Auth; Workers retain
+  timer, Cosmos change-feed and Storage Queue processing. See ADR 0006 and
+  `API_CONSOLIDATION.md`.
 - The Log Analytics workspace has a configurable daily ingestion cap (default
   1 GB/day) and retention (30 days dev / 90 days non-dev where configured);
   keep it aligned with measured telemetry.
@@ -32,11 +35,11 @@ approach zero, excluding durable data and necessary safeguards.
   short-lived `temporary-uploads`. Lifecycle policies tier only derivatives and
   expire only temporary uploads; see
   [VOICE_PHOTO_PIPELINE.md](VOICE_PHOTO_PIPELINE.md) and #245.
-- Backend hosting keeps the API Container App (`minReplicas: 0`, max 1),
-  BFF/background Functions on Flex Consumption with no always-ready instances,
-  and SWA Standard for linked-backend auth/roles; consolidation/SWA
-  alternatives were evaluated and retained in
-  [ADR 0003](adr/0003-backend-hosting.md).
+- Backend hosting keeps the BFF and background Workers on Flex Consumption with
+  no always-ready instances and SWA Standard for linked-backend auth/roles;
+  the standalone API Container App was retired in #366
+  ([ADR 0006](adr/0006-consolidate-bff-retire-api.md)) and SWA is owned by
+  `infra/functions.bicep`.
 - The current Bicep deployment does not define Redis. The Phase 2 roadmap's
   Redis entry was not implemented in the current templates.
 - New defaults provision Event Grid Basic → Storage Queue → Flex Consumption
@@ -55,39 +58,23 @@ environment. `./tools/shims/memwell publish web` deploys the frontend to Static
 Web Apps; `./tools/shims/memwell provision env` applies the environment Bicep
 templates.
 
-## Container image registry (GHCR migration, #128)
+## Retired runtime container path (#366)
 
-- Registry selection is `REGISTRY` or `IMAGE_REGISTRY` (**`ghcr` default for new
-  environments**, `acr` explicit rollback). `GHCR_OWNER` or
-  `GITHUB_REPOSITORY` supplies the owner; `GHCR_TOKEN` or `GITHUB_TOKEN`
-  supplies the publish PAT. Tokens are sent to `docker login` via stdin and
-  `--password` values are redacted from command logs; never commit them or
-  echo them in outputs. Preflight/provision fails before mutation if the GHCR
-  owner or token is missing.
-- With `REGISTRY=ghcr` (default), `publish containers` builds locally with
-  `docker build` and pushes to `ghcr.io/<owner>/<image>:<tag>` using immutable
-  `<env>-<timestamp>-publish` and mutable tags, then updates Container Apps
-  with `az containerapp registry set` and immutable image references.
-- Runtime pulls use a private GHCR read PAT stored in Key Vault
-  (`GHCR_TOKEN_SECRET_NAME`, default `ghcr-token`) and wired through databases
-  outputs into the Container App secret/registry configuration. Public GHCR
-  packages can use anonymous pulls only after confirming image contents/scans
-  contain no `.env`, secrets, seed data or private family data; private GHCR
-  with a least-privilege read token is the safer default. Use a publish token
-  scoped to `write:packages` for the repository and a separate read-only token
-  for runtime pulls.
-- `deployAcr` is **optional and false by default** (`shared.bicep` and
-  `shared.bicepparam`); shared provisioning passes `DEPLOY_ACR=false` for the
-  GHCR default so new environments provision no ACR. Explicit `REGISTRY=acr`
-  (and `DEPLOY_ACR=true`) preserves ACR publish/pull and rollback compatibility.
-  Existing shared ACR resources remain until owner-approved retirement after
-  confirming no environment/tag depends on them; ARM omission is not deletion.
-  Record the observed registry saving via #239 rather than assuming a fixed
-  monthly amount.
-- Image hygiene: `.dockerignore` excludes `.env*`, tests, `.git` and publish
-  metadata; verify image layers/config and scan before any public visibility.
-  Publish, pull, health/readiness and rollback are validated with immutable
-  image references.
+- No product Dockerfile, container manifest, runtime image publish path,
+  Container Apps environment/subnet or GHCR/ACR pull/publish token is required
+  for normal product provisioning. `memwell provision`/`provision env` and
+  `memwell publish` cover Workers, BFF and web only.
+- The immutable CI workspace image workflow (`.github/workflows/workspace-image.yml`
+  and `.github/docker/workspace`) is unrelated to product runtime containers
+  and remains unchanged.
+- Existing live Container App, Container Apps environment, dedicated subnet
+  and shared ACR resources are not deleted by ARM omission. Retire them only
+  after owner-approved staging verification, consumer checks and resource
+  classification; record any observed cost effect via #239 rather than assuming
+  a fixed saving.
+- Failure of provisioning/what-if must propagate non-zero and must not record a
+  cached success. Roll back to the last known valid template/CLI revision if a
+  live compatibility regression is found; never delete family data or backups.
 
 ## Cost and safety guardrails
 
@@ -120,15 +107,13 @@ templates.
   preserves memory capture and flags deferred safety review rather than
   dropping data.
 - Configure explicit CORS origins with `CORS_ALLOWED_ORIGINS` (for example the
-  Static Web App URL). The API and BFF reject or omit wildcard/any-origin CORS
+  Static Web App URL). The BFF rejects or omits wildcard/any-origin CORS
   policies.
-- ACR is optional (`deployAcr` param, default `false`; GHCR is the default
-  registry) and teardownable via `teardown --shared --allow-shared-delete`;
-  explicit `REGISTRY=acr` preserves the rollback path. Idle cost target is $0
-  when no ACR is provisioned or an existing one is retired; see #128 for the
-  GHCR migration.
-- Foundation creates a VNet with Container Apps, Function App integration and
-  private endpoint subnets. Cosmos DB uses a private endpoint and has public
+- Runtime registries are no longer part of product provisioning. Existing
+  shared ACR resources, if present, remain until owner-approved retirement;
+  idle cost target is $0 compute with no environment deployed.
+- Foundation creates a VNet with Function App integration (Workers and BFF)
+  and private endpoint subnets. Cosmos DB uses a private endpoint and has public
   network access disabled by default. Private DNS zones are created only for
   enabled endpoints: Cosmos by default, PostgreSQL only with
   `ENABLE_POSTGRES=true` and `ENABLE_POSTGRES_PRIVATE_ENDPOINT=true`, Key Vault
@@ -181,7 +166,7 @@ with every report:
 | Baseline status | Pending owner capture with a Cost Management Reader identity                               |
 
 Target budgets are hypotheses to validate, not guarantees: idle target **$0**
-when no environment is deployed and the optional ACR is removed; small active
+when no environment is deployed; small active
 household target **$10–20/month** excluding durable data and safeguards where
 possible. Keep durable data, backups, monitoring and security safeguards.
 
@@ -192,9 +177,9 @@ probes) and inspect the teardown dry-run inventory with
 `./tools/shims/teardown --dry-run --purge-vault` (requires classification tags).
 "Read-only cost workflow" script:
 
-1. Confirm no orphaned/always-on resources: Container App `minReplicas: 0`,
-   Flex Consumption without always-ready instances, no unused shared ACR or
-   stale storage, and no extra revisions/replicas.
+1. Confirm no orphaned/always-on resources: Flex Consumption without
+   always-ready instances, no stale storage, and any legacy Container App/ACR
+   resources explicitly classified for owner-approved retirement.
 2. Classify each resource before cleanup: disposable dev fixtures
    (`Lifecycle=disposable`, `DataClass=synthetic`) vs persistent family data,
    shared dependencies and backups (`Lifecycle=persistent`).

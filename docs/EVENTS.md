@@ -100,8 +100,8 @@ Queue deliveries before handlers run:
 The shared `EventGridEventPublisher` uses `Azure.Messaging.EventGrid` with a
 managed identity (`Azure.Identity`) against `EVENT_GRID_DOMAIN_ENDPOINT`; no
 Event Grid keys are stored in settings. It rejects event types without a
-provisioned domain topic. The Function App, BFF, and API Container App all
-receive the domain endpoint and shared user-assigned identity client ID
+provisioned domain topic. The Workers Function App and BFF both receive the
+domain endpoint and shared user-assigned identity client ID
 (`AZURE_CLIENT_ID`); the identity has least-privilege **Event Grid Data
 Sender** scoped to the domain. When the endpoint is not configured locally,
 development uses the logging fallback; non-development environments fail
@@ -127,30 +127,32 @@ memory, alias, and flag events).
 `invite.claimed` is emitted after invite claim persistence and has no consumer
 yet. Lifecycle emission points otherwise remain: memory processing publishes
 `memory.recorded`; Guardian publishes `memory.flagged`/alias events; daily timer
-publishes `checkin.due`; upload API publishes `voice.received`.
+publishes `checkin.due`; BFF `POST /api/uploads` publishes `voice.received`.
 
 ## Registered Function triggers
 
-| Trigger                 | Source                          | Current behavior                                                                                                                                                                                                                                        |
-| ----------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timer_cadence`         | Daily timer at 08:00 UTC        | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                                                                                                                                                                    |
-| `cosmos_changefeed`     | Cosmos `memories` change feed   | Generates missing embeddings and runs Guardian processing; already processed documents are skipped.                                                                                                                                                     |
-| `queue_cadence`         | `cadence` Storage Queue         | Adapts `checkin.due` and persists idempotent prompts.                                                                                                                                                                                                   |
-| `queue_transcription`   | `transcription` Storage Queue   | Adapts `voice.received` and logs metadata only; real speech-to-text remains #109.                                                                                                                                                                       |
-| `queue_memory_writer`   | `memory-writer` Storage Queue   | Adapts `memory.recorded` and fills missing embeddings.                                                                                                                                                                                                  |
-| `queue_memory_digest`   | `memory-digest` Storage Queue   | Adapts `memory.recorded` and writes idempotent digest.                                                                                                                                                                                                  |
-| `queue_guardian_review` | `guardian-review` Storage Queue | Adapts `memory.recorded` and runs Guardian scoring/flags/alias validation.                                                                                                                                                                              |
-| `queue_owner_review`    | `owner-review` Storage Queue    | Adapts `memory.flagged` and persists review flag idempotently.                                                                                                                                                                                          |
-| `queue_alias_requested` | `alias-requested` Storage Queue | Adapts `alias.requested` and applies alias requests.                                                                                                                                                                                                    |
-| `queue_alias_updated`   | `alias-updated` Storage Queue   | Adapts `alias.updated` and applies deterministic alias/history upsert.                                                                                                                                                                                  |
-| `http_invite_claim`     | `POST /api/invites/claim`       | Requires an authenticated principal and an invite token; validates hashed single-use token expiry/revocation, rate-limits attempts, atomically claims the invite, records membership/alias history and emits events. Tokens are never logged or echoed. |
+HTTP invite claim is handled by the authenticated BFF route
+`POST /api/invites/claim`; background Workers expose only the triggers below.
+
+| Trigger                 | Source                          | Current behavior                                                                                    |
+| ----------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `timer_cadence`         | Daily timer at 08:00 UTC        | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                |
+| `cosmos_changefeed`     | Cosmos `memories` change feed   | Generates missing embeddings and runs Guardian processing; already processed documents are skipped. |
+| `queue_cadence`         | `cadence` Storage Queue         | Adapts `checkin.due` and persists idempotent prompts.                                               |
+| `queue_transcription`   | `transcription` Storage Queue   | Adapts `voice.received` and logs metadata only; real speech-to-text remains #109.                   |
+| `queue_memory_writer`   | `memory-writer` Storage Queue   | Adapts `memory.recorded` and fills missing embeddings.                                              |
+| `queue_memory_digest`   | `memory-digest` Storage Queue   | Adapts `memory.recorded` and writes idempotent digest.                                              |
+| `queue_guardian_review` | `guardian-review` Storage Queue | Adapts `memory.recorded` and runs Guardian scoring/flags/alias validation.                          |
+| `queue_owner_review`    | `owner-review` Storage Queue    | Adapts `memory.flagged` and persists review flag idempotently.                                      |
+| `queue_alias_requested` | `alias-requested` Storage Queue | Adapts `alias.requested` and applies alias requests.                                                |
+| `queue_alias_updated`   | `alias-updated` Storage Queue   | Adapts `alias.updated` and applies deterministic alias/history upsert.                              |
 
 ## Local development and emulator
 
-- Copy `backends/functions/local.settings.json.template` to the ignored
+- Copy `backends/workers/local.settings.json.template` to the ignored
   `local.settings.json`; it uses `AzureWebJobsStorage=UseDevelopmentStorage=true`
   (Azurite) and has no Service Bus or Event Grid key settings.
-- `backends/functions/run-local.sh` starts Azurite and the Functions host.
+- `backends/workers/run-local.sh` starts Azurite and the Functions host.
   Create the logical queues (`cadence`, `transcription`, `memory-writer`,
   `memory-digest`, `guardian-review`, `owner-review`, `alias-requested`,
   `alias-updated`) and any `<queue>-poison` queues in Azurite, then put a

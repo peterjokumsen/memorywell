@@ -73,7 +73,7 @@ are documented in [`REMEDIATION.md`](REMEDIATION.md).
 
 In CI the Playwright configs add `github` and `junit` reporters to the Nx
 preset's HTML (and CI blob) reporters. Reports and traces stay under
-`dist/.playwright/apps/<project>/` and `dist/.playwright/bffs/<project>/`; the
+`dist/.playwright/apps/<project>/` and `dist/.playwright/backends/bff/`; the
 `web-e2e` and `bff-e2e` jobs upload them as artifacts with `if: always()`,
 publish the JUnit XML as a GitHub check run, and append a concise pass/fail
 summary to `$GITHUB_STEP_SUMMARY`. This applies to both affected-PR runs and

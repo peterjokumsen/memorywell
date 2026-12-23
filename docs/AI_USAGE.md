@@ -47,10 +47,10 @@ are treated as unlimited.
 
 Behavior when exceeded:
 
-- **Prompt endpoint** (`POST /prompts`) returns HTTP **429** with
+- **Prompt endpoint** (`POST /api/prompts/generate` on the BFF) returns HTTP **429** with
   `code: ai_quota_exceeded` and a clear retry-later message; it never includes
   memory text or prompt content.
-- **Memory capture** (`POST /memories`, BFF/API processing): memory is still
+- **Memory capture** (`POST /api/memories` or legacy-compatible `POST /api/memories/record`, shared Core processing): memory is still
   persisted durably. Metadata extraction falls back to deterministic
   `uncategorized` extraction; embedding is left null for the retry/change-feed
   path to fill after quota resets. If Guardian scoring is quota-blocked, the
@@ -107,9 +107,9 @@ logs and `memwell cost` before/after a representative window.
 
 ## Verification
 
-Tests in `backends/shared/tests/AiUsageTests.cs` cover pricing version,
+Tests in `backends/core/tests/AiUsageTests.cs` cover pricing version,
 pseudonymous/agent records, quota/reset/per-agent/concurrency, failed-call
 release, client token usage/quota enforcement, embedding/transcription cache
 dedupe/failure/invalidation/household isolation, and memory capture fallback
-with `quota-deferred` safety flag. Existing API/BFF/Function tests cover user
+with `quota-deferred` safety flag. Existing BFF/Core/Workers tests cover user
 endpoints and normal processing; update docs/env when defaults change.

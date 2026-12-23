@@ -1,9 +1,0 @@
-bin/
-obj/
-tests/
-.env
-.env.*
-.git/
-.vscode/
-# Container manifest is publish metadata, not application code
-container.json

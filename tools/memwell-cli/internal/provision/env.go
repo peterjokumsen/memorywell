@@ -17,7 +17,6 @@ const (
 	paramPrivateEndpointsSubnetID = "foundation.privateEndpointsSubnetId"
 	paramCoreFunctionsSubnetID    = "foundation.coreFunctionsSubnetId"
 	paramBffFunctionsSubnetID     = "foundation.bffFunctionsSubnetId"
-	paramContainerAppsSubnetID    = "foundation.containerAppsSubnetId"
 	paramCosmosPrivateDnsZoneID   = "foundation.cosmosPrivateDnsZoneId"
 	paramPostgresPrivateDnsZoneID = "foundation.postgresPrivateDnsZoneId"
 	paramKeyVaultPrivateDnsZoneID = "foundation.keyVaultPrivateDnsZoneId"
@@ -133,7 +132,6 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 		fmt.Sprintf("enablePostgres=%t", enablePostgres),
 		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
 		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", enableKeyVaultPrivateEndpoint),
-		paramRegistryType+cfg.RegistryMode,
 	)
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:foundation", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "foundation", opts.saveFoundationOutputs) {
@@ -153,9 +151,6 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	}
 
 	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "foundation.bicep",
-		"sharedResourceGroupName="+cfg.SharedRGName,
-		"acrName="+cfg.SharedACRName,
-		paramRegistryType+cfg.RegistryMode,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
 		fmt.Sprintf("enablePostgres=%t", enablePostgres),
 		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
@@ -187,7 +182,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	cfg := opts.Config
 	opts.Log.InitCommandLog("provision-databases")
-	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","), paramRegistryType+cfg.RegistryMode)
+	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","))
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:databases", fingerprint) &&
 		opts.refreshCachedOutputs(ctx, "databases", opts.saveDatabasesOutputs) {
 		return 0
@@ -210,10 +205,6 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		opts.Log.Error(err.Error())
 		return 1
 	}
-	if cfg.IsGHCR() && strings.TrimSpace(cfg.GHCRToken) == "" {
-		opts.Log.Error("GHCR_TOKEN or GITHUB_TOKEN is required when REGISTRY=ghcr.")
-		return 1
-	}
 	opts.runAzAccountSet(ctx)
 	clientIP := opts.curlClientIP(ctx)
 
@@ -229,8 +220,6 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 		"postgresAdministratorPassword="+cfg.PostgresAdminPassword,
 		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
-		"ghcrTokenSecretName="+cfg.GHCRTokenSecretName,
-		"ghcrToken="+cfg.GHCRToken,
 		"privateEndpointsSubnetId="+outputs.GetString(paramPrivateEndpointsSubnetID),
 		"cosmosPrivateDnsZoneId="+outputs.GetString(paramCosmosPrivateDnsZoneID),
 		"postgresPrivateDnsZoneId="+outputs.GetString(paramPostgresPrivateDnsZoneID),
@@ -464,89 +453,4 @@ func isRbacPropagationFailure(output string) bool {
 		}
 	}
 	return false
-}
-
-// ProvisionContainerApp deploys the API Container App.
-func ProvisionContainerApp(ctx context.Context, opts Options) int {
-	opts.setDefaults()
-	cfg := opts.Config
-	opts.Log.InitCommandLog("provision-containerapp")
-	outputs := opts.loadOutputs()
-	fingerprint := opts.infraFingerprint(
-		strings.Join(MessagingQueues, ","),
-		outputs.GetString(outputEventGridDomainEndpoint),
-		paramRegistryType+cfg.RegistryMode,
-	)
-	if opts.Action == "create" && opts.shouldSkip(ctx, "env:containerapp", fingerprint) &&
-		opts.refreshCachedOutputs(ctx, "containerapp", opts.saveContainerAppOutputs) {
-		return 0
-	}
-	opts.Log.Step("Provisioning containerapp...")
-	depName := opts.deploymentName(ctx) + "-containerapp"
-	if opts.Action == actionWhatIf {
-		missing := opts.missingWhatIfOutputs(outputs, []string{
-			outputFoundationIdentityID,
-			outputFoundationIdentityClientID,
-			"foundation.monitorCustomerId",
-			"foundation.monitorWorkspaceId",
-			"foundation.monitorApiVersion",
-			outputFoundationAppInsightsConnectionString,
-			outputDatabasesKeyVaultUri,
-			outputDatabasesCosmosAccountEndpoint,
-			outputDatabasesCosmosDatabaseName,
-			paramContainerAppsSubnetID,
-		})
-		if len(missing) > 0 {
-			return opts.reportMissingDependencies(missing)
-		}
-	}
-	image := opts.Lookup("IMAGE")
-	if image == "" {
-		image = "mcr.microsoft.com/azuredocs/containerapps-helloworld:latest"
-	}
-
-	opts.runAzAccountSet(ctx)
-	ghcrSecret := outputs.GetString("databases.ghcrTokenSecretName")
-	if ghcrSecret == "" {
-		ghcrSecret = cfg.GHCRTokenSecretName
-	}
-	rc := opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "containerapp.bicep",
-		"acrLoginServer="+cfg.RegistryLoginServer(),
-		paramRegistryType+cfg.RegistryMode,
-		"ghcrUsername="+cfg.GitHubOwner,
-		"ghcrTokenSecretName="+ghcrSecret,
-		"identityId="+outputs.GetString(outputFoundationIdentityID),
-		"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
-		"monitorCustomerId="+outputs.GetString("foundation.monitorCustomerId"),
-		"monitorWorkspaceId="+outputs.GetString("foundation.monitorWorkspaceId"),
-		"monitorApiVersion="+outputs.GetString("foundation.monitorApiVersion"),
-		"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
-		paramCosmosDatabase+outputs.GetString(outputDatabasesCosmosDatabaseName),
-		"cosmosEndpoint="+outputs.GetString(outputDatabasesCosmosAccountEndpoint),
-		"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
-		"postgresConnKey="+opts.postgresKeyName(),
-		"containerImage="+image,
-		"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
-		"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
-		"containerAppsSubnetId="+outputs.GetString(paramContainerAppsSubnetID),
-	)...)
-	if rc != 0 {
-		return rc
-	}
-	if opts.Action == actionWhatIf {
-		if !opts.promptWhatIf() {
-			return 1
-		}
-		opts.Log.Info("Container app what-if completed.")
-		return 0
-	}
-
-	if opts.saveContainerAppOutputs(ctx, depName, false) != 0 {
-		return 1
-	}
-	opts.Log.Success("Container app provisioned.")
-	if opts.Action == "create" {
-		opts.recordSuccess("env:containerapp", fingerprint)
-	}
-	return 0
 }

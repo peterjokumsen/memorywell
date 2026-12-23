@@ -3,7 +3,7 @@
 ## Inventory
 
 - Frontends: `apps/web`, `apps/web-angular`
-- Services: `backends/api`, `backends/functions`, `bffs/web-bff`
+- Services: `backends/workers`, `backends/bff`, `backends/core` (the legacy `backends/api` host was retired in #366)
 - Shared types: `libs/ts-lib-api-types`
 - Operations: `scripts/`, `infra/`, `.github/workflows/`, and `bruno/`
 - Documentation: `docs/` and the repository `README.md` / `AGENTS.md`
@@ -32,12 +32,12 @@
 - The Functions test imported a removed `http_admin` module. It now tests the
   current invite-claim stub.
 - Publish scripts referenced obsolete `web/`, `bff/`, and `functions/` paths.
-  They now target `apps/web`, `bffs/web-bff`, and `backends/functions`.
-- Container discovery only searched top-level directories and missed
-  `backends/api`. Discovery now includes nested project manifests.
-- Full provisioning now tags and passes the built API image into the Container
-  App deployment. Bicep-only and what-if runs skip code/image publication;
-  provisioning modes are supported by both orchestration scripts.
+  They now target `apps/web`, `backends/bff`, and `backends/workers`.
+- Container discovery once searched top-level directories; the runtime
+  container/API host and discovery path were retired in #366.
+- Provisioning now deploys Workers, BFF and SWA without a runtime container
+  image (the API Container App path was retired in #366); Bicep-only and
+  what-if runs skip code publication.
 - Seed and test comments referenced Redis and phase-step documents that no
   longer exist. They now describe the Cosmos/PostgreSQL implementation and its
   current verification docs.

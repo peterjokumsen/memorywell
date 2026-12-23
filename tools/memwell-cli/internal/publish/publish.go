@@ -1,14 +1,15 @@
-// Package publish deploys MemoryWell artifacts: container images, .NET
-// Functions, the BFF, and the web micro-frontends.
+// Package publish deploys MemoryWell artifacts: .NET Workers, the BFF, and the
+// web micro-frontends.
 package publish
 
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,7 +25,6 @@ const (
 	flagResourceGroup = "--resource-group"
 	flagAccountName   = "--account-name"
 	flagAuthMode      = "--auth-mode"
-	webBffDir         = "web-bff"
 	webShellApp       = "web-shell"
 )
 
@@ -40,35 +40,20 @@ type Options struct {
 	Az          az.Runner
 	HTTP        HTTPDoer
 	LookPath    func(string) bool
-	Now         func() time.Time
 	Sleep       func(time.Duration)
-	Stdin       io.Reader
-	Tag         string
-	UpdateApps  bool
-	Only        []string
-	ListOnly    bool
 	OutputsPath string
 	IgnoreCache bool
 }
 
 func (o *Options) setDefaults() {
-	if o.Tag == "" {
-		o.Tag = "latest"
-	}
 	if o.HTTP == nil {
 		o.HTTP = &http.Client{Timeout: 10 * time.Second}
 	}
 	if o.LookPath == nil {
 		o.LookPath = az.Which
 	}
-	if o.Now == nil {
-		o.Now = time.Now
-	}
 	if o.Sleep == nil {
 		o.Sleep = time.Sleep
-	}
-	if o.Stdin == nil {
-		o.Stdin = os.Stdin
 	}
 }
 
@@ -78,8 +63,6 @@ func Run(ctx context.Context, opts Options, target string) int {
 	switch target {
 	case "", "all":
 		return PublishAll(ctx, opts)
-	case "containers":
-		return PublishContainers(ctx, opts)
 	case "functions":
 		return PublishFunctions(ctx, opts)
 	case "bff":
@@ -97,14 +80,11 @@ func PublishAll(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("publish-all")
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
-	containers := opts
-	containers.Tag, containers.UpdateApps = "latest", true
 	steps := []struct {
 		label string
 		run   func() int
 	}{
-		{"Publishing containers...", func() int { return PublishContainers(ctx, containers) }},
-		{"Publishing Functions...", func() int { return PublishFunctions(ctx, opts) }},
+		{"Publishing Workers...", func() int { return PublishFunctions(ctx, opts) }},
 		{"Publishing BFF...", func() int { return PublishBFF(ctx, opts) }},
 		{"Publishing web...", func() int { return PublishWeb(ctx, opts) }},
 	}
@@ -147,17 +127,6 @@ func resolveOutputsPath(opts Options) (string, bool) {
 		return "", false
 	}
 	return candidate, true
-}
-
-func (o Options) appNameForRole(role string) string {
-	switch role {
-	case "-":
-		return ""
-	case "":
-		return "ca-" + o.Config.BaseName + "-" + o.Config.Environment
-	default:
-		return "ca-" + o.Config.BaseName + "-" + o.Config.Environment + "-" + role
-	}
 }
 
 // brunoSetVar rewrites `value:` under the exact `name: <var>` entry in a Bruno
@@ -246,3 +215,24 @@ func waitForHealth(ctx context.Context, opts Options, rawURL string, maxAttempts
 	opts.Log.Error(fmt.Sprintf("Health check failed after %d attempts: %s", maxAttempts, rawURL))
 	return false
 }
+
+var hostPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]$`)
+
+func parseHTTPSURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	host := parsed.Hostname()
+	if parsed.Scheme != "https" || host == "" || strings.ContainsAny(host, "/?#@") || !hostPattern.MatchString(host) {
+		return nil, fmt.Errorf("unsafe URL: %s", raw)
+	}
+	return parsed, nil
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func trim(value string) string { return strings.TrimSpace(value) }

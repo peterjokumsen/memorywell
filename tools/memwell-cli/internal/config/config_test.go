@@ -54,7 +54,6 @@ func TestFromEnvDerivesNames(t *testing.T) {
 				Environment:       "dev",
 				RGName:            "rg-memwell-dev",
 				SharedRGName:      "rg-memwell-shared",
-				SharedACRName:     "acrmemwell",
 				VaultName:         "kv-memwell-dev",
 				CosmosAccountName: "cosmos-memwell-dev",
 				FunctionAppName:   "func-memwell-dev",
@@ -65,18 +64,12 @@ func TestFromEnvDerivesNames(t *testing.T) {
 			name: "default environment",
 			env:  map[string]string{"BASE_NAME": "mw"},
 			want: Config{
-				BaseName:      "mw",
-				Environment:   DefaultEnvironment,
-				RGName:        "rg-mw-dev",
-				SharedRGName:  "rg-mw-shared",
-				SharedACRName: "acrmw",
-				VaultName:     "kv-mw-dev",
+				BaseName:     "mw",
+				Environment:  DefaultEnvironment,
+				RGName:       "rg-mw-dev",
+				SharedRGName: "rg-mw-shared",
+				VaultName:    "kv-mw-dev",
 			},
-		},
-		{
-			name: "hyphens stripped from acr",
-			env:  map[string]string{"BASE_NAME": "my-app"},
-			want: Config{SharedACRName: "acrmyapp"},
 		},
 	}
 	for _, tt := range tests {
@@ -91,7 +84,6 @@ func TestFromEnvDerivesNames(t *testing.T) {
 			checks := []struct{ name, got, want string }{
 				{"RGName", got.RGName, tt.want.RGName},
 				{"SharedRGName", got.SharedRGName, tt.want.SharedRGName},
-				{"SharedACRName", got.SharedACRName, tt.want.SharedACRName},
 				{"VaultName", got.VaultName, tt.want.VaultName},
 				{"CosmosAccountName", got.CosmosAccountName, tt.want.CosmosAccountName},
 				{"FunctionAppName", got.FunctionAppName, tt.want.FunctionAppName},
@@ -174,81 +166,15 @@ func TestCosmosModeConfig(t *testing.T) {
 	}
 }
 
-func TestRegistryConfig(t *testing.T) {
-	defaults := FromEnv("/repo", map[string]string{
-		"BASE_NAME": "mw", "GITHUB_REPOSITORY": "Owner/Repo", "GHCR_TOKEN": "secret-token",
+func TestRuntimeRegistryConfigurationIsRetired(t *testing.T) {
+	cfg := FromEnv("/repo", map[string]string{
+		"BASE_NAME": "mw", "REGISTRY": "ghcr", "GHCR_OWNER": "owner", "GHCR_TOKEN": "secret-token",
 	})
-	if defaults.RegistryMode != DefaultRegistryMode || !defaults.IsGHCR() || DefaultRegistryMode != RegistryModeGHCR {
-		t.Fatalf("defaults = %+v", defaults)
-	}
-	if got := defaults.RegistryLoginServer(); got != "ghcr.io" {
-		t.Fatalf("RegistryLoginServer = %q", got)
-	}
-	if got := defaults.RegistryImagePrefix(); got != "ghcr.io/owner" {
-		t.Fatalf("RegistryImagePrefix = %q", got)
-	}
-	if err := defaults.ValidateRegistry(); err != nil {
-		t.Fatalf("default ValidateRegistry: %v", err)
-	}
-
-	acr := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "REGISTRY": RegistryModeACR})
-	if acr.IsGHCR() || acr.RegistryMode != RegistryModeACR {
-		t.Fatalf("acr = %+v", acr)
-	}
-	if got := acr.RegistryLoginServer(); got != "acrmw.azurecr.io" {
-		t.Fatalf("acr RegistryLoginServer = %q", got)
-	}
-	if got := acr.RegistryImagePrefix(); got != "acrmw.azurecr.io" {
-		t.Fatalf("acr RegistryImagePrefix = %q", got)
-	}
-	if err := acr.ValidateRegistry(); err != nil {
-		t.Fatalf("acr ValidateRegistry: %v", err)
-	}
-
-	ghcr := FromEnv("/repo", map[string]string{
-		"BASE_NAME": "mw", "REGISTRY": "ghcr", "GITHUB_REPOSITORY": "Owner/Repo", "GHCR_TOKEN": "secret-token",
-	})
-	if !ghcr.IsGHCR() || ghcr.GitHubOwner != "owner" || ghcr.GHCRToken != "secret-token" {
-		t.Fatalf("ghcr = %+v", ghcr)
-	}
-	if got := ghcr.RegistryLoginServer(); got != "ghcr.io" {
-		t.Fatalf("ghcr login server = %q", got)
-	}
-	if got := ghcr.RegistryImagePrefix(); got != "ghcr.io/owner" {
-		t.Fatalf("ghcr image prefix = %q", got)
-	}
-	if err := ghcr.ValidateRegistry(); err != nil {
-		t.Fatalf("ghcr ValidateRegistry: %v", err)
-	}
-	env := strings.Join(ghcr.DerivedEnv(), "\n")
-	if strings.Contains(env, "secret-token") {
-		t.Fatalf("derived env leaked GHCR token: %s", env)
-	}
-	if !strings.Contains(env, "REGISTRY=ghcr") || !strings.Contains(env, "GHCR_OWNER=owner") {
-		t.Fatalf("derived env missing registry vars: %s", env)
-	}
-	if alias := FromEnv("/repo", map[string]string{"IMAGE_REGISTRY": "ghcr", "GHCR_OWNER": "Other"}); alias.RegistryImagePrefix() != "ghcr.io/other" {
-		t.Fatalf("IMAGE_REGISTRY alias/owner = %+v", alias)
-	}
-
-	tests := []struct {
-		name    string
-		env     map[string]string
-		wantErr string
-	}{
-		{name: "invalid mode", env: map[string]string{"REGISTRY": "magic"}, wantErr: "invalid REGISTRY"},
-		{name: "default missing owner", env: map[string]string{"BASE_NAME": "mw"}, wantErr: "GHCR_OWNER or GITHUB_REPOSITORY is required"},
-		{name: "missing owner", env: map[string]string{"REGISTRY": "ghcr"}, wantErr: "GHCR_OWNER or GITHUB_REPOSITORY is required"},
-		{name: "invalid owner", env: map[string]string{"REGISTRY": "ghcr", "GHCR_OWNER": "bad_owner"}, wantErr: "invalid GHCR owner"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := FromEnv("/repo", tt.env)
-			err := cfg.ValidateRegistry()
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
-			}
-		})
+	env := strings.Join(cfg.DerivedEnv(), "\n")
+	for _, unwanted := range []string{"secret-token", "REGISTRY=", "GHCR_OWNER=", "GHCR_TOKEN_SECRET_NAME=", "SHARED_ACR_NAME="} {
+		if strings.Contains(env, unwanted) {
+			t.Fatalf("derived env must not carry runtime registry configuration %q: %s", unwanted, env)
+		}
 	}
 }
 
@@ -262,7 +188,7 @@ func TestPostgresServerName(t *testing.T) {
 func TestDerivedEnv(t *testing.T) {
 	cfg := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "test"})
 	env := strings.Join(cfg.DerivedEnv(), "\n")
-	for _, want := range []string{"RG_NAME=rg-mw-test", "SHARED_ACR_NAME=acrmw", "COSMOS_DATABASE=memorywell"} {
+	for _, want := range []string{"RG_NAME=rg-mw-test", "COSMOS_DATABASE=memorywell"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("derived env missing %q in:\n%s", want, env)
 		}
@@ -466,7 +392,7 @@ func TestPathHelpers(t *testing.T) {
 
 func TestOutputsUnitAccessors(t *testing.T) {
 	outputs := &Outputs{}
-	units := []string{"foundation", "databases", "functions", "bff", "containerapp", "shared", "storage"}
+	units := []string{"foundation", "databases", "functions", "bff", "shared", "storage"}
 	for _, unit := range units {
 		outputs.SetUnit(unit, map[string]any{"name": unit})
 		if got := outputs.Unit(unit)["name"]; got != unit {

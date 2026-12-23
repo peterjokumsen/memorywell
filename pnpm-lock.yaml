@@ -312,6 +312,8 @@ importers:
         specifier: ^8.0.0
         version: 8.0.5(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
 
+  apps/screenshot-report: {}
+
   apps/web-admin: {}
 
   apps/web-admin-invite-claim: {}
@@ -328,11 +330,11 @@ importers:
 
   apps/web-timeline: {}
 
-  backends/api: {}
+  backends/bff: {}
 
-  backends/functions: {}
+  backends/core: {}
 
-  bffs/web-bff: {}
+  backends/workers: {}
 
   libs/ts-lib-api-client: {}
 

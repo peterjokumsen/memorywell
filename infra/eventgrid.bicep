@@ -13,15 +13,12 @@ param dlqContainerName string
 param identityPrincipalId string
 
 var globalInputs GlobalInputs = {
-  acrName: ''
   cosmosAccountName: ''
   cosmosDatabase: ''
   keyVaultName: ''
-  mode: 'all'
   location: location
   baseName: baseName
   environment: environment
-  containerImage: ''
   postgresClientIp: ''
   developerPrincipalObjectId: ''
   keys: { postgres: '' }

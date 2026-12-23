@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const KEBAB_CASE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -39,41 +39,28 @@ function collectQuotedStrings(block: string): string[] {
 
 function checkBffRoutes(root: string): string[] {
   const violations: string[] = [];
-  const bffFile = join(root, 'bffs/web-bff/Functions/BffFunctions.cs');
-  if (!existsSync(bffFile)) {
+  const functionsDir = join(root, 'backends/bff/Functions');
+  if (!existsSync(functionsDir)) {
     return violations;
   }
-  const content = readFileSync(bffFile, 'utf8');
-  const routeRegex = /Route\s*=\s*"([^"]+)"/g;
-  let match: RegExpExecArray | null;
-  while ((match = routeRegex.exec(content)) !== null) {
-    const route = match[1];
-    const staticSegments = route
-      .split('/')
-      .filter((segment) => segment.length > 0 && !segment.startsWith('{'));
-    if (staticSegments.length === 0 || !staticSegments.every(isKebabCaseRoute)) {
-      violations.push(`bffs/web-bff/Functions/BffFunctions.cs: Route "${route}" is not kebab-case`);
-    }
-  }
-  return violations;
-}
-
-function checkProxyEntities(root: string): string[] {
-  const violations: string[] = [];
-  const proxyFile = join(root, 'backends/api/Endpoints/ProxyEndpoints.cs');
-  if (!existsSync(proxyFile)) {
-    return violations;
-  }
-  const content = readFileSync(proxyFile, 'utf8');
-  const block = extractBracketBlock(content, 'Entities', '];');
-  if (!block) {
-    return violations;
-  }
-  for (const value of collectQuotedStrings(block)) {
-    if (!isKebabCaseRoute(value)) {
-      violations.push(
-        `backends/api/Endpoints/ProxyEndpoints.cs: entity "${value}" is not kebab-case`,
-      );
+  for (const file of readdirSync(functionsDir)
+    .filter((name) => name.endsWith('.cs'))
+    .sort()) {
+    const relative = `backends/bff/Functions/${file}`;
+    const content = readFileSync(join(functionsDir, file), 'utf8');
+    const routeRegex = /Route\s*=\s*"([^"]+)"/g;
+    let match: RegExpExecArray | null;
+    while ((match = routeRegex.exec(content)) !== null) {
+      const route = match[1];
+      if (route === 'openapi.json') {
+        continue;
+      }
+      const staticSegments = route
+        .split('/')
+        .filter((segment) => segment.length > 0 && !segment.startsWith('{'));
+      if (staticSegments.length === 0 || !staticSegments.every(isKebabCaseRoute)) {
+        violations.push(`${relative}: Route "${route}" is not kebab-case`);
+      }
     }
   }
   return violations;
@@ -102,7 +89,7 @@ function checkClientEntities(root: string): string[] {
 
 function checkOpenApiPaths(root: string): string[] {
   const violations: string[] = [];
-  const openApiFile = join(root, 'bffs/web-bff/openapi.json');
+  const openApiFile = join(root, 'backends/bff/openapi.json');
   if (!existsSync(openApiFile)) {
     return violations;
   }
@@ -110,14 +97,14 @@ function checkOpenApiPaths(root: string): string[] {
   try {
     parsed = JSON.parse(readFileSync(openApiFile, 'utf8')) as { paths?: Record<string, unknown> };
   } catch {
-    return ['bffs/web-bff/openapi.json: unable to parse OpenAPI JSON'];
+    return ['backends/bff/openapi.json: unable to parse OpenAPI JSON'];
   }
   const paths = parsed.paths ?? {};
   for (const pathKey of Object.keys(paths)) {
     const segments = pathKey.split('/').filter(Boolean);
     const entitySegment = (segments[1] ?? segments[0] ?? '').split('{')[0].replace(/\/$/, '');
     if (entitySegment !== '' && !isKebabCaseRoute(entitySegment)) {
-      violations.push(`bffs/web-bff/openapi.json: path "${pathKey}" is not kebab-case`);
+      violations.push(`backends/bff/openapi.json: path "${pathKey}" is not kebab-case`);
     }
   }
   return violations;
@@ -126,7 +113,6 @@ function checkOpenApiPaths(root: string): string[] {
 export function findApiRouteViolations(root: string): string[] {
   const violations = [
     ...checkBffRoutes(root),
-    ...checkProxyEntities(root),
     ...checkClientEntities(root),
     ...checkOpenApiPaths(root),
   ];

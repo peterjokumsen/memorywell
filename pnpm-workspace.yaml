@@ -1,7 +1,6 @@
 packages:
   - 'apps/*'
   - 'libs/*'
-  - 'bffs/*'
   - 'backends/*'
 
 # Explicitly approved native setup scripts required by the Nx/frontend toolchain.

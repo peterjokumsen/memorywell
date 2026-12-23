@@ -1,5 +1,10 @@
 # Phase 11 — Migrate Python APIs to .NET with REPR
 
+> Historical phase record. The backend layout was consolidated in #366: the
+> standalone API was retired and projects now live under `backends/bff`,
+> `backends/workers` and `backends/core` (see ADR 0006 and
+> `docs/API_CONSOLIDATION.md`).
+
 ## Goal
 
 Replace the repository's Python API services with .NET implementations that
@@ -13,9 +18,9 @@ Phase 10 is merged; awaiting human review.
 
 ## Target
 
-- ASP.NET Core on .NET 10 for `backends/api`.
-- .NET 10 Azure Functions isolated worker for `bffs/web-bff` and
-  `backends/functions`.
+- ASP.NET Core on .NET 10 for `backends/bff`/`backends/workers`.
+- .NET 10 Azure Functions isolated worker for `backends/bff` and
+  `backends/workers`.
 - REPR endpoints: a request/contract, an endpoint handler, and a response for
   each use case. Use constructor-injected dependencies for Cosmos, HTTP clients,
   telemetry, and other integrations; avoid adding a generic controller/service
@@ -71,7 +76,7 @@ Phase 10 is merged; awaiting human review.
 ## Checklist
 
 - [x] Record route, payload, status-code, OpenAPI, and trigger contracts for
-      `backends/api`, `bffs/web-bff`, and `backends/functions`.
+      `backends/bff`/`backends/workers`, `backends/bff`, and `backends/workers`.
 - [x] Establish the .NET 10 solution/project layout, isolated Functions
       configuration, logging/telemetry, dependency injection, test conventions,
       and Nx C# project discovery.
@@ -104,9 +109,9 @@ Phase 10 is merged; awaiting human review.
 
 ## File outline
 
-- `backends/api/` — ASP.NET Core API and tests
-- `backends/functions/` — .NET isolated Functions and tests
-- `bffs/web-bff/` — .NET isolated Functions BFF and tests
+- `backends/bff/` — ASP.NET Core API and tests
+- `backends/workers/` — .NET isolated Functions and tests
+- `backends/bff/` — .NET isolated Functions BFF and tests
 - `MemoryWell.sln`, `@nx/dotnet` setup in `nx.json`/`package.json`, and
   `.github/workflows/ci.yml`
 - `scripts/` publish/provisioning updates
@@ -145,9 +150,9 @@ and build/test all of the new C# projects.
 
 - Baseline Python tests passed before removal: API 31 passed / 1 skipped, BFF 1
   passed, Functions 2 passed.
-- `dotnet test MemoryWell.sln --no-restore`: 22 passed (14 API, 6 BFF, 2
+- `dotnet test MemoryWell.sln --no-restore`: 22 passed (BFF/Workers/Core
   Functions).
-- `pnpm exec nx run-many -t build test -p "MemoryWell.*" --parallel=3`: 9 tasks
+- `pnpm exec nx run-many -t build test -p "backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests" --parallel=3`: 9 tasks
   succeeded. `nx show projects` confirmed all six .NET projects are discovered;
   the Nx project graph includes test-to-application references.
 - Nx-inferred publish targets succeeded for the ASP.NET Core API and both

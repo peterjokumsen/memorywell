@@ -30,14 +30,13 @@ type Probe interface {
 
 // ProbeOptions are shared probe dependencies.
 type ProbeOptions struct {
-	Az            az.Runner
-	Log           *log.Logger
-	HTTP          HTTPDoer
-	MaxAttempts   int
-	RetryDelay    time.Duration
-	Sleep         func(time.Duration)
-	RGName        string
-	SharedACRName string
+	Az          az.Runner
+	Log         *log.Logger
+	HTTP        HTTPDoer
+	MaxAttempts int
+	RetryDelay  time.Duration
+	Sleep       func(time.Duration)
+	RGName      string
 }
 
 func (o ProbeOptions) capture(ctx context.Context, cmd az.Command) az.Result {
@@ -120,113 +119,6 @@ func (p FunctionAppProbe) Run(ctx context.Context) (int, int) {
 	}
 	p.opts.Log.Error(functionAppLabel + p.app + ": state=" + orUnknown(strings.TrimSpace(state.Stdout)) + ".")
 	return 1, 0
-}
-
-// ContainerAppProbe verifies a Container App is running.
-type ContainerAppProbe struct {
-	opts ProbeOptions
-	app  string
-}
-
-// Run implements Probe.
-func (p ContainerAppProbe) Run(ctx context.Context) (int, int) {
-	if p.app == "" {
-		p.opts.Log.Info("Container App: skipped (not provisioned yet).")
-		return 0, 1
-	}
-	result := p.opts.capture(ctx, az.AZ(
-		"containerapp", "show", flagName, p.app, flagResourceGroup, p.opts.RGName,
-		flagQuery, "properties.runningStatus", "-o", "tsv",
-	))
-	status := strings.TrimSpace(result.Stdout)
-	if status == "Running" || status == "Ready" {
-		p.opts.Log.Success("Container App " + p.app + ": " + status + ".")
-		return 0, 0
-	}
-	p.opts.Log.Error("Container App " + p.app + ": runningStatus=" + orUnknown(status) + ".")
-	return 1, 0
-}
-
-// AcrProbe verifies the shared registry is healthy.
-type AcrProbe struct{ opts ProbeOptions }
-
-// Run implements Probe.
-func (p AcrProbe) Run(ctx context.Context) (int, int) {
-	show := p.opts.capture(ctx, az.AZ(
-		"acr", "show", flagName, p.opts.SharedACRName, flagQuery, "name", "-o", "tsv",
-	))
-	if show.ExitCode != 0 {
-		p.opts.Log.Info("ACR " + p.opts.SharedACRName + ": skipped (not provisioned yet).")
-		return 0, 1
-	}
-	health := p.opts.capture(ctx, az.AZ(
-		"acr", "check-health", flagName, p.opts.SharedACRName, "--yes", "--ignore-errors",
-	))
-	if health.ExitCode == 0 {
-		p.opts.Log.Success("ACR " + p.opts.SharedACRName + ": healthy.")
-		return 0, 0
-	}
-	p.opts.Log.Error("ACR " + p.opts.SharedACRName + ": health check failed.")
-	return 1, 0
-}
-
-// APIProbe checks /health and /ready on the API.
-type APIProbe struct {
-	opts ProbeOptions
-	fqdn string
-}
-
-// Run implements Probe.
-func (p APIProbe) Run(ctx context.Context) (int, int) {
-	if p.fqdn == "" {
-		p.opts.Log.Info("API: skipped (container app not provisioned yet).")
-		return 0, 1
-	}
-	if !isSafeHost(p.fqdn) {
-		p.opts.Log.Error("API host is not a valid hostname: " + p.fqdn)
-		return 1, 0
-	}
-	failures := 0
-	for _, path := range []string{"/health", "/ready"} {
-		if !p.checkEndpoint(path) {
-			failures++
-		}
-	}
-	return failures, 0
-}
-
-// checkEndpoint requests one API path and validates its status payload.
-func (p APIProbe) checkEndpoint(path string) bool {
-	code, body := p.requestWithRetries(path)
-	if code != 200 {
-		p.opts.Log.Error(fmt.Sprintf("API %s: HTTP %d after %d attempt(s).", path, code, p.opts.attempts()))
-		return false
-	}
-	var payload struct {
-		Status string `json:"status"`
-	}
-	_ = json.Unmarshal([]byte(body), &payload)
-	if payload.Status == "ok" {
-		p.opts.Log.Success("API " + path + ": HTTP 200 (status=ok).")
-		return true
-	}
-	p.opts.Log.Error("API " + path + ": HTTP 200 but status=" + orMissing(payload.Status) + ".")
-	return false
-}
-
-func (p APIProbe) requestWithRetries(path string) (int, string) {
-	code, body := 0, ""
-	for attempt := 1; attempt <= p.opts.attempts(); attempt++ {
-		code, body = p.opts.get("https://" + p.fqdn + path)
-		if code == 200 {
-			break
-		}
-		if attempt < p.opts.attempts() {
-			p.opts.Log.Warn(fmt.Sprintf("API %s: attempt %d/%d failed (HTTP %d); retrying...", path, attempt, p.opts.attempts(), code))
-			p.opts.sleep()
-		}
-	}
-	return code, body
 }
 
 // BFFProbe validates the BFF OpenAPI document.

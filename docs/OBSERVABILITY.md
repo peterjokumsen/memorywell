@@ -2,16 +2,15 @@
 
 ## Backend instrumentation
 
-`backends/api`, `bffs/web-bff`, and `backends/functions` all use OpenTelemetry
+`backends/bff` and `backends/workers` all use OpenTelemetry
 with Azure Monitor export when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set,
 OTLP (`OTEL_EXPORTER_OTLP_ENDPOINT`) when configured, or console export when
 `OTEL_CONSOLE_EXPORT=1|true|yes` for local debugging.
 
-| Service                          | `service.name`                                      | Traces / metrics / logs                                                                     | Notes                                                                                                                                                                                            |
-| -------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| API (`backends/api`)             | `memorywell-api` (env override `OTEL_SERVICE_NAME`) | ASP.NET Core/HTTP client traces + metrics; structured `ILogger` logs via Azure Monitor/OTLP | `Program.cs` uses shared `TelemetryConventions`, `ParentBasedSampler(TraceIdRatioBasedSampler)`, resource attributes `service.namespace=memorywell`, `service.version`, `deployment.environment` |
-| BFF (`bffs/web-bff`)             | `memorywell-bff`                                    | Functions Worker defaults + HTTP client traces/metrics; structured logs                     | Same resource/sampling conventions; no duplicate legacy Application Insights registration                                                                                                        |
-| Functions (`backends/functions`) | `memorywell-functions`                              | Functions Worker defaults + HTTP client traces/metrics; structured logs                     | Same resource/sampling conventions; timer/Storage Queue/Cosmos/Event Grid work correlated                                                                                                        |
+| Service                        | `service.name`         | Traces / metrics / logs                                                 | Notes                                                                                     |
+| ------------------------------ | ---------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| BFF (`backends/bff`)           | `memorywell-bff`       | Functions Worker defaults + HTTP client traces/metrics; structured logs | Same resource/sampling conventions; no duplicate legacy Application Insights registration |
+| Functions (`backends/workers`) | `memorywell-functions` | Functions Worker defaults + HTTP client traces/metrics; structured logs | Same resource/sampling conventions; timer/Storage Queue/Cosmos/Event Grid work correlated |
 
 Environment settings from Bicep app settings: `DEPLOYMENT_ENVIRONMENT`,
 `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER_ARG` (`1.0` dev, `0.25` non-dev),
@@ -47,7 +46,7 @@ dev and 90 days for non-dev, with a configurable daily ingestion cap
 `infra/modules/workbook.bicep` loads `infra/modules/workbook.json` with KQL
 panels (wired in `infra/foundation.bicep`):
 
-1. Guardian flag rate (`memory.flagged` / POST `/memories`).
+1. Guardian flag rate (`memory.flagged` / `POST /api/memories`).
 2. Request failures and p95 latency by role/name.
 3. Dependency failures (HTTP/Cosmos/Storage Queue/Event Grid dependencies).
 4. Function/background errors (`traces` severity >= 3).
@@ -74,7 +73,7 @@ validation; no action group is required for Bicep deployment.
 
 - Application Insights `ai-<base>-<env>` exists and has a connection string;
   otherwise skipped clearly when not provisioned.
-- Function/BFF app settings and API Container App env include
+- Worker/BFF app settings include
   `APPLICATIONINSIGHTS_CONNECTION_STRING`, `OTEL_SERVICE_NAME` (expected
   service name), `OTEL_TRACES_SAMPLER_ARG` and `Logging__LogLevel__Default`;
   missing settings/service mismatch fail; absent apps skip.

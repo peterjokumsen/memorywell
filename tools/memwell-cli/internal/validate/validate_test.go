@@ -175,13 +175,12 @@ func probeLogger() (*log.Logger, *bytes.Buffer) {
 
 func probeOptions(logger *log.Logger, h func(az.Command) az.Result, httpDoer HTTPDoer) ProbeOptions {
 	return ProbeOptions{
-		Az:            &az.Fake{Handler: h},
-		Log:           logger,
-		HTTP:          httpDoer,
-		MaxAttempts:   1,
-		Sleep:         func(time.Duration) {},
-		RGName:        "rg-mw-dev",
-		SharedACRName: "acrmw",
+		Az:          &az.Fake{Handler: h},
+		Log:         logger,
+		HTTP:        httpDoer,
+		MaxAttempts: 1,
+		Sleep:       func(time.Duration) {},
+		RGName:      "rg-mw-dev",
 	}
 }
 
@@ -218,108 +217,6 @@ func TestFunctionAppProbe(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestContainerAppProbe(t *testing.T) {
-	logger, _ := probeLogger()
-	for _, tt := range []struct {
-		name      string
-		app       string
-		status    string
-		wantFails int
-		wantSkips int
-	}{
-		{"missing", "", "", 0, 1},
-		{"running", "app", "Running\n", 0, 0},
-		{"ready", "app", "Ready\n", 0, 0},
-		{"failed", "app", "Failed\n", 1, 0},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			probe := ContainerAppProbe{opts: probeOptions(logger, func(az.Command) az.Result {
-				return az.Result{Stdout: tt.status}
-			}, nil), app: tt.app}
-			failures, skips := probe.Run(context.Background())
-			if failures != tt.wantFails || skips != tt.wantSkips {
-				t.Fatalf("failures=%d skips=%d", failures, skips)
-			}
-		})
-	}
-}
-
-func TestAcrProbe(t *testing.T) {
-	logger, _ := probeLogger()
-	tests := []struct {
-		name      string
-		handler   func(az.Command) az.Result
-		wantFails int
-		wantSkips int
-	}{
-		{"not provisioned", func(az.Command) az.Result { return az.Result{ExitCode: 1} }, 0, 1},
-		{"healthy", func(az.Command) az.Result { return az.Result{} }, 0, 0},
-		{"unhealthy", func(cmd az.Command) az.Result {
-			if cmd.Args[1] == "check-health" {
-				return az.Result{ExitCode: 1}
-			}
-			return az.Result{}
-		}, 1, 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			probe := AcrProbe{opts: probeOptions(logger, tt.handler, nil)}
-			failures, skips := probe.Run(context.Background())
-			if failures != tt.wantFails || skips != tt.wantSkips {
-				t.Fatalf("failures=%d skips=%d", failures, skips)
-			}
-		})
-	}
-}
-
-func TestAPIProbe(t *testing.T) {
-	logger, _ := probeLogger()
-	t.Run("missing", func(t *testing.T) {
-		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, nil)}
-		failures, skips := probe.Run(context.Background())
-		if failures != 0 || skips != 1 {
-			t.Fatalf("failures=%d skips=%d", failures, skips)
-		}
-	})
-	t.Run("unsafe host", func(t *testing.T) {
-		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, nil), fqdn: "bad/host"}
-		failures, _ := probe.Run(context.Background())
-		if failures != 1 {
-			t.Fatalf("failures=%d", failures)
-		}
-	})
-	t.Run("healthy", func(t *testing.T) {
-		httpDoer := fakeHTTP{handler: func(req *http.Request) (*http.Response, error) {
-			return httpResponse(200, `{"status":"ok"}`), nil
-		}}
-		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, httpDoer), fqdn: "api.example.com"}
-		failures, _ := probe.Run(context.Background())
-		if failures != 0 {
-			t.Fatalf("failures=%d", failures)
-		}
-	})
-	t.Run("bad status", func(t *testing.T) {
-		httpDoer := fakeHTTP{handler: func(req *http.Request) (*http.Response, error) {
-			return httpResponse(200, `{"status":"degraded"}`), nil
-		}}
-		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, httpDoer), fqdn: "api.example.com"}
-		failures, _ := probe.Run(context.Background())
-		if failures != 2 {
-			t.Fatalf("failures=%d", failures)
-		}
-	})
-	t.Run("http failure", func(t *testing.T) {
-		httpDoer := fakeHTTP{handler: func(req *http.Request) (*http.Response, error) {
-			return httpResponse(503, ""), nil
-		}}
-		probe := APIProbe{opts: probeOptions(logger, func(az.Command) az.Result { return az.Result{} }, httpDoer), fqdn: "api.example.com"}
-		failures, _ := probe.Run(context.Background())
-		if failures != 2 {
-			t.Fatalf("failures=%d", failures)
-		}
-	})
 }
 
 func TestBFFProbe(t *testing.T) {
@@ -400,7 +297,6 @@ func telemetryAbsent(cmd az.Command) bool {
 	joined := strings.Join(cmd.Args, " ")
 	return strings.Contains(joined, "app-insights") ||
 		strings.Contains(joined, "functionapp config appsettings") ||
-		strings.Contains(joined, "containerapp show") ||
 		strings.Contains(joined, "workspace show")
 }
 
@@ -461,7 +357,7 @@ func TestRunResources(t *testing.T) {
 		if code := RunResources(context.Background(), opts); code != 0 {
 			t.Fatalf("code = %d", code)
 		}
-		if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 12") {
+		if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 9") {
 			t.Fatalf("output = %s", buf.String())
 		}
 	})

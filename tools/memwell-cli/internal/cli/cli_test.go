@@ -24,7 +24,7 @@ func newRunContext(t *testing.T) (*RunContext, *bytes.Buffer, *bytes.Buffer) {
 	stderr := &bytes.Buffer{}
 	logger := log.New(log.Options{Out: stderr, Data: stdout, Format: log.FormatLocal})
 	cfg := config.FromEnv(t.TempDir(), map[string]string{
-		"BASE_NAME": "mw", "SUBSCRIPTION_ID": "sub", "REGISTRY": config.RegistryModeACR,
+		"BASE_NAME": "mw", "SUBSCRIPTION_ID": "sub",
 	})
 	cfg.CacheDir = t.TempDir()
 	return &RunContext{
@@ -221,7 +221,7 @@ func TestWorkspaceReleasePRBodyPrintsMarkdown(t *testing.T) {
 				return workspace_release.Result{Stdout: `{"version":"0.2.0"}`}
 			}
 		case "pnpm":
-			return workspace_release.Result{Stdout: `{"graph":{"nodes":{"MemoryWell.Api":{"data":{"root":"backends/api"}}}}}`}
+			return workspace_release.Result{Stdout: `{"graph":{"nodes":{"backends-bff":{"data":{"root":"backends/bff"}}}}}`}
 		}
 		return workspace_release.Result{ExitCode: 1, Stderr: "unexpected command"}
 	})
@@ -233,7 +233,7 @@ func TestWorkspaceReleasePRBodyPrintsMarkdown(t *testing.T) {
 		t.Fatalf("code = %d", code)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "- `MemoryWell.Api`: 0.1.0 → 0.2.0") {
+	if !strings.Contains(out, "- `backends-bff`: 0.1.0 → 0.2.0") {
 		t.Fatalf("stdout = %q", out)
 	}
 	if !strings.Contains(out, "Tags and GitHub Releases will be published after this PR is merged into `main`.") {
@@ -406,42 +406,16 @@ func TestTeardownCommand(t *testing.T) {
 	}
 }
 
-func writeContainer(t *testing.T, root, name, manifest string) {
-	t.Helper()
-	dir := filepath.Join(root, "services", name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "container.json"), []byte(manifest), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestPublishCommandList(t *testing.T) {
+func TestPublishCommandRetiresContainersTarget(t *testing.T) {
 	rc, _, stderr := newRunContext(t)
-	writeContainer(t, rc.Config.Root, "api", `{"appRole":"api"}`)
-	if code := Run(context.Background(), rc, []string{"publish", "containers", "--list"}); code != 0 {
+	if code := Run(context.Background(), rc, []string{"publish", "containers", "--dry-run"}); code != 2 {
 		t.Fatalf("code = %d", code)
 	}
-	if !strings.Contains(stderr.String(), "Discovered 1 container(s): api") {
+	if !strings.Contains(stderr.String(), "Unknown publish target") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 	if code := Run(context.Background(), rc, []string{"publish", "--help"}); code != 0 {
 		t.Fatalf("help code = %d", code)
-	}
-}
-
-func TestPublishCommandDryRun(t *testing.T) {
-	rc, _, stderr := newRunContext(t)
-	writeContainer(t, rc.Config.Root, "api", `{}`)
-	if code := Run(context.Background(), rc, []string{"publish", "containers", "--dry-run"}); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	if !strings.Contains(stderr.String(), "az acr build -r acrmw") {
-		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 
@@ -460,8 +434,8 @@ func TestProvisionCommandDryRun(t *testing.T) {
 
 func TestPublishMenu(t *testing.T) {
 	tests := map[string]string{
-		"1\n": "all", "2\n": "containers", "3\n": "functions", "4\n": "bff", "5\n": "web",
-		"\n": "all", "containers\n": "containers", "bogus\n": "all",
+		"1\n": "all", "2\n": "functions", "3\n": "bff", "4\n": "web",
+		"\n": "all", "workers\n": "functions", "bogus\n": "all",
 	}
 	for input, want := range tests {
 		rc, _, _ := newRunContext(t)
@@ -483,15 +457,6 @@ func TestProvisionMenu(t *testing.T) {
 	}
 }
 
-func TestStringList(t *testing.T) {
-	var list stringList
-	_ = list.Set("a")
-	_ = list.Set("b")
-	if list.String() != "a,b" {
-		t.Fatalf("list = %q", list.String())
-	}
-}
-
 func TestGroupChecker(t *testing.T) {
 	rc, _, _ := newRunContext(t)
 	checker := groupChecker{opts: check.Options{
@@ -508,7 +473,6 @@ func TestAdapters(t *testing.T) {
 		joined := strings.Join(cmd.Args, " ")
 		if strings.Contains(joined, "app-insights") ||
 			strings.Contains(joined, "functionapp config appsettings") ||
-			strings.Contains(joined, "containerapp show") ||
 			strings.Contains(joined, "workspace show") {
 			return az.Result{ExitCode: 1}
 		}

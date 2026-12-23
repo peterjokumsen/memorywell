@@ -9,6 +9,13 @@ const ALLOWED_DOTNET_LOCATIONS = [
   '/opt/dotnet/dotnet',
 ];
 
+export function dotnetLocations(): string[] {
+  return [process.env.DOTNET_ROOT, process.env.DOTNET_ROOT_X64]
+    .filter((root): root is string => Boolean(root))
+    .map((root) => join(root, 'dotnet'))
+    .concat(ALLOWED_DOTNET_LOCATIONS);
+}
+
 export function resolveProjectRoot(context: any): string | null {
   if (!context?.projectName) {
     return null;
@@ -26,11 +33,10 @@ export function runDotnetCommand(
   cwd: string,
 ): Promise<{ success: boolean }> {
   return new Promise((resolve) => {
-    const dotnetPath = ALLOWED_DOTNET_LOCATIONS.find((location) => existsSync(location));
+    const locations = dotnetLocations();
+    const dotnetPath = locations.find((location) => existsSync(location));
     if (!dotnetPath) {
-      console.error(
-        `dotnet executable not found in allowed locations: ${ALLOWED_DOTNET_LOCATIONS}`,
-      );
+      console.error(`dotnet executable not found in allowed locations: ${locations.join(', ')}`);
       resolve({ success: false });
       return;
     }

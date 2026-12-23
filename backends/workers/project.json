@@ -1,0 +1,18 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "backends-workers",
+  "projectType": "library",
+  "tags": ["platform:dotnet"],
+  "targets": {
+    "build": {
+      "executor": "@memorywell/api-plugin:build",
+      "dependsOn": ["^build"],
+      "inputs": ["default"],
+      "outputs": ["{projectRoot}/bin", "{projectRoot}/obj"]
+    },
+    "lint": {
+      "executor": "@memorywell/api-plugin:lint",
+      "inputs": ["default"]
+    }
+  }
+}

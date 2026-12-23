@@ -5,29 +5,22 @@
     <Platform Name="x86" />
   </Configurations>
   <Folder Name="/backends/" />
-  <Folder Name="/backends/api/">
-    <Project Path="backends/api/MemoryWell.Api.csproj" />
+  <Folder Name="/backends/bff/">
+    <Project Path="backends/bff/MemoryWell.Bff.csproj" />
   </Folder>
-  <Folder Name="/backends/api/tests/">
-    <Project Path="backends/api/tests/MemoryWell.Api.Tests.csproj" />
+  <Folder Name="/backends/bff/tests/">
+    <Project Path="backends/bff/tests/MemoryWell.Bff.Tests.csproj" />
   </Folder>
-  <Folder Name="/backends/functions/">
-    <Project Path="backends/functions/MemoryWell.Functions.csproj" />
+  <Folder Name="/backends/workers/">
+    <Project Path="backends/workers/MemoryWell.Workers.csproj" />
   </Folder>
-  <Folder Name="/backends/functions/tests/">
-    <Project Path="backends/functions/tests/MemoryWell.Functions.Tests.csproj" />
+  <Folder Name="/backends/workers/tests/">
+    <Project Path="backends/workers/tests/MemoryWell.Workers.Tests.csproj" />
   </Folder>
-  <Folder Name="/backends/shared/">
-    <Project Path="backends/shared/MemoryWell.Core/MemoryWell.Core.csproj" />
+  <Folder Name="/backends/core/">
+    <Project Path="backends/core/MemoryWell.Core.csproj" />
   </Folder>
-  <Folder Name="/backends/shared/tests/">
-    <Project Path="backends/shared/tests/MemoryWell.Core.Tests.csproj" />
-  </Folder>
-  <Folder Name="/bffs/" />
-  <Folder Name="/bffs/web-bff/">
-    <Project Path="bffs/web-bff/MemoryWell.WebBff.csproj" />
-  </Folder>
-  <Folder Name="/bffs/web-bff/tests/">
-    <Project Path="bffs/web-bff/tests/MemoryWell.WebBff.Tests.csproj" />
+  <Folder Name="/backends/core/tests/">
+    <Project Path="backends/core/tests/MemoryWell.Core.Tests.csproj" />
   </Folder>
 </Solution>

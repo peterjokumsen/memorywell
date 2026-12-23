@@ -234,7 +234,7 @@ func parseProjects(data []byte) ([]Project, error) {
 
 	projects := make([]Project, 0, len(graph.Graph.Nodes))
 	for name, node := range graph.Graph.Nodes {
-		if strings.HasSuffix(name, ".Tests") {
+		if strings.HasSuffix(name, ".Tests") || isBackendTestRoot(node.Data.Root) {
 			continue
 		}
 		if node.Data.Root == "" {
@@ -244,6 +244,14 @@ func parseProjects(data []byte) ([]Project, error) {
 	}
 	sort.Slice(projects, func(i, j int) bool { return projects[i].Name < projects[j].Name })
 	return projects, nil
+}
+
+func isBackendTestRoot(root string) bool {
+	clean := filepath.ToSlash(filepath.Clean(root))
+	if clean == "." || strings.HasPrefix(clean, "../") {
+		return false
+	}
+	return strings.HasPrefix(clean, "backends/") && strings.HasSuffix(clean, "/tests")
 }
 
 func projectRoot(root string) (string, error) {

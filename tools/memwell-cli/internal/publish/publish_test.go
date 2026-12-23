@@ -28,16 +28,14 @@ func newPublishOptions(t *testing.T, h func(az.Command) az.Result) (Options, *by
 	buf := &bytes.Buffer{}
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
 	cfg := config.FromEnv(t.TempDir(), map[string]string{
-		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub", "REGISTRY": config.RegistryModeACR,
+		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub",
 	})
 	return Options{
 		Config:   cfg,
 		Log:      logger,
 		Az:       &az.Fake{Handler: h},
 		LookPath: func(string) bool { return true },
-		Now:      func() time.Time { return time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC) },
 		Sleep:    func(time.Duration) {},
-		Tag:      "latest",
 		HTTP:     fakeHTTP{code: 200},
 	}, buf
 }
@@ -52,135 +50,10 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-func writeContainer(t *testing.T, root, name, manifest string) {
-	t.Helper()
-	dir := filepath.Join(root, "services", name)
-	writeFile(t, filepath.Join(dir, "container.json"), manifest)
-	writeFile(t, filepath.Join(dir, "Dockerfile"), "FROM scratch")
-}
-
-func TestNormalizeManifest(t *testing.T) {
-	value := func(s string) *string { return &s }
-	tests := []struct {
-		name   string
-		fields manifestFields
-		want   [6]string
-	}{
-		{"defaults", manifestFields{}, [6]string{"api", ".", "Dockerfile", "-", "", ""}},
-		{"explicit", manifestFields{
-			Image: value("mw/api"), Context: value("src"), Dockerfile: value("Dockerfile.api"),
-			AppRole: value("api"), HealthPath: value("/health"), BrunoVar: value("api_url"),
-		}, [6]string{"mw/api", "src", "Dockerfile.api", "api", "/health", "api_url"}},
-		{"empty values fall back", manifestFields{
-			Image: value(""), Context: value(""), Dockerfile: value(""), AppRole: value(""),
-		}, [6]string{"api", ".", "Dockerfile", "", "", ""}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			image, context, dockerfile, appRole, health, bruno := normalizeManifest(tt.fields, "api")
-			got := [6]string{image, context, dockerfile, appRole, health, bruno}
-			if got != tt.want {
-				t.Fatalf("got %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestCollectContainers(t *testing.T) {
-	t.Run("valid", func(t *testing.T) {
-		opts, _ := newPublishOptions(t, nil)
-		writeContainer(t, opts.Config.Root, "api", `{"image":"mw/api","appRole":"api"}`)
-		set, ok := collectContainers(opts, nil)
-		if !ok || len(set.Entries) != 1 {
-			t.Fatalf("ok=%t entries=%v", ok, set)
-		}
-		if set.Entries[0].Image != "mw/api" || set.Entries[0].AppRole != "api" {
-			t.Fatalf("entry = %+v", set.Entries[0])
-		}
-	})
-
-	t.Run("only filter", func(t *testing.T) {
-		opts, _ := newPublishOptions(t, nil)
-		writeContainer(t, opts.Config.Root, "api", `{}`)
-		writeContainer(t, opts.Config.Root, "worker", `{}`)
-		set, ok := collectContainers(opts, []string{"worker"})
-		if !ok || len(set.Entries) != 1 || set.Entries[0].Name != "worker" {
-			t.Fatalf("ok=%t entries=%+v", ok, set)
-		}
-	})
-
-	t.Run("only matches nothing", func(t *testing.T) {
-		opts, buf := newPublishOptions(t, nil)
-		writeContainer(t, opts.Config.Root, "api", `{}`)
-		if _, ok := collectContainers(opts, []string{"nope"}); ok {
-			t.Fatal("expected failure")
-		}
-		if !strings.Contains(buf.String(), "No container matched") {
-			t.Fatalf("output = %q", buf.String())
-		}
-	})
-
-	t.Run("no manifests", func(t *testing.T) {
-		opts, _ := newPublishOptions(t, nil)
-		if _, ok := collectContainers(opts, nil); ok {
-			t.Fatal("expected failure")
-		}
-	})
-
-	t.Run("invalid json", func(t *testing.T) {
-		opts, _ := newPublishOptions(t, nil)
-		writeContainer(t, opts.Config.Root, "api", "{not json")
-		if _, ok := collectContainers(opts, nil); ok {
-			t.Fatal("expected failure")
-		}
-	})
-
-	t.Run("duplicate image", func(t *testing.T) {
-		opts, _ := newPublishOptions(t, nil)
-		writeContainer(t, opts.Config.Root, "api", `{"image":"same"}`)
-		writeContainer(t, opts.Config.Root, "worker", `{"image":"same"}`)
-		if _, ok := collectContainers(opts, nil); ok {
-			t.Fatal("expected failure")
-		}
-	})
-
-	t.Run("invalid fields", func(t *testing.T) {
-		for _, manifest := range []string{
-			`{"image":"Bad Image"}`,
-			`{"appRole":"Bad Role"}`,
-			`{"healthPath":"nope"}`,
-			`{"brunoVar":"1bad"}`,
-		} {
-			opts, _ := newPublishOptions(t, nil)
-			writeContainer(t, opts.Config.Root, "api", manifest)
-			if _, ok := collectContainers(opts, nil); ok {
-				t.Fatalf("expected failure for %s", manifest)
-			}
-		}
-	})
-
-	t.Run("context escapes root", func(t *testing.T) {
-		opts, _ := newPublishOptions(t, nil)
-		writeContainer(t, opts.Config.Root, "api", `{"context":"../../.."}`)
-		if _, ok := collectContainers(opts, nil); ok {
-			t.Fatal("expected failure")
-		}
-	})
-
-	t.Run("missing dockerfile", func(t *testing.T) {
-		opts, _ := newPublishOptions(t, nil)
-		dir := filepath.Join(opts.Config.Root, "services", "api")
-		writeFile(t, filepath.Join(dir, "container.json"), `{}`)
-		if _, ok := collectContainers(opts, nil); ok {
-			t.Fatal("expected failure")
-		}
-	})
-}
-
 func TestBrunoSetVar(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dev.yml")
-	writeFile(t, path, "vars:\n  - name: api_url\n    value: http://old\n  - name: other\n    value: keep\n")
-	if !brunoSetVar(path, "api_url", "https://new") {
+	writeFile(t, path, "vars:\n  - name: fns_url\n    value: http://old\n  - name: other\n    value: keep\n")
+	if !brunoSetVar(path, "fns_url", "https://new") {
 		t.Fatal("variable not updated")
 	}
 	data, _ := os.ReadFile(path)
@@ -192,204 +65,18 @@ func TestBrunoSetVar(t *testing.T) {
 	}
 }
 
-func TestPublishContainersList(t *testing.T) {
-	opts, buf := newPublishOptions(t, nil)
-	writeContainer(t, opts.Config.Root, "api", `{"appRole":"api","healthPath":"/health"}`)
-	opts.ListOnly = true
-	if code := PublishContainers(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
+func TestBrunoSetVarExactName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dev.yml")
+	writeFile(t, path, "vars:\n  - name: fns_url_x\n    value: keep\n  - name: fns_url\n    value: old\n")
+	if !brunoSetVar(path, "fns_url", "new") {
+		t.Fatal("variable not updated")
 	}
-	out := buf.String()
-	for _, want := range []string{"Discovered 1 container(s): api", "ca-mw-dev-api", "/health"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output missing %q:\n%s", want, out)
-		}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "name: fns_url_x\n    value: keep") {
+		t.Fatalf("prefix entry was modified: %s", data)
 	}
-	if len(opts.Az.(*az.Fake).Ran()) != 0 {
-		t.Fatal("list mode should not run commands")
-	}
-}
-
-func TestPublishContainersDryRun(t *testing.T) {
-	opts, buf := newPublishOptions(t, nil)
-	writeContainer(t, opts.Config.Root, "api", `{}`)
-	opts.Log.SetDryRun(true)
-	if code := PublishContainers(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	if !strings.Contains(buf.String(), "az acr build -r acrmw --file Dockerfile -t api:latest -t api:dev-20261219-103000-publish .") {
-		t.Fatalf("output = %s", buf.String())
-	}
-	if len(opts.Az.(*az.Fake).Ran()) != 0 {
-		t.Fatal("dry run should not execute")
-	}
-}
-
-func TestPublishContainersBuild(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
-	writeContainer(t, opts.Config.Root, "api", `{}`)
-	if code := PublishContainers(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	var builds int
-	for _, cmd := range opts.Az.(*az.Fake).Ran() {
-		if len(cmd.Args) > 2 && cmd.Args[0] == "acr" && cmd.Args[1] == "build" {
-			builds++
-			if cmd.Dir != filepath.Join(opts.Config.Root, "services", "api") {
-				t.Fatalf("build dir = %s", cmd.Dir)
-			}
-		}
-	}
-	if builds != 1 {
-		t.Fatalf("builds = %d", builds)
-	}
-}
-
-func newGHCRPublishOptions(t *testing.T, h func(az.Command) az.Result) (Options, *bytes.Buffer) {
-	t.Helper()
-	opts, buf := newPublishOptions(t, h)
-	opts.Config = config.FromEnv(opts.Config.Root, map[string]string{
-		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub",
-		"GITHUB_REPOSITORY": "owner/repo", "GHCR_TOKEN": "super-secret-token",
-	})
-	return opts, buf
-}
-
-func TestPublishContainersGHCR(t *testing.T) {
-	opts, buf := newGHCRPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
-	writeContainer(t, opts.Config.Root, "api", `{}`)
-	if code := PublishContainers(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d\n%s", code, buf.String())
-	}
-	var login, build, pushes int
-	for _, cmd := range opts.Az.(*az.Fake).Ran() {
-		joined := strings.Join(cmd.Args, " ")
-		if strings.Contains(joined, "super-secret-token") {
-			t.Fatalf("token leaked into command args: %v", cmd.Args)
-		}
-		switch {
-		case cmd.Name == "docker" && len(cmd.Args) > 1 && cmd.Args[0] == "login":
-			login++
-			if cmd.Stdin != "super-secret-token" || !strings.Contains(joined, "ghcr.io") || !strings.Contains(joined, "--username owner") {
-				t.Fatalf("login = %+v", cmd)
-			}
-		case cmd.Name == "docker" && len(cmd.Args) > 0 && cmd.Args[0] == "build":
-			build++
-			if !strings.Contains(joined, "-t ghcr.io/owner/api:latest") ||
-				!strings.Contains(joined, "-t ghcr.io/owner/api:dev-20261219-103000-publish") {
-				t.Fatalf("build args = %v", cmd.Args)
-			}
-			if cmd.Dir != filepath.Join(opts.Config.Root, "services", "api") {
-				t.Fatalf("build dir = %s", cmd.Dir)
-			}
-		case cmd.Name == "docker" && len(cmd.Args) > 0 && cmd.Args[0] == "push":
-			pushes++
-			if !strings.HasPrefix(cmd.Args[1], "ghcr.io/owner/api:") {
-				t.Fatalf("push args = %v", cmd.Args)
-			}
-		}
-	}
-	if login != 1 || build != 1 || pushes != 2 {
-		t.Fatalf("login=%d build=%d pushes=%d", login, build, pushes)
-	}
-	if strings.Contains(buf.String(), "super-secret-token") {
-		t.Fatalf("token leaked into logs: %s", buf.String())
-	}
-}
-
-func TestPublishContainersGHCRDryRunAndMissingToken(t *testing.T) {
-	opts, buf := newGHCRPublishOptions(t, nil)
-	writeContainer(t, opts.Config.Root, "api", `{}`)
-	opts.Log.SetDryRun(true)
-	if code := PublishContainers(context.Background(), opts); code != 0 {
-		t.Fatalf("dry-run code = %d", code)
-	}
-	out := buf.String()
-	if !strings.Contains(out, "docker login ghcr.io -u owner --password-stdin") ||
-		!strings.Contains(out, "ghcr.io/owner/api:latest") {
-		t.Fatalf("dry-run output = %s", out)
-	}
-	if strings.Contains(out, "super-secret-token") {
-		t.Fatalf("dry-run leaked token: %s", out)
-	}
-	if len(opts.Az.(*az.Fake).Ran()) != 0 {
-		t.Fatal("dry-run executed commands")
-	}
-
-	opts.Log.SetDryRun(false)
-	opts.Config.GHCRToken = ""
-	if code := PublishContainers(context.Background(), opts); code != 1 {
-		t.Fatalf("missing token code = %d", code)
-	}
-	if !strings.Contains(buf.String(), "GHCR_TOKEN or GITHUB_TOKEN is required") {
-		t.Fatalf("output = %s", buf.String())
-	}
-}
-
-func TestUpdateContainerAppsGHCR(t *testing.T) {
-	opts, buf := newGHCRPublishOptions(t, func(cmd az.Command) az.Result {
-		joined := strings.Join(cmd.Args, " ")
-		switch {
-		case strings.Contains(joined, "group show"):
-			return az.Result{Stdout: "Succeeded\n"}
-		case strings.Contains(joined, "containerapp show"):
-			return az.Result{Stdout: "app.example.com\n"}
-		}
-		return az.Result{}
-	})
-	writeContainer(t, opts.Config.Root, "api", `{"appRole":"api","healthPath":"/health"}`)
-	opts.UpdateApps = true
-	if code := PublishContainers(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d\n%s", code, buf.String())
-	}
-	var registrySet, updated bool
-	for _, cmd := range opts.Az.(*az.Fake).Ran() {
-		joined := strings.Join(cmd.Args, " ")
-		if len(cmd.Args) > 2 && cmd.Args[0] == "containerapp" && cmd.Args[1] == "registry" && cmd.Args[2] == "set" {
-			registrySet = true
-			if !strings.Contains(joined, "--server ghcr.io") || !strings.Contains(joined, "--username owner") ||
-				!strings.Contains(joined, "--password super-secret-token") {
-				t.Fatalf("registry set args = %v", cmd.Args)
-			}
-		}
-		if len(cmd.Args) > 1 && cmd.Args[0] == "containerapp" && cmd.Args[1] == "update" {
-			updated = true
-			if !strings.Contains(joined, "--image ghcr.io/owner/api:dev-20261219-103000-publish") {
-				t.Fatalf("update args = %v", cmd.Args)
-			}
-		}
-	}
-	if !registrySet || !updated {
-		t.Fatalf("registrySet=%t updated=%t", registrySet, updated)
-	}
-	if strings.Contains(buf.String(), "super-secret-token") {
-		t.Fatalf("token leaked into logs: %s", buf.String())
-	}
-}
-
-func TestFetchDeploymentInfoGHCR(t *testing.T) {
-	opts, _ := newGHCRPublishOptions(t, func(cmd az.Command) az.Result {
-		if cmd.Args[0] == "acr" {
-			t.Fatal("GHCR must not query ACR")
-		}
-		return az.Result{}
-	})
-	info, ok := fetchDeploymentInfo(context.Background(), opts)
-	if !ok || info != "ghcr.io/owner" {
-		t.Fatalf("info=%q ok=%t", info, ok)
-	}
-}
-
-func TestPublishContainersBuildFailure(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
-		if len(cmd.Args) > 1 && cmd.Args[0] == "acr" {
-			return az.Result{ExitCode: 5}
-		}
-		return az.Result{}
-	})
-	writeContainer(t, opts.Config.Root, "api", `{}`)
-	if code := PublishContainers(context.Background(), opts); code != 5 {
-		t.Fatalf("code = %d", code)
+	if !strings.Contains(string(data), "name: fns_url\n    value: new") {
+		t.Fatalf("exact entry was not updated: %s", data)
 	}
 }
 
@@ -407,8 +94,8 @@ func TestPublishFunctions(t *testing.T) {
 		return az.Result{}
 	})
 	root := opts.Config.Root
-	writeFile(t, filepath.Join(root, "backends", "functions", "MemoryWell.Functions.csproj"), "<Project />")
-	writeFile(t, filepath.Join(root, "backends", "functions", "local.settings.json"), `{"IsEncrypted":false,"Values":{"FUNCTIONS_WORKER_RUNTIME":"dotnet-isolated"}}`)
+	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
+	writeFile(t, filepath.Join(root, "backends", "workers", "local.settings.json"), `{"IsEncrypted":false,"Values":{"FUNCTIONS_WORKER_RUNTIME":"dotnet-isolated"}}`)
 	writeFile(t, filepath.Join(root, "bruno", "environments", "dev.yml"), "vars:\n  - name: fns_url\n    value: old\n")
 
 	if code := PublishFunctions(context.Background(), opts); code != 0 {
@@ -418,7 +105,7 @@ func TestPublishFunctions(t *testing.T) {
 	for _, cmd := range opts.Az.(*az.Fake).Ran() {
 		if cmd.Name == "func" && cmd.Args[0] == "azure" {
 			published = true
-			if cmd.Dir != filepath.Join(root, "backends", "functions") {
+			if cmd.Dir != filepath.Join(root, "backends", "workers") {
 				t.Fatalf("func dir = %s", cmd.Dir)
 			}
 		}
@@ -438,8 +125,8 @@ func TestPublishFunctions(t *testing.T) {
 func TestPublishFunctionsCacheHit(t *testing.T) {
 	opts, buf := newPublishOptions(t, nil)
 	root := opts.Config.Root
-	writeFile(t, filepath.Join(root, "backends", "functions", "MemoryWell.Functions.csproj"), "<Project />")
-	fingerprint := cache.DirFingerprint(filepath.Join(root, "backends", "functions"))
+	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
+	fingerprint := cache.DirFingerprint(filepath.Join(root, "backends", "workers"))
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "publish:functions", fingerprint, "")
 	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
@@ -456,9 +143,93 @@ func TestPublishFunctionsCacheHit(t *testing.T) {
 func TestPublishFunctionsMissingFunc(t *testing.T) {
 	opts, _ := newPublishOptions(t, nil)
 	opts.LookPath = func(string) bool { return false }
-	writeFile(t, filepath.Join(opts.Config.Root, "backends", "functions", "MemoryWell.Functions.csproj"), "<Project />")
+	writeFile(t, filepath.Join(opts.Config.Root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
 	if code := PublishFunctions(context.Background(), opts); code != 1 {
 		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestPublishFunctionsPrerequisiteFailures(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler func(az.Command) az.Result
+	}{
+		{"group missing", func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+				return az.Result{ExitCode: 1}
+			}
+			return az.Result{}
+		}},
+		{"function app missing", func(cmd az.Command) az.Result {
+			joined := strings.Join(cmd.Args, " ")
+			if strings.Contains(joined, "group show") {
+				return az.Result{Stdout: "Succeeded\n"}
+			}
+			if strings.Contains(joined, "functionapp show") {
+				return az.Result{ExitCode: 1}
+			}
+			return az.Result{}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, _ := newPublishOptions(t, tt.handler)
+			root := opts.Config.Root
+			writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
+			writeFile(t, filepath.Join(root, "backends", "workers", "local.settings.json"), "{}")
+			if code := PublishFunctions(context.Background(), opts); code != 1 {
+				t.Fatalf("code = %d", code)
+			}
+		})
+	}
+}
+
+func TestPublishFunctionsMissingCsproj(t *testing.T) {
+	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		if strings.Contains(joined, "group show") {
+			return az.Result{Stdout: "Succeeded\n"}
+		}
+		if strings.Contains(joined, "properties.state") {
+			return az.Result{Stdout: "Running\n"}
+		}
+		return az.Result{}
+	})
+	writeFile(t, filepath.Join(opts.Config.Root, "backends", "workers", "local.settings.json"), "{}")
+	if code := PublishFunctions(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestPublishFunctionsDryRunDoesNotWrite(t *testing.T) {
+	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		switch {
+		case strings.Contains(joined, "group show"):
+			return az.Result{Stdout: "Succeeded\n"}
+		case strings.Contains(joined, "properties.state"):
+			return az.Result{Stdout: "Running\n"}
+		case strings.Contains(joined, "defaultHostName"):
+			return az.Result{Stdout: "func-mock.azurewebsites.net\n"}
+		}
+		return az.Result{}
+	})
+	root := opts.Config.Root
+	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
+	settings := `{"IsEncrypted":false,"Values":{"FUNCTIONS_WORKER_RUNTIME":"dotnet-isolated"}}`
+	writeFile(t, filepath.Join(root, "backends", "workers", "local.settings.json"), settings)
+	bruno := "vars:\n  - name: fns_url\n    value: original\n"
+	writeFile(t, filepath.Join(root, "bruno", "environments", "dev.yml"), bruno)
+
+	opts.Log.SetDryRun(true)
+	if code := PublishFunctions(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "backends", "workers", "local.settings.json")); string(data) != settings {
+		t.Fatalf("local.settings.json was modified in dry-run: %s", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "bruno", "environments", "dev.yml")); string(data) != bruno {
+		t.Fatalf("bruno dev.yml was modified in dry-run: %s", data)
 	}
 }
 
@@ -469,7 +240,7 @@ func TestPublishBFF(t *testing.T) {
 		if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, filepath.Join(opts.Config.Root, "bffs", "web-bff", "local.settings.json"), "{}")
+		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
 		if code := PublishBFF(context.Background(), opts); code != 0 {
 			t.Fatalf("code = %d", code)
 		}
@@ -482,7 +253,7 @@ func TestPublishBFF(t *testing.T) {
 	t.Run("env fallback", func(t *testing.T) {
 		opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
 		t.Setenv("BFF_FUNCTION_APP_NAME", "bff-env")
-		writeFile(t, filepath.Join(opts.Config.Root, "bffs", "web-bff", "local.settings.json"), "{}")
+		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
 		if code := PublishBFF(context.Background(), opts); code != 0 {
 			t.Fatalf("code = %d", code)
 		}
@@ -490,7 +261,7 @@ func TestPublishBFF(t *testing.T) {
 
 	t.Run("missing app name", func(t *testing.T) {
 		opts, buf := newPublishOptions(t, nil)
-		writeFile(t, filepath.Join(opts.Config.Root, "bffs", "web-bff", "local.settings.json"), "{}")
+		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
 		if code := PublishBFF(context.Background(), opts); code != 1 {
 			t.Fatalf("code = %d", code)
 		}
@@ -502,7 +273,20 @@ func TestPublishBFF(t *testing.T) {
 	t.Run("outputs outside root", func(t *testing.T) {
 		opts, _ := newPublishOptions(t, nil)
 		opts.OutputsPath = "/etc/passwd"
-		writeFile(t, filepath.Join(opts.Config.Root, "bffs", "web-bff", "local.settings.json"), "{}")
+		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
+		if code := PublishBFF(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d", code)
+		}
+	})
+
+	t.Run("missing func", func(t *testing.T) {
+		opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
+		opts.LookPath = func(string) bool { return false }
+		outputs := &config.Outputs{BFF: map[string]any{"functionAppName": "bff"}}
+		if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
 		if code := PublishBFF(context.Background(), opts); code != 1 {
 			t.Fatalf("code = %d", code)
 		}
@@ -542,7 +326,7 @@ func TestPublishWebRemote(t *testing.T) {
 	t.Setenv("REMOTES_BASE_URL", "https://example.com/remotes")
 	t.Setenv("MFE_STORAGE_ACCOUNT", "stmock")
 	opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
-	opts.Config.Environment = "test" // skip storage role grants/waits
+	opts.Config.Environment = "test"
 	if code := PublishWeb(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
@@ -567,43 +351,6 @@ func TestPublishWebRemote(t *testing.T) {
 	}
 }
 
-func TestUpdateContainerApps(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
-		joined := strings.Join(cmd.Args, " ")
-		switch {
-		case strings.Contains(joined, "group show"):
-			return az.Result{Stdout: "Succeeded\n"}
-		case strings.Contains(joined, "containerapp show"):
-			return az.Result{Stdout: "app.example.com\n"}
-		case strings.Contains(joined, "acr show"):
-			return az.Result{Stdout: "acrmw.azurecr.io\n"}
-		}
-		return az.Result{}
-	})
-	writeContainer(t, opts.Config.Root, "api", `{"appRole":"api","healthPath":"/health","brunoVar":"api_url"}`)
-	writeFile(t, filepath.Join(opts.Config.Root, "bruno", "environments", "dev.yml"), "vars:\n  - name: api_url\n    value: old\n")
-	opts.UpdateApps = true
-	if code := PublishContainers(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	var updated bool
-	for _, cmd := range opts.Az.(*az.Fake).Ran() {
-		if len(cmd.Args) > 1 && cmd.Args[0] == "containerapp" && cmd.Args[1] == "update" {
-			updated = true
-			if !strings.Contains(strings.Join(cmd.Args, " "), "--image acrmw.azurecr.io/api:") {
-				t.Fatalf("args = %v", cmd.Args)
-			}
-		}
-	}
-	if !updated {
-		t.Fatal("container app not updated")
-	}
-	bruno, _ := os.ReadFile(filepath.Join(opts.Config.Root, "bruno", "environments", "dev.yml"))
-	if !strings.Contains(string(bruno), "https://app.example.com") {
-		t.Fatalf("bruno = %s", bruno)
-	}
-}
-
 func TestWaitForHealth(t *testing.T) {
 	opts, _ := newPublishOptions(t, nil)
 	opts.HTTP = fakeHTTP{code: 500}
@@ -624,97 +371,28 @@ func TestRunDispatch(t *testing.T) {
 	if code := Run(context.Background(), opts, "bogus"); code != 2 {
 		t.Fatalf("code = %d", code)
 	}
+	if code := Run(context.Background(), opts, "containers"); code != 2 {
+		t.Fatalf("containers target should be retired, got code = %d", code)
+	}
 }
 
 func TestPublishAllFlow(t *testing.T) {
 	opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
 	root := opts.Config.Root
-	writeContainer(t, root, "api", `{}`)
-	writeFile(t, filepath.Join(root, "backends", "functions", "MemoryWell.Functions.csproj"), "<Project />")
-	writeFile(t, filepath.Join(root, "bffs", "web-bff", "local.settings.json"), "{}")
+	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
+	writeFile(t, filepath.Join(root, "backends", "bff", "local.settings.json"), "{}")
 	outputs := &config.Outputs{BFF: map[string]any{"functionAppName": "bff-mw-dev"}}
 	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
 		t.Fatal(err)
 	}
 	entries := map[string]cache.Entry{}
-	cache.Record(entries, "publish:functions", cache.DirFingerprint(filepath.Join(root, "backends", "functions")), "")
-	cache.Record(entries, "publish:bff", cache.DirFingerprint(filepath.Join(root, "bffs", "web-bff")), "")
+	cache.Record(entries, "publish:functions", cache.DirFingerprint(filepath.Join(root, "backends", "workers")), "")
+	cache.Record(entries, "publish:bff", cache.DirFingerprint(filepath.Join(root, "backends", "bff")), "")
 	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PUBLISH_APPS", "web-shell")
 	if code := PublishAll(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-}
-
-func TestPublishFunctionsPrerequisiteFailures(t *testing.T) {
-	tests := []struct {
-		name    string
-		handler func(az.Command) az.Result
-	}{
-		{"group missing", func(cmd az.Command) az.Result {
-			if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
-				return az.Result{ExitCode: 1}
-			}
-			return az.Result{}
-		}},
-		{"group deleting", func(cmd az.Command) az.Result {
-			if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
-				return az.Result{Stdout: "Deleting\n"}
-			}
-			return az.Result{}
-		}},
-		{"function app missing", func(cmd az.Command) az.Result {
-			joined := strings.Join(cmd.Args, " ")
-			if strings.Contains(joined, "group show") {
-				return az.Result{Stdout: "Succeeded\n"}
-			}
-			if strings.Contains(joined, "functionapp show") {
-				return az.Result{ExitCode: 1}
-			}
-			return az.Result{}
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			opts, _ := newPublishOptions(t, tt.handler)
-			root := opts.Config.Root
-			writeFile(t, filepath.Join(root, "backends", "functions", "MemoryWell.Functions.csproj"), "<Project />")
-			writeFile(t, filepath.Join(root, "backends", "functions", "local.settings.json"), "{}")
-			if code := PublishFunctions(context.Background(), opts); code != 1 {
-				t.Fatalf("code = %d", code)
-			}
-		})
-	}
-}
-
-func TestPublishFunctionsMissingCsproj(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
-		joined := strings.Join(cmd.Args, " ")
-		if strings.Contains(joined, "group show") {
-			return az.Result{Stdout: "Succeeded\n"}
-		}
-		if strings.Contains(joined, "properties.state") {
-			return az.Result{Stdout: "Running\n"}
-		}
-		return az.Result{}
-	})
-	writeFile(t, filepath.Join(opts.Config.Root, "backends", "functions", "local.settings.json"), "{}")
-	if code := PublishFunctions(context.Background(), opts); code != 1 {
-		t.Fatalf("code = %d", code)
-	}
-}
-
-func TestPublishBFFFuncMissing(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
-	opts.LookPath = func(string) bool { return false }
-	outputs := &config.Outputs{BFF: map[string]any{"functionAppName": "bff"}}
-	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(opts.Config.Root, "bffs", "web-bff", "local.settings.json"), "{}")
-	if code := PublishBFF(context.Background(), opts); code != 1 {
 		t.Fatalf("code = %d", code)
 	}
 }
@@ -832,98 +510,11 @@ func TestEnsureStorageAccess(t *testing.T) {
 	}
 }
 
-func TestFetchDeploymentInfo(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
-		if cmd.Args[0] == "acr" {
-			return az.Result{Stdout: "acrmw.azurecr.io\n"}
-		}
-		return az.Result{}
-	})
-	if _, ok := fetchDeploymentInfo(context.Background(), opts); !ok {
-		t.Fatal("expected deployment info")
-	}
-	opts.Config.SharedACRName = "other"
-	if _, ok := fetchDeploymentInfo(context.Background(), opts); ok {
-		t.Fatal("mismatched login server should fail")
-	}
-}
-
-func TestUpdateOneAppBrunoMissing(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
-		if strings.Contains(strings.Join(cmd.Args, " "), "containerapp show") {
-			return az.Result{Stdout: "app.example.com\n"}
-		}
-		return az.Result{}
-	})
-	brunoPath := filepath.Join(opts.Config.Root, "missing.yml")
-	entry := containerEntry{Image: "api", AppRole: "api", BrunoVar: "api_url"}
-	if updateOneApp(context.Background(), opts, entry, "tag", "acrmw.azurecr.io", brunoPath) {
-		t.Fatal("missing bruno file should not report an update")
-	}
-}
-
-func TestPublishContainersAppRoleDash(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
-		if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
-			return az.Result{Stdout: "Succeeded\n"}
-		}
-		return az.Result{}
-	})
-	writeContainer(t, opts.Config.Root, "api", `{"appRole":"-"}`)
-	opts.UpdateApps = true
-	if code := PublishContainers(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	for _, cmd := range opts.Az.(*az.Fake).Ran() {
-		if len(cmd.Args) > 1 && cmd.Args[0] == "containerapp" && cmd.Args[1] == "update" {
-			t.Fatal("appRole '-' should not update a Container App")
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
 		}
 	}
-}
-
-func TestPublishFunctionsDryRunDoesNotWrite(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
-		joined := strings.Join(cmd.Args, " ")
-		switch {
-		case strings.Contains(joined, "group show"):
-			return az.Result{Stdout: "Succeeded\n"}
-		case strings.Contains(joined, "properties.state"):
-			return az.Result{Stdout: "Running\n"}
-		case strings.Contains(joined, "defaultHostName"):
-			return az.Result{Stdout: "func-mock.azurewebsites.net\n"}
-		}
-		return az.Result{}
-	})
-	root := opts.Config.Root
-	writeFile(t, filepath.Join(root, "backends", "functions", "MemoryWell.Functions.csproj"), "<Project />")
-	settings := `{"IsEncrypted":false,"Values":{"FUNCTIONS_WORKER_RUNTIME":"dotnet-isolated"}}`
-	writeFile(t, filepath.Join(root, "backends", "functions", "local.settings.json"), settings)
-	bruno := "vars:\n  - name: fns_url\n    value: original\n"
-	writeFile(t, filepath.Join(root, "bruno", "environments", "dev.yml"), bruno)
-
-	opts.Log.SetDryRun(true)
-	if code := PublishFunctions(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d", code)
-	}
-	if data, _ := os.ReadFile(filepath.Join(root, "backends", "functions", "local.settings.json")); string(data) != settings {
-		t.Fatalf("local.settings.json was modified in dry-run: %s", data)
-	}
-	if data, _ := os.ReadFile(filepath.Join(root, "bruno", "environments", "dev.yml")); string(data) != bruno {
-		t.Fatalf("bruno dev.yml was modified in dry-run: %s", data)
-	}
-}
-
-func TestBrunoSetVarExactName(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dev.yml")
-	writeFile(t, path, "vars:\n  - name: fns_url_x\n    value: keep\n  - name: fns_url\n    value: old\n")
-	if !brunoSetVar(path, "fns_url", "new") {
-		t.Fatal("variable not updated")
-	}
-	data, _ := os.ReadFile(path)
-	if !strings.Contains(string(data), "name: fns_url_x\n    value: keep") {
-		t.Fatalf("prefix entry was modified: %s", data)
-	}
-	if !strings.Contains(string(data), "name: fns_url\n    value: new") {
-		t.Fatalf("exact entry was not updated: %s", data)
-	}
+	return false
 }

@@ -1,0 +1,401 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Azure.Functions.Worker.Http;
+
+namespace MemoryWell.Bff.Functions;
+
+public static class OpenApiFunction
+{
+    [Function("openapi")]
+    public static async Task<HttpResponseData> GetOpenApi(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "openapi.json")] HttpRequestData request,
+        CancellationToken cancellationToken)
+    {
+        var response = request.CreateResponse(System.Net.HttpStatusCode.OK);
+        response.Headers.Add("Content-Type", "application/json");
+        await response.WriteStringAsync(OpenApiContract.Build(), cancellationToken);
+        return response;
+    }
+}
+
+public static class OpenApiContract
+{
+    private const string HouseholdIdField = "householdId";
+    private const string ChronicleIdField = "chronicleId";
+    private const string StringType = "string";
+    private const string NoContentDescription = "No Content";
+    private const string OptionsKey = "options";
+    private static readonly IReadOnlyList<(string Name, string[] Required)> Entities =
+    [
+        ("households", ["name"]),
+        ("chronicles", ["name", HouseholdIdField]),
+        ("contributors", ["name", HouseholdIdField]),
+        ("invites", [HouseholdIdField]),
+        ("prompts", [ChronicleIdField]),
+        ("memories", [ChronicleIdField]),
+        ("transcripts", [ChronicleIdField]),
+        ("flags", [ChronicleIdField]),
+        ("aliasHistory", [ChronicleIdField]),
+    ];
+
+    public static string Build()
+    {
+        var paths = new Dictionary<string, object>();
+        var schemas = new Dictionary<string, object>();
+        foreach (var (name, required) in Entities)
+        {
+            var schemaName = char.ToUpperInvariant(name[0]) + name[1..];
+            var routeName = ToKebabCase(name);
+            var properties = new Dictionary<string, object>
+            {
+                ["id"] = new { type = StringType },
+                ["createdAt"] = new { type = StringType, format = "date-time" },
+                ["updatedAt"] = new { type = StringType, format = "date-time" },
+                ["isDeleted"] = new { type = "boolean" },
+                ["deletedAt"] = new { type = StringType, format = "date-time", nullable = true },
+            };
+            foreach (var field in required)
+                properties.TryAdd(field, new { type = StringType });
+
+            schemas[schemaName] = new
+            {
+                type = "object",
+                properties,
+                required = required.Distinct().ToArray(),
+                additionalProperties = true,
+            };
+
+            var collectionPath = $"/api/{routeName}";
+            var itemPath = $"/api/{routeName}/{{id}}";
+            paths[collectionPath] = new Dictionary<string, object>
+            {
+                ["get"] = new
+                {
+                    parameters = ListParameters(),
+                    responses = Responses(("200", "OK")),
+                },
+                ["post"] = new
+                {
+                    requestBody = new
+                    {
+                        required = true,
+                        content = new Dictionary<string, object>
+                        {
+                            ["application/json"] = new
+                            {
+                                schema = new Dictionary<string, string>
+                                {
+                                    ["$ref"] = $"#/components/schemas/{schemaName}",
+                                },
+                            },
+                        },
+                    },
+                    responses = Responses(("201", "Created")),
+                },
+                [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+            };
+
+            var itemParameter = new[]
+            {
+                new
+                {
+                    name = "id",
+                    @in = "path",
+                    required = true,
+                    schema = new { type = StringType },
+                },
+            };
+            paths[itemPath] = new Dictionary<string, object>
+            {
+                ["get"] = new
+                {
+                    parameters = itemParameter,
+                    responses = Responses(("200", "OK"), ("404", "Not Found")),
+                },
+                ["put"] = new
+                {
+                    parameters = itemParameter,
+                    requestBody = ItemRequestBody(schemaName),
+                    responses = Responses(("200", "OK")),
+                },
+                ["patch"] = new
+                {
+                    parameters = itemParameter,
+                    requestBody = ItemRequestBody(schemaName),
+                    responses = Responses(("200", "OK")),
+                },
+                ["delete"] = new
+                {
+                    parameters = itemParameter,
+                    responses = Responses(("204", NoContentDescription)),
+                },
+                [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+            };
+        }
+
+        paths["/api/invites/claim"] = new Dictionary<string, object>
+        {
+            ["post"] = new
+            {
+                requestBody = new
+                {
+                    required = true,
+                    content = new Dictionary<string, object>
+                    {
+                        ["application/json"] = new
+                        {
+                            schema = new
+                            {
+                                type = "object",
+                                properties = new Dictionary<string, object>
+                                {
+                                    ["token"] = new { type = StringType },
+                                    ["displayAlias"] = new { type = StringType },
+                                },
+                                required = new[] { "token", "displayAlias" },
+                            },
+                        },
+                    },
+                },
+                responses = Responses(
+                    ("200", "OK"),
+                    ("400", "Bad Request"),
+                    ("401", "Unauthorized"),
+                    ("409", "Conflict"),
+                    ("410", "Gone"),
+                    ("429", "Too Many Requests")),
+            },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+        };
+
+        paths["/api/review/alias/{flagId}/apply"] = new Dictionary<string, object>
+        {
+            ["post"] = new
+            {
+                parameters = new[]
+                {
+                    new
+                    {
+                        name = "flagId",
+                        @in = "path",
+                        required = true,
+                        schema = new { type = StringType },
+                    },
+                },
+                responses = Responses(
+                    ("200", "OK"),
+                    ("400", "Bad Request"),
+                    ("401", "Unauthorized"),
+                    ("403", "Forbidden"),
+                    ("404", "Not Found"),
+                    ("409", "Conflict")),
+            },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+        };
+
+        AddAgentOperations(paths);
+
+        return JsonSerializer.Serialize(new
+        {
+            openapi = "3.0.0",
+            info = new { title = "Memorywell BFF", version = "1.0.0" },
+            paths,
+            components = new { schemas },
+        });
+    }
+
+
+    private static void AddAgentOperations(Dictionary<string, object> paths)
+    {
+        paths["/api/health"] = new Dictionary<string, object>
+        {
+            ["get"] = new { responses = Responses(("200", "OK")) },
+        };
+        paths["/api/ready"] = new Dictionary<string, object>
+        {
+            ["get"] = new { responses = Responses(("200", "OK")) },
+        };
+        paths["/api/prompts/generate"] = new Dictionary<string, object>
+        {
+            ["post"] = new
+            {
+                requestBody = new
+                {
+                    required = true,
+                    content = new Dictionary<string, object>
+                    {
+                        ["application/json"] = new
+                        {
+                            schema = new
+                            {
+                                type = "object",
+                                properties = new Dictionary<string, object>
+                                {
+                                    ["chronicle_id"] = new { type = StringType },
+                                    ["contributor_id"] = new { type = StringType },
+                                    ["alias"] = new { type = StringType },
+                                    ["persona"] = new { type = StringType },
+                                    ["mode"] = new { type = StringType },
+                                    ["memories"] = new { type = "array", items = new { type = StringType } },
+                                    ["new_memory"] = new { type = StringType },
+                                    ["household_id"] = new { type = StringType },
+                                },
+                                required = new[] { "chronicle_id", "contributor_id", "alias" },
+                            },
+                        },
+                    },
+                },
+                responses = Responses(
+                    ("200", "OK"),
+                    ("400", "Bad Request"),
+                    ("401", "Unauthorized"),
+                    ("403", "Forbidden"),
+                    ("422", "Unprocessable Entity"),
+                    ("429", "Too Many Requests")),
+            },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+        };
+        paths["/api/uploads"] = new Dictionary<string, object>
+        {
+            ["post"] = new
+            {
+                requestBody = new
+                {
+                    required = true,
+                    content = new Dictionary<string, object>
+                    {
+                        ["multipart/form-data"] = new
+                        {
+                            schema = new
+                            {
+                                type = "object",
+                                properties = new Dictionary<string, object>
+                                {
+                                    ["file"] = new { type = StringType, format = "binary" },
+                                    ["memory_id"] = new { type = StringType },
+                                    ["chronicle_id"] = new { type = StringType },
+                                    ["contributor_id"] = new { type = StringType },
+                                },
+                                required = new[] { "file" },
+                            },
+                        },
+                    },
+                },
+                responses = Responses(
+                    ("200", "OK"),
+                    ("401", "Unauthorized"),
+                    ("403", "Forbidden"),
+                    ("422", "Unprocessable Entity")),
+            },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+        };
+        AddLegacyMemoryOperations(paths);
+    }
+
+    private static void AddLegacyMemoryOperations(Dictionary<string, object> paths)
+    {
+        paths["/api/memories/record"] = new Dictionary<string, object>
+        {
+            ["post"] = new
+            {
+                requestBody = new
+                {
+                    required = true,
+                    content = new Dictionary<string, object>
+                    {
+                        ["application/json"] = new
+                        {
+                            schema = new
+                            {
+                                type = "object",
+                                properties = new Dictionary<string, object>
+                                {
+                                    ["chronicle_id"] = new { type = StringType },
+                                    ["contributor_id"] = new { type = StringType },
+                                    ["alias"] = new { type = StringType },
+                                    ["text"] = new { type = StringType },
+                                    ["is_private"] = new { type = "boolean" },
+                                },
+                                required = new[] { "chronicle_id", "contributor_id", "alias", "text" },
+                            },
+                        },
+                    },
+                },
+                responses = Responses(
+                    ("200", "OK"),
+                    ("401", "Unauthorized"),
+                    ("403", "Forbidden"),
+                    ("422", "Unprocessable Entity")),
+            },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+        };
+        paths["/api/memories/chronicle/{chronicleId}"] = new Dictionary<string, object>
+        {
+            ["get"] = new
+            {
+                parameters = new[]
+                {
+                    new
+                    {
+                        name = "chronicleId",
+                        @in = "path",
+                        required = true,
+                        schema = new { type = StringType },
+                    },
+                },
+                responses = Responses(("200", "OK"), ("403", "Forbidden")),
+            },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+        };
+    }
+
+    private static string ToKebabCase(string value)
+    {
+        var builder = new StringBuilder();
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsUpper(c) && i > 0)
+                builder.Append('-');
+            builder.Append(char.ToLowerInvariant(c));
+        }
+        return builder.ToString();
+    }
+
+    private static object[] ListParameters() =>
+    [
+        QueryParameter(HouseholdIdField),
+        QueryParameter(ChronicleIdField),
+        QueryParameter("contributorId"),
+        QueryParameter("includeDeleted"),
+        QueryParameter("limit"),
+        QueryParameter("offset"),
+        QueryParameter("since"),
+    ];
+
+    private static object QueryParameter(string name) =>
+        new { name, @in = "query", schema = new { type = StringType } };
+
+    private static object ItemRequestBody(string schemaName) =>
+        new
+        {
+            required = true,
+            content = new Dictionary<string, object>
+            {
+                ["application/json"] = new
+                {
+                    schema = new Dictionary<string, string>
+                    {
+                        ["$ref"] = $"#/components/schemas/{schemaName}",
+                    },
+                },
+            },
+        };
+
+    private static Dictionary<string, object> Responses(params (string Code, string Description)[] responses) =>
+        responses.ToDictionary(
+            response => response.Code,
+            response => (object)new { description = response.Description },
+            StringComparer.Ordinal);
+}

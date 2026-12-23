@@ -7,4 +7,3 @@ param budgetContactEmails = []
 param budgetContactRoles = []
 param budgetThresholds = [50, 80, 100]
 param budgetForecastThresholds = [100]
-param deployAcr = readEnvironmentVariable('DEPLOY_ACR', 'false') == 'true'

@@ -14,12 +14,12 @@ import (
 func PublishFunctions(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("publish-functions")
-	fingerprint := cache.DirFingerprint(filepath.Join(opts.Config.Root, "backends", "functions"))
+	fingerprint := cache.DirFingerprint(filepath.Join(opts.Config.Root, "backends", "workers"))
 	if opts.shouldSkip("publish:functions", fingerprint) {
 		opts.Log.Success("Skipping publish-functions: code unchanged [cache-hit].")
 		return 0
 	}
-	ensureDotnetRuntime(opts, filepath.Join(opts.Config.Root, "backends", "functions"))
+	ensureDotnetRuntime(opts, filepath.Join(opts.Config.Root, "backends", "workers"))
 	if !opts.LookPath("func") {
 		opts.Log.Error("Azure Functions Core Tools (func) not found.")
 		opts.Log.Error("Install it with: npm install -g azure-functions-core-tools@4 --unsafe-perm")
@@ -31,7 +31,7 @@ func PublishFunctions(ctx context.Context, opts Options) int {
 		return rc
 	}
 
-	csproj := filepath.Join(opts.Config.Root, "backends", "functions", "MemoryWell.Functions.csproj")
+	csproj := filepath.Join(opts.Config.Root, "backends", "workers", "MemoryWell.Workers.csproj")
 	if !fileExists(csproj) {
 		opts.Log.Error("Missing " + csproj)
 		return 1
@@ -94,7 +94,7 @@ func publishFunctionCode(ctx context.Context, opts Options) int {
 	_ = opts.Log.Action("Publishing .NET isolated Functions to "+opts.Config.FunctionAppName+"...", func() error {
 		rc = opts.Az.Run(ctx, az.Cmd(
 			"func", "azure", "functionapp", "publish", opts.Config.FunctionAppName, "--dotnet-version", "10.0",
-		).WithDir(filepath.Join(opts.Config.Root, "backends", "functions"))).ExitCode
+		).WithDir(filepath.Join(opts.Config.Root, "backends", "workers"))).ExitCode
 		return nil
 	})
 	return rc

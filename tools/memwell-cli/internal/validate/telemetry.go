@@ -33,11 +33,6 @@ type appSetting struct {
 	Value string `json:"value"`
 }
 
-type containerEnv struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
 type AppInsightsProbe struct{ opts telemetryProbeOptions }
 
 func (p AppInsightsProbe) Run(ctx context.Context) (int, int) {
@@ -89,25 +84,7 @@ func (p AppTelemetryConfigProbe) Run(ctx context.Context) (int, int) {
 }
 
 func (p AppTelemetryConfigProbe) readSettings(ctx context.Context) (map[string]string, bool, string) {
-	if p.kind == "containerapp" {
-		return p.readContainerSettings(ctx)
-	}
 	return p.readFunctionSettings(ctx)
-}
-
-func (p AppTelemetryConfigProbe) readContainerSettings(ctx context.Context) (map[string]string, bool, string) {
-	result := p.opts.Az.Capture(ctx, az.AZ(
-		"containerapp", "show", "--name", p.appName, flagResourceGroup, p.opts.Config.RGName,
-		flagQuery, "properties.template.containers[0].env", "-o", "json",
-	), false)
-	if result.ExitCode != 0 {
-		return nil, true, ""
-	}
-	var env []containerEnv
-	if err := json.Unmarshal([]byte(result.Stdout), &env); err != nil {
-		return nil, false, p.label() + ": could not parse container app telemetry settings."
-	}
-	return envSettings(env), false, ""
 }
 
 func (p AppTelemetryConfigProbe) readFunctionSettings(ctx context.Context) (map[string]string, bool, string) {
@@ -128,14 +105,6 @@ func (p AppTelemetryConfigProbe) readFunctionSettings(ctx context.Context) (map[
 		settings[entry.Name] = entry.Value
 	}
 	return settings, false, ""
-}
-
-func envSettings(env []containerEnv) map[string]string {
-	settings := map[string]string{}
-	for _, entry := range env {
-		settings[entry.Name] = entry.Value
-	}
-	return settings
 }
 
 func (p AppTelemetryConfigProbe) validateSettings(settings map[string]string) (int, int) {
@@ -165,8 +134,6 @@ func (p AppTelemetryConfigProbe) validateSettings(settings map[string]string) (i
 
 func (p AppTelemetryConfigProbe) label() string {
 	switch p.kind {
-	case "containerapp":
-		return "API telemetry"
 	case "bff":
 		return "BFF telemetry"
 	default:
@@ -271,12 +238,6 @@ func telemetryProbes(opts Options, outputs *config.Outputs) []Probe {
 			kind:    "bff",
 			appName: outputs.GetString("bff.functionAppName"),
 			service: "memorywell-bff",
-		},
-		AppTelemetryConfigProbe{
-			opts:    probeOpts,
-			kind:    "containerapp",
-			appName: outputs.GetString("containerapp.appName"),
-			service: "memorywell-api",
 		},
 		TelemetryIngestionProbe{opts: probeOpts},
 	}

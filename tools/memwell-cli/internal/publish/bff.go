@@ -13,12 +13,12 @@ import (
 func PublishBFF(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("publish-bff")
-	fingerprint := cache.DirFingerprint(filepath.Join(opts.Config.Root, "bffs", webBffDir))
+	fingerprint := cache.DirFingerprint(filepath.Join(opts.Config.Root, "backends", "bff"))
 	if opts.shouldSkip("publish:bff", fingerprint) {
 		opts.Log.Success("Skipping publish-bff: code unchanged [cache-hit].")
 		return 0
 	}
-	ensureDotnetRuntime(opts, filepath.Join(opts.Config.Root, "bffs", webBffDir))
+	ensureDotnetRuntime(opts, filepath.Join(opts.Config.Root, "backends", "bff"))
 
 	outputsPath, ok := resolveOutputsPath(opts)
 	if !ok {
@@ -41,7 +41,7 @@ func PublishBFF(ctx context.Context, opts Options) int {
 	_ = opts.Log.Action("Publishing .NET isolated BFF to "+bffAppName+"...", func() error {
 		rc = opts.Az.Run(ctx, az.Cmd(
 			"func", "azure", "functionapp", "publish", bffAppName, "--dotnet-version", "10.0",
-		).WithDir(filepath.Join(opts.Config.Root, "bffs", webBffDir))).ExitCode
+		).WithDir(filepath.Join(opts.Config.Root, "backends", "bff"))).ExitCode
 		return nil
 	})
 	if rc != 0 {

@@ -220,7 +220,6 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 		Log:               rc.Logger,
 		Az:                rc.Az,
 		Sub:               deploy.New(rc.Az, rc.Logger),
-		Stdin:             rc.Stdin,
 		PurgeVault:        *purgeVault,
 		Shared:            *shared,
 		Yes:               rc.Yes,
@@ -262,26 +261,12 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, int) {
 	return positional, -1
 }
 
-type stringList []string
-
-func (s *stringList) String() string { return strings.Join(*s, ",") }
-
-func (s *stringList) Set(value string) error {
-	*s = append(*s, value)
-	return nil
-}
-
 func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if len(args) == 0 && deploy.IsTTY(rc.Stdin) {
 		args = publishMenu(rc)
 	}
 	fs := flag.NewFlagSet("publish", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
-	tag := fs.String("tag", "latest", "image tag")
-	updateApps := fs.Bool("update-apps", false, "update Container Apps after pushing images")
-	var only stringList
-	fs.Var(&only, "only", "limit to a container name or image (repeatable)")
-	listOnly := fs.Bool("list", false, "list discovered containers")
 	outputs := fs.String("outputs", "", "alternate outputs file")
 	ignoreCache := fs.Bool("ignore-cache", false, "ignore cached publish results")
 	fs.BoolVar(ignoreCache, "no-cache", false, "ignore cached publish results")
@@ -309,11 +294,6 @@ func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
 		Config:      rc.Config,
 		Log:         rc.Logger,
 		Az:          rc.Az,
-		Stdin:       rc.Stdin,
-		Tag:         *tag,
-		UpdateApps:  *updateApps,
-		Only:        only,
-		ListOnly:    *listOnly,
 		OutputsPath: *outputs,
 		IgnoreCache: *ignoreCache,
 	}, target)
@@ -321,21 +301,18 @@ func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
 
 func publishMenu(rc *RunContext) []string {
 	fmt.Fprintln(rc.Stderr, "What would you like to publish?")
-	fmt.Fprintln(rc.Stderr, "  1) all - containers, functions, bff, web")
-	fmt.Fprintln(rc.Stderr, "  2) containers")
-	fmt.Fprintln(rc.Stderr, "  3) functions")
-	fmt.Fprintln(rc.Stderr, "  4) bff")
-	fmt.Fprintln(rc.Stderr, "  5) web")
+	fmt.Fprintln(rc.Stderr, "  1) all - workers, bff, web")
+	fmt.Fprintln(rc.Stderr, "  2) functions")
+	fmt.Fprintln(rc.Stderr, "  3) bff")
+	fmt.Fprintln(rc.Stderr, "  4) web")
 	fmt.Fprint(rc.Stderr, "Choice [1]: ")
 	line, _ := bufio.NewReader(rc.Stdin).ReadString('\n')
 	switch strings.TrimSpace(line) {
-	case "2", "containers":
-		return []string{"containers"}
-	case "3", "functions":
+	case "2", "functions", "workers":
 		return []string{"functions"}
-	case "4", "bff":
+	case "3", "bff":
 		return []string{"bff"}
-	case "5", "web":
+	case "4", "web":
 		return []string{"web"}
 	default:
 		return []string{"all"}
@@ -510,7 +487,7 @@ Commands:
   generate-env    Generate .env from .env.example
   validate        Compile Bicep or probe resources/telemetry (bicep|resources|telemetry)
   teardown        Delete the environment resource group (--purge-vault, --shared)
-  publish         Publish artifacts (all|containers|functions|bff|web)
+  publish         Publish artifacts (all|functions|bff|web)
   workspace-release publish  Create tags and GitHub Releases after merge
   workspace-release pr-body  Render the release PR description from a commit range
   seed            Seed Cosmos DB and PostgreSQL with sample data
@@ -527,13 +504,6 @@ Commands:
 }
 
 type publishAdapter struct{ opts publish.Options }
-
-func (p publishAdapter) Containers(ctx context.Context, tag string, updateApps bool) int {
-	opts := p.opts
-	opts.Tag = tag
-	opts.UpdateApps = updateApps
-	return publish.PublishContainers(ctx, opts)
-}
 
 func (p publishAdapter) Functions(ctx context.Context, ignoreCache bool) int {
 	opts := p.opts
@@ -563,8 +533,8 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.SetOutput(rc.Stderr)
 	action := fs.String("action", "create", "create or what-if")
 	bicepOnly := fs.Bool("bicep-only", false, "submit Bicep only")
-	deploymentMode := fs.String("deployment-mode", "all", "all, container-apps or databases")
-	only := fs.String("only", "", "foundation, databases, functions, eventgrid or containerapp")
+	deploymentMode := fs.String("deployment-mode", "all", "all or databases")
+	only := fs.String("only", "", "foundation, databases, functions or eventgrid")
 	ignoreCache := fs.Bool("ignore-cache", false, ignoreCacheUsage)
 	fs.BoolVar(ignoreCache, "no-cache", false, ignoreCacheUsage)
 	fs.BoolVar(ignoreCache, "skip-cache", false, ignoreCacheUsage)
@@ -598,7 +568,7 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 
 	sub := deploy.New(rc.Az, rc.Logger)
 	publishOpts := publish.Options{
-		Config: rc.Config, Log: rc.Logger, Az: rc.Az, Stdin: rc.Stdin,
+		Config: rc.Config, Log: rc.Logger, Az: rc.Az,
 		IgnoreCache: *ignoreCache,
 	}
 	checkOpts := check.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az, Sub: sub}

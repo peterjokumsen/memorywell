@@ -11,14 +11,13 @@ import (
 // Outputs is the typed schema of .provision-outputs.json. Units are kept as
 // maps so unknown values written by Bicep are preserved on round-trip.
 type Outputs struct {
-	Foundation   map[string]any `json:"foundation,omitempty"`
-	Databases    map[string]any `json:"databases,omitempty"`
-	Functions    map[string]any `json:"functions,omitempty"`
-	BFF          map[string]any `json:"bff,omitempty"`
-	ContainerApp map[string]any `json:"containerapp,omitempty"`
-	EventGrid    map[string]any `json:"eventgrid,omitempty"`
-	Shared       map[string]any `json:"shared,omitempty"`
-	Storage      map[string]any `json:"storage,omitempty"`
+	Foundation map[string]any `json:"foundation,omitempty"`
+	Databases  map[string]any `json:"databases,omitempty"`
+	Functions  map[string]any `json:"functions,omitempty"`
+	BFF        map[string]any `json:"bff,omitempty"`
+	EventGrid  map[string]any `json:"eventgrid,omitempty"`
+	Shared     map[string]any `json:"shared,omitempty"`
+	Storage    map[string]any `json:"storage,omitempty"`
 }
 
 // LoadOutputs reads path. A missing file yields empty outputs; malformed JSON
@@ -59,8 +58,6 @@ func (o *Outputs) Unit(name string) map[string]any {
 		return o.Functions
 	case "bff":
 		return o.BFF
-	case "containerapp":
-		return o.ContainerApp
 	case "eventgrid":
 		return o.EventGrid
 	case "shared":
@@ -83,8 +80,6 @@ func (o *Outputs) SetUnit(name string, values map[string]any) {
 		o.Functions = values
 	case "bff":
 		o.BFF = values
-	case "containerapp":
-		o.ContainerApp = values
 	case "eventgrid":
 		o.EventGrid = values
 	case "shared":
@@ -127,7 +122,6 @@ func (o *Outputs) unitDocument() map[string]any {
 		{"databases", o.Databases},
 		{"functions", o.Functions},
 		{"bff", o.BFF},
-		{"containerapp", o.ContainerApp},
 		{"eventgrid", o.EventGrid},
 		{"shared", o.Shared},
 		{"storage", o.Storage},

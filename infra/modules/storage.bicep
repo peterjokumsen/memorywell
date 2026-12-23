@@ -13,7 +13,7 @@ param derivedColdAfterDays int = 180
 param tempUploadsRetentionDays int = 7
 
 // Direct Event Grid -> Storage Queue delivery queues. Keep names identical to
-// infra/modules/eventgrid.bicep and backends/functions queue triggers.
+// infra/modules/eventgrid.bicep and backends/workers queue triggers.
 var messagingQueues = [
   'cadence'
   'transcription'

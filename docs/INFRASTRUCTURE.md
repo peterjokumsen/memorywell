@@ -10,9 +10,8 @@ Azure resource definitions live in the subscription-scoped Bicep files under
 - `infra/foundation.bicep` — environment identity, VNet/subnets/private DNS,
   storage, and monitoring foundation
 - `infra/databases.bicep` — Key Vault, Cosmos DB, and PostgreSQL
-- `infra/functions.bicep` — background Functions and the web BFF (keyless Flex Consumption)
+- `infra/functions.bicep` — background Workers, web BFF and Static Web App (keyless Flex Consumption + SWA Standard)
 - `infra/eventgrid.bicep` — Event Grid Basic domain, direct Storage Queue subscriptions, DLQ/poison alerts
-- `infra/containerapp.bicep` — Container Apps environment/API and Static Web App
 
 Reusable resource definitions are in `infra/modules/`. The deployment commands
 create the environment resource group before deploying templates that declare
@@ -21,13 +20,13 @@ it as an existing group.
 ## Private networking topology
 
 `infra/modules/network.bicep` (deployed by `foundation.bicep`) creates one VNet
-per environment with parameterized address prefixes and three subnets:
+per environment with parameterized address prefixes and three active subnets:
 
-- `snet-containerapps` (`/23`, delegated to `Microsoft.App/environments`) for
-  the Container Apps environment.
 - `snet-private-endpoints` (`/24`) for private endpoints.
 - `snet-functions` and `snet-bff-functions` (`/24` each, delegated to
-  `Microsoft.Web/serverFarms`) for the core Functions and BFF VNet integration.
+  `Microsoft.Web/serverFarms`) for the Workers and BFF VNet integration.
+- The retired `snet-containerapps` subnet is no longer provisioned by the
+  template; an existing live subnet remains until owner-approved retirement.
 
 Private DNS zones are created only for enabled private endpoints:
 
@@ -55,9 +54,8 @@ Private DNS zones are created only for enabled private endpoints:
   also requires `ENABLE_POSTGRES=true`; Key Vault DNS follows
   `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`. No Service Bus private endpoint or DNS
   zone is provisioned by default.
-- The Container Apps environment uses the infrastructure subnet; the API and
-  both Function Apps use their delegated subnets for outbound private endpoint
-  resolution.
+- The Workers and BFF Function Apps use their delegated subnets for outbound
+  private endpoint resolution.
 
 ### Private network cost notes
 
@@ -86,8 +84,8 @@ validation checks.
 2. Run `./tools/shims/provision all` for the shared and environment resources.
    Foundation outputs include the VNet/subnet and private DNS zone IDs, the
    StorageV2 account and the Storage Queue route names. The environment-only
-   entry point is `./tools/shims/provision env` when the shared ACR already
-   exists.
+   entry point is `./tools/shims/provision env` when shared resources already
+   exist.
 3. Use `--action what-if` to preview Bicep deployments without publishing code
    or container images. Dependent environment templates use
    `.provision-outputs.json`, so a full what-if cascade requires outputs from a
@@ -105,17 +103,16 @@ and whose resource group still exists, printing `[cache-hit]`. Use
 `--action what-if` and `--bicep-only`.
 
 `./tools/shims/memwell provision env` provisions the foundation, databases,
-Event Grid, Functions/BFF and Container Apps/SWA layers in that order so
-publisher endpoints and queue subscriptions exist before Function/API
-publication, and publishes the containers, Functions, BFF and web projects on
-a normal create run. `./tools/shims/memwell provision` first provisions
-the shared ACR, builds the manifest-declared API image with a unique tag, and
-passes that image to the environment deployment. When running `provision env`
-directly, set `IMAGE` to a previously published image to avoid the template's
-sample-image default. Deployment modes are `all`, `container-apps`, and
-`databases`; the container-apps mode expects existing database outputs.
+Event Grid and Functions/BFF/SWA layers in that order so publisher endpoints
+and queue subscriptions exist before publication, and publishes the Workers,
+BFF and web projects on a normal create run. `./tools/shims/memwell provision`
+first provisions shared resources (shared resource group and budget; no
+runtime registry) and then the environment. Deployment modes are `all` and
+`databases`. No Docker build, GHCR/ACR token or API container image is
+required.
 
-The background Functions app and BFF run on the .NET 10 isolated worker.
+The background Workers app and BFF run on the .NET 10 isolated worker from
+`backends/workers` and `backends/bff`; shared logic lives in `backends/core`.
 Their Flex Consumption runtime is declared as `dotnet-isolated` in the
 corresponding Bicep modules; `./tools/shims/memwell publish functions` and
 `./tools/shims/memwell publish bff` publish the matching .NET projects.
@@ -183,17 +180,11 @@ status.
 
 ## Cost guardrails and idle cost
 
-- The shared ACR (`acr<base>`, Basic SKU) carries a flat ~$5/month fee even
-  with no environment deployed. It is **optional and not provisioned by
-  default** (`deployAcr` param on `shared.bicep`/`shared.bicepparam` default
-  `false`; GHCR is the default registry; shared provisioning passes
-  `DEPLOY_ACR=false` unless explicit `REGISTRY=acr` rollback is selected) and
-  teardownable via `teardown --shared`, so an idle (no-environment) state can
-  incur zero ACR cost. `publish containers` defaults to `REGISTRY=ghcr`
-  (`ghcr.io/<owner>/<image>`) with Key Vault-backed pull credentials; explicit
-  `REGISTRY=acr` preserves ACR publish/pull compatibility. See
-  [`HOSTING.md`](HOSTING.md) for auth, hygiene, rollback and owner-approved
-  retirement of existing ACR resources.
+- Runtime container registries/ACR are no longer provisioned or required by
+  product provisioning/publish paths. Existing live ACR resources in
+  `rg-<base>-shared` are not deleted by template omission and remain until
+  owner-approved retirement; see [`HOSTING.md`](HOSTING.md) and ADR 0006.
+  The shared resource group, budget alerts and other safeguards remain.
 - Postgres Flexible Server (B1ms) is retained for the built-in pooler. New
   defaults provision no Service Bus namespace (direct Event Grid → Storage
   Queue delivery replaces the Standard base fee); existing live namespaces are
@@ -201,8 +192,9 @@ status.
   StorageV2/LRS rather than adding a dedicated messaging service.
 - SWA stays on the Standard SKU because bringing your own Functions requires
   Standard.
-- Expected idle cost when no environment is deployed: **$0** (with ACR
-  removed/teardown and no always-on resources); with ACR retained, ~$5/month.
+- Expected idle cost when no environment is deployed: **$0** compute with no
+  always-on resources; a retained legacy ACR may still incur its historical
+  fixed fee until owner-approved retirement.
 - Budget notifications are wired via `infra/modules/budget.bicep` with
   configurable `budgetAmount`, `budgetContactEmails`, `budgetContactRoles`,
   `budgetThresholds` (default 50/80/100%) and `budgetForecastThresholds`

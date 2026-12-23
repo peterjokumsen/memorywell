@@ -211,9 +211,6 @@ func (d *Deployment) FetchExistingOutputs(ctx context.Context, deploymentName, q
 // FetchOutputs polls a deployment until every expected TSV field is present.
 func (d *Deployment) FetchOutputs(ctx context.Context, deploymentName, query string, expectedFields int) (string, error) {
 	if d.Log.DryRun() {
-		if strings.Contains(query, "registryName") || strings.Contains(query, "loginServer") {
-			return "acrmemwell\tacrmemwell.azurecr.io", nil
-		}
 		fields := make([]string, expectedFields)
 		for i := range fields {
 			fields[i] = "mock"

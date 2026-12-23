@@ -1,0 +1,659 @@
+using System.Globalization;
+using MemoryWell.Core.Invites;
+using MemoryWell.Core.Persistence;
+using MemoryWell.Core.Security;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace MemoryWell.Bff.Services;
+
+public sealed class BffCrudService
+{
+    private const string CreatedAtField = "createdAt";
+    private const string HouseholdIdField = "householdId";
+    private const string ChronicleIdField = "chronicleId";
+    private const string ContributorIdField = "contributorId";
+    private const string MemoriesEntity = "memories";
+    private const string InvitesEntity = "invites";
+    private const string IsPrivateField = "isPrivate";
+    private const string IsPrivateSnakeField = "is_private";
+    private const string ExpiresAtField = "expiresAt";
+    private const string DisplayAliasField = "displayAlias";
+    private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, ContributorIdField];
+    private static readonly HashSet<string> InviteProfiles = new(StringComparer.Ordinal)
+    {
+        InviteToken.TokenHashField,
+        "codeHash",
+        "code",
+        "token",
+        "claimedAt",
+        "claimedBy",
+        ContributorIdField,
+        "updatedAt",
+    };
+    private readonly IBffCosmosStore store;
+    private readonly BffAuthorizationService authorization;
+    private readonly IMemoryWriter? memoryWriter;
+
+    internal IBffCosmosStore Store => store;
+
+    public BffCrudService(
+        IBffCosmosStore store,
+        BffAuthorizationService? authorization = null,
+        IMemoryWriter? memoryWriter = null)
+    {
+        this.store = store;
+        this.authorization = authorization ?? new BffAuthorizationService(store);
+        this.memoryWriter = memoryWriter;
+    }
+
+    public async Task<BffResult> CollectionAsync(
+        AuthenticatedPrincipal? principal,
+        string entityName,
+        string method,
+        IReadOnlyDictionary<string, string> query,
+        JObject? body,
+        CancellationToken cancellationToken)
+    {
+        if (method == "OPTIONS")
+            return new BffResult(204);
+        if (!store.IsConfigured)
+            return BffResult.Text(503, "Cosmos not configured");
+        if (principal is null)
+            return BffResult.Text(401, "Unauthorized");
+
+        var entity = BffEntities.Get(entityName);
+        query.TryGetValue(HouseholdIdField, out var householdId);
+        query.TryGetValue(ChronicleIdField, out var chronicleId);
+        if (chronicleId is not null && !principal.CanAccessChronicle(chronicleId))
+            return BffResult.Text(403, "Forbidden");
+        var authorizationHousehold = householdId;
+        if (string.IsNullOrWhiteSpace(authorizationHousehold) && !string.IsNullOrWhiteSpace(chronicleId))
+        {
+            var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
+            authorizationHousehold = chronicle?[HouseholdIdField]?.Value<string>();
+        }
+
+        if (method == "GET")
+            return await GetCollectionAsync(principal, entity, query, authorizationHousehold, cancellationToken);
+
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entityName,
+            method,
+            authorizationHousehold,
+            body,
+            cancellationToken);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
+
+        if (entityName == MemoriesEntity && method == "POST" && memoryWriter is not null)
+            return await CreateMemoryAsync(principal, body, decision.Role, cancellationToken);
+
+        var validation = ValidateRequiredFields(entity, body);
+        if (validation is not null)
+            return validation;
+
+        if (entityName == InvitesEntity && method == "POST")
+            return await CreateInviteAsync(principal, body, cancellationToken);
+
+        var created = BuildCreatedDocument(entity, body);
+        await store.UpsertAsync(entityName, created, cancellationToken);
+        return BffResult.Json(201, created.ToString());
+    }
+
+    private async Task<BffResult> CreateInviteAsync(
+        AuthenticatedPrincipal principal,
+        JObject? body,
+        CancellationToken cancellationToken)
+    {
+        body ??= new JObject();
+        var roleRaw = body["role"]?.Type == JTokenType.String
+            ? body["role"]!.Value<string>()
+            : null;
+        var role = string.IsNullOrWhiteSpace(roleRaw)
+            ? MemoryWellRole.FullContributor
+            : MemoryWellRoleExtensions.Parse(roleRaw);
+        if (role is null)
+            return BffResult.Text(400, "Invalid role");
+
+        var expiresRaw = body[ExpiresAtField]?.Type == JTokenType.String
+            ? body[ExpiresAtField]!.Value<string>()
+            : null;
+        if (!InviteToken.TryResolveExpiry(expiresRaw, DateTimeOffset.UtcNow, out _, out var expiresAt))
+            return BffResult.Text(400, "Invalid expiresAt");
+
+        var created = new JObject
+        {
+            ["id"] = Guid.NewGuid().ToString(),
+            [CreatedAtField] = UtcNowString(),
+            [HouseholdIdField] = body[HouseholdIdField]?.DeepClone(),
+            ["status"] = "pending",
+            ["role"] = role.Value.ToDisplayName(),
+            [ExpiresAtField] = expiresAt,
+            ["createdBy"] = principal.UserId,
+        };
+        foreach (var pair in body.Properties().Where(pair =>
+            pair.Name is not ("id" or CreatedAtField or HouseholdIdField or "status" or "role" or ExpiresAtField or "createdBy")
+            && !InviteProfiles.Contains(pair.Name)))
+        {
+            created[pair.Name] = pair.Value?.DeepClone();
+        }
+        if (created["canonicalRelation"]?.Type == JTokenType.String)
+        {
+            created["canonicalRelation"] =
+                created["canonicalRelation"]!.Value<string>()?.Trim() ?? "";
+        }
+        if (created[DisplayAliasField]?.Type == JTokenType.String)
+        {
+            var displayAlias = created[DisplayAliasField]!.Value<string>()?.Trim();
+            if (string.IsNullOrWhiteSpace(displayAlias))
+                created.Remove(DisplayAliasField);
+            else
+                created[DisplayAliasField] = displayAlias;
+        }
+        var token = InviteToken.Generate();
+        created[InviteToken.TokenHashField] = InviteToken.Hash(token);
+        await store.UpsertAsync(InvitesEntity, created, cancellationToken);
+        var response = SanitizeInviteDocument(created);
+        response["token"] = token;
+        return BffResult.Json(201, response.ToString());
+    }
+
+    private static JObject SanitizeInviteDocument(JObject document)
+    {
+        var sanitized = (JObject)document.DeepClone();
+        sanitized.Remove(InviteToken.TokenHashField);
+        sanitized.Remove("codeHash");
+        sanitized.Remove("code");
+        sanitized.Remove("token");
+        return sanitized;
+    }
+
+    private async Task<BffResult> CreateMemoryAsync(
+        AuthenticatedPrincipal principal,
+        JObject? body,
+        MemoryWellRole? role,
+        CancellationToken cancellationToken)
+    {
+        body ??= new JObject();
+        var isPrivate = ReadBool(body, IsPrivateField) ?? ReadBool(body, IsPrivateSnakeField) ?? false;
+        if (isPrivate && role != MemoryWellRole.Owner)
+            return BffResult.Text(403, "Forbidden");
+        var chronicleId = ReadString(body, "chronicleId") ?? ReadString(body, "chronicle_id");
+        if (string.IsNullOrWhiteSpace(chronicleId))
+            return BffResult.Text(400, "Missing chronicleId");
+
+        var householdId = ReadString(body, "householdId") ?? ReadString(body, "household_id");
+        if (string.IsNullOrWhiteSpace(householdId))
+        {
+            var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
+            householdId = chronicle?[HouseholdIdField]?.Value<string>();
+        }
+
+        var contributorId = ReadString(body, ContributorIdField)
+            ?? ReadString(body, "contributor_id")
+            ?? principal.UserId;
+        var alias = ReadString(body, "alias")
+            ?? ReadString(body, "authorAlias")
+            ?? ReadString(body, "aliasAtWriteTime")
+            ?? "";
+        var text = ReadString(body, "text") ?? ReadString(body, "body") ?? "";
+        var saved = await memoryWriter!.ProcessAsync(
+            new MemoryWriteRequest(
+                chronicleId,
+                contributorId,
+                alias,
+                text,
+                HouseholdId: householdId,
+                Date: ReadString(body, "date"),
+                Topic: ReadString(body, "topic"),
+                Milestone: ReadString(body, "milestone") ?? ReadString(body, "milestoneChapter"),
+                AliasChangeRequested: body["aliasChangeRequested"]?.Value<bool>() ?? false,
+                RequestedAlias: ReadString(body, "requestedAlias"),
+                AuthorName: ReadString(body, "authorName"),
+                AuthorRelation: ReadString(body, "authorRelation"),
+                PromptId: ReadString(body, "promptId"),
+                ParentMemoryId: ReadString(body, "parentMemoryId"),
+                TurnCount: body["turnCount"]?.Value<int>() ?? 0,
+                ConversationId: ReadString(body, "conversationId"),
+                IsPrivate: isPrivate),
+            cancellationToken);
+        return BffResult.Json(201, JObject.FromObject(saved).ToString());
+    }
+
+    private static string? ReadString(JObject body, string property) =>
+        body[property]?.Type == JTokenType.String ? body[property]!.Value<string>() : null;
+
+    private static bool? ReadBool(JObject body, string property) =>
+        body[property]?.Type == JTokenType.Boolean ? body[property]!.Value<bool>() : null;
+
+    private async Task<BffResult> GetCollectionAsync(
+        AuthenticatedPrincipal principal,
+        EntityDefinition entity,
+        IReadOnlyDictionary<string, string> query,
+        string? householdId,
+        CancellationToken cancellationToken)
+    {
+        query.TryGetValue(ChronicleIdField, out var scopedChronicleId);
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entity.Name,
+            "GET",
+            householdId,
+            null,
+            cancellationToken,
+            scopedChronicleId);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
+
+        var filters = FilterFields
+            .Where(field => query.TryGetValue(field, out var value) && !string.IsNullOrEmpty(value))
+            .ToDictionary(field => field, field => query[field]);
+        IReadOnlyList<JObject> documents;
+        if (entity.Name == MemoriesEntity && !string.IsNullOrWhiteSpace(householdId))
+        {
+            documents = await ListHouseholdMemoriesAsync(householdId, query, cancellationToken);
+        }
+        else
+        {
+            documents = await store.ListAsync(entity.Name, filters, cancellationToken);
+        }
+        if (!query.TryGetValue("includeDeleted", out var includeDeleted) || includeDeleted != "true")
+            documents = documents.Where(document => !IsDeleted(document)).ToArray();
+
+        documents = await FilterVisibleAsync(principal, entity, documents, decision.Role, cancellationToken);
+        if (entity.Name == MemoriesEntity)
+        {
+            var paged = ApplyMemoryPaging(documents, query);
+            if (paged.Error is not null)
+                return BffResult.Text(400, paged.Error);
+            documents = paged.Documents;
+        }
+        if (entity.Name == InvitesEntity)
+            documents = documents.Select(SanitizeInviteDocument).ToArray();
+        return BffResult.Json(200, JsonConvert.SerializeObject(documents));
+    }
+
+    private async Task<IReadOnlyList<JObject>> ListHouseholdMemoriesAsync(
+        string householdId,
+        IReadOnlyDictionary<string, string> query,
+        CancellationToken cancellationToken)
+    {
+        var chronicles = await store.ListAsync(
+            "chronicles",
+            new Dictionary<string, string> { [HouseholdIdField] = householdId },
+            cancellationToken);
+        var requestedChronicle = query.TryGetValue(ChronicleIdField, out var chronicleFilter)
+            && !string.IsNullOrWhiteSpace(chronicleFilter)
+            ? chronicleFilter
+            : null;
+        var chronicleIds = chronicles
+            .Select(chronicle => chronicle["id"]?.Value<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Where(id => requestedChronicle is null || id == requestedChronicle)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var documents = new Dictionary<string, JObject>(StringComparer.Ordinal);
+        foreach (var chronicleId in chronicleIds)
+        {
+            var items = await store.ListAsync(
+                MemoriesEntity,
+                new Dictionary<string, string> { [ChronicleIdField] = chronicleId! },
+                cancellationToken);
+            foreach (var item in items)
+            {
+                var id = item["id"]?.Value<string>();
+                if (!string.IsNullOrWhiteSpace(id))
+                    documents[id] = item;
+            }
+        }
+
+        var direct = await store.ListAsync(
+            MemoriesEntity,
+            new Dictionary<string, string> { [HouseholdIdField] = householdId },
+            cancellationToken);
+        foreach (var item in direct)
+        {
+            var id = item["id"]?.Value<string>();
+            if (!string.IsNullOrWhiteSpace(id))
+                documents[id] = item;
+        }
+
+        if (query.TryGetValue(ContributorIdField, out var contributorId)
+            && !string.IsNullOrWhiteSpace(contributorId))
+        {
+            return documents.Values
+                .Where(item => item[ContributorIdField]?.Value<string>() == contributorId)
+                .ToArray();
+        }
+        return documents.Values.ToArray();
+    }
+
+    private static (IReadOnlyList<JObject> Documents, string? Error) ApplyMemoryPaging(
+        IReadOnlyList<JObject> documents,
+        IReadOnlyDictionary<string, string> query)
+    {
+        IEnumerable<JObject> result = documents;
+        if (query.TryGetValue("since", out var since) && !string.IsNullOrWhiteSpace(since))
+        {
+            if (!DateTimeOffset.TryParse(
+                since,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal,
+                out var sinceTime))
+            {
+                if (!DateOnly.TryParse(since, CultureInfo.InvariantCulture, out var sinceDate))
+                    return ([], "Invalid since");
+                sinceTime = new DateTimeOffset(sinceDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+            }
+            result = result.Where(document => MemoryTimestamp(document) >= sinceTime);
+        }
+
+        var sorted = result
+            .OrderByDescending(MemoryTimestamp)
+            .ThenByDescending(document => document["id"]?.Value<string>() ?? "", StringComparer.Ordinal)
+            .ToArray();
+
+        var offset = 0;
+        if (query.TryGetValue("offset", out var offsetValue)
+            && !string.IsNullOrWhiteSpace(offsetValue)
+            && (!int.TryParse(offsetValue, NumberStyles.None, CultureInfo.InvariantCulture, out offset) || offset < 0))
+        {
+            return ([], "Invalid offset");
+        }
+
+        var limit = int.MaxValue;
+        if (query.TryGetValue("limit", out var limitValue)
+            && !string.IsNullOrWhiteSpace(limitValue)
+            && (!int.TryParse(limitValue, NumberStyles.None, CultureInfo.InvariantCulture, out limit) || limit <= 0))
+        {
+            return ([], "Invalid limit");
+        }
+
+        return (sorted.Skip(offset).Take(limit).ToArray(), null);
+    }
+
+    private static DateTimeOffset MemoryTimestamp(JObject document)
+    {
+        var createdAt = document["createdAt"]?.Value<string>();
+        if (!string.IsNullOrWhiteSpace(createdAt)
+            && DateTimeOffset.TryParse(createdAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var created))
+        {
+            return created;
+        }
+        var date = document["date"]?.Value<string>();
+        if (!string.IsNullOrWhiteSpace(date)
+            && DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return parsed;
+        }
+        return DateTimeOffset.MinValue;
+    }
+
+    private async Task<IReadOnlyList<JObject>> FilterVisibleAsync(
+        AuthenticatedPrincipal principal,
+        EntityDefinition entity,
+        IReadOnlyList<JObject> documents,
+        MemoryWellRole? role,
+        CancellationToken cancellationToken)
+    {
+        if (entity.Name != MemoriesEntity && HasGlobalRead(principal, role))
+            return documents;
+
+        var visible = new List<JObject>();
+        foreach (var document in documents)
+        {
+            if (await authorization.CanReadDocumentAsync(principal, entity.Name, document, cancellationToken))
+                visible.Add(document);
+        }
+
+        return visible;
+    }
+
+    private static bool HasGlobalRead(AuthenticatedPrincipal principal, MemoryWellRole? role) =>
+        role == MemoryWellRole.Owner
+        && principal.HouseholdIds.Count == 0
+        && principal.ChronicleIds.Count == 0;
+
+    private static BffResult? ValidateRequiredFields(EntityDefinition entity, JObject? body)
+    {
+        body ??= new JObject();
+        foreach (var field in entity.RequiredFields)
+        {
+            var value = body[field];
+            var missing = value is null
+                || value.Type == JTokenType.Null
+                || (value.Type == JTokenType.String && string.IsNullOrWhiteSpace(value.Value<string>()));
+            if (missing)
+                return BffResult.Text(400, $"Missing {field}");
+        }
+
+        return null;
+    }
+
+    private static JObject BuildCreatedDocument(EntityDefinition entity, JObject? body)
+    {
+        body ??= new JObject();
+        var created = new JObject
+        {
+            ["id"] = Guid.NewGuid().ToString(),
+            [CreatedAtField] = UtcNowString(),
+        };
+        foreach (var pair in entity.Defaults)
+            created[pair.Key] = pair.Value is null ? JValue.CreateNull() : JToken.FromObject(pair.Value);
+        foreach (var pair in body.Properties().Where(pair => pair.Name is not ("id" or CreatedAtField)))
+            created[pair.Name] = pair.Value?.DeepClone();
+
+        return created;
+    }
+
+    public async Task<BffResult> ItemAsync(
+        AuthenticatedPrincipal? principal,
+        string entityName,
+        string id,
+        string method,
+        IReadOnlyDictionary<string, string> query,
+        JObject? body,
+        CancellationToken cancellationToken)
+    {
+        if (method == "OPTIONS")
+            return new BffResult(204);
+        if (!store.IsConfigured)
+            return BffResult.Text(503, "Cosmos not configured");
+        if (principal is null)
+            return BffResult.Text(401, "Unauthorized");
+
+        var entity = BffEntities.Get(entityName);
+        query.TryGetValue(HouseholdIdField, out var householdId);
+        query.TryGetValue(ChronicleIdField, out var chronicleId);
+        var partitionKey = householdId ?? chronicleId;
+
+        if (method == "GET")
+            return await GetItemAsync(principal, entityName, id, partitionKey, query, cancellationToken);
+
+        var existing = await store.FindAsync(entityName, id, null, cancellationToken);
+        if (existing is null)
+            return await MissingItemAsync(principal, entityName, method, householdId, body, cancellationToken);
+
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entityName,
+            method,
+            householdId,
+            existing,
+            cancellationToken);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
+
+        if (method == "DELETE")
+            return await DeleteItemAsync(entityName, existing, cancellationToken);
+
+        body ??= new JObject();
+        var bodyResult = await AuthorizeBodyAsync(
+            principal,
+            entityName,
+            method,
+            householdId,
+            body,
+            decision.Role,
+            cancellationToken);
+        if (bodyResult is not null)
+            return bodyResult;
+
+        if (method == "PUT")
+            return await PutItemAsync(entityName, id, entity, body, existing, cancellationToken);
+
+        foreach (var pair in body.Properties().Where(pair =>
+            pair.Name is not ("id" or CreatedAtField)
+            && !(entityName == InvitesEntity && InviteProfiles.Contains(pair.Name))))
+            existing[pair.Name] = pair.Value?.DeepClone();
+
+        await store.UpsertAsync(entityName, existing, cancellationToken);
+        return BffResult.Json(
+            200,
+            (entityName == InvitesEntity ? SanitizeInviteDocument(existing) : existing).ToString());
+    }
+
+    private async Task<BffResult> MissingItemAsync(
+        AuthenticatedPrincipal principal,
+        string entityName,
+        string method,
+        string? householdId,
+        JObject? body,
+        CancellationToken cancellationToken)
+    {
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entityName,
+            method,
+            householdId,
+            body,
+            cancellationToken);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
+        return BffResult.Text(404, "Not found");
+    }
+
+    private async Task<BffResult?> AuthorizeBodyAsync(
+        AuthenticatedPrincipal principal,
+        string entityName,
+        string method,
+        string? householdId,
+        JObject body,
+        MemoryWellRole? role,
+        CancellationToken cancellationToken)
+    {
+        if (entityName == MemoriesEntity
+            && (body[IsPrivateField]?.Type == JTokenType.Boolean
+                || body[IsPrivateSnakeField]?.Type == JTokenType.Boolean))
+        {
+            if (role != MemoryWellRole.Owner)
+                return BffResult.Text(403, "Forbidden");
+            if (body[IsPrivateSnakeField]?.Type == JTokenType.Boolean && body[IsPrivateField] is null)
+                body[IsPrivateField] = body[IsPrivateSnakeField]!.DeepClone();
+        }
+        if (body[HouseholdIdField] is not null || body[ChronicleIdField] is not null)
+        {
+            var bodyDecision = await authorization.AuthorizeAsync(
+                principal,
+                entityName,
+                method,
+                body[HouseholdIdField]?.Value<string>() ?? householdId,
+                body,
+                cancellationToken);
+            if (!bodyDecision.Allowed)
+                return BffResult.Text(bodyDecision.StatusCode, bodyDecision.Message);
+        }
+        return null;
+    }
+
+    private async Task<BffResult> GetItemAsync(
+        AuthenticatedPrincipal principal,
+        string entityName,
+        string id,
+        string? partitionKey,
+        IReadOnlyDictionary<string, string> query,
+        CancellationToken cancellationToken)
+    {
+        var document = await store.FindAsync(entityName, id, partitionKey, cancellationToken);
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            entityName,
+            "GET",
+            null,
+            document,
+            cancellationToken);
+        if (!decision.Allowed)
+            return BffResult.Text(decision.StatusCode, decision.Message);
+        if (document is null || (IsDeleted(document) && !IncludeDeleted(query)))
+            return BffResult.Text(404, "Not found");
+        var result = entityName == InvitesEntity
+            ? SanitizeInviteDocument(document)
+            : document;
+        return BffResult.Json(200, result.ToString());
+    }
+
+    private async Task<BffResult> DeleteItemAsync(
+        string entityName,
+        JObject existing,
+        CancellationToken cancellationToken)
+    {
+        existing["deletedAt"] = UtcNowString();
+        existing["isDeleted"] = true;
+        await store.UpsertAsync(entityName, existing, cancellationToken);
+        return new BffResult(204);
+    }
+
+    private async Task<BffResult> PutItemAsync(
+        string entityName,
+        string id,
+        EntityDefinition entity,
+        JObject body,
+        JObject existing,
+        CancellationToken cancellationToken)
+    {
+        var replacement = new JObject
+        {
+            ["id"] = id,
+            [CreatedAtField] = existing[CreatedAtField]?.DeepClone() ?? JValue.CreateString(UtcNowString()),
+        };
+        foreach (var pair in body.Properties().Where(pair =>
+            pair.Name is not ("id" or CreatedAtField)
+            && !(entityName == InvitesEntity && InviteProfiles.Contains(pair.Name))))
+            replacement[pair.Name] = pair.Value?.DeepClone();
+
+        if (entityName == InvitesEntity && existing[InviteToken.TokenHashField] is not null)
+            replacement[InviteToken.TokenHashField] = existing[InviteToken.TokenHashField]!.DeepClone();
+
+        if (entity.PartitionKeyField != "id" && replacement[entity.PartitionKeyField] is null)
+            replacement[entity.PartitionKeyField] = existing[entity.PartitionKeyField]?.DeepClone();
+
+        await store.UpsertAsync(entityName, replacement, cancellationToken);
+        var response = entityName == InvitesEntity
+            ? SanitizeInviteDocument(replacement)
+            : replacement;
+        return BffResult.Json(200, response.ToString());
+    }
+
+    public static bool IsDeleted(JObject document) =>
+        IsTruthy(document["isDeleted"]) || IsTruthy(document["deletedAt"]);
+
+    private static bool IncludeDeleted(IReadOnlyDictionary<string, string> query) =>
+        query.TryGetValue("includeDeleted", out var includeDeleted) && includeDeleted == "true";
+
+    private static string UtcNowString() =>
+        DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
+
+    private static bool IsTruthy(JToken? value) =>
+        value?.Type switch
+        {
+            JTokenType.Boolean => value.Value<bool>(),
+            JTokenType.Integer => value.Value<long>() != 0,
+            JTokenType.Float => value.Value<double>() != 0,
+            JTokenType.String => !string.IsNullOrEmpty(value.Value<string>()),
+            JTokenType.Array => value.HasValues,
+            JTokenType.Object => value.HasValues,
+            _ => false,
+        };
+}

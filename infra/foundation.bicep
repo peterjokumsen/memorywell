@@ -7,26 +7,18 @@ param location string
 param baseName string
 param environment EnvironmentType
 param resourceGroupName string
-param sharedResourceGroupName string
-param acrName string
-@allowed(['acr', 'ghcr'])
-param registryType string = 'ghcr'
 param developerPrincipalObjectId string
-param containerImage string = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
 param enablePostgres bool = false
 param enablePostgresPrivateEndpoint bool = false
 param enableKeyVaultPrivateEndpoint bool = false
 
 var globalInputs GlobalInputs = {
-  acrName: acrName
   cosmosAccountName: ''
   cosmosDatabase: ''
   keyVaultName: ''
-  mode: 'all'
   location: location
   baseName: baseName
   environment: environment
-  containerImage: containerImage
   postgresClientIp: ''
   developerPrincipalObjectId: environment != 'dev' ? '' : developerPrincipalObjectId
   keys: { postgres: '' }
@@ -57,12 +49,6 @@ module identity './modules/identity.bicep' = {
   name: '${deployment().name}-identity'
   scope: rg
   params: { inputs: inputs }
-}
-
-module acrPull './modules/acr-pull.bicep' = if (registryType == 'acr') {
-  name: '${deployment().name}-acr-pull'
-  scope: resourceGroup(sharedResourceGroupName)
-  params: { acrName: acrName, identityPrincipalId: identity.outputs.principalId }
 }
 
 module storage './modules/storage.bicep' = {
@@ -117,7 +103,6 @@ output appInsightsId string = appInsights.outputs.id
 output workbookId string = workbook.outputs.id
 output vnetId string = network.outputs.vnetId
 output vnetName string = network.outputs.vnetName
-output containerAppsSubnetId string = network.outputs.containerAppsSubnetId
 output privateEndpointsSubnetId string = network.outputs.privateEndpointsSubnetId
 output coreFunctionsSubnetId string = network.outputs.coreFunctionsSubnetId
 output bffFunctionsSubnetId string = network.outputs.bffFunctionsSubnetId

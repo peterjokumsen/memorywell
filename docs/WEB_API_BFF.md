@@ -1,8 +1,10 @@
 # Web API (BFF)
 
 The web backend-for-frontend is the .NET 10 Azure Functions isolated-worker app
-in `bffs/web-bff`. Its REPR-style HTTP Functions preserve the existing CRUD
-routes, Cosmos document shape, and OpenAPI contract.
+in `backends/bff` (`MemoryWell.Bff`). It is the authoritative product HTTP
+surface: CRUD, invite claim, review, prompt generation, upload metadata/event,
+legacy-shape memory compatibility, health and OpenAPI. Its HTTP Functions
+preserve the existing CRUD routes, Cosmos document shape, and OpenAPI contract.
 
 ## Entities and endpoints
 
@@ -41,12 +43,32 @@ With the default Functions `/api` route prefix, each entity supports:
   history, and marks the alias flag approved with server-side rollback and
   per-target serialization so failures cannot leave partial state.
 
+Additional consolidated BFF routes:
+
+- `POST /api/prompts/generate` — prompt generation over shared Core
+  `PromptContextService` / `Prompter`, preserving the legacy snake_case
+  request, `{"question": ...}` response, 422 validation, 429 AI quota
+  (`code=ai_quota_exceeded`), write-role authorization, household/chronicle
+  scope and cancellation.
+- `POST /api/uploads` — multipart metadata/event endpoint preserving
+  `{filename,size,status,event_id}` and deterministic `voice.received`
+  emission. It does not persist blobs; full media handling remains #109/#341.
+- `POST /api/memories/record` and `GET /api/memories/chronicle/{chronicleId}` —
+  legacy snake_case memory response compatibility over the same BFF
+  authorization, privacy visibility and shared `IMemoryWriter` behavior.
+- `GET /api/health` and `GET /api/ready` — `{ "status": "ok" }` operational
+  probes. The BFF OpenAPI document remains at `GET /api/openapi.json`.
+
+The retired standalone API root routes and proxy routes are mapped in
+[`API_CONSOLIDATION.md`](API_CONSOLIDATION.md); no product browser caller used
+them and the Container App host is retired by ADR 0006.
+
 `GET /api/memories` also accepts `householdId` to return memories across
 all chronicles in that household in one request, with optional `limit`,
 `offset`, and `since` (ISO date/timestamp) parameters for recent-activity
 pagination. `OPTIONS` is supported for CORS. Deleted records are excluded
 unless `includeDeleted=true`. The implementation uses Cosmos DB through
-`bffs/web-bff/Services/CosmosEntityStore.cs`. Responses are raw Cosmos
+`backends/bff/Services/CosmosEntityStore.cs`. Responses are raw Cosmos
 documents, so the typed web client (`libs/ts-lib-api-client`) normalises
 untyped fields on read, including legacy plain-string contributor
 `displayAlias` values to the canonical per-chronicle map.
@@ -96,9 +118,11 @@ Do not edit generated files by hand.
   scope claims further restrict access to matching resources when present; the
   BFF also resolves contributor membership within the target household and
   never searches across households to infer a role.
-- The API proxy validates the principal before forwarding requests and
-  propagates the normalized principal headers to the BFF/functions. Memory,
-  prompt, upload, and invite-claim endpoints enforce the same role rules.
+- The retired API proxy is no longer part of the request path. BFF memory,
+  prompt, upload and invite-claim routes enforce the same role, household/
+  chronicle scope and privacy rules directly through shared Core and BFF
+  authorization services; the duplicate Workers invite HTTP trigger is
+  removed.
 - CORS uses an explicit allowlist from `CORS_ALLOWED_ORIGINS` (comma-separated
   origins, usually the Static Web App URL plus local development ports).
   Wildcards are rejected. The API fails preflight/requests from origins outside

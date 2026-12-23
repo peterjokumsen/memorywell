@@ -55,23 +55,19 @@ func RunResources(ctx context.Context, opts Options) int {
 		opts.Log.Warn("Could not read outputs: " + err.Error())
 	}
 	probeOpts := ProbeOptions{
-		Az:            opts.Az,
-		Log:           opts.Log,
-		HTTP:          opts.HTTP,
-		MaxAttempts:   envInt("PROBE_MAX_ATTEMPTS", 3),
-		RetryDelay:    envDuration("PROBE_RETRY_DELAY", 0),
-		Sleep:         time.Sleep,
-		RGName:        opts.Config.RGName,
-		SharedACRName: opts.Config.SharedACRName,
+		Az:          opts.Az,
+		Log:         opts.Log,
+		HTTP:        opts.HTTP,
+		MaxAttempts: envInt("PROBE_MAX_ATTEMPTS", 3),
+		RetryDelay:  envDuration("PROBE_RETRY_DELAY", 0),
+		Sleep:       time.Sleep,
+		RGName:      opts.Config.RGName,
 	}
 	probes := []Probe{
 		FunctionAppProbe{opts: probeOpts, app: outputs.GetString("functions.functionAppName")},
 		FunctionAppProbe{opts: probeOpts, app: outputs.GetString("bff.functionAppName")},
-		ContainerAppProbe{opts: probeOpts, app: outputs.GetString("containerapp.appName")},
-		AcrProbe{opts: probeOpts},
-		APIProbe{opts: probeOpts, fqdn: outputs.GetString("containerapp.fqdn")},
 		BFFProbe{opts: probeOpts, fqdn: outputs.GetString("bff.functionAppFqdn")},
-		WebProbe{opts: probeOpts, url: outputs.GetString("containerapp.webAppUrl")},
+		WebProbe{opts: probeOpts, url: outputs.GetString("functions.webAppUrl")},
 	}
 	for _, probe := range probes {
 		probeFailures, probeSkips := probe.Run(ctx)

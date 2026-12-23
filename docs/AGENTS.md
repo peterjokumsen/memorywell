@@ -3,7 +3,7 @@
 Consolidated from Phases 4a–4c.
 
 This is a behavior summary for the Prompter, Curator, and Guardian. Their API
-logic lives in `backends/api`; the status of Storage Queue/Event Grid delivery
+logic lives in `backends/core` and is exposed through the BFF and Workers; the status of Storage Queue/Event Grid delivery
 and end-to-end wiring is tracked in [`EVENTS.md`](EVENTS.md). Do not infer that a
 provisioned trigger or subscription implements the behavior described below.
 
