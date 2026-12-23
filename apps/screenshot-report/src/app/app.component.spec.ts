@@ -7,6 +7,7 @@ import {
   type ScreenshotManifestEntry,
 } from './manifest';
 import { ReportDataService } from './report-data.service';
+import { REPORT_THEME_ATTRIBUTE, REPORT_THEME_STORAGE_KEY } from './report-theme';
 
 const changed: ScreenshotManifestEntry = {
   platform: 'web',
@@ -96,6 +97,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
   if (typeof window !== 'undefined') {
     window.history.replaceState(null, '', '/');
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.removeAttribute(REPORT_THEME_ATTRIBUTE);
+    document.documentElement.style.colorScheme = '';
+  }
+  try {
+    localStorage.removeItem(REPORT_THEME_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable in a test environment.
   }
 });
 
@@ -965,6 +975,125 @@ describe('AppComponent viewer', () => {
     element.querySelector<HTMLButtonElement>('[data-testid="view-gallery"]')!.click();
     fixture.detectChanges();
     expect(element.querySelectorAll('.entry-card')).toHaveLength(2);
+  });
+
+  it('honors the OS report theme, persists explicit selection and leaves screenshot content theme untouched', async () => {
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    const mediaQuery = {
+      matches: true,
+      addEventListener: vi.fn((_type: string, listener: (event: MediaQueryListEvent) => void) => {
+        listeners.add(listener);
+      }),
+      removeEventListener: vi.fn(
+        (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+          listeners.delete(listener);
+        },
+      ),
+    };
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) =>
+        query.includes('prefers-reduced-motion')
+          ? { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+          : mediaQuery,
+      ),
+    );
+    localStorage.setItem(REPORT_THEME_STORAGE_KEY, 'system');
+    const fixture = await render();
+    const element = fixture.nativeElement as HTMLElement;
+    const image = element.querySelector('.entry-card img');
+    const imageSource = image?.getAttribute('src');
+    expect(fixture.componentInstance.themePreference()).toBe('system');
+    expect(fixture.componentInstance.resolvedReportTheme()).toBe('dark');
+    expect(document.documentElement.getAttribute(REPORT_THEME_ATTRIBUTE)).toBe('dark');
+    expect(fixture.componentInstance.filters().theme).toBe('all');
+
+    clickButton(element, 'Light');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.themePreference()).toBe('light');
+    expect(fixture.componentInstance.resolvedReportTheme()).toBe('light');
+    expect(document.documentElement.getAttribute(REPORT_THEME_ATTRIBUTE)).toBe('light');
+    expect(localStorage.getItem(REPORT_THEME_STORAGE_KEY)).toBe('light');
+    expect(element.querySelector('.entry-card img')?.getAttribute('src')).toBe(imageSource);
+    expect(fixture.componentInstance.filters().theme).toBe('all');
+
+    for (const listener of listeners) {
+      listener({ matches: true } as MediaQueryListEvent);
+    }
+    fixture.detectChanges();
+    expect(fixture.componentInstance.resolvedReportTheme()).toBe('light');
+
+    clickButton(element, 'System');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.resolvedReportTheme()).toBe('dark');
+    for (const listener of listeners) {
+      listener({ matches: false } as MediaQueryListEvent);
+    }
+    fixture.detectChanges();
+    expect(fixture.componentInstance.resolvedReportTheme()).toBe('light');
+    expect(document.documentElement.getAttribute(REPORT_THEME_ATTRIBUTE)).toBe('light');
+
+    fixture.componentInstance.setThemePreference('unknown' as never);
+    expect(fixture.componentInstance.themePreference()).toBe('system');
+    expect(document.activeElement).not.toBeNull();
+  });
+
+  it('renders long labels, status icons, broken image placeholders and theme controls for synthetic fixtures', async () => {
+    const longEntry: ScreenshotManifestEntry = {
+      ...changed,
+      app: 'web-dashboard-with-an-extremely-long-application-name-for-mobile-layout',
+      state: 'populated-with-a-very-long-state-label-that-must-wrap-without-overflowing',
+      status: 'changed',
+    };
+    const entriesFixture: ScreenshotManifestEntry[] = [
+      longEntry,
+      {
+        ...entries[1],
+        app: longEntry.app,
+        state: 'ready-dark',
+        status: 'unchanged',
+      },
+      entries[2],
+      entries[3],
+    ];
+    const fixture = await render(async () =>
+      makeManifest({ entries: entriesFixture, summary: summarizeEntries(entriesFixture) }),
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain(longEntry.app);
+    expect(element.textContent).toContain(longEntry.state);
+    expect(element.querySelector('.status-changed .status-icon')?.textContent?.trim()).toBe('Δ');
+    expect(element.querySelector('.status-new .status-icon')?.textContent?.trim()).toBe('+');
+    expect(element.querySelector('.status-removed .status-icon')?.textContent?.trim()).toBe('−');
+    expect(element.querySelector('.status-unchanged .status-icon')?.textContent?.trim()).toBe('=');
+    expect(element.querySelectorAll('[data-testid^="report-theme-"]')).toHaveLength(3);
+
+    clickButton(
+      element.querySelector('[data-status="changed"]') as HTMLElement,
+      'Inspect comparison',
+    );
+    fixture.detectChanges();
+    fixture.componentInstance.onImageError(longEntry, 'previous');
+    fixture.detectChanges();
+    expect(viewer(element).textContent).toContain('Previous image unavailable');
+    expect(viewer(element).querySelector('.image-fallback')).not.toBeNull();
+  });
+
+  it('renders the loading state with report theme controls before the manifest resolves', async () => {
+    let resolveManifest!: (manifest: ScreenshotManifest) => void;
+    const pending = new Promise<ScreenshotManifest>((resolve) => {
+      resolveManifest = resolve;
+    });
+    const fixture = await render(() => pending);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Loading screenshot report');
+    expect(element.querySelector('[data-testid="report-theme-system"]')).not.toBeNull();
+
+    resolveManifest(makeManifest());
+    await pending;
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(element.textContent).toContain('Showing 4 of 4 screenshots');
   });
 
   it('keeps legacy manifests without expected coverage in Gallery and renders no false missing cells', async () => {

@@ -1,10 +1,29 @@
 <div class="report-shell">
   <header class="report-header">
-    <p class="eyebrow">MemoryWell</p>
-    <h1>Screenshot report</h1>
-    @if (manifest()?.baseline; as baseline) {
-      <p class="baseline">Baseline: {{ baseline.label }}</p>
-    }
+    <div class="report-header__intro">
+      <p class="eyebrow">MemoryWell</p>
+      <h1>Screenshot report</h1>
+      @if (manifest()?.baseline; as baseline) {
+        <p class="baseline">Baseline: {{ baseline.label }}</p>
+      }
+    </div>
+    <fieldset class="report-theme" aria-labelledby="report-theme-label">
+      <legend id="report-theme-label" class="report-theme-label">Report theme</legend>
+      <div class="report-theme-options">
+        @for (preference of themePreferences; track preference) {
+          <button
+            type="button"
+            class="reset-button theme-option"
+            [class.is-active]="themePreference() === preference"
+            [attr.aria-pressed]="themePreference() === preference"
+            [attr.data-testid]="'report-theme-' + preference"
+            (click)="setThemePreference(preference)"
+          >
+            {{ themePreferenceLabel(preference) }}
+          </button>
+        }
+      </div>
+    </fieldset>
     @if (manifest()) {
       <fieldset class="summary" aria-label="Screenshot summary filters">
         <button
@@ -428,10 +447,16 @@
                                 "
                                 (click)="openEntry(entry)"
                               >
+                                <span class="status-icon" aria-hidden="true">{{
+                                  statusIcon(cell.outcome)
+                                }}</span>
                                 {{ cell.label }}
                               </button>
                             } @else {
                               <span [class]="'matrix-cell matrix-cell--static ' + cell.cssClass">
+                                <span class="status-icon" aria-hidden="true">{{
+                                  statusIcon(cell.outcome)
+                                }}</span>
                                 {{ cell.label }}
                               </span>
                             }
@@ -467,7 +492,12 @@
                 <article class="entry-card" [attr.data-status]="entry.status">
                   <header class="entry-header">
                     <h3>{{ entry.state }}</h3>
-                    <span [class]="'status-badge status-' + entry.status">{{ entry.status }}</span>
+                    <span [class]="'status-badge status-' + entry.status">
+                      <span class="status-icon" aria-hidden="true">{{
+                        statusIcon(entry.status)
+                      }}</span>
+                      {{ entry.status }}
+                    </span>
                   </header>
 
                   @if (entry.status === 'changed') {
@@ -586,7 +616,10 @@
         <header class="lightbox-header">
           <span class="viewer-title">
             {{ imageCaption(entry, entry.status) }}
-            <span [class]="'status-badge status-' + entry.status">{{ entry.status }}</span>
+            <span [class]="'status-badge status-' + entry.status">
+              <span class="status-icon" aria-hidden="true">{{ statusIcon(entry.status) }}</span>
+              {{ entry.status }}
+            </span>
           </span>
           <div class="viewer-nav">
             <button
