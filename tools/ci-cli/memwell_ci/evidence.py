@@ -24,7 +24,6 @@ MAX_JUNIT_FILES = 100
 MAX_METRICS_FILES = 16
 MAX_ERROR_LINES = 10
 
-ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$")
 SHALLOW_SKIP_DIRS = {
     ".git",
     ".nx",
@@ -37,6 +36,54 @@ SHALLOW_SKIP_DIRS = {
     "obj",
     "TestResults",
 }
+
+QUOTA_MARKERS = ("credit", "quota", "billing", "payment", "usage limit", "allowance")
+AUTH_MARKERS = (
+    "401",
+    "403",
+    "unauthorized",
+    "not authorized",
+    "sufficient access",
+    "authentication",
+    "invalid token",
+    "access token",
+)
+STARTUP_MARKERS = (
+    "worker failed",
+    "worker initialization",
+    "agent failed",
+    "unable to start worker",
+    "launch template",
+    "start-workers",
+    "provisioning failed",
+)
+OUTAGE_MARKERS = (
+    "econnrefused",
+    "econnreset",
+    "etimedout",
+    "enotfound",
+    "socket hang up",
+    "network error",
+    "503",
+    "502",
+    "504",
+    "unable to connect",
+    "nx cloud encountered",
+    "service unavailable",
+)
+ERROR_LINE_MARKERS = (
+    "error",
+    "failed",
+    "failure",
+    "exception",
+    "cannot",
+    "unable",
+    "401",
+    "403",
+    "quota",
+    "credit",
+    "nx cloud",
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -100,6 +147,31 @@ def load_json_file(path: Path) -> tuple[Any | None, str | None]:
         return None, "invalid-json"
 
 
+def _profile_duration(item: dict[str, Any]) -> float | None:
+    duration_us = item.get("dur")
+    if not isinstance(duration_us, (int, float)) or isinstance(duration_us, bool):
+        return None
+    return round(float(duration_us) / 1_000_000, 3)
+
+
+def _profile_task(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict) or item.get("ph") != "X":
+        return None
+    name = str(item.get("name") or "")
+    if not name or ":" not in name:
+        return None
+    args = item.get("args") if isinstance(item.get("args"), dict) else {}
+    target = args.get("target") if isinstance(args.get("target"), dict) else {}
+    project, target_name = name.rsplit(":", 1)
+    return {
+        "id": name,
+        "project": str(target.get("project") or project),
+        "target": str(target.get("target") or target_name),
+        "rawStatus": str(args.get("status") or "unknown"),
+        "durationSeconds": _profile_duration(item),
+    }
+
+
 def _nx_profile_tasks(profile_path: Path) -> tuple[list[dict[str, Any]] | None, str | None]:
     if not profile_path.is_file():
         return None, "missing"
@@ -108,30 +180,7 @@ def _nx_profile_tasks(profile_path: Path) -> tuple[list[dict[str, Any]] | None, 
         return None, error
     if not isinstance(payload, list):
         return None, "invalid-profile"
-    tasks: list[dict[str, Any]] = []
-    for item in payload:
-        if not isinstance(item, dict) or item.get("ph") != "X":
-            continue
-        name = str(item.get("name") or "")
-        if not name or ":" not in name:
-            continue
-        args = item.get("args") if isinstance(item.get("args"), dict) else {}
-        target = args.get("target") if isinstance(args.get("target"), dict) else {}
-        duration_us = item.get("dur")
-        duration = (
-            round(float(duration_us) / 1_000_000, 3)
-            if isinstance(duration_us, (int, float)) and not isinstance(duration_us, bool)
-            else None
-        )
-        tasks.append(
-            {
-                "id": name,
-                "project": str(target.get("project") or name.rsplit(":", 1)[0]),
-                "target": str(target.get("target") or name.rsplit(":", 1)[1]),
-                "rawStatus": str(args.get("status") or "unknown"),
-                "durationSeconds": duration,
-            }
-        )
+    tasks = [task for item in payload if (task := _profile_task(item)) is not None]
     return tasks, None
 
 
@@ -143,16 +192,36 @@ def _nx_run_tasks(run_path: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, error
     if not isinstance(payload, dict) or not isinstance(payload.get("tasks"), list):
         return None, "invalid-run"
-    tasks: list[dict[str, Any]] = []
-    for item in payload["tasks"]:
-        if not isinstance(item, dict):
-            continue
-        task_id = str(item.get("taskId") or item.get("id") or "")
-        if not task_id:
-            continue
-        tasks.append(item)
+    tasks = [
+        item
+        for item in payload["tasks"]
+        if isinstance(item, dict) and str(item.get("taskId") or item.get("id") or "")
+    ]
     run = payload.get("run") if isinstance(payload.get("run"), dict) else {}
     return {"run": run, "tasks": tasks}, None
+
+
+def _target_cache_values(targets: Any) -> dict[str, bool]:
+    if not isinstance(targets, dict):
+        return {}
+    values: dict[str, bool] = {}
+    for target, config in targets.items():
+        if isinstance(config, dict) and isinstance(config.get("cache"), bool):
+            values[str(target)] = bool(config["cache"])
+    return values
+
+
+def _project_cache_overrides(root: Path) -> dict[str, dict[str, bool]]:
+    projects: dict[str, dict[str, bool]] = {}
+    for dirpath, _, filenames in _walk_project_dirs(root):
+        if "project.json" not in filenames:
+            continue
+        data, project_error = load_json_file(dirpath / "project.json")
+        if project_error or not isinstance(data, dict):
+            continue
+        name = str(data.get("name") or dirpath.relative_to(root).as_posix())
+        projects[name] = _target_cache_values(data.get("targets"))
+    return projects
 
 
 def load_cacheability(root: Path) -> dict[str, Any]:
@@ -161,32 +230,27 @@ def load_cacheability(root: Path) -> dict[str, Any]:
     This mirrors the resolved configuration in the workspace without invoking
     Nx again. Targets with no explicit cache setting remain unknown.
     """
-    target_defaults: dict[str, bool] = {}
-    projects: dict[str, dict[str, bool]] = {}
-    nx_json_path = root / "nx.json"
-    payload, error = load_json_file(nx_json_path)
-    if not error and isinstance(payload, dict):
-        defaults = payload.get("targetDefaults")
-        if isinstance(defaults, dict):
-            for target, config in defaults.items():
-                if isinstance(config, dict) and isinstance(config.get("cache"), bool):
-                    target_defaults[str(target)] = bool(config["cache"])
-    for dirpath, dirnames, filenames in _walk_project_dirs(root):
-        if "project.json" not in filenames:
-            continue
-        project_path = dirpath / "project.json"
-        data, project_error = load_json_file(project_path)
-        if project_error or not isinstance(data, dict):
-            continue
-        name = str(data.get("name") or dirpath.relative_to(root).as_posix())
-        targets = data.get("targets")
-        overrides: dict[str, bool] = {}
-        if isinstance(targets, dict):
-            for target, config in targets.items():
-                if isinstance(config, dict) and isinstance(config.get("cache"), bool):
-                    overrides[str(target)] = bool(config["cache"])
-        projects[name] = overrides
-    return {"targetDefaults": target_defaults, "projects": projects}
+    payload, error = load_json_file(root / "nx.json")
+    defaults_payload = payload.get("targetDefaults") if not error and isinstance(payload, dict) else None
+    return {
+        "targetDefaults": _target_cache_values(defaults_payload),
+        "projects": _project_cache_overrides(root),
+    }
+
+
+def _is_project_directory(entry: Path) -> bool:
+    return entry.name not in SHALLOW_SKIP_DIRS and not entry.name.startswith(".")
+
+
+def _split_directory_entries(entries: list[Path]) -> tuple[list[str], list[str]]:
+    dirnames: list[str] = []
+    filenames: list[str] = []
+    for entry in entries:
+        if entry.is_dir() and _is_project_directory(entry):
+            dirnames.append(entry.name)
+        elif entry.is_file():
+            filenames.append(entry.name)
+    return dirnames, filenames
 
 
 def _walk_project_dirs(root: Path) -> Iterable[tuple[Path, list[str], list[str]]]:
@@ -197,14 +261,7 @@ def _walk_project_dirs(root: Path) -> Iterable[tuple[Path, list[str], list[str]]
             entries = sorted(current.iterdir(), key=lambda item: item.name)
         except OSError:
             continue
-        dirnames: list[str] = []
-        filenames: list[str] = []
-        for entry in entries:
-            if entry.is_dir():
-                if entry.name not in SHALLOW_SKIP_DIRS and not entry.name.startswith("."):
-                    dirnames.append(entry.name)
-            elif entry.is_file():
-                filenames.append(entry.name)
+        dirnames, filenames = _split_directory_entries(entries)
         yield current, dirnames, filenames
         stack.extend(current / name for name in reversed(dirnames))
 
@@ -249,15 +306,74 @@ def _run_status(value: Any) -> str:
 
 
 def _effective_cache(cache: str, cacheable: bool | None, status: str) -> str:
-    if status in {"skipped", "cancelled", "unknown"}:
-        return "none" if status in {"skipped", "cancelled"} else "unknown"
+    if status == "skipped" or status == "cancelled":
+        return "none"
+    if status == "unknown":
+        return "unknown"
     if cacheable is False:
         return "non-cacheable"
-    if cacheable is None:
-        if cache in {"local-hit", "remote-hit"}:
-            return cache
+    if cacheable is None and cache not in {"local-hit", "remote-hit"}:
         return "unknown"
     return cache
+
+
+def _task_project_target(task_id: str, raw: dict[str, Any], *, profile: bool = False) -> tuple[str, str]:
+    default_project, default_target = task_id.rsplit(":", 1)
+    if profile:
+        return (
+            str(raw.get("project") or default_project),
+            str(raw.get("target") or default_target),
+        )
+    return (
+        str(raw.get("projectName") or default_project),
+        str(raw.get("target") or default_target),
+    )
+
+
+def _task_from_run(
+    raw: dict[str, Any],
+    cacheability: dict[str, Any],
+    profile_by_id: dict[str, dict[str, Any]],
+) -> ParsedTask | None:
+    task_id = str(raw.get("taskId") or raw.get("id") or "")
+    if not task_id:
+        return None
+    project, target = _task_project_target(task_id, raw)
+    profile_item = profile_by_id.get(task_id)
+    profile_duration = profile_item.get("durationSeconds") if profile_item else None
+    duration = _duration_seconds(raw.get("startTime"), raw.get("endTime"))
+    if duration is None:
+        duration = profile_duration
+    cacheable = cacheable_for(cacheability, project, target)
+    status = _run_status(raw.get("status"))
+    cache = _effective_cache(_run_cache(str(raw.get("cacheStatus") or "")), cacheable, status)
+    return ParsedTask(
+        task_id=task_id,
+        project=project,
+        target=target,
+        status=status,
+        cache=cache,
+        cacheable=cacheable,
+        duration_seconds=duration,
+        hash=str(raw.get("hash") or ""),
+    )
+
+
+def _task_from_profile(
+    task_id: str, item: dict[str, Any], cacheability: dict[str, Any]
+) -> ParsedTask:
+    project, target = _task_project_target(task_id, item, profile=True)
+    cacheable = cacheable_for(cacheability, project, target)
+    status, cache = _profile_status(str(item.get("rawStatus") or "unknown"))
+    return ParsedTask(
+        task_id=task_id,
+        project=project,
+        target=target,
+        status=status,
+        cache=_effective_cache(cache, cacheable, status),
+        cacheable=cacheable,
+        duration_seconds=item.get("durationSeconds"),
+    )
 
 
 def build_invocation_tasks(
@@ -266,103 +382,136 @@ def build_invocation_tasks(
     cacheability: dict[str, Any],
 ) -> list[ParsedTask]:
     tasks: dict[str, ParsedTask] = {}
-    profile_by_id: dict[str, dict[str, Any]] = {}
-    for item in profile_tasks or []:
-        profile_by_id[item["id"]] = item
-    if run_data is not None:
-        for raw in run_data.get("tasks", []):
-            task_id = str(raw.get("taskId") or raw.get("id") or "")
-            if not task_id:
-                continue
-            project = str(raw.get("projectName") or task_id.rsplit(":", 1)[0])
-            target = str(raw.get("target") or task_id.rsplit(":", 1)[1])
-            cacheable = cacheable_for(cacheability, project, target)
-            cache = _effective_cache(_run_cache(str(raw.get("cacheStatus") or "")), cacheable, _run_status(raw.get("status")))
-            status = _run_status(raw.get("status"))
-            profile_item = profile_by_id.get(task_id)
-            duration = _duration_seconds(raw.get("startTime"), raw.get("endTime"))
-            if duration is None and profile_item is not None:
-                duration = profile_item.get("durationSeconds")
-            tasks[task_id] = ParsedTask(
-                task_id=task_id,
-                project=project,
-                target=target,
-                status=status,
-                cache=cache,
-                cacheable=cacheable,
-                duration_seconds=duration,
-                hash=str(raw.get("hash") or ""),
-            )
+    profile_by_id = {item["id"]: item for item in (profile_tasks or [])}
+    run_tasks = run_data.get("tasks", []) if run_data is not None else []
+    for raw in run_tasks:
+        task = _task_from_run(raw, cacheability, profile_by_id) if isinstance(raw, dict) else None
+        if task is not None:
+            tasks[task.task_id] = task
     for task_id, item in profile_by_id.items():
-        if task_id in tasks:
-            continue
-        project = str(item.get("project") or task_id.rsplit(":", 1)[0])
-        target = str(item.get("target") or task_id.rsplit(":", 1)[1])
-        cacheable = cacheable_for(cacheability, project, target)
-        status, cache = _profile_status(str(item.get("rawStatus") or "unknown"))
-        cache = _effective_cache(cache, cacheable, status)
-        tasks[task_id] = ParsedTask(
-            task_id=task_id,
-            project=project,
-            target=target,
-            status=status,
-            cache=cache,
-            cacheable=cacheable,
-            duration_seconds=item.get("durationSeconds"),
-        )
-    ordered = list(tasks.values())
-    if len(ordered) > MAX_TASKS_PER_INVOCATION:
-        ordered = ordered[:MAX_TASKS_PER_INVOCATION]
-    return ordered
+        if task_id not in tasks:
+            tasks[task_id] = _task_from_profile(task_id, item, cacheability)
+    return list(tasks.values())[:MAX_TASKS_PER_INVOCATION]
 
 
-def summarize_tasks(tasks: list[ParsedTask]) -> dict[str, Any]:
-    summary: dict[str, Any] = {
-        "total": len(tasks),
-        "passed": 0,
-        "failed": 0,
-        "skipped": 0,
-        "cancelled": 0,
-        "unknown": 0,
-        "localCacheHits": 0,
-        "remoteCacheHits": 0,
-        "cacheMisses": 0,
-        "nonCacheable": 0,
-        "unknownCache": 0,
-        "cacheableObserved": 0,
-        "cacheHitRatePercent": None,
-        "cacheHitRateDenominator": "cacheableObserved (localHits + remoteHits + cacheMisses)",
-        "tasksTruncated": False,
-    }
-    for task in tasks:
-        if task.status == "success":
-            summary["passed"] += 1
-        elif task.status == "failure":
-            summary["failed"] += 1
-        elif task.status == "skipped":
-            summary["skipped"] += 1
-        elif task.status == "cancelled":
-            summary["cancelled"] += 1
-        else:
-            summary["unknown"] += 1
-        if task.cache == "local-hit":
-            summary["localCacheHits"] += 1
-        elif task.cache == "remote-hit":
-            summary["remoteCacheHits"] += 1
-        elif task.cache == "miss":
-            summary["cacheMisses"] += 1
-        elif task.cache == "non-cacheable":
-            summary["nonCacheable"] += 1
-        elif task.cache == "unknown":
-            summary["unknownCache"] += 1
-    denominator = (
-        summary["localCacheHits"] + summary["remoteCacheHits"] + summary["cacheMisses"]
+TASK_SUMMARY_KEYS = (
+    "passed",
+    "failed",
+    "skipped",
+    "cancelled",
+    "unknown",
+    "localCacheHits",
+    "remoteCacheHits",
+    "cacheMisses",
+    "nonCacheable",
+    "unknownCache",
+)
+STATUS_SUMMARY_KEYS = {
+    "success": "passed",
+    "failure": "failed",
+    "skipped": "skipped",
+    "cancelled": "cancelled",
+}
+CACHE_SUMMARY_KEYS = {
+    "local-hit": "localCacheHits",
+    "remote-hit": "remoteCacheHits",
+    "miss": "cacheMisses",
+    "non-cacheable": "nonCacheable",
+    "unknown": "unknownCache",
+}
+
+
+def _empty_task_summary(total: int) -> dict[str, Any]:
+    summary: dict[str, Any] = {"total": total}
+    summary.update({key: 0 for key in TASK_SUMMARY_KEYS})
+    summary.update(
+        {
+            "cacheableObserved": 0,
+            "cacheHitRatePercent": None,
+            "cacheHitRateDenominator": "cacheableObserved (localHits + remoteHits + cacheMisses)",
+            "tasksTruncated": False,
+        }
     )
+    return summary
+
+
+def _count_task(summary: dict[str, Any], task: ParsedTask) -> None:
+    status_key = STATUS_SUMMARY_KEYS.get(task.status, "unknown")
+    summary[status_key] += 1
+    cache_key = CACHE_SUMMARY_KEYS.get(task.cache)
+    if cache_key:
+        summary[cache_key] += 1
+
+
+def _finish_summary(summary: dict[str, Any]) -> None:
+    denominator = summary["localCacheHits"] + summary["remoteCacheHits"] + summary["cacheMisses"]
     summary["cacheableObserved"] = denominator
     if denominator > 0:
         hits = summary["localCacheHits"] + summary["remoteCacheHits"]
         summary["cacheHitRatePercent"] = round(hits / denominator * 100, 2)
+
+
+def summarize_tasks(tasks: list[ParsedTask]) -> dict[str, Any]:
+    summary = _empty_task_summary(len(tasks))
+    for task in tasks:
+        _count_task(summary, task)
+    _finish_summary(summary)
     return summary
+
+
+def _copy_discovered_run_json(run_path: Path) -> None:
+    discovered, _ = discover_nx_run_json()
+    if discovered is None:
+        return
+    try:
+        run_path.write_text(Path(discovered).read_text(encoding="utf-8"), encoding="utf-8")
+    except OSError:
+        return
+
+
+def _load_nx_metadata(
+    report_dir: Path, auto_discover: bool
+) -> tuple[list[dict[str, Any]] | None, str | None, dict[str, Any] | None, str | None]:
+    profile_path = report_dir / "nx-profile.json"
+    run_path = report_dir / "nx-run.json"
+    if auto_discover and not run_path.is_file():
+        _copy_discovered_run_json(run_path)
+    profile_tasks, profile_error = _nx_profile_tasks(profile_path)
+    run_data, run_error = _nx_run_tasks(run_path)
+    return profile_tasks, profile_error, run_data, run_error
+
+
+def _run_times(run_data: dict[str, Any] | None, command: str) -> tuple[str | None, str | None, str]:
+    if run_data is None:
+        return None, None, command
+    run = run_data.get("run", {})
+    started_at = run.get("startTime") if isinstance(run.get("startTime"), str) else None
+    finished_at = run.get("endTime") if isinstance(run.get("endTime"), str) else None
+    command_value = command or str(run.get("command") or "")
+    return started_at, finished_at, command_value
+
+
+def _task_duration_fallback(tasks: list[ParsedTask]) -> float | None:
+    durations = [task.duration_seconds for task in tasks if task.duration_seconds is not None]
+    if not durations:
+        return None
+    return round(sum(durations), 3)
+
+
+def _invocation_reason(profile_error: str | None, run_error: str | None) -> str:
+    if profile_error == "missing" and run_error == "missing":
+        return "Nx profile/run metadata missing"
+    return f"invalid Nx metadata (profile={profile_error or 'ok'}, run={run_error or 'ok'})"
+
+
+def _output_tail(log_path: Path | None) -> str | None:
+    if log_path is None or not log_path.is_file():
+        return None
+    try:
+        raw = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return sanitize_text(raw, 4000)
 
 
 def collect_nx_invocation(
@@ -378,35 +527,15 @@ def collect_nx_invocation(
     auto_discover: bool = True,
 ) -> dict[str, Any]:
     report_dir = Path(report_dir)
-    profile_path = report_dir / "nx-profile.json"
-    run_path = report_dir / "nx-run.json"
-    if not run_path.is_file() and auto_discover:
-        discovered, _ = discover_nx_run_json()
-        if discovered is not None:
-            try:
-                run_path.write_text(
-                    Path(discovered).read_text(encoding="utf-8"), encoding="utf-8"
-                )
-            except OSError:
-                pass
-    profile_tasks, profile_error = _nx_profile_tasks(profile_path)
-    run_data, run_error = _nx_run_tasks(run_path)
+    profile_tasks, profile_error, run_data, run_error = _load_nx_metadata(
+        report_dir, auto_discover
+    )
     available = profile_tasks is not None or run_data is not None
     tasks = build_invocation_tasks(run_data, profile_tasks, cacheability) if available else []
-    started_at = None
-    finished_at = None
-    command_value = command
-    if run_data is not None:
-        run = run_data.get("run", {})
-        started_at = run.get("startTime") if isinstance(run.get("startTime"), str) else None
-        finished_at = run.get("endTime") if isinstance(run.get("endTime"), str) else None
-        if not command_value:
-            command_value = str(run.get("command") or "")
+    started_at, finished_at, command_value = _run_times(run_data, command)
     duration = _duration_seconds(started_at, finished_at)
-    if duration is None and tasks:
-        durations = [task.duration_seconds for task in tasks if task.duration_seconds is not None]
-        if durations:
-            duration = round(sum(durations), 3)
+    if duration is None:
+        duration = _task_duration_fallback(tasks)
     summary = summarize_tasks(tasks)
     if len(tasks) >= MAX_TASKS_PER_INVOCATION:
         summary["tasksTruncated"] = True
@@ -424,21 +553,11 @@ def collect_nx_invocation(
         "summary": summary,
     }
     if not available:
-        invocation["unavailableReason"] = (
-            "Nx profile/run metadata missing"
-            if profile_error == "missing" and run_error == "missing"
-            else f"invalid Nx metadata (profile={profile_error or 'ok'}, run={run_error or 'ok'})"
-        )
-    if log_path is not None and log_path.is_file():
-        try:
-            invocation["outputTail"] = sanitize_text_text(log_path.read_text(encoding="utf-8", errors="replace"), 4000)
-        except OSError:
-            pass
+        invocation["unavailableReason"] = _invocation_reason(profile_error, run_error)
+    output_tail = _output_tail(log_path)
+    if output_tail is not None:
+        invocation["outputTail"] = output_tail
     return invocation
-
-
-def sanitize_text_text(text: str, max_chars: int) -> str:
-    return sanitize_text(text, max_chars)
 
 
 def discover_nx_run_json() -> tuple[str | None, str | None]:
@@ -480,11 +599,153 @@ def _metrics_files(directory: Path) -> list[Path]:
     return files
 
 
+def _numeric(value: Any) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return 0.0
+
+
+def _merge_metadata_map(target: dict[str, dict[str, Any]], source: Any) -> None:
+    if not isinstance(source, dict):
+        return
+    for key, value in source.items():
+        if isinstance(value, dict):
+            target[str(key)] = value
+
+
+def _merge_record_metadata(
+    record: dict[str, Any],
+    groups: dict[str, dict[str, Any]],
+    processes: dict[str, dict[str, Any]],
+) -> None:
+    metadata = record.get("metadata")
+    if not isinstance(metadata, dict):
+        return
+    _merge_metadata_map(groups, metadata.get("groups"))
+    _merge_metadata_map(processes, metadata.get("processes"))
+
+
+def _timestamp_value(record: dict[str, Any]) -> int | None:
+    timestamp = record.get("timestamp")
+    if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
+        return None
+    return int(timestamp)
+
+
+def _time_bounds(
+    first: int | None, last: int | None, timestamp: int | None
+) -> tuple[int | None, int | None]:
+    if timestamp is None:
+        return first, last
+    new_first = timestamp if first is None else min(first, timestamp)
+    new_last = timestamp if last is None else max(last, timestamp)
+    return new_first, new_last
+
+
+def _rows_by_pid(rows: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(rows, list):
+        return {}
+    by_pid: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        pid = str(row.get("pid") if row.get("pid") is not None else "")
+        if pid:
+            by_pid[pid] = row
+    return by_pid
+
+
+def _process_group_id(process: Any) -> str:
+    if isinstance(process, dict):
+        return str(process.get("groupId") or "__unattributed__")
+    return "__unattributed__"
+
+
+def _aggregate_process_groups(
+    by_pid: dict[str, dict[str, Any]],
+    metadata_processes: dict[str, dict[str, Any]],
+) -> tuple[dict[str, float], dict[str, float], float, float]:
+    group_cpu: dict[str, float] = {}
+    group_mem: dict[str, float] = {}
+    total_cpu = 0.0
+    total_mem = 0.0
+    for pid, row in by_pid.items():
+        cpu_value = _numeric(row.get("cpu")) / 100.0
+        mem_value = _numeric(row.get("memory"))
+        group_id = _process_group_id(metadata_processes.get(pid))
+        group_cpu[group_id] = group_cpu.get(group_id, 0.0) + cpu_value
+        group_mem[group_id] = group_mem.get(group_id, 0.0) + mem_value
+        total_cpu += cpu_value
+        total_mem += mem_value
+    return group_cpu, group_mem, total_cpu, total_mem
+
+
+def _new_group_stats() -> dict[str, float]:
+    return {"samples": 0.0, "cpuSum": 0.0, "cpuPeak": 0.0, "memSum": 0.0, "memPeak": 0.0}
+
+
+def _update_group_stats(
+    group_stats: dict[str, dict[str, float]],
+    group_cpu: dict[str, float],
+    group_mem: dict[str, float],
+) -> None:
+    for group_id, cpu_value in group_cpu.items():
+        stats = group_stats.setdefault(group_id, _new_group_stats())
+        mem_value = group_mem.get(group_id, 0.0)
+        stats["samples"] += 1
+        stats["cpuSum"] += cpu_value
+        stats["cpuPeak"] = max(stats["cpuPeak"], cpu_value)
+        stats["memSum"] += mem_value
+        stats["memPeak"] = max(stats["memPeak"], mem_value)
+
+
+def _update_overall_stats(
+    overall: dict[str, float], total_cpu: float, total_mem: float
+) -> None:
+    overall["samples"] += 1
+    overall["cpuSum"] += total_cpu
+    overall["cpuPeak"] = max(overall["cpuPeak"], total_cpu)
+    overall["memSum"] += total_mem
+    overall["memPeak"] = max(overall["memPeak"], total_mem)
+
+
+def _group_record(
+    group_id: str, stats: dict[str, float], metadata_groups: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    definition = metadata_groups.get(group_id, {})
+    group_type = str(definition.get("groupType") or "Unknown")
+    samples = max(1, int(stats["samples"]))
+    group: dict[str, Any] = {
+        "id": group_id,
+        "groupType": group_type,
+        "displayName": sanitize_text(str(definition.get("displayName") or group_id), 200),
+        "samples": int(stats["samples"]),
+        "averageCpuCores": round(stats["cpuSum"] / samples, 3),
+        "peakCpuCores": round(stats["cpuPeak"], 3),
+        "averageMemoryMiB": round(stats["memSum"] / samples / 1_048_576, 2),
+        "peakMemoryMiB": round(stats["memPeak"] / 1_048_576, 2),
+    }
+    task_ids = definition.get("taskIds")
+    if isinstance(task_ids, list):
+        group["taskIds"] = [str(item) for item in task_ids[:50]]
+    if group_type == "Batch":
+        group["taskAttribution"] = "batch"
+    elif group_type == "Task":
+        group["taskId"] = group_id
+    return group
+
+
+def _duration_from_bounds(first_ts: int | None, last_ts: int | None) -> float | None:
+    if first_ts is None or last_ts is None or last_ts < first_ts:
+        return None
+    return round((last_ts - first_ts) / 1000, 3)
+
+
 def _group_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
     metadata_groups: dict[str, dict[str, Any]] = {}
     metadata_processes: dict[str, dict[str, Any]] = {}
     group_stats: dict[str, dict[str, float]] = {}
-    overall_stats = {
+    overall = {
         "samples": 0.0,
         "cpuSum": 0.0,
         "cpuPeak": 0.0,
@@ -493,164 +754,85 @@ def _group_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
     }
     first_ts: int | None = None
     last_ts: int | None = None
-    seen_timestamps = 0
     for record in records:
-        timestamp = record.get("timestamp")
-        if isinstance(timestamp, (int, float)) and not isinstance(timestamp, bool):
-            ts_int = int(timestamp)
-            first_ts = ts_int if first_ts is None else min(first_ts, ts_int)
-            last_ts = ts_int if last_ts is None else max(last_ts, ts_int)
-        metadata = record.get("metadata")
-        if isinstance(metadata, dict):
-            groups = metadata.get("groups")
-            if isinstance(groups, dict):
-                for key, value in groups.items():
-                    if isinstance(value, dict):
-                        metadata_groups[str(key)] = value
-            processes = metadata.get("processes")
-            if isinstance(processes, dict):
-                for key, value in processes.items():
-                    if isinstance(value, dict):
-                        metadata_processes[str(key)] = value
-        rows = record.get("processes")
-        if not isinstance(rows, list):
-            continue
-        by_pid: dict[str, dict[str, Any]] = {}
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            pid = str(row.get("pid") if row.get("pid") is not None else "")
-            if not pid:
-                continue
-            by_pid[pid] = row
+        first_ts, last_ts = _time_bounds(first_ts, last_ts, _timestamp_value(record))
+        _merge_record_metadata(record, metadata_groups, metadata_processes)
+        by_pid = _rows_by_pid(record.get("processes"))
         if not by_pid:
             continue
-        seen_timestamps += 1
-        overall_stats["samples"] += 1
-        group_cpu: dict[str, float] = {}
-        group_mem: dict[str, float] = {}
-        total_cpu = 0.0
-        total_mem = 0.0
-        for pid, row in by_pid.items():
-            cpu = row.get("cpu")
-            memory = row.get("memory")
-            cpu_value = (
-                float(cpu) / 100.0
-                if isinstance(cpu, (int, float)) and not isinstance(cpu, bool)
-                else 0.0
-            )
-            mem_value = (
-                float(memory) if isinstance(memory, (int, float)) and not isinstance(memory, bool) else 0.0
-            )
-            process = metadata_processes.get(pid)
-            group_id = str(process.get("groupId") or "__unattributed__") if isinstance(process, dict) else "__unattributed__"
-            group_cpu[group_id] = group_cpu.get(group_id, 0.0) + cpu_value
-            group_mem[group_id] = group_mem.get(group_id, 0.0) + mem_value
-            total_cpu += cpu_value
-            total_mem += mem_value
-        for group_id, cpu_value in group_cpu.items():
-            stats = group_stats.setdefault(
-                group_id,
-                {"samples": 0.0, "cpuSum": 0.0, "cpuPeak": 0.0, "memSum": 0.0, "memPeak": 0.0},
-            )
-            stats["samples"] += 1
-            stats["cpuSum"] += cpu_value
-            stats["cpuPeak"] = max(stats["cpuPeak"], cpu_value)
-            mem_value = group_mem.get(group_id, 0.0)
-            stats["memSum"] += mem_value
-            stats["memPeak"] = max(stats["memPeak"], mem_value)
-        overall_stats["cpuSum"] += total_cpu
-        overall_stats["cpuPeak"] = max(overall_stats["cpuPeak"], total_cpu)
-        overall_stats["memSum"] += total_mem
-        overall_stats["memPeak"] = max(overall_stats["memPeak"], total_mem)
-    samples = int(overall_stats["samples"])
-    if seen_timestamps == 0 or samples == 0:
+        group_cpu, group_mem, total_cpu, total_mem = _aggregate_process_groups(
+            by_pid, metadata_processes
+        )
+        _update_overall_stats(overall, total_cpu, total_mem)
+        _update_group_stats(group_stats, group_cpu, group_mem)
+    samples = int(overall["samples"])
+    if samples == 0:
         return {"available": False, "reason": "metrics file contained no process samples"}
-    groups: list[dict[str, Any]] = []
-    for group_id, stats in sorted(group_stats.items()):
-        definition = metadata_groups.get(group_id, {})
-        group_type = str(definition.get("groupType") or "Unknown")
-        group: dict[str, Any] = {
-            "id": group_id,
-            "groupType": group_type,
-            "displayName": sanitize_text(str(definition.get("displayName") or group_id), 200),
-            "samples": int(stats["samples"]),
-            "averageCpuCores": round(stats["cpuSum"] / max(1, int(stats["samples"])), 3),
-            "peakCpuCores": round(stats["cpuPeak"], 3),
-            "averageMemoryMiB": round(stats["memSum"] / max(1, int(stats["samples"])) / 1_048_576, 2),
-            "peakMemoryMiB": round(stats["memPeak"] / 1_048_576, 2),
-        }
-        task_ids = definition.get("taskIds")
-        if isinstance(task_ids, list):
-            group["taskIds"] = [str(item) for item in task_ids[:50]]
-        if group_type == "Batch":
-            group["taskAttribution"] = "batch"
-        elif group_type == "Task":
-            group["taskId"] = group_id
-        groups.append(group)
+    groups = [
+        _group_record(group_id, stats, metadata_groups)
+        for group_id, stats in sorted(group_stats.items())
+    ]
     return {
         "available": True,
         "samples": samples,
         "firstTimestamp": first_ts,
         "lastTimestamp": last_ts,
-        "durationSeconds": (
-            round((last_ts - first_ts) / 1000, 3)
-            if first_ts is not None and last_ts is not None and last_ts >= first_ts
-            else None
-        ),
-        "averageCpuCores": round(overall_stats["cpuSum"] / samples, 3),
-        "peakCpuCores": round(overall_stats["cpuPeak"], 3),
-        "averageMemoryMiB": round(overall_stats["memSum"] / samples / 1_048_576, 2),
-        "peakMemoryMiB": round(overall_stats["memPeak"] / 1_048_576, 2),
+        "durationSeconds": _duration_from_bounds(first_ts, last_ts),
+        "averageCpuCores": round(overall["cpuSum"] / samples, 3),
+        "peakCpuCores": round(overall["cpuPeak"], 3),
+        "averageMemoryMiB": round(overall["memSum"] / samples / 1_048_576, 2),
+        "peakMemoryMiB": round(overall["memPeak"] / 1_048_576, 2),
         "groups": groups,
     }
 
 
+def _unavailable_resource(reason: str, *, status: str = "unavailable") -> dict[str, Any]:
+    return {"status": status, "reason": reason, "source": "nx-cloud-local-metrics"}
+
+
+def _read_metric_file(path: Path, budget: int) -> tuple[list[dict[str, Any]], int]:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return [], 1
+    records: list[dict[str, Any]] = []
+    errors = 0
+    for line in lines:
+        if len(records) >= budget:
+            break
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            value = json.loads(stripped)
+        except json.JSONDecodeError:
+            errors += 1
+            continue
+        if isinstance(value, dict):
+            records.append(value)
+    return records, errors
+
+
 def parse_resource_metrics(metrics_dir: Path) -> dict[str, Any]:
-    directory = Path(metrics_dir)
-    files = _metrics_files(directory)
+    files = _metrics_files(Path(metrics_dir))
     if not files:
-        return {
-            "status": "unavailable",
-            "reason": "No local Nx Cloud resource metrics were written (collection disabled, Nx Cloud unavailable/no-cloud, or no tasks ran).",
-            "source": "nx-cloud-local-metrics",
-        }
+        return _unavailable_resource(
+            "No local Nx Cloud resource metrics were written (collection disabled, Nx Cloud unavailable/no-cloud, or no tasks ran)."
+        )
     records: list[dict[str, Any]] = []
     parse_errors = 0
     for path in files:
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            parse_errors += 1
-            continue
-        for line in lines:
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if len(records) >= MAX_RESOURCE_SAMPLES:
-                break
-            try:
-                value = json.loads(stripped)
-            except json.JSONDecodeError:
-                parse_errors += 1
-                continue
-            if isinstance(value, dict):
-                records.append(value)
-        if len(records) >= MAX_RESOURCE_SAMPLES:
-            break
+        file_records, file_errors = _read_metric_file(path, MAX_RESOURCE_SAMPLES - len(records))
+        records.extend(file_records)
+        parse_errors += file_errors
     if parse_errors:
-        return {
-            "status": "invalid",
-            "reason": f"{parse_errors} malformed resource metric record(s); metrics were not used.",
-            "source": "nx-cloud-local-metrics",
-        }
+        return _unavailable_resource(
+            f"{parse_errors} malformed resource metric record(s); metrics were not used.",
+            status="invalid",
+        )
     parsed = _group_metrics(records)
     if not parsed.get("available"):
-        return {
-            "status": "unavailable",
-            "reason": parsed.get("reason", "No resource samples available."),
-            "source": "nx-cloud-local-metrics",
-        }
+        return _unavailable_resource(parsed.get("reason", "No resource samples available."))
     parsed.pop("available", None)
     return {
         "status": "available",
@@ -663,192 +845,179 @@ def parse_resource_metrics(metrics_dir: Path) -> dict[str, Any]:
     }
 
 
+def _junit_nodes(root: ET.Element) -> list[ET.Element] | None:
+    if root.tag == "testsuites":
+        children = root.findall("testsuite")
+        return children if children else [root]
+    if root.tag == "testsuite":
+        return [root]
+    return None
+
+
+def _junit_node_counts(node: ET.Element) -> tuple[int, int, int, int, float] | None:
+    attrs = node.attrib
+    try:
+        return (
+            int(float(attrs.get("tests", "0"))),
+            int(float(attrs.get("failures", "0"))),
+            int(float(attrs.get("errors", "0"))),
+            int(float(attrs.get("skipped", "0"))),
+            float(attrs.get("time", "0")),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def _junit_file_counts(path: Path) -> dict[str, Any] | None:
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError):
+        return None
+    nodes = _junit_nodes(root)
+    if nodes is None:
+        return None
+    totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "suites": 0, "time": 0.0}
+    for node in nodes:
+        counts = _junit_node_counts(node)
+        if counts is None:
+            return None
+        totals["tests"] += counts[0]
+        totals["failures"] += counts[1]
+        totals["errors"] += counts[2]
+        totals["skipped"] += counts[3]
+        totals["time"] += counts[4]
+        totals["suites"] += 1
+    return totals
+
+
+def _empty_junit_result(
+    totals: dict[str, Any], invalid: list[str]
+) -> dict[str, Any]:
+    return {
+        "status": "empty",
+        "reason": "JUnit XML contained zero tests.",
+        "tests": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": totals["skipped"],
+        "durationSeconds": round(totals["time"], 3),
+        "suites": totals["suites"],
+        "invalidFiles": sorted(set(invalid))[:5],
+    }
+
+
 def parse_junit(paths: list[Path]) -> dict[str, Any]:
-    selected = [Path(path) for path in paths if Path(path).is_file()]
+    selected = [Path(path) for path in paths if Path(path).is_file()][:MAX_JUNIT_FILES]
     if not selected:
         return {"status": "unavailable", "reason": "No JUnit XML reports were found."}
-    if len(selected) > MAX_JUNIT_FILES:
-        selected = selected[:MAX_JUNIT_FILES]
-    total = failures = errors = skipped = 0
-    duration = 0.0
-    suites = 0
+    totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "suites": 0, "time": 0.0}
     invalid: list[str] = []
     for path in selected:
-        try:
-            root = ET.parse(path).getroot()
-        except (ET.ParseError, OSError):
+        counts = _junit_file_counts(path)
+        if counts is None:
             invalid.append(path.name)
             continue
-
-        if root.tag == "testsuites":
-            children = root.findall("testsuite")
-            nodes = children if children else [root]
-        elif root.tag == "testsuite":
-            nodes = [root]
-        else:
-            invalid.append(path.name)
-            continue
-        file_invalid = False
-        for node in nodes:
-            attrs = node.attrib
-            try:
-                total += int(float(attrs.get("tests", "0")))
-                failures += int(float(attrs.get("failures", "0")))
-                errors += int(float(attrs.get("errors", "0")))
-                skipped += int(float(attrs.get("skipped", "0")))
-                duration += float(attrs.get("time", "0"))
-                suites += 1
-            except (TypeError, ValueError):
-                file_invalid = True
-                break
-        if file_invalid:
-            invalid.append(path.name)
-    valid = not invalid or (total > 0 or suites > 0)
-    if not valid:
+        for key in totals:
+            totals[key] += counts[key]
+    if invalid and totals["tests"] == 0 and totals["suites"] == 0:
         return {
             "status": "invalid",
             "reason": f"Invalid JUnit XML: {', '.join(sorted(set(invalid))[:5])}",
         }
-    if total == 0 and failures == 0 and errors == 0:
-        return {
-            "status": "empty",
-            "reason": "JUnit XML contained zero tests.",
-            "tests": 0,
-            "passed": 0,
-            "failed": 0,
-            "skipped": skipped,
-            "durationSeconds": round(duration, 3),
-            "suites": suites,
-            "invalidFiles": sorted(set(invalid))[:5],
-        }
-    passed = max(0, total - failures - errors - skipped)
-    result_status = "failed" if failures + errors > 0 else "passed"
+    if totals["tests"] == 0 and totals["failures"] == 0 and totals["errors"] == 0:
+        return _empty_junit_result(totals, invalid)
+    failed = totals["failures"] + totals["errors"]
+    passed = max(0, totals["tests"] - failed - totals["skipped"])
     return {
-        "status": result_status,
-        "tests": total,
+        "status": "failed" if failed > 0 else "passed",
+        "tests": totals["tests"],
         "passed": passed,
-        "failed": failures + errors,
-        "skipped": skipped,
-        "durationSeconds": round(duration, 3),
-        "suites": suites,
+        "failed": failed,
+        "skipped": totals["skipped"],
+        "durationSeconds": round(totals["time"], 3),
+        "suites": totals["suites"],
         "invalidFiles": sorted(set(invalid))[:5],
     }
+
+
+def _error_candidate(line: str) -> str | None:
+    stripped = line.strip()
+    if not stripped:
+        return None
+    if not any(marker in stripped.lower() for marker in ERROR_LINE_MARKERS):
+        return None
+    return sanitize_text(stripped, 320)
 
 
 def extract_nx_errors(log_text: str) -> list[str]:
     lines: list[str] = []
     for raw in sanitize_text(log_text, 20000).splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        lowered = line.lower()
-        if any(
-            marker in lowered
-            for marker in (
-                "error",
-                "failed",
-                "failure",
-                "exception",
-                "cannot",
-                "unable",
-                "401",
-                "403",
-                "quota",
-                "credit",
-                "nx cloud",
-            )
-        ):
-            cleaned = sanitize_text(line, 320)
-            if cleaned and cleaned not in lines:
-                lines.append(cleaned)
-            if len(lines) >= MAX_ERROR_LINES:
-                break
+        cleaned = _error_candidate(raw)
+        if cleaned and cleaned not in lines:
+            lines.append(cleaned)
+        if len(lines) >= MAX_ERROR_LINES:
+            break
     return lines
+
+
+def _contains_any(text: str, markers: tuple[str, ...]) -> bool:
+    return any(marker in text for marker in markers)
 
 
 def classify_cloud_error(text: str) -> str | None:
     """Classify unambiguous Nx Cloud infrastructure failures."""
     lowered = (text or "").lower()
-    quota_markers = ("credit", "quota", "billing", "payment", "usage limit", "allowance")
-    if any(marker in lowered for marker in quota_markers):
+    if _contains_any(lowered, QUOTA_MARKERS):
         return "quota-exhausted"
-    auth_markers = (
-        "401",
-        "403",
-        "unauthorized",
-        "not authorized",
-        "sufficient access",
-        "authentication",
-        "invalid token",
-        "access token",
-    )
-    if any(marker in lowered for marker in auth_markers):
+    if _contains_any(lowered, AUTH_MARKERS):
         return "auth-failed"
-    outage_markers = (
-        "econnrefused",
-        "econnreset",
-        "etimedout",
-        "enotfound",
-        "socket hang up",
-        "network error",
-        "503",
-        "502",
-        "504",
-        "unable to connect",
-        "nx cloud encountered",
-        "service unavailable",
-    )
-    if any(marker in lowered for marker in outage_markers):
+    if _contains_any(lowered, STARTUP_MARKERS):
+        return "worker-startup-failed"
+    if _contains_any(lowered, OUTAGE_MARKERS):
         return "cloud-outage"
     return None
+
+
+def _coverage_group_base(
+    group_id: str, label: str, path: Path, status: str, reason: str
+) -> dict[str, Any]:
+    return {
+        "id": group_id,
+        "label": label,
+        "status": status,
+        "reason": reason,
+        "source": path.name,
+        "reports": [],
+        "totals": None,
+    }
 
 
 def load_coverage_group(
     path: Path, group_id: str, label: str
 ) -> dict[str, Any]:
     if not path.is_file():
-        return {
-            "id": group_id,
-            "label": label,
-            "status": "unavailable",
-            "reason": "Coverage JSON summary was not produced.",
-            "source": path.name,
-            "reports": [],
-            "totals": None,
-        }
+        return _coverage_group_base(
+            group_id, label, path, "unavailable", "Coverage JSON summary was not produced."
+        )
     payload, error = load_json_file(path)
     if error:
-        return {
-            "id": group_id,
-            "label": label,
-            "status": "invalid",
-            "reason": f"Coverage summary is invalid JSON ({error}).",
-            "source": path.name,
-            "reports": [],
-            "totals": None,
-        }
+        return _coverage_group_base(
+            group_id, label, path, "invalid", f"Coverage summary is invalid JSON ({error})."
+        )
     if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
-        return {
-            "id": group_id,
-            "label": label,
-            "status": "invalid",
-            "reason": "Coverage summary has an unsupported schemaVersion.",
-            "source": path.name,
-            "reports": [],
-            "totals": None,
-        }
+        return _coverage_group_base(
+            group_id,
+            label,
+            path,
+            "invalid",
+            "Coverage summary has an unsupported schemaVersion.",
+        )
     reports = payload.get("reports")
     totals = payload.get("totals")
     if not isinstance(reports, list) or not isinstance(totals, dict):
-        return {
-            "id": group_id,
-            "label": label,
-            "status": "invalid",
-            "reason": "Coverage summary is missing reports or totals.",
-            "source": path.name,
-            "reports": [],
-            "totals": None,
-        }
+        return _coverage_group_base(
+            group_id, label, path, "invalid", "Coverage summary is missing reports or totals."
+        )
     return {
         "id": group_id,
         "label": label,
