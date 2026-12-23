@@ -200,6 +200,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-dotnet.json\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-web.json\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-ci-cli.json\"", ci_text)
+        self.assertIn("> \"$CI_REPORT_DIR/coverage-dotnet.md\"", ci_text)
+        self.assertIn("> \"$CI_REPORT_DIR/coverage-web.md\"", ci_text)
+        self.assertIn("> \"$CI_REPORT_DIR/coverage-ci-cli.md\"", ci_text)
         self.assertIn("write-summary: 'false'", image_text)
         self.assertIn("inputs.write-summary", image_action)
         self.assertIn("CI image unchanged by the verified scope", image_text)
@@ -211,6 +214,7 @@ class WorkflowContractTests(unittest.TestCase):
         expected_inputs = [
             "use-actions-summary: 'false'",
             "only-summary: 'true'",
+            "list-files: 'failed'",
             "max-annotations: '10'",
             "fail-on-error: 'true'",
             "fail-on-empty: 'false'",

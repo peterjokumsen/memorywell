@@ -325,10 +325,12 @@ jobs:
         id: coverage-summary-web
         if: always()
         run: |
+          mkdir -p "$CI_REPORT_DIR"
           ./tools/shims/memwell summarize-coverage --label "Web and agnostic libs" \
             --json "$CI_REPORT_DIR/coverage-web.json" \
             'coverage/apps/**/coverage-summary.json' \
-            'coverage/libs/**/coverage-summary.json'
+            'coverage/libs/**/coverage-summary.json' \
+            > "$CI_REPORT_DIR/coverage-web.md"
 
       - name: Summarize tools coverage
         id: coverage-summary-tools
@@ -345,7 +347,8 @@ jobs:
           fi
           ./tools/shims/memwell summarize-coverage --label "CI CLI" \
             --json "$CI_REPORT_DIR/coverage-ci-cli.json" \
-            'coverage/tools/ci-cli/coverage.xml'
+            'coverage/tools/ci-cli/coverage.xml' \
+            > "$CI_REPORT_DIR/coverage-ci-cli.md"
 
       - name: Ensure coverage artifact marker
         if: always()
@@ -583,6 +586,7 @@ jobs:
           fail-on-error: 'true'
           fail-on-empty: 'false'
           only-summary: 'true'
+          list-files: 'failed'
           max-annotations: '10'
           use-actions-summary: 'false'
 
@@ -735,6 +739,7 @@ jobs:
           fail-on-error: 'true'
           fail-on-empty: 'false'
           only-summary: 'true'
+          list-files: 'failed'
           max-annotations: '10'
           use-actions-summary: 'false'
 

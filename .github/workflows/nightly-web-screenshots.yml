@@ -119,6 +119,7 @@ jobs:
           fail-on-error: 'true'
           fail-on-empty: 'false'
           only-summary: 'true'
+          list-files: 'failed'
           max-annotations: '10'
           use-actions-summary: 'false'
 

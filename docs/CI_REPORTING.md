@@ -331,8 +331,9 @@ overrides the authoritative `Required` gate:
   they have no aggregated dashboard.
 - `dorny/test-reporter` (`v3.3.1`, pinned) runs with
   `use-actions-summary: 'false'` (no step-summary duplication),
-  `only-summary: 'true'` (native check shows the file pass/fail table instead
-  of repeating every passing/skipped test), `max-annotations: '10'` (bounded
+  `only-summary: 'true'` and `list-files: 'failed'` (native check shows only
+  failed result-file rows, so green runs have no file-table summary or
+  repeated passing/skipped test detail), `max-annotations: '10'` (bounded
   failure annotations; identical failure errors across multiple JUnit files
   are merged by the reporter), `fail-on-error: 'true'` (failed tests produce a
   failing native check and step, never a misleading green check) and
@@ -340,6 +341,9 @@ overrides the authoritative `Required` gate:
   `not-collected`/warning evidence in the structured report). Successful and
   skipped tests never create annotations; only actionable failed-test
   file/line annotations remain.
+- Matching coverage summary Markdown is redirected to files under
+  `ci-reports/` for diagnostics; only the structured JSON is consumed by the
+  report/dashboard.
 - `check logging` runs with `LOG_FORMAT=local` in the validation job so its
   level-exercise self-check does not create fake `::error::`/`::warning::` or
   duplicate success annotations on green runs; it still validates logging
