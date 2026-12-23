@@ -119,6 +119,7 @@ type Options struct {
 	deployment       *deploymentState
 	started          time.Time
 	requirePublisher bool
+	target           string
 	state            *runState
 	view             *log.View
 }

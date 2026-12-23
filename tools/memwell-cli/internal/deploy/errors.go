@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/failure"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
@@ -42,17 +43,165 @@ type DeploymentDiagnostic struct {
 	ExitCode int
 }
 
+// RootError is one actionable root cause with concise resource context
+// propagated from its enclosing deployment errors.
+type RootError struct {
+	Code         string
+	Message      string
+	Resource     string
+	ResourceType string
+	Status       string
+	Path         string
+	Line         int
+	Column       int
+}
+
 // HasStructured reports whether any ARM JSON error was extracted.
 func (d *DeploymentDiagnostic) HasStructured() bool {
 	return d != nil && len(d.Errors) > 0
 }
 
-// Primary returns the most relevant root error, or nil.
-func (d *DeploymentDiagnostic) Primary() *ARMError {
-	if d == nil || len(d.Errors) == 0 {
+// RootErrors returns every actionable leaf cause, omitting generic deployment
+// wrappers when a more specific cause exists. If only wrappers or plain text
+// are available, it returns a truthful fallback cause.
+func (d *DeploymentDiagnostic) RootErrors() []RootError {
+	if d == nil {
 		return nil
 	}
-	return &d.Errors[0]
+	var roots, fallbacks []RootError
+	seen := map[string]bool{}
+	add := func(dst *[]RootError, root RootError) {
+		key := strings.ToLower(root.Code) + "\x00" + root.Message + "\x00" + root.Resource + "\x00" + root.ResourceType
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		*dst = append(*dst, root)
+	}
+	var walk func(e ARMError, ancestors []ARMError)
+	walk = func(e ARMError, ancestors []ARMError) {
+		if len(e.Details) > 0 {
+			next := append(append([]ARMError{}, ancestors...), e)
+			rootsBefore, fallbacksBefore := len(roots), len(fallbacks)
+			for _, child := range e.Details {
+				walk(child, next)
+			}
+			// A non-generic parent whose children only produced generic
+			// wrappers is itself the most specific available cause.
+			if !failure.IsGenericCode(e.Code) && len(roots) == rootsBefore && len(fallbacks) > fallbacksBefore {
+				add(&roots, toRootError(e, ancestors))
+			}
+			return
+		}
+		if strings.TrimSpace(e.Code) == "" && strings.TrimSpace(e.Message) == "" {
+			return
+		}
+		root := toRootError(e, ancestors)
+		if failure.IsGenericCode(root.Code) {
+			add(&fallbacks, root)
+		} else {
+			add(&roots, root)
+		}
+	}
+	for _, err := range d.Errors {
+		walk(err, nil)
+	}
+	if len(roots) > 0 {
+		return roots
+	}
+	if len(fallbacks) > 0 {
+		return fallbacks
+	}
+	lines := sanitizedFallbackLines(d.Raw)
+	message := strings.Join(lines, " ")
+	if message == "" {
+		message = fmt.Sprintf("Azure CLI exited %d without diagnostic output.", d.ExitCode)
+	}
+	return []RootError{{Message: log.Redact(message)}}
+}
+
+func toRootError(e ARMError, ancestors []ARMError) RootError {
+	root := RootError{
+		Code:         strings.TrimSpace(e.Code),
+		Message:      log.Redact(cleanARMMessage(e.Code, e.Message)),
+		Resource:     strings.TrimSpace(e.ResourceName),
+		ResourceType: strings.TrimSpace(e.ResourceType),
+		Status:       strings.TrimSpace(e.Status),
+		Path:         strings.TrimSpace(e.Path),
+		Line:         e.Line,
+		Column:       e.Column,
+	}
+	if root.Status == "" {
+		root.Status = failure.DefaultStatus(root.Code)
+	}
+	if root.Resource == "" && strings.EqualFold(root.Code, "ServerIsBusy") {
+		if m := serverNameRE.FindStringSubmatch(root.Message); len(m) == 2 {
+			root.Resource = m[1]
+		}
+	}
+	if root.Resource == "" || root.ResourceType == "" {
+		candidates := []string{e.Target}
+		for i := len(ancestors) - 1; i >= 0; i-- {
+			candidates = append(candidates, ancestors[i].Target)
+		}
+		fallbackName, fallbackType := "", ""
+		for _, target := range candidates {
+			name, typ := providerResourceFromTarget(target)
+			if name == "" {
+				continue
+			}
+			if strings.EqualFold(typ, "Microsoft.Resources/deployments") {
+				if fallbackName == "" {
+					fallbackName, fallbackType = name, typ
+				}
+				continue
+			}
+			if root.Resource == "" {
+				root.Resource = name
+			}
+			if root.ResourceType == "" {
+				root.ResourceType = typ
+			}
+			break
+		}
+		if root.Resource == "" && fallbackName != "" {
+			root.Resource = fallbackName
+			if root.ResourceType == "" {
+				root.ResourceType = fallbackType
+			}
+		}
+	}
+	return root
+}
+
+var serverNameRE = regexp.MustCompile(`(?i)server\s+['"]([^'"]+)['"]`)
+
+func providerResourceFromTarget(target string) (string, string) {
+	lower := strings.ToLower(target)
+	idx := strings.Index(lower, "/providers/")
+	if idx < 0 {
+		return "", ""
+	}
+	rest := strings.Trim(target[idx+len("/providers/"):], "/")
+	parts := strings.Split(rest, "/")
+	if len(parts) < 3 {
+		return "", ""
+	}
+	return parts[2], parts[0] + "/" + parts[1]
+}
+
+// Primary returns the most relevant root error, or nil.
+func (d *DeploymentDiagnostic) Primary() *ARMError {
+	roots := d.RootErrors()
+	if len(roots) == 0 {
+		return nil
+	}
+	root := roots[0]
+	return &ARMError{
+		Code: root.Code, Message: root.Message, ResourceName: root.Resource,
+		ResourceType: root.ResourceType, Status: root.Status,
+		Path: root.Path, Line: root.Line, Column: root.Column,
+	}
 }
 
 // FailureReason returns a concise classification for summaries.
@@ -60,20 +209,40 @@ func (d *DeploymentDiagnostic) FailureReason() string {
 	if d == nil {
 		return "deployment failed"
 	}
-	primary := d.Primary()
-	if primary == nil {
+	roots := d.RootErrors()
+	if len(roots) == 0 {
 		return "deployment failed"
 	}
-	text := strings.ToLower(primary.Code + " " + primary.Message)
-	switch {
-	case strings.Contains(text, "invalidtemplate") || strings.Contains(text, "template validation failed"):
-		return "template validation failed"
-	case strings.Contains(primary.Code, "InvalidRequestContent") ||
-		strings.Contains(primary.Code, "InvalidParameter") ||
-		strings.Contains(text, "submission rejected"):
-		return "deployment rejected"
-	case strings.Contains(text, "timeout") || strings.Contains(text, "timed out"):
+	root := roots[0]
+	text := strings.ToLower(root.Code + " " + root.Message)
+	if strings.Contains(text, "timeout") || strings.Contains(text, "timed out") {
 		return "deployment timed out"
+	}
+	finding := failure.Analyze(failure.Cause{
+		Code: root.Code, Message: root.Message, Resource: root.Resource,
+		ResourceType: root.ResourceType, Status: root.Status,
+		Path: root.Path, Line: root.Line, Column: root.Column,
+	})
+	switch finding.Category {
+	case failure.CategoryTemplate:
+		return "template validation failed"
+	case failure.CategoryConfiguration:
+		return "deployment rejected"
+	case failure.CategoryTransientConflict:
+		if strings.EqualFold(root.Code, "ServerIsBusy") {
+			return "PostgreSQL server is busy"
+		}
+		return "resource conflict"
+	case failure.CategoryThrottling:
+		return "request throttled"
+	case failure.CategoryAuthentication:
+		return "authentication failed"
+	case failure.CategoryAuthorization:
+		return "authorization failed"
+	case failure.CategoryQuota:
+		return "quota or capacity limit reached"
+	case failure.CategoryNetwork:
+		return "network connectivity failure"
 	default:
 		return "deployment failed"
 	}
@@ -188,6 +357,7 @@ var (
 	templateResourceRE = regexp.MustCompile(`The template resource '([^']+)'`)
 	templateLineRE     = regexp.MustCompile(`at line '?(\d+)'? and column '?(\d+)'?`)
 	pleaseSeeRE        = regexp.MustCompile(`(?i)\s*Please see https?://\S+.*$`)
+	correlationIDRE    = regexp.MustCompile(`(?i)Correlation ID:\s*([A-Za-z0-9-]+)`)
 )
 
 func cleanARMMessage(code, message string) string {
@@ -292,10 +462,12 @@ func parseObjectErrors(value any, out *[]ARMError, depth int) {
 		}
 		return
 	}
+	hadErrorObject := false
 	if nested, ok := lookup(mapping, "error"); ok {
 		switch nested.(type) {
 		case map[string]any, []any:
 			parseObjectErrors(nested, out, depth+1)
+			hadErrorObject = true
 		}
 	}
 	if props, ok := lookup(mapping, "properties"); ok {
@@ -312,7 +484,7 @@ func parseObjectErrors(value any, out *[]ARMError, depth int) {
 		*out = append(*out, err)
 		return
 	}
-	if hasOperationStatus(mapping) {
+	if hasOperationStatus(mapping) && !hadErrorObject {
 		*out = append(*out, parseOperationError(mapping))
 	}
 }
@@ -372,14 +544,62 @@ func parseARMError(mapping map[string]any, depth int) ARMError {
 			}
 		}
 	}
+	if depth < 16 {
+		for _, key := range []string{"innererror", "innerError", "inner_error"} {
+			if nested, ok := lookup(mapping, key); ok {
+				for _, inner := range parseNestedErrors(nested, depth+1) {
+					err.Details = append(err.Details, inner)
+				}
+			}
+		}
+	}
 	if err.Code == "" && err.Message == "" {
 		// Operation status entries may carry status/statusCode instead of error.
 		err.Code = firstString(mapping, "statusCode", "status", "provisioningState")
 		err.Message = firstString(mapping, "message", "statusMessage")
 	}
+	if err.CorrelationID == "" {
+		if m := correlationIDRE.FindStringSubmatch(err.Message); len(m) == 2 {
+			err.CorrelationID = m[1]
+		}
+	}
+	if status := firstString(mapping, "status", "statusCode"); status != "" && !strings.EqualFold(status, err.Code) {
+		switch strings.ToLower(status) {
+		case "failed", "succeeded", "running", "canceled", "cancelled", "pending":
+		default:
+			err.Status = status
+		}
+	}
 	applyTemplateMessageContext(&err)
 	err.Message = cleanARMMessage(err.Code, err.Message)
 	return err
+}
+
+func parseNestedErrors(value any, depth int) []ARMError {
+	if depth > 16 {
+		return nil
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		if hasARMFields(typed) {
+			return []ARMError{parseARMError(typed, depth)}
+		}
+		var out []ARMError
+		for _, key := range []string{"error", "innererror", "innerError", "inner_error"} {
+			if nested, ok := lookup(typed, key); ok {
+				out = append(out, parseNestedErrors(nested, depth+1)...)
+			}
+		}
+		return out
+	case []any:
+		var out []ARMError
+		for _, item := range typed {
+			out = append(out, parseNestedErrors(item, depth+1)...)
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func applyTemplateMessageContext(err *ARMError) {
@@ -442,25 +662,52 @@ func parseOperationError(mapping map[string]any) ARMError {
 }
 
 func dedupeARMErrors(input []ARMError) []ARMError {
-	var output []ARMError
-	seen := map[string]bool{}
-	var walk func(ARMError)
-	walk = func(err ARMError) {
-		key := err.Code + "\x00" + err.Message + "\x00" + err.ResourceType + "\x00" + err.ResourceName
-		if !seen[key] && (err.Code != "" || err.Message != "") {
-			seen[key] = true
-			clone := err
-			clone.Details = nil
-			output = append(output, clone)
+	seen := map[string]*ARMError{}
+	var addDetail func(parent, child *ARMError)
+	addDetail = func(parent, child *ARMError) {
+		key := errKey(*child)
+		for i := range parent.Details {
+			if errKey(parent.Details[i]) == key {
+				for j := range child.Details {
+					addDetail(&parent.Details[i], &child.Details[j])
+				}
+				return
+			}
 		}
-		for _, detail := range err.Details {
-			walk(detail)
-		}
+		parent.Details = append(parent.Details, *child)
 	}
+	var clone func(ARMError) *ARMError
+	clone = func(err ARMError) *ARMError {
+		key := errKey(err)
+		if existing, ok := seen[key]; ok {
+			for i := range err.Details {
+				if child := clone(err.Details[i]); child != nil {
+					addDetail(existing, child)
+				}
+			}
+			return nil
+		}
+		copyErr := err
+		copyErr.Details = nil
+		node := &copyErr
+		seen[key] = node
+		for i := range err.Details {
+			if child := clone(err.Details[i]); child != nil {
+				addDetail(node, child)
+			}
+		}
+		return node
+	}
+	output := make([]ARMError, 0, len(input))
 	for _, err := range input {
-		walk(err)
+		if node := clone(err); node != nil {
+			output = append(output, *node)
+		}
 	}
 	return output
+}
+func errKey(err ARMError) string {
+	return err.Code + "\x00" + err.Message + "\x00" + err.ResourceType + "\x00" + err.ResourceName + "\x00" + err.Target
 }
 
 func hasARMFields(mapping map[string]any) bool {

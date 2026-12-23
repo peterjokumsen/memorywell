@@ -305,7 +305,7 @@ func TestRunProcessFailure(t *testing.T) {
 	if code := dep.Run(context.Background(), "rg-x", "dep", "create"); code != 1 {
 		t.Fatalf("code = %d", code)
 	}
-	if !strings.Contains(buf.String(), "exited") {
+	if !strings.Contains(buf.String(), "failed") || !strings.Contains(buf.String(), "Exit code: 1") {
 		t.Fatalf("output = %q", buf.String())
 	}
 }

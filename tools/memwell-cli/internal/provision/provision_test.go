@@ -958,6 +958,7 @@ func TestValidateEnvArgs(t *testing.T) {
 
 func TestProvisionAllAbortsWhenSharedFails(t *testing.T) {
 	opts, buf, rec := newProvisionOptions(t)
+	opts.Log.SetVerbose(true)
 	opts.Sub.Start = func(_ context.Context, cmd az.Command) (deploy.Process, error) {
 		rec.deployments = append(rec.deployments, cmd)
 		return &fakeProcess{exitCode: 1, stderr: "failed"}, nil

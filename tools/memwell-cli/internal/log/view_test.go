@@ -169,15 +169,27 @@ func TestViewStatesAndNarrowSummaryWrap(t *testing.T) {
 	v.Finish(1)
 	out := buf.String()
 	for _, want := range []string{
-		"Failure: Provisioning foundation / Deploy foundation.bicep — template validation failed",
-		"InvalidTemplate: The name property cannot be null or empty.",
+		"Provisioning failed (0s)",
+		"template validation failed",
+		"Phase:     Provisioning foundation",
+		"Code:      InvalidTemplate",
+		"The name property cannot be null or empty.",
+		"Recommended action:",
 		"Resource type: Microsoft.Resources/resourceGroups",
-		"Next step:", "Investigate:", "Provisioning failed (exit code: 1",
-		"Failed step: Provisioning foundation", "Not run: Provisioning databases, Provisioning functions",
-		"Full log: " + logger.RunLogPath(),
+		"Template path: properties.template.resources[0] (line 1, column 1332)",
+		"Summary:",
+		"+ 1 completed", "x 1 failed", ". 2 not run",
+		"[not-run] Provisioning databases", "[not-run] Provisioning functions",
+		"Log: " + logger.RunLogPath(),
+		"Exit code: 1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("failure output missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"Failure:", "Next step:", "Investigate:", "Failed step:", "Full log:"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("default failure output leaked %q:\n%s", forbidden, out)
 		}
 	}
 	if strings.Contains(out, "\x1b") {
@@ -191,8 +203,8 @@ func TestViewStatesAndNarrowSummaryWrap(t *testing.T) {
 			t.Errorf("line exceeds width 120 (%d): %q", utf8.RuneCountInString(line), line)
 		}
 	}
-	if strings.Contains(out, "Context:") {
-		t.Fatalf("verbose-only failure context shown by default:\n%s", out)
+	if strings.Contains(out, "Context:") || strings.Contains(out, "Investigate:") {
+		t.Fatalf("verbose-only failure diagnostics shown by default:\n%s", out)
 	}
 	// Narrow width wraps long content while keeping all lines within bounds.
 	narrowBuf := &bytes.Buffer{}
@@ -223,7 +235,8 @@ func TestViewStatesAndNarrowSummaryWrap(t *testing.T) {
 		}
 	}
 	normalized := strings.Join(strings.Fields(narrowOut), " ")
-	if !strings.Contains(normalized, "InvalidTemplate: The name property cannot be null or empty.") {
+	if !strings.Contains(normalized, "Code: InvalidTemplate") ||
+		!strings.Contains(normalized, "The name property cannot be null or empty.") {
 		t.Fatalf("narrow output lost actionable message:\n%s", narrowOut)
 	}
 }
@@ -265,7 +278,7 @@ func TestViewVerboseContextAndRedaction(t *testing.T) {
 			t.Fatalf("secret %q leaked to run log:\n%s", secret, logData)
 		}
 	}
-	if !strings.Contains(out, "Context: deployment: mw-dep") {
+	if !strings.Contains(out, "Context:") || !strings.Contains(out, "deployment: mw-dep") {
 		t.Fatalf("verbose context missing:\n%s", out)
 	}
 }
@@ -425,10 +438,14 @@ func TestViewRefreshCleanupOnSuccessFailureAndCancellation(t *testing.T) {
 				t.Fatalf("renderer wrote after Finish: grew from %d to %d", before, buf.Len())
 			}
 			out := buf.String()
-			if exitCode == 130 && !strings.Contains(out, "Provisioning failed (exit code: 130") {
-				t.Fatalf("cancellation summary missing exit code 130:\n%s", out)
+			if exitCode == 0 {
+				if !strings.Contains(out, "Provisioning complete") {
+					t.Fatalf("success summary missing:\n%s", out)
+				}
+			} else if !strings.Contains(out, "Provisioning failed (") || !strings.Contains(out, fmt.Sprintf("Exit code: %d", exitCode)) {
+				t.Fatalf("failure summary missing exit code %d:\n%s", exitCode, out)
 			}
-			summaryCount := strings.Count(out, "Provisioning complete") + strings.Count(out, "Provisioning failed\n")
+			summaryCount := strings.Count(out, "Provisioning complete") + strings.Count(out, "Provisioning failed (")
 			if summaryCount != 1 {
 				t.Fatalf("Finish should be idempotent, found %d summaries:\n%s", summaryCount, out)
 			}
@@ -517,8 +534,113 @@ func TestViewConciseAndFullLogPath(t *testing.T) {
 	if !strings.Contains(verboseOut, "Log (full):   "+logPath) {
 		t.Fatalf("verbose output missing full log path:\n%s", verboseOut)
 	}
-	if !strings.Contains(verboseOut, "Full log: "+logPath) {
-		t.Fatalf("failure output missing full resolved log path:\n%s", verboseOut)
+	if !strings.Contains(verboseOut, "Log: logs/20261222/run.log") {
+		t.Fatalf("failure output missing concise resolved log path:\n%s", verboseOut)
+	}
+}
+
+func TestViewFailureDiagnosticsAreVerboseOnlyButAlwaysLogged(t *testing.T) {
+	logPath := t.TempDir() + "/run.log"
+	run := func(verbose bool) (string, string) {
+		buf := &bytes.Buffer{}
+		logger := New(Options{
+			Root: t.TempDir(), Format: FormatLocal, Out: buf, Data: &bytes.Buffer{},
+			Verbose: verbose, Color: false, Width: 140, Now: fixedClock,
+		})
+		logger.SetRunLogPath(logPath)
+		v := NewView(logger, "MemoryWell provisioning - all", nil, logPath, []ViewPhaseSpec{
+			{ID: "foundation", Title: "Provisioning foundation"},
+			{ID: "databases", Title: "Provisioning databases"},
+		})
+		v.Start()
+		v.BeginPhase("foundation", "")
+		v.FinishPhase("foundation", "")
+		v.BeginPhase("databases", "")
+		v.FailPhase("databases", "PostgreSQL server is busy")
+		v.SetFailure(ViewFailure{
+			PhaseID: "databases", PhaseTitle: "Provisioning databases",
+			Reason: "PostgreSQL server is busy",
+			Causes: []ViewFailureCause{{
+				Category: "transient-resource-conflict", Title: "PostgreSQL server is busy",
+				Explanation: "Another operation is currently being processed by the PostgreSQL server.",
+				Action:      "Wait for the existing operation to complete, then retry provisioning.",
+				Code:        "ServerIsBusy", Status: "Conflict", Resource: "pg-mw-dev",
+			}},
+			RetryCommand: "./tools/shims/provision all",
+			Context:      []string{"deployment: mw-dep"},
+			Diagnostics:  []string{"DeploymentFailed: wrapper", "ServerIsBusy: full message", "Target: /subscriptions/sub/resourceGroups/rg"},
+			Hints:        []string{"az deployment sub show --name mw-dep --query properties.provisioningState"},
+		})
+		v.Finish(1)
+		data, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return buf.String(), string(data)
+	}
+	defaultOut, defaultLog := run(false)
+	for _, want := range []string{
+		"Provisioning failed (0s)", "PostgreSQL server is busy", "Phase:     Provisioning databases",
+		"Resource:  pg-mw-dev", "Code:      ServerIsBusy", "Status:    Conflict",
+		"Recommended action:", "./tools/shims/provision all", "Summary:", "Exit code: 1",
+	} {
+		if !strings.Contains(defaultOut, want) {
+			t.Errorf("default failure summary missing %q:\n%s", want, defaultOut)
+		}
+	}
+	for _, forbidden := range []string{"DeploymentFailed:", "ServerIsBusy: full message", "/subscriptions/", "Diagnostics:", "Context:", "Investigate:", "az deployment"} {
+		if strings.Contains(defaultOut, forbidden) {
+			t.Errorf("default failure summary leaked %q:\n%s", forbidden, defaultOut)
+		}
+	}
+	for _, want := range []string{"DeploymentFailed: wrapper", "ServerIsBusy: full message", "/subscriptions/sub/resourceGroups/rg", "az deployment sub show"} {
+		if !strings.Contains(defaultLog, want) {
+			t.Errorf("run log missing complete failure diagnostics %q:\n%s", want, defaultLog)
+		}
+	}
+
+	verboseOut, _ := run(true)
+	for _, want := range []string{"Diagnostics:", "Context:", "Investigate:", "DeploymentFailed: wrapper", "/subscriptions/sub/resourceGroups/rg", "az deployment sub show"} {
+		if !strings.Contains(verboseOut, want) {
+			t.Errorf("verbose output missing diagnostic detail %q:\n%s", want, verboseOut)
+		}
+	}
+	if strings.Index(verboseOut, "PostgreSQL server is busy") > strings.Index(verboseOut, "DeploymentFailed: wrapper") {
+		t.Fatalf("root cause should precede wrapped diagnostics in verbose output:\n%s", verboseOut)
+	}
+}
+
+func TestViewFailureSummaryUsesColorWithoutLeakingANSItoLog(t *testing.T) {
+	buf := &bytes.Buffer{}
+	logPath := t.TempDir() + "/run.log"
+	logger := New(Options{
+		Root: t.TempDir(), Format: FormatLocal, Out: buf, Data: &bytes.Buffer{},
+		Color: true, Width: 100, Now: fixedClock,
+	})
+	logger.SetRunLogPath(logPath)
+	v := NewView(logger, "MemoryWell provisioning - all", nil, logPath, []ViewPhaseSpec{
+		{ID: "databases", Title: "Provisioning databases"},
+	})
+	v.Start()
+	v.BeginPhase("databases", "")
+	v.FailPhase("databases", "PostgreSQL server is busy")
+	v.SetFailure(ViewFailure{
+		PhaseID: "databases", PhaseTitle: "Provisioning databases",
+		Causes: []ViewFailureCause{{
+			Title: "PostgreSQL server is busy", Code: "ServerIsBusy", Status: "Conflict",
+		}},
+	})
+	v.Finish(1)
+	out := buf.String()
+	if !strings.Contains(out, "\x1b[31m") || !strings.Contains(out, "PostgreSQL server is busy") {
+		t.Fatalf("colored failure summary missing red indicator:\n%q", out)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "\x1b[") {
+		t.Fatalf("run log contains ANSI escape sequences:\n%q", string(data))
 	}
 }
 

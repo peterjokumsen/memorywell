@@ -1,6 +1,10 @@
 package deploy
 
-import "time"
+import (
+	"time"
+
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/failure"
+)
 
 // ProgressKind classifies structured deployment progress events.
 type ProgressKind string
@@ -76,6 +80,8 @@ type DeploymentFailure struct {
 	Reason        string
 	Code          string
 	Message       string
+	Status        string
+	Causes        []failure.Finding
 	Details       []string
 	NextStep      string
 	Hints         []string
@@ -95,5 +101,6 @@ func (d *DeploymentFailure) copy() *DeploymentFailure {
 	clone.Details = append([]string{}, d.Details...)
 	clone.Hints = append([]string{}, d.Hints...)
 	clone.Context = append([]string{}, d.Context...)
+	clone.Causes = append([]failure.Finding{}, d.Causes...)
 	return &clone
 }

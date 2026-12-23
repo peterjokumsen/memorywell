@@ -636,12 +636,13 @@ func (d *Deployment) finish(ctx context.Context, process Process, err error, run
 		d.enrichAcceptedFailure(ctx, run, diag)
 	}
 	d.LastDiagnostic = diag
-	failure := d.buildFailure(run, diag, code, elapsedDuration)
+	fail := d.buildFailure(run, diag, code, elapsedDuration)
 	if d.Progress != nil {
-		d.emitTerminalProgress(run, "failed", "Deployment failed", code, elapsedDuration, failure)
-		d.recordFailure(failure)
-	} else {
-		d.reportFailure(run, diag, code, elapsed)
+		d.emitTerminalProgress(run, "failed", "Deployment failed", code, elapsedDuration, fail)
+	}
+	d.recordFailure(fail)
+	if d.Progress == nil {
+		d.reportFailure(run, fail, code, elapsed)
 	}
 	return code
 }
@@ -673,45 +674,72 @@ func (d *Deployment) enrichAcceptedFailure(ctx context.Context, run *deploymentR
 	}
 }
 
-func (d *Deployment) reportFailure(run *deploymentRun, diag *DeploymentDiagnostic, code int, elapsed string) {
-	reason := diag.FailureReason()
-	cmdKind := "sub"
-	if run.scope == "group" {
-		cmdKind = "group"
-	}
-	d.Log.Error(fmt.Sprintf(
-		"Deployment %s failed: az deployment %s %s exited %d (%s; elapsed: %s).",
-		run.deploymentName, cmdKind, run.action, code, reason, elapsed,
-	))
-	contextLine := fmt.Sprintf("Deployment: %s (scope: %s deployment; subscription: %s; resource group: %s", run.deploymentName, run.scope, run.subscription, run.rgName)
-	if run.environment != "" {
-		contextLine += "; environment: " + run.environment
-	}
-	contextLine += "; template: " + run.template + ")"
-	d.Log.Info("  " + contextLine)
-	for _, line := range diag.Lines() {
-		d.Log.Error("  " + line)
-	}
-	if run.operations.Available && run.operations.Total > 0 {
-		d.Log.Info("  Resources: " + run.operations.describe())
-		for _, op := range run.operations.FailedOps {
-			d.Log.Error(fmt.Sprintf(
-				"  Resource: %s%s — state: %s; status: %s",
-				op.ResourceName, resourceTypeSuffix(op.ResourceType), orUnknown(op.State), orUnknown(op.Status),
-			))
+func (d *Deployment) reportFailure(run *deploymentRun, fail *DeploymentFailure, code int, elapsed string) {
+	if fail == nil || len(fail.Causes) == 0 {
+		d.Log.Error(fmt.Sprintf("Deployment %s failed (exit code: %d; elapsed: %s).", run.deploymentName, code, elapsed))
+		d.Log.Warn("  Root cause: could not be determined from Azure's response.")
+	} else {
+		for i, cause := range fail.Causes {
+			if i == 0 {
+				d.Log.Error(fmt.Sprintf("Deployment %s failed: %s", run.deploymentName, cause.Title))
+			} else {
+				d.Log.Error(fmt.Sprintf("Deployment %s also failed: %s", run.deploymentName, cause.Title))
+			}
+			if cause.Resource != "" {
+				d.Log.Info("  Resource: " + cause.Resource)
+			} else if cause.ResourceType != "" {
+				d.Log.Info("  Resource: " + cause.ResourceType)
+			}
+			if cause.Path != "" || cause.Line > 0 || cause.Column > 0 {
+				path := cause.Path
+				if path == "" {
+					path = "<template>"
+				}
+				if cause.Line > 0 || cause.Column > 0 {
+					path += fmt.Sprintf(" (line %d, column %d)", cause.Line, cause.Column)
+				}
+				d.Log.Info("  Template path: " + path)
+			}
+			if cause.Code != "" || cause.Status != "" {
+				line := ""
+				if cause.Code != "" {
+					line = "Code: " + cause.Code
+				}
+				if cause.Status != "" {
+					if line != "" {
+						line += "  "
+					}
+					line += "Status: " + cause.Status
+				}
+				d.Log.Info("  " + line)
+			}
+			if cause.Explanation != "" {
+				d.Log.Info("  " + cause.Explanation)
+			}
+			if cause.Action != "" {
+				d.Log.Warn("  Recommended action: " + cause.Action)
+			}
 		}
 	}
-	d.Log.Warn("  Next: " + d.nextStep(run, diag))
-	for _, hint := range d.investigationHints(run) {
-		d.Log.Info("  Investigate: " + hint)
+	if d.Log.Verbose() {
+		d.Log.Info("  Deployment: " + fmt.Sprintf("%s (%s deployment; subscription: %s; resource group: %s; template: %s; action: %s; elapsed: %s)",
+			run.deploymentName, run.scope, run.subscription, run.rgName, run.template, run.action, elapsed))
+		if fail != nil {
+			for _, line := range fail.Details {
+				d.Log.Error("  " + line)
+			}
+			for _, hint := range fail.Hints {
+				d.Log.Info("  Investigate: " + hint)
+			}
+		}
 	}
-	if path := d.Log.RunLogPath(); path != "" {
-		d.Log.Info("  Full log: " + path)
+	if path := d.Log.ConciseRunLogPath(); path != "" {
+		d.Log.Info("  Log: " + path)
 	} else {
-		d.Log.Warn("  Full log: unavailable (run logging was not initialized)")
+		d.Log.Warn("  Log: unavailable (run logging was not initialized)")
 	}
+	d.Log.Info(fmt.Sprintf("  Exit code: %d", code))
 }
-
 func (d *Deployment) nextStep(run *deploymentRun, diag *DeploymentDiagnostic) string {
 	primary := diag.Primary()
 	reason := strings.ToLower(diag.FailureReason())

@@ -90,10 +90,11 @@ structured provisioning view instead of raw diagnostic streams:
   invalidation before the run, and dry-run behaviour where `--clear-cache` is
   not applied.
 - Completion prints a summary with completed/skipped/failed/not-run phase
-  counts, skipped/not-run phase names, total elapsed time, safe deployment
-  outputs, and the log location. Failure prints the failed phase and operation,
-  structured Azure code/message and details, next step, safe investigation
-  commands, the non-zero exit code, and the resolved log path.
+  counts, skipped/not-run phase names, total elapsed time, verified deployment
+  outputs, and the log location. Failure prints a concise root-cause-first
+  summary (heading, human-readable cause, failed phase/resource, code/status,
+  recovery action, counts, concise log path, and exit code). Full error chains,
+  identifiers, and diagnostic commands stay in verbose output and the run log.
 - PostgreSQL provisioning is opt-in with `ENABLE_POSTGRES=true` (default
   `false`); when disabled, the resolve-client-IP operation is skipped with the
   Postgres-disabled reason, no Postgres/DSN-secret resource is managed, and
@@ -258,62 +259,173 @@ or stale without changing the deployment result or resubmitting.
 
 ## Failure diagnostics and safe next steps
 
-Failed deployments and publish/provision phases produce consistent summaries:
+Provisioning and deployment failures put the most actionable cause first. The
+default hierarchy is:
 
-- Exit code, elapsed time, failed step/phase, completed steps, not-run phases,
-  and an actionable next step/retry hint.
-- The resolved combined run-log path, or `Full log: unavailable (run logging
-disabled or not initialized)` when logging is unavailable.
-- Structured Azure/ARM errors are extracted even when prefixed with `ERROR:`,
-  including nested `error`/`details`/operation-status payloads and
-  `additionalInfo`. Root and leaf codes/messages, resource type/name, template
-  path, line/column, correlation/deployment identifiers, and operation
-  statuses are shown with duplicate messages suppressed.
-- Rejected template validation/submission failures do not trigger polling for
-  a nonexistent deployment and do not suggest deployment lookup commands; the
-  next step points to template/required parameter investigation instead.
-- Accepted failures include scope-correct, shell-quoted read-only hints such as
-  `az deployment sub show --name '<deployment>' --query properties.provisioningState`
-  (or `az deployment group show --resource-group '<group>' --name '<deployment>' ...`)
-  and `az deployment operation sub|group list ...` with safe field selection.
-- No diagnostic path automatically retries, redeploys, deletes resources,
-  changes account context, or bypasses confirmations.
-- Credentials, tokens, connection strings, SAS query strings, private keys,
-  and sensitive parameter values are redacted from terminal output, GitHub
-  Actions commands, persistent logs, and copyable diagnostics.
+1. Prominent failure heading with elapsed time.
+2. Human-readable root cause (for example `PostgreSQL server is busy`).
+3. Failed phase and concise resource/resource type.
+4. Specific error code and status (for example `ServerIsBusy` / `Conflict`).
+5. Recommended recovery action (plus a safe retry command when appropriate).
+6. Concise completed/failed/skipped/not-run summary.
+7. Concise, resolvable run-log path.
+8. Non-zero exit code.
+
+Error extraction recursively inspects nested deployment errors, resource
+operation errors, `details`, and inner errors. Generic wrappers such as
+`DeploymentFailed` and `ResourceDeploymentFailure` do not hide a specific
+underlying cause; when multiple independent root causes exist each is
+presented. If no specific cause can be extracted, the summary says the root
+cause could not be determined instead of inventing a reason.
+
+A reusable classification layer distinguishes potentially transient resource
+conflicts, throttling/rate limits, authentication failures, authorization or
+permission failures, invalid configuration, invalid deployment templates,
+quota/capacity limits, network/connectivity failures, timeouts, cancellation,
+and unknown failures. It provides matching guidance, for example:
+
+- `ServerIsBusy`: another operation is in progress on the PostgreSQL server;
+  wait for it to complete before retrying.
+- Template/configuration errors: fix the template or configuration before
+  retrying.
+- Authentication/authorization: repair the Azure session or roles before
+  retrying.
+- Throttling/conflicts: wait for the in-progress operation or throttle to clear
+  before retrying.
+- Unknown/malformed errors: inspect the complete diagnostic log rather than
+  assuming a retry will resolve the problem. No retry command is suggested when
+  a cause cannot be classified.
+
+Default output intentionally omits full Azure resource IDs, repeated
+subscription identifiers, generic deployment wrappers when a specific cause is
+present, large JSON payloads, verbose context, and long Azure CLI diagnostic
+commands. Those remain in `--verbose` output and the diagnostic run log.
+Diagnostic commands remain scope-correct and shell-quoted; rejected
+deployments do not suggest looking up a deployment that was never accepted.
+
+Retry guidance never recommends clearing the provisioning cache by default and
+does not promise that retrying will succeed. Presentation changes do not add
+automatic retries, redeploys, deletes, account changes, or confirmation
+bypasses.
+
+Partial deployment outputs are never presented as proof of a successful run:
+successful runs show verified outputs, while failure summaries omit outputs by
+default and retain existing/unverified references only in verbose output and
+the diagnostic log. Existing completed operations remain green in the
+progression, failed operations/phases stay highlighted with their details,
+unexecuted phases are marked not run, elapsed durations freeze, and all spinners
+stop cleanly.
+
+Representative before/after fixtures live at
+`tools/memwell-cli/internal/provision/testdata/provision_failure_before_server_busy.txt`
+and
+`tools/memwell-cli/internal/provision/testdata/provision_failure_after_server_busy.txt`.
+
+Before (noisy wrapper-first summary with full targets, identifiers, commands,
+and unverified outputs):
+
+```text
+Provisioning failed
+
+  Completed: 2  Skipped: 0  Failed: 1  Not run: 4
+  Elapsed: 10m16s
+  Failure: Provisioning databases / Deploy databases.bicep — deployment failed
+    DeploymentFailed: At least one resource deployment operation failed. Please list deployment operations for details.
+    Target: /subscriptions/<subscription>/providers/Microsoft.Resources/deployments/mw-d-databases
+    ResourceDeploymentFailure: The resource write operation failed to complete successfully, because it reached terminal provisioning state 'Failed'.
+    Target: /subscriptions/<subscription>/resourceGroups/rg-memwell-dev/providers/Microsoft.Resources/deployments/mw-d-databases-postgres
+    ServerIsBusy: Cannot complete operation while server 'pg-memwell-dev' is busy processing another operation. Try again later.
+    Investigate: az deployment sub show --name mw-d-databases --subscription <subscription> --query properties.provisioningState
+    Investigate: az deployment operation sub list --name mw-d-databases --subscription <subscription> --query '...' -o json
+  Outputs:
+    Registry: acrmemwell.azurecr.io
+  Provisioning failed (exit code: 1; elapsed: 10m16s).
+  Failed step: Provisioning databases
+  Full log: /repo/logs/20261223/072438-provision-all.log
+```
+
+After (root cause first, concise actionable summary):
+
+```text
+Provisioning failed (10m16s)
+
+✗ PostgreSQL server is busy
+
+  Phase:     Provisioning databases
+  Resource:  pg-memwell-dev
+  Code:      ServerIsBusy
+  Status:    Conflict
+
+  Another operation is currently being processed by the PostgreSQL server.
+
+Recommended action:
+  Wait for the existing operation to complete, then retry provisioning.
+
+  ./tools/shims/provision all
+
+Summary:
+  ✓ 2 completed
+  ✗ 1 failed
+  · 4 not run
+
+Log: logs/20261223/072438-provision-all.log
+Exit code: 1
+```
 
 Illustrative rejected-template output:
 
 ```text
 MemoryWell provisioning - all
   Action:       create (requested)
-  Log:          /repo/logs/20261222/120000-provision-all.log
+  Log:          logs/20261222/120000-provision-all.log
   Plan: Provision shared infrastructure -> Provisioning foundation -> ...
 [running] Provision shared infrastructure — Checking cache and shared resource group state
   Preparing/validating template shared.bicep (Provision shared infrastructure)
   Submitting deployment request (Provision shared infrastructure)
 [failed] Provision shared infrastructure — template validation failed (2s)
 [not-run] Provisioning foundation
-Provisioning failed
-  Completed: 0  Skipped: 0  Failed: 1  Not run: 1
-  Elapsed: 2s
-  Failure: Provision shared infrastructure / Deploy shared.bicep — template validation failed
-    InvalidTemplate: The name property cannot be null or empty.
-    Resource type: Microsoft.Resources/resourceGroups
-    Template path: properties.template.resources[0] (line 1, column 1332)
-    Next step: inspect the required resource-group name and template parameter mapping
-    Provisioning failed (exit code: 1; elapsed: 2s).
-  Failed step: Provision shared infrastructure
-  Full log: /repo/logs/20261222/120000-provision-all.log
+Provisioning failed (2s)
+
+✗ Deployment template validation failed
+
+  Phase:     Provision shared infrastructure
+  Resource:  Microsoft.Resources/resourceGroups
+  Code:      InvalidTemplate
+  Status:    Bad Request
+  Template path: properties.template.resources[0] (line 1, column 1332)
+
+  The name property cannot be null or empty.
+
+Recommended action:
+  Fix the template or required parameter mapping, then retry provisioning.
+
+  ./tools/shims/provision all
+
+Summary:
+  ✓ 0 completed
+  ✗ 1 failed
+  · 1 not run
+
+Log: logs/20261222/120000-provision-all.log
+Exit code: 1
 ```
+
+Verbose output adds deployment context/identifiers, `Diagnostics:` with the
+complete error chain, and `Investigate:` diagnostic commands. Run logs always
+retain the full chain even when the terminal shows only the concise summary.
+
+- Credentials, tokens, connection strings, SAS query strings, private keys,
+  and sensitive parameter values are redacted from terminal output, GitHub
+  Actions commands, persistent logs, and copyable diagnostics.
 
 ## Run-log discovery
 
 `memwell` creates a combined run log under `logs/<YYYYMMDD>/<HHMMSS>-<name>.log`
 relative to the repository root (or honors `RUN_LOG`/`COMMAND_LOG`/`STDOUT_LOG`/
-`STDERR_LOG` when set). Failures print the actual resolved path. In dry-run
-mode no run-log file is created, and failures say logging was unavailable.
-`--verbose` also prints `Logs: <path>` for the active run.
+`STDERR_LOG` when set). Default output prints the concise path relative to the
+repository when practical; verbose output also shows the full resolved path. In
+dry-run mode no run-log file is created, and failures say logging was
+unavailable. `--verbose` also prints `Logs: <path>` for the active run.
 
 ## Related documentation
 

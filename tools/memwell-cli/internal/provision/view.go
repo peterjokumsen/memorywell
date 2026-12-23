@@ -9,6 +9,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/failure"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
@@ -161,6 +162,7 @@ func (o *Options) ensureView(ctx context.Context, target string) {
 	if o.view != nil {
 		return
 	}
+	o.target = target
 	plan := planForTarget(*o, target)
 	o.view = log.NewView(o.Log, viewTitleForTarget(target), headerFields(ctx, *o), o.Log.RunLogPath(), plan)
 	o.view.Start()
@@ -170,8 +172,56 @@ func (o *Options) finishView(rc int) {
 	if o.view == nil {
 		return
 	}
-	o.view.SetOutputs(provisionOutputLines(*o))
+	outputs := provisionOutputLines(*o)
+	if rc == 0 {
+		o.view.SetOutputs(outputs)
+	} else if len(outputs) > 0 {
+		o.view.SetUnverifiedOutputs(log.ViewOutputsUnverified, outputs)
+	} else {
+		o.view.SetUnverifiedOutputs(log.ViewOutputsUnavailable, []string{"Deployment outputs unavailable (not written or unreadable)."})
+	}
 	o.view.Finish(rc)
+}
+
+func (o *Options) retryCommand() string {
+	if o.Log == nil || o.Log.DryRun() {
+		return ""
+	}
+	target := o.target
+	if target == "" {
+		target = "all"
+	}
+	parts := []string{"./tools/shims/provision", target}
+	if o.Only != "" {
+		parts = append(parts, "--only", o.Only)
+	}
+	if o.DeploymentMode != "" && o.DeploymentMode != "all" {
+		parts = append(parts, "--deployment-mode", o.DeploymentMode)
+	}
+	if o.Action == actionWhatIf {
+		parts = append(parts, "--action", "what-if")
+	}
+	if o.BicepOnly {
+		parts = append(parts, "--bicep-only")
+	}
+	return strings.Join(parts, " ")
+}
+
+func viewFailureCause(finding failure.Finding) log.ViewFailureCause {
+	return log.ViewFailureCause{
+		Category:     string(finding.Category),
+		Title:        finding.Title,
+		Explanation:  finding.Explanation,
+		Action:       finding.Action,
+		Code:         finding.Code,
+		Message:      finding.Message,
+		Status:       finding.Status,
+		Resource:     finding.Resource,
+		ResourceType: finding.ResourceType,
+		Path:         finding.Path,
+		Line:         finding.Line,
+		Column:       finding.Column,
+	}
 }
 
 func provisionOutputLines(opts Options) []string {
@@ -302,46 +352,90 @@ func (o *Options) failPhase(id string, rc int, fallback string) {
 		return
 	}
 	o.view.FailPhase(id, fallback)
-	o.view.SetFailure(log.ViewFailure{
+	if o.view.HasFailure() {
+		return
+	}
+	finding := failure.Analyze(failure.Cause{Message: reasonForFailure(fallback)})
+	viewFailure := log.ViewFailure{
 		PhaseID:    id,
 		PhaseTitle: phaseTitle(id),
 		Reason:     fallback,
-		NextStep:   "inspect the failure details and the full log, fix the root cause, then retry the failed phase.",
+		Code:       finding.Code,
+		Message:    finding.Message,
+		Status:     finding.Status,
+		Action:     finding.Action,
+		NextStep:   finding.Action,
+		Causes:     []log.ViewFailureCause{viewFailureCause(finding)},
 		ExitCode:   rc,
-	})
+	}
+	if finding.RetryRecommended {
+		viewFailure.RetryCommand = o.retryCommand()
+	}
+	o.view.SetFailure(viewFailure)
 }
 
-func viewFailureFromDeploy(phaseID string, df *deploy.DeploymentFailure, rc int) log.ViewFailure {
+func reasonForFailure(fallback string) string {
+	if strings.TrimSpace(fallback) != "" {
+		return fallback
+	}
+	return "provisioning failed"
+}
+
+func (o *Options) viewFailureFromDeploy(phaseID string, df *deploy.DeploymentFailure, rc int) log.ViewFailure {
 	if df == nil {
 		return log.ViewFailure{PhaseID: phaseID, PhaseTitle: phaseTitle(phaseID), ExitCode: rc}
 	}
-	failure := log.ViewFailure{
-		PhaseID:    phaseID,
-		PhaseTitle: phaseTitle(phaseID),
-		Operation:  df.Operation,
-		Reason:     df.Reason,
-		Code:       df.Code,
-		Message:    df.Message,
-		Details:    append([]string{}, df.Details...),
-		NextStep:   df.NextStep,
-		Hints:      append([]string{}, df.Hints...),
-		Context:    append([]string{}, df.Context...),
-		ExitCode:   df.ExitCode,
-		Elapsed:    df.Elapsed,
+	viewFailure := log.ViewFailure{
+		PhaseID:     phaseID,
+		PhaseTitle:  phaseTitle(phaseID),
+		Operation:   df.Operation,
+		Reason:      df.Reason,
+		Code:        df.Code,
+		Message:     df.Message,
+		Status:      df.Status,
+		Diagnostics: append([]string{}, df.Details...),
+		NextStep:    df.NextStep,
+		Action:      df.NextStep,
+		Hints:       append([]string{}, df.Hints...),
+		Context:     append([]string{}, df.Context...),
+		ExitCode:    df.ExitCode,
+		Elapsed:     df.Elapsed,
 	}
-	if failure.ExitCode == 0 {
-		failure.ExitCode = rc
+	if viewFailure.ExitCode == 0 {
+		viewFailure.ExitCode = rc
 	}
-	if failure.Reason == "" {
-		failure.Reason = "deployment failed"
+	if viewFailure.Reason == "" {
+		viewFailure.Reason = "deployment failed"
 	}
-	if df.Deployment != "" {
-		failure.Details = append(failure.Details, fmt.Sprintf(
-			"Deployment: %s (%s deployment; subscription: %s; resource group: %s)",
-			df.Deployment, df.Scope, df.Subscription, df.ResourceGroup,
-		))
+	causes := make([]log.ViewFailureCause, 0, len(df.Causes))
+	retryRecommended := false
+	for _, finding := range df.Causes {
+		cause := viewFailureCause(finding)
+		causes = append(causes, cause)
+		if finding.RetryRecommended {
+			retryRecommended = true
+		}
 	}
-	return failure
+	if len(causes) == 0 {
+		finding := failure.Analyze(failure.Cause{Code: df.Code, Message: df.Message, Status: df.Status})
+		causes = append(causes, viewFailureCause(finding))
+		retryRecommended = finding.RetryRecommended
+	}
+	viewFailure.Causes = causes
+	primary := causes[0]
+	viewFailure.Title = primary.Title
+	viewFailure.Resource = primary.Resource
+	viewFailure.ResourceType = primary.ResourceType
+	viewFailure.Status = primary.Status
+	viewFailure.Explanation = primary.Explanation
+	viewFailure.Action = primary.Action
+	if viewFailure.Action == "" {
+		viewFailure.Action = df.NextStep
+	}
+	if retryRecommended {
+		viewFailure.RetryCommand = o.retryCommand()
+	}
+	return viewFailure
 }
 
 // withDeploymentProgress attaches the View-backed deployment reporter for one
@@ -418,7 +512,7 @@ func (r *viewDeploymentReporter) DeploymentProgress(ev deploy.DeploymentProgress
 		}
 	case deploy.ProgressTerminal:
 		if ev.Failure != nil {
-			failure := viewFailureFromDeploy(r.phaseID, ev.Failure, ev.ExitCode)
+			failure := r.opts.viewFailureFromDeploy(r.phaseID, ev.Failure, ev.ExitCode)
 			if r.deferFailure {
 				r.pendingFailure = &failure
 				r.pendingCanceled = ev.Outcome == "canceled"

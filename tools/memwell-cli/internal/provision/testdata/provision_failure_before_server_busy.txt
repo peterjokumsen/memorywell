@@ -1,0 +1,24 @@
+Provisioning failed
+
+  Completed: 2  Skipped: 0  Failed: 1  Not run: 4
+  Elapsed: 10m16s
+  Failure: Provisioning databases / Deploy databases.bicep — deployment failed
+    DeploymentFailed: At least one resource deployment operation failed. Please list deployment operations for details.
+    Target: /subscriptions/<subscription>/providers/Microsoft.Resources/deployments/mw-d-databases
+    ResourceDeploymentFailure: The resource write operation failed to complete successfully, because it reached terminal provisioning state 'Failed'.
+    Target: /subscriptions/<subscription>/resourceGroups/rg-memwell-dev/providers/Microsoft.Resources/deployments/mw-d-databases-postgres
+    ServerIsBusy: Cannot complete operation while server 'pg-memwell-dev' is busy processing another operation. Try again later.
+    Failed resource: mw-d-databases-postgres (Microsoft.Resources/deployments) (state: Failed; status: Conflict)
+    Deployment: mw-d-databases (sub deployment; subscription: <subscription>; resource group: rg-memwell-dev)
+    Environment deployment failed; remaining phases were not run.
+    Next step: inspect the deployment and resource operation details below and the full run log, fix the root cause, then retry manually.
+    Investigate: az deployment sub show --name mw-d-databases --subscription <subscription> --query properties.provisioningState
+    Investigate: az deployment operation sub list --name mw-d-databases --subscription <subscription> --query '[].{resource:properties.targetResource.resourceName,type:properties.targetResource.resourceType,state:properties.provisioningState,status:properties.statusCode}' -o json
+  Not run: Provisioning eventgrid, Provisioning functions, Provisioning containerapp, Validate deployed resources
+  Outputs:
+    Registry: acrmemwell.azurecr.io
+    BFF: bff-memwell-dev.azurewebsites.net
+    Functions: func-memwell-dev
+  Provisioning failed (exit code: 1; elapsed: 10m16s).
+  Failed step: Provisioning databases
+  Full log: logs/20261223/072438-provision-all.log

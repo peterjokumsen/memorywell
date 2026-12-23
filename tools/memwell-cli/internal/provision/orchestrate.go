@@ -162,7 +162,7 @@ func ProvisionAll(ctx context.Context, opts Options) int {
 	if rc != 0 {
 		opts.failPhase(phaseShared, rc, "shared deployment failed")
 		if opts.view != nil {
-			opts.view.AddFailureDetail("Shared deployment failed; aborting before environment deployment.")
+			opts.view.AddFailureContext("Shared deployment failed; aborting before environment deployment.")
 		}
 		if ownsView {
 			opts.finishView(rc)
@@ -173,7 +173,7 @@ func ProvisionAll(ctx context.Context, opts Options) int {
 	rc = ProvisionEnv(ctx, opts)
 	if rc != 0 {
 		if opts.view != nil {
-			opts.view.AddFailureDetail("Environment deployment failed; remaining phases were not run.")
+			opts.view.AddFailureContext("Environment deployment failed; remaining phases were not run.")
 		}
 		if ownsView {
 			opts.finishView(rc)

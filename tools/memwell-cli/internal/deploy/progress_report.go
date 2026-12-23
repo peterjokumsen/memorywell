@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/failure"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
@@ -41,7 +42,8 @@ func (d *Deployment) emitProgress(run *deploymentRun, event DeploymentProgress) 
 }
 
 func (d *Deployment) finishSimpleFailure(run *deploymentRun, code int, elapsed time.Duration, reason, nextStep, detail string) {
-	failure := &DeploymentFailure{
+	causes := []failure.Finding{simpleFinding(reason, detail, nextStep, failedOperationStatus(run))}
+	fail := &DeploymentFailure{
 		Deployment:    run.deploymentName,
 		Scope:         run.scope,
 		Subscription:  run.subscription,
@@ -51,6 +53,10 @@ func (d *Deployment) finishSimpleFailure(run *deploymentRun, code int, elapsed t
 		Action:        run.action,
 		Operation:     "Deploy " + run.template,
 		Reason:        reason,
+		Code:          causes[0].Code,
+		Message:       causes[0].Message,
+		Status:        causes[0].Status,
+		Causes:        causes,
 		Details:       []string{log.Redact(detail)},
 		NextStep:      nextStep,
 		Context:       d.failureContext(run),
@@ -68,7 +74,7 @@ func (d *Deployment) finishSimpleFailure(run *deploymentRun, code int, elapsed t
 		Elapsed:  elapsed,
 		State:    run.state,
 		Accepted: run.accepted,
-		Failure:  failure.copy(),
+		Failure:  fail.copy(),
 	})
 	d.Log.Record("failure", fmt.Sprintf(
 		"Deployment %s failed (exit code: %d; elapsed: %s; reason: %s): %s",
@@ -77,6 +83,7 @@ func (d *Deployment) finishSimpleFailure(run *deploymentRun, code int, elapsed t
 }
 
 func (d *Deployment) newTerminalFailure(run *deploymentRun, code int, elapsed time.Duration, reason, nextStep, detail string) *DeploymentFailure {
+	causes := []failure.Finding{simpleFinding(reason, detail, nextStep, failedOperationStatus(run))}
 	return &DeploymentFailure{
 		Deployment:    run.deploymentName,
 		Scope:         run.scope,
@@ -87,7 +94,11 @@ func (d *Deployment) newTerminalFailure(run *deploymentRun, code int, elapsed ti
 		Action:        run.action,
 		Operation:     "Deploy " + run.template,
 		Reason:        reason,
-		Details:       []string{detail},
+		Code:          causes[0].Code,
+		Message:       causes[0].Message,
+		Status:        causes[0].Status,
+		Causes:        causes,
+		Details:       []string{log.Redact(detail)},
 		NextStep:      nextStep,
 		Hints:         d.investigationHints(run),
 		Context:       d.failureContext(run),
@@ -100,7 +111,7 @@ func (d *Deployment) newTerminalFailure(run *deploymentRun, code int, elapsed ti
 }
 
 func (d *Deployment) buildFailure(run *deploymentRun, diag *DeploymentDiagnostic, code int, elapsed time.Duration) *DeploymentFailure {
-	failure := &DeploymentFailure{
+	fail := &DeploymentFailure{
 		Deployment:    run.deploymentName,
 		Scope:         run.scope,
 		Subscription:  run.subscription,
@@ -110,7 +121,6 @@ func (d *Deployment) buildFailure(run *deploymentRun, diag *DeploymentDiagnostic
 		Action:        run.action,
 		Operation:     "Deploy " + run.template,
 		Reason:        "deployment failed",
-		Details:       diag.Lines(),
 		Context:       d.failureContext(run),
 		ExitCode:      code,
 		Elapsed:       elapsed,
@@ -119,15 +129,69 @@ func (d *Deployment) buildFailure(run *deploymentRun, diag *DeploymentDiagnostic
 		LogPath:       d.Log.RunLogPath(),
 	}
 	if diag != nil {
-		failure.Reason = diag.FailureReason()
-		if primary := diag.Primary(); primary != nil {
-			failure.Code = primary.Code
-			failure.Message = primary.Message
+		fail.Details = diag.Lines()
+		fail.Reason = diag.FailureReason()
+		status := failedOperationStatus(run)
+		var failedOp *ResourceOperation
+		if len(run.operations.FailedOps) > 0 {
+			failedOp = &run.operations.FailedOps[0]
 		}
-		failure.NextStep = d.nextStep(run, diag)
-		failure.Hints = d.investigationHints(run)
+		for _, root := range diag.RootErrors() {
+			finding := failure.Analyze(failure.Cause{
+				Code: root.Code, Message: root.Message, Resource: root.Resource,
+				ResourceType: root.ResourceType, Status: root.Status,
+				Path: root.Path, Line: root.Line, Column: root.Column,
+			})
+			if status != "" {
+				finding.Status = status
+			}
+			if failedOp != nil && finding.Resource == "" {
+				finding.Resource = failedOp.ResourceName
+				if finding.ResourceType == "" {
+					finding.ResourceType = failedOp.ResourceType
+				}
+			}
+			fail.Causes = append(fail.Causes, finding)
+		}
+		if len(fail.Causes) == 0 {
+			finding := failure.Analyze(failure.Cause{})
+			fail.Causes = []failure.Finding{finding}
+		}
+		primary := fail.Causes[0]
+		fail.Code = primary.Code
+		fail.Message = primary.Message
+		fail.Status = primary.Status
+		fail.NextStep = primary.Action
+		fail.Hints = d.investigationHints(run)
 	}
-	return failure
+	return fail
+}
+
+func simpleFinding(reason, detail, nextStep, status string) failure.Finding {
+	text := strings.TrimSpace(detail)
+	if text == "" {
+		text = strings.TrimSpace(reason)
+	}
+	finding := failure.Analyze(failure.Cause{Message: text})
+	if nextStep != "" {
+		finding.Action = nextStep
+	}
+	if status != "" {
+		finding.Status = status
+	}
+	return finding
+}
+
+func failedOperationStatus(run *deploymentRun) string {
+	if run == nil {
+		return ""
+	}
+	for _, op := range run.operations.FailedOps {
+		if status := strings.TrimSpace(op.Status); status != "" {
+			return status
+		}
+	}
+	return ""
 }
 
 func (d *Deployment) failureContext(run *deploymentRun) []string {
@@ -182,6 +246,9 @@ func (d *Deployment) formatVerboseFailure(failure *DeploymentFailure) []string {
 	lines = append(lines, failure.Context...)
 	if failure.Code != "" || failure.Message != "" {
 		lines = append(lines, fmt.Sprintf("error: %s — %s", failure.Code, failure.Message))
+	}
+	for _, cause := range failure.Causes {
+		lines = append(lines, fmt.Sprintf("root cause [%s]: %s — %s", cause.Category, cause.Title, cause.Action))
 	}
 	return lines
 }

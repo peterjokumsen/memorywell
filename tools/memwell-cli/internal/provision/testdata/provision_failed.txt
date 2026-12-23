@@ -19,18 +19,27 @@ MemoryWell provisioning - all
 [not-run] Provisioning databases
 [not-run] Provisioning eventgrid
 [not-run] Provisioning functions
-Provisioning failed
-  Completed: 0  Skipped: 0  Failed: 1  Not run: 4
-  Elapsed: 0s
-  Failure: Provision shared infrastructure / Deploy shared.bicep — template validation failed
-    InvalidTemplate: The name property cannot be null or empty.
-    Resource type: Microsoft.Resources/resourceGroups
-    Template path: properties.template.resources[0] (line 1, column 1332)
-    Deployment: mw-shared-20261219-103000 (sub deployment; subscription: sub; resource group: rg-mw-shared)
-    Shared deployment failed; aborting before environment deployment.
-    Next step: inspect the required resource-group name and template parameter mapping, then fix the
-      template/configuration and retry.
-  Not run: Provisioning foundation, Provisioning databases, Provisioning eventgrid, Provisioning functions
-  Provisioning failed (exit code: 1; elapsed: 0s).
-  Failed step: Provision shared infrastructure
-  Full log: <log>
+Provisioning failed (0s)
+
+x Deployment template validation failed
+
+  Phase:     Provision shared infrastructure
+  Resource:  Microsoft.Resources/resourceGroups
+  Code:      InvalidTemplate
+  Status:    Bad Request
+  Template path: properties.template.resources[0] (line 1, column 1332)
+
+  The name property cannot be null or empty.
+
+Recommended action:
+  Fix the template or required parameter mapping, then retry provisioning.
+
+  ./tools/shims/provision all
+
+Summary:
+  + 0 completed
+  x 1 failed
+  . 4 not run
+
+Log: <log>
+Exit code: 1

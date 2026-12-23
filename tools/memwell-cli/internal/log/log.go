@@ -404,6 +404,23 @@ func (l *Logger) RunLogPath() string {
 	return l.runLog.Path
 }
 
+// ConciseRunLogPath returns the current run-log path relative to the
+// workspace root when possible, otherwise the original path.
+func (l *Logger) ConciseRunLogPath() string {
+	l.mu.Lock()
+	path := l.runLog.Path
+	root := l.opts.Root
+	l.mu.Unlock()
+	if path == "" || root == "" || !filepath.IsAbs(path) {
+		return path
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return path
+	}
+	return filepath.ToSlash(rel)
+}
+
 // SetRunLogPath redirects the run log and mirrors the legacy env variables.
 func (l *Logger) SetRunLogPath(path string) {
 	l.mu.Lock()

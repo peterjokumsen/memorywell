@@ -11,11 +11,17 @@ import (
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/failure"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
 const provisionInvalidTemplateFixture = `ERROR: {"code": "InvalidTemplate", "message": "Deployment template validation failed: 'The template resource 'properties.template.resources[0]' of type 'Microsoft.Resources/resourceGroups' at line '1' and column '1332' is not valid. The name property cannot be null or empty. Please see https://aka.ms/arm-syntax-resources for usage details.'.", "additionalInfo": [{"type": "TemplateViolation", "info": {"lineNumber": 1, "linePosition": 1332, "path": "properties.template.resources[0]"}}]}`
+
+const provisionServerBusyFixture = `ERROR: {"status":"Failed","error":{"code":"DeploymentFailed","target":"/subscriptions/sub/resourceGroups/rg-mw-dev/providers/Microsoft.Resources/deployments/mw-d-databases","message":"At least one resource deployment operation failed. Please list deployment operations for details. Please see https://aka.ms/arm-deployment-operations for usage details. Correlation ID: corr-1","details":[{"code":"ResourceDeploymentFailure","target":"/subscriptions/sub/resourceGroups/rg-mw-dev/providers/Microsoft.Resources/deployments/mw-d-databases-postgres","message":"The resource write operation failed to complete successfully, because it reached terminal provisioning state 'Failed'.","details":[{"code":"DeploymentFailed","target":"/subscriptions/sub/resourceGroups/rg-mw-dev/providers/Microsoft.Resources/deployments/mw-d-databases-postgres","message":"At least one resource deployment operation failed. Please list deployment operations for details.","details":[{"code":"ResourceDeploymentFailure","target":"/subscriptions/sub/resourceGroups/rg-mw-dev/providers/Microsoft.DBforPostgreSQL/flexibleServers/pg-memwell-dev/configurations/azure.extensions","message":"The resource write operation failed to complete successfully, because it reached terminal provisioning state 'Failed'.","details":[{"code":"ServerIsBusy","message":"Cannot complete operation while server 'pg-memwell-dev' is busy processing another operation. Try again later."}]}]}]}]}}`
+
+const provisionMultipleRootCausesFixture = `ERROR: {"error":{"code":"DeploymentFailed","message":"At least one resource deployment operation failed.","details":[{"code":"ResourceDeploymentFailure","target":"/subscriptions/sub/resourceGroups/rg-mw-dev/providers/Microsoft.Storage/storageAccounts/stmwdev","message":"resource failed","details":[{"code":"AuthorizationFailed","message":"The client does not have authorization to perform action."}]},{"code":"ResourceDeploymentFailure","target":"/subscriptions/sub/resourceGroups/rg-mw-dev/providers/Microsoft.DocumentDB/databaseAccounts/cosmosmwdev","message":"resource failed","details":[{"code":"QuotaExceeded","message":"The subscription exceeds the limit for this resource."}]}]}}`
 
 func failingDeployStart(stderr string) deploy.StartProcess {
 	return func(context.Context, az.Command) (deploy.Process, error) {
@@ -33,19 +39,25 @@ func TestProvisionAllFailureSummaryWithInvalidTemplate(t *testing.T) {
 	for _, want := range []string{
 		"MemoryWell provisioning - all", "Environment:", "Subscription:", "Region:",
 		"Action:       create (requested)", "Cache:", "Plan:",
-		"[failed] Provision shared infrastructure", "template validation failed",
-		"InvalidTemplate: The name property cannot be null or empty",
-		"Microsoft.Resources/resourceGroups", "properties.template.resources[0]",
-		"line 1", "column 1332", "Shared deployment failed; aborting before environment deployment.",
-		"Provisioning failed (exit code: 1", "Failed step: Provision shared infrastructure",
-		"Next step:", "Not run: Provisioning foundation", "Full log: ",
+		"[failed] Provision shared infrastructure", "Deployment template validation failed",
+		"Phase:     Provision shared infrastructure", "Code:      InvalidTemplate",
+		"The name property cannot be null or empty.",
+		"Resource:  Microsoft.Resources/resourceGroups", "Template path: properties.template.resources[0]",
+		"line 1", "column 1332",
+		"Provisioning failed (0s)", "Recommended action:", "Summary:",
+		"0 completed", "1 failed", "4 not run", "Exit code: 1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
 	}
+	for _, forbidden := range []string{"Failed step:", "Failure:", "Full log:", "az deployment", "https://aka.ms"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("default output leaked %q:\n%s", forbidden, out)
+		}
+	}
 	logPath := opts.Log.RunLogPath()
-	if logPath == "" || !strings.Contains(out, "Full log: "+logPath) {
+	if logPath == "" || !strings.Contains(out, "Log: "+logPath) {
 		t.Fatalf("expected resolved log path %q in output:\n%s", logPath, out)
 	}
 	if _, err := os.Stat(logPath); err != nil {
@@ -72,18 +84,311 @@ func TestProvisionAllFailureSummaryTTYPreservesDiagnostics(t *testing.T) {
 	out := stripANSIForTest(buf.String())
 	for _, want := range []string{
 		"MemoryWell provisioning - all", "Action:       create (requested)",
-		"InvalidTemplate: The name property cannot be null or empty",
-		"Microsoft.Resources/resourceGroups", "properties.template.resources[0]",
-		"line 1", "column 1332", "Shared deployment failed; aborting before environment deployment.",
-		"Provisioning failed (exit code: 1", "Failed step: Provision shared infrastructure",
-		"Next step:", "Not run: Provisioning foundation", "Full log: " + opts.Log.RunLogPath(),
+		"✗ Deployment template validation failed", "InvalidTemplate",
+		"The name property cannot be null or empty.",
+		"Microsoft.Resources/resourceGroups", "Template path: properties.template.resources[0]",
+		"line 1", "column 1332",
+		"Provisioning failed (0s)", "Recommended action:", "Summary:",
+		"0 completed", "1 failed", "4 not run", "Exit code: 1",
+		"Log: " + opts.Log.ConciseRunLogPath(),
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("TTY output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "see its output above") {
-		t.Fatalf("generic output-above fallback leaked:\n%s", out)
+	for _, forbidden := range []string{"see its output above", "Failed step:", "Full log:", "az deployment"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("TTY output leaked %q:\n%s", forbidden, out)
+		}
+	}
+}
+
+func TestProvisionServerBusySummaryIsRootCauseFirst(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	logger := log.New(fixedLogOptions(opts.Config.Root, buf, 120, false, false, false, log.FormatLocal))
+	opts.Log = logger
+	opts.Sub.Log = logger
+	opts.Publisher = &stubPublisher{}
+	opts.SkipVerify = true
+	calls := 0
+	opts.Sub.Start = func(context.Context, az.Command) (deploy.Process, error) {
+		calls++
+		if calls < 3 {
+			return &fakeProcess{exitCode: 0}, nil
+		}
+		return &fakeProcess{exitCode: 1, stderr: provisionServerBusyFixture}, nil
+	}
+	if code := ProvisionAll(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1\n%s", code, buf.String())
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"Provisioning failed (0s)",
+		"x PostgreSQL server is busy",
+		"Phase:     Provisioning databases",
+		"Resource:  pg-memwell-dev",
+		"Code:      ServerIsBusy",
+		"Status:    Conflict",
+		"Another operation is currently being processed by the PostgreSQL server.",
+		"Recommended action:",
+		"Wait for the existing operation to complete, then retry provisioning.",
+		"./tools/shims/provision all",
+		"Summary:",
+		"+ 2 completed",
+		"x 1 failed",
+		". 2 not run",
+		"Log: " + logger.ConciseRunLogPath(),
+		"Exit code: 1",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("default failure output missing %q:\n%s", want, out)
+		}
+	}
+	summaryStart := strings.Index(out, "Provisioning failed (")
+	if summaryStart < 0 {
+		t.Fatalf("failure summary heading missing:\n%s", out)
+	}
+	summaryOut := out[summaryStart:]
+	ordered := []string{
+		"Provisioning failed (0s)",
+		"PostgreSQL server is busy",
+		"Phase:     Provisioning databases",
+		"Code:      ServerIsBusy",
+		"Recommended action:",
+		"Summary:",
+		"Log: ",
+		"Exit code: 1",
+	}
+	last := -1
+	for _, item := range ordered {
+		idx := strings.Index(summaryOut, item)
+		if idx < 0 || idx <= last {
+			t.Fatalf("failure summary order broken at %q (index %d, previous %d):\n%s", item, idx, last, out)
+		}
+		last = idx
+	}
+	for _, forbidden := range []string{
+		"DeploymentFailed", "ResourceDeploymentFailure", "/subscriptions/", "corr-1",
+		"https://aka.ms", "az deployment", "Investigate:", "Diagnostics:",
+	} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("default output leaked diagnostic detail %q:\n%s", forbidden, out)
+		}
+	}
+	for _, once := range []string{"Recommended action:", "Summary:", "Exit code:", "./tools/shims/provision all"} {
+		if strings.Count(out, once) != 1 {
+			t.Errorf("%q appeared %d times, want 1:\n%s", once, strings.Count(out, once), out)
+		}
+	}
+	logData, err := os.ReadFile(logger.RunLogPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"DeploymentFailed", "ResourceDeploymentFailure", "ServerIsBusy",
+		"Correlation ID: corr-1", "/subscriptions/sub/",
+	} {
+		if !strings.Contains(string(logData), want) {
+			t.Errorf("run log missing complete diagnostic detail %q:\n%s", want, logData)
+		}
+	}
+}
+
+func TestProvisionFailureVerbosePreservesDiagnosticsAndUnverifiedOutputs(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	outputs := &config.Outputs{BFF: map[string]any{"functionAppFqdn": "https://stale.example.com"}}
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	logger := log.New(fixedLogOptions(opts.Config.Root, buf, 160, false, false, true, log.FormatLocal))
+	opts.Log = logger
+	opts.Sub.Log = logger
+	opts.Publisher = &stubPublisher{}
+	opts.SkipVerify = true
+	calls := 0
+	opts.Sub.Start = func(context.Context, az.Command) (deploy.Process, error) {
+		calls++
+		if calls < 3 {
+			return &fakeProcess{exitCode: 0}, nil
+		}
+		return &fakeProcess{exitCode: 1, stderr: provisionServerBusyFixture}, nil
+	}
+	if code := ProvisionAll(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1\n%s", code, buf.String())
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"PostgreSQL server is busy", "Diagnostics:", "DeploymentFailed", "ResourceDeploymentFailure",
+		"ServerIsBusy", "Correlation ID: corr-1", "/subscriptions/sub/",
+		"Unverified outputs (not proof of success):", "BFF: https://stale.example.com",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("verbose failure output missing %q:\n%s", want, out)
+		}
+	}
+	logData, err := os.ReadFile(logger.RunLogPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logData), "BFF: https://stale.example.com") {
+		t.Fatalf("run log missing unverified output reference:\n%s", logData)
+	}
+}
+
+func TestProvisionFailurePresentsMultipleIndependentRootCauses(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	logger := log.New(fixedLogOptions(opts.Config.Root, buf, 160, false, false, false, log.FormatLocal))
+	opts.Log = logger
+	opts.Sub.Log = logger
+	calls := 0
+	opts.Sub.Start = func(context.Context, az.Command) (deploy.Process, error) {
+		calls++
+		if calls == 1 {
+			return &fakeProcess{exitCode: 0}, nil
+		}
+		return &fakeProcess{exitCode: 1, stderr: provisionMultipleRootCausesFixture}, nil
+	}
+	if code := ProvisionEnv(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1\n%s", code, buf.String())
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"Azure authorization failed", "Resource:  stmwdev", "Code:      AuthorizationFailed",
+		"Azure quota or capacity limit reached", "Resource:  cosmosmwdev", "Code:      QuotaExceeded",
+		"Grant the required Azure role", "Free capacity or request a quota increase",
+		"Retry after resolving the cause(s):", "./tools/shims/provision env",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("multiple-cause output missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"DeploymentFailed", "ResourceDeploymentFailure", "/subscriptions/sub/"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("multiple-cause default output leaked %q:\n%s", forbidden, out)
+		}
+	}
+	if strings.Count(out, "./tools/shims/provision env") != 1 {
+		t.Fatalf("retry command repeated:\n%s", out)
+	}
+}
+
+func TestProvisionMalformedFailureClearlyReportsUnknownCause(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	logger := log.New(fixedLogOptions(opts.Config.Root, buf, 120, false, false, false, log.FormatLocal))
+	opts.Log = logger
+	opts.Sub.Log = logger
+	calls := 0
+	opts.Sub.Start = func(context.Context, az.Command) (deploy.Process, error) {
+		calls++
+		if calls == 1 {
+			return &fakeProcess{exitCode: 0}, nil
+		}
+		return &fakeProcess{exitCode: 1, stderr: `ERROR: {"error": {"code":`}, nil
+	}
+	if code := ProvisionEnv(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1\n%s", code, buf.String())
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"Root cause could not be determined",
+		"Recommended action:",
+		"Inspect the diagnostic log for the complete Azure response before retrying.",
+		"Exit code: 1",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("malformed failure output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "./tools/shims/provision") {
+		t.Fatalf("unknown cause should not promise a retry command:\n%s", out)
+	}
+}
+
+func TestProvisionViewFailureFromDeployPreservesDiagnosticsAndHintsInVerbose(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	logger := log.New(fixedLogOptions(opts.Config.Root, buf, 160, false, false, true, log.FormatLocal))
+	opts.Log = logger
+	opts.target = "all"
+	v := log.NewView(logger, "MemoryWell provisioning - all", nil, logger.RunLogPath(), []log.ViewPhaseSpec{
+		{ID: phaseFoundation, Title: phaseTitle(phaseFoundation)},
+	})
+	opts.view = v
+	v.Start()
+	v.BeginPhase(phaseFoundation, "")
+	v.FailPhase(phaseFoundation, "authorization failed")
+	finding := failure.Analyze(failure.Cause{Code: "AuthorizationFailed", Message: "The client does not have authorization to perform action."})
+	opts.view.SetFailure(opts.viewFailureFromDeploy(phaseFoundation, &deploy.DeploymentFailure{
+		Operation: "Deploy foundation.bicep", Reason: "authorization failed",
+		Code: "AuthorizationFailed", Message: finding.Message, Status: finding.Status,
+		Causes:   []failure.Finding{finding},
+		Details:  []string{"DeploymentFailed: wrapper", "AuthorizationFailed: denied"},
+		Context:  []string{"deployment: mw-dep", "subscription: sub"},
+		Hints:    []string{"az deployment sub show --name mw-dep --query properties.provisioningState"},
+		NextStep: finding.Action,
+	}, 1))
+	v.Finish(1)
+	out := buf.String()
+	for _, want := range []string{
+		"Azure authorization failed", "Diagnostics:", "DeploymentFailed: wrapper",
+		"Context:", "deployment: mw-dep", "Investigate:", "az deployment sub show",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("verbose failure output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestProvisionServerBusyBeforeAfterFixtures(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	logger := log.New(fixedLogOptions(opts.Config.Root, buf, 120, false, true, false, log.FormatLocal))
+	opts.Log = logger
+	opts.Sub.Log = logger
+	opts.Publisher = &stubPublisher{}
+	opts.SkipVerify = true
+	calls := 0
+	opts.Sub.Start = func(context.Context, az.Command) (deploy.Process, error) {
+		calls++
+		if calls < 3 {
+			return &fakeProcess{exitCode: 0}, nil
+		}
+		return &fakeProcess{exitCode: 1, stderr: provisionServerBusyFixture}, nil
+	}
+	if code := ProvisionAll(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1\n%s", code, buf.String())
+	}
+	out := buf.String()
+	summaryStart := strings.Index(out, "Provisioning failed (")
+	if summaryStart < 0 {
+		t.Fatalf("summary missing:\n%s", out)
+	}
+	summary := out[summaryStart:]
+	for _, path := range []string{logger.RunLogPath(), logger.ConciseRunLogPath()} {
+		if path != "" {
+			summary = strings.ReplaceAll(summary, path, "<log>")
+		}
+	}
+	afterPath := filepath.Join("testdata", "provision_failure_after_server_busy.txt")
+	if os.Getenv("UPDATE_PROVISION_FIXTURES") == "1" {
+		if err := os.WriteFile(afterPath, []byte(summary), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantAfter, err := os.ReadFile(afterPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(wantAfter) != summary {
+		t.Fatalf("after fixture mismatch:\n--- want ---\n%s\n--- got ---\n%s", wantAfter, summary)
+	}
+	beforePath := filepath.Join("testdata", "provision_failure_before_server_busy.txt")
+	before, err := os.ReadFile(beforePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"DeploymentFailed", "ResourceDeploymentFailure", "ServerIsBusy", "Investigate:", "Target: /subscriptions/"} {
+		if !strings.Contains(string(before), want) {
+			t.Errorf("before fixture missing legacy noisy detail %q", want)
+		}
 	}
 }
 

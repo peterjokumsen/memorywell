@@ -3,10 +3,14 @@ package log
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+var viewANSIRE = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
 // ViewState is the lifecycle state of a provisioning phase or operation.
 type ViewState string
@@ -34,20 +38,56 @@ type ViewPhaseSpec struct {
 	Title string
 }
 
+// ViewOutputState distinguishes how deployment outputs were obtained.
+type ViewOutputState string
+
+const (
+	ViewOutputsVerified    ViewOutputState = "verified"
+	ViewOutputsExisting    ViewOutputState = "existing"
+	ViewOutputsUnverified  ViewOutputState = "unverified"
+	ViewOutputsUnavailable ViewOutputState = "unavailable"
+)
+
+// ViewFailureCause is one classified, human-readable root cause for the final
+// failure summary.
+type ViewFailureCause struct {
+	Category     string
+	Title        string
+	Explanation  string
+	Action       string
+	Code         string
+	Message      string
+	Status       string
+	Resource     string
+	ResourceType string
+	Path         string
+	Line         int
+	Column       int
+}
+
 // ViewFailure carries structured failure details for the final summary.
 type ViewFailure struct {
-	PhaseID    string
-	PhaseTitle string
-	Operation  string
-	Reason     string
-	Code       string
-	Message    string
-	Details    []string
-	NextStep   string
-	Hints      []string
-	Context    []string
-	ExitCode   int
-	Elapsed    time.Duration
+	PhaseID      string
+	PhaseTitle   string
+	Operation    string
+	Reason       string
+	Title        string
+	Resource     string
+	ResourceType string
+	Status       string
+	Explanation  string
+	Action       string
+	RetryCommand string
+	Code         string
+	Message      string
+	Details      []string
+	Diagnostics  []string
+	NextStep     string
+	Hints        []string
+	Context      []string
+	Causes       []ViewFailureCause
+	ExitCode     int
+	Elapsed      time.Duration
 }
 
 type viewPhase struct {
@@ -72,19 +112,20 @@ type viewPhase struct {
 // Lock order: Logger.mu precedes View.mu. View methods release View.mu before
 // writing or refreshing through the Logger.
 type View struct {
-	mu       sync.Mutex
-	log      *Logger
-	title    string
-	fields   []ViewField
-	logPath  string
-	phases   []*viewPhase
-	byID     map[string]*viewPhase
-	started  time.Time
-	finished time.Time
-	state    ViewState
-	outputs  []string
-	failure  *ViewFailure
-	planText string
+	mu           sync.Mutex
+	log          *Logger
+	title        string
+	fields       []ViewField
+	logPath      string
+	phases       []*viewPhase
+	byID         map[string]*viewPhase
+	started      time.Time
+	finished     time.Time
+	state        ViewState
+	outputs      []string
+	outputsState ViewOutputState
+	failure      *ViewFailure
+	planText     string
 
 	frame        int
 	refreshStop  chan struct{}
@@ -488,11 +529,30 @@ func (v *View) AddVerboseContext(id, line string) {
 	v.mu.Unlock()
 }
 
-// SetOutputs sets concise, safe deployment output lines for the summary.
+// SetOutputs sets concise, verified deployment output lines for the summary.
 func (v *View) SetOutputs(lines []string) {
 	v.mu.Lock()
 	v.outputs = append([]string{}, lines...)
+	v.outputsState = ViewOutputsVerified
 	v.mu.Unlock()
+}
+
+// SetUnverifiedOutputs records partial/existing outputs without presenting them
+// as proof that provisioning succeeded. They are retained in the run log and
+// shown only in verbose output.
+func (v *View) SetUnverifiedOutputs(state ViewOutputState, lines []string) {
+	if state == "" || state == ViewOutputsVerified {
+		state = ViewOutputsUnverified
+	}
+	v.mu.Lock()
+	v.outputs = append([]string{}, lines...)
+	v.outputsState = state
+	v.mu.Unlock()
+	for _, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			v.log.Record("outputs", line)
+		}
+	}
 }
 
 // SetFailure records structured failure details for the final summary.
@@ -521,6 +581,20 @@ func (v *View) AddFailureDetail(line string) {
 		v.failure = &ViewFailure{}
 	}
 	v.failure.Details = append(v.failure.Details, line)
+	v.mu.Unlock()
+}
+
+// AddFailureContext appends verbose/log-only context to the recorded failure.
+func (v *View) AddFailureContext(line string) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return
+	}
+	v.mu.Lock()
+	if v.failure == nil {
+		v.failure = &ViewFailure{}
+	}
+	v.failure.Context = append(v.failure.Context, line)
 	v.mu.Unlock()
 }
 
@@ -553,11 +627,19 @@ func (v *View) Finish(exitCode int) {
 	if v.failure == nil && state == ViewFailed {
 		v.failure = fallbackFailure
 	}
+	var failureToLog *ViewFailure
+	if state == ViewFailed && v.failure != nil {
+		clone := *v.failure
+		failureToLog = &clone
+	}
 	v.mu.Unlock()
 
 	tty := v.log.ttyProgress()
 	v.stopRefreshLoop()
 	v.log.FinishView()
+	if failureToLog != nil {
+		v.recordFailureDiagnostics(failureToLog)
+	}
 	if !tty && len(newlyNotRun) > 0 {
 		var lines []string
 		for _, title := range newlyNotRun {
@@ -577,6 +659,32 @@ func phaseFailureFromPhases(phases []*viewPhase) *ViewFailure {
 	return nil
 }
 
+func (v *View) recordFailureDiagnostics(failure *ViewFailure) {
+	if failure == nil {
+		return
+	}
+	for _, detail := range failure.Details {
+		if strings.TrimSpace(detail) != "" {
+			v.log.Record("failure-detail", detail)
+		}
+	}
+	for _, context := range failure.Context {
+		if strings.TrimSpace(context) != "" {
+			v.log.Record("failure-context", context)
+		}
+	}
+	for _, diagnostic := range failure.Diagnostics {
+		if strings.TrimSpace(diagnostic) != "" {
+			v.log.Record("failure-diagnostics", diagnostic)
+		}
+	}
+	for _, hint := range failure.Hints {
+		if strings.TrimSpace(hint) != "" {
+			v.log.Record("failure-hint", hint)
+		}
+	}
+}
+
 func (v *View) summaryLines(state ViewState, elapsed time.Duration, exitCode int) []string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -584,12 +692,14 @@ func (v *View) summaryLines(state ViewState, elapsed time.Duration, exitCode int
 	for _, phase := range v.phases {
 		counts[phase.state]++
 	}
-	var lines []string
 	if state == ViewDone {
-		lines = append(lines, "Provisioning complete")
-	} else {
-		lines = append(lines, "Provisioning failed")
+		return v.successSummaryLinesLocked(counts, elapsed)
 	}
+	return v.failureSummaryLinesLocked(counts, elapsed, exitCode)
+}
+
+func (v *View) successSummaryLinesLocked(counts map[ViewState]int, elapsed time.Duration) []string {
+	lines := []string{"Provisioning complete"}
 	countLine := fmt.Sprintf("  Completed: %d  Skipped: %d  Failed: %d", counts[ViewDone], counts[ViewSkipped], counts[ViewFailed])
 	if counts[ViewWarning] > 0 {
 		countLine += fmt.Sprintf("  Warning: %d", counts[ViewWarning])
@@ -599,53 +709,6 @@ func (v *View) summaryLines(state ViewState, elapsed time.Duration, exitCode int
 	}
 	lines = append(lines, countLine)
 	lines = append(lines, "  Elapsed: "+formatViewDuration(elapsed))
-	if v.failure != nil {
-		failure := v.failure
-		header := "  Failure"
-		if failure.PhaseTitle != "" {
-			header += ": " + failure.PhaseTitle
-		}
-		if failure.Operation != "" {
-			header += " / " + failure.Operation
-		}
-		if failure.Reason != "" {
-			header += " — " + failure.Reason
-		}
-		lines = append(lines, header)
-		if failure.Code != "" || failure.Message != "" {
-			primary := strings.TrimSpace(failure.Code)
-			if failure.Message != "" {
-				if primary != "" {
-					primary += ": "
-				}
-				primary += failure.Message
-			}
-			lines = append(lines, "    "+primary)
-		}
-		seen := map[string]bool{}
-		for _, detail := range failure.Details {
-			detail = strings.TrimSpace(detail)
-			if detail == "" || seen[detail] || detail == failure.Code+": "+failure.Message {
-				continue
-			}
-			seen[detail] = true
-			lines = append(lines, "    "+detail)
-		}
-		if failure.NextStep != "" {
-			lines = append(lines, "    Next step: "+failure.NextStep)
-		}
-		for _, hint := range failure.Hints {
-			if strings.TrimSpace(hint) == "" {
-				continue
-			}
-			lines = append(lines, "    Investigate: "+hint)
-		}
-		if v.log.Verbose() {
-			for _, context := range failure.Context {
-				lines = append(lines, "    Context: "+context)
-			}
-		}
-	}
 	var notRun []string
 	var skipped []string
 	for _, phase := range v.phases {
@@ -672,30 +735,9 @@ func (v *View) summaryLines(state ViewState, elapsed time.Duration, exitCode int
 			lines = append(lines, "    "+output)
 		}
 	}
-	if state != ViewDone {
-		exit := exitCode
-		if exit == 0 {
-			exit = 1
-		}
-		summary := fmt.Sprintf("  Provisioning failed (exit code: %d; elapsed: %s).", exit, formatViewDuration(elapsed))
-		lines = append(lines, summary)
-		if v.failure != nil {
-			step := v.failure.PhaseTitle
-			if step == "" {
-				step = v.failure.PhaseID
-			}
-			lines = append(lines, "  Failed step: "+step)
-		}
-	}
 	logLabel := "Log"
-	if state != ViewDone {
-		logLabel = "Full log"
-	}
 	if v.logPath != "" {
-		display := v.logPath
-		if state == ViewDone {
-			display = v.conciseLogPath(v.logPath)
-		}
+		display := v.conciseLogPath(v.logPath)
 		lines = append(lines, "  "+logLabel+": "+display)
 		if v.log.Verbose() && display != v.logPath {
 			lines = append(lines, "  Full log: "+v.logPath)
@@ -704,6 +746,209 @@ func (v *View) summaryLines(state ViewState, elapsed time.Duration, exitCode int
 		lines = append(lines, "  "+logLabel+": unavailable (run logging disabled or not initialized)")
 	}
 	return lines
+}
+
+func (v *View) failureSummaryLinesLocked(counts map[ViewState]int, elapsed time.Duration, exitCode int) []string {
+	now := v.log.now()
+	lines := []string{
+		fmt.Sprintf("Provisioning failed (%s)", formatViewDuration(elapsed)),
+		"",
+	}
+	causes := v.effectiveFailureCausesLocked()
+	if len(causes) == 0 {
+		causes = []ViewFailureCause{{Title: "Root cause could not be determined"}}
+	}
+	for i, cause := range causes {
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		title := strings.TrimSpace(cause.Title)
+		if title == "" {
+			title = strings.TrimSpace(cause.Code)
+		}
+		if title == "" {
+			title = "Provisioning failed"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s", v.markerLocked(ViewFailed, now), title))
+		lines = append(lines, "")
+
+		var fields []string
+		if i == 0 && v.failure != nil {
+			if phase := strings.TrimSpace(v.failure.PhaseTitle); phase != "" {
+				fields = append(fields, failureField("Phase:", phase))
+			}
+		}
+		if resource := strings.TrimSpace(cause.Resource); resource != "" {
+			fields = append(fields, failureField("Resource:", resource))
+		} else if resourceType := strings.TrimSpace(cause.ResourceType); resourceType != "" {
+			fields = append(fields, failureField("Resource:", resourceType))
+		}
+		if code := strings.TrimSpace(cause.Code); code != "" {
+			fields = append(fields, failureField("Code:", code))
+		}
+		if status := strings.TrimSpace(cause.Status); status != "" {
+			fields = append(fields, failureField("Status:", status))
+		}
+		lines = append(lines, fields...)
+
+		hasContext := len(fields) > 0
+		if path := strings.TrimSpace(cause.Path); path != "" || cause.Line > 0 || cause.Column > 0 {
+			if path == "" {
+				path = "<template>"
+			}
+			if cause.Line > 0 || cause.Column > 0 {
+				path += fmt.Sprintf(" (line %d, column %d)", cause.Line, cause.Column)
+			}
+			lines = append(lines, "  Template path: "+path)
+			hasContext = true
+		}
+
+		if explanation := strings.TrimSpace(cause.Explanation); explanation != "" {
+			if hasContext {
+				lines = append(lines, "")
+			}
+			lines = append(lines, "  "+explanation)
+		}
+		action := strings.TrimSpace(cause.Action)
+		if action == "" && i == 0 && v.failure != nil {
+			action = strings.TrimSpace(v.failure.Action)
+			if action == "" {
+				action = strings.TrimSpace(v.failure.NextStep)
+			}
+		}
+		if action != "" {
+			lines = append(lines, "", "Recommended action:", "  "+action)
+		}
+	}
+	if v.failure != nil {
+		if len(causes) == 1 && strings.TrimSpace(v.failure.RetryCommand) != "" {
+			lines = append(lines, "", "  "+strings.TrimSpace(v.failure.RetryCommand))
+		} else if len(causes) > 1 && strings.TrimSpace(v.failure.RetryCommand) != "" {
+			lines = append(lines, "", "Retry after resolving the cause(s):", "  "+strings.TrimSpace(v.failure.RetryCommand))
+		}
+		if len(v.failure.Details) > 0 {
+			lines = append(lines, "", "Details:")
+			for _, detail := range v.failure.Details {
+				detail = strings.TrimSpace(detail)
+				if detail != "" {
+					lines = append(lines, "  "+detail)
+				}
+			}
+		}
+		if v.log.Verbose() {
+			if len(v.failure.Context) > 0 {
+				lines = append(lines, "", "Context:")
+				for _, context := range v.failure.Context {
+					if strings.TrimSpace(context) != "" {
+						lines = append(lines, "  "+context)
+					}
+				}
+			}
+			if len(v.failure.Diagnostics) > 0 {
+				lines = append(lines, "", "Diagnostics:")
+				for _, diagnostic := range v.failure.Diagnostics {
+					if strings.TrimSpace(diagnostic) != "" {
+						lines = append(lines, "  "+diagnostic)
+					}
+				}
+			}
+			if len(v.failure.Hints) > 0 {
+				lines = append(lines, "", "Investigate:")
+				for _, hint := range v.failure.Hints {
+					if strings.TrimSpace(hint) != "" {
+						lines = append(lines, "  "+hint)
+					}
+				}
+			}
+		}
+	}
+	if v.log.Verbose() && len(v.outputs) > 0 {
+		label := "Unverified outputs (not proof of success):"
+		switch v.outputsState {
+		case ViewOutputsExisting:
+			label = "Existing resource references (not re-verified):"
+		case ViewOutputsUnavailable:
+			label = "Outputs unavailable:"
+		}
+		lines = append(lines, "", label)
+		for _, output := range v.outputs {
+			lines = append(lines, "  "+output)
+		}
+	}
+
+	lines = append(lines, "", "Summary:")
+	completedMarker := v.markerLocked(ViewDone, now)
+	failedMarker := v.markerLocked(ViewFailed, now)
+	lines = append(lines, fmt.Sprintf("  %s %d completed", completedMarker, counts[ViewDone]))
+	if counts[ViewFailed] > 0 || counts[ViewDone] == 0 {
+		lines = append(lines, fmt.Sprintf("  %s %d failed", failedMarker, counts[ViewFailed]))
+	}
+	if counts[ViewSkipped] > 0 {
+		lines = append(lines, fmt.Sprintf("  %s %d skipped", v.markerLocked(ViewSkipped, now), counts[ViewSkipped]))
+	}
+	if counts[ViewWarning] > 0 {
+		lines = append(lines, fmt.Sprintf("  %s %d warning(s)", v.markerLocked(ViewWarning, now), counts[ViewWarning]))
+	}
+	if counts[ViewNotRun] > 0 {
+		lines = append(lines, fmt.Sprintf("  %s %d not run", v.markerLocked(ViewNotRun, now), counts[ViewNotRun]))
+	}
+
+	path := v.conciseLogPath(v.logPath)
+	if v.logPath == "" {
+		path = "unavailable (run logging disabled or not initialized)"
+	}
+	lines = append(lines, "", "Log: "+path)
+	exit := exitCode
+	if exit == 0 {
+		exit = 1
+	}
+	lines = append(lines, "Exit code: "+strconv.Itoa(exit))
+	return lines
+}
+
+func failureField(label, value string) string {
+	return fmt.Sprintf("  %-10s %s", label, value)
+}
+
+func (v *View) effectiveFailureCausesLocked() []ViewFailureCause {
+	if v.failure == nil {
+		return []ViewFailureCause{{
+			Title:       "Root cause could not be determined",
+			Explanation: "No structured failure details were recorded.",
+		}}
+	}
+	if len(v.failure.Causes) > 0 {
+		return append([]ViewFailureCause{}, v.failure.Causes...)
+	}
+	cause := ViewFailureCause{
+		Title:        firstNonEmptyString(v.failure.Title, v.failure.Reason),
+		Code:         v.failure.Code,
+		Message:      v.failure.Message,
+		Status:       v.failure.Status,
+		Resource:     v.failure.Resource,
+		ResourceType: v.failure.ResourceType,
+		Explanation:  v.failure.Explanation,
+		Action:       firstNonEmptyString(v.failure.Action, v.failure.NextStep),
+	}
+	if cause.Explanation == "" && cause.Message != "" {
+		cause.Explanation = cause.Message
+	}
+	if cause.Title == "" || cause.Title == "Provisioning failed" {
+		cause.Title = "Root cause could not be determined"
+		if cause.Explanation == "" {
+			cause.Explanation = "No structured failure details were recorded."
+		}
+	}
+	return []ViewFailureCause{cause}
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 func (v *View) liveLines() []string {
@@ -936,8 +1181,36 @@ func (v *View) writeLines(lines []string) {
 			printed = wrapViewLine(clean, width)
 		}
 		for _, line := range printed {
-			v.log.writeConsole("%s\n", line)
-			v.log.appendRunLogLocked("view", line)
+			v.log.writeConsole("%s\n", v.stylePermanentLine(line))
+			v.log.appendRunLogLocked("view", stripViewANSI(line))
 		}
 	}
+}
+
+func (v *View) stylePermanentLine(line string) string {
+	if !v.log.opts.Color || line == "" {
+		return line
+	}
+	trimmed := strings.TrimSpace(line)
+	failedMarker := v.markerLocked(ViewFailed, time.Time{})
+	switch {
+	case strings.HasPrefix(line, "Provisioning failed ("),
+		strings.HasPrefix(line, failedMarker+" "):
+		return v.log.colorizeView(ViewFailed, line)
+	case strings.HasPrefix(trimmed, "Recommended action:"),
+		strings.HasPrefix(trimmed, "Retry after resolving"):
+		return v.log.yellow + line + v.log.reset
+	case trimmed == "Summary:", trimmed == "Diagnostics:", trimmed == "Context:", trimmed == "Investigate:",
+		trimmed == "Details:", strings.HasPrefix(trimmed, "Unverified outputs"),
+		strings.HasPrefix(trimmed, "Existing resource references"):
+		return v.log.bold + line + v.log.reset
+	case strings.HasPrefix(trimmed, "Log:"), strings.HasPrefix(trimmed, "Full log:"):
+		return v.log.dim + line + v.log.reset
+	default:
+		return line
+	}
+}
+
+func stripViewANSI(line string) string {
+	return viewANSIRE.ReplaceAllString(line, "")
 }

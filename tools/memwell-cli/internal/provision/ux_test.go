@@ -353,16 +353,25 @@ func TestProvisionEnvPartialFailureSummaryAndExitCode(t *testing.T) {
 	for _, want := range []string{
 		"[succeeded] Provisioning foundation",
 		"[failed] Provisioning databases",
-		"InvalidTemplate: The name property cannot be null or empty.",
-		"Failed step: Provisioning databases",
-		"[not-run] Provisioning eventgrid",
+		"Provisioning failed (0s)",
+		"Deployment template validation failed",
+		"Phase:     Provisioning databases",
+		"Code:      InvalidTemplate",
+		"The name property cannot be null or empty.",
+		"Recommended action:",
 		"[not-run] Provisioning functions",
-		"Completed: 1  Skipped: 0  Failed: 1  Not run: 2",
-		"Provisioning failed (exit code: 1",
-		"Full log: " + logger.RunLogPath(),
+		"[not-run] Provisioning eventgrid",
+		"+ 1 completed", "x 1 failed", ". 2 not run",
+		"Log: " + logger.ConciseRunLogPath(),
+		"Exit code: 1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("partial failure output missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"Failed step:", "Failure:", "Full log:", "az deployment"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("partial failure default output leaked %q:\n%s", forbidden, out)
 		}
 	}
 	if _, err := os.Stat(logger.RunLogPath()); err != nil {
@@ -459,6 +468,28 @@ func TestProvisionOutputFixtures(t *testing.T) {
 			t.Fatalf("failed fixture code = %d\n%s", code, buf.String())
 		}
 		compare("provision_failed.txt", normalize(buf.String(), opts.Config.Root, logger.RunLogPath()))
+	}()
+
+	// Server-busy nested deployment failure fixture: concise root-cause-first summary.
+	func() {
+		opts, buf, _ := newProvisionOptions(t)
+		logger := log.New(fixedLogOptions(opts.Config.Root, buf, 120, false, false, false, log.FormatLocal))
+		opts.Log = logger
+		opts.Sub.Log = logger
+		opts.Publisher = &stubPublisher{}
+		opts.SkipVerify = true
+		calls := 0
+		opts.Sub.Start = func(context.Context, az.Command) (deploy.Process, error) {
+			calls++
+			if calls < 3 {
+				return &fakeProcess{exitCode: 0}, nil
+			}
+			return &fakeProcess{exitCode: 1, stderr: provisionServerBusyFixture}, nil
+		}
+		if code := ProvisionAll(context.Background(), opts); code != 1 {
+			t.Fatalf("server-busy fixture code = %d\n%s", code, buf.String())
+		}
+		compare("provision_failure_server_busy.txt", normalize(buf.String(), opts.Config.Root, logger.RunLogPath()))
 	}()
 
 	// In-progress TTY board fixture: completed operations remain visible under
@@ -571,12 +602,17 @@ func TestProvisionOutputFixtures(t *testing.T) {
 		v.SetFailure(log.ViewFailure{
 			PhaseID: phaseFoundation, PhaseTitle: phaseTitle(phaseFoundation),
 			Operation: "Deploy foundation.bicep", Reason: "template validation failed",
-			Code: "InvalidTemplate", Message: "The name property cannot be null or empty.",
-			Details: []string{
-				"Resource type: Microsoft.Resources/resourceGroups",
-				"Template path: properties.template.resources[0] (line 1, column 1332)",
+			Causes: []log.ViewFailureCause{{
+				Category: "invalid-template", Title: "Deployment template validation failed",
+				Explanation: "The name property cannot be null or empty.",
+				Action:      "Fix the template or required parameter mapping, then retry provisioning.",
+				Code:        "InvalidTemplate", Message: "The name property cannot be null or empty.",
+				Status: "Bad Request", ResourceType: "Microsoft.Resources/resourceGroups",
+				Path: "properties.template.resources[0]", Line: 1, Column: 1332,
+			}},
+			Diagnostics: []string{
+				"InvalidTemplate: The name property cannot be null or empty.",
 			},
-			NextStep: "inspect the required resource-group name and template parameter mapping, then retry.",
 		})
 		v.Finish(1)
 		compare("provision_partial_failure.txt", buf.String())
@@ -772,8 +808,9 @@ func TestProvisionCancellationCleansUpViewAndReturns130(t *testing.T) {
 	out := stripANSIForTest(buf.String())
 	for _, want := range []string{
 		"deployment canceled",
-		"Provisioning failed (exit code: 130",
-		"Failed step: Provisioning foundation",
+		"Provisioning failed (",
+		"Phase:     Provisioning foundation",
+		"Exit code: 130",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("cancellation output missing %q:\n%s", want, out)
