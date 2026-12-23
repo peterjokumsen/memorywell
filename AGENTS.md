@@ -97,6 +97,30 @@ without its conversation history.
   `backends/*`, `tools/*`, `infra/`, `scripts/` (Cosmos emulator launcher),
   `bruno/`. See `docs/ARCHITECTURE.md` for details.
 
+## Script Ownership & CI Integration
+
+- Every reusable script must have an identifiable owning Nx project. Colocate
+  project-specific scripts, configuration, and tests under that project's root.
+  Group shared helpers in an existing appropriate tooling project rather than
+  creating a project per script or adding standalone workflow scripts.
+- Keep shared CI logic in `tools/ci-cli`, provisioning and operational logic in
+  `tools/memwell-cli`, and infrastructure or image-specific scripts with the
+  owning infrastructure or image project. Existing public shims may remain as
+  thin compatibility delegates; do not duplicate implementation logic.
+- Expose reusable operations as Nx targets where practical. Model their actual
+  inputs, outputs, and dependencies so affected detection and caching remain
+  correct. Use appropriate existing executors/plugins before inventing custom
+  orchestration; keep side-effecting operations non-cacheable.
+- GitHub Actions owns triggers, runner/toolchain setup, permissions, protected
+  publishing, required status checks, and reporting; prefer invoking Nx targets
+  over embedding reusable validation or business logic in workflow YAML.
+  Preserve necessary bootstrap and trusted execution boundaries.
+- When moving scripts, migrate callers, CI triggers, graph inputs, tests,
+  documentation, and local entry points together or provide a documented
+  transition. Retain working scripts where suitable; do not rewrite solely for
+  relocation. Address existing standalone scripts incrementally within scoped
+  work, not as unrelated changes.
+
 ## Commands
 
 - **Install:** `pnpm install` and `dotnet restore MemoryWell.slnx`
