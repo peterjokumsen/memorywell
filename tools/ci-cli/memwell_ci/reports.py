@@ -761,11 +761,45 @@ def _scope_or_default(env: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def _validate_execution(env: dict[str, str]) -> tuple[str, str]:
-    execution_mode = _env(env, "NX_EXECUTION_MODE") or "local"
+def _load_exec_meta(report_dir: Path) -> dict[str, Any] | None:
+    meta, _ = _load_json_object(report_dir / "nx-exec.json")
+    if isinstance(meta, dict) and meta.get("schemaVersion") == 1:
+        return meta
+    return None
+
+
+def _exec_info(meta: dict[str, Any] | None) -> dict[str, Any]:
+    info: dict[str, Any] = {
+        "mode": None,
+        "reason": None,
+        "cloudState": None,
+        "fallback": None,
+        "workers": None,
+        "workerCounts": None,
+    }
+    if meta is None:
+        return info
+    if meta.get("executionMode") in EXECUTION_MODES:
+        info["mode"] = meta["executionMode"]
+    if meta.get("executionReason"):
+        info["reason"] = str(meta["executionReason"])
+    if meta.get("cloudState") in CLOUD_STATES:
+        info["cloudState"] = meta["cloudState"]
+    for key in ("fallback", "workers", "workerCounts"):
+        if isinstance(meta.get(key), dict):
+            info[key] = meta[key]
+    return info
+
+
+def _validate_execution(env: dict[str, str], exec_info: dict[str, Any]) -> tuple[str, str]:
+    execution_mode = _env(env, "NX_EXECUTION_MODE") or exec_info.get("mode") or "local"
     if execution_mode not in EXECUTION_MODES:
         execution_mode = "unknown"
-    reason = _env(env, "NX_EXECUTION_REASON") or _default_execution_reason(env)
+    reason = (
+        _env(env, "NX_EXECUTION_REASON")
+        or exec_info.get("reason")
+        or _default_execution_reason(env)
+    )
     return execution_mode, reason
 
 
@@ -779,9 +813,12 @@ def _validate_invocation_command(env: dict[str, str], scope: dict[str, Any]) -> 
 
 
 def _validate_invocation(
-    report_dir: Path, env: dict[str, str], scope: dict[str, Any], auto_discover_nx: bool
+    report_dir: Path,
+    env: dict[str, str],
+    scope: dict[str, Any],
+    auto_discover_nx: bool,
+    execution_mode: str,
 ) -> dict[str, Any]:
-    execution_mode, _ = _validate_execution(env)
     log_path = report_dir / "nx-output.log"
     return evidence.collect_nx_invocation(
         report_dir,
@@ -812,13 +849,79 @@ def _resource_unavailable(execution_mode: str, cloud_state: str) -> bool:
     return cloud_state in unavailable_states
 
 
+def _cloud_with_exec_override(
+    env: dict[str, str],
+    log_text: str,
+    execution_reason: str,
+    exec_info: dict[str, Any],
+) -> dict[str, Any]:
+    cloud = _nx_cloud_state(env, log_text)
+    override = exec_info.get("cloudState")
+    if override in CLOUD_STATES:
+        cloud = {
+            "state": override,
+            "reason": f"Recorded by nx-validate: {execution_reason}",
+        }
+        match = re.search(r"https?://cloud\.nx\.app/cipes/[A-Za-z0-9-]+", log_text or "")
+        if match:
+            cloud["runUrl"] = match.group(0)
+    return cloud
+
+
+def _max_workers(exec_info: dict[str, Any]) -> int | None:
+    workers = exec_info.get("workers")
+    if isinstance(workers, dict):
+        counts = workers.get("counts")
+        if isinstance(counts, dict) and isinstance(counts.get("maxWorkers"), int):
+            return counts["maxWorkers"]
+    counts = exec_info.get("workerCounts")
+    if isinstance(counts, dict) and isinstance(counts.get("maxWorkers"), int):
+        return counts["maxWorkers"]
+    return None
+
+
+def _apply_distributed_estimate(
+    resource: dict[str, Any],
+    invocation: dict[str, Any],
+    max_workers: int | None,
+    execution_mode: str,
+) -> None:
+    duration = invocation.get("durationSeconds")
+    if execution_mode != "distributed" or not max_workers or duration is None:
+        return
+    minutes = max_workers * float(duration) / 60.0
+    billed_minutes = int(-(-minutes // 1)) if minutes > 0 else 0
+    worker_credits = billed_minutes * 10 * max_workers
+    report_credits = 10 * max_workers
+    resource["credits"]["estimate"] = {
+        "credits": 500 + worker_credits + report_credits,
+        "kind": "estimate",
+        "basis": "Upper bound using worker-template max workers x distributed Nx wall time x published 10 credits per medium worker-minute, plus 500 credits per CIPE and 10 credits per worker resource report.",
+        "components": [
+            {"name": "ci-pipeline-execution", "credits": 500},
+            {
+                "name": "worker-time-upper-bound",
+                "credits": worker_credits,
+                "workerMinutesUpperBound": round(minutes, 2),
+                "maxWorkers": max_workers,
+            },
+            {"name": "worker-resource-reports-upper-bound", "credits": report_credits},
+        ],
+        "excludes": "Worker startup/idle/shutdown, fewer workers than the template maximum, other runs and unmeasured usage. Not a billed amount.",
+    }
+    resource["credits"]["estimateBasis"] = resource["credits"]["estimate"]["basis"]
+
+
 def _validate_resource(
     env: dict[str, str],
     report_dir: Path,
     log_text: str,
     execution_mode: str,
+    execution_reason: str,
+    exec_info: dict[str, Any],
+    invocation: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    cloud = _nx_cloud_state(env, log_text)
+    cloud = _cloud_with_exec_override(env, log_text, execution_reason, exec_info)
     resource = evidence.parse_resource_metrics(report_dir / "nx-metrics")
     if _resource_unavailable(execution_mode, cloud["state"]):
         resource = {
@@ -830,10 +933,49 @@ def _validate_resource(
             ),
         }
     resource["mode"] = "distributed" if execution_mode == "distributed" else "non-distributed"
+    if execution_mode == "distributed" and resource.get("status") != "available":
+        resource["status"] = "unavailable"
+        resource["source"] = "nx-cloud-local-metrics"
+        resource["reason"] = (
+            "Worker CPU/memory timelines are collected in Nx Cloud's Resource usage reports; "
+            "no coordinator-local metrics were captured. Open the Nx Cloud run's Resource usage tab."
+        )
     if cloud.get("runUrl"):
         resource["runUrl"] = cloud["runUrl"]
     resource["credits"] = _credits_evidence(cloud["state"], execution_mode, resource["status"])
+    _apply_distributed_estimate(
+        resource, invocation, _max_workers(exec_info), execution_mode
+    )
     return cloud, resource
+
+
+def _workers_evidence(exec_info: dict[str, Any]) -> dict[str, Any] | None:
+    workers = exec_info.get("workers")
+    if not isinstance(workers, dict):
+        return None
+    result = dict(workers)
+    counts = exec_info.get("workerCounts")
+    if isinstance(counts, dict):
+        result["counts"] = counts
+    return result
+
+
+def _fallback_evidence(
+    env: dict[str, str],
+    execution_mode: str,
+    execution_reason: str,
+    exec_info: dict[str, Any],
+) -> dict[str, Any] | None:
+    fallback = exec_info.get("fallback")
+    if isinstance(fallback, dict) and fallback:
+        return dict(fallback)
+    if execution_mode != "local-fallback":
+        return None
+    return {
+        "attempted": True,
+        "used": True,
+        "reason": _s(_env(env, "NX_FALLBACK_REASON") or execution_reason, 500),
+    }
 
 
 def _validate_nx_evidence(
@@ -844,6 +986,7 @@ def _validate_nx_evidence(
     invocation: dict[str, Any],
     aggregate: dict[str, Any],
     resource: dict[str, Any],
+    exec_info: dict[str, Any],
 ) -> dict[str, Any]:
     nx_evidence: dict[str, Any] = {
         "executionMode": execution_mode,
@@ -853,11 +996,12 @@ def _validate_nx_evidence(
         "aggregate": aggregate,
         "resourceUsage": resource,
     }
-    if execution_mode == "local-fallback":
-        nx_evidence["fallback"] = {
-            "attempted": True,
-            "reason": _s(_env(env, "NX_FALLBACK_REASON") or execution_reason, 300),
-        }
+    workers = _workers_evidence(exec_info)
+    if workers is not None:
+        nx_evidence["workers"] = workers
+    fallback = _fallback_evidence(env, execution_mode, execution_reason, exec_info)
+    if fallback is not None:
+        nx_evidence["fallback"] = fallback
     return nx_evidence
 
 
@@ -1097,12 +1241,36 @@ def _failed_check_diagnostic(
     )
 
 
+def _fallback_warning(
+    diagnostics: list[dict[str, Any]],
+    execution_mode: str,
+    exec_info: dict[str, Any],
+) -> None:
+    fallback = exec_info.get("fallback")
+    used = isinstance(fallback, dict) and fallback.get("used")
+    if execution_mode != "local-fallback" and not used:
+        return
+    classification = "cloud-failure"
+    if isinstance(fallback, dict):
+        classification = str(fallback.get("classification") or classification)
+    diagnostics.append(
+        _diagnostic(
+            "warning",
+            "nx-local-fallback",
+            f"Distributed execution fell back to bounded clean local validation ({classification}); see Nx workflow logs and resource links.",
+            check_id="nx-validation",
+        )
+    )
+
+
 def _validation_report_diagnostics(
     checks: list[dict[str, Any]],
     aggregate: dict[str, Any],
     log_text: str,
     invocation: dict[str, Any],
     coverage: dict[str, Any],
+    execution_mode: str,
+    exec_info: dict[str, Any],
 ) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
     verify_messages = coverage["verification"]["messages"]
@@ -1126,6 +1294,7 @@ def _validation_report_diagnostics(
                 check_id="nx-validation",
             )
         )
+    _fallback_warning(diagnostics, execution_mode, exec_info)
     return diagnostics
 
 
@@ -1137,19 +1306,32 @@ def build_validate_report(
     report_dir.mkdir(parents=True, exist_ok=True)
     run = _run_context(env)
     scope = _scope_or_default(env)
-    log_path = report_dir / "nx-output.log"
-    log_text = _read_report_text(log_path, 200000)
-    execution_mode, execution_reason = _validate_execution(env)
-    invocation = _validate_invocation(report_dir, env, scope, auto_discover_nx)
+    log_text = _read_report_text(report_dir / "nx-output.log", 200000)
+    exec_info = _exec_info(_load_exec_meta(report_dir))
+    execution_mode, execution_reason = _validate_execution(env, exec_info)
+    invocation = _validate_invocation(
+        report_dir, env, scope, auto_discover_nx, execution_mode
+    )
     aggregate = aggregate_nx_invocations([invocation])
-    cloud, resource = _validate_resource(env, report_dir, log_text, execution_mode)
+    cloud, resource = _validate_resource(
+        env, report_dir, log_text, execution_mode, execution_reason, exec_info, invocation
+    )
     nx_evidence = _validate_nx_evidence(
-        env, execution_mode, execution_reason, cloud, invocation, aggregate, resource
+        env,
+        execution_mode,
+        execution_reason,
+        cloud,
+        invocation,
+        aggregate,
+        resource,
+        exec_info,
     )
     checks = _validate_checks(env)
     coverage = _validate_coverage_evidence(report_dir, env)
     workspace_tests = [_workspace_test_record()]
-    diagnostics = _validation_report_diagnostics(checks, aggregate, log_text, invocation, coverage)
+    diagnostics = _validation_report_diagnostics(
+        checks, aggregate, log_text, invocation, coverage, execution_mode, exec_info
+    )
     links = _safe_links(
         [
             _link(WORKFLOW_RUN_LABEL, run["url"], "run"),

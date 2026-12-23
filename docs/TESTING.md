@@ -59,8 +59,11 @@ persisted `attempts` budget) and versioned structured CI reporting
 (`pnpm exec nx run ci-cli:test` / `test:coverage`). CI producers write
 `ci-report-*` JSON artifacts and `required` aggregates them into
 `ci-report-workflow` without changing existing summaries, artifacts or gate
-semantics; see [`CI_REPORTING.md`](CI_REPORTING.md) for the contract, cache
-denominator, resource baseline, visual provenance and credit-estimate rules.
+semantics; `validate` also runs the bounded Nx Cloud Workers wrapper with safe
+local fallback and explicit no-Cloud mode. See [`CI_REPORTING.md`](CI_REPORTING.md)
+for the contract, cache denominator, resource baseline, visual provenance and
+credit-estimate rules, and [`CI_WORKERS.md`](CI_WORKERS.md) for worker
+configuration, pilot/benchmark rollback and fallback classification.
 `memwell summarize-coverage --json <path>` writes the versioned coverage JSON
 consumed by the validation report. `pr-watch` requires
 registered real-`SUCCESS` `Required` and `SonarCloud Code Analysis` checks for

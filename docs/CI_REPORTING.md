@@ -104,13 +104,37 @@ output from an `nx-cloud` command), so task logs containing generic words such
 as credit, quota, 403 or network error are not misclassified. A Cloud failure
 never changes a task result or turns a failed task into success.
 
+## Distribution, workers and fallback
+
+`validate` calls `ci nx-validate` (see [`CI_WORKERS.md`](CI_WORKERS.md)).
+`nx-exec.json` records the selected execution mode and lifecycle; the report
+exposes it under `evidence.nx`:
+
+- `executionMode`: `local`, `distributed`, `local-fallback`, `no-cloud`,
+  `cache-only`, `no-op` or `unknown`, with `executionReason`.
+- `cloud.state`: as above, including `worker-startup-failed`.
+- `workers`: template, bounded counts (`dynamic` small/medium/large or fixed),
+  `requested`, `started`, `cleanupAttempted`, `cleanupSucceeded`, `stopReason`
+  (`completed`, `cancelled`, `task-failure`, quota/auth/outage/startup labels)
+  and the ordered attempts/timing list.
+- `fallback`: `used`, `classification` (`quota-exhausted`, `auth-failed`,
+  `cloud-outage`, `worker-startup-failed`, `task-failure` or
+  `unclassified-failure`), sanitized reason and cleaned output paths.
+- `resourceUsage.mode` is `distributed` for worker runs. Worker CPU/memory
+  timelines stay in Nx Cloud worker resource reports; raw worker metrics are
+  not available on the coordinator and are explicitly `unavailable` with the
+  Nx Cloud run link. Distributed credit estimates are labelled upper-bound
+  `estimate`s using the worker template maximum and measured Nx duration; they
+  are not billed amounts and never replace owner-observed credit usage.
+
 ## Non-distributed resource baseline
 
 Nx Cloud resource usage reports are enabled for both distributed and
 non-distributed runs in the owner-confirmed workspace settings (2026-12-23).
-`validate` sets `NX_CLOUD_METRICS_DIRECTORY=ci-reports/nx-metrics`; Nx Cloud
-writes raw process NDJSON there when collection is active in CI. The collector
-parses it locally (no new credentials or API calls) and records:
+The validation wrapper sets `NX_CLOUD_METRICS_DIRECTORY=ci-reports/nx-metrics`
+for the Nx invocation; Nx Cloud writes raw process NDJSON there when collection
+is active in CI. The collector parses it locally (no new credentials or API
+calls) and records:
 
 - mode (`non-distributed` or `distributed`), source
   `nx-cloud-local-metrics`, sample count, first/last timestamps and duration
@@ -199,6 +223,8 @@ continues. `required` failures are never hidden by reporting errors.
 - `./tools/shims/ci report collect <producer> --report-dir ci-reports --output <file>`
 - `./tools/shims/ci report validate --report <file>`
 - `./tools/shims/ci report aggregate ...`
+- `./tools/shims/ci nx-validate ...` / `./tools/shims/ci nx-stop-workers ...`
+  (worker pilot, safe fallback, explicit no-Cloud switch)
 - Contract/regression fixtures: `tools/ci-cli/tests/fixtures/reports/`
   (`reference-51279026798` captures the reference run's task/cache list,
   coverage totals, visual provenance/counts, exact Sonar analysis, image

@@ -78,11 +78,16 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_required_gate_and_unified_nx_validation_contract(self):
         ci_text = CI.read_text(encoding="utf-8")
+        action_text = NX_ACTION.read_text(encoding="utf-8")
         self.assertNotIn("continue-on-error", ci_text)
         self.assertNotIn("tag:platform", ci_text)
         self.assertIn("test:coverage", ci_text)
-        self.assertIn("pnpm exec nx affected -t", ci_text)
-        self.assertIn("pnpm exec nx run-many -t", ci_text)
+        self.assertIn("./tools/shims/ci nx-validate", ci_text)
+        self.assertIn("--targets lint,build,test:coverage", ci_text)
+        self.assertIn("./tools/shims/ci nx-stop-workers", ci_text)
+        self.assertIn("args=(pnpm exec nx)", action_text)
+        self.assertIn("affected -t", action_text)
+        self.assertIn("run-many -t", action_text)
         self.assertIn("verify-coverage", ci_text)
         self.assertIn("merge_group:", ci_text)
         self.assertIn("required:", ci_text)
@@ -180,8 +185,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("./tools/shims/ci report collect ci-image", image_text)
         self.assertIn("./tools/shims/ci report aggregate", ci_text)
         self.assertIn("--fetch-run-timings", ci_text)
-        self.assertIn("NX_PROFILE: ci-reports/nx-profile.json", ci_text)
-        self.assertIn("NX_CLOUD_METRICS_DIRECTORY: ci-reports/nx-metrics", ci_text)
+        self.assertIn("--report-dir \"$CI_REPORT_DIR\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-dotnet.json\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-web.json\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-ci-cli.json\"", ci_text)
@@ -206,6 +210,56 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn(output, nx_action)
         self.assertIn("permissions:\n      contents: read\n      actions: read", ci_text)
         self.assertIn("ci-reports/ci-report.json", ci_text)
+
+    def test_nx_cloud_workers_pilot_is_bounded_and_opt_in(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        config_text = (ROOT / ".nx" / "pipelines" / "ci.yaml").read_text(encoding="utf-8")
+        self.assertIn("distribute-workers:", ci_text)
+        self.assertIn("worker-template:", ci_text)
+        self.assertIn("no-cloud:", ci_text)
+        self.assertIn("vars.NX_DISTRIBUTE_WORKERS == 'true'", ci_text)
+        self.assertIn("default: pilot", ci_text)
+        self.assertIn("--distribute \"${NX_DISTRIBUTE_WORKERS:-false}\"", ci_text)
+        self.assertIn("--fresh \"${FRESH_VALIDATION:-false}\"", ci_text)
+        self.assertIn("--no-cloud \"${NX_NO_CLOUD:-false}\"", ci_text)
+        self.assertIn("--worker-template \"${NX_WORKER_TEMPLATE:-pilot}\"", ci_text)
+        self.assertIn("inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true'", ci_text)
+        self.assertEqual(ci_text.count("inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true'"), 3)
+        # Workers are only launched by the validation orchestrator.
+        validate_block = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
+        web_block = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
+        bff_block = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
+        sonar_block = ci_text.split("\n  sonar:\n", 1)[1].split("\n  ci-image:\n", 1)[0]
+        self.assertIn("nx-validate", validate_block)
+        self.assertIn("nx-stop-workers", validate_block)
+        for block in (web_block, bff_block, sonar_block):
+            self.assertNotIn("nx-validate", block)
+            self.assertNotIn("start-workers", block)
+            self.assertNotIn("nx-stop-workers", block)
+        for expected in [
+            "ubuntu24.04-node24.22-v3",
+            "docker_linux_amd64/medium",
+            "pilot:",
+            "small: 1 memorywell-polyglot",
+            "medium: 2 memorywell-polyglot",
+            "large: 3 memorywell-polyglot",
+            "benchmark-1:",
+            "benchmark-4:",
+            "stop-after:",
+            "fail-after: 0",
+            "install-node-modules",
+            "WORKSPACE_IMAGE",
+            "PNPM_VERSION",
+            "PYTHON_VERSION",
+            "GO_VERSION",
+            "BICEP_VERSION",
+        ]:
+            self.assertIn(expected, config_text)
+        for forbidden in ["self-healing:", "fix-tasks", "auto-apply", "fix-ci"]:
+            self.assertNotIn(forbidden, config_text)
+            self.assertNotIn(forbidden, ci_text)
+        # Explicit no-cloud mode applies to every Nx job, including E2E builds.
+        self.assertEqual(ci_text.count("inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true'"), 3)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [

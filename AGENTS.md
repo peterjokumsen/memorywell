@@ -95,9 +95,10 @@ without its conversation history.
   (`infra/`), Go 1.27 automation CLI (`tools/memwell-cli`).
 - **Layout:** `apps/web-shell`, `apps/web-*`, `libs/*`, `bffs/web-bff`,
   `backends/*`, `tools/*`, `infra/`, `scripts/` (Cosmos emulator launcher),
-  `bruno/`. See `docs/ARCHITECTURE.md` for details and
-  `docs/CI_REPORTING.md` for the structured CI report contract, cache metric
-  definitions and non-distributed resource/credit baseline.
+  `bruno/`. See `docs/ARCHITECTURE.md` for details,
+  `docs/CI_REPORTING.md` for structured CI reports/report contract/baseline
+  and `docs/CI_WORKERS.md` for the opt-in Nx Cloud worker pilot, no-Cloud
+  switch and safe fallback.
 
 ## Maintainability & Cognitive Complexity
 

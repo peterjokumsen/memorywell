@@ -20,6 +20,27 @@ on:
         required: false
         type: boolean
         default: false
+      distribute-workers:
+        description: 'Pilot: distribute eligible cacheable Nx lint/build/test:coverage tasks across Nx Cloud Workers (default off)'
+        required: false
+        type: boolean
+        default: false
+      worker-template:
+        description: 'Nx Cloud worker-templates entry for the distributed pilot/benchmark'
+        required: false
+        type: choice
+        default: pilot
+        options:
+          - pilot
+          - benchmark-1
+          - benchmark-2
+          - benchmark-3
+          - benchmark-4
+      no-cloud:
+        description: 'Run all Nx invocations without Nx Cloud (no remote cache, workers or resource reports)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -52,8 +73,10 @@ jobs:
       # Trusted protected main writes the shared Nx Cloud cache; PR/merge-group
       # runs only ever receive the read-only token. Forks get no token at all.
       NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
-      NX_NO_CLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'true' || '' }}
+      NX_NO_CLOUD: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true') && 'true' || '' }}
       FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
+      NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
+      NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
 
     steps:
@@ -261,28 +284,20 @@ jobs:
           VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
           SCOPE_BASE: ${{ steps.scope.outputs.base }}
           SCOPE_HEAD: ${{ steps.scope.outputs.head }}
-          NX_PROFILE: ci-reports/nx-profile.json
-          NX_CLOUD_METRICS_DIRECTORY: ci-reports/nx-metrics
         run: |
           set -euo pipefail
-          mkdir -p "$CI_REPORT_DIR" "$CI_REPORT_DIR/nx-metrics"
-          targets=(lint build test:coverage)
-          if [[ "$VALIDATION_MODE" == "full" ]]; then
-            cmd=(pnpm exec nx run-many -t "${targets[@]}" --parallel=2)
-          else
-            cmd=(pnpm exec nx affected -t "${targets[@]}" --base="$SCOPE_BASE" --head="$SCOPE_HEAD" --parallel=2)
-          fi
-          if [[ "${FRESH_VALIDATION:-false}" == "true" ]]; then
-            echo "Fresh Nx validation requested; bypassing Nx cache for this run."
-            cmd+=(--skip-nx-cache)
-          fi
-          echo "Running: ${cmd[*]}"
-          set +e
-          "${cmd[@]}" 2>&1 | tee "$CI_REPORT_DIR/nx-output.log"
-          rc=${PIPESTATUS[0]}
-          set -e
-          printf '%s\n' "$rc" > "$CI_REPORT_DIR/nx-exit-code.txt"
-          exit "$rc"
+          mkdir -p "$CI_REPORT_DIR"
+          ./tools/shims/ci nx-validate \
+            --mode "$VALIDATION_MODE" \
+            --base "$SCOPE_BASE" \
+            --head "$SCOPE_HEAD" \
+            --targets lint,build,test:coverage \
+            --parallel 2 \
+            --report-dir "$CI_REPORT_DIR" \
+            --distribute "${NX_DISTRIBUTE_WORKERS:-false}" \
+            --fresh "${FRESH_VALIDATION:-false}" \
+            --no-cloud "${NX_NO_CLOUD:-false}" \
+            --worker-template "${NX_WORKER_TEMPLATE:-pilot}"
 
       - name: Verify mandatory coverage outputs
         id: verify-coverage
@@ -352,7 +367,6 @@ jobs:
         with:
           name: coverage
           if-no-files-found: error
-          include-hidden-files: true
           path: coverage
 
       - name: Collect structured validation report
@@ -407,6 +421,12 @@ jobs:
           if-no-files-found: error
           path: ci-reports/validate.json
 
+      - name: Ensure Nx Cloud workers are stopped
+        if: always()
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci nx-stop-workers --report-dir "$CI_REPORT_DIR" || true
+
   web-e2e:
     name: E2E (web)
     runs-on: ubuntu-latest
@@ -420,8 +440,10 @@ jobs:
     environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
     env:
       NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
-      NX_NO_CLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'true' || '' }}
+      NX_NO_CLOUD: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true') && 'true' || '' }}
       FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
+      NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
+      NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
 
     steps:
@@ -679,8 +701,10 @@ jobs:
     environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
     env:
       NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
-      NX_NO_CLOUD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'true' || '' }}
+      NX_NO_CLOUD: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true') && 'true' || '' }}
       FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
+      NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
+      NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
 
     steps:
