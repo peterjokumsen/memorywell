@@ -1,0 +1,28 @@
+MemoryWell provisioning - all
+  Environment:  dev
+  Action:       create (requested)
+  Cache:        enabled (unchanged phases reused)
+  Log:          logs/provision-all.log
+  Plan: Provisioning foundation -> Provisioning databases -> Provisioning functions
+[running] Provisioning foundation
+  [running] Check foundation resource group
+  [succeeded] Check foundation resource group — existing state: Succeeded (0s)
+  [running] Granting Key Vault write access
+  [succeeded] Granting Key Vault write access (0s)
+  [running] Deploy foundation.bicep
+  [failed] Deploy foundation.bicep — template validation failed (0s)
+[failed] Provisioning foundation — template validation failed (0s)
+[not-run] Provisioning databases
+[not-run] Provisioning functions
+Provisioning failed
+  Completed: 0  Skipped: 0  Failed: 1  Not run: 2
+  Elapsed: 0s
+  Failure: Provisioning foundation / Deploy foundation.bicep — template validation failed
+    InvalidTemplate: The name property cannot be null or empty.
+    Resource type: Microsoft.Resources/resourceGroups
+    Template path: properties.template.resources[0] (line 1, column 1332)
+    Next step: inspect the required resource-group name and template parameter mapping, then retry.
+  Not run: Provisioning databases, Provisioning functions
+  Provisioning failed (exit code: 1; elapsed: 0s).
+  Failed step: Provisioning foundation
+  Full log: logs/provision-all.log

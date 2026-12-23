@@ -94,6 +94,7 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
     serverFarmId: plan.id
     httpsOnly: true
     publicNetworkAccess: 'Enabled'
+    keyVaultReferenceIdentity: identityId
     virtualNetworkSubnetId: empty(functionsSubnetId) ? null : functionsSubnetId
     siteConfig: {
       minTlsVersion: '1.2'

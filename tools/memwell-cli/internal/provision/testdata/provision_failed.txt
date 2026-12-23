@@ -1,0 +1,36 @@
+MemoryWell provisioning - all
+  Environment:  dev
+  Subscription: sub-id
+  Region:       westeurope
+  Action:       create (requested)
+  Cache:        enabled (unchanged phases reused)
+  Log:          <log>
+  Plan: Provision shared infrastructure -> Provisioning foundation -> Provisioning databases -> Provisioning eventgrid
+    -> Provisioning functions
+[running] Provision shared infrastructure
+  [running] Check shared resource group state
+  [succeeded] Check shared resource group state — existing state: Succeeded; requested action: create (0s)
+  [running] Deploy shared.bicep
+    Preparing/validating template shared.bicep
+    Submitting deployment request
+  [failed] Deploy shared.bicep — template validation failed (0s)
+[failed] Provision shared infrastructure — template validation failed (0s)
+[not-run] Provisioning foundation
+[not-run] Provisioning databases
+[not-run] Provisioning eventgrid
+[not-run] Provisioning functions
+Provisioning failed
+  Completed: 0  Skipped: 0  Failed: 1  Not run: 4
+  Elapsed: 0s
+  Failure: Provision shared infrastructure / Deploy shared.bicep — template validation failed
+    InvalidTemplate: The name property cannot be null or empty.
+    Resource type: Microsoft.Resources/resourceGroups
+    Template path: properties.template.resources[0] (line 1, column 1332)
+    Deployment: mw-shared-20261219-103000 (sub deployment; subscription: sub; resource group: rg-mw-shared)
+    Shared deployment failed; aborting before environment deployment.
+    Next step: inspect the required resource-group name and template parameter mapping, then fix the
+      template/configuration and retry.
+  Not run: Provisioning foundation, Provisioning databases, Provisioning eventgrid, Provisioning functions
+  Provisioning failed (exit code: 1; elapsed: 0s).
+  Failed step: Provision shared infrastructure
+  Full log: <log>

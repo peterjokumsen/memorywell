@@ -5,6 +5,7 @@
 package log
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -72,9 +73,20 @@ type Options struct {
 	SummaryPath   string
 	RunLogPath    string
 	DryRunDelay   time.Duration
+	// TTY overrides terminal detection when non-nil (used by tests).
+	TTY *bool
+	// Now supplies the current time; nil defaults to time.Now.
+	Now func() time.Time
+	// Width overrides terminal width detection when positive.
+	Width int
+	// RefreshInterval controls live View animation ticks (default 125ms).
+	RefreshInterval time.Duration
 }
 
 // Logger is the single owner of logging state.
+//
+// Lock order: Logger.mu is always acquired before View.mu. View methods release
+// View.mu before calling back into Logger.
 type Logger struct {
 	opts    Options
 	backend Backend
@@ -88,7 +100,18 @@ type Logger struct {
 	lastCmd     string
 	mocks       *MockRegistry
 
-	reset, bold, dim, red, green, yellow, blue, cyan string
+	// Progress rendering state.
+	progressStack []*Progress
+	progressRows  []*Progress
+	liveDrawn     int
+	// liveProvider supplies rendered lines for a View; viewActive suppresses
+	// legacy console emits while a View owns the terminal. quiet is the
+	// scoped preflight/legacy silence flag and is independent of View ownership.
+	liveProvider func() []string
+	viewActive   bool
+	quiet        bool
+
+	reset, bold, dim, red, green, yellow, blue, cyan, magenta string
 }
 
 // New builds a Logger from explicit options.
@@ -102,11 +125,14 @@ func New(opts Options) *Logger {
 	if opts.Format == "" {
 		opts.Format = FormatLocal
 	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
 	l := &Logger{opts: opts, mocks: NewMockRegistry()}
 	if opts.Color {
 		l.reset, l.bold, l.dim = "\033[0m", "\033[1m", "\033[2m"
 		l.red, l.green, l.yellow = "\033[31m", "\033[32m", "\033[33m"
-		l.blue, l.cyan = "\033[34m", "\033[36m"
+		l.blue, l.cyan, l.magenta = "\033[34m", "\033[36m", "\033[35m"
 	}
 	if opts.Format == FormatGitHub {
 		l.backend = githubBackend{}
@@ -172,7 +198,171 @@ func (l *Logger) CI() bool {
 }
 
 // TTY reports whether the output stream is a terminal.
-func (l *Logger) TTY() bool { return isTerminal(l.opts.Out) }
+func (l *Logger) TTY() bool {
+	if l.opts.TTY != nil {
+		return *l.opts.TTY
+	}
+	return isTerminal(l.opts.Out)
+}
+
+// ttyProgress reports whether live progress bars may be rendered.
+func (l *Logger) ttyProgress() bool {
+	return l.TTY() && !l.CI() && l.opts.Format == FormatLocal
+}
+
+func (l *Logger) now() time.Time { return l.opts.Now() }
+
+func (l *Logger) refreshInterval() time.Duration {
+	if l.opts.RefreshInterval > 0 {
+		return l.opts.RefreshInterval
+	}
+	return 125 * time.Millisecond
+}
+
+// StreamData writes verbose subprocess stdout while keeping any active live
+// View intact (suspending and redrawing around the write).
+func (l *Logger) StreamData(text string) { l.stream(l.opts.Data, text) }
+
+// StreamOut writes verbose subprocess stderr while keeping any active live
+// View intact.
+func (l *Logger) StreamOut(text string) { l.stream(l.opts.Out, text) }
+
+func (l *Logger) stream(w io.Writer, text string) {
+	if text == "" {
+		return
+	}
+	clean := Redact(text)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ttyProgress() && l.liveDrawn > 0 {
+		l.suspendLiveLocked()
+		fmt.Fprint(w, clean)
+		l.redrawLiveLocked()
+		return
+	}
+	fmt.Fprint(w, clean)
+}
+
+// Width reports the rendering width in columns. Precedence: explicit test
+// override, COLUMNS, terminal ioctl on Out, then 80.
+func (l *Logger) Width() int {
+	if l.opts.Width > 0 {
+		return l.opts.Width
+	}
+	if raw := os.Getenv("COLUMNS"); raw != "" {
+		if width, err := strconv.Atoi(raw); err == nil && width > 0 {
+			return width
+		}
+	}
+	if file, ok := l.opts.Out.(*os.File); ok {
+		if width, _ := terminalSize(file); width > 0 {
+			return width
+		}
+	}
+	return 80
+}
+
+// Height reports the rendering height in rows for live-region capping.
+func (l *Logger) Height() int {
+	if raw := os.Getenv("LINES"); raw != "" {
+		if height, err := strconv.Atoi(raw); err == nil && height > 0 {
+			return height
+		}
+	}
+	if file, ok := l.opts.Out.(*os.File); ok {
+		if _, height := terminalSize(file); height > 0 {
+			return height
+		}
+	}
+	return 24
+}
+
+// Record writes a diagnostic line to the run log only, without console output.
+func (l *Logger) Record(section, msg string) {
+	if msg == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.appendRunLogLocked(section, msg)
+}
+
+// Detail records a diagnostic detail in the run log and displays it only in
+// verbose mode.
+func (l *Logger) Detail(msg string) {
+	if msg == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.appendRunLogLocked("detail", msg)
+	if l.opts.Verbose {
+		l.writeConsole("%s\n", msg)
+	}
+}
+
+// SetQuiet suppresses legacy informational console output while keeping run
+// log records and errors/warnings. Views use StartView/FinishView instead.
+func (l *Logger) SetQuiet(value bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.quiet = value
+}
+
+// StartView activates quiet console ownership for a structured View and
+// registers its live line provider when TTY rendering is available.
+func (l *Logger) StartView(provider func() []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.viewActive = true
+	l.liveProvider = provider
+	if l.ttyProgress() {
+		l.redrawLiveLocked()
+	}
+}
+
+// RefreshView repaints a live View when TTY rendering is active.
+func (l *Logger) RefreshView() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.liveProvider != nil && l.ttyProgress() {
+		l.redrawLiveLocked()
+	}
+}
+
+// FinishView commits the final live View rows and releases quiet ownership.
+func (l *Logger) FinishView() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.liveProvider != nil && l.ttyProgress() {
+		l.redrawLiveLocked()
+	}
+	l.liveProvider = nil
+	l.liveDrawn = 0
+	l.viewActive = false
+}
+
+// Prompt prints an interactive prompt while suspending the live View region
+// (and blocking refresh redraws for the duration of the read), then restores
+// the live rows afterwards.
+func (l *Logger) Prompt(stdin io.Reader, prompt string) (string, error) {
+	if stdin == nil {
+		return "", io.EOF
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	suspended := false
+	if l.ttyProgress() && l.liveDrawn > 0 {
+		l.suspendLiveLocked()
+		suspended = true
+	}
+	l.writeConsole("%s", prompt)
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if suspended && l.liveProvider != nil {
+		l.redrawLiveLocked()
+	}
+	return line, err
+}
 
 // Verbose reports verbose mode.
 func (l *Logger) Verbose() bool { return l.opts.Verbose }
@@ -267,7 +457,9 @@ func (l *Logger) Debug(msg string) { l.emit(LevelDebug, "debug", msg) }
 // Group opens a collapsible group.
 func (l *Logger) Group(msg string) {
 	l.mu.Lock()
-	l.backend.Emit(l, LevelGroup, msg)
+	if !l.quiet && !l.viewActive {
+		l.backend.Emit(l, LevelGroup, msg)
+	}
 	l.appendRunLogLocked("group", msg)
 	l.groupDepth++
 	l.mu.Unlock()
@@ -279,7 +471,9 @@ func (l *Logger) EndGroup() {
 	if l.groupDepth > 0 {
 		l.groupDepth--
 	}
-	l.backend.Emit(l, LevelEndGroup, "")
+	if !l.quiet && !l.viewActive {
+		l.backend.Emit(l, LevelEndGroup, "")
+	}
 	l.appendRunLogLocked("endgroup", "")
 	l.mu.Unlock()
 }
@@ -291,7 +485,9 @@ func (l *Logger) Summary(msg string) {
 	if l.summary != nil {
 		l.summary.Write("summary", msg)
 	}
-	l.backend.Emit(l, LevelSummary, msg)
+	if !l.quiet && !l.viewActive {
+		l.backend.Emit(l, LevelSummary, msg)
+	}
 	l.appendRunLogLocked("summary", msg)
 	l.mu.Unlock()
 }
@@ -312,50 +508,47 @@ func (l *Logger) LogVars(pairs ...string) {
 	}
 }
 
-// Action prints a loading header, runs fn and reports failure.
+// Action prints a start header and one completion/failure line with elapsed
+// time. The callback error is returned unchanged.
 func (l *Logger) Action(msg string, fn func() error) error {
 	l.mu.Lock()
 	l.actionDepth++
 	indent := strings.Repeat("  ", l.actionDepth-1)
-	l.backend.Emit(l, LevelInfo, fmt.Sprintf("%s%s▼%s %s", indent, l.dim, l.reset, msg))
+	start := l.now()
+	if l.quiet || l.viewActive {
+		l.appendRunLogLocked("action", msg)
+	} else if l.ttyProgress() {
+		l.writeConsole("%s%s▼%s %s\n", indent, l.dim, l.reset, msg)
+		l.appendRunLogLocked("action", msg)
+	} else {
+		l.backend.Emit(l, LevelInfo, fmt.Sprintf("%s▼ %s", indent, msg))
+	}
 	l.mu.Unlock()
 
 	err := fn()
 
+	elapsed := l.now().Sub(start)
 	l.mu.Lock()
 	l.actionDepth--
 	l.mu.Unlock()
 	if err != nil {
-		l.emit(LevelError, "error", msg)
+		detail := strings.TrimSpace(err.Error())
+		if detail == "" {
+			detail = "failed"
+		}
+		l.emit(LevelError, "error", fmt.Sprintf("%s%s — %s (elapsed: %s)", indent, msg, detail, formatLogDuration(elapsed)))
+	} else {
+		l.emit(LevelSuccess, "success", fmt.Sprintf("%s%s (elapsed: %s)", indent, msg, formatLogDuration(elapsed)))
 	}
 	return err
 }
 
-// ProgressSteps is the plain-text progress seam: it announces the task, hands
-// out an Advance handle, and never draws a TTY-only bar.
-func (l *Logger) ProgressSteps(total int, description string, fn func(*Progress)) {
-	l.Info(description)
-	fn(&Progress{total: total})
-}
-
-// ProgressWait announces a wait and runs fn.
-func (l *Logger) ProgressWait(msg string, fn func()) {
-	l.Info(msg)
-	fn()
-}
-
-// Progress counts completed steps for a ProgressSteps block.
-type Progress struct {
-	total int
-	done  int
-}
-
-// Advance marks one step complete.
-func (p *Progress) Advance() { p.done++ }
-
 // InitCommandLog creates logs/<date>/<time>-<name>.log once per invocation and
 // appends a section marker on later calls.
 func (l *Logger) InitCommandLog(name string) {
+	if l.DryRun() {
+		return
+	}
 	if l.RunLogPath() != "" {
 		l.appendLog("section", "=== "+name+" ===")
 		return
@@ -419,7 +612,7 @@ func FormatCommand(argv []string) string {
 	redacted := redactSecrets(argv)
 	quoted := make([]string, len(redacted))
 	for i, arg := range redacted {
-		quoted[i] = shellQuote(arg)
+		quoted[i] = shellQuote(Redact(arg))
 	}
 	return strings.Join(quoted, " ")
 }
@@ -434,7 +627,8 @@ func redactSecrets(argv []string) []string {
 			continue
 		}
 		switch strings.ToLower(arg) {
-		case "--deployment-token", "--token", "--password", "--client-secret", "--secret":
+		case "--deployment-token", "--token", "--password", "--client-secret", "--secret",
+			"--connection-string", "--api-key", "--access-key", "--function-key", "--key":
 			out[i] = arg
 			redactNext = true
 			continue
@@ -471,14 +665,17 @@ func shellQuote(arg string) string {
 func (l *Logger) emit(level Level, section, msg string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.backend.Emit(l, level, msg)
 	l.appendRunLogLocked(section, msg)
+	if (l.quiet || l.viewActive) && level != LevelError && level != LevelWarn {
+		return
+	}
+	l.backend.Emit(l, level, msg)
 }
 
 func (l *Logger) writeLine(msg string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	fmt.Fprintln(l.opts.Out, msg)
+	l.writeConsole("%s\n", msg)
 }
 
 func (l *Logger) appendLog(section, data string) {
@@ -488,8 +685,8 @@ func (l *Logger) appendLog(section, data string) {
 }
 
 func (l *Logger) appendRunLogLocked(section, data string) {
-	if l.runLog != nil {
-		l.runLog.Write(section, data)
+	if l.runLog != nil && data != "" {
+		l.runLog.Write(section, Redact(data))
 	}
 }
 
@@ -507,11 +704,11 @@ type localBackend struct{}
 
 func (localBackend) Emit(l *Logger, level Level, msg string) {
 	if level == LevelEndGroup {
-		fmt.Fprintln(l.opts.Out, "---")
+		l.writeConsole("---\n")
 		return
 	}
 	if level == LevelGroup {
-		fmt.Fprintf(l.opts.Out, "--- %s ---\n", msg)
+		l.writeConsole("--- %s ---\n", msg)
 		return
 	}
 	indent := strings.Repeat("  ", l.groupDepth)
@@ -520,25 +717,25 @@ func (localBackend) Emit(l *Logger, level Level, msg string) {
 	}
 	switch level {
 	case LevelStep:
-		fmt.Fprintf(l.opts.Out, "%s%s%s%s %s%s\n", indent, l.cyan, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
+		l.writeConsole("%s%s%s%s %s%s\n", indent, l.cyan, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelSuccess:
-		fmt.Fprintf(l.opts.Out, "%s%s%s%s %s%s\n", indent, l.green, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
+		l.writeConsole("%s%s%s%s %s%s\n", indent, l.green, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelWarn:
-		fmt.Fprintf(l.opts.Out, "%s%s%s%s %s%s\n", indent, l.yellow, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
+		l.writeConsole("%s%s%s%s %s%s\n", indent, l.yellow, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelError:
-		fmt.Fprintf(l.opts.Out, "%s%s%s%s %s%s\n", indent, l.red, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
+		l.writeConsole("%s%s%s%s %s%s\n", indent, l.red, l.bold, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelDebug:
-		fmt.Fprintf(l.opts.Out, "%s%s%s %s%s\n", indent, l.dim, marker(l.opts.Unicode, level), msg, l.reset)
+		l.writeConsole("%s%s%s %s%s\n", indent, l.dim, marker(l.opts.Unicode, level), msg, l.reset)
 	case LevelInfo:
 		if l.opts.Unicode {
-			fmt.Fprintf(l.opts.Out, "%s%s%s%s %s\n", indent, l.blue, marker(true, level), l.reset, msg)
+			l.writeConsole("%s%s%s%s %s\n", indent, l.blue, marker(true, level), l.reset, msg)
 			return
 		}
-		fmt.Fprintln(l.opts.Out, indent+msg)
+		l.writeConsole("%s%s\n", indent, msg)
 	case LevelSummary:
-		fmt.Fprintln(l.opts.Out, msg)
+		l.writeConsole("%s\n", msg)
 	default:
-		fmt.Fprintf(l.opts.Out, "%s%s%s\n", indent, msg, l.reset)
+		l.writeConsole("%s%s%s\n", indent, msg, l.reset)
 	}
 }
 
@@ -552,19 +749,19 @@ func escapeWorkflowCommand(msg string) string {
 func (githubBackend) Emit(l *Logger, level Level, msg string) {
 	switch level {
 	case LevelStep, LevelGroup:
-		fmt.Fprintf(l.opts.Out, "##[group]%s\n", escapeWorkflowCommand(msg))
+		l.writeConsole("##[group]%s\n", escapeWorkflowCommand(msg))
 	case LevelEndGroup:
-		fmt.Fprintln(l.opts.Out, "::endgroup::")
+		l.writeConsole("::endgroup::\n")
 	case LevelSuccess:
-		fmt.Fprintf(l.opts.Out, "::notice::%s\n", escapeWorkflowCommand(msg))
+		l.writeConsole("::notice::%s\n", escapeWorkflowCommand(msg))
 	case LevelWarn:
-		fmt.Fprintf(l.opts.Out, "::warning::%s\n", escapeWorkflowCommand(msg))
+		l.writeConsole("::warning::%s\n", escapeWorkflowCommand(msg))
 	case LevelError:
-		fmt.Fprintf(l.opts.Out, "::error::%s\n", escapeWorkflowCommand(msg))
+		l.writeConsole("::error::%s\n", escapeWorkflowCommand(msg))
 	case LevelDebug:
-		fmt.Fprintf(l.opts.Out, "::debug::%s\n", escapeWorkflowCommand(msg))
+		l.writeConsole("::debug::%s\n", escapeWorkflowCommand(msg))
 	default:
-		fmt.Fprintln(l.opts.Out, msg)
+		l.writeConsole("%s\n", msg)
 	}
 }
 
@@ -614,6 +811,7 @@ func (s *RunLogSink) Write(section, data string) {
 	if s == nil || s.Path == "" || data == "" {
 		return
 	}
+	data = Redact(data)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
@@ -644,6 +842,7 @@ func (s *SummarySink) Write(section, data string) {
 	if s == nil || s.Path == "" || data == "" {
 		return
 	}
+	data = Redact(data)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {

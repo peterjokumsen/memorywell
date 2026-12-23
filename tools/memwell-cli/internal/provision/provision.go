@@ -109,13 +109,22 @@ type Options struct {
 	IgnoreCache    bool
 	SkipVerify     bool
 	SkipPreflight  bool
+	ClearCache     bool
 
 	Sleep    func(time.Duration)
 	Now      func() time.Time
 	LookPath func(string) bool
 	Lookup   func(string) string
 
-	deployment *deploymentState
+	deployment       *deploymentState
+	started          time.Time
+	requirePublisher bool
+	state            *runState
+	view             *log.View
+}
+
+type runState struct {
+	sharedSkipped bool
 }
 
 func (o *Options) setDefaults() {
@@ -143,6 +152,16 @@ func (o *Options) setDefaults() {
 	if o.deployment == nil {
 		o.deployment = &deploymentState{}
 	}
+	if o.state == nil {
+		o.state = &runState{}
+	}
+	if o.started.IsZero() {
+		o.started = o.Now()
+	}
+	if o.Sub != nil {
+		o.Sub.SubscriptionID = o.Config.SubscriptionID
+		o.Sub.Environment = o.Config.Environment
+	}
 }
 
 // Run dispatches a provision target.
@@ -155,7 +174,13 @@ func Run(ctx context.Context, opts Options, target string) int {
 		return 2
 	}
 	if !opts.SkipPreflight {
-		if rc := Preflight(ctx, &opts, target); rc != 0 {
+		rc := 0
+		func() {
+			opts.Log.SetQuiet(true)
+			defer opts.Log.SetQuiet(false)
+			rc = Preflight(ctx, &opts, target)
+		}()
+		if rc != 0 {
 			return rc
 		}
 	}
@@ -242,10 +267,12 @@ func (o *Options) deploymentName(ctx context.Context) string {
 			return ""
 		}
 		state.name = "mw-d-" + hex.EncodeToString(random[:])
-		if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
-			o.Log.Warn("Could not create the deployment cache directory: " + err.Error())
+		if !o.Log.DryRun() {
+			if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+				o.Log.Warn("Could not create the deployment cache directory: " + err.Error())
+			}
+			_ = os.WriteFile(cachePath, []byte(state.name), 0o600)
 		}
-		_ = os.WriteFile(cachePath, []byte(state.name), 0o600)
 	}
 	_ = os.Setenv("DEPLOYMENT_NAME", state.name)
 	return state.name
@@ -259,8 +286,10 @@ func (o *Options) sharedDeploymentName() string {
 		}
 	}
 	name := fmt.Sprintf("%s-shared-%s", o.Config.BaseName, o.Now().UTC().Format("20060102-150405"))
-	_ = os.MkdirAll(filepath.Dir(cachePath), 0o700)
-	_ = os.WriteFile(cachePath, []byte(name), 0o644)
+	if !o.Log.DryRun() {
+		_ = os.MkdirAll(filepath.Dir(cachePath), 0o700)
+		_ = os.WriteFile(cachePath, []byte(name), 0o644)
+	}
 	return name
 }
 
@@ -306,9 +335,11 @@ func (o *Options) shouldSkip(ctx context.Context, unit, fingerprint string) bool
 	}
 	result := o.Az.Capture(ctx, az.AZ("group", "show", "--name", rg, flagQuery, "name", "-o", "tsv"), false)
 	if result.ExitCode != 0 {
-		o.Log.Warn("Cache hit for " + unit + " but resource group " + rg + " is missing; ignoring cache.")
+		o.cacheWarning("Cache hit for " + unit + " but resource group " + rg + " is missing; ignoring cache.")
 		delete(entries, unit)
-		_ = cache.Save(path, entries)
+		if !o.Log.DryRun() {
+			_ = cache.Save(path, entries)
+		}
 		return false
 	}
 	o.Log.Success(fmt.Sprintf("Skipping %s: previous provision succeeded [cache-hit] (use --ignore-cache to force).", unit))
@@ -396,6 +427,13 @@ func (o *Options) invokePublish(label string, producer func() int) int {
 		o.Log.Error(fmt.Sprintf("%s failed: exit %d", label, rc))
 	}
 	return rc
+}
+
+func logFormatDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	return d.Round(time.Millisecond).String()
 }
 
 func fileExists(path string) bool {

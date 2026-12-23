@@ -612,6 +612,7 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 		IgnoreCache:    *ignoreCache,
 		SkipVerify:     *skipVerify,
 		SkipPreflight:  *skipPreflight,
+		ClearCache:     *clearCache,
 	}, target)
 }
 

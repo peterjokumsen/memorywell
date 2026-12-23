@@ -158,10 +158,10 @@ func (c *CLI) logOutput(result Result) {
 		return
 	}
 	if result.Stdout != "" {
-		fmt.Fprint(c.log.Data(), result.Stdout)
+		c.log.StreamData(result.Stdout)
 	}
 	if result.Stderr != "" {
-		fmt.Fprint(c.log.Out(), result.Stderr)
+		c.log.StreamOut(result.Stderr)
 	}
 }
 
@@ -208,15 +208,6 @@ func Which(name string) bool {
 	return err == nil
 }
 
-func contains(argv []string, want string) bool {
-	for _, arg := range argv {
-		if arg == want || strings.Contains(arg, want) {
-			return true
-		}
-	}
-	return false
-}
-
 func flagValue(argv []string, flag string) string {
 	for i, arg := range argv {
 		if arg == flag && i+1 < len(argv) {
@@ -234,20 +225,78 @@ func registerDefaultMocks(registry *log.MockRegistry) {
 	registerFunctionAppMock(registry)
 	registerDeploymentMock(registry)
 	registerSignedInUserMock(registry)
+	registerDryRunResourceMocks(registry)
+}
+
+func registerDryRunResourceMocks(registry *log.MockRegistry) {
+	registry.Register(
+		func(argv []string) bool { return hasArg(argv, "acr") && hasArg(argv, "show") },
+		func(argv []string) string {
+			if name := flagValue(argv, "--name"); name != "" {
+				return name + ".azurecr.io\n"
+			}
+			return "acrmock.azurecr.io\n"
+		},
+	)
+	registry.Register(
+		func(argv []string) bool {
+			return hasArg(argv, "functionapp") && hasArg(argv, "keys") && hasArg(argv, "list")
+		},
+		func([]string) string { return "fn-key-mock\n" },
+	)
+	registry.Register(
+		func(argv []string) bool { return hasArg(argv, "containerapp") && hasArg(argv, "show") },
+		func([]string) string { return "ca-mock.azurewebsites.net\n" },
+	)
+	registry.Register(
+		func(argv []string) bool {
+			return hasArg(argv, "storage") && hasArg(argv, "account") && hasArg(argv, "show")
+		},
+		func([]string) string { return "https://mock.blob.core.windows.net/\n" },
+	)
+	registry.Register(
+		func(argv []string) bool {
+			return hasArg(argv, "staticwebapp") && hasArg(argv, "secrets") && hasArg(argv, "list")
+		},
+		func([]string) string { return "swa-token-mock\n" },
+	)
+	registry.Register(
+		func(argv []string) bool { return hasArg(argv, "staticwebapp") && hasArg(argv, "show") },
+		func([]string) string { return "westeurope\n" },
+	)
+	registry.Register(
+		func(argv []string) bool {
+			return hasArg(argv, "deployment") && hasArg(argv, "operation") && hasArg(argv, "list")
+		},
+		func([]string) string { return "[]\n" },
+	)
+	registry.Register(
+		func(argv []string) bool { return hasArg(argv, "deployment") && hasArg(argv, "list") },
+		func([]string) string { return "[]\n" },
+	)
 }
 
 func registerWhichMock(registry *log.MockRegistry) {
 	registry.Register(
-		func(argv []string) bool { return contains(argv, "which") },
+		func(argv []string) bool { return hasArg(argv, "which") },
 		func([]string) string { return "/usr/bin/func\n" },
 	)
 }
 
 func registerGroupMock(registry *log.MockRegistry) {
 	registry.Register(
-		func(argv []string) bool { return contains(argv, "group") && contains(argv, "show") },
+		func(argv []string) bool { return hasArg(argv, "group") && hasArg(argv, "show") },
 		mockGroupShow,
 	)
+}
+
+func hasArg(argv []string, want string) bool {
+	for _, arg := range argv {
+		if arg == want {
+			return true
+		}
+	}
+	return false
 }
 
 func mockGroupShow(argv []string) string {
@@ -255,7 +304,7 @@ func mockGroupShow(argv []string) string {
 	if strings.Contains(text, "provisioningState") {
 		return succeededOutput
 	}
-	if contains(argv, "--query") && strings.Contains(text, "name") {
+	if hasArg(argv, "--query") && strings.Contains(text, "name") {
 		if name := flagValue(argv, "--name"); name != "" {
 			return name + "\n"
 		}
@@ -266,7 +315,7 @@ func mockGroupShow(argv []string) string {
 
 func registerFunctionAppMock(registry *log.MockRegistry) {
 	registry.Register(
-		func(argv []string) bool { return contains(argv, "functionapp") && contains(argv, "show") },
+		func(argv []string) bool { return hasArg(argv, "functionapp") && hasArg(argv, "show") },
 		mockFunctionAppShow,
 	)
 }
@@ -280,7 +329,7 @@ func mockFunctionAppShow(argv []string) string {
 
 func registerDeploymentMock(registry *log.MockRegistry) {
 	registry.Register(
-		func(argv []string) bool { return contains(argv, "deployment") && contains(argv, "show") },
+		func(argv []string) bool { return hasArg(argv, "deployment") && hasArg(argv, "show") },
 		mockDeploymentShow,
 	)
 }
@@ -299,7 +348,7 @@ func mockDeploymentShow(argv []string) string {
 
 func registerSignedInUserMock(registry *log.MockRegistry) {
 	registry.Register(
-		func(argv []string) bool { return contains(argv, "ad") && contains(argv, "signed-in-user") },
+		func(argv []string) bool { return hasArg(argv, "ad") && hasArg(argv, "signed-in-user") },
 		func([]string) string { return "00000000-0000-0000-0000-000000000000\n" },
 	)
 }

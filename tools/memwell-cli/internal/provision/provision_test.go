@@ -611,6 +611,31 @@ func TestProvisionEnvFullFlowPublishes(t *testing.T) {
 	}
 }
 
+func TestProvisionFunctionsCacheHitStillPublishes(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	publisher := &stubPublisher{}
+	opts.Publisher = publisher
+	outputs := &config.Outputs{}
+	outputs.SetUnit("eventgrid", map[string]any{"eventGridDomainEndpoint": "ep"})
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]cache.Entry{}
+	cache.Record(entries, "env:functions", opts.infraFingerprint(strings.Join(MessagingQueues, ","), "ep"), "")
+	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	if code := ProvisionFunctions(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want cached Bicep skipped", len(rec.deployments))
+	}
+	if got := strings.Join(publisher.calls, ","); got != "functions:false,bff:false,web" {
+		t.Fatalf("publisher calls = %q, want functions, BFF and web publish on cache hit", got)
+	}
+}
+
 func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
 	stale := &config.Outputs{
@@ -892,7 +917,7 @@ func TestReportFailure(t *testing.T) {
 	opts, buf, _ := newProvisionOptions(t)
 	reportFailure(opts, 7, []string{"step-a"}, "step-b")
 	out := buf.String()
-	for _, want := range []string{"exit 7", "Failed step: step-b", "step-a"} {
+	for _, want := range []string{"exit code: 7", "Failed step: step-b", "step-a"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}

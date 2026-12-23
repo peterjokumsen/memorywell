@@ -247,3 +247,27 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateSubnetDelegationAndClassificationWiring(t *testing.T) {
+	network := readRepoFile(t, "infra/modules/network.bicep")
+	if strings.Contains(network, "Microsoft.App/environments") {
+		t.Error("Flex Consumption subnets must be delegated to Microsoft.Web/serverFarms, not Microsoft.App/environments")
+	}
+	if got := strings.Count(network, "serviceName: 'Microsoft.Web/serverFarms'"); got != 2 {
+		t.Errorf("network.bicep should delegate both function subnets to Microsoft.Web/serverFarms; found %d", got)
+	}
+	swa := readRepoFile(t, "infra/modules/swa.bicep")
+	if !strings.Contains(swa, "param tags object") || !strings.Contains(swa, "tags: tags") {
+		t.Error("swa.bicep must accept and apply classification tags")
+	}
+	functions := readRepoFile(t, "infra/functions.bicep")
+	if !strings.Contains(functions, "tags: tags") {
+		t.Error("functions.bicep must pass classification tags to the SWA module")
+	}
+	for _, file := range []string{"infra/modules/functions.bicep", "infra/modules/bff-function.bicep"} {
+		text := readRepoFile(t, file)
+		if !strings.Contains(text, "keyVaultReferenceIdentity: identityId") {
+			t.Errorf("%s must bind Key Vault references to its user-assigned identity", file)
+		}
+	}
+}

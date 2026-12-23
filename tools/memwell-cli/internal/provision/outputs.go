@@ -84,6 +84,14 @@ func (o *Options) latestDeploymentName(ctx context.Context, unit string) string 
 	return o.loadLatestDeployments(ctx)[unit]
 }
 
+func (o *Options) cacheWarning(msg string) {
+	if o.Log.DryRun() {
+		o.Log.Detail(msg)
+		return
+	}
+	o.Log.Warn(msg)
+}
+
 func (o *Options) refreshCachedOutputs(
 	ctx context.Context,
 	unit string,
@@ -91,14 +99,14 @@ func (o *Options) refreshCachedOutputs(
 ) bool {
 	deployment := o.latestDeploymentName(ctx, unit)
 	if deployment == "" {
-		o.Log.Warn("Cache hit has no matching deployment to refresh " + unit + " outputs; redeploying.")
+		o.cacheWarning("Cache hit has no matching deployment to refresh " + unit + " outputs; redeploying.")
 		return false
 	}
 	if save(ctx, deployment, true) == 0 {
-		o.Log.Success("Refreshed " + unit + " outputs from cached deployment.")
+		o.Log.Detail("Refreshed " + unit + " outputs from cached deployment.")
 		return true
 	}
-	o.Log.Warn("Cache hit could not refresh " + unit + " outputs; redeploying.")
+	o.cacheWarning("Cache hit could not refresh " + unit + " outputs; redeploying.")
 	return false
 }
 

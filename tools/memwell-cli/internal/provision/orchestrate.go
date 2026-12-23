@@ -3,40 +3,111 @@ package provision
 import (
 	"context"
 	"fmt"
+
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
-// ProvisionEnv deploys the environment resource group in sub-steps.
+type envSubstep struct {
+	name              string
+	action            string
+	applies           bool
+	requiresPublisher bool
+	fn                func(context.Context, Options) int
+}
+
+func envSubsteps(opts Options) []envSubstep {
+	return []envSubstep{
+		{
+			name:    stepProvisionDatabases,
+			action:  "Provision databases",
+			applies: (opts.DeploymentMode == "all" || opts.DeploymentMode == "databases") && (opts.Only == "" || opts.Only == "databases"),
+			fn:      ProvisionDatabases,
+		},
+		{
+			name:    stepProvisionEventGrid,
+			action:  "Provision eventgrid",
+			applies: opts.DeploymentMode == "all" && (opts.Only == "" || opts.Only == "eventgrid"),
+			fn:      ProvisionEventGrid,
+		},
+		{
+			name:              stepProvisionFunctions,
+			action:            "Provision functions",
+			applies:           opts.DeploymentMode == "all" && (opts.Only == "" || opts.Only == "functions"),
+			requiresPublisher: true,
+			fn:                ProvisionFunctions,
+		},
+	}
+}
+
+func phaseIDForSubstep(name string) string {
+	switch name {
+	case stepProvisionDatabases:
+		return phaseDatabases
+	case stepProvisionFunctions:
+		return phaseFunctions
+	case stepProvisionEventGrid:
+		return phaseEventGrid
+	default:
+		return name
+	}
+}
+
+// ProvisionEnv deploys the environment resource group in logical phases.
 func ProvisionEnv(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-env")
 	if rc := validateDeploymentNames(opts); rc != 0 {
+		opts.setUnattachedFailure("Provisioning environment", rc, "configuration validation failed")
 		return rc
 	}
 	if rc := validateEnvArgs(opts); rc != 0 {
+		opts.setUnattachedFailure("Provisioning environment", rc, "configuration validation failed")
 		return rc
+	}
+	ownsView := opts.view == nil
+	if ownsView {
+		opts.ensureView(ctx, "env")
 	}
 	opts.runAzAccountSet(ctx)
 
-	if rc := ProvisionFoundation(ctx, opts); rc != 0 {
-		return rc
-	}
-	completed := []string{"provision-foundation"}
-
-	for _, stepFn := range []func(context.Context, Options, *[]string) int{
-		stepDatabases, stepEventGrid, stepFunctions,
-	} {
-		if rc := stepFn(ctx, opts, &completed); rc != Skipped && rc != 0 {
-			return rc
+	rc := ProvisionFoundation(ctx, opts)
+	if rc != 0 {
+		opts.failPhase(phaseFoundation, rc, "foundation deployment failed")
+	} else {
+		for _, sub := range envSubsteps(opts) {
+			if !sub.applies {
+				continue
+			}
+			subOpts := opts
+			subOpts.requirePublisher = sub.requiresPublisher
+			rc = sub.fn(ctx, subOpts)
+			if rc != 0 {
+				opts.failPhase(phaseIDForSubstep(sub.name), rc, "deployment failed")
+				break
+			}
 		}
 	}
 
-	if opts.Action == "create" && !opts.BicepOnly && !opts.SkipVerify && !opts.Log.DryRun() && opts.Validator != nil {
-		if rc := opts.Validator.Resources(ctx); rc != 0 {
-			return rc
+	if rc == 0 && validationEnabled(opts) {
+		opts.beginPhase(phaseValidation, "")
+		opts.startOperation(phaseValidation, "", opValidateResources, "Inspect deployed resources")
+		if verifyRC := opts.Validator.Resources(ctx); verifyRC != 0 {
+			rc = verifyRC
+			opts.failOperation(phaseValidation, "", opValidateResources, "resource validation failed")
+			opts.failPhase(phaseValidation, rc, "resource validation failed")
+		} else {
+			opts.succeedOperation(phaseValidation, "", opValidateResources, "all checks passed")
+			opts.completePhase(phaseValidation, "")
 		}
 	}
-	opts.Log.Success("Provisioning complete. Outputs: " + opts.Config.OutputsPath())
-	return 0
+
+	if rc == 0 {
+		opts.Log.Detail("Provisioning complete. Outputs: " + opts.Config.OutputsPath())
+	}
+	if ownsView {
+		opts.finishView(rc)
+	}
+	return rc
 }
 
 func validateEnvArgs(opts Options) int {
@@ -59,126 +130,86 @@ func validateEnvArgs(opts Options) int {
 	return 0
 }
 
-func stepDatabases(ctx context.Context, opts Options, completed *[]string) int {
-	if !(opts.DeploymentMode == "all" || opts.DeploymentMode == "databases") {
-		return Skipped
+func (o *Options) setUnattachedFailure(phase string, rc int, reason string) {
+	if o.view == nil {
+		reportFailure(*o, rc, nil, "provision-env")
+		return
 	}
-	if opts.Only != "" && opts.Only != "databases" {
-		return Skipped
+	if !o.view.HasFailure() {
+		o.view.SetFailure(log.ViewFailure{
+			PhaseTitle: phase,
+			Reason:     reason,
+			ExitCode:   rc,
+			NextStep:   "fix the configuration error shown above, then retry the failed stage.",
+		})
 	}
-	rc := 0
-	_ = opts.Log.Action(stepProvisionDatabases, func() error {
-		rc = ProvisionDatabases(ctx, opts)
-		return nil
-	})
-	if rc != 0 {
-		reportFailure(opts, rc, *completed, stepProvisionDatabases)
-		return rc
-	}
-	*completed = append(*completed, stepProvisionDatabases)
-	return 0
-}
-
-func stepFunctions(ctx context.Context, opts Options, completed *[]string) int {
-	if opts.DeploymentMode != "all" {
-		return Skipped
-	}
-	if opts.Only != "" && opts.Only != "functions" {
-		return Skipped
-	}
-	rc := 0
-	_ = opts.Log.Action(stepProvisionFunctions, func() error {
-		rc = ProvisionFunctions(ctx, opts)
-		return nil
-	})
-	if rc != 0 {
-		reportFailure(opts, rc, *completed, stepProvisionFunctions)
-		return rc
-	}
-	if opts.Action != "create" || opts.BicepOnly {
-		*completed = append(*completed, stepProvisionFunctions)
-		return 0
-	}
-	if opts.Publisher == nil {
-		opts.Log.Error("Publisher is not configured.")
-		return 1
-	}
-	if rc := opts.invokePublish("publish-functions", func() int {
-		return opts.Publisher.Functions(ctx, opts.IgnoreCache)
-	}); rc != 0 {
-		reportFailure(opts, rc, *completed, "publish-functions")
-		return rc
-	}
-	if rc := opts.invokePublish("publish-bff", func() int {
-		return opts.Publisher.BFF(ctx, opts.IgnoreCache)
-	}); rc != 0 {
-		reportFailure(opts, rc, *completed, "publish-bff")
-		return rc
-	}
-	if rc := opts.invokePublish("publish-web", func() int {
-		return opts.Publisher.Web(ctx)
-	}); rc != 0 {
-		reportFailure(opts, rc, *completed, "publish-web")
-		return rc
-	}
-	*completed = append(*completed, "provision-functions + publish-functions + publish-bff + publish-web")
-	return 0
-}
-
-func stepEventGrid(ctx context.Context, opts Options, completed *[]string) int {
-	if opts.DeploymentMode != "all" {
-		return Skipped
-	}
-	if opts.Only != "" && opts.Only != "eventgrid" {
-		return Skipped
-	}
-	rc := 0
-	_ = opts.Log.Action(stepProvisionEventGrid, func() error {
-		rc = ProvisionEventGrid(ctx, opts)
-		return nil
-	})
-	if rc != 0 {
-		reportFailure(opts, rc, *completed, stepProvisionEventGrid)
-		return rc
-	}
-	*completed = append(*completed, stepProvisionEventGrid)
-	return 0
 }
 
 // ProvisionAll provisions shared resources first, then the environment.
 func ProvisionAll(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-all")
-	rc := 0
-	_ = opts.Log.Action("Provisioning shared resources...", func() error {
-		rc = ProvisionShared(ctx, opts)
-		return nil
-	})
-	if rc != 0 {
-		opts.Log.Error("Shared deployment failed; aborting before environment deployment.")
+	if rc := validateDeploymentNames(opts); rc != 0 {
+		reportFailure(opts, rc, nil, "provision-all")
 		return rc
 	}
-	_ = opts.Log.Action("Provisioning environment resources...", func() error {
-		rc = ProvisionEnv(ctx, opts)
-		return nil
-	})
+	ownsView := opts.view == nil
+	if ownsView {
+		opts.ensureView(ctx, "all")
+	}
+
+	rc := ProvisionShared(ctx, opts)
 	if rc != 0 {
+		opts.failPhase(phaseShared, rc, "shared deployment failed")
+		if opts.view != nil {
+			opts.view.AddFailureDetail("Shared deployment failed; aborting before environment deployment.")
+		}
+		if ownsView {
+			opts.finishView(rc)
+		}
 		return rc
 	}
-	opts.Log.Success("All deployments completed successfully.")
+
+	rc = ProvisionEnv(ctx, opts)
+	if rc != 0 {
+		if opts.view != nil {
+			opts.view.AddFailureDetail("Environment deployment failed; remaining phases were not run.")
+		}
+		if ownsView {
+			opts.finishView(rc)
+		}
+		return rc
+	}
+	opts.Log.Detail("All deployments completed successfully.")
+	if ownsView {
+		opts.finishView(0)
+	}
 	return 0
 }
 
+// reportFailure emits the legacy Provisioning failure summary. Structured View
+// runs handle failures inside the view summary instead.
 func reportFailure(opts Options, rc int, completed []string, current string) {
-	opts.Log.Error(fmt.Sprintf("Provisioning failed (exit %d).", rc))
+	header := fmt.Sprintf("Provisioning failed (exit code: %d", rc)
+	if !opts.started.IsZero() {
+		header += "; elapsed: " + logFormatDuration(opts.Now().Sub(opts.started))
+	}
+	header += ")."
+	opts.Log.Error(header)
 	opts.Log.Error("Failed step: " + current)
 	if len(completed) == 0 {
 		opts.Log.Warn("No steps completed successfully before failure.")
-		return
+	} else {
+		opts.Log.Success("Steps completed successfully before failure:")
+		for _, step := range completed {
+			opts.Log.Success("  - " + step)
+		}
 	}
-	opts.Log.Success("Steps completed successfully before failure:")
-	for _, step := range completed {
-		opts.Log.Success("  - " + step)
+	opts.Log.Warn("Next step: inspect the failure details above and the full log, fix the cause, then retry the failed stage.")
+	if path := opts.Log.RunLogPath(); path != "" {
+		opts.Log.Info("Full log: " + path)
+	} else {
+		opts.Log.Warn("Full log: unavailable (run logging was not initialized)")
 	}
 }
 

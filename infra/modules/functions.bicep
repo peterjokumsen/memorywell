@@ -164,6 +164,7 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
   properties: {
     serverFarmId: plan.id
     httpsOnly: true
+    keyVaultReferenceIdentity: identityId
     virtualNetworkSubnetId: empty(functionsSubnetId) ? null : functionsSubnetId
     siteConfig: {
       minTlsVersion: '1.2'

@@ -8,40 +8,73 @@ import (
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
 // PublishFunctions deploys the .NET isolated Functions app.
 func PublishFunctions(ctx context.Context, opts Options) int {
 	opts.setDefaults()
+	start := opts.Now()
 	opts.Log.InitCommandLog("publish-functions")
 	fingerprint := cache.DirFingerprint(filepath.Join(opts.Config.Root, "backends", "workers"))
 	if opts.shouldSkip("publish:functions", fingerprint) {
+		opts.Log.ProgressSteps(1, "Publishing functions", func(p *log.Progress) {
+			p.Skip("cache-hit")
+		})
 		opts.Log.Success("Skipping publish-functions: code unchanged [cache-hit].")
 		return 0
 	}
 	ensureDotnetRuntime(opts, filepath.Join(opts.Config.Root, "backends", "workers"))
-	if !opts.LookPath("func") {
-		opts.Log.Error("Azure Functions Core Tools (func) not found.")
-		opts.Log.Error("Install it with: npm install -g azure-functions-core-tools@4 --unsafe-perm")
-		return 1
-	}
 
-	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
-	if rc := checkFunctionsPrerequisites(ctx, opts); rc != 0 {
+	rc := 0
+	failedStep := ""
+	completed := []string{}
+	opts.Log.ProgressSteps(3, "Publishing functions", func(p *log.Progress) {
+		if !opts.LookPath("func") {
+			opts.Log.Error("Azure Functions Core Tools (func) not found.")
+			opts.Log.Error("Install it with: npm install -g azure-functions-core-tools@4 --unsafe-perm")
+			failedStep = "check-prerequisites"
+			p.Fail()
+			rc = 1
+			return
+		}
+		opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
+		if rc = checkFunctionsPrerequisites(ctx, opts); rc != 0 {
+			failedStep = "check-prerequisites"
+			p.Fail()
+			return
+		}
+		p.Advance()
+		completed = append(completed, "check-prerequisites")
+
+		csproj := filepath.Join(opts.Config.Root, "backends", "workers", "MemoryWell.Workers.csproj")
+		if !fileExists(csproj) {
+			opts.Log.Error("Missing " + csproj)
+			failedStep = "publish-function-code"
+			p.Fail()
+			rc = 1
+			return
+		}
+		if rc = publishFunctionCode(ctx, opts); rc != 0 {
+			failedStep = "publish-function-code"
+			p.Fail()
+			return
+		}
+		p.Advance()
+		completed = append(completed, "publish-function-code")
+
+		updateFunctionHost(ctx, opts)
+		p.Advance()
+		completed = append(completed, "update-function-host")
+		opts.Log.Success("Function App code published: " + opts.Config.FunctionAppName)
+		opts.recordSuccess("publish:functions", fingerprint)
+	})
+	if rc != 0 {
+		if !opts.nested {
+			reportPublishFailure(opts, "publish functions", rc, completed, failedStep, start)
+		}
 		return rc
 	}
-
-	csproj := filepath.Join(opts.Config.Root, "backends", "workers", "MemoryWell.Workers.csproj")
-	if !fileExists(csproj) {
-		opts.Log.Error("Missing " + csproj)
-		return 1
-	}
-	if rc := publishFunctionCode(ctx, opts); rc != 0 {
-		return rc
-	}
-	updateFunctionHost(ctx, opts)
-	opts.Log.Success("Function App code published: " + opts.Config.FunctionAppName)
-	opts.recordSuccess("publish:functions", fingerprint)
 	return 0
 }
 

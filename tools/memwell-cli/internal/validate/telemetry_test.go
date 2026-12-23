@@ -24,6 +24,25 @@ func newTelemetryProbeOptions(t *testing.T, handler func(az.Command) az.Result) 
 	}, buf
 }
 
+func TestAppInsightsProbeQueriesTopLevelConnectionString(t *testing.T) {
+	var query string
+	opts, _ := newTelemetryProbeOptions(t, func(cmd az.Command) az.Result {
+		for i, arg := range cmd.Args {
+			if arg == "--query" && i+1 < len(cmd.Args) {
+				query = cmd.Args[i+1]
+			}
+		}
+		return az.Result{Stdout: `{"id":"/subscriptions/sub/resourceGroups/rg-mw-dev/providers/microsoft.insights/components/ai-mw-dev","name":"ai-mw-dev","type":"microsoft.insights/components","properties":null,"connectionString":"InstrumentationKey=abc;IngestionEndpoint=https://westeurope.in.applicationinsights.azure.com/"}`}
+	})
+	failures, skips := (AppInsightsProbe{opts: opts}).Run(context.Background())
+	if failures != 0 || skips != 0 {
+		t.Fatalf("failures=%d skips=%d", failures, skips)
+	}
+	if query != "{name:name,connectionString:connectionString}" {
+		t.Fatalf("query = %q", query)
+	}
+}
+
 func TestAppInsightsProbe(t *testing.T) {
 	tests := []struct {
 		name      string

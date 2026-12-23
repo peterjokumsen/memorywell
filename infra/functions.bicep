@@ -90,6 +90,7 @@ module swa './modules/swa.bicep' = {
     appInsightsConnectionString: appInsightsConnectionString
     name: 'web-${baseName}'
     location: location
+    tags: tags
   }
 }
 

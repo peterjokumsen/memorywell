@@ -28,6 +28,8 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
 resource privateEndpointsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
   parent: vnet
   name: 'snet-private-endpoints'
+  // Serialize subnet writes on the same VNet to avoid Azure
+  // AnotherOperationInProgress conflicts during parallel updates.
   properties: {
     addressPrefix: privateEndpointsSubnetPrefix
     privateEndpointNetworkPolicies: 'Disabled'
@@ -37,6 +39,7 @@ resource privateEndpointsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-
 resource coreFunctionsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
   parent: vnet
   name: 'snet-functions'
+  dependsOn: [privateEndpointsSubnet]
   properties: {
     addressPrefix: coreFunctionsSubnetPrefix
     delegations: [
@@ -53,6 +56,7 @@ resource coreFunctionsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-
 resource bffFunctionsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
   parent: vnet
   name: 'snet-bff-functions'
+  dependsOn: [coreFunctionsSubnet]
   properties: {
     addressPrefix: bffFunctionsSubnetPrefix
     delegations: [
@@ -91,6 +95,7 @@ resource cosmosDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@20
   parent: cosmosDnsZone
   name: '${inputs.global.baseName}-${inputs.global.environment}-vnet'
   location: 'global'
+  dependsOn: [bffFunctionsSubnet]
   tags: inputs.tags
   properties: {
     virtualNetwork: {
@@ -104,6 +109,7 @@ resource postgresDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@
   parent: postgresDnsZone
   name: '${inputs.global.baseName}-${inputs.global.environment}-vnet'
   location: 'global'
+  dependsOn: [bffFunctionsSubnet]
   tags: inputs.tags
   properties: {
     virtualNetwork: {
@@ -117,6 +123,7 @@ resource keyVaultDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@
   parent: keyVaultDnsZone
   name: '${inputs.global.baseName}-${inputs.global.environment}-vnet'
   location: 'global'
+  dependsOn: [bffFunctionsSubnet]
   tags: inputs.tags
   properties: {
     virtualNetwork: {

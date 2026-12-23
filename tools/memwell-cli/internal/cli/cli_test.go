@@ -791,3 +791,27 @@ func TestRunWithGlobalFlags(t *testing.T) {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 }
+
+func TestProvisionClearCacheBehaviourInDryRun(t *testing.T) {
+	rc, _, stderr := newRunContext(t)
+	if err := os.MkdirAll(rc.Config.CacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cachePath := rc.Config.ProvisionCachePath()
+	if err := os.WriteFile(cachePath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code := Run(context.Background(), rc, []string{
+		"provision", "env", "--dry-run", "--clear-cache", "--only", "databases", "--bicep-only", "--skip-verify", "--skip-preflight",
+	})
+	if code != 0 {
+		t.Fatalf("code = %d\n%s", code, stderr.String())
+	}
+	out := stderr.String()
+	if !strings.Contains(out, "Cache:        unchanged in dry-run (--clear-cache not applied)") {
+		t.Fatalf("clear-cache dry-run header inaccurate:\n%s", out)
+	}
+	if _, err := os.Stat(cachePath); err != nil {
+		t.Fatalf("dry-run clear-cache removed cache file: %v", err)
+	}
+}

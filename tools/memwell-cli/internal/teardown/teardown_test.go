@@ -182,6 +182,37 @@ func TestRunRefusesMixedResources(t *testing.T) {
 	}
 }
 
+func TestTeardownAllowsOnlyGeneratedSmartDetectionActionGroup(t *testing.T) {
+	resources := []resourceInfo{{
+		Name: "Application Insights Smart Detection",
+		Type: "microsoft.insights/actiongroups",
+	}}
+	opts, _ := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+		if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+			return az.Result{Stdout: resourcesJSON(resources)}, true
+		}
+		return az.Result{}, false
+	}))
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d, generated App Insights action group should be allowed", code)
+	}
+
+	resources[0] = resourceInfo{Name: "custom-alerts", Type: "microsoft.insights/actiongroups"}
+	opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+		if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+			return az.Result{Stdout: resourcesJSON(resources)}, true
+		}
+		return az.Result{}, false
+	}))
+	if code := Run(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, untagged custom action group must still be refused", code)
+	}
+	assertNoMutations(t, opts)
+	if !strings.Contains(buf.String(), "has no classification tags") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
 func TestRunRefusesProductionSelection(t *testing.T) {
 	opts, buf := newOptions(t, defaultHandler(nil))
 	opts.Config.Environment = "prod"

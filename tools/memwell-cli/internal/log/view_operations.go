@@ -1,0 +1,529 @@
+package log
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// viewOperation is one persistent lifecycle-tracked operation under a phase
+// (or under another operation for nested Azure resource operations).
+type viewOperation struct {
+	id          string
+	parentID    string
+	description string
+	detail      string
+	state       ViewState
+	started     time.Time
+	finished    time.Time
+	depth       int
+	details     []string
+	children    []*viewOperation
+}
+
+func isTerminalViewState(state ViewState) bool {
+	switch state {
+	case ViewDone, ViewSkipped, ViewWarning, ViewFailed, ViewCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+// AddOperation declares a pending operation or returns the existing stable
+// operation when called again with the same identity.
+func (v *View) AddOperation(phaseID, parentID, id, description string) {
+	v.mu.Lock()
+	phase := v.byID[phaseID]
+	if phase == nil {
+		v.mu.Unlock()
+		return
+	}
+	op, created := v.ensureOperationLocked(phase, parentID, id, description)
+	line := ""
+	if created && op != nil && !v.log.ttyProgress() {
+		line = v.operationIndent(op) + "[pending] " + op.description
+	}
+	v.mu.Unlock()
+	if line != "" {
+		v.writeLines([]string{line})
+		v.log.Record("operation", line)
+	}
+	v.log.RefreshView()
+}
+
+// DeclareOperation registers an operation identity and description without
+// emitting a pending line. Callers use it before immediately transitioning to
+// another lifecycle state.
+func (v *View) DeclareOperation(phaseID, parentID, id, description string) {
+	v.mu.Lock()
+	if phase := v.byID[phaseID]; phase != nil {
+		v.ensureOperationLocked(phase, parentID, id, description)
+	}
+	v.mu.Unlock()
+}
+
+// StartOperation transitions an operation to running and records its start.
+func (v *View) StartOperation(phaseID, parentID, id, description string) {
+	v.mu.Lock()
+	phase := v.byID[phaseID]
+	if phase == nil {
+		v.mu.Unlock()
+		return
+	}
+	op, _ := v.ensureOperationLocked(phase, parentID, id, description)
+	if op == nil || isTerminalViewState(op.state) || op.state == ViewRunning {
+		v.mu.Unlock()
+		return
+	}
+	now := v.log.now()
+	if description != "" {
+		op.description = description
+	}
+	op.state = ViewRunning
+	op.started = now
+	op.finished = time.Time{}
+	line := v.operationLogLine(phase, op, "running", now)
+	nonTTY := ""
+	if !v.log.ttyProgress() {
+		nonTTY = v.operationIndent(op) + "[running] " + op.description
+	}
+	v.mu.Unlock()
+	if nonTTY != "" {
+		v.writeLines([]string{nonTTY})
+	}
+	v.log.Record("operation", line)
+	v.log.RefreshView()
+}
+
+// UpdateOperation updates the active detail for an operation without changing
+// its lifecycle state or start time.
+func (v *View) UpdateOperation(phaseID, parentID, id, detail string) {
+	if detail == "" {
+		return
+	}
+	v.mu.Lock()
+	phase := v.byID[phaseID]
+	if phase == nil {
+		v.mu.Unlock()
+		return
+	}
+	op := v.findOperationLocked(phase, id)
+	if op == nil {
+		v.mu.Unlock()
+		return
+	}
+	if isTerminalViewState(op.state) || op.detail == detail {
+		v.mu.Unlock()
+		return
+	}
+	op.detail = detail
+	var nonTTY string
+	if !v.log.ttyProgress() {
+		nonTTY = v.operationIndent(op) + "  " + detail
+	}
+	v.mu.Unlock()
+	if nonTTY != "" {
+		v.writeLines([]string{nonTTY})
+	}
+	v.log.Record("operation", fmt.Sprintf("%s/%s running detail: %s", phaseID, op.id, detail))
+	v.log.RefreshView()
+}
+
+// SucceedOperation marks an operation successfully completed.
+func (v *View) SucceedOperation(phaseID, parentID, id, detail string) {
+	v.finishOperation(phaseID, parentID, id, ViewDone, detail)
+}
+
+// SkipOperation marks an operation skipped with a reason.
+func (v *View) SkipOperation(phaseID, parentID, id, reason string) {
+	v.finishOperation(phaseID, parentID, id, ViewSkipped, reason)
+}
+
+// WarnOperation marks an operation completed with a warning/detail.
+func (v *View) WarnOperation(phaseID, parentID, id, detail string) {
+	v.finishOperation(phaseID, parentID, id, ViewWarning, detail)
+}
+
+// FailOperation marks an operation failed with a reason.
+func (v *View) FailOperation(phaseID, parentID, id, reason string) {
+	v.finishOperation(phaseID, parentID, id, ViewFailed, reason)
+}
+
+// CancelOperation marks an operation canceled with a reason.
+func (v *View) CancelOperation(phaseID, parentID, id, reason string) {
+	v.finishOperation(phaseID, parentID, id, ViewCanceled, reason)
+}
+
+// WaitOperation emits a concise periodic waiting update for a running
+// operation in non-TTY mode and refreshes TTY elapsed/spinner output.
+func (v *View) WaitOperation(phaseID, id string, due bool) {
+	v.mu.Lock()
+	phase := v.byID[phaseID]
+	if phase == nil {
+		v.mu.Unlock()
+		return
+	}
+	op := v.findOperationLocked(phase, id)
+	if op == nil {
+		v.mu.Unlock()
+		return
+	}
+	var line string
+	if !v.log.ttyProgress() && due {
+		now := v.log.now()
+		elapsed := time.Duration(0)
+		if !op.started.IsZero() {
+			elapsed = now.Sub(op.started)
+		}
+		line = v.operationIndent(op) + "waiting: " + op.description
+		if op.detail != "" {
+			line += " — " + op.detail
+		}
+		line += " (" + formatViewDuration(elapsed) + ")"
+	}
+	v.mu.Unlock()
+	if line != "" {
+		v.writeLines([]string{line})
+	}
+	v.log.RefreshView()
+}
+
+func (v *View) finishOperation(phaseID, parentID, id string, state ViewState, detail string) {
+	v.mu.Lock()
+	phase := v.byID[phaseID]
+	if phase == nil {
+		v.mu.Unlock()
+		return
+	}
+	op, _ := v.ensureOperationLocked(phase, parentID, id, "")
+	if op == nil || isTerminalViewState(op.state) {
+		v.mu.Unlock()
+		return
+	}
+	now := v.log.now()
+	if op.started.IsZero() {
+		op.started = now
+	}
+	if op.finished.IsZero() {
+		op.finished = now
+	}
+	op.state = state
+	op.detail = detail
+	line := v.operationLogLine(phase, op, stateLabel(state), now)
+	nonTTY := ""
+	if !v.log.ttyProgress() {
+		text := fmt.Sprintf("%s[%s] %s", v.operationIndent(op), stateLabel(state), op.description)
+		if op.detail != "" {
+			text += " — " + op.detail
+		}
+		text += " (" + formatViewDuration(op.finished.Sub(op.started)) + ")"
+		nonTTY = text
+	}
+	v.mu.Unlock()
+	if nonTTY != "" {
+		v.writeLines([]string{nonTTY})
+	}
+	v.log.Record("operation", line)
+	v.log.RefreshView()
+}
+
+// SetOperationDetails stores optional diagnostic details (full Azure names,
+// types, identifiers) for verbose output and run-log history.
+func (v *View) SetOperationDetails(phaseID, parentID, id string, details []string) {
+	v.mu.Lock()
+	phase := v.byID[phaseID]
+	if phase == nil {
+		v.mu.Unlock()
+		return
+	}
+	op, _ := v.ensureOperationLocked(phase, parentID, id, "")
+	if op == nil {
+		v.mu.Unlock()
+		return
+	}
+	copied := append([]string{}, details...)
+	if equalStrings(op.details, copied) {
+		v.mu.Unlock()
+		return
+	}
+	op.details = copied
+	var lines []string
+	if !v.log.ttyProgress() && v.log.Verbose() {
+		for _, detail := range copied {
+			lines = append(lines, v.operationIndent(op)+"  "+detail)
+		}
+	}
+	var record []string
+	for _, detail := range copied {
+		record = append(record, fmt.Sprintf("%s/%s detail: %s", phaseID, op.id, detail))
+	}
+	v.mu.Unlock()
+	if len(lines) > 0 {
+		v.writeLines(lines)
+	}
+	for _, line := range record {
+		v.log.Record("operation-detail", line)
+	}
+	v.log.RefreshView()
+}
+
+// OperationState reports the current state of an operation.
+func (v *View) OperationState(phaseID, id string) ViewState {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	phase := v.byID[phaseID]
+	if phase == nil {
+		return ""
+	}
+	if op := v.findOperationLocked(phase, id); op != nil {
+		return op.state
+	}
+	return ""
+}
+
+func (v *View) ensureOperationLocked(phase *viewPhase, parentID, id, description string) (*viewOperation, bool) {
+	if id == "" {
+		id = description
+	}
+	if existing := phase.opIndex[id]; existing != nil {
+		if description != "" && existing.description == "" {
+			existing.description = description
+		}
+		return existing, false
+	}
+	parent := (*viewOperation)(nil)
+	if parentID != "" {
+		parent = phase.opIndex[parentID]
+	}
+	depth := 1
+	if parent != nil {
+		depth = parent.depth + 1
+	}
+	op := &viewOperation{
+		id:          id,
+		parentID:    parentID,
+		description: description,
+		state:       ViewPending,
+		depth:       depth,
+	}
+	phase.opIndex[id] = op
+	if parent != nil {
+		parent.children = append(parent.children, op)
+	} else {
+		phase.ops = append(phase.ops, op)
+	}
+	if phase.opIndex == nil {
+		phase.opIndex = map[string]*viewOperation{id: op}
+	}
+	return op, true
+}
+
+func (v *View) findOperationLocked(phase *viewPhase, id string) *viewOperation {
+	if phase.opIndex == nil {
+		return nil
+	}
+	return phase.opIndex[id]
+}
+
+func (v *View) operationIndent(op *viewOperation) string {
+	depth := op.depth
+	if depth < 1 {
+		depth = 1
+	}
+	return strings.Repeat("  ", depth)
+}
+
+func stateLabel(state ViewState) string {
+	switch state {
+	case ViewDone:
+		return "succeeded"
+	case ViewSkipped:
+		return "skipped"
+	case ViewWarning:
+		return "warning"
+	case ViewFailed:
+		return "failed"
+	case ViewCanceled:
+		return "canceled"
+	case ViewRunning:
+		return "running"
+	default:
+		return string(state)
+	}
+}
+
+func (v *View) operationLogLine(phase *viewPhase, op *viewOperation, state string, now time.Time) string {
+	elapsed := time.Duration(0)
+	if !op.started.IsZero() {
+		end := now
+		if !op.finished.IsZero() {
+			end = op.finished
+		}
+		elapsed = end.Sub(op.started)
+	}
+	line := fmt.Sprintf(
+		"%s / %s [%s] %s (%s)",
+		phase.spec.Title, op.id, state, op.description, formatViewDuration(elapsed),
+	)
+	if op.detail != "" {
+		line += " — " + op.detail
+	}
+	return line
+}
+
+func renderPhaseDoneSummary(phase *viewPhase) string {
+	total := 0
+	counts := map[ViewState]int{}
+	var walk func([]*viewOperation)
+	walk = func(ops []*viewOperation) {
+		for _, op := range ops {
+			total++
+			counts[op.state]++
+			walk(op.children)
+		}
+	}
+	walk(phase.ops)
+	if total == 0 {
+		return ""
+	}
+	order := []ViewState{ViewDone, ViewSkipped, ViewWarning, ViewFailed, ViewCanceled, ViewRunning, ViewPending}
+	var parts []string
+	for _, state := range order {
+		if counts[state] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[state], stateLabel(state)))
+		}
+	}
+	return fmt.Sprintf("%d operation(s): %s", total, strings.Join(parts, ", "))
+}
+
+func (v *View) renderOperationLinesLocked(op *viewOperation, now time.Time, width int, includeDetails bool) []string {
+	// Phase rows use two-space indentation; operation levels nest beneath them.
+	indent := strings.Repeat("  ", op.depth+1)
+	marker := v.markerLocked(op.state, now)
+	text := fmt.Sprintf("%s%s %s", indent, marker, op.description)
+	if op.detail != "" {
+		text += " — " + Redact(op.detail)
+	}
+	switch {
+	case op.state == ViewRunning:
+		if !op.started.IsZero() {
+			text += " (" + formatViewDuration(now.Sub(op.started)) + ")"
+		}
+	case isTerminalViewState(op.state) && !op.started.IsZero():
+		end := op.finished
+		if end.IsZero() {
+			end = now
+		}
+		text += " (" + formatViewDuration(end.Sub(op.started)) + ")"
+	}
+	lines := []string{v.log.colorizeView(op.state, truncateViewLine(Redact(text), width))}
+	if includeDetails {
+		for _, detail := range op.details {
+			line := fmt.Sprintf("%s  %s", indent, Redact(detail))
+			lines = append(lines, v.log.colorizeView(op.state, truncateViewLine(line, width)))
+		}
+	}
+	for _, child := range op.children {
+		lines = append(lines, v.renderOperationLinesLocked(child, now, width, includeDetails)...)
+	}
+	return lines
+}
+
+func (v *View) renderPhaseLinesWithOperationsLocked(phase *viewPhase, now time.Time) []string {
+	width := v.log.Width()
+	indent := "  "
+	title := phase.spec.Title
+	plain := ""
+	state := phase.state
+	includeDetails := v.log.Verbose()
+	switch state {
+	case ViewPending:
+		plain = fmt.Sprintf("%s%s %s", indent, v.markerLocked(state, now), title)
+	case ViewRunning:
+		plain = fmt.Sprintf("%s%s %s", indent, v.markerLocked(state, now), title)
+		plain += " (" + formatViewDuration(now.Sub(phase.started)) + ")"
+	case ViewDone:
+		plain = fmt.Sprintf("%s%s %s", indent, v.markerLocked(state, now), title)
+		plain += " (" + formatViewDuration(phase.finished.Sub(phase.started)) + ")"
+		detail := phase.detail
+		if detail == "completed" {
+			detail = ""
+		}
+		summary := renderPhaseDoneSummary(phase)
+		switch {
+		case detail != "" && summary != "":
+			plain += " — " + detail + " · " + summary
+		case detail != "":
+			plain += " — " + detail
+		case summary != "":
+			plain += " — " + summary
+		}
+	case ViewSkipped:
+		plain = fmt.Sprintf("%s%s %s — skipped", indent, v.markerLocked(state, now), title)
+		if phase.skipReason != "" {
+			plain += " " + formatSkipReason(phase.skipReason)
+		}
+	case ViewWarning:
+		plain = fmt.Sprintf("%s%s %s — warning", indent, v.markerLocked(state, now), title)
+		if phase.detail != "" {
+			plain += " — " + phase.detail
+		}
+		plain += " (" + formatViewDuration(phase.finished.Sub(phase.started)) + ")"
+	case ViewFailed:
+		plain = fmt.Sprintf("%s%s %s — failed", indent, v.markerLocked(state, now), title)
+		if len(phase.ops) == 0 && phase.detail != "" {
+			plain += " — " + phase.detail
+		}
+		if !phase.finished.IsZero() {
+			plain += " (" + formatViewDuration(phase.finished.Sub(phase.started)) + ")"
+		}
+	case ViewCanceled:
+		plain = fmt.Sprintf("%s%s %s — canceled", indent, v.markerLocked(state, now), title)
+		if phase.detail != "" {
+			plain += " — " + phase.detail
+		}
+	case ViewNotRun:
+		plain = fmt.Sprintf("%s%s %s — not run", indent, v.markerLocked(state, now), title)
+	}
+	lines := []string{v.log.colorizeView(state, truncateViewLine(Redact(plain), width))}
+
+	showOperations := false
+	switch state {
+	case ViewRunning, ViewFailed, ViewWarning, ViewCanceled:
+		showOperations = true
+	case ViewDone:
+		showOperations = v.log.Verbose()
+	}
+	if showOperations && len(phase.ops) > 0 {
+		for _, op := range phase.ops {
+			lines = append(lines, v.renderOperationLinesLocked(op, now, width, includeDetails)...)
+		}
+		return lines
+	}
+	// Legacy single-stage/notes fallback for callers not yet using operations.
+	if state == ViewRunning {
+		stageIndent := "      "
+		stage := Redact(phase.stage)
+		if stage == "" {
+			stage = Redact(phase.detail)
+		}
+		if stage != "" {
+			stageElapsed := now.Sub(phase.stageStart)
+			stageLine := fmt.Sprintf("%s%s %s (%s)", stageIndent, v.markerLocked(ViewRunning, now), stage, formatViewDuration(stageElapsed))
+			lines = append(lines, v.log.colorizeView(ViewRunning, truncateViewLine(Redact(stageLine), width)))
+		}
+		notes := phase.notes
+		if len(notes) > 4 {
+			notes = notes[len(notes)-4:]
+		}
+		for _, note := range notes {
+			opLine := fmt.Sprintf("%s· %s", stageIndent, Redact(note))
+			if !v.log.opts.Unicode {
+				opLine = fmt.Sprintf("%s- %s", stageIndent, Redact(note))
+			}
+			lines = append(lines, v.log.colorizeView(ViewPending, truncateViewLine(opLine, width)))
+		}
+	}
+	return lines
+}

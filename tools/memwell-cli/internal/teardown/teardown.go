@@ -286,7 +286,7 @@ func (o *Options) inspectEnvironment(ctx context.Context) (groupInfo, []resource
 	}
 	for _, resource := range resources {
 		if len(resource.Tags) == 0 {
-			if taglessTypeAllowed(resource.Type) {
+			if taglessResourceAllowed(resource) {
 				continue
 			}
 			o.Log.Error("Refusing teardown: resource " + resource.Name + " (" + resource.Type + ") has no classification tags.")
@@ -321,9 +321,18 @@ func (o *Options) classificationProblem(tags map[string]string) string {
 	return ""
 }
 
-// taglessTypeAllowed covers child resources and assignments that Azure does
-// not expose tags for. Persistent data resources are deliberately not listed:
-// missing tags on them must fail closed.
+// taglessResourceAllowed covers child resources and assignments that Azure
+// does not expose tags for, plus the action group Azure creates automatically
+// for Application Insights Smart Detection. Persistent data resources are
+// deliberately not listed: missing tags on them must fail closed.
+func taglessResourceAllowed(resource resourceInfo) bool {
+	if taglessTypeAllowed(resource.Type) {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(resource.Type), "microsoft.insights/actiongroups") &&
+		strings.EqualFold(strings.TrimSpace(resource.Name), "Application Insights Smart Detection")
+}
+
 func taglessTypeAllowed(resourceType string) bool {
 	for _, prefix := range []string{
 		"Microsoft.Authorization/",

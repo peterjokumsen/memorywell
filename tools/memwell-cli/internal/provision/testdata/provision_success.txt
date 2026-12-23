@@ -1,0 +1,61 @@
+MemoryWell provisioning - environment
+  Environment:  dev
+  Subscription: sub-id
+  Region:       westeurope
+  Action:       create (requested)
+  Cache:        enabled (unchanged phases reused)
+  Log:          <log>
+  Plan: Provisioning foundation -> Provisioning databases -> Provisioning eventgrid -> Provisioning
+    functions
+[running] Provisioning foundation
+  [running] Check foundation resource group
+  [succeeded] Check foundation resource group — existing state: Succeeded (0s)
+  [running] Granting Key Vault write access
+  [succeeded] Granting Key Vault write access (0s)
+  [running] Deploy foundation.bicep
+    Preparing/validating template foundation.bicep
+    Submitting deployment request
+  [succeeded] Deploy foundation.bicep (0s)
+  [running] Save foundation outputs
+  [succeeded] Save foundation outputs (0s)
+[succeeded] Provisioning foundation (0s)
+[running] Provisioning databases
+  [running] Validate database prerequisites
+  [succeeded] Validate database prerequisites — configuration valid (0s)
+  [running] Resolve client IP
+  [succeeded] Resolve client IP — client IP resolved (0s)
+  [running] Deploy databases.bicep
+    Preparing/validating template databases.bicep
+    Submitting deployment request
+  [succeeded] Deploy databases.bicep (0s)
+  [running] Save database outputs
+  [succeeded] Save database outputs (0s)
+[succeeded] Provisioning databases (0s)
+[running] Provisioning eventgrid
+  [running] Prepare Event Grid deployment
+  [succeeded] Prepare Event Grid deployment — storage queue routing verified (0s)
+  [running] Deploy eventgrid.bicep
+    Preparing/validating template eventgrid.bicep
+    Submitting deployment request
+  [succeeded] Deploy eventgrid.bicep (0s)
+  [running] Save Event Grid outputs
+  [succeeded] Save Event Grid outputs (0s)
+[succeeded] Provisioning eventgrid (0s)
+[running] Provisioning functions
+  [running] Prepare functions deployment
+  [succeeded] Prepare functions deployment — configuration valid (0s)
+  [running] Deploy functions.bicep
+    Preparing/validating template functions.bicep
+    Submitting deployment request
+  [succeeded] Deploy functions.bicep (0s)
+  [running] Save functions outputs
+  [succeeded] Save functions outputs (0s)
+[succeeded] Provisioning functions (0s)
+Provisioning complete
+  Completed: 4  Skipped: 0  Failed: 0
+  Elapsed: 0s
+  Outputs:
+    Web: out-2
+    BFF: out-4
+    Functions: out-0
+  Log: <log>

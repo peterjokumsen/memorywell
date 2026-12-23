@@ -40,7 +40,7 @@ func (p AppInsightsProbe) Run(ctx context.Context) (int, int) {
 	result := p.opts.Az.Capture(ctx, az.AZ(
 		"monitor", "app-insights", "component", "show",
 		"--app", name, flagResourceGroup, p.opts.Config.RGName,
-		flagQuery, "{name:name,connectionString:properties.ConnectionString}", "-o", "json",
+		flagQuery, "{name:name,connectionString:connectionString}", "-o", "json",
 	), false)
 	if result.ExitCode != 0 {
 		p.opts.Log.Info("Application Insights: skipped (not provisioned yet).")
