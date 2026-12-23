@@ -240,7 +240,6 @@ def _cmd_verify(args: object) -> int:
             os.environ.get("SONAR_TOKEN", ""),
             int(getattr(args, "timeout")),
             int(getattr(args, "poll")),
-            summary_path=os.environ.get("GITHUB_STEP_SUMMARY"),
             report_path=Path(report_path) if report_path else None,
         )
     except SonarGateError as error:

@@ -13,6 +13,10 @@ inputs:
     description: Optional BuildKit cache-to configuration
     required: false
     default: ''
+  write-summary:
+    description: Append the candidate image summary to GITHUB_STEP_SUMMARY
+    required: false
+    default: 'true'
 
 outputs:
   image-id:
@@ -61,8 +65,10 @@ runs:
         set -euo pipefail
         image_id="$(docker image inspect --format '{{.Id}}' "${{ inputs.image-ref }}")"
         echo "image-id=${image_id}" >> "$GITHUB_OUTPUT"
-        {
-          echo "### Workspace image candidate"
-          echo "- Tested reference: \`${{ inputs.image-ref }}\`"
-          echo "- Image ID: \`${image_id}\`"
-        } >> "$GITHUB_STEP_SUMMARY"
+        if [[ "${{ inputs.write-summary }}" == "true" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          {
+            echo "### Workspace image candidate"
+            echo "- Tested reference: \`${{ inputs.image-ref }}\`"
+            echo "- Image ID: \`${image_id}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi

@@ -46,8 +46,9 @@ ruleset migration and required-check details live in
 documented in [`SONAR.md`](SONAR.md) and image validation in
 [`CI_WORKSPACE_IMAGE.md`](CI_WORKSPACE_IMAGE.md).
 
-Coverage runs publish the `coverage` artifact and write Markdown summaries to
-the job summary (`$GITHUB_STEP_SUMMARY`). Coverage is collected for affected
+Coverage runs publish the `coverage` artifact and collect versioned JSON
+summaries in the structured validation report instead of appending separate
+job-summary panels. Coverage is collected for affected
 projects only and does not enforce minimum thresholds; missing mandatory
 coverage outputs fail the validation job. `tools/ci-cli` (`memwell_ci` CLI,
 exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, image
@@ -74,10 +75,12 @@ are documented in [`REMEDIATION.md`](REMEDIATION.md).
 In CI the Playwright configs add `github` and `junit` reporters to the Nx
 preset's HTML (and CI blob) reporters. Reports and traces stay under
 `dist/.playwright/apps/<project>/` and `dist/.playwright/backends/bff/`; the
-`web-e2e` and `bff-e2e` jobs upload them as artifacts with `if: always()`,
-publish the JUnit XML as a GitHub check run, and append a concise pass/fail
-summary to `$GITHUB_STEP_SUMMARY`. This applies to both affected-PR runs and
-full `main`/`workflow_dispatch` runs.
+`web-e2e` and `bff-e2e` jobs upload them as artifacts with `if: always()` and
+publish the JUnit XML as a native GitHub check run (summary minimized to
+failed files plus bounded failed-test annotations; no duplicate step-summary
+write). Test, coverage and visual evidence feeds the single consolidated
+`Required` dashboard. This applies to both affected-PR runs and full
+`main`/`workflow_dispatch` runs.
 
 ### Web screenshot matrix
 
@@ -200,9 +203,10 @@ Changed entries include `previous.png`, `current.png`, and a highlighted
 displayed side by side in `index.html`. Screenshots with no baseline are
 reported as new; states missing from an app that ran in the current capture are
 reported as removed. Unchanged screenshots are omitted from the changed list.
-Results are published in the `web-screenshot-diff` artifact, linked from the
-job summary (which lists changed, new, and removed app/device/state entries),
-and visual differences are informational only—they never fail the build.
+Results are published in the `web-screenshot-diff` artifact, summarized in
+the structured web E2E evidence and consolidated `Required` dashboard (with
+changed/new/removed/unchanged counts and artifact links), and visual
+differences are informational only—they never fail the build.
 
 ### Screenshot report gallery
 
@@ -362,9 +366,10 @@ CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
   `publish-pr-screenshot-report.yml` via `workflow_run` on `main`, so the
   `github-pages` environment can stay restricted to `main`. Report publishing
   and visual differences never fail the build.
-- The visual-diff job summary links to the gallery, and same-repo PRs get one
-  sticky PR comment (marker `<!-- memorywell-screenshot-report -->`) updated
-  with the gallery link and changed/new/removed/unchanged counts.
+- The published screenshot report summary, consolidated CI dashboard and
+  structured links point to the gallery, and same-repo PRs get one sticky PR
+  comment (marker `<!-- memorywell-screenshot-report -->`) updated with the
+  gallery link and changed/new/removed/unchanged counts.
 
 Generate and view a local report after capturing screenshots and running
 `visual-diff compare`:

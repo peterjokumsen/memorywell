@@ -87,6 +87,22 @@ func TestDiscover(t *testing.T) {
 	}
 }
 
+func TestDiscoverSupportsWildcardParentDirectories(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "coverage", "backends", "api", "tests", "run-1", "coverage.cobertura.xml"), "<coverage/>")
+	writeFile(t, filepath.Join(dir, "coverage", "apps", "web-dashboard", "coverage-summary.json"), "{}")
+	writeFile(t, filepath.Join(dir, "coverage", "apps", "web-dashboard", "lcov.info"), "LF:1")
+
+	dotnet := Discover([]string{filepath.Join(dir, "coverage", "backends", "*", "tests", "**", "coverage.cobertura.xml")})
+	if len(dotnet) != 1 || !strings.HasSuffix(dotnet[0], filepath.Join("run-1", "coverage.cobertura.xml")) {
+		t.Fatalf("dotnet glob = %v", dotnet)
+	}
+	web := Discover([]string{filepath.Join(dir, "coverage", "apps", "**", "coverage-summary.json")})
+	if len(web) != 1 || !strings.HasSuffix(web[0], filepath.Join("web-dashboard", "coverage-summary.json")) {
+		t.Fatalf("web glob = %v", web)
+	}
+}
+
 func TestParseCobertura(t *testing.T) {
 	dir := t.TempDir()
 	withAttrs := filepath.Join(dir, "coverage.cobertura.xml")

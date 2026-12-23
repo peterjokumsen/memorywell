@@ -13,8 +13,9 @@ from typing import Any, Iterable
 
 from .validation import sanitize_text
 
-DEFAULT_MAX_CHARS = 60000
+DEFAULT_MAX_CHARS = 20000
 MAX_TABLE_ITEMS = 100
+MAX_SUMMARY_DETAIL_ITEMS = 10
 MAX_DIAGNOSTIC_ITEMS = 20
 MAX_TEXT_CHARS = 500
 NEEDS_ATTENTION = "### Needs attention"
@@ -222,7 +223,7 @@ def _render_header(report: dict[str, Any]) -> list[str]:
             "> Authoritative `Required` report is unavailable or invalid; do not treat this run as validated."
         )
     lines.append(
-        f"> Schema v{_md(report.get('schemaVersion'))} · generated {_code(report.get('generatedAt'))} · consolidated report"
+        f"> Schema v{_md(report.get('schemaVersion'))} · reporting {_md(report.get('reportingStatus'))} · generated {_code(report.get('generatedAt'))} · consolidated report"
     )
     return lines
 
@@ -442,7 +443,6 @@ def _render_context(report: dict[str, Any]) -> list[str]:
         _scope_refs_line(scope),
         f"- **No affected tasks:** {_bool_text(report.get('noAffected'))}",
         f"- **Workflow run:** {_link(f'{run_id} (attempt {attempt})', run_url)} · event {_code(run.get('event'))}",
-        f"- **Report generated:** {_code(report.get('generatedAt'))}",
     ]
     timings = _dict(report.get("timings"))
     if timings.get("status") == "available":
@@ -493,6 +493,37 @@ def _check_rows(checks: list[Any]) -> list[list[str]]:
     return rows
 
 
+def _recorded_check_summary(checks: list[dict[str, Any]]) -> str:
+    counts: dict[str, int] = {}
+    for item in checks:
+        status = str(item.get("status") or "unknown")
+        counts[status] = counts.get(status, 0) + 1
+    parts = [f"{counts[name]} {name}" for name in sorted(counts)]
+    return f"All recorded checks ({len(checks)}): " + " · ".join(parts)
+
+
+def _render_recorded_checks(checks: list[dict[str, Any]]) -> list[str]:
+    if not checks:
+        return []
+    summary = _recorded_check_summary(checks)
+    notable = [
+        item
+        for item in checks
+        if str(item.get("status") or "unknown") not in {"success", "not-applicable"}
+    ]
+    if not notable:
+        body = [
+            "All recorded checks succeeded or were not applicable; full per-producer "
+            "check rows are in `ci-report-workflow` JSON."
+        ]
+    else:
+        body = _table(
+            ["Check", "Producer", "Requirement", "Status", "Reason"],
+            _check_rows(notable),
+        )
+    return ["", *_details(summary, body)]
+
+
 def _render_check_matrix(report: dict[str, Any]) -> list[str]:
     lines = ["### Check matrix", "", "**Required checks (authoritative `Required` gate)**", ""]
     gate = _dict(report.get("gate"))
@@ -505,17 +536,7 @@ def _render_check_matrix(report: dict[str, Any]) -> list[str]:
     lines.append("")
     lines.append(f"**Gate decision:** {_status_text(report.get('status'))} (authoritative)")
     checks = [item for item in _list(report.get("checks")) if isinstance(item, dict)]
-    if checks:
-        rows = _check_rows(checks)
-        lines.extend(
-            [
-                "",
-                *_details(
-                    f"All recorded checks ({len(checks)})",
-                    _table(["Check", "Producer", "Requirement", "Status", "Reason"], rows),
-                ),
-            ]
-        )
+    lines.extend(_render_recorded_checks(checks))
     return lines
 
 
@@ -653,13 +674,11 @@ def _nx_invocation_lines(nx: dict[str, Any]) -> list[str]:
     rows = _nx_invocation_rows(_list(nx.get("invocations")))
     if not rows:
         return []
-    return [
-        "",
-        *_table(
-            ["Invocation", "Mode", "Scope", "Command", "Duration", "Exit", "Tasks", "Cache"],
-            rows[:MAX_TABLE_ITEMS],
-        ),
-    ]
+    body = _table(
+        ["Invocation", "Mode", "Scope", "Command", "Duration", "Exit", "Tasks", "Cache"],
+        rows[:MAX_TABLE_ITEMS],
+    )
+    return ["", *_details(f"Nx invocations ({len(rows)})", body)]
 
 
 def _nx_slowest_lines(aggregate: dict[str, Any]) -> list[str]:
@@ -673,9 +692,9 @@ def _nx_slowest_lines(aggregate: dict[str, Any]) -> list[str]:
             _md(_dict(item).get("target")),
             _fmt_duration(_dict(item).get("durationSeconds")),
         ]
-        for item in slowest[:10]
+        for item in slowest[:5]
     ]
-    return ["", *_details("Slowest Nx tasks", _table(["Task", "Project", "Target", "Duration"], rows))]
+    return ["", *_details("Slowest Nx tasks (top 5)", _table(["Task", "Project", "Target", "Duration"], rows))]
 
 
 def _nx_target_lines(aggregate: dict[str, Any]) -> list[str]:
@@ -690,21 +709,22 @@ def _nx_target_lines(aggregate: dict[str, Any]) -> list[str]:
             _fmt_int(_dict(item).get("cacheHits")),
             _fmt_int(_dict(item).get("cacheMisses")),
         ]
-        for item in by_target
+        for item in by_target[:MAX_SUMMARY_DETAIL_ITEMS]
     ]
-    return [
-        "",
-        *_details(
-            "Target breakdown",
-            _table(["Target", "Tasks", "Failed", "Cache hits", "Cache misses"], rows),
-        ),
-    ]
+    body = _table(["Target", "Tasks", "Failed", "Cache hits", "Cache misses"], rows)
+    if len(by_target) > len(rows):
+        body.append(
+            f"\n_Showing {len(rows)} of {len(by_target)} targets; full breakdown in "
+            "`ci-report-workflow` JSON._"
+        )
+    return ["", *_details("Target breakdown", body)]
 
 
 def _nx_project_lines(aggregate: dict[str, Any]) -> list[str]:
     by_project = _list(aggregate.get("byProject"))
     if not by_project:
         return []
+    selected = by_project[:MAX_SUMMARY_DETAIL_ITEMS]
     rows = [
         [
             _md(_dict(item).get("project")),
@@ -713,38 +733,40 @@ def _nx_project_lines(aggregate: dict[str, Any]) -> list[str]:
             _fmt_int(_dict(item).get("cacheHits")),
             _fmt_int(_dict(item).get("cacheMisses")),
         ]
-        for item in by_project[:MAX_TABLE_ITEMS]
+        for item in selected
     ]
-    return [
-        "",
-        *_details(
-            f"Project breakdown ({len(by_project)})",
-            _table(["Project", "Tasks", "Failed", "Cache hits", "Cache misses"], rows),
-        ),
-    ]
+    body = _table(["Project", "Tasks", "Failed", "Cache hits", "Cache misses"], rows)
+    if len(by_project) > len(rows):
+        body.append(
+            f"\n_Showing {len(rows)} of {len(by_project)} projects; full breakdown in "
+            "`ci-report-workflow` JSON._"
+        )
+    return ["", *_details(f"Project breakdown ({len(by_project)})", body)]
 
 
-def _collect_task_rows(invocations: list[Any]) -> tuple[list[list[str]], int]:
-    task_rows: list[list[str]] = []
-    task_count = 0
+def _ordered_tasks(invocations: list[Any]) -> list[dict[str, Any]]:
+    tasks: list[dict[str, Any]] = []
     for invocation in invocations:
         if not isinstance(invocation, dict):
             continue
         for task in _list(invocation.get("tasks")):
-            if not isinstance(task, dict):
-                continue
-            task_count += 1
-            if len(task_rows) >= MAX_TABLE_ITEMS:
-                continue
-            task_rows.append(
-                [
-                    _code(task.get("id")),
-                    _status_text(task.get("status")),
-                    _md(task.get("cache")),
-                    _fmt_duration(task.get("durationSeconds")),
-                ]
-            )
-    return task_rows, task_count
+            if isinstance(task, dict):
+                tasks.append(task)
+    return sorted(tasks, key=lambda task: str(task.get("status") or "") != "failure")
+
+
+def _collect_task_rows(invocations: list[Any]) -> tuple[list[list[str]], int]:
+    tasks = _ordered_tasks(invocations)
+    task_rows = [
+        [
+            _code(task.get("id")),
+            _status_text(task.get("status")),
+            _md(task.get("cache")),
+            _fmt_duration(task.get("durationSeconds")),
+        ]
+        for task in tasks[:MAX_SUMMARY_DETAIL_ITEMS]
+    ]
+    return task_rows, len(tasks)
 
 
 def _nx_task_lines(nx: dict[str, Any]) -> list[str]:
@@ -753,7 +775,10 @@ def _nx_task_lines(nx: dict[str, Any]) -> list[str]:
         return []
     body = _table(["Task", "Status", "Cache", "Duration"], task_rows)
     if task_count > len(task_rows):
-        body.append(f"\n_{len(task_rows)} of {task_count} tasks shown._")
+        body.append(
+            f"\n_Showing {len(task_rows)} of {task_count} tasks (failed first); full task "
+            "evidence is in `ci-report-workflow` JSON._"
+        )
     return ["", *_details(f"Nx tasks ({task_count})", body)]
 
 
@@ -863,8 +888,15 @@ def _coverage_section_lines(coverage: dict[str, Any]) -> list[str]:
                 rows,
             )
         )
-    messages = [_md(item) for item in _list(verification.get("messages"))[:20]]
+    messages = [_md(item) for item in _list(verification.get("messages"))[:MAX_SUMMARY_DETAIL_ITEMS]]
     if messages:
+        total_messages = len(_list(verification.get("messages")))
+        if total_messages > len(messages):
+            remaining = total_messages - len(messages)
+            suffix = "message" if remaining == 1 else "messages"
+            messages.append(
+                f"_{remaining} more {suffix} in `ci-report-workflow` JSON._"
+            )
         lines.extend(
             ["", *_details("Coverage verification messages", [f"- {item}" for item in messages])]
         )
@@ -929,26 +961,45 @@ def _worker_summary_lines(nx: dict[str, Any]) -> list[str]:
     return [*_worker_state_lines(nx), *_fallback_lines(nx)]
 
 
+def _resource_group_metric(item: Any, key: str) -> float:
+    value = _dict(item).get(key)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return 0.0
+
+
 def _resource_group_lines(groups: list[Any]) -> list[str]:
     if not groups:
         return []
+    ordered = sorted(
+        [item for item in groups if isinstance(item, dict)],
+        key=lambda item: (
+            -_resource_group_metric(item, "peakMemoryMiB"),
+            -_resource_group_metric(item, "peakCpuCores"),
+            str(item.get("id") or ""),
+        ),
+    )
+    selected = ordered[:MAX_SUMMARY_DETAIL_ITEMS]
     rows = [
         [
-            _md(_dict(item).get("id")),
-            _md(_dict(item).get("groupType")),
-            _fmt_number(_dict(item).get("averageCpuCores"), " cores"),
-            _fmt_number(_dict(item).get("peakCpuCores"), " cores"),
-            _fmt_number(_dict(item).get("peakMemoryMiB"), " MiB"),
-            _fmt_int(_dict(item).get("samples")),
+            _md(item.get("id")),
+            _md(item.get("groupType")),
+            _fmt_number(item.get("averageCpuCores"), " cores"),
+            _fmt_number(item.get("peakCpuCores"), " cores"),
+            _fmt_number(item.get("peakMemoryMiB"), " MiB"),
+            _fmt_int(item.get("samples")),
         ]
-        for item in groups[:MAX_TABLE_ITEMS]
+        for item in selected
     ]
+    body = _table(["Group", "Type", "Avg CPU", "Peak CPU", "Peak memory", "Samples"], rows)
+    if len(ordered) > len(selected):
+        body.append(
+            f"\n_Showing top {len(selected)} of {len(ordered)} resource groups by peak memory; "
+            "full groups are in `ci-report-workflow` JSON and Nx Cloud._"
+        )
     return [
         "",
-        *_details(
-            f"Resource groups ({len(groups)})",
-            _table(["Group", "Type", "Avg CPU", "Peak CPU", "Peak memory", "Samples"], rows),
-        ),
+        *_details(f"Resource groups ({len(ordered)})", body),
     ]
 
 
@@ -1131,15 +1182,13 @@ def _links_table_lines(report: dict[str, Any]) -> list[str]:
     links = [item for item in _list(report.get("links")) if isinstance(item, dict)]
     if not links:
         return ["No direct links recorded."]
-    rows = [
-        [
-            _link(link.get("label") or "link", link.get("url")),
-            _md(link.get("kind")),
-            _code(link.get("url"), 160),
-        ]
-        for link in links[:MAX_TABLE_ITEMS]
-    ]
-    return _table(["Link", "Kind", "URL"], rows)
+    lines = [f"<details><summary>Direct links ({len(links)})</summary>", ""]
+    for link in links[:MAX_TABLE_ITEMS]:
+        lines.append(f"- {_link(link.get('label') or 'link', link.get('url'))} ({_md(link.get('kind'))})")
+    if len(links) > MAX_TABLE_ITEMS:
+        lines.append(f"\n_Showing {MAX_TABLE_ITEMS} of {len(links)} links._")
+    lines.extend(["", "</details>"])
+    return lines
 
 
 def _artifact_lines(report: dict[str, Any]) -> list[str]:

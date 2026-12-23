@@ -1193,9 +1193,22 @@ def _workspace_test_record() -> dict[str, Any]:
     return record
 
 
+def _apply_coverage_group_applicability(
+    groups: list[dict[str, Any]], status: str
+) -> None:
+    if status != "not-applicable":
+        return
+    for group in groups:
+        if group.get("status") == "unavailable" and not group.get("reports"):
+            group["status"] = "not-applicable"
+            group["reason"] = "No test:coverage projects were in scope."
+
+
 def _validate_coverage_evidence(report_dir: Path, env: dict[str, str]) -> dict[str, Any]:
     verification_status, messages, no_projects, _ = _coverage_verification(report_dir, env)
     status, reason = _coverage_outcome(verification_status, no_projects)
+    groups = _coverage_groups(report_dir, env)
+    _apply_coverage_group_applicability(groups, status)
     return {
         "status": status,
         "reason": reason,
@@ -1204,7 +1217,7 @@ def _validate_coverage_evidence(report_dir: Path, env: dict[str, str]) -> dict[s
             "messages": messages,
             "required": not no_projects,
         },
-        "groups": _coverage_groups(report_dir, env),
+        "groups": groups,
     }
 
 
@@ -1715,7 +1728,9 @@ def _e2e_test_status(
     if outcome in {"skipped", "cancelled"}:
         return "not-run", f"E2E step outcome was {outcome}."
     if outcome == "failure" and test_status != "failed":
-        status = "failed" if junit.get("status") in {"passed", "failed"} else "unavailable"
+        if test_status == "invalid":
+            return "invalid", reason or "E2E test results were malformed."
+        status = "failed" if test_status == "passed" else "unavailable"
         return status, reason or "E2E step failed before publishing complete test results."
     if test_status == "unavailable" and outcome == "success":
         return (
@@ -1873,7 +1888,7 @@ def _e2e_diagnostics(
 ) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
     _e2e_test_diagnostics(diagnostics, test_record, report_url)
-    if producer != "web-e2e" or visual is None:
+    if producer != "web-e2e" or visual is None or visual["status"] == "not-applicable":
         return diagnostics
     if visual["comparison"]["comparable"]:
         return diagnostics

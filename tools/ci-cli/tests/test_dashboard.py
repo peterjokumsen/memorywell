@@ -537,9 +537,22 @@ class DashboardGoldenTests(unittest.TestCase):
     def test_passing_dashboard_reports_authoritative_evidence_first(self):
         rendered = dashboard.render_workflow_report(build_passing())
         self.assertTrue(rendered.startswith("## CI workflow dashboard — **PASS**"))
+        self.assertIn("> Schema v1 · reporting complete", rendered)
+        self.assertLessEqual(len(rendered), 16000)
+        self.assertLessEqual(dashboard.DEFAULT_MAX_CHARS, 20000)
         self.assertIn("**Cache hit rate:** 7/67 (10.4%)", rendered)
         self.assertIn("total 69", rendered)
         self.assertIn("| Validate Nx workspace | required | success |", rendered)
+        self.assertIn("All recorded checks (34):", rendered)
+        self.assertIn("Direct links (14)", rendered)
+        self.assertIn(
+            "_Showing 10 of 69 tasks (failed first); full task evidence is in `ci-report-workflow` JSON._",
+            rendered,
+        )
+        self.assertIn(
+            "_Showing 10 of 28 projects; full breakdown in `ci-report-workflow` JSON._",
+            rendered,
+        )
         self.assertIn(
             "**Compared screenshots (measured):** changed 38 · new 54 · removed 0 · unchanged 42",
             rendered,
@@ -549,6 +562,48 @@ class DashboardGoldenTests(unittest.TestCase):
             "| Workspace tests | workspace | not-collected | unavailable | "
             "unavailable | unavailable | unavailable | unavailable | "
             f"{WORKSPACE_TEST_REASON} |",
+            rendered,
+        )
+
+    def test_main_push_not_applicable_visual_is_healthy_without_attention(self):
+        report = reference_report()
+        report["run"]["event"] = "push"
+        report["run"]["candidate"]["pullRequest"] = None
+        report["evidence"]["visual"] = reports._not_applicable_visual(
+            {
+                "VISUAL_SCOPE": "full",
+                "RUN_ID": "51279026798",
+                "RUN_URL": "https://github.com/peterjokumsen/memorywell/actions/runs/51279026798",
+                "CANDIDATE_SHA": SHA,
+                "CANDIDATE_REF": "main",
+            }
+        )
+        report["diagnostics"] = []
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertNotIn("### Needs attention", rendered)
+        self.assertIn("**Baseline:** **unavailable**", rendered)
+        self.assertIn("Screenshot capture and comparison run only on pull_request events", rendered)
+
+    def test_failing_tests_are_visible_with_actionable_diagnostics(self):
+        report = reference_report()
+        report["status"] = "failure"
+        report["evidence"]["tests"][0].update({"status": "failed", "failed": 2, "passed": 197})
+        report["diagnostics"] = [
+            {
+                "severity": "error",
+                "code": "e2e-tests-not-passed",
+                "message": "Web E2E tests did not produce a passing, non-empty test result (failed).",
+                "checkId": "e2e-tests",
+                "url": "https://github.com/peterjokumsen/memorywell/runs/158607936911",
+            }
+        ]
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn("### Needs attention", rendered)
+        self.assertIn("e2e-tests-not-passed", rendered)
+        self.assertIn(
+            "| Web E2E tests | angular | **failed** | 197 | 2 | 4 | 203 |",
             rendered,
         )
 

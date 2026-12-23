@@ -225,6 +225,7 @@ class SonarTests(unittest.TestCase):
             root = Path(tmp)
             metadata = self.metadata(root)
             report = root / "report.json"
+            step_summary = root / "step-summary.md"
             args = type(
                 "Args",
                 (),
@@ -236,8 +237,10 @@ class SonarTests(unittest.TestCase):
                 },
             )()
             original_verify = sonar.verify_sonar_gate
+            saw_summary_path = {"value": "unset"}
 
             def fake_verify(metadata_path, token, timeout, poll, **kwargs):
+                saw_summary_path["value"] = kwargs.get("summary_path")
                 payload = {
                     "schemaVersion": 1,
                     "status": "success",
@@ -254,17 +257,25 @@ class SonarTests(unittest.TestCase):
             try:
                 sonar.verify_sonar_gate = fake_verify
                 original_env = sonar.os.environ.get("SONAR_TOKEN")
+                original_summary = sonar.os.environ.get("GITHUB_STEP_SUMMARY")
                 sonar.os.environ["SONAR_TOKEN"] = "tok"
+                sonar.os.environ["GITHUB_STEP_SUMMARY"] = str(step_summary)
                 stdout = io.StringIO()
                 with contextlib.redirect_stdout(stdout):
                     self.assertEqual(sonar._cmd_verify(args), 0)
                 self.assertTrue(report.is_file())
+                self.assertIsNone(saw_summary_path["value"])
+                self.assertFalse(step_summary.exists())
             finally:
                 sonar.verify_sonar_gate = original_verify
                 if original_env is None:
                     sonar.os.environ.pop("SONAR_TOKEN", None)
                 else:
                     sonar.os.environ["SONAR_TOKEN"] = original_env
+                if original_summary is None:
+                    sonar.os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                else:
+                    sonar.os.environ["GITHUB_STEP_SUMMARY"] = original_summary
 
 
 if __name__ == "__main__":

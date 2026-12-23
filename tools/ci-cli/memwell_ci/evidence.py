@@ -1038,6 +1038,14 @@ def load_coverage_group(
         return _coverage_group_base(
             group_id, label, path, "invalid", "Coverage summary is missing reports or totals."
         )
+    if not reports:
+        return _coverage_group_base(
+            group_id,
+            label,
+            path,
+            "unavailable",
+            "Coverage summary contains no report entries.",
+        )
     return {
         "id": group_id,
         "label": label,

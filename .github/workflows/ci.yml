@@ -152,16 +152,6 @@ jobs:
           fi
           echo "validation_mode=${validation_mode}" >> "$GITHUB_OUTPUT"
           echo "CI scope: mode=${mode} reason=${reason} validation_mode=${validation_mode} (${validation_reason}) base=${base:-n/a} head=${head:-n/a} incremental_base=${incremental_base:-n/a} cumulative_base=${cumulative_base:-n/a}"
-          {
-            echo "### CI validation scope"
-            echo "- Change scope: **${mode}** (${reason})"
-            echo "- Nx validation mode: **${validation_mode}** (${validation_reason})"
-            echo "- Head: \`${head:-unavailable}\`"
-            echo "- Base: \`${base:-n/a}\`"
-            echo "- Incremental base: \`${incremental_base:-n/a}\`"
-            echo "- Cumulative base: \`${cumulative_base:-n/a}\`"
-            echo "- Nx cache mode: $( [[ "$FRESH_VALIDATION" == "true" ]] && echo "fresh (cache bypass requested)" || echo "normal cache policy" )"
-          } >> "$GITHUB_STEP_SUMMARY"
 
       # Fast, all-file hygiene hooks only. Heavy hooks (prettier,
       # bicep-format) are skipped here and run via nx/pre-commit hooks or the
@@ -245,7 +235,7 @@ jobs:
             echo "::endgroup::"
           done
           shellcheck --severity=warning "${scripts[@]}"
-          ./tools/shims/check logging
+          LOG_FORMAT=local ./tools/shims/check logging
 
       - name: Restore bicep build cache
         id: bicep-build-cache
@@ -325,9 +315,11 @@ jobs:
         id: coverage-summary-dotnet
         if: always()
         run: |
+          mkdir -p "$CI_REPORT_DIR"
           ./tools/shims/memwell summarize-coverage --label ".NET" \
             --json "$CI_REPORT_DIR/coverage-dotnet.json" \
-            'coverage/backends/*/tests/**/coverage.cobertura.xml' >> "$GITHUB_STEP_SUMMARY" || true
+            'coverage/backends/*/tests/**/coverage.cobertura.xml' \
+            > "$CI_REPORT_DIR/coverage-dotnet.md"
 
       - name: Summarize web and agnostic coverage
         id: coverage-summary-web
@@ -336,7 +328,7 @@ jobs:
           ./tools/shims/memwell summarize-coverage --label "Web and agnostic libs" \
             --json "$CI_REPORT_DIR/coverage-web.json" \
             'coverage/apps/**/coverage-summary.json' \
-            'coverage/libs/**/coverage-summary.json' >> "$GITHUB_STEP_SUMMARY" || true
+            'coverage/libs/**/coverage-summary.json'
 
       - name: Summarize tools coverage
         id: coverage-summary-tools
@@ -345,7 +337,7 @@ jobs:
           mkdir -p "$CI_REPORT_DIR"
           if [[ -f coverage/tools/memwell-cli/coverage.out ]]; then
             summary_line="$(cd tools/memwell-cli && go tool cover -func=../../coverage/tools/memwell-cli/coverage.out | tail -1)"
-            printf '%s\n' "$summary_line" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' "$summary_line"
             pct="$(printf '%s\n' "$summary_line" | awk '{print $NF}' | tr -d '%')"
             if [[ -n "$pct" ]]; then
               printf '%s\n' "$pct" > "$CI_REPORT_DIR/go-coverage-percent.txt"
@@ -353,7 +345,7 @@ jobs:
           fi
           ./tools/shims/memwell summarize-coverage --label "CI CLI" \
             --json "$CI_REPORT_DIR/coverage-ci-cli.json" \
-            'coverage/tools/ci-cli/coverage.xml' >> "$GITHUB_STEP_SUMMARY" || true
+            'coverage/tools/ci-cli/coverage.xml'
 
       - name: Ensure coverage artifact marker
         if: always()
@@ -580,25 +572,6 @@ jobs:
           if-no-files-found: ignore
           path: dist/.playwright/visual-diff
 
-      - name: Summarize web visual changes
-        if: always() && github.event_name == 'pull_request'
-        env:
-          REPORT_URL: ${{ steps.visual-diff.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.visual-diff.outputs.artifact-id) || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
-          GALLERY_URL: ${{ github.event.pull_request.head.repo.full_name == github.repository && format('https://{0}.github.io/{1}/pr/{2}/', github.repository_owner, github.event.repository.name, github.event.pull_request.number) || '' }}
-        run: |
-          set -euo pipefail
-          if [[ -f dist/.playwright/visual-diff/results.json ]]; then
-            args=(
-              --results dist/.playwright/visual-diff/results.json
-              --report-url "$REPORT_URL"
-              --summary-file "$GITHUB_STEP_SUMMARY"
-            )
-            if [[ -n "${GALLERY_URL:-}" ]]; then
-              args+=(--gallery-url "$GALLERY_URL")
-            fi
-            ./tools/shims/memwell visual-diff summary "${args[@]}"
-          fi
-
       - name: Publish web E2E test results
         id: web-e2e-results
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -607,36 +580,11 @@ jobs:
           name: Web E2E tests
           path: dist/.playwright/apps/*/junit.xml
           reporter: java-junit
-          fail-on-error: 'false'
+          fail-on-error: 'true'
           fail-on-empty: 'false'
+          only-summary: 'true'
+          max-annotations: '10'
           use-actions-summary: 'false'
-
-      - name: Summarize web E2E results
-        id: web-e2e-summary
-        if: always()
-        env:
-          WEB_E2E_OUTCOME: ${{ steps.web-e2e-results.outcome }}
-          WEB_E2E_CONCLUSION: ${{ steps.web-e2e-results.outputs.conclusion }}
-          WEB_E2E_PASSED: ${{ steps.web-e2e-results.outputs.passed }}
-          WEB_E2E_FAILED: ${{ steps.web-e2e-results.outputs.failed }}
-          WEB_E2E_SKIPPED: ${{ steps.web-e2e-results.outputs.skipped }}
-          WEB_E2E_URL: ${{ steps.web-e2e-results.outputs.url_html }}
-        run: |
-          set -euo pipefail
-          {
-            echo "### Web E2E tests"
-            if [[ -n "${WEB_E2E_CONCLUSION:-}" ]]; then
-              echo "- Result: **${WEB_E2E_CONCLUSION}**"
-              echo "- Passed: ${WEB_E2E_PASSED:-0}"
-              echo "- Failed: ${WEB_E2E_FAILED:-0}"
-              echo "- Skipped: ${WEB_E2E_SKIPPED:-0}"
-              if [[ -n "${WEB_E2E_URL:-}" ]]; then
-                echo "- [Test report](${WEB_E2E_URL})"
-              fi
-            else
-              echo "- Result: no published test results (${WEB_E2E_OUTCOME:-unavailable})"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect structured web E2E report
         if: always()
@@ -784,36 +732,11 @@ jobs:
           name: BFF E2E tests
           path: dist/.playwright/backends/*/junit.xml
           reporter: java-junit
-          fail-on-error: 'false'
+          fail-on-error: 'true'
           fail-on-empty: 'false'
+          only-summary: 'true'
+          max-annotations: '10'
           use-actions-summary: 'false'
-
-      - name: Summarize BFF E2E results
-        id: bff-e2e-summary
-        if: always()
-        env:
-          BFF_E2E_OUTCOME: ${{ steps.bff-e2e-results.outcome }}
-          BFF_E2E_CONCLUSION: ${{ steps.bff-e2e-results.outputs.conclusion }}
-          BFF_E2E_PASSED: ${{ steps.bff-e2e-results.outputs.passed }}
-          BFF_E2E_FAILED: ${{ steps.bff-e2e-results.outputs.failed }}
-          BFF_E2E_SKIPPED: ${{ steps.bff-e2e-results.outputs.skipped }}
-          BFF_E2E_URL: ${{ steps.bff-e2e-results.outputs.url_html }}
-        run: |
-          set -euo pipefail
-          {
-            echo "### BFF E2E tests"
-            if [[ -n "${BFF_E2E_CONCLUSION:-}" ]]; then
-              echo "- Result: **${BFF_E2E_CONCLUSION}**"
-              echo "- Passed: ${BFF_E2E_PASSED:-0}"
-              echo "- Failed: ${BFF_E2E_FAILED:-0}"
-              echo "- Skipped: ${BFF_E2E_SKIPPED:-0}"
-              if [[ -n "${BFF_E2E_URL:-}" ]]; then
-                echo "- [Test report](${BFF_E2E_URL})"
-              fi
-            else
-              echo "- Result: no published test results (${BFF_E2E_OUTCOME:-unavailable})"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect structured BFF E2E report
         if: always()

@@ -347,6 +347,46 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(record["source"], "junit-xml")
             self.assertEqual(reports.validate_producer_report(collected), [])
 
+    def test_empty_coverage_summary_is_not_reported_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report_dir = root / "ci-reports"
+            report_dir.mkdir()
+            empty = {
+                "schemaVersion": 1,
+                "label": ".NET",
+                "reports": [],
+                "totals": {"linesCovered": 0, "linesTotal": 0},
+            }
+            write_json(report_dir / "coverage-dotnet.json", empty)
+            with chdir(root):
+                report = reports.build_validate_report(
+                    report_dir, validation_env(), auto_discover_nx=False
+                )
+            groups = {
+                item["id"]: item for item in report["evidence"]["coverage"]["groups"]
+            }
+            self.assertEqual(groups["dotnet"]["status"], "unavailable")
+            self.assertIn("no report entries", groups["dotnet"]["reason"])
+
+            (report_dir / "coverage-verify.log").write_text(
+                "No test:coverage projects in scope; no coverage reports required.\n"
+            )
+            verify_env = {**validation_env(), "VERIFY_COVERAGE_OUTCOME": "success"}
+            with chdir(root):
+                no_projects = reports.build_validate_report(
+                    report_dir,
+                    verify_env,
+                    auto_discover_nx=False,
+                )
+            self.assertEqual(no_projects["evidence"]["coverage"]["status"], "not-applicable")
+            no_project_groups = {
+                item["id"]: item
+                for item in no_projects["evidence"]["coverage"]["groups"]
+            }
+            self.assertEqual(no_project_groups["dotnet"]["status"], "not-applicable")
+            self.assertEqual(reports.validate_producer_report(no_projects), [])
+
     def test_validate_report_handles_missing_and_failure_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -515,6 +555,7 @@ class ProducerBuilderTests(unittest.TestCase):
                 non_pr = reports.build_e2e_report("web-e2e", non_pr_env)
             self.assertEqual(non_pr["evidence"]["visual"]["status"], "not-applicable")
             self.assertEqual(reports.validate_producer_report(non_pr), [])
+            self.assertEqual(non_pr["diagnostics"], [])
             checks = {item["id"]: item for item in non_pr["checks"]}
             self.assertEqual(checks["visual-comparison"]["status"], "not-applicable")
 
@@ -534,6 +575,46 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertIsNone(test["total"])
             self.assertEqual(report["diagnostics"][0]["severity"], "warning")
             self.assertEqual(reports.validate_producer_report(report), [])
+
+    def test_failed_or_invalid_e2e_tests_never_become_a_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            e2e = root / "dist/.playwright/bffs/web-bff"
+            e2e.mkdir(parents=True)
+            (e2e / "junit.xml").write_text(
+                '<testsuites tests="2" failures="1" errors="0" skipped="0" time="1.0">'
+                '<testsuite name="bff" tests="2" failures="1" errors="0" skipped="0" time="1.0"/>'
+                "</testsuites>"
+            )
+            env = {
+                **BASE_ENV,
+                "JOB_STATUS": "failure",
+                "E2E_OUTCOME": "failure",
+                "TEST_PUBLISH_OUTCOME": "failure",
+            }
+            with chdir(root):
+                failed = reports.build_e2e_report("bff-e2e", env)
+            self.assertEqual(failed["status"], "failure")
+            self.assertEqual(failed["evidence"]["tests"][0]["status"], "failed")
+            self.assertEqual(failed["evidence"]["tests"][0]["failed"], 1)
+            checks = {item["id"]: item for item in failed["checks"]}
+            self.assertEqual(checks["e2e-tests"]["status"], "failure")
+            self.assertEqual(checks["test-publisher"]["status"], "failure")
+            self.assertIn(
+                "e2e-tests-not-passed",
+                [item["code"] for item in failed["diagnostics"]],
+            )
+            self.assertEqual(reports.validate_producer_report(failed), [])
+
+            (e2e / "junit.xml").write_text("<testsuite")
+            with chdir(root):
+                invalid = reports.build_e2e_report("bff-e2e", env)
+            self.assertEqual(invalid["evidence"]["tests"][0]["status"], "invalid")
+            self.assertIn(
+                "e2e-tests-not-passed",
+                [item["code"] for item in invalid["diagnostics"]],
+            )
+            self.assertEqual(reports.validate_producer_report(invalid), [])
 
     def test_sonar_image_and_required_builders(self):
         with tempfile.TemporaryDirectory() as tmp:
