@@ -613,7 +613,7 @@ func (r *viewDeploymentReporter) reconcileResource(v *log.View, deployment strin
 	r.applyReconciledOperationState(v, resource, id, description, current, state, known)
 }
 
-func (r *viewDeploymentReporter) ensureReconciledOperation(v *log.View, id, description string, current log.ViewState, state log.ViewState, known bool) {
+func (r *viewDeploymentReporter) ensureReconciledOperation(v *log.View, id, description string, current, state log.ViewState, known bool) {
 	if current != "" {
 		return
 	}
@@ -624,7 +624,7 @@ func (r *viewDeploymentReporter) ensureReconciledOperation(v *log.View, id, desc
 	v.DeclareOperation(r.phaseID, r.operationID, id, description)
 }
 
-func (r *viewDeploymentReporter) applyReconciledOperationState(v *log.View, resource deploy.ProgressResource, id, description string, current log.ViewState, state log.ViewState, known bool) {
+func (r *viewDeploymentReporter) applyReconciledOperationState(v *log.View, resource deploy.ProgressResource, id, description string, current, state log.ViewState, known bool) {
 	if operationTerminal(current) {
 		return
 	}
@@ -638,7 +638,7 @@ func (r *viewDeploymentReporter) applyReconciledOperationState(v *log.View, reso
 	}
 }
 
-func (r *viewDeploymentReporter) applyKnownOperationState(v *log.View, id, description string, current log.ViewState, state log.ViewState, detail string) bool {
+func (r *viewDeploymentReporter) applyKnownOperationState(v *log.View, id, description string, current, state log.ViewState, detail string) bool {
 	switch state {
 	case log.ViewDone:
 		v.SucceedOperation(r.phaseID, r.operationID, id, detail)

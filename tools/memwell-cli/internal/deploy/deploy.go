@@ -532,17 +532,18 @@ func (d *Deployment) tickStatusAvailable(ctx context.Context, run *deploymentRun
 	run.operations = ops
 	if !run.accepted {
 		run.accepted = true
-		d.reportAcceptedState(run, state, now, elapsedDuration, elapsed, due, stateChanged, ops)
+		d.reportAcceptedState(run, state, now, elapsed, due, stateChanged, ops)
 		return
 	}
 	if d.Progress != nil {
-		d.emitStatusProgress(run, state, now, elapsedDuration, elapsed, due, stateChanged, ops)
+		d.emitStatusProgress(run, state, now, elapsed, due, stateChanged, ops)
 		return
 	}
 	d.reportStatusLog(run, state, elapsed, due, stateChanged, ops)
 }
 
-func (d *Deployment) reportAcceptedState(run *deploymentRun, state string, now time.Time, elapsedDuration time.Duration, elapsed string, due, stateChanged bool, ops operationSummary) {
+func (d *Deployment) reportAcceptedState(run *deploymentRun, state string, now time.Time, elapsed string, due, stateChanged bool, ops operationSummary) {
+	elapsedDuration := now.Sub(run.start)
 	if d.Progress != nil {
 		event := DeploymentProgress{
 			Kind: ProgressAccepted, Stage: "Waiting for Azure deployment acceptance (Azure state: " + state + ")",
@@ -566,7 +567,8 @@ func (d *Deployment) reportAcceptedState(run *deploymentRun, state string, now t
 	}
 }
 
-func (d *Deployment) emitStatusProgress(run *deploymentRun, state string, now time.Time, elapsedDuration time.Duration, elapsed string, due, stateChanged bool, ops operationSummary) {
+func (d *Deployment) emitStatusProgress(run *deploymentRun, state string, now time.Time, elapsed string, due, stateChanged bool, ops operationSummary) {
+	elapsedDuration := now.Sub(run.start)
 	event := DeploymentProgress{
 		Kind: ProgressStatus, Stage: statusProgressStage(state), State: state, Accepted: true,
 		Elapsed: elapsedDuration, LastCheck: now, Heartbeat: due, StateChanged: stateChanged,
