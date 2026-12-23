@@ -1,3 +1,13 @@
+## 0.1.18 (2026-12-23)
+
+### 🚀 Features
+
+- **web-dashboard:** redesign family chronicle hub ([#334](https://github.com/peterjokumsen/memorywell/pull/334), [#228](https://github.com/peterjokumsen/memorywell/issues/228))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.17 (2026-12-22)
 
 ### 🩹 Fixes
