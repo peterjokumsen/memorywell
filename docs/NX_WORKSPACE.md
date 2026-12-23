@@ -1,8 +1,8 @@
 # Nx workspace
 
 The repository is a pnpm/Nx workspace. Nx discovers the JavaScript/TypeScript
-projects, .NET services and the Go CLI; infrastructure templates and the Cosmos
-emulator launcher remain alongside them but are not Nx projects.
+projects, .NET services, Go CLI, Bicep infrastructure project and workspace
+tooling alongside them.
 
 ## Nx projects
 
@@ -17,6 +17,8 @@ The current project list is:
 - `memwell-cli` — Go automation CLI in `tools/memwell-cli` with `build`, `test`, `test:coverage`, `lint`, `serve`, and `tidy` targets
 - `ci-cli` — Python CI automation CLI in `tools/ci-cli` with `test`, `test:coverage`, and `lint` targets (scope resolution, Sonar gate verification, release orchestration, agent-driven PR validation/diagnostics, versioned structured report collection/validation/aggregation, and the bounded Nx Cloud worker/fallback wrapper; shims under `tools/shims/ci*`)
 - `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, `test`, and `check-web-deps` executors
+- `@memorywell/nx-bicep` — workspace-local Nx plugin in `tools/nx-bicep` that infers Bicep infrastructure projects from `bicep.project.json` manifests
+- `infra` — the repository Bicep project rooted at `infra/` (templates, shared modules, `shared.bicepparam`, and `workbook.json`), tagged `platform:bicep` and excluded from Nx release versioning
 - `test:coverage` is the standard coverage target used by CI across Angular,
   .NET, agnostic TS, Go and Python projects; each declares its coverage output
   directory or file so Nx can restore reports and `ci verify-coverage` can
@@ -42,10 +44,46 @@ project/path checks rather than broad namespace globs.
 - `backends/core` — shared .NET domain/application library and tests
 - `scripts/` — Cosmos emulator launcher
 - `tools/` — Go/Python automation CLIs, workspace-local Nx plugins, and shims
-- `infra/` — Bicep templates
+- `infra/` — Bicep templates discovered through `infra/bicep.project.json`
 
 Package manager and Nx target defaults are configured in the root
 `package.json`, `pnpm-workspace.yaml`, and `nx.json`.
+
+## Bicep project discovery (`@memorywell/nx-bicep`)
+
+Bicep files are **not** turned into Nx projects automatically. A directory
+becomes a Bicep Nx project only when it contains a `bicep.project.json`
+manifest; directories without a manifest are never given inferred Bicep
+targets. This keeps one stable `infra` project for all current templates,
+modules and parameter files without creating a project per `.bicep` file.
+
+`bicep.project.json` schema:
+
+```json
+{
+  "name": "infra",
+  "include": ["**/*.bicep", "**/*.bicepparam"],
+  "exclude": ["legacy/**"],
+  "tags": ["scope:infra"]
+}
+```
+
+- `name` is required and must be non-empty; it is the stable Nx project name.
+- `include` defaults to `**/*.bicep` and `**/*.bicepparam`; `exclude` is
+  additive to default ignores for `node_modules`, `dist`, `build`, `coverage`,
+  `bin`, `obj`, `vendor`, `.git`, and `.nx`.
+- `tags` are optional; the plugin always adds `platform:bicep`.
+- Unknown fields, invalid JSON, invalid globs, duplicate names, and a manifest
+  at a root that already has an explicit Nx project config (`project.json`,
+  `angular.json`, or a `package.json` with an `nx` block) fail graph
+  construction with an actionable error.
+- Nested manifests carve their subtrees out of the parent project's ownership.
+  Explicit Nx project roots below a Bicep project are also left untouched.
+- `infra/` projects must carry `platform:bicep`, enforced by the workspace
+  conformance rule; `infra` is excluded from Nx release versioning.
+
+The plugin constructs the graph from filesystem data only: it makes no Bicep
+CLI, Azure login, or network calls during project discovery.
 
 ## Web build preflight and stale legacy directories
 

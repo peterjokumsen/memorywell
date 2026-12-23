@@ -13,6 +13,7 @@ TEST_PROJECTS = frozenset(
         "backends-core-tests",
     }
 )
+NON_RELEASABLE_PROJECTS = TEST_PROJECTS | frozenset({"infra"})
 LEGACY_TAG_PREFIXES = {
     "backends-bff": "MemoryWell.WebBff",
     "backends-workers": "MemoryWell.Functions",
@@ -20,8 +21,8 @@ LEGACY_TAG_PREFIXES = {
 }
 
 
-def _is_test_project(name: str) -> bool:
-    return name in TEST_PROJECTS or name.endswith(".Tests")
+def _is_non_releasable_project(name: str) -> bool:
+    return name in NON_RELEASABLE_PROJECTS or name.endswith(".Tests")
 
 
 def _has_release_tags(project: str, run: Callable[[list[str]], str]) -> bool:
@@ -45,7 +46,7 @@ def run_release(
     run = runner or _run
     dry_flag = ["--dry-run"] if dry_run else []
     projects = json.loads(run(["pnpm", "exec", "nx", "show", "projects", "--json"]))
-    project_names = [item for item in projects if not _is_test_project(item)]
+    project_names = [item for item in projects if not _is_non_releasable_project(item)]
     first_release: list[str] = []
     released: list[str] = []
     for project in project_names:

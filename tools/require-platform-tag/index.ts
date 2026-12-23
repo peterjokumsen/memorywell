@@ -15,13 +15,20 @@ export default createConformanceRule({
       if (!hasPlatformTag) {
         violations.push({
           sourceProject: projectName,
-          message: `Project "${projectName}" is missing a platform:* tag (e.g. platform:angular, platform:dotnet, platform:agnostic, platform:tools).`,
+          message: `Project "${projectName}" is missing a platform:* tag (e.g. platform:angular, platform:dotnet, platform:bicep, platform:agnostic, platform:tools).`,
         });
       }
       if ((node.data?.root ?? '').startsWith('tools/') && !tags.includes('platform:tools')) {
         violations.push({
           sourceProject: projectName,
           message: `Project "${projectName}" is under tools/ and must use the platform:tools tag.`,
+        });
+      }
+      const root = node.data?.root ?? '';
+      if ((root === 'infra' || root.startsWith('infra/')) && !tags.includes('platform:bicep')) {
+        violations.push({
+          sourceProject: projectName,
+          message: `Project "${projectName}" is under infra/ and must use the platform:bicep tag.`,
         });
       }
     }
