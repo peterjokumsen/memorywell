@@ -1,3 +1,17 @@
+## 0.1.21 (2026-12-23)
+
+### 🚀 Features
+
+- **infra:** default new environments to GHCR ([#355](https://github.com/peterjokumsen/memorywell/pull/355))
+
+### 🩹 Fixes
+
+- **infra:** make private DNS zones conditional ([#353](https://github.com/peterjokumsen/memorywell/pull/353))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.20 (2026-12-23)
 
 ### 🚀 Features
