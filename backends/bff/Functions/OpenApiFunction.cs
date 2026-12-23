@@ -7,15 +7,13 @@ namespace MemoryWell.Bff.Functions;
 
 public static class OpenApiFunction
 {
-    private const string ApplicationJson = "application/json";
-
     [Function("openapi")]
     public static async Task<HttpResponseData> GetOpenApi(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "openapi.json")] HttpRequestData request,
         CancellationToken cancellationToken)
     {
         var response = request.CreateResponse(System.Net.HttpStatusCode.OK);
-        response.Headers.Add("Content-Type", ApplicationJson);
+        response.Headers.Add("Content-Type", OpenApiContract.ApplicationJsonMediaType);
         await response.WriteStringAsync(OpenApiContract.Build(), cancellationToken);
         return response;
     }
@@ -27,7 +25,7 @@ public static class OpenApiContract
     private const string ChronicleIdField = "chronicleId";
     private const string StringType = "string";
     private const string ObjectType = "object";
-    private const string ApplicationJsonMediaType = "application/json";
+    internal const string ApplicationJsonMediaType = "application/json";
     private const string NoContentDescription = "No Content";
     private const string UnauthorizedDescription = "Unauthorized";
     private const string ForbiddenDescription = "Forbidden";

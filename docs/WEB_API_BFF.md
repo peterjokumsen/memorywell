@@ -49,15 +49,22 @@ Additional consolidated BFF routes:
   `PromptContextService` / `Prompter`, preserving the legacy snake_case
   request, `{"question": ...}` response, 422 validation, 429 AI quota
   (`code=ai_quota_exceeded`), write-role authorization, household/chronicle
-  scope and cancellation.
+  scope and cancellation. Malformed JSON returns `400`. Memory creation fails
+  closed (`503`) if the shared `IMemoryWriter` is not configured rather than
+  writing directly to storage.
 - `POST /api/uploads` — multipart metadata/event endpoint preserving
   `{filename,size,status,event_id}` and deterministic `voice.received`
-  emission. It does not persist blobs; full media handling remains #109/#341.
+  emission. Requests are bounded to 10 MiB (`413` above that), form
+  `chronicle_id`/`household_id` values are checked against principal scope
+  claims before any event is published, and blobs are not persisted; full
+  media handling remains #109/#341.
 - `POST /api/memories/record` and `GET /api/memories/chronicle/{chronicleId}` —
   legacy snake_case memory response compatibility over the same BFF
   authorization, privacy visibility and shared `IMemoryWriter` behavior.
-- `GET /api/health` and `GET /api/ready` — `{ "status": "ok" }` operational
-  probes. The BFF OpenAPI document remains at `GET /api/openapi.json`.
+- `GET /api/health` and `GET /api/ready` — operational probes. Liveness
+  returns `{ "status": "ok" }`; readiness validates the configured Cosmos
+  dependency and returns `503` with `status=unavailable` when not ready. The
+  BFF OpenAPI document remains at `GET /api/openapi.json`.
 
 The retired standalone API root routes and proxy routes are mapped in
 [`API_CONSOLIDATION.md`](API_CONSOLIDATION.md); no product browser caller used

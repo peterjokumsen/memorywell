@@ -6,6 +6,9 @@ public interface IBffCosmosStore
 {
     bool IsConfigured { get; }
 
+    Task<bool> IsReadyAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(IsConfigured);
+
     Task<IReadOnlyList<JObject>> ListAsync(
         string entity,
         IReadOnlyDictionary<string, string> filters,

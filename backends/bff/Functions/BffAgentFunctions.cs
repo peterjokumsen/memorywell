@@ -83,29 +83,48 @@ public sealed class BffMemoryCompatibilityFunctions(
         PrincipalParser.ParseFromHeaders(name => BffSharing.ReadHeader(request.Headers, name));
 }
 
-public sealed class BffHealthFunctions(BffCorsPolicy corsPolicy)
+public sealed class BffHealthFunctions(
+    BffCorsPolicy corsPolicy,
+    IBffCosmosStore store)
 {
+    private const string JsonContentType = "application/json";
     private static readonly JObject Healthy = new() { ["status"] = "ok" };
+    private static readonly JObject Unavailable = new()
+    {
+        ["status"] = "unavailable",
+        ["detail"] = "Cosmos store is not ready",
+    };
 
     [Function("health")]
     public Task<HttpResponseData> Health(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", "options", Route = "health")] HttpRequestData request,
         CancellationToken cancellationToken) =>
-        HealthyAsync(request, cancellationToken);
+        WriteAsync(request, new BffResult(204), new BffResult(200, Healthy.ToString(), JsonContentType), cancellationToken);
 
     [Function("ready")]
-    public Task<HttpResponseData> Ready(
+    public async Task<HttpResponseData> Ready(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", "options", Route = "ready")] HttpRequestData request,
-        CancellationToken cancellationToken) =>
-        HealthyAsync(request, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+            return await BffHttpResponses.WriteAsync(request, new BffResult(204), corsPolicy, cancellationToken);
 
-    private Task<HttpResponseData> HealthyAsync(
+        var ready = await store.IsReadyAsync(cancellationToken);
+        var result = ready
+            ? new BffResult(200, Healthy.ToString(), JsonContentType)
+            : new BffResult(503, Unavailable.ToString(), JsonContentType);
+        return await BffHttpResponses.WriteAsync(request, result, corsPolicy, cancellationToken);
+    }
+
+    private Task<HttpResponseData> WriteAsync(
         HttpRequestData request,
+        BffResult optionsResult,
+        BffResult getResult,
         CancellationToken cancellationToken)
     {
         var result = string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase)
-            ? new BffResult(204)
-            : BffResult.Json(200, Healthy.ToString());
+            ? optionsResult
+            : getResult;
         return BffHttpResponses.WriteAsync(request, result, corsPolicy, cancellationToken);
     }
 }

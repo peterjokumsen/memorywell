@@ -12,11 +12,15 @@ public sealed record BffUploadForm(
     IReadOnlyDictionary<string, string> Fields,
     BffUploadFile? File);
 
+public sealed record BffUploadParseOutcome(BffUploadForm? Form, bool TooLarge);
+
 public static class BffMultipartParser
 {
+    public const long MaxUploadBytes = 10 * 1024 * 1024;
+
     private const string MultipartContentType = "multipart/form-data";
 
-    public static async Task<BffUploadForm?> ParseAsync(
+    public static async Task<BffUploadParseOutcome> ParseAsync(
         string? contentType,
         Stream body,
         CancellationToken cancellationToken)
@@ -24,17 +28,26 @@ public static class BffMultipartParser
         if (string.IsNullOrWhiteSpace(contentType)
             || !contentType.StartsWith(MultipartContentType, StringComparison.OrdinalIgnoreCase))
         {
-            return null;
+            return new BffUploadParseOutcome(null, false);
         }
 
         var boundary = ReadBoundary(contentType);
         if (string.IsNullOrWhiteSpace(boundary))
-            return null;
+            return new BffUploadParseOutcome(null, false);
 
         using var buffer = new MemoryStream();
-        await body.CopyToAsync(buffer, cancellationToken);
-        var bytes = buffer.ToArray();
-        return ParseParts(bytes, Encoding.UTF8.GetBytes("--" + boundary));
+        var chunk = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = await body.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            total += read;
+            if (total > MaxUploadBytes)
+                return new BffUploadParseOutcome(null, true);
+            buffer.Write(chunk, 0, read);
+        }
+        var form = ParseParts(buffer.ToArray(), Encoding.UTF8.GetBytes("--" + boundary));
+        return new BffUploadParseOutcome(form, false);
     }
 
     private static string? ReadBoundary(string contentType)
@@ -149,6 +162,8 @@ public static class BffMultipartParser
 
 public sealed class BffUploadService(IEventPublisher eventPublisher)
 {
+    private const string MissingFileDetail = "file is required";
+
     public async Task<BffResult> UploadAsync(
         AuthenticatedPrincipal? principal,
         string? contentType,
@@ -160,9 +175,21 @@ public sealed class BffUploadService(IEventPublisher eventPublisher)
         if (!principal.CanContribute)
             return JsonError(403, "Forbidden");
 
-        var form = await BffMultipartParser.ParseAsync(contentType, body, cancellationToken);
-        if (form?.File is null)
-            return JsonError(422, "file is required");
+        var parsed = await BffMultipartParser.ParseAsync(contentType, body, cancellationToken);
+        if (parsed.TooLarge)
+            return JsonError(413, "Upload exceeds maximum size");
+        var form = parsed.Form;
+        if (form is null)
+            return JsonError(422, MissingFileDetail);
+        var chronicleId = form.Fields.GetValueOrDefault("chronicle_id");
+        var householdId = form.Fields.GetValueOrDefault("household_id");
+        if (!principal.CanAccessChronicle(chronicleId)
+            || !principal.CanAccessHousehold(householdId))
+        {
+            return JsonError(403, "Forbidden");
+        }
+        if (form.File is null)
+            return JsonError(422, MissingFileDetail);
 
         var file = form.File;
         var memoryId = form.Fields.GetValueOrDefault("memory_id");

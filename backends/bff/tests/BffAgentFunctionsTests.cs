@@ -67,31 +67,6 @@ public sealed class BffAgentFunctionsTests
             new BffLegacyMemoryService(crud),
             new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")));
 
-    private sealed class StubMemoryWriter(InMemoryBffCosmosStore store) : MemoryWell.Core.Persistence.IMemoryWriter
-    {
-        public async Task<MemoryWell.Core.Persistence.MemoryDocument> ProcessAsync(
-            MemoryWell.Core.Persistence.MemoryWriteRequest request,
-            CancellationToken cancellationToken = default)
-        {
-            var document = new MemoryWell.Core.Persistence.MemoryDocument
-            {
-                Id = "memory-1",
-                HouseholdId = "h1",
-                ChronicleId = request.ChronicleId,
-                ContributorId = request.ContributorId,
-                AliasAtWriteTime = request.Alias,
-                AuthorAlias = request.Alias,
-                Text = request.Text,
-                Body = request.Text,
-                Topic = "family",
-                IsPrivate = request.IsPrivate,
-                CreatedAt = DateTimeOffset.UtcNow,
-            };
-            await store.UpsertAsync("memories", JObject.FromObject(document), cancellationToken);
-            return document;
-        }
-    }
-
     private static FakeRequest Request(
         string method,
         string path,
@@ -214,6 +189,16 @@ public sealed class BffAgentFunctionsTests
         Assert.Equal((HttpStatusCode)429, quota.StatusCode);
         Assert.Equal("ai_quota_exceeded", quotaBody["code"]?.Value<string>());
         Assert.Contains("quota exceeded", quotaBody["detail"]?.Value<string>());
+    }
+
+    [Fact]
+    public async Task PromptEndpointReturns400ForMalformedJson()
+    {
+        var response = await AgentFunctions().GeneratePrompt(
+            Request("POST", "/api/prompts/generate", Principal("Owner"), "{not-json"),
+            CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     private sealed class RecordingChat : IChatCompletionClient
@@ -341,6 +326,73 @@ public sealed class BffAgentFunctionsTests
     }
 
     [Fact]
+    public async Task UploadEndpointRejectsOutOfScopeChronicleAndHousehold()
+    {
+        var events = new RecordingEventPublisher();
+        var functions = AgentFunctions(events: events);
+        const string boundary = "scope-boundary";
+        var scoped = PrincipalWithScopes("owner-1", ["Owner"], ["h1"], ["c1"]);
+        var body = MultipartBody(
+            boundary,
+            "a.txt",
+            "hello",
+            ("chronicle_id", "c2"),
+            ("household_id", "h1"));
+        var wrongHouseholdBody = MultipartBody(
+            boundary,
+            "a.txt",
+            "hello",
+            ("chronicle_id", "c1"),
+            ("household_id", "h2"));
+
+        var wrongChronicle = await functions.Upload(
+            Request(
+                "POST",
+                "/api/uploads",
+                scoped,
+                body,
+                $"multipart/form-data; boundary={boundary}"),
+            CancellationToken.None);
+        var wrongHousehold = await functions.Upload(
+            Request(
+                "POST",
+                "/api/uploads",
+                scoped,
+                wrongHouseholdBody,
+                $"multipart/form-data; boundary={boundary}"),
+            CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.Forbidden, wrongChronicle.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, wrongHousehold.StatusCode);
+        Assert.Empty(events.Events);
+    }
+
+    [Fact]
+    public async Task UploadEndpointRejectsPayloadOverMaximumSize()
+    {
+        var events = new RecordingEventPublisher();
+        var functions = AgentFunctions(events: events);
+        const string boundary = "size-boundary";
+        var body = MultipartBody(
+            boundary,
+            "large.bin",
+            new string('x', (int)BffMultipartParser.MaxUploadBytes + 1),
+            ("chronicle_id", "c1"));
+
+        var response = await functions.Upload(
+            Request(
+                "POST",
+                "/api/uploads",
+                Principal("Owner"),
+                body,
+                $"multipart/form-data; boundary={boundary}"),
+            CancellationToken.None);
+
+        Assert.Equal((HttpStatusCode)413, response.StatusCode);
+        Assert.Empty(events.Events);
+    }
+
+    [Fact]
     public async Task LegacyMemoryRoutesRecordListAndPreserveVisibilityAndScope()
     {
         var store = new InMemoryBffCosmosStore();
@@ -351,7 +403,7 @@ public sealed class BffAgentFunctionsTests
         var crud = new BffCrudService(
             store,
             new BffAuthorizationService(store),
-            new StubMemoryWriter(store));
+            new TestMemoryWriter(store));
         var functions = MemoryFunctions(crud);
         var owner = PrincipalWithScopes("owner-1", ["Owner"], ["h1"], ["c1"]);
 
@@ -378,6 +430,9 @@ public sealed class BffAgentFunctionsTests
         var missing = await functions.RecordMemory(
             Request("POST", "/api/memories/record", owner, """{"text":"missing"}"""),
             CancellationToken.None);
+        var malformed = await functions.RecordMemory(
+            Request("POST", "/api/memories/record", owner, "{not-json"),
+            CancellationToken.None);
 
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         var createdBody = await ReadJsonAsync(created);
@@ -391,13 +446,15 @@ public sealed class BffAgentFunctionsTests
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, wrongScope.StatusCode);
         Assert.Equal((HttpStatusCode)422, missing.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
     }
 
     [Fact]
     public async Task HealthAndReadyReturnOkPayloads()
     {
         var functions = new BffHealthFunctions(
-            new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")));
+            new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")),
+            new InMemoryBffCosmosStore());
 
         var health = await functions.Health(
             Request("GET", "/api/health", null),
@@ -408,6 +465,21 @@ public sealed class BffAgentFunctionsTests
 
         Assert.Equal("ok", (await ReadJsonAsync(health))["status"]?.Value<string>());
         Assert.Equal("ok", (await ReadJsonAsync(ready))["status"]?.Value<string>());
+    }
+
+    [Fact]
+    public async Task ReadyReturns503WhenDependencyIsNotConfigured()
+    {
+        var functions = new BffHealthFunctions(
+            new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")),
+            new InMemoryCosmosStore { IsConfigured = false });
+
+        var ready = await functions.Ready(
+            Request("GET", "/api/ready", null),
+            CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
+        Assert.Equal("unavailable", (await ReadJsonAsync(ready))["status"]?.Value<string>());
     }
 
     private static async Task<string> ReadBodyTextAsync(HttpResponseData response)

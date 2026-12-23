@@ -34,6 +34,21 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
 
     public bool IsConfigured => _client is not null;
 
+    public async Task<bool> IsReadyAsync(CancellationToken cancellationToken = default)
+    {
+        if (_client is null)
+            return false;
+        try
+        {
+            await _client.ReadAccountAsync().WaitAsync(cancellationToken);
+            return true;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
     public async Task<IReadOnlyList<JObject>> ListAsync(
         string entity,
         IReadOnlyDictionary<string, string> filters,

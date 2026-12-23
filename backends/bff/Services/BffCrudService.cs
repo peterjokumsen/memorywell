@@ -87,8 +87,12 @@ public sealed class BffCrudService
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
-        if (entityName == MemoriesEntity && method == "POST" && memoryWriter is not null)
-            return await CreateMemoryAsync(principal, body, decision.Role, cancellationToken);
+        if (entityName == MemoriesEntity && method == "POST")
+        {
+            if (memoryWriter is null)
+                return BffResult.Text(503, "Memory writer not configured");
+            return await CreateMemoryAsync(principal, body, decision.Role, memoryWriter, cancellationToken);
+        }
 
         var validation = ValidateRequiredFields(entity, body);
         if (validation is not null)
@@ -174,6 +178,7 @@ public sealed class BffCrudService
         AuthenticatedPrincipal principal,
         JObject? body,
         MemoryWellRole? role,
+        IMemoryWriter writer,
         CancellationToken cancellationToken)
     {
         body ??= new JObject();
@@ -199,7 +204,7 @@ public sealed class BffCrudService
             ?? ReadString(body, "aliasAtWriteTime")
             ?? "";
         var text = ReadString(body, "text") ?? ReadString(body, "body") ?? "";
-        var saved = await memoryWriter!.ProcessAsync(
+        var saved = await writer.ProcessAsync(
             new MemoryWriteRequest(
                 chronicleId,
                 contributorId,

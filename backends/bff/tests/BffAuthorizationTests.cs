@@ -80,7 +80,7 @@ public sealed class BffAuthorizationTests
             "chronicles",
             new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
             CancellationToken.None);
-        var service = new BffCrudService(store);
+        var service = new BffCrudService(store, new BffAuthorizationService(store), new TestMemoryWriter(store));
         var contributor = Principal("Full Contributor");
 
         var memory = await service.CollectionAsync(
@@ -157,7 +157,7 @@ public sealed class BffAuthorizationTests
             "chronicles",
             new JObject { ["id"] = "c2", ["householdId"] = "h1", ["name"] = "Other" },
             CancellationToken.None);
-        var service = new BffCrudService(store);
+        var service = new BffCrudService(store, new BffAuthorizationService(store), new TestMemoryWriter(store));
         var scopedOwner = new AuthenticatedPrincipal(
             "owner-1",
             "Nana",
@@ -190,6 +190,28 @@ public sealed class BffAuthorizationTests
         Assert.Equal(201, allowed.StatusCode);
         Assert.Equal(403, wrongChronicle.StatusCode);
         Assert.Equal(403, wrongChronicleRead.StatusCode);
+    }
+
+    [Fact]
+    public async Task MemoryCreateFailsClosedWithoutConfiguredWriter()
+    {
+        var store = new InMemoryBffCosmosStore();
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
+            CancellationToken.None);
+        var service = new BffCrudService(store, new BffAuthorizationService(store));
+
+        var result = await service.CollectionAsync(
+            Principal("Owner"),
+            "memories",
+            "POST",
+            new Dictionary<string, string>(),
+            new JObject { ["chronicleId"] = "c1", ["contributorId"] = "user-1", ["text"] = "No writer" },
+            CancellationToken.None);
+
+        Assert.Equal(503, result.StatusCode);
+        Assert.Empty(await store.ListAsync("memories", new Dictionary<string, string>(), CancellationToken.None));
     }
 
     [Fact]
@@ -243,7 +265,7 @@ public sealed class BffAuthorizationTests
             "chronicles",
             new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
             CancellationToken.None);
-        var service = new BffCrudService(store);
+        var service = new BffCrudService(store, new BffAuthorizationService(store), new TestMemoryWriter(store));
         var principal = new AuthenticatedPrincipal(
             "user-1",
             "Nana",
