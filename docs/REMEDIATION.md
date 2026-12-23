@@ -21,8 +21,8 @@ merge approval remain unchanged.
 
    `pr-watch` captures `headRefOid`, `headRefName`, `baseRefName`,
    `baseRefOid` and PR state, rejects closed PRs, waits a bounded time
-   (`--registration-grace`, default 120s) for the required checks to register
-   on the current head, and then runs the blocking
+   (`--registration-grace`, default 1800s, bounded by the watch timeout) for
+   the required checks to register on the current head, then runs the blocking
    `gh pr checks <pr> --watch --fail-fast` command. The default required checks
    are the aggregate `Required` check and `SonarCloud Code Analysis`
    (registered by the GitHub Actions and SonarCloud integrations); both must

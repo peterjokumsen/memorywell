@@ -19,7 +19,7 @@ go_version="$(go version)"
 [[ "$go_version" == *"go1.27"* ]] || { echo "Expected Go 1.27, got $go_version" >&2; exit 1; }
 mkdir -p "$tmp/go-smoke"
 printf 'package main\nfunc main() {}\n' > "$tmp/go-smoke/main.go"
-(cd "$tmp/go-smoke" && go build -o "$tmp/go-smoke/smoke" .)
+(cd "$tmp/go-smoke" && go mod init smoke >/dev/null && go build -o "$tmp/go-smoke/smoke" .)
 "$tmp/go-smoke/smoke"
 
 python3.11 --version
