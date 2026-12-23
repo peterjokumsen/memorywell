@@ -1,3 +1,13 @@
+## 0.1.22 (2026-12-23)
+
+### 🚀 Features
+
+- **ci:** add structured CI reports and non-distributed baseline ([#349](https://github.com/peterjokumsen/memorywell/pull/349), [#356](https://github.com/peterjokumsen/memorywell/pull/356))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.21 (2026-12-23)
 
 ### 🚀 Features
