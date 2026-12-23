@@ -44,7 +44,7 @@ public static class BffMultipartParser
             total += read;
             if (total > MaxUploadBytes)
                 return new BffUploadParseOutcome(null, true);
-            buffer.Write(chunk, 0, read);
+            await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
         }
         var form = ParseParts(buffer.ToArray(), Encoding.UTF8.GetBytes("--" + boundary));
         return new BffUploadParseOutcome(form, false);

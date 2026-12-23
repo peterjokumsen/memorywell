@@ -63,16 +63,12 @@ public sealed class BffCrudService
             return BffResult.Text(401, "Unauthorized");
 
         var entity = BffEntities.Get(entityName);
-        query.TryGetValue(HouseholdIdField, out var householdId);
-        query.TryGetValue(ChronicleIdField, out var chronicleId);
-        if (chronicleId is not null && !principal.CanAccessChronicle(chronicleId))
+        var (authorizationHousehold, forbidden) = await ResolveCollectionHouseholdAsync(
+            principal,
+            query,
+            cancellationToken);
+        if (forbidden)
             return BffResult.Text(403, "Forbidden");
-        var authorizationHousehold = householdId;
-        if (string.IsNullOrWhiteSpace(authorizationHousehold) && !string.IsNullOrWhiteSpace(chronicleId))
-        {
-            var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
-            authorizationHousehold = chronicle?[HouseholdIdField]?.Value<string>();
-        }
 
         if (method == "GET")
             return await GetCollectionAsync(principal, entity, query, authorizationHousehold, cancellationToken);
@@ -104,6 +100,21 @@ public sealed class BffCrudService
         var created = BuildCreatedDocument(entity, body);
         await store.UpsertAsync(entityName, created, cancellationToken);
         return BffResult.Json(201, created.ToString());
+    }
+
+    private async Task<(string? HouseholdId, bool Forbidden)> ResolveCollectionHouseholdAsync(
+        AuthenticatedPrincipal principal,
+        IReadOnlyDictionary<string, string> query,
+        CancellationToken cancellationToken)
+    {
+        query.TryGetValue(HouseholdIdField, out var householdId);
+        query.TryGetValue(ChronicleIdField, out var chronicleId);
+        if (chronicleId is not null && !principal.CanAccessChronicle(chronicleId))
+            return (null, true);
+        if (!string.IsNullOrWhiteSpace(householdId) || string.IsNullOrWhiteSpace(chronicleId))
+            return (householdId, false);
+        var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
+        return (chronicle?[HouseholdIdField]?.Value<string>(), false);
     }
 
     private async Task<BffResult> CreateInviteAsync(
