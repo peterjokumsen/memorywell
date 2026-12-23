@@ -214,14 +214,14 @@ func TestLongRunningDeploymentProgressionAndResourceUpdates(t *testing.T) {
 			if statusCalls >= 3 {
 				releaseProcess()
 			}
-			if statusCalls < 2 {
+			if statusCalls < 3 {
 				return az.Result{Stdout: "Running\n"}
 			}
 			return az.Result{Stdout: "Succeeded\n"}
 		}
 		return az.Result{}
 	}}
-	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, HeartbeatEvery: time.Millisecond, Timeout: time.Minute}
+	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, HeartbeatEvery: time.Nanosecond, Timeout: time.Minute}
 	dep.Start = func(context.Context, az.Command) (Process, error) {
 		return &fakeProcess{wait: func() error { <-release; return nil }}, nil
 	}
@@ -336,7 +336,7 @@ func TestDeploymentTransientStatusQueryErrorsPreserveResult(t *testing.T) {
 		}
 		return az.Result{}
 	}}
-	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, HeartbeatEvery: time.Millisecond, Timeout: time.Minute}
+	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, HeartbeatEvery: time.Nanosecond, Timeout: time.Minute}
 	dep.Start = func(context.Context, az.Command) (Process, error) {
 		return &fakeProcess{wait: func() error { <-release; return nil }}, nil
 	}

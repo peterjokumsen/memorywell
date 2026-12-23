@@ -81,14 +81,17 @@ CREATE TABLE IF NOT EXISTS documents (
 The seed mirrors the Cosmos memory into this table using a stable UUID derived
 from the Cosmos document ID. Embeddings are nullable in the seed row.
 
-The shared memory repository mirrors every memory upsert to PostgreSQL using
-the same deterministic UUID v5, persisting the 1536-dimensional embedding and
-metadata JSON containing `content`/`text`, `memory_id`, `chronicle_id`,
-`contributor_id`, `household_id`, `alias_at_write_time`, `date`, `topic`, and
-`milestone`. Upserts are idempotent so retrying a failed write is safe. The API
-uses `COSMOS_*`/`POSTGRES_CONNECTION_STRING` configuration; BFF and Functions
-read their existing identity-based Cosmos settings plus the Key Vault-referenced
-Postgres connection string.
+PostgreSQL mirroring is optional and disabled by default
+(`ENABLE_POSTGRES=false`). When enabled, the shared repository mirrors every
+memory upsert using the same deterministic UUID v5, persisting the
+1536-dimensional embedding and metadata JSON containing
+`content`/`text`, `memory_id`, `chronicle_id`, `contributor_id`,
+`household_id`, `alias_at_write_time`, `date`, `topic`, and `milestone`.
+Upserts are idempotent so retrying a failed write is safe. With
+`ENABLE_POSTGRES=true`, the API uses `COSMOS_*`/`POSTGRES_CONNECTION_STRING`
+configuration and BFF/Functions receive the Key Vault-referenced connection
+string; when disabled, those settings are omitted and apps fall back to the
+in-memory mirror while Cosmos remains canonical.
 
 ## Dependency inventory and reconciliation (#238 evaluation)
 
@@ -96,10 +99,13 @@ Every application memory read/write uses `MemoryRepository` in shared Core:
 Cosmos is the canonical store; `PostgresMemoryMirror` mirrors every upsert with
 a deterministic UUID v5 (`Uuid5.Create(memory.Id)`) and metadata containing
 `memory_id`, `chronicle_id`, `contributor_id`, `household_id`, aliases, text/
-body, topic, milestone and date. API, BFF and Functions configure the mirror
-through the Key Vault `POSTGRES_CONNECTION_STRING` secret; the Go CLI seed
-creates the `vector` extension/table and mirrors one fixture row; `verify-seed`
-checks the Postgres schema and mirrored row. `Agents/Rag.cs` still contains a
+body, topic, milestone and date. When `ENABLE_POSTGRES=true`, API, BFF and
+Functions configure the mirror through the Key Vault
+`POSTGRES_CONNECTION_STRING` secret; the Go CLI seed creates the `vector`
+extension/table and mirrors one fixture row, and `verify-seed` checks the
+Postgres schema and mirrored row. With the default `ENABLE_POSTGRES=false`, the
+secret/settings are not provisioned and the mirror fallback is in-memory; the
+seed commands require `ENABLE_POSTGRES=true` and a provisioned server. `Agents/Rag.cs` still contains a
 pgvector connection overload for parity, while Cosmos-scoped retrieval is being
 evaluated (`CosmosVectorQuery`/`CosmosMemoryStore.SearchAsync` filters
 chronicle partition, household, contributor, `isDeleted` and embedding before

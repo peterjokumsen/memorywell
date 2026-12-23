@@ -159,6 +159,10 @@ func verifyKeyVault(ctx context.Context, opts Options) (skip bool, fail bool) {
 }
 
 func verifyPostgres(ctx context.Context, opts Options) (skip bool, fail bool) {
+	if !opts.Config.EnablePostgres {
+		opts.Log.Info("PostgreSQL backup: skipped (ENABLE_POSTGRES=false).")
+		return true, false
+	}
 	show := opts.Az.Capture(ctx, az.AZ("postgres", "flexible-server", "show",
 		flagName, opts.Config.PostgresServerName(), flagResourceGroup, opts.Config.RGName), false)
 	if show.ExitCode != 0 {

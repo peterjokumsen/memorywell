@@ -94,6 +94,10 @@ structured provisioning view instead of raw diagnostic streams:
   outputs, and the log location. Failure prints the failed phase and operation,
   structured Azure code/message and details, next step, safe investigation
   commands, the non-zero exit code, and the resolved log path.
+- PostgreSQL provisioning is opt-in with `ENABLE_POSTGRES=true` (default
+  `false`); when disabled, the resolve-client-IP operation is skipped with the
+  Postgres-disabled reason, no Postgres/DSN-secret resource is managed, and
+  Functions/BFF omit `POSTGRES_CONNECTION_STRING`.
 - Requested action (`Action: create (requested)`), observed existing resource
   state (`existing state: ...`), and actual deployment outcomes (phase state
   and Azure provisioning state) are labelled distinctly.

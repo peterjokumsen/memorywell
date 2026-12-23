@@ -325,7 +325,7 @@ func TestClearCacheCommand(t *testing.T) {
 func TestGenerateEnvCommand(t *testing.T) {
 	rc, _, _ := newRunContext(t)
 	example := "BASE_NAME=memwell\nENVIRONMENT=dev\nLOCATION=westeurope\n" +
-		"SUBSCRIPTION_ID=\nPOSTGRES_ADMIN_PASSWORD=\nDEVELOPER_OBJECT_ID=\n"
+		"SUBSCRIPTION_ID=\nENABLE_POSTGRES=false\nPOSTGRES_ADMIN_PASSWORD=\nDEVELOPER_OBJECT_ID=\n"
 	if err := os.WriteFile(filepath.Join(rc.Config.Root, ".env.example"), []byte(example), 0o644); err != nil {
 		t.Fatal(err)
 	}

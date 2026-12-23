@@ -219,7 +219,7 @@ func provisionFoundationWork(
 func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-databases")
-	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","))
+	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","), fmt.Sprintf("enablePostgres=%t", opts.Config.EnablePostgres))
 	opts.beginPhase(phaseDatabases, "")
 	opts.declareOperation(phaseDatabases, "", opPrepare, "Validate database prerequisites")
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:databases", fingerprint) &&
@@ -264,26 +264,47 @@ func provisionDatabasesWork(ctx context.Context, opts Options, fingerprint strin
 		opts.failOperation(phaseDatabases, "", opPrepare, "invalid Cosmos configuration")
 		return 1
 	}
+	if cfg.EnablePostgres && strings.TrimSpace(cfg.PostgresAdminPassword) == "" {
+		opts.Log.Error("POSTGRES_ADMIN_PASSWORD is required when ENABLE_POSTGRES=true.")
+		opts.failOperation(phaseDatabases, "", opPrepare, "missing Postgres admin password")
+		return 1
+	}
 	opts.runAzAccountSet(ctx)
 	opts.succeedOperation(phaseDatabases, "", opPrepare, "configuration valid")
 
-	opts.startOperation(phaseDatabases, "", opResolveClientIP, "Resolve client IP")
-	clientIP := opts.curlClientIP(ctx)
-	if clientIP == "" {
-		opts.warnOperation(phaseDatabases, "", opResolveClientIP, "client IP unavailable; Postgres firewall rule will be empty")
+	opts.declareOperation(phaseDatabases, "", opResolveClientIP, "Resolve client IP")
+	clientIP := ""
+	postgresPrivate := opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false) &&
+		strings.TrimSpace(outputs.GetString(paramPrivateEndpointsSubnetID)) != "" &&
+		strings.TrimSpace(outputs.GetString(paramPostgresPrivateDnsZoneID)) != ""
+	if !cfg.EnablePostgres {
+		opts.skipOperation(phaseDatabases, "", opResolveClientIP, "Postgres disabled")
 	} else {
-		opts.succeedOperation(phaseDatabases, "", opResolveClientIP, "client IP resolved")
+		opts.startOperation(phaseDatabases, "", opResolveClientIP, "Resolve client IP")
+		clientIP = opts.curlClientIP(ctx)
+		if clientIP == "" {
+			if postgresPrivate {
+				opts.warnOperation(phaseDatabases, "", opResolveClientIP, "client IP unavailable; private endpoint does not need a firewall rule")
+			} else {
+				opts.failOperation(phaseDatabases, "", opResolveClientIP, "client IP unavailable for Postgres firewall rule")
+				opts.Log.Error("Could not determine a public client IP for Postgres; set CLIENT_IP, enable the Postgres private endpoint, or leave ENABLE_POSTGRES=false.")
+				return 1
+			}
+		} else {
+			opts.succeedOperation(phaseDatabases, "", opResolveClientIP, "client IP resolved")
+		}
 	}
 
 	opts.startOperation(phaseDatabases, "", opDeploy, "Deploy databases.bicep")
 	rc := opts.withDeploymentProgress(phaseDatabases, opDeploy, func() int {
-		return opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "databases.bicep",
+		return opts.runDatabasesDeployment(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "databases.bicep",
 			"keyVaultName="+cfg.VaultName,
 			"cosmosAccountName="+cfg.CosmosAccountName,
 			paramCosmosDatabase+cfg.CosmosDatabase,
 			"cosmosMode="+cfg.CosmosMode,
 			fmt.Sprintf("enableFreeTier=%t", cfg.CosmosFreeTier),
 			fmt.Sprintf("cosmosSharedThroughput=%d", cfg.CosmosSharedThroughput),
+			fmt.Sprintf("enablePostgres=%t", cfg.EnablePostgres),
 			"postgresKeyName="+opts.postgresKeyName(),
 			"postgresClientIp="+clientIP,
 			"postgresAdministratorPassword="+cfg.PostgresAdminPassword,
@@ -331,6 +352,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	fingerprint := opts.infraFingerprint(
 		strings.Join(MessagingQueues, ","),
 		outputs.GetString(outputEventGridDomainEndpoint),
+		fmt.Sprintf("enablePostgres=%t", opts.Config.EnablePostgres),
 	)
 	opts.beginPhase(phaseFunctions, "")
 	opts.declareOperation(phaseFunctions, "", opPrepare, "Prepare functions deployment")
@@ -433,6 +455,7 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 			"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
 			"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
 			"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
+			fmt.Sprintf("enablePostgres=%t", cfg.EnablePostgres),
 			"postgresConnKey="+opts.postgresKeyName(),
 			"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
 			"coreFunctionsSubnetId="+outputs.GetString(paramCoreFunctionsSubnetID),
@@ -461,6 +484,44 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 		opts.recordSuccess("env:functions", fingerprint)
 	}
 	return 0
+}
+
+func (o *Options) runDatabasesDeployment(ctx context.Context, rgName, depName string, args ...string) int {
+	const maxAttempts = 3
+	reporter, hasReporter := o.Sub.Progress.(*viewDeploymentReporter)
+	if hasReporter {
+		reporter.deferFailure = true
+		defer func() { reporter.deferFailure = false }()
+	}
+	for attempt := 1; ; attempt++ {
+		rc := o.Sub.Run(ctx, rgName, depName, args...)
+		if rc == 0 {
+			if hasReporter {
+				reporter.pendingFailure = nil
+			}
+			return 0
+		}
+		if attempt >= maxAttempts || !isBusyDatabaseFailure(o.Sub.LastOutput) {
+			if hasReporter {
+				reporter.flushDeferredFailure()
+			}
+			return rc
+		}
+		delay := time.Duration(attempt) * 10 * time.Second
+		o.Log.Warn(fmt.Sprintf(
+			"Databases deployment hit a transient PostgreSQL busy failure (attempt %d/%d); retrying in %s...",
+			attempt, maxAttempts, delay,
+		))
+		if o.Sleep != nil {
+			o.Sleep(delay)
+		}
+	}
+}
+
+func isBusyDatabaseFailure(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "serverisbusy") ||
+		strings.Contains(lower, "busy processing another operation")
 }
 
 func validateMessagingQueueRouting(queueCSV string) []string {

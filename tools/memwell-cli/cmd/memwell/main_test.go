@@ -68,7 +68,7 @@ func TestRunExportsDerivedEnv(t *testing.T) {
 		"BASE_NAME", "ENVIRONMENT", "LOCATION", "SUBSCRIPTION_ID", "RG_NAME",
 		"SHARED_RG_NAME", "VAULT_NAME", "COSMOS_ACCOUNT_NAME",
 		"COSMOS_DATABASE", "COSMOS_ENDPOINT", "COSMOS_MODE", "FUNCTION_APP_NAME",
-		"POSTGRES_CONNECTION_STRING_KEY",
+		"ENABLE_POSTGRES", "POSTGRES_CONNECTION_STRING_KEY",
 	}
 	for _, key := range keys {
 		old, existed := os.LookupEnv(key)
@@ -96,5 +96,8 @@ func TestRunExportsDerivedEnv(t *testing.T) {
 	}
 	if got := os.Getenv("LOCATION"); got != "westeurope" {
 		t.Fatalf("LOCATION = %q, want westeurope", got)
+	}
+	if got := os.Getenv("ENABLE_POSTGRES"); got != "false" {
+		t.Fatalf("ENABLE_POSTGRES = %q, want false", got)
 	}
 }

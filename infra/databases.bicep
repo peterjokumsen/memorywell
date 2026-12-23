@@ -10,10 +10,10 @@ param resourceGroupName string
 param keyVaultName string
 param cosmosAccountName string
 param cosmosDatabase string
-param postgresKeyName string
-param postgresClientIp string
+param postgresKeyName string = 'postgres'
+param postgresClientIp string = ''
 @secure()
-param postgresAdministratorPassword string
+param postgresAdministratorPassword string = ''
 param developerPrincipalObjectId string = ''
 @allowed(['serverless', 'provisioned'])
 param cosmosMode string = 'serverless'
@@ -32,6 +32,7 @@ param cosmosPrivateDnsZoneId string = ''
 param postgresPrivateDnsZoneId string = ''
 param keyVaultPrivateDnsZoneId string = ''
 param disableCosmosPublicNetworkAccess bool = true
+param enablePostgres bool = false
 param enablePostgresPrivateEndpoint bool = false
 param enableKeyVaultPrivateEndpoint bool = false
 
@@ -88,35 +89,30 @@ module cosmos './modules/cosmos.bicep' = {
   }
 }
 
-module postgres './modules/postgres.bicep' = {
-  name: '${deployment().name}-postgres'
+module postgresStack './modules/postgres-stack.bicep' = if (enablePostgres) {
+  name: '${deployment().name}-postgres-stack'
   scope: rg
   params: {
     inputs: inputs
+    postgresKeyName: postgresKeyName
     administratorPassword: postgresAdministratorPassword
-    administratorLogin: 'memwelladmin'
     backupRetentionDays: postgresBackupRetentionDays
     privateEndpointsSubnetId: privateEndpointsSubnetId
     postgresPrivateDnsZoneId: postgresPrivateDnsZoneId
     enablePrivateEndpoint: enablePostgresPrivateEndpoint
   }
-}
-
-module postgresConn './modules/secret.bicep' = {
-  name: '${deployment().name}-postgres-conn'
-  scope: rg
-  params: { inputs: inputs, secretName: postgresKeyName, secretValue: postgres.outputs.connectionString }
+  dependsOn: [keyVault]
 }
 
 output keyVaultUri string = keyVault.outputs.keyVaultUri
 output cosmosAccountEndpoint string = cosmos.outputs.accountEndpoint
 output cosmosDatabaseName string = cosmos.outputs.databaseName
-output postgresServerName string = postgres.outputs.serverName
+output postgresServerName string = enablePostgres ? postgresStack!.outputs.serverName : ''
 output cosmosMode string = cosmos.outputs.mode
 output cosmosFreeTierEnabled bool = cosmos.outputs.freeTierEnabled
 output cosmosSharedThroughput int = cosmos.outputs.sharedThroughput
 output cosmosBackupPolicyType string = cosmos.outputs.backupPolicyType
 output cosmosContinuousBackupTier string = cosmos.outputs.continuousBackupTier
 output cosmosPublicNetworkAccess string = cosmos.outputs.publicNetworkAccess
-output postgresPublicNetworkAccess string = postgres.outputs.publicNetworkAccess
+output postgresPublicNetworkAccess string = enablePostgres ? postgresStack!.outputs.publicNetworkAccess : 'Disabled'
 output keyVaultPublicNetworkAccess string = keyVault.outputs.publicNetworkAccess

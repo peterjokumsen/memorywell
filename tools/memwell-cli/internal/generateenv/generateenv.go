@@ -20,7 +20,7 @@ import (
 // RequiredKeys must exist in .env.example.
 var RequiredKeys = []string{
 	"BASE_NAME", "ENVIRONMENT", "LOCATION", "SUBSCRIPTION_ID",
-	"POSTGRES_ADMIN_PASSWORD", "DEVELOPER_OBJECT_ID",
+	"ENABLE_POSTGRES", "POSTGRES_ADMIN_PASSWORD", "DEVELOPER_OBJECT_ID",
 }
 
 var baseNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)

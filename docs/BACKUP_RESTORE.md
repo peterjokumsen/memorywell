@@ -80,8 +80,9 @@ test data) and record evidence.
 
 1. **Capture source state:** record resource IDs, deployment outputs, Cosmos
    database/container names and partition keys, configured backup policy/tier,
-   Postgres retention, storage versioning/soft-delete, and current `memwell
-seed` / `memwell verify-seed` counts/hashes.
+   optional Postgres retention (skipped when `ENABLE_POSTGRES=false`), storage
+   versioning/soft-delete, and current `memwell seed` / `memwell verify-seed`
+   counts/hashes (seed commands require `ENABLE_POSTGRES=true`).
 2. **Cosmos restore:** restore a continuous backup point (or periodic backup
    export/import) into a new isolated account/database following Azure's
    restore procedure for the account mode. Verify `disableLocalAuth` and

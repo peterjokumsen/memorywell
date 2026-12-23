@@ -611,6 +611,110 @@ func TestProvisionEnvFullFlowPublishes(t *testing.T) {
 	}
 }
 
+func TestProvisionDatabasesPostgresDisabledByDefaultAndSkipsClientIP(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.EnablePostgres = false
+	opts.Config.PostgresAdminPassword = ""
+	if code := ProvisionDatabases(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d, want 1", len(rec.deployments))
+	}
+	args := strings.Join(rec.deployments[0].Args, " ")
+	if !strings.Contains(args, "enablePostgres=false") {
+		t.Fatalf("deployment args missing enablePostgres=false: %s", args)
+	}
+	for _, cmd := range opts.Az.(*az.Fake).Captured() {
+		if cmd.Name == "curl" {
+			t.Fatalf("Postgres client IP lookup ran while disabled: %s", cmd.String())
+		}
+	}
+	out := buf.String()
+	if strings.Contains(out, "Client IP") {
+		t.Fatalf("disabled phase should report skipped client IP operation:\n%s", out)
+	}
+}
+
+func TestProvisionDatabasesPostgresEnabledRequiresPassword(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.EnablePostgres = true
+	opts.Config.PostgresAdminPassword = ""
+	if code := ProvisionDatabases(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want none", len(rec.deployments))
+	}
+	if !strings.Contains(buf.String(), "POSTGRES_ADMIN_PASSWORD is required when ENABLE_POSTGRES=true") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionDatabasesPostgresEnabledPassesFlagAndClientIP(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.EnablePostgres = true
+	opts.Config.PostgresAdminPassword = "secret"
+	t.Setenv("CLIENT_IP", "9.9.9.9")
+	if code := ProvisionDatabases(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d, want 1", len(rec.deployments))
+	}
+	args := strings.Join(rec.deployments[0].Args, " ")
+	for _, want := range []string{"enablePostgres=true", "postgresClientIp=9.9.9.9"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("deployment args missing %q: %s", want, args)
+		}
+	}
+}
+
+func TestProvisionDatabasesEnabledFailsWithoutClientIPForPublicServer(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.EnablePostgres = true
+	opts.Config.PostgresAdminPassword = "secret"
+	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if cmd.Name == "curl" {
+			return az.Result{Stdout: "not-an-ip\n"}
+		}
+		return provisioningHandler(cmd)
+	}}
+	if code := ProvisionDatabases(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if len(rec.deployments) != 0 {
+		t.Fatalf("deployments = %d, want none", len(rec.deployments))
+	}
+	if !strings.Contains(buf.String(), "Could not determine a public client IP for Postgres") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestProvisionDatabasesRetriesServerIsBusy(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	opts.Config.EnablePostgres = true
+	opts.Config.PostgresAdminPassword = "secret"
+	t.Setenv("CLIENT_IP", "9.9.9.9")
+	attempts := 0
+	var sleeps []time.Duration
+	opts.Sleep = func(delay time.Duration) { sleeps = append(sleeps, delay) }
+	opts.Sub.Start = func(_ context.Context, cmd az.Command) (deploy.Process, error) {
+		attempts++
+		if attempts == 1 {
+			return &fakeProcess{exitCode: 1, stderr: `ERROR: {"code":"ServerIsBusy","message":"Cannot complete operation while server 'pg-mw-dev' is busy processing another operation."}`}, nil
+		}
+		result := provisioningHandler(cmd)
+		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
+	}
+	if code := ProvisionDatabases(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if attempts != 2 || len(sleeps) != 1 || !strings.Contains(buf.String(), "transient PostgreSQL busy failure") {
+		t.Fatalf("attempts=%d sleeps=%v output=%s", attempts, sleeps, buf.String())
+	}
+}
+
 func TestProvisionFunctionsCacheHitStillPublishes(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
 	publisher := &stubPublisher{}
@@ -621,7 +725,7 @@ func TestProvisionFunctionsCacheHitStillPublishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := map[string]cache.Entry{}
-	cache.Record(entries, "env:functions", opts.infraFingerprint(strings.Join(MessagingQueues, ","), "ep"), "")
+	cache.Record(entries, "env:functions", opts.infraFingerprint(strings.Join(MessagingQueues, ","), "ep", "enablePostgres=false"), "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
 		t.Fatal(err)
 	}
@@ -651,9 +755,9 @@ func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 		fp   string
 	}{
 		{"env:foundation", cache.InfraFingerprint(opts.Config.Root, queues, "enablePostgres=false", "enablePostgresPrivateEndpoint=false", "enableKeyVaultPrivateEndpoint=false")},
-		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues)},
+		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues, "enablePostgres=false")},
 		{"env:eventgrid", cache.InfraFingerprint(opts.Config.Root, queues, queues)},
-		{"env:functions", cache.InfraFingerprint(opts.Config.Root, queues, "out-1")},
+		{"env:functions", cache.InfraFingerprint(opts.Config.Root, queues, "out-1", "enablePostgres=false")},
 	} {
 		cache.Record(entries, unit.name, unit.fp, "")
 	}
@@ -785,7 +889,7 @@ func TestProvisionFunctionsCacheHitWithoutMatchingDeploymentRedeploys(t *testing
 		result := provisioningHandler(cmd)
 		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
 	}
-	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "")
+	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "", "enablePostgres=false")
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "env:functions", fp, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {

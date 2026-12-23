@@ -271,20 +271,19 @@ func (p *fakeProcess) Output() (string, string) { return p.stdout, p.stderr }
 func TestRunWithProcess(t *testing.T) {
 	logger, buf := newLogger()
 	fake := &az.Fake{Handler: func(az.Command) az.Result { return az.Result{Stdout: "Succeeded\n"} }}
-	ticks := make(chan time.Time, 1)
+	ticks := make(chan time.Time)
 	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, Sleep: noSleep, PollTicks: ticks}
 	release := make(chan struct{})
 	dep.Start = func(context.Context, az.Command) (Process, error) {
-		ticks <- time.Now()
+		go func() {
+			ticks <- time.Now()
+			close(release)
+		}()
 		return &fakeProcess{
 			wait:   func() error { <-release; return nil },
 			stdout: "out", stderr: "err",
 		}, nil
 	}
-	go func() {
-		time.Sleep(5 * time.Millisecond)
-		close(release)
-	}()
 	if code := dep.Run(context.Background(), "rg-x", "dep", "create"); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
@@ -326,17 +325,16 @@ func TestRunStartError(t *testing.T) {
 func TestRunWhatIfHeartbeat(t *testing.T) {
 	logger, buf := newLogger()
 	fake := &az.Fake{}
-	ticks := make(chan time.Time, 1)
+	ticks := make(chan time.Time)
 	dep := &Deployment{Az: fake, Log: logger, PollEvery: time.Millisecond, Sleep: noSleep, PollTicks: ticks}
 	release := make(chan struct{})
 	dep.Start = func(context.Context, az.Command) (Process, error) {
-		ticks <- time.Now()
+		go func() {
+			ticks <- time.Now()
+			close(release)
+		}()
 		return &fakeProcess{wait: func() error { <-release; return nil }}, nil
 	}
-	go func() {
-		time.Sleep(5 * time.Millisecond)
-		close(release)
-	}()
 	if code := dep.Run(context.Background(), "rg-x", "dep", "what-if"); code != 0 {
 		t.Fatalf("code = %d", code)
 	}

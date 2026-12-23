@@ -13,6 +13,7 @@ param appInsightsConnectionString string = ''
 param corsAllowedOrigins string = ''
 param keyVaultUri string
 param postgresConnKey string
+param enablePostgres bool = false
 param eventGridDomainEndpoint string = ''
 param functionsSubnetId string = ''
 
@@ -38,11 +39,16 @@ var baseAppSettings = [
   { name: 'Logging__LogLevel__MemoryWell', value: 'Information' }
   { name: 'EVENT_GRID_DOMAIN_ENDPOINT', value: eventGridDomainEndpoint }
   { name: 'CORS_ALLOWED_ORIGINS', value: corsAllowedOrigins }
-  {
-    name: 'POSTGRES_CONNECTION_STRING'
-    value: '@Microsoft.KeyVault(SecretUri=${keyVaultUri}secrets/${postgresConnKey})'
-  }
 ]
+
+var postgresAppSettings = enablePostgres
+  ? [
+      {
+        name: 'POSTGRES_CONNECTION_STRING'
+        value: '@Microsoft.KeyVault(SecretUri=${keyVaultUri}secrets/${postgresConnKey})'
+      }
+    ]
+  : []
 
 var appInsightsAppSettings = empty(appInsightsConnectionString)
   ? []
@@ -99,7 +105,7 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
     siteConfig: {
       minTlsVersion: '1.2'
       publicNetworkAccess: 'Enabled'
-      appSettings: concat(baseAppSettings, appInsightsAppSettings)
+      appSettings: concat(baseAppSettings, postgresAppSettings, appInsightsAppSettings)
     }
     functionAppConfig: {
       runtime: {

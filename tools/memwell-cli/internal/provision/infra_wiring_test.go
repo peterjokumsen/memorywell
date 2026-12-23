@@ -112,6 +112,57 @@ func TestEventGridUsesDirectManagedIdentityStorageQueues(t *testing.T) {
 	}
 }
 
+func TestOptionalPostgresWiringDefaultsOff(t *testing.T) {
+	databases := readRepoFile(t, "infra/databases.bicep")
+	for _, want := range []string{
+		"param enablePostgres bool = false",
+		"param postgresKeyName string = 'postgres'",
+		"param postgresClientIp string = ''",
+		"param postgresAdministratorPassword string = ''",
+		"module postgresStack './modules/postgres-stack.bicep' = if (enablePostgres)",
+		"enablePostgres ? postgresStack!.outputs.serverName : ''",
+		"enablePostgres ? postgresStack!.outputs.publicNetworkAccess : 'Disabled'",
+	} {
+		if !strings.Contains(databases, want) {
+			t.Errorf("databases.bicep missing %s", want)
+		}
+	}
+	stack := readRepoFile(t, "infra/modules/postgres-stack.bicep")
+	for _, want := range []string{
+		"module server './postgres.bicep'",
+		"module dsn './secret.bicep'",
+		"secretValue: server.outputs.connectionString",
+	} {
+		if !strings.Contains(stack, want) {
+			t.Errorf("postgres-stack.bicep missing %s", want)
+		}
+	}
+	postgres := readRepoFile(t, "infra/modules/postgres.bicep")
+	for _, want := range []string{
+		"if (!usePrivateEndpoint && !empty(inputs.global.postgresClientIp))",
+		"dependsOn: [azureExtensions]",
+	} {
+		if !strings.Contains(postgres, want) {
+			t.Errorf("postgres.bicep missing %s", want)
+		}
+	}
+	for _, file := range []string{
+		"infra/functions.bicep",
+		"infra/modules/functions.bicep",
+		"infra/modules/bff-function.bicep",
+	} {
+		if !strings.Contains(readRepoFile(t, file), "enablePostgres bool = false") {
+			t.Errorf("%s must accept enablePostgres with default false", file)
+		}
+	}
+	for _, file := range []string{"infra/modules/functions.bicep", "infra/modules/bff-function.bicep"} {
+		text := readRepoFile(t, file)
+		if !strings.Contains(text, "postgresAppSettings") || !strings.Contains(text, "concat(baseAppSettings, postgresAppSettings, appInsightsAppSettings)") {
+			t.Errorf("%s must make POSTGRES_CONNECTION_STRING conditional on enablePostgres", file)
+		}
+	}
+}
+
 func TestFunctionsAndProvisioningHaveNoWebhookOrServiceBusDefault(t *testing.T) {
 	for _, relative := range []string{"infra/functions.bicep", "infra/eventgrid.bicep", "infra/modules/functions.bicep"} {
 		content := readRepoFile(t, relative)

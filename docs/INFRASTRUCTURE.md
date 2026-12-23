@@ -9,7 +9,7 @@ Azure resource definitions live in the subscription-scoped Bicep files under
 - `infra/shared.bicep` — shared resource group and Azure Container Registry
 - `infra/foundation.bicep` — environment identity, VNet/subnets/private DNS,
   storage, and monitoring foundation
-- `infra/databases.bicep` — Key Vault, Cosmos DB, and PostgreSQL
+- `infra/databases.bicep` — Key Vault, Cosmos DB, and optional PostgreSQL
 - `infra/functions.bicep` — background Workers, web BFF and Static Web App (keyless Flex Consumption + SWA Standard)
 - `infra/eventgrid.bicep` — Event Grid Basic domain, direct Storage Queue subscriptions, DLQ/poison alerts
 
@@ -46,8 +46,9 @@ Private DNS zones are created only for enabled private endpoints:
 - Cosmos DB gets a private endpoint (`Sql` group) by default and its
   `publicNetworkAccess` is disabled when the private endpoint is configured
   (`DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS`, default `true`).
-- PostgreSQL and Key Vault private endpoints are implemented with the same
-  reusable `infra/modules/private-endpoint.bicep` module but are opt-in
+- PostgreSQL (when `ENABLE_POSTGRES=true`) and Key Vault private endpoints are
+  implemented with the same reusable `infra/modules/private-endpoint.bicep`
+  module but are opt-in
   (`ENABLE_POSTGRES_PRIVATE_ENDPOINT`, `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
   default `false`) so existing public firewall/managed-identity paths and cost
   stay controlled until an owner approves the extra endpoints. PostgreSQL DNS
@@ -83,9 +84,11 @@ validation checks.
    resource naming and loads this file.
 2. Run `./tools/shims/provision all` for the shared and environment resources.
    Foundation outputs include the VNet/subnet and private DNS zone IDs, the
-   StorageV2 account and the Storage Queue route names. The environment-only
-   entry point is `./tools/shims/provision env` when shared resources already
-   exist.
+   StorageV2 account and the Storage Queue route names. PostgreSQL is optional
+   and disabled by default; set `ENABLE_POSTGRES=true` and
+   `POSTGRES_ADMIN_PASSWORD` before provisioning when the mirror is required.
+   The environment-only entry point is `./tools/shims/provision env` when
+   shared resources already exist.
 3. Use `--action what-if` to preview Bicep deployments without publishing code
    or container images. Dependent environment templates use
    `.provision-outputs.json`, so a full what-if cascade requires outputs from a
@@ -211,7 +214,10 @@ status.
   `rg-<base>-shared` are not deleted by template omission and remain until
   owner-approved retirement; see [`HOSTING.md`](HOSTING.md) and ADR 0006.
   The shared resource group, budget alerts and other safeguards remain.
-- Postgres Flexible Server (B1ms) is retained for the built-in pooler. New
+- PostgreSQL Flexible Server (B1ms) is optional via `ENABLE_POSTGRES=true`
+  (default `false`); when disabled, no server/DSN secret is managed and apps
+  omit `POSTGRES_CONNECTION_STRING` and use the in-memory mirror fallback.
+  Existing servers are left untouched unless explicitly torn down. New
   defaults provision no Service Bus namespace (direct Event Grid → Storage
   Queue delivery replaces the Standard base fee); existing live namespaces are
   retained until owner-approved drain/reconciliation. Storage remains

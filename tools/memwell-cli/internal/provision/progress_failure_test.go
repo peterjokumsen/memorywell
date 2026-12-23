@@ -105,7 +105,7 @@ func TestProvisionEnvProgressHierarchyAndCacheHitSkip(t *testing.T) {
 
 	// Cache-hit functions, normal foundation/databases.
 	entries := map[string]cache.Entry{}
-	fp := opts.infraFingerprint(strings.Join(MessagingQueues, ","), "out-1")
+	fp := opts.infraFingerprint(strings.Join(MessagingQueues, ","), "out-1", "enablePostgres=false")
 	cache.Record(entries, "env:functions", fp, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
 		t.Fatal(err)

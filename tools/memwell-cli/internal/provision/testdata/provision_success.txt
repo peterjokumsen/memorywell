@@ -22,8 +22,7 @@ MemoryWell provisioning - environment
 [running] Provisioning databases
   [running] Validate database prerequisites
   [succeeded] Validate database prerequisites — configuration valid (0s)
-  [running] Resolve client IP
-  [succeeded] Resolve client IP — client IP resolved (0s)
+  [skipped] Resolve client IP — Postgres disabled (0s)
   [running] Deploy databases.bicep
     Preparing/validating template databases.bicep
     Submitting deployment request

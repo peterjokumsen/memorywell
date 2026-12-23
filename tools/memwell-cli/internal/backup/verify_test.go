@@ -17,7 +17,7 @@ func newOptions(t *testing.T, handler func(az.Command) az.Result) (Options, *byt
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
 	root := t.TempDir()
 	cfg := config.FromEnv(root, map[string]string{
-		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub",
+		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub", "ENABLE_POSTGRES": "true",
 	})
 	return Options{Config: cfg, Log: logger, Az: &az.Fake{Handler: handler}}, buf
 }
@@ -47,6 +47,18 @@ func healthyHandler(cmd az.Command) az.Result {
 		return az.Result{Stdout: `{"versioning":true,"delete":{"enabled":true,"days":30},"containerDelete":{"enabled":true,"days":30}}`}
 	}
 	return az.Result{}
+}
+
+func TestRunVerifySkipsDisabledPostgres(t *testing.T) {
+	opts, buf := newOptions(t, healthyHandler)
+	opts.Config.EnablePostgres = false
+	writeStorageOutputs(t, opts)
+	if code := RunVerify(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if !strings.Contains(buf.String(), "PostgreSQL backup: skipped (ENABLE_POSTGRES=false).") {
+		t.Fatalf("output = %q", buf.String())
+	}
 }
 
 func TestRunVerifyPasses(t *testing.T) {
