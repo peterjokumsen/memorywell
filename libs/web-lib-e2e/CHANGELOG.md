@@ -1,3 +1,17 @@
+## 0.1.6 (2026-12-23)
+
+### 🚀 Features
+
+- **invites:** implement secure invite claim flow ([#335](https://github.com/peterjokumsen/memorywell/pull/335), [#110](https://github.com/peterjokumsen/memorywell/issues/110))
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-domain to 0.1.5
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.5 (2026-12-22)
 
 ### 🚀 Features
