@@ -17,6 +17,8 @@ public sealed class BffCrudService
     private const string InvitesEntity = "invites";
     private const string IsPrivateField = "isPrivate";
     private const string IsPrivateSnakeField = "is_private";
+    private const string ExpiresAtField = "expiresAt";
+    private const string DisplayAliasField = "displayAlias";
     private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, ContributorIdField];
     private static readonly HashSet<string> InviteProfiles = new(StringComparer.Ordinal)
     {
@@ -113,8 +115,8 @@ public sealed class BffCrudService
         if (role is null)
             return BffResult.Text(400, "Invalid role");
 
-        var expiresRaw = body["expiresAt"]?.Type == JTokenType.String
-            ? body["expiresAt"]!.Value<string>()
+        var expiresRaw = body[ExpiresAtField]?.Type == JTokenType.String
+            ? body[ExpiresAtField]!.Value<string>()
             : null;
         if (!InviteToken.TryResolveExpiry(expiresRaw, DateTimeOffset.UtcNow, out _, out var expiresAt))
             return BffResult.Text(400, "Invalid expiresAt");
@@ -126,11 +128,11 @@ public sealed class BffCrudService
             [HouseholdIdField] = body[HouseholdIdField]?.DeepClone(),
             ["status"] = "pending",
             ["role"] = role.Value.ToDisplayName(),
-            ["expiresAt"] = expiresAt,
+            [ExpiresAtField] = expiresAt,
             ["createdBy"] = principal.UserId,
         };
         foreach (var pair in body.Properties().Where(pair =>
-            pair.Name is not ("id" or CreatedAtField or HouseholdIdField or "status" or "role" or "expiresAt" or "createdBy")
+            pair.Name is not ("id" or CreatedAtField or HouseholdIdField or "status" or "role" or ExpiresAtField or "createdBy")
             && !InviteProfiles.Contains(pair.Name)))
         {
             created[pair.Name] = pair.Value?.DeepClone();
@@ -140,13 +142,13 @@ public sealed class BffCrudService
             created["canonicalRelation"] =
                 created["canonicalRelation"]!.Value<string>()?.Trim() ?? "";
         }
-        if (created["displayAlias"]?.Type == JTokenType.String)
+        if (created[DisplayAliasField]?.Type == JTokenType.String)
         {
-            var displayAlias = created["displayAlias"]!.Value<string>()?.Trim();
+            var displayAlias = created[DisplayAliasField]!.Value<string>()?.Trim();
             if (string.IsNullOrWhiteSpace(displayAlias))
-                created.Remove("displayAlias");
+                created.Remove(DisplayAliasField);
             else
-                created["displayAlias"] = displayAlias;
+                created[DisplayAliasField] = displayAlias;
         }
         var token = InviteToken.Generate();
         created[InviteToken.TokenHashField] = InviteToken.Hash(token);

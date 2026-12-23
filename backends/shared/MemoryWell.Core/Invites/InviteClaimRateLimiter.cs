@@ -26,10 +26,8 @@ public sealed class InviteClaimRateLimiter
         TimeSpan window,
         TimeProvider? timeProvider = null)
     {
-        if (maxAttempts <= 0)
-            throw new ArgumentOutOfRangeException(nameof(maxAttempts));
-        if (window <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(window));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
         _maxAttempts = maxAttempts;
         _window = window;
         _timeProvider = timeProvider ?? TimeProvider.System;

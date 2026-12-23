@@ -373,7 +373,7 @@ public sealed class InviteClaimServiceTests
         Assert.Equal(InviteToken.Hash(token), InviteToken.Hash($" {token} "));
         Assert.True(InviteToken.Matches(token, InviteToken.Hash(token)));
         Assert.False(InviteToken.Matches("other", InviteToken.Hash(token)));
-        Assert.True(InviteToken.Normalize(" token ") == "token");
+        Assert.Equal("token", InviteToken.Normalize(" token "));
         Assert.Null(InviteToken.Normalize(new string('x', InviteToken.MaxLength + 1)));
 
         Assert.True(InviteToken.TryResolveExpiry("2027-01-01", Now, out var endOfDay, out var normalized));

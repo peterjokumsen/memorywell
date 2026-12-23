@@ -25,6 +25,7 @@ public static class OpenApiContract
     private const string ChronicleIdField = "chronicleId";
     private const string StringType = "string";
     private const string NoContentDescription = "No Content";
+    private const string OptionsKey = "options";
     private static readonly IReadOnlyList<(string Name, string[] Required)> Entities =
     [
         ("households", ["name"]),
@@ -92,7 +93,7 @@ public static class OpenApiContract
                     },
                     responses = Responses(("201", "Created")),
                 },
-                ["options"] = new { responses = Responses(("204", NoContentDescription)) },
+                [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
             };
 
             var itemParameter = new[]
@@ -129,7 +130,7 @@ public static class OpenApiContract
                     parameters = itemParameter,
                     responses = Responses(("204", NoContentDescription)),
                 },
-                ["options"] = new { responses = Responses(("204", NoContentDescription)) },
+                [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
             };
         }
 
@@ -165,7 +166,7 @@ public static class OpenApiContract
                     ("410", "Gone"),
                     ("429", "Too Many Requests")),
             },
-            ["options"] = new { responses = Responses(("204", NoContentDescription)) },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
         };
 
         paths["/api/review/alias/{flagId}/apply"] = new Dictionary<string, object>
@@ -190,7 +191,7 @@ public static class OpenApiContract
                     ("404", "Not Found"),
                     ("409", "Conflict")),
             },
-            ["options"] = new { responses = Responses(("204", NoContentDescription)) },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
         };
 
         return JsonSerializer.Serialize(new

@@ -41,12 +41,45 @@ public sealed class InviteClaimService(
     private const string PendingStatus = "pending";
     private const string ClaimedStatus = "claimed";
     private const string RevokedStatus = "revoked";
+    private const string ClaimedAtField = "claimedAt";
+    private const string ClaimedByField = "claimedBy";
+    private const string CreatedAtField = "createdAt";
+    private const string UpdatedAtField = "updatedAt";
+    private const string ExpiresAtField = "expiresAt";
+    private const string RoleField = "role";
+    private const string CadenceField = "cadence";
+    private const string CanonicalRelationField = "canonicalRelation";
+    private const string DisplayAliasField = "displayAlias";
+    private const string IdField = "id";
+    private const string CodeHashField = "codeHash";
+    private const string CodeField = "code";
+    private const string TokenField = "token";
+    private const string MonthlyCadence = "monthly";
+    private const string RelationField = "relation";
+    private const string InvalidTokenMessage = "Invalid invite token.";
     private const string LegacyFallbackKey = "*";
     private const int RollbackAttempts = 3;
 
     private readonly InviteClaimRateLimiter _rateLimiter = rateLimiter ?? new InviteClaimRateLimiter();
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _claimLocks = new(StringComparer.Ordinal);
+
+    private sealed record ClaimContext(
+        AuthenticatedPrincipal Principal,
+        string InviteId,
+        string HouseholdId,
+        MemoryWellRole Role,
+        string SelectedAlias,
+        string[] ChronicleIds,
+        DateTimeOffset Now)
+    {
+        public string NowIso => Now.ToString("O");
+    }
+
+    private sealed record ClaimWriteOutcome(
+        InviteClaimResult? Failure,
+        string ContributorId,
+        JObject UpdatedInvite);
 
     public async Task<InviteClaimResult> ClaimAsync(
         AuthenticatedPrincipal? principal,
@@ -56,9 +89,7 @@ public sealed class InviteClaimService(
     {
         if (!documents.IsConfigured)
             return new InviteClaimResult(503, "Invite service is not configured.");
-        if (principal is null)
-            return new InviteClaimResult(401, "Unauthorized.");
-        if (string.IsNullOrWhiteSpace(principal.UserId))
+        if (principal is null || string.IsNullOrWhiteSpace(principal.UserId))
             return new InviteClaimResult(401, "Unauthorized.");
 
         var normalizedToken = InviteToken.Normalize(token);
@@ -92,12 +123,12 @@ public sealed class InviteClaimService(
         if (invite is null)
         {
             logger?.LogWarning("invite claim rejected: reason=invalid-token");
-            return new InviteClaimResult(400, "Invalid invite token.");
+            return new InviteClaimResult(400, InvalidTokenMessage);
         }
 
-        var inviteId = ReadString(invite, "id");
+        var inviteId = ReadString(invite, IdField);
         if (string.IsNullOrWhiteSpace(inviteId))
-            return new InviteClaimResult(400, "Invalid invite token.");
+            return new InviteClaimResult(400, InvalidTokenMessage);
 
         var gate = _claimLocks.GetOrAdd(inviteId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken);
@@ -127,11 +158,72 @@ public sealed class InviteClaimService(
         if (invite is null || IsDeleted(invite) || !TokenMatches(invite, token))
         {
             logger?.LogWarning("invite claim rejected: reason=invalid-token");
-            return new InviteClaimResult(400, "Invalid invite token.");
+            return new InviteClaimResult(400, InvalidTokenMessage);
         }
 
+        var now = _timeProvider.GetUtcNow();
+        var lifecycleFailure = ValidateInviteLifecycle(invite, inviteId, now);
+        if (lifecycleFailure is not null)
+            return lifecycleFailure;
+
+        if (!TryReadInviteContent(invite, out var householdId, out var role))
+        {
+            logger?.LogWarning("invite claim rejected: reason=malformed-invite invite={InviteId}", inviteId);
+            return new InviteClaimResult(400, InvalidTokenMessage);
+        }
+
+        var selectedAlias = requestedAlias?.Trim();
+        if (string.IsNullOrWhiteSpace(selectedAlias))
+            return new InviteClaimResult(400, "Missing display alias.");
+
+        var contributors = await LoadContributorsAsync(householdId, cancellationToken);
+        var existingContributor = contributors
+            .Where(candidate => !IsDeleted(candidate))
+            .FirstOrDefault(candidate => MatchesPrincipal(principal, candidate));
+        var aliasFailure = ValidateAlias(selectedAlias, inviteId, contributors, existingContributor);
+        if (aliasFailure is not null)
+            return aliasFailure;
+
+        var chronicleIds = await LoadChronicleIdsAsync(householdId, cancellationToken);
+        var context = new ClaimContext(
+            principal,
+            inviteId,
+            householdId,
+            role,
+            selectedAlias,
+            chronicleIds,
+            now);
+        var outcome = await WriteClaimAsync(
+            context,
+            invite,
+            existingContributor,
+            token,
+            cancellationToken);
+        if (outcome.Failure is not null)
+            return outcome.Failure;
+
+        if (logger?.IsEnabled(LogLevel.Information) == true)
+        {
+            logger.LogInformation(
+                "invite claimed invite={InviteId} household={HouseholdId} contributor={ContributorId} role={Role}",
+                inviteId,
+                householdId,
+                outcome.ContributorId,
+                role.ToDisplayName());
+        }
+        await PublishEventsAsync(context, outcome.ContributorId, existingContributor);
+        return new InviteClaimResult(
+            200,
+            Document: BuildResponseDocument(outcome.UpdatedInvite, selectedAlias));
+    }
+
+    private InviteClaimResult? ValidateInviteLifecycle(
+        JObject invite,
+        string inviteId,
+        DateTimeOffset now)
+    {
         var status = ReadString(invite, StatusField) ?? PendingStatus;
-        if (status == ClaimedStatus || !string.IsNullOrWhiteSpace(ReadString(invite, "claimedAt")))
+        if (status == ClaimedStatus || !string.IsNullOrWhiteSpace(ReadString(invite, ClaimedAtField)))
         {
             logger?.LogWarning("invite claim rejected: reason=already-claimed invite={InviteId}", inviteId);
             return new InviteClaimResult(409, "This invitation has already been claimed.");
@@ -144,97 +236,93 @@ public sealed class InviteClaimService(
         if (status != PendingStatus)
         {
             logger?.LogWarning("invite claim rejected: reason=invalid-status invite={InviteId}", inviteId);
-            return new InviteClaimResult(400, "Invalid invite token.");
+            return new InviteClaimResult(400, InvalidTokenMessage);
         }
 
-        var now = _timeProvider.GetUtcNow();
-        var expiresRaw = ReadString(invite, "expiresAt");
-        if (!string.IsNullOrWhiteSpace(expiresRaw))
+        var expiresRaw = ReadString(invite, ExpiresAtField);
+        if (string.IsNullOrWhiteSpace(expiresRaw))
+            return null;
+        if (!InviteToken.TryResolveExpiry(expiresRaw, now, out var expiresAt, out _))
         {
-            if (!InviteToken.TryResolveExpiry(expiresRaw, now, out var expiresAt, out _))
-            {
-                logger?.LogWarning("invite claim rejected: reason=invalid-expiry invite={InviteId}", inviteId);
-                return new InviteClaimResult(400, "Invalid invite token.");
-            }
-            if (now >= expiresAt)
-            {
-                logger?.LogWarning("invite claim rejected: reason=expired invite={InviteId}", inviteId);
-                return new InviteClaimResult(410, "This invitation has expired.");
-            }
+            logger?.LogWarning("invite claim rejected: reason=invalid-expiry invite={InviteId}", inviteId);
+            return new InviteClaimResult(400, InvalidTokenMessage);
         }
+        if (now < expiresAt)
+            return null;
 
-        var householdId = ReadString(invite, HouseholdIdField);
-        var role = MemoryWellRoleExtensions.Parse(ReadString(invite, "role"));
-        if (string.IsNullOrWhiteSpace(householdId) || role is null)
+        logger?.LogWarning("invite claim rejected: reason=expired invite={InviteId}", inviteId);
+        return new InviteClaimResult(410, "This invitation has expired.");
+    }
+
+    private static bool TryReadInviteContent(
+        JObject invite,
+        out string householdId,
+        out MemoryWellRole role)
+    {
+        householdId = ReadString(invite, HouseholdIdField) ?? "";
+        var parsedRole = MemoryWellRoleExtensions.Parse(ReadString(invite, RoleField));
+        role = parsedRole ?? default;
+        return !string.IsNullOrWhiteSpace(householdId) && parsedRole is not null;
+    }
+
+    private InviteClaimResult? ValidateAlias(
+        string selectedAlias,
+        string inviteId,
+        IReadOnlyList<JObject> contributors,
+        JObject? excludedContributor)
+    {
+        var existingAliases = CollectAliases(contributors, excludedContributor);
+        var validation = Guardian.ValidateAlias(selectedAlias, existingAliases);
+        if (validation.Ok)
+            return null;
+        if (validation.Reason is "not-unique" or "conflict")
         {
-            logger?.LogWarning("invite claim rejected: reason=malformed-invite invite={InviteId}", inviteId);
-            return new InviteClaimResult(400, "Invalid invite token.");
+            logger?.LogWarning("invite claim rejected: reason=alias-conflict invite={InviteId}", inviteId);
+            return new InviteClaimResult(409, "That display alias is already in use in this household.");
         }
+        return new InviteClaimResult(400, "Display alias is invalid.");
+    }
 
-        var selectedAlias = requestedAlias?.Trim();
-        if (string.IsNullOrWhiteSpace(selectedAlias))
-            return new InviteClaimResult(400, "Missing display alias.");
-
-        var contributors = await documents.ListAsync(
+    private Task<IReadOnlyList<JObject>> LoadContributorsAsync(
+        string householdId,
+        CancellationToken cancellationToken) =>
+        documents.ListAsync(
             ContributorsEntity,
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
             cancellationToken);
-        var existingContributor = contributors
-            .Where(candidate => !IsDeleted(candidate))
-            .FirstOrDefault(candidate => MatchesPrincipal(principal, candidate));
-        var existingAliases = CollectAliases(contributors, existingContributor);
-        var validation = Guardian.ValidateAlias(selectedAlias, existingAliases);
-        if (!validation.Ok)
-        {
-            if (validation.Reason is "not-unique" or "conflict")
-            {
-                logger?.LogWarning("invite claim rejected: reason=alias-conflict invite={InviteId}", inviteId);
-                return new InviteClaimResult(409, "That display alias is already in use in this household.");
-            }
-            return new InviteClaimResult(400, "Display alias is invalid.");
-        }
 
+    private async Task<string[]> LoadChronicleIdsAsync(
+        string householdId,
+        CancellationToken cancellationToken)
+    {
         var chronicles = await documents.ListAsync(
             ChroniclesEntity,
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
             cancellationToken);
-        var chronicleIds = chronicles
-            .Select(chronicle => ReadString(chronicle, "id"))
+        return chronicles
+            .Select(chronicle => ReadString(chronicle, IdField))
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Select(id => id!)
             .Distinct(StringComparer.Ordinal)
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToArray();
+    }
 
+    private async Task<ClaimWriteOutcome> WriteClaimAsync(
+        ClaimContext context,
+        JObject invite,
+        JObject? existingContributor,
+        string token,
+        CancellationToken cancellationToken)
+    {
         var originalInvite = (JObject)invite.DeepClone();
         var originalContributor = existingContributor is null
             ? null
             : (JObject)existingContributor.DeepClone();
-        var updatedContributor = BuildContributor(
-            principal,
-            householdId,
-            role.Value,
-            invite,
-            existingContributor,
-            selectedAlias,
-            chronicleIds,
-            now);
-        var contributorId = ReadString(updatedContributor, "id")!;
-        var updatedInvite = BuildClaimedInvite(
-            invite,
-            token,
-            selectedAlias,
-            principal.UserId,
-            contributorId,
-            now);
-        var histories = BuildAliasHistories(
-            inviteId,
-            householdId,
-            contributorId,
-            selectedAlias,
-            chronicleIds,
-            existingContributor,
-            now);
+        var updatedContributor = BuildContributor(context, invite, existingContributor);
+        var contributorId = ReadString(updatedContributor, IdField)!;
+        var updatedInvite = BuildClaimedInvite(context, invite, contributorId, token);
+        var histories = BuildAliasHistories(context, contributorId, existingContributor);
 
         var inviteWritten = false;
         var contributorWritten = false;
@@ -264,7 +352,7 @@ public sealed class InviteClaimService(
         }
         catch (Exception exception)
         {
-            logger?.LogError(exception, "invite claim write failed invite={InviteId}", inviteId);
+            logger?.LogError(exception, "invite claim write failed invite={InviteId}", context.InviteId);
             var rolledBack = await RollbackAsync(
                 originalInvite,
                 inviteWritten,
@@ -272,32 +360,17 @@ public sealed class InviteClaimService(
                 updatedContributor,
                 contributorWritten,
                 writtenHistories);
-            return new InviteClaimResult(
-                500,
-                rolledBack
-                    ? "We could not claim this invitation. No changes were kept."
-                    : "We could not claim this invitation. Please try again.");
+            return new ClaimWriteOutcome(
+                new InviteClaimResult(
+                    500,
+                    rolledBack
+                        ? "We could not claim this invitation. No changes were kept."
+                        : "We could not claim this invitation. Please try again."),
+                contributorId,
+                updatedInvite);
         }
 
-        var response = BuildResponseDocument(updatedInvite, selectedAlias);
-        logger?.LogInformation(
-            "invite claimed invite={InviteId} household={HouseholdId} contributor={ContributorId} role={Role}",
-            inviteId,
-            householdId,
-            contributorId,
-            role.Value.ToDisplayName());
-
-        await PublishEventsAsync(
-            principal,
-            inviteId,
-            householdId,
-            contributorId,
-            role.Value,
-            selectedAlias,
-            chronicleIds,
-            existingContributor,
-            now);
-        return new InviteClaimResult(200, Document: response);
+        return new ClaimWriteOutcome(null, contributorId, updatedInvite);
     }
 
     private async Task<JObject?> FindInviteByTokenAsync(
@@ -321,13 +394,13 @@ public sealed class InviteClaimService(
 
     private static bool TokenMatches(JObject invite, string token)
     {
-        foreach (var field in new[] { InviteToken.TokenHashField, "codeHash" })
+        foreach (var field in new[] { InviteToken.TokenHashField, CodeHashField })
         {
             var stored = ReadString(invite, field);
             if (InviteToken.Matches(token, stored))
                 return true;
         }
-        foreach (var field in new[] { "code", "token" })
+        foreach (var field in new[] { CodeField, TokenField })
         {
             var legacy = ReadString(invite, field);
             if (InviteToken.MatchesLegacyPlaintext(token, legacy))
@@ -337,99 +410,88 @@ public sealed class InviteClaimService(
     }
 
     private static JObject BuildContributor(
-        AuthenticatedPrincipal principal,
-        string householdId,
-        MemoryWellRole role,
+        ClaimContext context,
         JObject invite,
-        JObject? existing,
-        string selectedAlias,
-        IReadOnlyList<string> chronicleIds,
-        DateTimeOffset now)
+        JObject? existing)
     {
-        var nowIso = now.ToString("O");
         var contributor = existing is null
             ? new JObject
             {
-                ["id"] = Uuid5.Create($"contributor|{householdId}|{principal.UserId}").ToString(),
-                [HouseholdIdField] = householdId,
-                ["createdAt"] = nowIso,
-                ["cadence"] = "monthly",
-                ["status"] = "active",
+                [IdField] = Uuid5.Create($"contributor|{context.HouseholdId}|{context.Principal.UserId}").ToString(),
+                [HouseholdIdField] = context.HouseholdId,
+                [CreatedAtField] = context.NowIso,
+                [CadenceField] = MonthlyCadence,
+                [StatusField] = "active",
             }
             : (JObject)existing.DeepClone();
 
-        contributor["userId"] = principal.UserId;
+        contributor["userId"] = context.Principal.UserId;
         if (string.IsNullOrWhiteSpace(ReadString(contributor, "name")))
-            contributor["name"] = string.IsNullOrWhiteSpace(principal.UserDetails)
-                ? principal.UserId
-                : principal.UserDetails;
-        contributor["role"] = role.ToDisplayName();
-        var relation = ReadString(invite, "canonicalRelation");
+            contributor["name"] = string.IsNullOrWhiteSpace(context.Principal.UserDetails)
+                ? context.Principal.UserId
+                : context.Principal.UserDetails;
+        contributor[RoleField] = context.Role.ToDisplayName();
+        var relation = ReadString(invite, CanonicalRelationField);
         if (!string.IsNullOrWhiteSpace(relation))
         {
-            contributor["canonicalRelation"] = relation;
-            contributor["relation"] = relation;
+            contributor[CanonicalRelationField] = relation;
+            contributor[RelationField] = relation;
         }
-        else if (contributor["canonicalRelation"] is null && contributor["relation"] is not null)
+        else if (contributor[CanonicalRelationField] is null && contributor[RelationField] is not null)
         {
-            contributor["canonicalRelation"] = contributor["relation"]!.DeepClone();
+            contributor[CanonicalRelationField] = contributor[RelationField]!.DeepClone();
         }
-        if (contributor["status"] is null)
-            contributor["status"] = "active";
+        if (contributor[StatusField] is null)
+            contributor[StatusField] = "active";
 
-        var aliases = NormalizeAliases(contributor["displayAlias"]);
-        foreach (var chronicleId in chronicleIds)
-            aliases[chronicleId] = selectedAlias;
-        aliases[LegacyFallbackKey] = selectedAlias;
-        contributor["displayAlias"] = JObject.FromObject(aliases);
+        var aliases = NormalizeAliases(contributor[DisplayAliasField]);
+        foreach (var chronicleId in context.ChronicleIds)
+            aliases[chronicleId] = context.SelectedAlias;
+        aliases[LegacyFallbackKey] = context.SelectedAlias;
+        contributor[DisplayAliasField] = JObject.FromObject(aliases);
 
         if (contributor["promptCadence"] is not JObject cadences)
         {
             cadences = new JObject();
-            foreach (var chronicleId in chronicleIds)
-                cadences[chronicleId] = contributor["cadence"]?.Value<string>() ?? "monthly";
+            foreach (var chronicleId in context.ChronicleIds)
+                cadences[chronicleId] = contributor[CadenceField]?.Value<string>() ?? MonthlyCadence;
             contributor["promptCadence"] = cadences;
         }
-        if (string.IsNullOrWhiteSpace(ReadString(contributor, "cadence")))
-            contributor["cadence"] = "monthly";
-        contributor["updatedAt"] = nowIso;
+        if (string.IsNullOrWhiteSpace(ReadString(contributor, CadenceField)))
+            contributor[CadenceField] = MonthlyCadence;
+        contributor[UpdatedAtField] = context.NowIso;
         return contributor;
     }
 
     private static JObject BuildClaimedInvite(
+        ClaimContext context,
         JObject invite,
-        string token,
-        string selectedAlias,
-        string claimedBy,
         string contributorId,
-        DateTimeOffset now)
+        string token)
     {
         var updated = (JObject)invite.DeepClone();
         updated[StatusField] = ClaimedStatus;
-        updated["claimedAt"] = now.ToString("O");
-        updated["claimedBy"] = claimedBy;
+        updated[ClaimedAtField] = context.NowIso;
+        updated[ClaimedByField] = context.Principal.UserId;
         updated[ContributorIdField] = contributorId;
-        updated["displayAlias"] = selectedAlias;
-        updated["updatedAt"] = now.ToString("O");
+        updated[DisplayAliasField] = context.SelectedAlias;
+        updated[UpdatedAtField] = context.NowIso;
         updated[InviteToken.TokenHashField] = InviteToken.Hash(token);
-        updated.Remove("code");
-        updated.Remove("token");
-        updated.Remove("codeHash");
+        updated.Remove(CodeField);
+        updated.Remove(TokenField);
+        updated.Remove(CodeHashField);
         return updated;
     }
 
-    private static IReadOnlyList<JObject> BuildAliasHistories(
-        string inviteId,
-        string householdId,
+    private static JObject[] BuildAliasHistories(
+        ClaimContext context,
         string contributorId,
-        string selectedAlias,
-        IReadOnlyList<string> chronicleIds,
-        JObject? existingContributor,
-        DateTimeOffset now)
+        JObject? existingContributor)
     {
-        var existingAliases = NormalizeAliases(existingContributor?["displayAlias"]);
-        var targets = chronicleIds.Count > 0 ? chronicleIds : [LegacyFallbackKey];
-        var nowIso = now.ToString("O");
+        var existingAliases = NormalizeAliases(existingContributor?[DisplayAliasField]);
+        var targets = context.ChronicleIds.Length > 0
+            ? context.ChronicleIds
+            : new[] { LegacyFallbackKey };
         return targets
             .Select(chronicleId =>
             {
@@ -438,16 +500,16 @@ public sealed class InviteClaimService(
                     : existingAliases.GetValueOrDefault(LegacyFallbackKey);
                 return new JObject
                 {
-                    ["id"] = Uuid5.Create($"alias-history|invite|{inviteId}|{chronicleId}").ToString(),
-                    [HouseholdIdField] = householdId,
+                    [IdField] = Uuid5.Create($"alias-history|invite|{context.InviteId}|{chronicleId}").ToString(),
+                    [HouseholdIdField] = context.HouseholdId,
                     [ChronicleIdField] = chronicleId,
                     [ContributorIdField] = contributorId,
                     ["previousAlias"] = previous is null ? JValue.CreateNull() : previous,
-                    ["newAlias"] = selectedAlias,
-                    ["sourceInviteId"] = inviteId,
+                    ["newAlias"] = context.SelectedAlias,
+                    ["sourceInviteId"] = context.InviteId,
                     ["sourceFlagId"] = JValue.CreateNull(),
-                    ["changedAt"] = nowIso,
-                    ["createdAt"] = nowIso,
+                    ["changedAt"] = context.NowIso,
+                    [CreatedAtField] = context.NowIso,
                 };
             })
             .ToArray();
@@ -457,10 +519,10 @@ public sealed class InviteClaimService(
     {
         var response = (JObject)updatedInvite.DeepClone();
         response.Remove(InviteToken.TokenHashField);
-        response.Remove("code");
-        response.Remove("token");
-        response.Remove("codeHash");
-        response["displayAlias"] = selectedAlias;
+        response.Remove(CodeField);
+        response.Remove(TokenField);
+        response.Remove(CodeHashField);
+        response[DisplayAliasField] = selectedAlias;
         return response;
     }
 
@@ -475,7 +537,7 @@ public sealed class InviteClaimService(
         var allRestored = true;
         foreach (var history in writtenHistories.Reverse())
         {
-            var historyId = ReadString(history, "id");
+            var historyId = ReadString(history, IdField);
             var chronicleId = ReadString(history, ChronicleIdField);
             if (string.IsNullOrWhiteSpace(historyId))
                 continue;
@@ -492,7 +554,7 @@ public sealed class InviteClaimService(
         {
             if (originalContributor is null)
             {
-                var contributorId = ReadString(updatedContributor, "id");
+                var contributorId = ReadString(updatedContributor, IdField);
                 var householdId = ReadString(updatedContributor, HouseholdIdField);
                 if (!string.IsNullOrWhiteSpace(contributorId))
                 {
@@ -556,34 +618,29 @@ public sealed class InviteClaimService(
     }
 
     private async Task PublishEventsAsync(
-        AuthenticatedPrincipal principal,
-        string inviteId,
-        string householdId,
+        ClaimContext context,
         string contributorId,
-        MemoryWellRole role,
-        string selectedAlias,
-        IReadOnlyList<string> chronicleIds,
-        JObject? existingContributor,
-        DateTimeOffset now)
+        JObject? existingContributor)
     {
-        var existingAliases = NormalizeAliases(existingContributor?["displayAlias"]);
-        var nowIso = now.ToString("O");
+        var existingAliases = NormalizeAliases(existingContributor?[DisplayAliasField]);
         var inviteClaimed = new DomainEvent(
             "invite.claimed",
-            $"invites/{inviteId}",
+            $"invites/{context.InviteId}",
             new Dictionary<string, object?>
             {
-                ["invite_id"] = inviteId,
-                ["household_id"] = householdId,
+                ["invite_id"] = context.InviteId,
+                ["household_id"] = context.HouseholdId,
                 ["contributor_id"] = contributorId,
-                ["role"] = role.ToDisplayName(),
-                ["claimed_by"] = principal.UserId,
-                ["claimed_at"] = nowIso,
+                ["role"] = context.Role.ToDisplayName(),
+                ["claimed_by"] = context.Principal.UserId,
+                ["claimed_at"] = context.NowIso,
             },
-            Id: Uuid5.Create($"invite.claimed|{inviteId}").ToString(),
-            Time: now);
+            Id: Uuid5.Create($"invite.claimed|{context.InviteId}").ToString(),
+            Time: context.Now);
 
-        var targets = chronicleIds.Count > 0 ? chronicleIds : [LegacyFallbackKey];
+        var targets = context.ChronicleIds.Length > 0
+            ? context.ChronicleIds
+            : new[] { LegacyFallbackKey };
         try
         {
             await events.PublishAsync(inviteClaimed, CancellationToken.None);
@@ -595,9 +652,9 @@ public sealed class InviteClaimService(
                 var data = new Dictionary<string, object?>
                 {
                     ["contributor_id"] = contributorId,
-                    ["display_alias"] = selectedAlias,
-                    ["household_id"] = householdId,
-                    ["invite_id"] = inviteId,
+                    ["display_alias"] = context.SelectedAlias,
+                    ["household_id"] = context.HouseholdId,
+                    ["invite_id"] = context.InviteId,
                 };
                 if (previous is not null)
                     data["previous_alias"] = previous;
@@ -616,14 +673,17 @@ public sealed class InviteClaimService(
                         "alias.updated",
                         subject,
                         data,
-                        Id: Uuid5.Create($"alias.updated|invite|{inviteId}|{chronicleId}").ToString(),
-                        Time: now),
+                        Id: Uuid5.Create($"alias.updated|invite|{context.InviteId}|{chronicleId}").ToString(),
+                        Time: context.Now),
                     CancellationToken.None);
             }
         }
         catch (Exception exception)
         {
-            logger?.LogError(exception, "invite claim event publication failed invite={InviteId}", inviteId);
+            logger?.LogError(
+                exception,
+                "invite claim event publication failed invite={InviteId}",
+                context.InviteId);
         }
     }
 
@@ -631,22 +691,13 @@ public sealed class InviteClaimService(
         IEnumerable<JObject> contributors,
         JObject? excluded)
     {
-        var excludedId = excluded is null ? null : ReadString(excluded, "id");
-        var aliases = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var contributor in contributors)
-        {
-            if (excluded is not null
-                && string.Equals(ReadString(contributor, "id"), excludedId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-            foreach (var alias in NormalizeAliases(contributor["displayAlias"]).Values)
-            {
-                if (!string.IsNullOrWhiteSpace(alias))
-                    aliases.Add(alias);
-            }
-        }
-        return aliases;
+        var excludedId = excluded is null ? null : ReadString(excluded, IdField);
+        return contributors
+            .Where(contributor => excluded is null
+                || !string.Equals(ReadString(contributor, IdField), excludedId, StringComparison.Ordinal))
+            .SelectMany(contributor => NormalizeAliases(contributor[DisplayAliasField]).Values)
+            .Where(alias => !string.IsNullOrWhiteSpace(alias))
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     private static Dictionary<string, string> NormalizeAliases(JToken? token)
@@ -679,7 +730,7 @@ public sealed class InviteClaimService(
             contributor["userId"]?.Value<string>(),
             contributor["contact"]?.Value<string>(),
             contributor["email"]?.Value<string>(),
-            contributor["id"]?.Value<string>(),
+            contributor[IdField]?.Value<string>(),
         };
         return values.Any(value =>
             !string.IsNullOrWhiteSpace(value)
