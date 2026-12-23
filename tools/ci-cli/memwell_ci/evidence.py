@@ -423,7 +423,7 @@ CACHE_SUMMARY_KEYS = {
 
 def _empty_task_summary(total: int) -> dict[str, Any]:
     summary: dict[str, Any] = {"total": total}
-    summary.update({key: 0 for key in TASK_SUMMARY_KEYS})
+    summary.update(dict.fromkeys(TASK_SUMMARY_KEYS, 0))
     summary.update(
         {
             "cacheableObserved": 0,

@@ -19,7 +19,6 @@ import glob
 import json
 import os
 import re
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -2629,7 +2628,7 @@ def _github_jobs_payload(
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, json.JSONDecodeError, OSError) as error:
+    except (json.JSONDecodeError, OSError) as error:
         return None, f"GitHub run jobs API unavailable ({sanitize_text(str(error), 300)})."
     return payload, None
 
@@ -2670,7 +2669,7 @@ def _timing_bounds(
 
 
 def _summarize_timing_jobs(
-    jobs_source: list[Any], now: dt.datetime
+    jobs_source: list[Any],
 ) -> tuple[list[dict[str, Any]], float]:
     jobs: list[dict[str, Any]] = []
     earliest: dt.datetime | None = None
@@ -2690,7 +2689,7 @@ def _summarize_timing_jobs(
 def _build_timings_payload(
     jobs_source: list[Any], now: dt.datetime
 ) -> dict[str, Any]:
-    jobs, completed_seconds, earliest, latest = _summarize_timing_jobs(jobs_source, now)
+    jobs, completed_seconds, earliest, latest = _summarize_timing_jobs(jobs_source)
     elapsed = None
     if earliest is not None:
         end_time = max(now, latest or earliest)
