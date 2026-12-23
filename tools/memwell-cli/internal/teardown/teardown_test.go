@@ -115,6 +115,25 @@ func TestRunDeletesEnvironmentGroup(t *testing.T) {
 	}
 }
 
+func TestRunListsSubscriptionGroups(t *testing.T) {
+	opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+		if strings.Contains(strings.Join(cmd.Args, " "), "group list") {
+			return az.Result{Stdout: "rg-mw-dev\nrg-mw-shared\n"}, true
+		}
+		return az.Result{}, false
+	}))
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	out := buf.String()
+	heading := strings.Index(out, "Groups in subscription:")
+	first := strings.Index(out, "  rg-mw-dev")
+	second := strings.Index(out, "  rg-mw-shared")
+	if heading < 0 || first < 0 || second < 0 || !(heading < first && first < second) {
+		t.Fatalf("subscription groups missing or out of order:\n%s", out)
+	}
+}
+
 func TestRunRefusesMissingGroupTags(t *testing.T) {
 	opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
 		if strings.Contains(strings.Join(cmd.Args, " "), "group show") {

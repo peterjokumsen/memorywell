@@ -96,7 +96,21 @@ func Run(ctx context.Context, opts Options) int {
 
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", cfg.SubscriptionID))
 	opts.Log.Step("Groups in subscription:")
-	opts.Az.Run(ctx, az.AZ("group", "list", "--query", "[].name", "-o", "tsv"))
+	result := opts.Az.Capture(ctx, az.AZ("group", "list", "--query", "[].name", "-o", "tsv"), true)
+	if result.ExitCode != 0 {
+		opts.Log.Warn("Could not list resource groups in subscription.")
+	} else {
+		listed := 0
+		for _, line := range strings.Split(strings.ReplaceAll(result.Stdout, "\r\n", "\n"), "\n") {
+			if name := strings.TrimSpace(line); name != "" {
+				opts.Log.Info("  " + name)
+				listed++
+			}
+		}
+		if listed == 0 {
+			opts.Log.Info("  (none)")
+		}
+	}
 
 	envExisted, code := deleteEnvironmentGroup(ctx, &opts)
 	if code != 0 {
