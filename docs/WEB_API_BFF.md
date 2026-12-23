@@ -20,6 +20,22 @@ With the default Functions `/api` route prefix, each entity supports:
 - `PUT /api/{entity}/{id}` — replace
 - `PATCH /api/{entity}/{id}` — partial update
 - `DELETE /api/{entity}/{id}` — soft delete
+- `POST /api/invites/claim` — authenticated invite claim. The owner-created
+  invite token is issued once as a high-entropy `token` in the invite creation
+  response and only its SHA-256 `tokenHash` is persisted; list/item responses
+  never expose the plaintext or hash. The claim body is
+  `{ "token": "...", "displayAlias": "..." }` (legacy `code` and query `token`
+  remain accepted for older clients/proxies) and returns the claimed invite
+  document without token material. Tokens are single-use, revoked invites and
+  expired invites (default expiry 14 days; date-only values expire at the end
+  of that UTC day) are rejected, alias validation rejects invalid/conflicting
+  aliases, and claims are serialized per invite with compensating rollback on
+  write failure. The claim marks the invite `claimed`, creates or updates the
+  contributor membership with the invite role and selected display alias (including
+  a canonical per-chronicle alias map), writes deterministic alias history per
+  household chronicle, emits `invite.claimed` and `alias.updated` domain events,
+  and is rate-limited per authenticated principal (10 attempts per minute).
+  Rejections never echo or log token values.
 - `POST /api/review/alias/{flagId}/apply` — owner-only composite alias
   application: updates the contributor alias, writes deterministic alias
   history, and marks the alias flag approved with server-side rollback and

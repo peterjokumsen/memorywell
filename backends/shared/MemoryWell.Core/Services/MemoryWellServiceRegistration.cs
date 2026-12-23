@@ -1,5 +1,6 @@
 using MemoryWell.Core.Agents;
 using MemoryWell.Core.Events;
+using MemoryWell.Core.Invites;
 using MemoryWell.Core.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,6 +37,9 @@ public static class MemoryWellServiceRegistration
         services.AddSingleton<IEventPublisher>(sp => new ConfigurableEventPublisher(
             sp.GetRequiredService<EventGridEventPublisher>(),
             new NullEventPublisher(sp.GetService<ILogger<NullEventPublisher>>())));
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<InviteClaimRateLimiter>();
+        services.AddSingleton<InviteClaimService>();
         services.AddSingleton<IServiceBusPublisher, AzureServiceBusPublisher>();
 
         services.AddSingleton<IMemoryStore>(sp =>

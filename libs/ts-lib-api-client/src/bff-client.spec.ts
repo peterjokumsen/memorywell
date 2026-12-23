@@ -196,6 +196,34 @@ describe('BffClient', () => {
     );
   });
 
+  it('claims an invite with a token and display alias', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'i1',
+          householdId: 'h1',
+          role: 'Full Contributor',
+          canonicalRelation: 'Cousin',
+          displayAlias: 'Nana',
+          status: 'claimed',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const client = new BffClient({ fetchImpl: fetchMock });
+
+    const claimed = await client.claimInvite('FAMILY-123', 'Nana');
+
+    expect(claimed.status).toBe('claimed');
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/invites/claim',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ token: 'FAMILY-123', displayAlias: 'Nana' }),
+      }),
+    );
+  });
+
   it('applies an alias through the single review endpoint', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(

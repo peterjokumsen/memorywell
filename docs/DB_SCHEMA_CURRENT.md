@@ -38,6 +38,14 @@ Guardian review flags (`flags`) and alias history entries are written with
 deterministic IDs so retries upsert rather than duplicate them. Digests are
 stored in the `digests` container keyed by chronicle and UTC day.
 
+The `invites` document keeps household, role, relationship, status, expiry, and
+claim audit fields (`claimedBy`, `claimedAt`, `contributorId`). Invite tokens
+are returned once when an invite is created and only a SHA-256 `tokenHash` is
+stored; plaintext `code`/`token` fields are accepted only as legacy claim input
+and removed on successful claim. Claiming writes contributor membership and
+per-chronicle `aliasHistory` entries (`sourceInviteId`) alongside the invite
+state update.
+
 Contributor `displayAlias` has one canonical shape: a per-chronicle map keyed
 by chronicle ID, for example `{ "chron-seed-1": "Gaga", "chron-seed-2": "Granny" }`.
 Legacy documents that still store a plain string are normalised to this map

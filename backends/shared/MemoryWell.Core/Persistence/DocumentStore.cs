@@ -21,6 +21,12 @@ public interface IDocumentStore
         string containerName,
         JObject document,
         CancellationToken cancellationToken = default);
+
+    Task DeleteAsync(
+        string containerName,
+        string id,
+        string? partitionKey = null,
+        CancellationToken cancellationToken = default);
 }
 
 public static class DocumentContainers
@@ -102,6 +108,20 @@ public sealed class InMemoryDocumentStore : IDocumentStore
                 items[index] = (JObject)document.DeepClone();
             else
                 items.Add((JObject)document.DeepClone());
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task DeleteAsync(
+        string containerName,
+        string id,
+        string? partitionKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (_items.TryGetValue(containerName, out var items))
+                items.RemoveAll(item => item["id"]?.Value<string>() == id);
             return Task.CompletedTask;
         }
     }

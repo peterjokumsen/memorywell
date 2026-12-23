@@ -64,4 +64,11 @@ public sealed class BffDocumentStore(IBffCosmosStore store) : IDocumentStore
         JObject document,
         CancellationToken cancellationToken = default) =>
         store.UpsertAsync(containerName, document, cancellationToken);
+
+    public Task DeleteAsync(
+        string containerName,
+        string id,
+        string? partitionKey = null,
+        CancellationToken cancellationToken = default) =>
+        store.DeleteAsync(containerName, id, partitionKey, cancellationToken);
 }

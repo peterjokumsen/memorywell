@@ -125,6 +125,54 @@ test.describe('BFF CRUD API', () => {
     expect(histories[0].newAlias).toBe('Aunt');
   });
 
+  test('issues, claims, and rejects reuse of an invite token', async ({ request }) => {
+    const householdId = `invite-e2e-${Date.now()}`;
+    const createdResponse = await request.post('/api/invites', {
+      data: { householdId, role: 'Full Contributor', canonicalRelation: 'Cousin' },
+    });
+    expect(createdResponse.status()).toBe(201);
+    const created = await createdResponse.json();
+    expect(created.status).toBe('pending');
+    expect(typeof created.token).toBe('string');
+    expect(created.token.length).toBeGreaterThan(20);
+    expect(created.tokenHash).toBeUndefined();
+
+    const listedResponse = await request.get(`/api/invites?householdId=${householdId}`);
+    expect(listedResponse.status()).toBe(200);
+    const listed = await listedResponse.json();
+    expect(listed).toHaveLength(1);
+    expect(listed[0].token).toBeUndefined();
+    expect(listed[0].tokenHash).toBeUndefined();
+
+    const claimResponse = await request.post('/api/invites/claim', {
+      data: { token: created.token, displayAlias: 'Nana' },
+    });
+    expect(claimResponse.status()).toBe(200);
+    const claimed = await claimResponse.json();
+    expect(claimed.status).toBe('claimed');
+    expect(claimed.displayAlias).toBe('Nana');
+    expect(claimed.token).toBeUndefined();
+    expect(claimed.tokenHash).toBeUndefined();
+
+    const contributorsResponse = await request.get(`/api/contributors?householdId=${householdId}`);
+    const contributors = await contributorsResponse.json();
+    expect(contributors).toHaveLength(1);
+    expect(contributors[0].userId).toBe('e2e-owner-1');
+    expect(contributors[0].role).toBe('Full Contributor');
+    expect(contributors[0].displayAlias['*']).toBe('Nana');
+
+    const historyResponse = await request.get('/api/alias-history?chronicleId=*');
+    const histories = await historyResponse.json();
+    expect(
+      histories.some((entry: { sourceInviteId: string }) => entry.sourceInviteId === created.id),
+    ).toBe(true);
+
+    const reusedResponse = await request.post('/api/invites/claim', {
+      data: { token: created.token, displayAlias: 'Nana' },
+    });
+    expect(reusedResponse.status()).toBe(409);
+  });
+
   test('filters chronicles by household and serves the OpenAPI contract', async ({ request }) => {
     const createdResponse = await request.post('/api/chronicles', {
       data: { householdId: 'household-e2e', name: 'Mila' },
@@ -145,5 +193,6 @@ test.describe('BFF CRUD API', () => {
     expect(openApiResponse.status()).toBe(200);
     const openApi = await openApiResponse.json();
     expect(openApi.paths['/api/households/{id}'].patch).toBeTruthy();
+    expect(openApi.paths['/api/invites/claim'].post).toBeTruthy();
   });
 });

@@ -25,6 +25,7 @@ public static class OpenApiContract
     private const string ChronicleIdField = "chronicleId";
     private const string StringType = "string";
     private const string NoContentDescription = "No Content";
+    private const string OptionsKey = "options";
     private static readonly IReadOnlyList<(string Name, string[] Required)> Entities =
     [
         ("households", ["name"]),
@@ -92,7 +93,7 @@ public static class OpenApiContract
                     },
                     responses = Responses(("201", "Created")),
                 },
-                ["options"] = new { responses = Responses(("204", NoContentDescription)) },
+                [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
             };
 
             var itemParameter = new[]
@@ -129,9 +130,44 @@ public static class OpenApiContract
                     parameters = itemParameter,
                     responses = Responses(("204", NoContentDescription)),
                 },
-                ["options"] = new { responses = Responses(("204", NoContentDescription)) },
+                [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
             };
         }
+
+        paths["/api/invites/claim"] = new Dictionary<string, object>
+        {
+            ["post"] = new
+            {
+                requestBody = new
+                {
+                    required = true,
+                    content = new Dictionary<string, object>
+                    {
+                        ["application/json"] = new
+                        {
+                            schema = new
+                            {
+                                type = "object",
+                                properties = new Dictionary<string, object>
+                                {
+                                    ["token"] = new { type = StringType },
+                                    ["displayAlias"] = new { type = StringType },
+                                },
+                                required = new[] { "token", "displayAlias" },
+                            },
+                        },
+                    },
+                },
+                responses = Responses(
+                    ("200", "OK"),
+                    ("400", "Bad Request"),
+                    ("401", "Unauthorized"),
+                    ("409", "Conflict"),
+                    ("410", "Gone"),
+                    ("429", "Too Many Requests")),
+            },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+        };
 
         paths["/api/review/alias/{flagId}/apply"] = new Dictionary<string, object>
         {
@@ -155,7 +191,7 @@ public static class OpenApiContract
                     ("404", "Not Found"),
                     ("409", "Conflict")),
             },
-            ["options"] = new { responses = Responses(("204", NoContentDescription)) },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
         };
 
         return JsonSerializer.Serialize(new

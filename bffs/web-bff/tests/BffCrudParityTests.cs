@@ -280,6 +280,7 @@ public sealed class BffCrudParityTests
         Assert.NotNull(spec["paths"]?["/api/alias-history"]?["get"]);
         Assert.NotNull(spec["paths"]?["/api/households/{id}"]?["patch"]);
         Assert.NotNull(spec["paths"]?["/api/review/alias/{flagId}/apply"]?["post"]);
+        Assert.NotNull(spec["paths"]?["/api/invites/claim"]?["post"]);
         Assert.Equal(
             "#/components/schemas/Households",
             spec["paths"]?["/api/households"]?["post"]?["requestBody"]?["content"]?["application/json"]?["schema"]?["$ref"]?.Value<string>());

@@ -333,6 +333,30 @@ public sealed class ApiParityTests : IClassFixture<WebApplicationFactory<Program
     }
 
     [Fact]
+    public async Task ProxyInviteClaimForwardsTokenAndDisplayAliasToFunctions()
+    {
+        using var factory = _unauthenticatedFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IUpstreamProxy>();
+                services.AddSingleton<IUpstreamProxy, StubUpstreamProxy>();
+            }));
+        using var owner = AuthenticatedClient(factory, "Owner");
+
+        var response = await owner.PostAsJsonAsync(
+            "/invites/claim",
+            new { code = "code-1", displayAlias = "Nana" });
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("functions", body.GetProperty("destination").GetString());
+        Assert.Equal("/api/invites/claim", body.GetProperty("path").GetString());
+        Assert.Equal("POST", body.GetProperty("method").GetString());
+        Assert.Contains("token=code-1", body.GetProperty("query").GetString());
+        Assert.Contains("displayAlias=Nana", body.GetProperty("query").GetString());
+    }
+
+    [Fact]
     public async Task ObserverCannotWriteButCanReadMemories()
     {
         using var owner = AuthenticatedClient(_factory, "Owner");

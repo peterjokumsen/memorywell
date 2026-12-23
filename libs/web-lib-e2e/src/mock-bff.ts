@@ -84,6 +84,7 @@ export const SAMPLE_INVITES: Invite[] = [
     displayAlias: 'Cousin Bea',
     status: 'pending',
     expiresAt: '2027-01-01',
+    token: 'LAKE-2026',
   },
 ];
 
@@ -372,10 +373,9 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
       const invite: Invite = {
         id: 'invite-1',
         householdId: 'household-1',
-        code: String(body?.code ?? ''),
-        displayAlias: String(body?.displayAlias ?? ''),
         role: 'Full Contributor',
         canonicalRelation: 'Family',
+        displayAlias: String(body?.displayAlias ?? ''),
         status: 'claimed',
       };
       return route.fulfill({ json: invite });

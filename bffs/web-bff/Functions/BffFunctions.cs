@@ -1,9 +1,12 @@
 using System.Net;
 using System.Web;
+using MemoryWell.Core.Events;
+using MemoryWell.Core.Invites;
 using MemoryWell.Core.Security;
 using MemoryWell.WebBff.Services;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.WebBff.Functions;
@@ -11,7 +14,8 @@ namespace MemoryWell.WebBff.Functions;
 public sealed class BffFunctions(
     BffCrudService crudService,
     BffReviewService reviewService,
-    BffCorsPolicy corsPolicy)
+    BffCorsPolicy corsPolicy,
+    InviteClaimService? inviteClaimService = null)
 {
     [Function("households_collection")]
     public Task<HttpResponseData> HouseholdsCollection(
@@ -52,6 +56,47 @@ public sealed class BffFunctions(
     public Task<HttpResponseData> InvitesItem(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", "put", "patch", "delete", "options", Route = "invites/{id}")] HttpRequestData request,
         CancellationToken cancellationToken) => Item("invites", request, cancellationToken);
+
+    [Function("invites_claim")]
+    public async Task<HttpResponseData> InvitesClaim(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", "options", Route = "invites/claim")] HttpRequestData request,
+        CancellationToken cancellationToken)
+    {
+        BffResult result;
+        if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+        {
+            result = new BffResult(204);
+        }
+        else
+        {
+            var (token, displayAlias, bodyError) = await ReadClaimPayloadAsync(request, cancellationToken);
+            if (bodyError is not null)
+            {
+                result = bodyError;
+            }
+            else
+            {
+                var claim = await ResolveInviteClaimService().ClaimAsync(
+                    ParsePrincipal(request),
+                    token,
+                    displayAlias,
+                    cancellationToken);
+                result = claim.Succeeded
+                    ? new BffResult(claim.StatusCode, claim.Document!.ToString(), "application/json")
+                    : new BffResult(
+                        claim.StatusCode,
+                        claim.Error ?? "We could not claim this invitation.",
+                        RetryAfterSeconds: claim.RetryAfterSeconds);
+            }
+        }
+
+        return await WriteResultAsync(request, result, cancellationToken);
+    }
+
+    private InviteClaimService ResolveInviteClaimService() =>
+        inviteClaimService ?? new InviteClaimService(
+            new BffDocumentStore(crudService.Store),
+            new NullEventPublisher());
 
     [Function("prompts_collection")]
     public Task<HttpResponseData> PromptsCollection(
@@ -169,6 +214,43 @@ public sealed class BffFunctions(
             .FirstOrDefault(header => header.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
             .Value?.FirstOrDefault();
 
+    private static async Task<(string? Token, string? DisplayAlias, BffResult? Error)> ReadClaimPayloadAsync(
+        HttpRequestData request,
+        CancellationToken cancellationToken)
+    {
+        JObject? body = null;
+        using (var reader = new StreamReader(request.Body, leaveOpen: true))
+        {
+            var raw = await reader.ReadToEndAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                try
+                {
+                    body = JObject.Parse(raw);
+                }
+                catch (JsonException)
+                {
+                    return (null, null, BffResult.Text(400, "Invalid request body"));
+                }
+            }
+        }
+
+        var token = ReadString(body, "token") ?? ReadString(body, "code");
+        var displayAlias = ReadString(body, "displayAlias");
+        var query = HttpUtility.ParseQueryString(request.Url.Query);
+        token ??= query["token"] ?? query["code"];
+        displayAlias ??= query["displayAlias"];
+
+        if (string.IsNullOrWhiteSpace(token))
+            return (null, displayAlias, BffResult.Text(400, "Missing invite token"));
+        return (token, displayAlias, null);
+    }
+
+    private static string? ReadString(JObject? body, string property) =>
+        body?[property]?.Type == JTokenType.String
+            ? body[property]!.Value<string>()
+            : null;
+
     private static async Task<JObject?> ReadBodyAsync(
         HttpRequestData request,
         CancellationToken cancellationToken)
@@ -196,6 +278,8 @@ public sealed class BffFunctions(
     {
         var response = request.CreateResponse((HttpStatusCode)result.StatusCode);
         corsPolicy.Apply(request, response);
+        if (result.RetryAfterSeconds is > 0)
+            response.Headers.Add("Retry-After", result.RetryAfterSeconds.Value.ToString());
         if (result.Body.Length > 0)
         {
             response.Headers.Add("Content-Type", result.ContentType);

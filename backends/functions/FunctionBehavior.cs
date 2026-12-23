@@ -1,11 +1,12 @@
 using System.Text.Json;
+using MemoryWell.Core.Invites;
 
 namespace MemoryWell.Functions;
 
 public static class FunctionBehavior
 {
     public static string? InviteToken(string? queryToken) =>
-        string.IsNullOrWhiteSpace(queryToken) ? null : queryToken.Trim();
+        MemoryWell.Core.Invites.InviteToken.Normalize(queryToken);
 
     public static string? EventGridValidationCode(JsonElement eventElement)
     {

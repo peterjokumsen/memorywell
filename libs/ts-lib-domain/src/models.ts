@@ -70,12 +70,17 @@ export interface ReviewFlag {
 export interface Invite {
   id: string;
   householdId: string;
+  /** One-time plaintext token returned only when an invite is issued. */
+  token?: string;
+  /** Legacy alias for `token`; claim requests accept `token` (canonical). */
   code?: string;
   role: Role;
   canonicalRelation: string;
   displayAlias?: string;
   status: 'pending' | 'claimed' | 'revoked';
   expiresAt?: string;
+  claimedAt?: string;
+  contributorId?: string;
 }
 
 export interface ChatMessage {

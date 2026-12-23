@@ -214,10 +214,10 @@ export class BffClient {
     );
   }
 
-  claimInvite(code: string, displayAlias: string): Promise<Invite> {
+  claimInvite(token: string, displayAlias: string): Promise<Invite> {
     return apiJson<Invite>(
       '/api/invites/claim',
-      { method: 'POST', body: JSON.stringify({ code, displayAlias }) },
+      { method: 'POST', body: JSON.stringify({ token, displayAlias }) },
       this.config,
     );
   }

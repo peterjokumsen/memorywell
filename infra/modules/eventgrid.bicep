@@ -18,6 +18,7 @@ var activeTopics = [
   'memory-flagged'
   'alias-requested'
   'alias-updated'
+  'invite-claimed'
 ]
 
 // Least-privilege publishing permission for each identity that emits domain events.
