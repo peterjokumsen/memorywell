@@ -185,8 +185,9 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 		"groupId: 'Sql'",
 		"publicNetworkAccess: usePrivateEndpoint && disablePublicNetworkAccess ? 'Disabled' : 'Enabled'",
 		"name: 'consumerEvents'",
-		"paths: ['/consumer']",
-		"defaultTtl: 2592000",
+		"pk: '/consumer'",
+		"ttl: 2592000",
+		"defaultTtl: c.?ttl",
 	} {
 		if !strings.Contains(cosmos, want) {
 			t.Errorf("cosmos.bicep missing private networking wiring %s", want)

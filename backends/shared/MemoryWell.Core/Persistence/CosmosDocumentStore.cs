@@ -6,6 +6,7 @@ namespace MemoryWell.Core.Persistence;
 
 public sealed class CosmosDocumentStore : IConditionalDocumentStore, IDisposable
 {
+    private const string EtagField = "_etag";
     private readonly CosmosClient? _client;
     private readonly string _databaseName;
 
@@ -172,15 +173,15 @@ public sealed class CosmosDocumentStore : IConditionalDocumentStore, IDisposable
     private static JObject CloneWithoutEtag(JObject document)
     {
         var clone = (JObject)document.DeepClone();
-        clone.Remove("_etag");
+        clone.Remove(EtagField);
         return clone;
     }
 
     private static void CopyEtag(JObject target, JObject source)
     {
-        var etag = source["_etag"]?.DeepClone();
+        var etag = source[EtagField]?.DeepClone();
         if (etag is not null)
-            target["_etag"] = etag;
+            target[EtagField] = etag;
     }
 
     public void Dispose() => _client?.Dispose();

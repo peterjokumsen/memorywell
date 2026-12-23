@@ -57,7 +57,7 @@ public sealed class StorageQueueTriggerTests
     }
 
     private static void AssertQueue(
-        IReadOnlyDictionary<string, QueueTriggerAttribute> triggers,
+        Dictionary<string, QueueTriggerAttribute> triggers,
         string functionName,
         string queueName)
     {

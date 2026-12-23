@@ -72,6 +72,7 @@ public static class DocumentContainers
 
 public sealed class InMemoryDocumentStore : IConditionalDocumentStore
 {
+    private const string EtagField = "_etag";
     private readonly Lock _gate = new();
     private readonly Dictionary<string, List<JObject>> _items = new(StringComparer.Ordinal);
 
@@ -155,9 +156,9 @@ public sealed class InMemoryDocumentStore : IConditionalDocumentStore
             if (items.Any(item => item["id"]?.Value<string>() == id))
                 return Task.FromResult(false);
             var copy = (JObject)document.DeepClone();
-            copy["_etag"] = Guid.NewGuid().ToString("N");
+            copy[EtagField] = Guid.NewGuid().ToString("N");
             items.Add(copy);
-            document["_etag"] = copy["_etag"]?.DeepClone();
+            document[EtagField] = copy[EtagField]?.DeepClone();
             return Task.FromResult(true);
         }
     }
@@ -178,12 +179,12 @@ public sealed class InMemoryDocumentStore : IConditionalDocumentStore
             var index = items.FindIndex(item => item["id"]?.Value<string>() == id);
             if (index < 0)
                 return Task.FromResult(false);
-            if (!string.Equals(items[index]["_etag"]?.Value<string>(), expectedEtag, StringComparison.Ordinal))
+            if (!string.Equals(items[index][EtagField]?.Value<string>(), expectedEtag, StringComparison.Ordinal))
                 return Task.FromResult(false);
             var copy = (JObject)document.DeepClone();
-            copy["_etag"] = Guid.NewGuid().ToString("N");
+            copy[EtagField] = Guid.NewGuid().ToString("N");
             items[index] = copy;
-            document["_etag"] = copy["_etag"]?.DeepClone();
+            document[EtagField] = copy[EtagField]?.DeepClone();
             return Task.FromResult(true);
         }
     }

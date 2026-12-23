@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json.Linq;
 
@@ -34,6 +35,23 @@ public sealed class ConsumerEventLedger(
     public const int DefaultMaxAttempts = 5;
     public static readonly TimeSpan DefaultLeaseDuration = TimeSpan.FromMinutes(10);
     private const int RetentionDays = 30;
+    private const string IdField = "id";
+    private const string ConsumerField = "consumer";
+    private const string EventIdField = "eventId";
+    private const string BusinessKeyField = "businessKey";
+    private const string StatusField = "status";
+    private const string ProcessingStatus = "processing";
+    private const string PendingStatus = "pending";
+    private const string ProcessedStatus = "processed";
+    private const string PoisonedStatus = "poisoned";
+    private const string AttemptsField = "attempts";
+    private const string LeaseUntilField = "leaseUntil";
+    private const string CreatedAtField = "createdAt";
+    private const string UpdatedAtField = "updatedAt";
+    private const string CompletedAtField = "completedAt";
+    private const string RetentionUntilField = "retentionUntil";
+    private const string LastErrorTypeField = "lastErrorType";
+    private const string EtagField = "_etag";
 
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly TimeSpan _leaseDuration = leaseDuration ?? DefaultLeaseDuration;
@@ -53,8 +71,7 @@ public sealed class ConsumerEventLedger(
         if (string.IsNullOrWhiteSpace(consumer) || string.IsNullOrWhiteSpace(eventId))
             throw new InvalidOperationException("Consumer and event id are required for durable claims.");
 
-        var conditional = documents as IConditionalDocumentStore;
-        if (conditional is not null)
+        if (documents is IConditionalDocumentStore conditional)
             return await ExecuteConditionalAsync(conditional, consumer, eventId, businessKey, handler, cancellationToken);
         lock (_fallbackGate)
         {
@@ -72,17 +89,16 @@ public sealed class ConsumerEventLedger(
         CancellationToken cancellationToken)
     {
         var id = DocumentId(consumer, eventId);
-        var now = _timeProvider.GetUtcNow();
         var existing = await store.GetAsync(DocumentContainers.ConsumerEventsContainer, id, consumer, cancellationToken);
+        if (existing is not null)
+            return await ContinueExistingAsync(store, existing, consumer, eventId, businessKey, handler, cancellationToken);
+
+        var created = NewRecord(id, consumer, eventId, businessKey, _timeProvider.GetUtcNow());
+        if (await store.TryCreateAsync(DocumentContainers.ConsumerEventsContainer, created, cancellationToken))
+            return await RunClaimedAsync(store, created, handler, cancellationToken);
+        existing = await store.GetAsync(DocumentContainers.ConsumerEventsContainer, id, consumer, cancellationToken);
         if (existing is null)
-        {
-            var created = NewRecord(id, consumer, eventId, businessKey, now);
-            if (await store.TryCreateAsync(DocumentContainers.ConsumerEventsContainer, created, cancellationToken))
-                return await RunClaimedAsync(store, created, handler, cancellationToken);
-            existing = await store.GetAsync(DocumentContainers.ConsumerEventsContainer, id, consumer, cancellationToken);
-            if (existing is null)
-                throw new EventLeaseHeldException(consumer, eventId);
-        }
+            throw new EventLeaseHeldException(consumer, eventId);
         return await ContinueExistingAsync(store, existing, consumer, eventId, businessKey, handler, cancellationToken);
     }
 
@@ -98,46 +114,74 @@ public sealed class ConsumerEventLedger(
         var observed = existing;
         while (true)
         {
-            var status = observed["status"]?.Value<string>();
-            if (string.Equals(status, "processed", StringComparison.Ordinal))
+            var status = observed[StatusField]?.Value<string>();
+            if (string.Equals(status, ProcessedStatus, StringComparison.Ordinal))
                 return false;
-            if (string.Equals(status, "poisoned", StringComparison.Ordinal))
-                throw new ConsumerEventPoisonException(consumer, eventId, observed["attempts"]?.Value<int>() ?? maxAttempts);
+            if (string.Equals(status, PoisonedStatus, StringComparison.Ordinal))
+                throw new ConsumerEventPoisonException(consumer, eventId, Attempts(observed));
 
             var now = _timeProvider.GetUtcNow();
-            var leaseUntil = ParseTime(observed["leaseUntil"]?.Value<string>());
-            if (leaseUntil > now)
+            if (ParseTime(observed[LeaseUntilField]?.Value<string>()) > now)
                 throw new EventLeaseHeldException(consumer, eventId);
 
-            var attempts = (observed["attempts"]?.Value<int>() ?? 0) + 1;
+            var attempts = Attempts(observed) + 1;
             if (attempts > maxAttempts)
             {
-                observed["status"] = "poisoned";
-                observed["attempts"] = attempts;
-                observed["leaseUntil"] = null;
-                observed["updatedAt"] = now.ToString("O");
-                await TryReplace(store, observed, cancellationToken);
+                await MarkPoisonedAsync(store, observed, attempts, now, cancellationToken);
                 throw new ConsumerEventPoisonException(consumer, eventId, attempts);
             }
 
-            var previousEtag = observed["_etag"]?.Value<string>() ?? "";
-            var claim = (JObject)observed.DeepClone();
-            claim["status"] = "processing";
-            claim["attempts"] = attempts;
-            claim["leaseUntil"] = (now + _leaseDuration).ToString("O");
-            claim["updatedAt"] = now.ToString("O");
-            if (!string.IsNullOrWhiteSpace(businessKey))
-                claim["businessKey"] = businessKey;
-            if (!await store.TryReplaceAsync(DocumentContainers.ConsumerEventsContainer, claim, previousEtag, cancellationToken))
-            {
-                var latest = await store.GetAsync(DocumentContainers.ConsumerEventsContainer, observed["id"]?.Value<string>() ?? "", consumer, cancellationToken);
-                if (latest is null)
-                    throw new EventLeaseHeldException(consumer, eventId);
-                observed = latest;
-                continue;
-            }
-            return await RunClaimedAsync(store, claim, handler, cancellationToken);
+            var claim = BuildClaim(observed, businessKey, attempts, now, _leaseDuration);
+            if (await TryReplaceAsync(store, observed, claim, cancellationToken))
+                return await RunClaimedAsync(store, claim, handler, cancellationToken);
+
+            observed = await ReloadAsync(store, observed, consumer, eventId, cancellationToken);
         }
+    }
+
+    private async Task<JObject> ReloadAsync(
+        IConditionalDocumentStore store,
+        JObject observed,
+        string consumer,
+        string eventId,
+        CancellationToken cancellationToken)
+    {
+        var id = observed[IdField]?.Value<string>() ?? DocumentId(consumer, eventId);
+        return await store.GetAsync(DocumentContainers.ConsumerEventsContainer, id, consumer, cancellationToken)
+            ?? throw new EventLeaseHeldException(consumer, eventId);
+    }
+
+    private static JObject BuildClaim(
+        JObject observed,
+        string? businessKey,
+        int attempts,
+        DateTimeOffset now,
+        TimeSpan leaseDuration)
+    {
+        var claim = (JObject)observed.DeepClone();
+        claim[StatusField] = ProcessingStatus;
+        claim[AttemptsField] = attempts;
+        claim[LeaseUntilField] = Timestamp(now + leaseDuration);
+        claim[UpdatedAtField] = Timestamp(now);
+        if (!string.IsNullOrWhiteSpace(businessKey))
+            claim[BusinessKeyField] = businessKey;
+        return claim;
+    }
+
+    private static async Task MarkPoisonedAsync(
+        IConditionalDocumentStore store,
+        JObject observed,
+        int attempts,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var poisoned = (JObject)observed.DeepClone();
+        poisoned[StatusField] = PoisonedStatus;
+        poisoned[AttemptsField] = attempts;
+        poisoned[LeaseUntilField] = null;
+        poisoned[UpdatedAtField] = Timestamp(now);
+        var etag = observed[EtagField]?.Value<string>() ?? "";
+        await store.TryReplaceAsync(DocumentContainers.ConsumerEventsContainer, poisoned, etag, cancellationToken);
     }
 
     private async Task<bool> RunClaimedAsync(
@@ -158,18 +202,23 @@ public sealed class ConsumerEventLedger(
 
         var now = _timeProvider.GetUtcNow();
         var processed = (JObject)record.DeepClone();
-        processed["status"] = "processed";
-        processed["leaseUntil"] = null;
-        processed["completedAt"] = now.ToString("O");
-        processed["updatedAt"] = now.ToString("O");
-        var etag = record["_etag"]?.Value<string>() ?? "";
-        if (await store.TryReplaceAsync(DocumentContainers.ConsumerEventsContainer, processed, etag, cancellationToken))
+        processed[StatusField] = ProcessedStatus;
+        processed[LeaseUntilField] = null;
+        processed[CompletedAtField] = Timestamp(now);
+        processed[UpdatedAtField] = Timestamp(now);
+        if (await TryReplaceAsync(store, record, processed, cancellationToken))
             return true;
-        var latest = await store.GetAsync(DocumentContainers.ConsumerEventsContainer, record["id"]?.Value<string>() ?? "", record["consumer"]?.Value<string>(), cancellationToken);
-        return !string.Equals(latest?["status"]?.Value<string>(), "processing", StringComparison.Ordinal)
-            && string.Equals(latest?["status"]?.Value<string>(), "processed", StringComparison.Ordinal)
-            ? false
-            : throw new EventLeaseHeldException(record["consumer"]?.Value<string>() ?? "", record["eventId"]?.Value<string>() ?? "");
+
+        var latest = await store.GetAsync(
+            DocumentContainers.ConsumerEventsContainer,
+            record[IdField]?.Value<string>() ?? "",
+            record[ConsumerField]?.Value<string>(),
+            cancellationToken);
+        if (latest is not null && string.Equals(latest[StatusField]?.Value<string>(), ProcessedStatus, StringComparison.Ordinal))
+            return false;
+        throw new EventLeaseHeldException(
+            record[ConsumerField]?.Value<string>() ?? "",
+            record[EventIdField]?.Value<string>() ?? "");
     }
 
     private async Task MarkPendingAsync(
@@ -179,46 +228,50 @@ public sealed class ConsumerEventLedger(
         CancellationToken cancellationToken)
     {
         var pending = (JObject)record.DeepClone();
-        pending["status"] = "pending";
-        pending["leaseUntil"] = null;
-        pending["lastErrorType"] = exception.GetType().Name;
-        pending["updatedAt"] = _timeProvider.GetUtcNow().ToString("O");
+        pending[StatusField] = PendingStatus;
+        pending[LeaseUntilField] = null;
+        pending[LastErrorTypeField] = exception.GetType().Name;
+        pending[UpdatedAtField] = Timestamp(_timeProvider.GetUtcNow());
         try
         {
-            var etag = record["_etag"]?.Value<string>() ?? "";
-            await store.TryReplaceAsync(DocumentContainers.ConsumerEventsContainer, pending, etag, cancellationToken);
+            await TryReplaceAsync(store, record, pending, cancellationToken);
         }
         catch (Exception updateException)
         {
             if (logger?.IsEnabled(LogLevel.Warning) == true)
-                logger.LogWarning(updateException, "Could not release consumer claim for {Consumer} event {EventId}", record["consumer"], record["eventId"]);
+                logger.LogWarning(
+                    updateException,
+                    "Could not release consumer claim for {Consumer} event {EventId}",
+                    record[ConsumerField],
+                    record[EventIdField]);
         }
     }
 
-    private async Task TryReplace(IConditionalDocumentStore store, JObject record, CancellationToken cancellationToken)
+    private static async Task<bool> TryReplaceAsync(
+        IConditionalDocumentStore store,
+        JObject observed,
+        JObject replacement,
+        CancellationToken cancellationToken)
     {
-        var etag = record["_etag"]?.Value<string>() ?? "";
-        if (etag.Length > 0)
-            await store.TryReplaceAsync(DocumentContainers.ConsumerEventsContainer, record, etag, cancellationToken);
+        var etag = observed[EtagField]?.Value<string>() ?? "";
+        return etag.Length > 0
+            && await store.TryReplaceAsync(DocumentContainers.ConsumerEventsContainer, replacement, etag, cancellationToken);
     }
 
-    private JObject NewRecord(string id, string consumer, string eventId, string? businessKey, DateTimeOffset now)
-    {
-        var record = new JObject
+    private JObject NewRecord(string id, string consumer, string eventId, string? businessKey, DateTimeOffset now) =>
+        new()
         {
-            ["id"] = id,
-            ["consumer"] = consumer,
-            ["eventId"] = eventId,
-            ["businessKey"] = businessKey,
-            ["status"] = "processing",
-            ["attempts"] = 1,
-            ["leaseUntil"] = (now + _leaseDuration).ToString("O"),
-            ["createdAt"] = now.ToString("O"),
-            ["updatedAt"] = now.ToString("O"),
-            ["retentionUntil"] = now.AddDays(RetentionDays).ToString("O"),
+            [IdField] = id,
+            [ConsumerField] = consumer,
+            [EventIdField] = eventId,
+            [BusinessKeyField] = businessKey,
+            [StatusField] = ProcessingStatus,
+            [AttemptsField] = 1,
+            [LeaseUntilField] = Timestamp(now + _leaseDuration),
+            [CreatedAtField] = Timestamp(now),
+            [UpdatedAtField] = Timestamp(now),
+            [RetentionUntilField] = Timestamp(now.AddDays(RetentionDays)),
         };
-        return record;
-    }
 
     private async Task<bool> ExecuteFallbackAsync(
         string consumer,
@@ -230,19 +283,15 @@ public sealed class ConsumerEventLedger(
         var id = DocumentId(consumer, eventId);
         var now = _timeProvider.GetUtcNow();
         var existing = await documents.GetAsync(DocumentContainers.ConsumerEventsContainer, id, consumer, cancellationToken);
-        if (existing is not null && string.Equals(existing["status"]?.Value<string>(), "processed", StringComparison.Ordinal))
+        if (existing is not null && string.Equals(existing[StatusField]?.Value<string>(), ProcessedStatus, StringComparison.Ordinal))
             return false;
-        if (existing is not null)
-        {
-            var leaseUntil = ParseTime(existing["leaseUntil"]?.Value<string>());
-            if (leaseUntil > now)
-                throw new EventLeaseHeldException(consumer, eventId);
-        }
-        var attempts = (existing?["attempts"]?.Value<int>() ?? 0) + 1;
+        if (existing is not null && ParseTime(existing[LeaseUntilField]?.Value<string>()) > now)
+            throw new EventLeaseHeldException(consumer, eventId);
+        var attempts = (existing is null ? 0 : Attempts(existing)) + 1;
         if (attempts > maxAttempts)
             throw new ConsumerEventPoisonException(consumer, eventId, attempts);
         var record = NewRecord(id, consumer, eventId, businessKey, now);
-        record["attempts"] = attempts;
+        record[AttemptsField] = attempts;
         await documents.UpsertAsync(DocumentContainers.ConsumerEventsContainer, record, cancellationToken);
         try
         {
@@ -250,21 +299,32 @@ public sealed class ConsumerEventLedger(
         }
         catch (Exception exception)
         {
-            record["status"] = "pending";
-            record["leaseUntil"] = null;
-            record["lastErrorType"] = exception.GetType().Name;
-            record["updatedAt"] = _timeProvider.GetUtcNow().ToString("O");
-            await documents.UpsertAsync(DocumentContainers.ConsumerEventsContainer, record, cancellationToken);
+            await ReleaseFallbackAsync(record, exception, cancellationToken);
             throw;
         }
-        record["status"] = "processed";
-        record["leaseUntil"] = null;
-        record["completedAt"] = _timeProvider.GetUtcNow().ToString("O");
-        record["updatedAt"] = record["completedAt"];
+        record[StatusField] = ProcessedStatus;
+        record[LeaseUntilField] = null;
+        record[CompletedAtField] = Timestamp(_timeProvider.GetUtcNow());
+        record[UpdatedAtField] = record[CompletedAtField];
         await documents.UpsertAsync(DocumentContainers.ConsumerEventsContainer, record, cancellationToken);
         return true;
     }
 
+    private async Task ReleaseFallbackAsync(JObject record, Exception exception, CancellationToken cancellationToken)
+    {
+        record[StatusField] = PendingStatus;
+        record[LeaseUntilField] = null;
+        record[LastErrorTypeField] = exception.GetType().Name;
+        record[UpdatedAtField] = Timestamp(_timeProvider.GetUtcNow());
+        await documents.UpsertAsync(DocumentContainers.ConsumerEventsContainer, record, cancellationToken);
+    }
+
+    private static int Attempts(JObject record) => record[AttemptsField]?.Value<int>() ?? 0;
+
     private static DateTimeOffset? ParseTime(string? value) =>
-        DateTimeOffset.TryParse(value, out var parsed) ? parsed : null;
+        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : null;
+
+    private static string Timestamp(DateTimeOffset value) => value.ToString("O", CultureInfo.InvariantCulture);
 }

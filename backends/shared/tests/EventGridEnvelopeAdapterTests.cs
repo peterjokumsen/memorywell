@@ -6,6 +6,8 @@ namespace MemoryWell.Core.Tests;
 
 public sealed class EventGridEnvelopeAdapterTests
 {
+    private static readonly string[] Tags = ["a", "b"];
+
     private static string EventJson(string id, string eventType, string subject, object data) =>
         JsonSerializer.Serialize(new { id, eventType, subject, data });
 
@@ -20,7 +22,7 @@ public sealed class EventGridEnvelopeAdapterTests
             active = true,
             disabled = false,
             empty = (string?)null,
-            tags = new[] { "a", "b" },
+            tags = Tags,
             nested = new { kind = "value" },
         });
 
@@ -40,7 +42,7 @@ public sealed class EventGridEnvelopeAdapterTests
         Assert.True(root.GetProperty("active").GetBoolean());
         Assert.False(root.GetProperty("disabled").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("empty").ValueKind);
-        Assert.Equal(["a", "b"], root.GetProperty("tags").EnumerateArray().Select(item => item.GetString()!).ToArray());
+        Assert.Equal(Tags, root.GetProperty("tags").EnumerateArray().Select(item => item.GetString()!).ToArray());
         Assert.Equal("value", root.GetProperty("nested").GetProperty("kind").GetString());
     }
 
