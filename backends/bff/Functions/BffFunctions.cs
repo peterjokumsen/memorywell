@@ -176,12 +176,15 @@ public sealed class BffFunctions(
         HttpRequestData request,
         CancellationToken cancellationToken)
     {
+        var (body, bodyError) = await ReadBodyAsync(request, cancellationToken);
+        if (bodyError is not null)
+            return await WriteResultAsync(request, bodyError, cancellationToken);
         var result = await crudService.CollectionAsync(
             ParsePrincipal(request),
             entity,
             request.Method.ToUpperInvariant(),
             ParseQuery(request.Url.Query),
-            await ReadBodyAsync(request, cancellationToken),
+            body,
             cancellationToken);
         return await WriteResultAsync(request, result, cancellationToken);
     }
@@ -193,13 +196,16 @@ public sealed class BffFunctions(
     {
         var segments = request.Url.AbsolutePath.TrimEnd('/').Split('/');
         var id = Uri.UnescapeDataString(segments[segments.Length - 1]);
+        var (body, bodyError) = await ReadBodyAsync(request, cancellationToken);
+        if (bodyError is not null)
+            return await WriteResultAsync(request, bodyError, cancellationToken);
         var result = await crudService.ItemAsync(
             ParsePrincipal(request),
             entity,
             id,
             request.Method.ToUpperInvariant(),
             ParseQuery(request.Url.Query),
-            await ReadBodyAsync(request, cancellationToken),
+            body,
             cancellationToken);
         return await WriteResultAsync(request, result, cancellationToken);
     }
@@ -251,16 +257,25 @@ public sealed class BffFunctions(
             ? body[property]!.Value<string>()
             : null;
 
-    private static async Task<JObject?> ReadBodyAsync(
+    private static async Task<(JObject? Body, BffResult? Error)> ReadBodyAsync(
         HttpRequestData request,
         CancellationToken cancellationToken)
     {
         if (request.Method is "GET" or "DELETE" or "OPTIONS")
-            return null;
+            return (null, null);
 
         using var reader = new StreamReader(request.Body, leaveOpen: true);
         var body = await reader.ReadToEndAsync(cancellationToken);
-        return string.IsNullOrWhiteSpace(body) ? null : JObject.Parse(body);
+        if (string.IsNullOrWhiteSpace(body))
+            return (null, null);
+        try
+        {
+            return (JObject.Parse(body), null);
+        }
+        catch (JsonException)
+        {
+            return (null, BffResult.Text(400, "Invalid request body"));
+        }
     }
 
     private static Dictionary<string, string> ParseQuery(string query)

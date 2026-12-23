@@ -146,6 +146,53 @@ public sealed class BffAuthorizationTests
     }
 
     [Fact]
+    public async Task ChronicleScopeClaimPreventsCrossChronicleMemoryAccess()
+    {
+        var store = new InMemoryBffCosmosStore();
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
+            CancellationToken.None);
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject { ["id"] = "c2", ["householdId"] = "h1", ["name"] = "Other" },
+            CancellationToken.None);
+        var service = new BffCrudService(store);
+        var scopedOwner = new AuthenticatedPrincipal(
+            "owner-1",
+            "Nana",
+            new HashSet<MemoryWellRole> { MemoryWellRole.Owner },
+            new HashSet<string> { "h1" },
+            new HashSet<string> { "c1" });
+
+        var allowed = await service.CollectionAsync(
+            scopedOwner,
+            "memories",
+            "POST",
+            new Dictionary<string, string>(),
+            new JObject { ["chronicleId"] = "c1", ["contributorId"] = "owner-1", ["text"] = "Allowed" },
+            CancellationToken.None);
+        var wrongChronicle = await service.CollectionAsync(
+            scopedOwner,
+            "memories",
+            "POST",
+            new Dictionary<string, string>(),
+            new JObject { ["chronicleId"] = "c2", ["contributorId"] = "owner-1", ["text"] = "Denied" },
+            CancellationToken.None);
+        var wrongChronicleRead = await service.CollectionAsync(
+            scopedOwner,
+            "memories",
+            "GET",
+            new Dictionary<string, string> { ["chronicleId"] = "c2" },
+            null,
+            CancellationToken.None);
+
+        Assert.Equal(201, allowed.StatusCode);
+        Assert.Equal(403, wrongChronicle.StatusCode);
+        Assert.Equal(403, wrongChronicleRead.StatusCode);
+    }
+
+    [Fact]
     public async Task MembershipLookupCannotSpanHouseholdsWhenTargetHouseholdIsUnknown()
     {
         var store = new InMemoryBffCosmosStore();

@@ -243,6 +243,35 @@ public sealed class BffInviteClaimTests
     }
 
     [Fact]
+    public async Task CrudRouteRejectsMalformedJsonWithBadRequest()
+    {
+        var (crud, functions, _) = Create();
+        var owner = Principal("owner-1", "Owner");
+        var collection = new BffRequest(
+            "POST",
+            "/api/households",
+            new Dictionary<string, string>
+            {
+                [PrincipalParser.ClientPrincipalHeader] = PrincipalParser.Serialize(owner),
+            },
+            "{not-json");
+        var item = new BffRequest(
+            "PATCH",
+            "/api/households/h1",
+            new Dictionary<string, string>
+            {
+                [PrincipalParser.ClientPrincipalHeader] = PrincipalParser.Serialize(owner),
+            },
+            "{not-json");
+
+        var collectionResponse = await functions.HouseholdsCollection(collection, CancellationToken.None);
+        var itemResponse = await functions.HouseholdsItem(item, CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.BadRequest, collectionResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, itemResponse.StatusCode);
+    }
+
+    [Fact]
     public async Task ClaimRouteSupportsCorsPreflightAndRetryAfterOnRateLimit()
     {
         var (crud, functions, _) = Create();
