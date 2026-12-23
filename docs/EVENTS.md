@@ -1,13 +1,14 @@
 # Event and message catalog
 
 This catalog describes the current Bicep templates, shared `MemoryWell.Core`
-processing, and Functions handlers. Messaging topology decision and cost
-comparison: [`adr/0002-messaging-topology.md`](adr/0002-messaging-topology.md).
+publishing/adaptation, and Functions queue consumers. The active messaging
+decision is [`adr/0005-direct-storage-queue-delivery.md`](adr/0005-direct-storage-queue-delivery.md)
+(superseding historical [`adr/0002-messaging-topology.md`](adr/0002-messaging-topology.md)).
 
-## Event Grid
+## Event Grid domain and direct Storage Queue routes
 
-`infra/modules/eventgrid.bicep` provisions a custom domain with explicit domain
-topics for the active event types:
+`infra/modules/eventgrid.bicep` provisions an Event Grid Basic custom domain
+with explicit domain topics for the active event types:
 
 - `checkin-due`
 - `voice-received`
@@ -19,42 +20,97 @@ topics for the active event types:
 
 Event Grid domain topic names use hyphens because dots are not valid in topic
 names; the dotted event type is preserved on each event and in subscription
-filters and is mapped to the topic name (`memory.recorded` → `memory-recorded`).
-`memory.archived` was removed from the catalog and topic list because no flow
-owns it.
+filters (`memory.recorded` → `memory-recorded`). `memory.archived` is absent
+because no flow owns it.
 
-Each topic has an event subscription targeting an authenticated Function
-handler route under `/api/events/{handler}`. Provisioning reads the deployed
-Function App default key and appends it as `?code=...`; the Function trigger
-uses `AuthorizationLevel.Function` and there is no anonymous `/api/log`
-catch-all. Event Grid validation handshakes return
-`{"validationResponse":"<code>"}`. Event Grid subscriptions use bounded retry
-(30 attempts / 24h TTL) and blob DLQ (when storage is configured).
+The domain has a **system-assigned managed identity**. Each consumed route has
+one direct `StorageQueue` subscription using
+`deliveryWithResourceIdentity`/`deadLetterWithResourceIdentity` to queues in the
+existing environment StorageV2 account (`infra/modules/storage.bicep`). There
+are no webhook destinations, `/api/events/*` dispatcher routes, Function keys,
+subscription validation handshakes or endpoint warm-up requests. Retry policy
+is 30 attempts / 24h TTL; undeliverable events go to the `eventgrid-dlq` blob
+container. `invite.claimed` is published but intentionally has **no consumer**
+until a product flow requires one.
 
-| Handler route                 | Event type        | Action                                                                    |
-| ----------------------------- | ----------------- | ------------------------------------------------------------------------- |
-| `/api/events/checkin-due`     | `checkin.due`     | Evaluates cadence and persists an idempotent prompt record.               |
-| `/api/events/voice-received`  | `voice.received`  | Enqueues a transcription job on the `transcription` Service Bus queue.    |
-| `/api/events/memory-recorded` | `memory.recorded` | Bridges the event to the `memory.recorded` Service Bus topic.             |
-| `/api/events/memory-flagged`  | `memory.flagged`  | Creates the owner-review flag if absent without overwriting review state. |
-| `/api/events/alias-requested` | `alias.requested` | Bridges the event to the `alias.requested` Service Bus topic.             |
-| `/api/events/alias-updated`   | `alias.updated`   | Bridges the event to the `alias.updated` Service Bus topic.               |
+| Event type        | Domain topic      | Queue             | Poison queue             | Function                | Behavior                                                                   |
+| ----------------- | ----------------- | ----------------- | ------------------------ | ----------------------- | -------------------------------------------------------------------------- |
+| `checkin.due`     | `checkin-due`     | `cadence`         | `cadence-poison`         | `queue_cadence`         | Evaluates cadence and persists an idempotent prompt record.                |
+| `voice.received`  | `voice-received`  | `transcription`   | `transcription-poison`   | `queue_transcription`   | Preserves the transcription job contract (metadata-only stub until #109).  |
+| `memory.recorded` | `memory-recorded` | `memory-writer`   | `memory-writer-poison`   | `queue_memory_writer`   | Fills missing embeddings.                                                  |
+| `memory.recorded` | `memory-recorded` | `memory-digest`   | `memory-digest-poison`   | `queue_memory_digest`   | Generates an idempotent chronicle digest upsert.                           |
+| `memory.recorded` | `memory-recorded` | `guardian-review` | `guardian-review-poison` | `queue_guardian_review` | Guardian scoring/flags/alias processing; skips already-processed memories. |
+| `memory.flagged`  | `memory-flagged`  | `owner-review`    | `owner-review-poison`    | `queue_owner_review`    | Creates owner-review flag if absent without overwriting review state.      |
+| `alias.requested` | `alias-requested` | `alias-requested` | `alias-requested-poison` | `queue_alias_requested` | Applies alias requests; skips already-processed requests.                  |
+| `alias.updated`   | `alias-updated`   | `alias-updated`   | `alias-updated-poison`   | `queue_alias_updated`   | Applies display alias and deterministic history upsert.                    |
 
-### Publishing and authentication
+The three `memory.recorded` routes are **independent** subscriptions/queues, so
+fan-out is native Event Grid delivery and never competing consumers on a shared
+queue. Event Grid managed identity receives **Storage Queue Data Message
+Sender** scoped to each queue and **Storage Blob Data Contributor** scoped to
+`eventgrid-dlq`. The Function App identity receives **Storage Queue Data Message
+Processor** on the consumed and poison queues (existing account-level host
+storage roles remain for `AzureWebJobsStorage`). No keys, connection strings or
+SAS tokens are used in this delivery path.
+
+## Delivery envelope, encoding and limits
+
+`MemoryWell.Core.Events.EventGridEnvelopeAdapter` normalizes actual Storage
+Queue deliveries before handlers run:
+
+- Accepts plain JSON or base64-encoded UTF-8 JSON, and either one Event Grid
+  event object or a JSON array of events.
+- Validates required `id`, `eventType`, `subject` (string) and object `data`;
+  rejects empty/malformed/unknown/mismatched event types explicitly.
+- Flattens domain `data` fields to the same payload contract as the former
+  webhook bridge, adding `event_id`, `event_type` and `subject` at the root.
+- Enforces the **64 KiB Storage Queue message limit including UTF-8/base64
+  overhead**. Oversized and malformed messages fail to the retry/poison path,
+  never truncate; large media belongs in blob references, not queue bodies.
+
+## Idempotency, replay, retry and poison handling
+
+- Delivery is **at-least-once**, never exactly-once. `ConsumerEventLedger`
+  stores per-consumer event claims in the existing Cosmos database container
+  `consumerEvents` (partition `/consumer`, 30-day TTL). Claims use conditional
+  create/replace, a 10-minute lease, 5 bounded processing attempts and stable
+  business keys (`memory:<id>`, `digest:<chronicle>`, etc.).
+- Completed duplicates are skipped; concurrent deliveries for an active lease
+  fail transiently rather than acknowledging/losing work; stale leases are
+  reclaimed; handler failures release the claim for retry; exhausted/poisoned
+  events fail to the transport poison path. Queue messages are never silently
+  acked after failed processing.
+- Existing deterministic business IDs and idempotent upserts remain the final
+  guard: cadence prompt IDs, Guardian scoring/status skip, embedding presence,
+  review flag upserts (no overwrite of resolved state), digest upserts, alias
+  request skip/history IDs and order-tolerant `alias.updated` processing.
+  Duplicate/replayed/concurrent/crash/out-of-order cases are covered in shared
+  and Functions tests, including Cosmos change-feed overlap.
+- `host.json` bounds queue triggers: `batchSize: 1`, `maxDequeueCount: 5`,
+  `visibilityTimeout: 00:05:00`, `maxPollingInterval: 00:02:00`,
+  `messageEncoding: none`, `functionTimeout: 00:05:00`.
+- Poison queues (`<queue>-poison`) and Event Grid blob DLQ are distinct.
+  `infra/modules/dlqalert.bicep` alerts on poison queue depth and Event Grid
+  delivery failures/dead letters separately. Controlled, authenticated replay
+  tooling/runbook must show counts and preserve event IDs; never run an endless
+  blind replay loop.
+
+## Publishing and authentication
 
 The shared `EventGridEventPublisher` uses `Azure.Messaging.EventGrid` with a
 managed identity (`Azure.Identity`) against `EVENT_GRID_DOMAIN_ENDPOINT`; no
-Event Grid keys are stored in settings. The Function App, BFF, and API
-Container App all receive the domain endpoint and shared user-assigned identity
-client ID (`AZURE_CLIENT_ID`). The identity has the least-privilege **Event Grid
-Data Sender** role assignment scoped to the domain. When the endpoint is not
-configured locally, the shared registration falls back to a logging publisher
-so local tests do not require Azure resources.
+Event Grid keys are stored in settings. It rejects event types without a
+provisioned domain topic. The Function App, BFF, and API Container App all
+receive the domain endpoint and shared user-assigned identity client ID
+(`AZURE_CLIENT_ID`); the identity has least-privilege **Event Grid Data
+Sender** scoped to the domain. When the endpoint is not configured locally,
+development uses the logging fallback; non-development environments fail
+closed rather than silently dropping production events.
 
 ### Event envelope and schemas
 
 Domain events map to Azure Event Grid events with `dataVersion` `1.0`, the
-event type as `eventType`, the hyphenated event type as domain `topic`, and a
+event type as `eventType`, the hyphenated event type as domain topic, and a
 stable or generated `id` (deterministic IDs are used for retry-safe cadence,
 memory, alias, and flag events).
 
@@ -68,58 +124,54 @@ memory, alias, and flag events).
 | `checkin.due`     | `chronicles/{chronicleId}/contributors/{contributorId}` | `chronicle_id`, `contributor_id`, `household_id`, `alias`, `cadence`                                    |
 | `voice.received`  | `uploads/{memoryId}`                                    | `memory_id`, `chronicle_id`, `contributor_id`, `filename`, `size`, `content_type`                       |
 
-Lifecycle emission points:
-
-- `memory.recorded` — shared memory processing after Cosmos/Postgres persistence.
-- `memory.flagged` — Guardian when a score crosses a review threshold.
-- `alias.requested` / `alias.updated` — Guardian alias validation, applied on success, and invite claim alias assignment.
-- `invite.claimed` — invite claim after invite status, contributor membership, and alias history are persisted.
-- `checkin.due` — daily timer cadence sweep for contributors whose cadence is due.
-- `voice.received` — API `POST /uploads` after accepting a voice upload.
-
-## Service Bus
-
-`infra/modules/servicebus.bicep` defines a Standard namespace, one queue, and
-four topics. Queue and topic subscriptions enable duplicate detection (10 min),
-dead-lettering on expiration, a maximum delivery count of 10 and a 30s lock;
-the Function App identity receives least-privilege receiver roles for every
-consumed resource.
-
-| Entity                  | Subscriptions                                       | Handler / status                                                                                                                                          |
-| ----------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `transcription` queue   | —                                                   | `sb_transcription` parses/logs the payload; it does not transcribe audio yet.                                                                             |
-| `memory.recorded` topic | `memory-writer`, `memory-digest`, `guardian-review` | `sb_memory_writer` fills missing embeddings; `sb_memory_digest` generates idempotent digests; `sb_guardian` runs Guardian scoring/flags/alias processing. |
-| `memory.flagged` topic  | `owner-review`                                      | `sb_owner_review` upserts the review flag idempotently.                                                                                                   |
-| `alias.requested` topic | `guardian-review`                                   | `sb_alias_requested` applies alias requests; skips memories already processed with the same request.                                                      |
-| `alias.updated` topic   | `guardian-review`                                   | `sb_alias_updated` applies display alias/history idempotently.                                                                                            |
+`invite.claimed` is emitted after invite claim persistence and has no consumer
+yet. Lifecycle emission points otherwise remain: memory processing publishes
+`memory.recorded`; Guardian publishes `memory.flagged`/alias events; daily timer
+publishes `checkin.due`; upload API publishes `voice.received`.
 
 ## Registered Function triggers
 
-| Trigger               | Source                                | Current behavior                                                                                                                                                                                                                                                                                                                                     |
-| --------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timer_cadence`       | Daily timer at 08:00 UTC              | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                                                                                                                                                                                                                                                                 |
-| `cosmos_changefeed`   | Cosmos `memories` change feed         | Generates missing embeddings and runs Guardian processing; already processed documents are skipped (`ChangeFeedProcessed`/`GuardianStatus`).                                                                                                                                                                                                         |
-| `sb_guardian`         | `memory.recorded` / `guardian-review` | Loads the memory and runs Guardian scoring, idempotent flags, alias validation/history, and event emission; skips already processed memories.                                                                                                                                                                                                        |
-| `sb_memory_writer`    | `memory.recorded` / `memory-writer`   | Generates the embedding when missing; skips when present.                                                                                                                                                                                                                                                                                            |
-| `sb_memory_digest`    | `memory.recorded` / `memory-digest`   | Generates an idempotent chronicle digest upsert.                                                                                                                                                                                                                                                                                                     |
-| `sb_owner_review`     | `memory.flagged` / `owner-review`     | Persists the review flag idempotently.                                                                                                                                                                                                                                                                                                               |
-| `sb_alias_requested`  | `alias.requested` / `guardian-review` | Applies requested alias via Guardian; skips duplicate already-processed requests.                                                                                                                                                                                                                                                                    |
-| `sb_alias_updated`    | `alias.updated` / `guardian-review`   | Applies display alias and deterministic history upsert.                                                                                                                                                                                                                                                                                              |
-| `sb_transcription`    | `transcription` queue                 | Parses and logs the payload; no speech-to-text or transcript write occurs here yet.                                                                                                                                                                                                                                                                  |
-| `http_invite_claim`   | `POST /api/invites/claim`             | Requires an authenticated principal and an invite token (JSON `{ token, displayAlias }` or query); validates hashed single-use token expiry/revocation, rate-limits attempts, and atomically claims the invite, creates/updates the contributor membership, records alias history, and emits invite/alias events. Tokens are never logged or echoed. |
-| `event_grid_dispatch` | `POST /api/events/{handler}`          | Authenticated Event Grid dispatcher; validates subscriptions and runs the matching handler action.                                                                                                                                                                                                                                                   |
+| Trigger                 | Source                          | Current behavior                                                                                                                                                                                                                                        |
+| ----------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timer_cadence`         | Daily timer at 08:00 UTC        | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                                                                                                                                                                    |
+| `cosmos_changefeed`     | Cosmos `memories` change feed   | Generates missing embeddings and runs Guardian processing; already processed documents are skipped.                                                                                                                                                     |
+| `queue_cadence`         | `cadence` Storage Queue         | Adapts `checkin.due` and persists idempotent prompts.                                                                                                                                                                                                   |
+| `queue_transcription`   | `transcription` Storage Queue   | Adapts `voice.received` and logs metadata only; real speech-to-text remains #109.                                                                                                                                                                       |
+| `queue_memory_writer`   | `memory-writer` Storage Queue   | Adapts `memory.recorded` and fills missing embeddings.                                                                                                                                                                                                  |
+| `queue_memory_digest`   | `memory-digest` Storage Queue   | Adapts `memory.recorded` and writes idempotent digest.                                                                                                                                                                                                  |
+| `queue_guardian_review` | `guardian-review` Storage Queue | Adapts `memory.recorded` and runs Guardian scoring/flags/alias validation.                                                                                                                                                                              |
+| `queue_owner_review`    | `owner-review` Storage Queue    | Adapts `memory.flagged` and persists review flag idempotently.                                                                                                                                                                                          |
+| `queue_alias_requested` | `alias-requested` Storage Queue | Adapts `alias.requested` and applies alias requests.                                                                                                                                                                                                    |
+| `queue_alias_updated`   | `alias-updated` Storage Queue   | Adapts `alias.updated` and applies deterministic alias/history upsert.                                                                                                                                                                                  |
+| `http_invite_claim`     | `POST /api/invites/claim`       | Requires an authenticated principal and an invite token; validates hashed single-use token expiry/revocation, rate-limits attempts, atomically claims the invite, records membership/alias history and emits events. Tokens are never logged or echoed. |
 
-## Idempotency, replay and gaps
+## Local development and emulator
 
-- Duplicate delivery, worker restart, replay and out-of-order alias events are
-  handled with deterministic IDs, idempotent upserts and skip checks covered by
-  `MessagingIdempotencyTests` and existing processing tests. Cosmos change feed
-  and Service Bus Guardian consumers overlap by design; processed memories are
-  skipped so AI/flag actions are not repeated.
-- `memory.archived` is intentionally absent until a lifecycle flow is defined.
-- Transcription and cadence prompt delivery beyond persisted prompt records remain future work (#109/#108).
-- Topology decision (retain Service Bus Standard; compare Event Grid + Storage
-  Queues) is recorded in [`adr/0002-messaging-topology.md`](adr/0002-messaging-topology.md).
+- Copy `backends/functions/local.settings.json.template` to the ignored
+  `local.settings.json`; it uses `AzureWebJobsStorage=UseDevelopmentStorage=true`
+  (Azurite) and has no Service Bus or Event Grid key settings.
+- `backends/functions/run-local.sh` starts Azurite and the Functions host.
+  Create the logical queues (`cadence`, `transcription`, `memory-writer`,
+  `memory-digest`, `guardian-review`, `owner-review`, `alias-requested`,
+  `alias-updated`) and any `<queue>-poison` queues in Azurite, then put a
+  synthetic Event Grid event JSON (or base64-encoded JSON) into the relevant
+  queue via Storage Explorer/CLI to exercise the queue trigger. Leave
+  `EVENT_GRID_DOMAIN_ENDPOINT` empty for local dev fallback publishing.
+- Local tests use in-memory Cosmos/document stores and conditional-claim tests;
+  no Azure resources, keys or real family data are required.
 
-Update this document alongside the Bicep, publisher, and handler code when
-event names, schemas, subscriptions, triggers, or routing behavior change.
+## Registered infrastructure safeguards
+
+- `infra/modules/eventgrid.bicep`: explicit topics/subscriptions, managed
+  identity delivery, retry 30/24h, blob DLQ, least-privilege sender/DLQ roles.
+- `infra/modules/dlqalert.bicep`: poison queue depth (`QueueMessageCount`) and
+  Event Grid delivery/DLQ metrics, optional action group.
+- `infra/modules/functions.bicep`: keyless `AzureWebJobsStorage`, queue
+  processor roles and subnet integration; no Service Bus settings.
+- Historical `docs/adr/0002-messaging-topology.md` and Service Bus modules are
+  retired from the default topology; existing live namespaces require
+  owner-approved drain/reconciliation and decommission per ADR 0005.
+
+Update this document alongside the Bicep, publisher, adapter, ledger and
+handler code when event names, schemas, subscriptions, triggers, queue settings
+or routing behavior change.

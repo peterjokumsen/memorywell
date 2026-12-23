@@ -5,7 +5,7 @@ using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Core.Tests;
 
-public sealed class ServiceBusHandlerTests
+public sealed class MessageHandlerTests
 {
     private sealed class FakeChat : IChatCompletionClient
     {

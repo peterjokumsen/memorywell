@@ -14,6 +14,17 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
 {
     public const string DataVersion = "1.0";
 
+    public static readonly IReadOnlySet<string> ActiveEventTypes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "checkin.due",
+        "voice.received",
+        "memory.recorded",
+        "memory.flagged",
+        "alias.requested",
+        "alias.updated",
+        "invite.claimed",
+    };
+
     private readonly EventGridPublisherClient? _client;
 
     public EventGridEventPublisher(IConfiguration configuration)
@@ -60,6 +71,9 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
     public static EventGridEvent ToEventGridEvent(DomainEvent domainEvent)
     {
         ArgumentNullException.ThrowIfNull(domainEvent);
+        if (!ActiveEventTypes.Contains(domainEvent.EventType))
+            throw new InvalidOperationException(
+                $"Event type '{domainEvent.EventType}' has no provisioned Event Grid domain topic.");
         return new EventGridEvent(
             domainEvent.Subject,
             domainEvent.EventType,
@@ -97,13 +111,38 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
 
 public sealed class ConfigurableEventPublisher(
     EventGridEventPublisher eventGrid,
-    NullEventPublisher fallback) : IEventPublisher
+    NullEventPublisher fallback,
+    bool allowUnconfiguredFallback = true) : IEventPublisher
 {
+    public bool FailClosed => !allowUnconfiguredFallback;
+
     public async Task PublishAsync(DomainEvent domainEvent, CancellationToken cancellationToken = default)
     {
         if (eventGrid.IsConfigured)
+        {
             await eventGrid.PublishAsync(domainEvent, cancellationToken);
-        else
+            return;
+        }
+
+        if (allowUnconfiguredFallback)
+        {
             await fallback.PublishAsync(domainEvent, cancellationToken);
+            return;
+        }
+
+        throw new InvalidOperationException(
+            "Event Grid publisher is not configured; refusing to drop domain events in this environment.");
     }
+
+    public static bool AllowUnconfiguredFallback(IConfiguration configuration)
+    {
+        var environment = FirstNonEmpty(
+            configuration["DEPLOYMENT_ENVIRONMENT"],
+            configuration["DOTNET_ENVIRONMENT"],
+            configuration["ASPNETCORE_ENVIRONMENT"]) ?? "dev";
+        return string.Equals(environment.Trim(), "dev", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 }

@@ -4,7 +4,7 @@ using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Core.Persistence;
 
-public sealed class CosmosDocumentStore : IDocumentStore, IDisposable
+public sealed class CosmosDocumentStore : IConditionalDocumentStore, IDisposable
 {
     private readonly CosmosClient? _client;
     private readonly string _databaseName;
@@ -115,6 +115,72 @@ public sealed class CosmosDocumentStore : IDocumentStore, IDisposable
         {
             // Deleting an absent document is already the desired end state.
         }
+    }
+
+    public async Task<bool> TryCreateAsync(
+        string containerName,
+        JObject document,
+        CancellationToken cancellationToken = default)
+    {
+        var container = await GetContainerAsync(containerName, cancellationToken);
+        var payload = CloneWithoutEtag(document);
+        var partitionKey = new PartitionKey(document[DocumentContainers.PartitionKeyField(containerName)]?.Value<string>() ?? "");
+        try
+        {
+            var response = await container.CreateItemAsync(payload, partitionKey, cancellationToken: cancellationToken);
+            CopyEtag(document, response.Resource);
+            return true;
+        }
+        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            return false;
+        }
+    }
+
+    public async Task<bool> TryReplaceAsync(
+        string containerName,
+        JObject document,
+        string expectedEtag,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(expectedEtag))
+            return false;
+        var container = await GetContainerAsync(containerName, cancellationToken);
+        var payload = CloneWithoutEtag(document);
+        var id = document["id"]?.Value<string>() ?? "";
+        var partitionKey = new PartitionKey(document[DocumentContainers.PartitionKeyField(containerName)]?.Value<string>() ?? "");
+        try
+        {
+            var response = await container.ReplaceItemAsync(
+                payload,
+                id,
+                partitionKey,
+                new ItemRequestOptions { IfMatchEtag = expectedEtag },
+                cancellationToken);
+            CopyEtag(document, response.Resource);
+            return true;
+        }
+        catch (CosmosException exception) when (
+            exception.StatusCode is System.Net.HttpStatusCode.Conflict
+                or System.Net.HttpStatusCode.PreconditionFailed
+                or System.Net.HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+    }
+
+    private static JObject CloneWithoutEtag(JObject document)
+    {
+        var clone = (JObject)document.DeepClone();
+        clone.Remove("_etag");
+        return clone;
+    }
+
+    private static void CopyEtag(JObject target, JObject source)
+    {
+        var etag = source["_etag"]?.DeepClone();
+        if (etag is not null)
+            target["_etag"] = etag;
     }
 
     public void Dispose() => _client?.Dispose();

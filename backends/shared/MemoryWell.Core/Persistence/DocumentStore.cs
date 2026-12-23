@@ -29,9 +29,24 @@ public interface IDocumentStore
         CancellationToken cancellationToken = default);
 }
 
+public interface IConditionalDocumentStore : IDocumentStore
+{
+    Task<bool> TryCreateAsync(
+        string containerName,
+        JObject document,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> TryReplaceAsync(
+        string containerName,
+        JObject document,
+        string expectedEtag,
+        CancellationToken cancellationToken = default);
+}
+
 public static class DocumentContainers
 {
     public const string ChronicleIdPartitionKey = "/chronicleId";
+    public const string ConsumerEventsContainer = "consumerEvents";
 
     public static readonly IReadOnlyDictionary<string, string> PartitionKeys =
         new Dictionary<string, string>(StringComparer.Ordinal)
@@ -46,6 +61,7 @@ public static class DocumentContainers
             ["flags"] = ChronicleIdPartitionKey,
             ["aliasHistory"] = ChronicleIdPartitionKey,
             ["digests"] = ChronicleIdPartitionKey,
+            ["consumerEvents"] = "/consumer",
         };
 
     public static string PartitionKeyField(string containerName) =>
@@ -54,7 +70,7 @@ public static class DocumentContainers
             : throw new ArgumentOutOfRangeException(nameof(containerName), containerName, "Unknown container");
 }
 
-public sealed class InMemoryDocumentStore : IDocumentStore
+public sealed class InMemoryDocumentStore : IConditionalDocumentStore
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, List<JObject>> _items = new(StringComparer.Ordinal);
@@ -123,6 +139,52 @@ public sealed class InMemoryDocumentStore : IDocumentStore
             if (_items.TryGetValue(containerName, out var items))
                 items.RemoveAll(item => item["id"]?.Value<string>() == id);
             return Task.CompletedTask;
+        }
+    }
+
+    public Task<bool> TryCreateAsync(
+        string containerName,
+        JObject document,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (!_items.TryGetValue(containerName, out var items))
+                _items[containerName] = items = [];
+            var id = document["id"]?.Value<string>();
+            if (items.Any(item => item["id"]?.Value<string>() == id))
+                return Task.FromResult(false);
+            var copy = (JObject)document.DeepClone();
+            copy["_etag"] = Guid.NewGuid().ToString("N");
+            items.Add(copy);
+            document["_etag"] = copy["_etag"]?.DeepClone();
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> TryReplaceAsync(
+        string containerName,
+        JObject document,
+        string expectedEtag,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(expectedEtag))
+            return Task.FromResult(false);
+        lock (_gate)
+        {
+            if (!_items.TryGetValue(containerName, out var items))
+                return Task.FromResult(false);
+            var id = document["id"]?.Value<string>();
+            var index = items.FindIndex(item => item["id"]?.Value<string>() == id);
+            if (index < 0)
+                return Task.FromResult(false);
+            if (!string.Equals(items[index]["_etag"]?.Value<string>(), expectedEtag, StringComparison.Ordinal))
+                return Task.FromResult(false);
+            var copy = (JObject)document.DeepClone();
+            copy["_etag"] = Guid.NewGuid().ToString("N");
+            items[index] = copy;
+            document["_etag"] = copy["_etag"]?.DeepClone();
+            return Task.FromResult(true);
         }
     }
 }

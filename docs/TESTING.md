@@ -393,8 +393,10 @@ for `Owner`, `Full Contributor`, `Observer` and `Recipient` roles:
 - An accepted alias change is reflected in a later prompt; an invalid or
   conflicting request is surfaced for owner review.
 - A flagged memory appears in the owner review queue and can be resolved.
-- Event-driven processing can be traced through the relevant message flow; a
-  failed message is visible through the dead-letter and monitoring path.
+- Event-driven processing can be traced through the relevant Storage Queue
+  route; a failed message is visible through its poison queue/Event Grid
+  dead-letter path and monitoring signals. Duplicate/replayed notifications are
+  skipped without repeating durable business effects.
 
 ## Verification ownership
 

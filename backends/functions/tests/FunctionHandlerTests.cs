@@ -1,4 +1,3 @@
-using Azure.Messaging.ServiceBus;
 using MemoryWell.Core.Agents;
 using MemoryWell.Core.Events;
 using MemoryWell.Core.Persistence;
@@ -45,7 +44,7 @@ public sealed class FunctionHandlerTests
             Task.FromResult<IReadOnlyList<float>>(new float[EmbeddingDimensions.Size]);
     }
 
-    private static (MemoryRepository Repository, GuardianProcessingService Guardian, MemoryChangeFeedProcessor Processor)
+    private static (MemoryRepository Repository, InMemoryDocumentStore Documents, GuardianProcessingService Guardian, MemoryChangeFeedProcessor Processor)
         Harness()
     {
         var repository = new MemoryRepository(
@@ -57,7 +56,7 @@ public sealed class FunctionHandlerTests
         var chat = new FakeChat();
         var guardian = new GuardianProcessingService(repository, documents, chat, new RecordingEventPublisher());
         var processor = new MemoryChangeFeedProcessor(new FakeEmbedding(), guardian);
-        return (repository, guardian, processor);
+        return (repository, documents, guardian, processor);
     }
 
     private static MemoryDocument Memory(string id) =>
@@ -77,7 +76,7 @@ public sealed class FunctionHandlerTests
     [Fact]
     public async Task CosmosChangeFeedFunctionProcessesDocuments()
     {
-        var (repository, _, processor) = Harness();
+        var (repository, _, _, processor) = Harness();
         var memory = Memory("feed-fn");
         await repository.SaveAsync(memory);
         var function = new CosmosChangeFeedFunction(
@@ -96,37 +95,39 @@ public sealed class FunctionHandlerTests
     }
 
     [Fact]
-    public void ServiceBusTranscriptionFunctionLogsMetadataOnly()
+    public async Task QueueTranscriptionFunctionLogsMetadataOnlyAndRejectsMalformedPayloads()
     {
-        var function = new ServiceBusTranscriptionFunction(new EnabledLogger<ServiceBusTranscriptionFunction>());
-        var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
-            body: BinaryData.FromString("""{"memory_id":"m-transcribe","blob_url":"https://example.invalid/audio"}"""),
-            messageId: "msg-1");
+        var documents = new InMemoryDocumentStore();
+        var ledger = new ConsumerEventLedger(documents, TimeProvider.System);
+        var function = new QueueTranscriptionFunction(ledger, new EnabledLogger<QueueTranscriptionFunction>());
+        var valid = """{"id":"evt-1","eventType":"voice.received","subject":"uploads/m1","data":{"memory_id":"m-transcribe","blob_url":"https://example.invalid/audio"}}""";
 
-        var valid = Record.Exception(() => function.Run(message));
-        var invalid = ServiceBusModelFactory.ServiceBusReceivedMessage(
-            body: BinaryData.FromString("{bad"), messageId: "msg-2");
-        var malformed = Record.Exception(() => function.Run(invalid));
+        await function.Run(valid, CancellationToken.None);
+        var malformed = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => function.Run("{bad", CancellationToken.None));
 
-        Assert.Null(valid);
-        Assert.Null(malformed);
+        Assert.Contains("Malformed", malformed.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(await documents.ListAsync(DocumentContainers.ConsumerEventsContainer));
     }
 
     [Fact]
-    public async Task ServiceBusGuardianFunctionProcessesQueuedMessage()
+    public async Task QueueGuardianReviewProcessesQueuedMessage()
     {
-        var (repository, guardian, _) = Harness();
-        var memory = Memory("bus-fn");
+        var (repository, documents, guardian, _) = Harness();
+        var memory = Memory("queue-guardian");
         memory.Embedding = Enumerable.Repeat(0.1f, EmbeddingDimensions.Size).ToList();
         await repository.SaveAsync(memory);
-        var handler = new GuardianMessageHandler(repository, guardian);
-        var function = new ServiceBusGuardianFunction(handler, NullLogger<ServiceBusGuardianFunction>.Instance);
-        var message = ServiceBusModelFactory.ServiceBusReceivedMessage(
-            body: BinaryData.FromString("""{"memory_id":"bus-fn","chronicle_id":"c1"}"""));
+        var ledger = new ConsumerEventLedger(documents, TimeProvider.System);
+        var function = new QueueGuardianReviewFunction(
+            new GuardianMessageHandler(repository, guardian),
+            ledger,
+            NullLogger<QueueGuardianReviewFunction>.Instance);
+        var message = """{"id":"evt-g","eventType":"memory.recorded","subject":"memories/queue-guardian","data":{"memory_id":"queue-guardian","chronicle_id":"c1"}}""";
 
         await function.Run(message, CancellationToken.None);
 
-        var stored = await repository.GetAsync("bus-fn", "c1");
+        var stored = await repository.GetAsync("queue-guardian", "c1");
         Assert.Equal("clean", stored!.GuardianStatus);
+        Assert.Single(await documents.ListAsync(DocumentContainers.ConsumerEventsContainer));
     }
 }

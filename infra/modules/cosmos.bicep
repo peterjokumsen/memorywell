@@ -138,6 +138,23 @@ resource containersLoop 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/cont
   }
 ]
 
+// Durable per-consumer Storage Queue event claims/processing state. The 30-day
+// TTL keeps replay/outage recovery bounded without an unbounded ledger.
+resource consumerEventsContainer 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers@2025-10-15' = {
+  parent: database
+  name: 'consumerEvents'
+  properties: {
+    resource: {
+      id: 'consumerEvents'
+      partitionKey: {
+        paths: ['/consumer']
+        kind: 'Hash'
+      }
+      defaultTtl: 2592000
+    }
+  }
+}
+
 // Cosmos data-plane roles are defined under the account (<account>/sqlRoleDefinitions/...), not under Microsoft.Authorization, so
 // they cannot use subscriptionResourceId() the way acr-pull.bicep does.
 //

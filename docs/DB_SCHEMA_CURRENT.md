@@ -9,19 +9,27 @@ templates are the implementation sources of truth.
 The database name is `memorywell`. The Bicep template defines these containers
 and partition keys:
 
-| Container      | Partition key  | Notes                                                           |
-| -------------- | -------------- | --------------------------------------------------------------- |
-| `households`   | `/id`          | Household documents                                             |
-| `chronicles`   | `/householdId` | Per-child chronicles                                            |
-| `contributors` | `/householdId` | Membership, role, alias, and cadence data                       |
-| `invites`      | `/householdId` | Household invitations                                           |
-| `prompts`      | `/chronicleId` | Prompt records                                                  |
-| `memories`     | `/chronicleId` | Vector index on `/embedding` (float32, cosine, 1536 dimensions) |
-| `transcripts`  | `/chronicleId` | Voice transcription records                                     |
-| `flags`        | `/chronicleId` | Guardian/review flags                                           |
-| `aliasHistory` | `/chronicleId` | Alias history                                                   |
-| `digests`      | `/chronicleId` | Persisted chronicle memory digests                              |
-| `leases`       | `/id`          | Cosmos change-feed processor leases                             |
+| Container        | Partition key  | Notes                                                                         |
+| ---------------- | -------------- | ----------------------------------------------------------------------------- |
+| `households`     | `/id`          | Household documents                                                           |
+| `chronicles`     | `/householdId` | Per-child chronicles                                                          |
+| `contributors`   | `/householdId` | Membership, role, alias, and cadence data                                     |
+| `invites`        | `/householdId` | Household invitations                                                         |
+| `prompts`        | `/chronicleId` | Prompt records                                                                |
+| `memories`       | `/chronicleId` | Vector index on `/embedding` (float32, cosine, 1536 dimensions)               |
+| `transcripts`    | `/chronicleId` | Voice transcription records                                                   |
+| `flags`          | `/chronicleId` | Guardian/review flags                                                         |
+| `aliasHistory`   | `/chronicleId` | Alias history                                                                 |
+| `digests`        | `/chronicleId` | Persisted chronicle memory digests                                            |
+| `leases`         | `/id`          | Cosmos change-feed processor leases                                           |
+| `consumerEvents` | `/consumer`    | Durable per-consumer Storage Queue event claims/processing state (30-day TTL) |
+
+`consumerEvents` documents are keyed by a deterministic UUID for
+`consumer + eventId` with fields `id`, `consumer`, `eventId`, `businessKey`,
+`status` (`processing`/`pending`/`processed`/`poisoned`), `attempts`,
+`leaseUntil`, timestamps and `lastErrorType` (no message content). Conditional
+create/replace prevents duplicate claims; the 30-day TTL bounds retention for
+replay/outage recovery and can be tuned with measured evidence.
 
 The seed writes one household, two chronicles, four contributor membership
 records, and one memory. The memory snapshots its contributor and alias and
