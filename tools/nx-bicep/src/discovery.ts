@@ -298,7 +298,7 @@ export function findProjectManifestPaths(workspaceRoot: string, projectRoot: str
     }
   };
   walk(absoluteRoot, '');
-  return manifests.sort();
+  return manifests.sort(compareStrings);
 }
 
 export function createBicepTargetInputs(): Array<string | { runtime: string }> {

@@ -2,8 +2,8 @@
   "$schema": "http://json-schema.org/schema",
   "executors": {
     "build": {
-      "implementation": "./src/executors/build/executor",
-      "schema": "./src/executors/build/schema.json",
+      "implementation": "./src/executors/compile/executor",
+      "schema": "./src/executors/compile/schema.json",
       "description": "Compile every owned Bicep template and parameter file."
     },
     "lint": {

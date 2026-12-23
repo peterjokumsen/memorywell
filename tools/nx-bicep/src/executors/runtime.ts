@@ -190,32 +190,19 @@ function formatCommandFailure(operation: BicepOperation, result: CommandResult):
   return `Bicep ${operation} failed with exit code ${result.code ?? 'unknown'}. See the validator output above.`;
 }
 
-export async function executeBicepTask(
+function reportErrors(errors: string[], deps: BicepExecutorDeps): { success: false } {
+  for (const error of errors) {
+    deps.error(error);
+  }
+  return { success: false };
+}
+
+async function preflightBicep(
   operation: BicepOperation,
   context: BicepExecutorContext,
-  overrides: Partial<BicepExecutorDeps> = {},
-): Promise<{ success: boolean }> {
-  const deps: BicepExecutorDeps = { ...defaultDeps, ...overrides };
-  const projectRoot = resolveProjectRoot(context);
-  if (!projectRoot) {
-    deps.error('Could not resolve the Bicep project root from the Nx executor context.');
-    return { success: false };
-  }
-
-  const resolved = resolveDescriptorAndFiles(context.root, projectRoot);
-  if (resolved.errors.length > 0) {
-    for (const error of resolved.errors) {
-      deps.error(error);
-    }
-    return { success: false };
-  }
-  if (resolved.files.length === 0) {
-    deps.log(
-      `No Bicep files owned by project "${context.projectName}" (${projectRoot}); nothing to ${operation}.`,
-    );
-    return { success: true };
-  }
-
+  projectRoot: string,
+  deps: BicepExecutorDeps,
+): Promise<boolean> {
   const versionResult = await deps.runCommand('bicep', ['--version'], { cwd: context.root });
   if (versionResult.error || versionResult.code !== 0) {
     deps.error(
@@ -224,41 +211,63 @@ export async function executeBicepTask(
     if (versionResult.stderr.trim().length > 0) {
       deps.error(versionResult.stderr.trimEnd());
     }
-    return { success: false };
+    return false;
   }
   const versionCheck = checkBicepVersion(versionResult.stdout);
   if (!versionCheck.ok) {
     deps.error(versionCheck.error ?? 'Unsupported Bicep CLI version.');
-    return { success: false };
+    return false;
   }
   if (versionCheck.warning) {
     deps.warn(versionCheck.warning);
   }
+  return true;
+}
 
+function checkGoBinary(context: BicepExecutorContext, deps: BicepExecutorDeps): boolean {
   const goBinary = join(context.root, GO_BINARY_RELATIVE_PATH);
-  if (!deps.fileExists(goBinary)) {
-    deps.error(
-      `memwell-cli binary not found at ${GO_BINARY_RELATIVE_PATH}. Run "pnpm exec nx build memwell-cli" (the inferred target depends on memwell-cli:build).`,
-    );
-    return { success: false };
+  if (deps.fileExists(goBinary)) {
+    return true;
   }
+  deps.error(
+    `memwell-cli binary not found at ${GO_BINARY_RELATIVE_PATH}. Run "pnpm exec nx build memwell-cli" (the inferred target depends on memwell-cli:build).`,
+  );
+  return false;
+}
 
-  let tempDir: string | null = null;
+function buildValidatorArgs(
+  operation: BicepOperation,
+  projectRoot: string,
+  files: string[],
+  tempDir: string | null,
+): string[] {
+  const args = [
+    'validate',
+    'bicep',
+    '--root',
+    projectRoot,
+    '--operation',
+    operation,
+    '--files',
+    files.join(','),
+  ];
+  if (tempDir) {
+    args.push('--outdir', tempDir);
+  }
+  return args;
+}
+
+async function runGoValidator(
+  operation: BicepOperation,
+  context: BicepExecutorContext,
+  projectRoot: string,
+  files: string[],
+  deps: BicepExecutorDeps,
+): Promise<{ success: boolean }> {
+  const tempDir = operation === 'build' ? deps.makeTempDir('nx-bicep-') : null;
   try {
-    const args = [
-      'validate',
-      'bicep',
-      '--root',
-      projectRoot,
-      '--operation',
-      operation,
-      '--files',
-      resolved.files.join(','),
-    ];
-    if (operation === 'build') {
-      tempDir = deps.makeTempDir('nx-bicep-');
-      args.push('--outdir', tempDir);
-    }
+    const goBinary = join(context.root, GO_BINARY_RELATIVE_PATH);
+    const args = buildValidatorArgs(operation, projectRoot, files, tempDir);
     const result = await deps.runCommand(goBinary, args, {
       cwd: context.root,
       env: { ...process.env, BICEP_MODE: 'bicep' },
@@ -274,4 +283,35 @@ export async function executeBicepTask(
       deps.removeDir(tempDir);
     }
   }
+}
+
+export async function executeBicepTask(
+  operation: BicepOperation,
+  context: BicepExecutorContext,
+  overrides: Partial<BicepExecutorDeps> = {},
+): Promise<{ success: boolean }> {
+  const deps: BicepExecutorDeps = { ...defaultDeps, ...overrides };
+  const projectRoot = resolveProjectRoot(context);
+  if (!projectRoot) {
+    deps.error('Could not resolve the Bicep project root from the Nx executor context.');
+    return { success: false };
+  }
+
+  const resolved = resolveDescriptorAndFiles(context.root, projectRoot);
+  if (resolved.errors.length > 0) {
+    return reportErrors(resolved.errors, deps);
+  }
+  if (resolved.files.length === 0) {
+    deps.log(
+      `No Bicep files owned by project "${context.projectName}" (${projectRoot}); nothing to ${operation}.`,
+    );
+    return { success: true };
+  }
+  if (!(await preflightBicep(operation, context, projectRoot, deps))) {
+    return { success: false };
+  }
+  if (!checkGoBinary(context, deps)) {
+    return { success: false };
+  }
+  return runGoValidator(operation, context, projectRoot, resolved.files, deps);
 }
