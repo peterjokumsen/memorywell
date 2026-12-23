@@ -1,3 +1,9 @@
+## 0.1.10 (2026-12-23)
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-domain to 0.1.5
+
 ## 0.1.9 (2026-12-23)
 
 ### 🚀 Features
