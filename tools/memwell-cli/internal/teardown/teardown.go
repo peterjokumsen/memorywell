@@ -293,6 +293,10 @@ func (o *Options) inspectEnvironment(ctx context.Context) (groupInfo, []resource
 			return groupInfo{}, nil, 1
 		}
 		if reason := o.classificationProblem(resource.Tags); reason != "" {
+			if o.legacyManagedAppClassificationAllowed(resource) {
+				o.Log.Detail("Allowing legacy partial classification tags for " + resource.Name + " (" + resource.Type + ").")
+				continue
+			}
 			o.Log.Error("Refusing teardown: mixed resource " + resource.Name + " (" + resource.Type + ") " + reason + ".")
 			return groupInfo{}, nil, 1
 		}
@@ -319,6 +323,34 @@ func (o *Options) classificationProblem(tags map[string]string) string {
 		}
 	}
 	return ""
+}
+
+// legacyManagedAppClassificationAllowed accepts Container Apps resources
+// created before Lifecycle/DataClass tags were added to the templates. The
+// resource group is already verified disposable/synthetic, and legacy
+// resources must carry matching Environment and BaseName tags with no
+// conflicting classification values. Other partial or tagless resources still
+// fail closed.
+func (o *Options) legacyManagedAppClassificationAllowed(resource resourceInfo) bool {
+	switch strings.ToLower(strings.TrimSpace(resource.Type)) {
+	case "microsoft.app/managedenvironments", "microsoft.app/containerapps":
+	default:
+		return false
+	}
+	tags := resource.Tags
+	if len(tags) == 0 {
+		return false
+	}
+	if tags[tagEnvironment] != o.Config.Environment || tags[tagBaseName] != o.Config.BaseName {
+		return false
+	}
+	if _, exists := tags[tagLifecycle]; exists {
+		return false
+	}
+	if _, exists := tags[tagDataClass]; exists {
+		return false
+	}
+	return true
 }
 
 // taglessResourceAllowed covers child resources and assignments that Azure

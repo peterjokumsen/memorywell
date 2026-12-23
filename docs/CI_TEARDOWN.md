@@ -15,6 +15,11 @@ Teardown is **fail-closed and classification-gated**:
   `DataClass=synthetic`. Missing, mixed or persistent tags abort teardown
   without deleting anything. Provisioning applies these tags to dev resources;
   non-dev environments are tagged `Lifecycle=persistent` / `DataClass=family`.
+  For legacy Container Apps resources created before `Lifecycle`/`DataClass`
+  tags were added, matching `Environment`/`BaseName` tags on
+  `Microsoft.App/managedEnvironments` and `Microsoft.App/containerApps` are
+  accepted when no conflicting classification tags are present; other
+  partially tagged or tagless resources still fail closed.
 - Destructive runs require `--yes` (the workflow passes it after the dry-run
   review); non-interactive runs without `--yes` fail closed. Manual interactive
   runs prompt for confirmation.
