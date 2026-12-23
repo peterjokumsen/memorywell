@@ -11,7 +11,7 @@ shared by provisioning and publishing.
 | Command                                                              | Purpose                                                                                                                |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `memwell provision [all\|shared\|env]`                               | Deploy shared and/or environment infrastructure. `all` provisions shared resources and then the environment hierarchy. |
-| `memwell publish [all\|containers\|functions\|bff\|web]`             | Build/push containers and publish Functions, the BFF, and web artifacts.                                               |
+| `memwell publish [all\|functions\|bff\|web]`                         | Publish Workers/Functions, the BFF, and web artifacts.                                                                 |
 | `memwell validate [bicep\|...]`                                      | Validate templates and probes.                                                                                         |
 | `memwell check <target>`                                             | Inspect deployed state and logging.                                                                                    |
 | `memwell teardown`                                                   | Inventory or tear down environments with existing confirmation safeguards.                                             |
@@ -21,17 +21,16 @@ Common flags include `--dry-run`, `--yes`/`-y`/`--non-interactive`/`--ci`,
 `--verbose`, and `--help`. Provision adds `--action create|what-if`,
 `--deployment-mode`, `--only`, `--bicep-only`, `--ignore-cache` (aliases
 `--no-cache`, `--skip-cache`, `--force`), `--skip-verify`,
-`--skip-preflight`, and `--clear-cache`. Publish adds `--tag`,
-`--update-apps`, `--only`, `--list`, `--outputs`, `--ignore-cache`, and
-`--clear-cache`.
+`--skip-preflight`, and `--clear-cache`. Publish adds `--outputs`,
+`--ignore-cache`, and `--clear-cache`.
 
 ## Provisioning experience
 
 `provision all`, `provision env`, and `provision shared` render a concise
 structured provisioning view instead of raw diagnostic streams:
 
-- A header lists the environment, subscription name, region, registry,
-  requested action, cache behaviour, and the resolved diagnostic log path
+- A header lists the environment, subscription name, region, requested
+  action, cache behaviour, and the resolved diagnostic log path
   before work starts. Verbose mode adds identifiers such as subscription ID,
   resource groups, base name, deployment mode, and skip/only flags.
 - Phases come from the actual execution plan for the selected target,
@@ -114,8 +113,8 @@ cursor movement, animations, colours, or ANSI escape sequences.
 
 ## TTY progress and action lifecycle
 
-For standalone `publish` commands, interactive terminals render live nested
-progress bars:
+For standalone `publish` commands (`functions`, `bff`, `web`, or `all`),
+interactive terminals render live nested progress bars:
 
 - Nested `ProgressSteps` blocks render child bar rows under their parent bar.
   Every completed child step advances all ancestor bars proportionally. For
@@ -144,9 +143,11 @@ Example TTY output shape (colors/width vary):
 ```text
 Publishing all
 [████████████████████] 100% Publishing all
-  [██████████░░░░░░░░░░]  50% Publishing containers
-    [████████████████████] 100% Building and pushing container images
-✓ Publishing all: 4 completed, 0 skipped, 0 failed (elapsed: 1.2s)
+  [██████████░░░░░░░░░░]  33% Publishing functions
+    [████████████████████] 100% Publishing Workers
+  [██████████░░░░░░░░░░]  66% Publishing BFF
+    [████████████████████] 100% Publishing BFF
+✓ Publishing all: 3 completed, 0 skipped, 0 failed (elapsed: 1.2s)
 ```
 
 ## Cache hits and skips
@@ -158,10 +159,10 @@ completions:
   depends on it (or `--bicep-only` is active), the phase is counted under
   `skipped` in the summary and `Skipped phases:` line without fake deployment
   stages or child actions.
-- Functions and Container App Bicep cache hits still continue to their code
-  or container/web publication operations on create runs; the skipped Bicep
-  prepare operation is shown without pretending deployment ran, and publish
-  caches independently skip unchanged artifacts.
+- A Functions Bicep cache hit still continues to the Functions, BFF and web
+  publication operations on create runs; the skipped Bicep prepare operation is
+  shown without pretending deployment ran, and publish caches independently
+  skip unchanged artifacts.
 - Phases excluded from the selected plan (`--only`/`--deployment-mode`) are
   omitted from the plan; phases after a failure are shown as `not run`, which
   is distinct from cache-hit skips.
@@ -175,14 +176,9 @@ completions:
 - Mutating commands are logged as mocked commands rather than executed; no
   Azure mutations, file writes, cache writes, or run-log writes occur.
 - `provision all --dry-run` walks shared + foundation/databases/eventgrid/
-  functions/containerapp with nested publishes, including deployment
-  progression lines for each mocked deployment.
-- `publish all --dry-run` walks containers (build/push and app-update loops),
-  functions, BFF, and web phases.
-- `publish containers --dry-run` walks both the build/push loop and the
-  Container App update loop even without `--update-apps`, logging planned
-  `az`/`docker` commands so the hierarchy and summaries can be inspected
-  safely.
+  functions with nested publishes, including deployment progression lines for
+  each mocked deployment.
+- `publish all --dry-run` walks functions, BFF, and web phases.
 - `DRY_RUN_DELAY` controls only the simulated delay per mocked command.
 
 ## CI and non-TTY output
@@ -206,7 +202,6 @@ MemoryWell provisioning - environment
   Environment:  dev
   Subscription: Learning Stuff
   Region:       westeurope
-  Registry:     acr (acrmemwell.azurecr.io)
   Action:       create (requested)
   Cache:        enabled (unchanged phases reused)
   Log:          unavailable (run logging disabled)
@@ -227,13 +222,12 @@ Provisioning complete
 Publish plain-line example:
 
 ```text
-$ ./tools/shims/publish containers --dry-run | cat
-Discovered 1 container(s): api
-Publishing containers
-  (cd backends/api && az acr build -r acrmemwell --file Dockerfile -t api:latest -t api:dev-20261222-120000-publish .)
-OK: Building and pushing container images: 1 completed, 0 skipped, 0 failed (elapsed: 0s)
-OK: Updating container apps: 1 completed, 0 skipped, 0 failed (elapsed: 0s)
-OK: Publishing containers: 2 completed, 0 skipped, 0 failed (elapsed: 0s)
+$ ./tools/shims/publish all --dry-run | cat
+Publishing all
+OK: Publishing functions: 1 completed, 0 skipped, 0 failed (elapsed: 0s)
+OK: Publishing BFF: 1 completed, 0 skipped, 0 failed (elapsed: 0s)
+OK: Publishing web: 1 completed, 0 skipped, 0 failed (elapsed: 0s)
+OK: Publishing all: 3 completed, 0 skipped, 0 failed (elapsed: 0s)
 ```
 
 ## Deployment progression states
@@ -340,8 +334,6 @@ Provisioning failed
     ServerIsBusy: Cannot complete operation while server 'pg-memwell-dev' is busy processing another operation. Try again later.
     Investigate: az deployment sub show --name mw-d-databases --subscription <subscription> --query properties.provisioningState
     Investigate: az deployment operation sub list --name mw-d-databases --subscription <subscription> --query '...' -o json
-  Outputs:
-    Registry: acrmemwell.azurecr.io
   Provisioning failed (exit code: 1; elapsed: 10m16s).
   Failed step: Provisioning databases
   Full log: /repo/logs/20261223/072438-provision-all.log
@@ -369,7 +361,7 @@ Recommended action:
 Summary:
   ✓ 2 completed
   ✗ 1 failed
-  · 4 not run
+  · 2 not run
 
 Log: logs/20261223/072438-provision-all.log
 Exit code: 1
@@ -407,7 +399,7 @@ Recommended action:
 Summary:
   ✓ 0 completed
   ✗ 1 failed
-  · 1 not run
+  · 4 not run
 
 Log: logs/20261222/120000-provision-all.log
 Exit code: 1

@@ -6,7 +6,7 @@ Azure resource definitions live in the subscription-scoped Bicep files under
 
 ## Bicep entry points
 
-- `infra/shared.bicep` — shared resource group and Azure Container Registry
+- `infra/shared.bicep` — shared resource group and budget
 - `infra/foundation.bicep` — environment identity, VNet/subnets/private DNS,
   storage, and monitoring foundation
 - `infra/databases.bicep` — Key Vault, Cosmos DB, and optional PostgreSQL

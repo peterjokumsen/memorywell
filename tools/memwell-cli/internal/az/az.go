@@ -230,25 +230,6 @@ func registerDefaultMocks(registry *log.MockRegistry) {
 
 func registerDryRunResourceMocks(registry *log.MockRegistry) {
 	registry.Register(
-		func(argv []string) bool { return hasArg(argv, "acr") && hasArg(argv, "show") },
-		func(argv []string) string {
-			if name := flagValue(argv, "--name"); name != "" {
-				return name + ".azurecr.io\n"
-			}
-			return "acrmock.azurecr.io\n"
-		},
-	)
-	registry.Register(
-		func(argv []string) bool {
-			return hasArg(argv, "functionapp") && hasArg(argv, "keys") && hasArg(argv, "list")
-		},
-		func([]string) string { return "fn-key-mock\n" },
-	)
-	registry.Register(
-		func(argv []string) bool { return hasArg(argv, "containerapp") && hasArg(argv, "show") },
-		func([]string) string { return "ca-mock.azurewebsites.net\n" },
-	)
-	registry.Register(
 		func(argv []string) bool {
 			return hasArg(argv, "storage") && hasArg(argv, "account") && hasArg(argv, "show")
 		},

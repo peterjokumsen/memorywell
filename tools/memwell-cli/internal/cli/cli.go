@@ -619,7 +619,7 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 func provisionMenu(rc *RunContext) []string {
 	fmt.Fprintln(rc.Stderr, "What would you like to provision?")
 	fmt.Fprintln(rc.Stderr, "  1) all - shared + environment (default)")
-	fmt.Fprintln(rc.Stderr, "  2) shared - shared resource group + ACR")
+	fmt.Fprintln(rc.Stderr, "  2) shared - shared resource group + budget")
 	fmt.Fprintln(rc.Stderr, "  3) env - environment resource group")
 	fmt.Fprint(rc.Stderr, "Choice [1]: ")
 	line, _ := bufio.NewReader(rc.Stdin).ReadString('\n')
