@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
-import os
 import shlex
 import subprocess
 import tempfile
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import preflight
+from .command_runner import CommandResult, nx_env, run_process
 from .validation import sanitize_text
 
 DEFAULT_FIXTURE = (
@@ -42,15 +42,6 @@ CASE_FIELDS = {
     "requiredTasks",
     "expectNoProjects",
 }
-
-
-@dataclasses.dataclass(frozen=True)
-class CommandResult:
-    returncode: int
-    stdout: str = ""
-    stderr: str = ""
-    timed_out: bool = False
-    duration_seconds: float = 0.0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,56 +95,6 @@ class SuiteOutcome:
 
 
 Runner = Callable[[list[str], dict[str, str], int, Path], CommandResult]
-
-
-def _default_runner(
-    command: list[str], env: dict[str, str], timeout: int, cwd: Path
-) -> CommandResult:
-    started = time.monotonic()
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as error:
-        return CommandResult(
-            returncode=124,
-            stdout=_decode_output(error.stdout),
-            stderr=_decode_output(error.stderr),
-            timed_out=True,
-            duration_seconds=time.monotonic() - started,
-        )
-    except OSError as error:
-        return CommandResult(
-            returncode=127,
-            stderr=str(error),
-            duration_seconds=time.monotonic() - started,
-        )
-    return CommandResult(
-        returncode=completed.returncode,
-        stdout=completed.stdout or "",
-        stderr=completed.stderr or "",
-        duration_seconds=time.monotonic() - started,
-    )
-
-
-def _decode_output(value: bytes | str | None) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        return value.decode("utf-8", errors="replace")
-    return value
-
-
-def _nx_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
-    env = dict(os.environ if base_env is None else base_env)
-    env["NX_NO_CLOUD"] = "true"
-    return env
 
 
 def _bounded(items: list[str] | tuple[str, ...]) -> tuple[str, ...]:
@@ -681,7 +622,7 @@ def run_contracts(
     *,
     root: Path | None = None,
     timeout: int = DEFAULT_TIMEOUT,
-    runner: Runner = _default_runner,
+    runner: Runner = run_process,
     tracked_files: set[str] | None = None,
     env: dict[str, str] | None = None,
 ) -> SuiteOutcome:
@@ -713,8 +654,8 @@ def run_contracts(
             errors=schema_errors,
             duration_seconds=time.monotonic() - started,
         )
-    nx_env = _nx_env(env)
-    projects, project_error = _query_workspace_projects(workspace, nx_env, timeout, runner)
+    command_env = nx_env(env)
+    projects, project_error = _query_workspace_projects(workspace, command_env, timeout, runner)
     if project_error:
         return SuiteOutcome(
             fixture_path=str(fixture_path),
@@ -723,7 +664,7 @@ def run_contracts(
             duration_seconds=time.monotonic() - started,
         )
     targets_by_project, graph_error = _query_project_targets(
-        workspace, nx_env, timeout, runner
+        workspace, command_env, timeout, runner
     )
     if graph_error or targets_by_project is None:
         return SuiteOutcome(
@@ -748,7 +689,7 @@ def run_contracts(
                 evaluate_case(
                     case,
                     root=workspace,
-                    env=nx_env,
+                    env=command_env,
                     timeout=timeout,
                     runner=runner,
                     temp_dir=temp_dir,

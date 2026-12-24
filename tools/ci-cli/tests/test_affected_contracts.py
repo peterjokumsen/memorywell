@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
 
-from memwell_ci import affected_contracts, cli
+from memwell_ci import affected_contracts, cli, command_runner
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_FIXTURE = affected_contracts.DEFAULT_FIXTURE
@@ -405,6 +405,35 @@ class CaseEvaluationTests(unittest.TestCase):
         self.assertNotIn("dependsOn", target)
         self.assertIn("default", target["inputs"])
         self.assertIn("pythonShared", target["inputs"])
+
+
+class CommandRunnerTests(unittest.TestCase):
+    def test_run_process_handles_success_timeout_and_os_error(self):
+        ok = command_runner.run_process(
+            ["python3", "-c", "print('ok')"],
+            command_runner.nx_env(),
+            timeout=5,
+        )
+        self.assertEqual(ok.returncode, 0)
+        self.assertEqual(ok.stdout.strip(), "ok")
+        self.assertFalse(ok.timed_out)
+        self.assertGreaterEqual(ok.duration_seconds, 0)
+
+        timed_out = command_runner.run_process(
+            ["python3", "-c", "import time; time.sleep(2)"],
+            command_runner.nx_env(),
+            timeout=0,
+        )
+        self.assertTrue(timed_out.timed_out)
+        self.assertEqual(timed_out.returncode, 124)
+
+        missing = command_runner.run_process(
+            ["definitely-not-a-real-command-392"],
+            command_runner.nx_env(),
+            timeout=5,
+        )
+        self.assertEqual(missing.returncode, 127)
+        self.assertNotEqual(missing.stderr, "")
 
 
 @unittest.skipUnless(
