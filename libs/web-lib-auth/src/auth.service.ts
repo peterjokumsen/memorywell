@@ -138,6 +138,7 @@ export class AuthService {
   private readonly _state = signal<SessionLoadState>('loading');
   private readonly _canInitializeHousehold = signal(false);
   private readonly _errorMessage = signal<string | null>(null);
+  private loadSequence = 0;
 
   readonly principal = this._principal.asReadonly();
   readonly memberships = this._memberships.asReadonly();
@@ -160,6 +161,7 @@ export class AuthService {
     () => this._state() === 'setup_required' && this._canInitializeHousehold(),
   );
   readonly activeMembership = computed(() => {
+    if (this._state() !== 'ready') return undefined;
     const memberships = this._memberships();
     const activeHouseholdId = this.sessionContext.activeHouseholdId();
     if (activeHouseholdId) {
@@ -176,13 +178,14 @@ export class AuthService {
   constructor(private readonly sessionContext: SessionContextService) {}
 
   async loadSession(fetchImpl: typeof fetch = fetch): Promise<void> {
-    this._state.set('loading');
-    this._errorMessage.set(null);
+    const sequence = ++this.loadSequence;
+    this.beginLoading();
     try {
       const response = await fetchImpl('/api/session', {
         credentials: 'include',
         headers: { Accept: 'application/json' },
       });
+      if (!this.isCurrentLoad(sequence)) return;
       if (response.status === 401) {
         this.applySignedOut();
         return;
@@ -192,13 +195,16 @@ export class AuthService {
         return;
       }
       const data = parseSessionResponse(await response.json());
+      if (!this.isCurrentLoad(sequence)) return;
       if (!data) {
         this.applyError();
         return;
       }
       this.applySession(data);
     } catch {
-      this.applyError();
+      if (this.isCurrentLoad(sequence)) {
+        this.applyError();
+      }
     }
   }
 
@@ -207,7 +213,21 @@ export class AuthService {
   }
 
   signOut(): void {
+    this.loadSequence++;
     this.applySignedOut();
+  }
+
+  private beginLoading(): void {
+    this._state.set('loading');
+    this._principal.set(null);
+    this._memberships.set([]);
+    this._canInitializeHousehold.set(false);
+    this._errorMessage.set(null);
+    this.sessionContext.clear();
+  }
+
+  private isCurrentLoad(sequence: number): boolean {
+    return sequence === this.loadSequence;
   }
 
   private applySignedOut(): void {

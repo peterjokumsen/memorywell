@@ -62,6 +62,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function deferredResponse(): {
+  promise: Promise<Response>;
+  resolve: (response: Response) => void;
+  reject: (reason?: unknown) => void;
+} {
+  let resolve!: (response: Response) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<Response>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function jsonResponse(body: SessionResponse): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
 describe('AuthService', () => {
   function createService(): { auth: AuthService; session: SessionContextService } {
     const session = new SessionContextService();
@@ -201,6 +222,115 @@ describe('AuthService', () => {
     await auth.loadSession(sessionFetch(503));
     expect(auth.state()).toBe('error');
     expect(auth.memberships()).toEqual([]);
+  });
+
+  it('clears prior authority and household context immediately while refreshing', async () => {
+    const { auth, session } = createService();
+    await auth.loadSession(sessionFetch(createSessionResponse({ role: 'Owner' })));
+    session.setHouseholds([{ id: 'h1', name: 'Home' }]);
+    let resolveFetch!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+
+    const loading = auth.loadSession(vi.fn(() => pending));
+
+    expect(auth.state()).toBe('loading');
+    expect(auth.isAuthenticated()).toBe(false);
+    expect(auth.principal()).toBeNull();
+    expect(auth.memberships()).toEqual([]);
+    expect(auth.currentRole()).toBeUndefined();
+    expect(auth.isOwner()).toBe(false);
+    expect(session.households()).toEqual([]);
+    expect(session.activeHouseholdId()).toBeNull();
+
+    resolveFetch(
+      new Response(JSON.stringify(createSessionResponse({ role: 'Observer' })), { status: 200 }),
+    );
+    await loading;
+    expect(auth.state()).toBe('ready');
+    expect(auth.currentRole()).toBe('Observer');
+    expect(session.activeHouseholdId()).toBe('h1');
+  });
+
+  it('ignores stale or out-of-order refresh responses and failures', async () => {
+    const { auth, session } = createService();
+    const slow = deferredResponse();
+    const fast = deferredResponse();
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(() => slow.promise)
+      .mockImplementationOnce(() => fast.promise);
+
+    const firstLoad = auth.loadSession(fetchMock);
+    const secondLoad = auth.loadSession(fetchMock);
+    fast.resolve(
+      jsonResponse(
+        createSessionResponse({
+          userId: 'user-2',
+          memberships: [{ householdId: 'h2', contributorId: 'c2', role: 'Observer' }],
+        }),
+      ),
+    );
+    await secondLoad;
+    expect(auth.principal()?.userId).toBe('user-2');
+    expect(auth.currentRole()).toBe('Observer');
+    expect(session.activeHouseholdId()).toBe('h2');
+
+    slow.resolve(
+      jsonResponse(
+        createSessionResponse({
+          userId: 'user-1',
+          memberships: [{ householdId: 'h1', contributorId: 'c1', role: 'Owner' }],
+        }),
+      ),
+    );
+    await firstLoad;
+
+    expect(auth.state()).toBe('ready');
+    expect(auth.principal()?.userId).toBe('user-2');
+    expect(auth.memberships()).toEqual([
+      { householdId: 'h2', contributorId: 'c2', role: 'Observer' },
+    ]);
+    expect(auth.currentRole()).toBe('Observer');
+    expect(auth.isOwner()).toBe(false);
+    expect(session.activeHouseholdId()).toBe('h2');
+
+    const staleFailure = deferredResponse();
+    const current = deferredResponse();
+    const thirdFetch = vi
+      .fn()
+      .mockImplementationOnce(() => staleFailure.promise)
+      .mockImplementationOnce(() => current.promise);
+    const staleLoad = auth.loadSession(thirdFetch);
+    const currentLoad = auth.loadSession(thirdFetch);
+    current.resolve(jsonResponse(createSessionResponse({ role: 'Owner', userId: 'user-3' })));
+    await currentLoad;
+    staleFailure.reject(new Error('stale request failed'));
+    await staleLoad;
+
+    expect(auth.state()).toBe('ready');
+    expect(auth.principal()?.userId).toBe('user-3');
+    expect(auth.currentRole()).toBe('Owner');
+  });
+
+  it('invalidates an in-flight refresh when signing out', async () => {
+    const { auth, session } = createService();
+    const pending = deferredResponse();
+    const load = auth.loadSession(vi.fn(() => pending.promise));
+
+    auth.signOut();
+    expect(auth.state()).toBe('signed_out');
+
+    pending.resolve(jsonResponse(createSessionResponse({ role: 'Owner' })));
+    await load;
+
+    expect(auth.state()).toBe('signed_out');
+    expect(auth.principal()).toBeNull();
+    expect(auth.memberships()).toEqual([]);
+    expect(auth.currentRole()).toBeUndefined();
+    expect(session.households()).toEqual([]);
+    expect(session.activeHouseholdId()).toBeNull();
   });
 
   it('validates session payloads and rejects inconsistent authority data', () => {
