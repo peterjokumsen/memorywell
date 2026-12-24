@@ -25,10 +25,11 @@ MAX_METRICS_FILES = 16
 MAX_ERROR_LINES = 10
 MAX_CLI_SUMMARY_CHARS = 200000
 MAX_GRAPH_NODES = 500
-DURATION_TOKEN_RE = re.compile(r"(<1|\d+(?:\.\d+)?)\s*(ms|h|m|s)\b")
-CRITICAL_PATH_LINE_RE = re.compile(r"^\s*Critical path:\s+(.+?)\s*$", re.MULTILINE)
-CRITICAL_PATH_COUNT_RE = re.compile(r"\((\d+)\s+tasks?\)\s*$")
-RUN_DURATION_LINE_RE = re.compile(r"^\s*Run duration:\s+(.+?)\s*$", re.MULTILINE)
+UTC_OFFSET = "+00:00"
+DURATION_TOKEN_RE = re.compile(r"(<1|[0-9]+\.[0-9]+|[0-9]+)[ \t]*(ms|h|m|s)\b")
+CRITICAL_PATH_LINE_RE = re.compile(r"^[ \t]*Critical path:[ \t]+(.+)$", re.MULTILINE)
+CRITICAL_PATH_COUNT_RE = re.compile(r"\((\d+)[ \t]+tasks?\)[ \t]*$")
+RUN_DURATION_LINE_RE = re.compile(r"^[ \t]*Run duration:[ \t]+(.+)$", re.MULTILINE)
 
 SHALLOW_SKIP_DIRS = {
     ".git",
@@ -128,7 +129,7 @@ class ParsedTask:
 def _parse_iso(value: Any) -> dt.datetime | None:
     if not isinstance(value, str) or not value:
         return None
-    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    text = value[:-1] + UTC_OFFSET if value.endswith("Z") else value
     try:
         parsed = dt.datetime.fromisoformat(text)
     except ValueError:
@@ -460,8 +461,8 @@ def compute_task_timeline(tasks: list[ParsedTask]) -> dict[str, Any]:
     return {
         "status": "available",
         "basis": "task-timestamps",
-        "firstTaskStartedAt": first_start.isoformat().replace("+00:00", "Z"),
-        "lastTaskFinishedAt": last_end.isoformat().replace("+00:00", "Z"),
+        "firstTaskStartedAt": first_start.isoformat().replace(UTC_OFFSET, "Z"),
+        "lastTaskFinishedAt": last_end.isoformat().replace(UTC_OFFSET, "Z"),
         "spanSeconds": span,
         "peakConcurrency": peak,
         "summedTaskSeconds": summed,
@@ -512,46 +513,37 @@ def parse_nx_cli_summary(text: str) -> dict[str, Any]:
     }
 
 
-def compute_graph_critical_path(
-    graph_path: Path, tasks: list[ParsedTask]
-) -> dict[str, Any]:
-    """Compute the longest dependency chain from a real Nx task graph artifact."""
+def _critical_path_unavailable(reason: str) -> dict[str, Any]:
+    return {
+        "status": "unavailable",
+        "basis": "nx-task-graph",
+        "durationSeconds": None,
+        "taskCount": None,
+        "path": None,
+        "reason": reason,
+    }
+
+
+def _load_task_dependencies(graph_path: Path) -> tuple[dict[str, Any] | None, str | None]:
     if not graph_path.is_file():
-        return {
-            "status": "unavailable",
-            "basis": "nx-task-graph",
-            "durationSeconds": None,
-            "taskCount": None,
-            "path": None,
-            "reason": "Nx task graph artifact was not present.",
-        }
+        return None, "Nx task graph artifact was not present."
     payload, error = load_json_file(graph_path)
     if error or not isinstance(payload, dict):
-        return {
-            "status": "unavailable",
-            "basis": "nx-task-graph",
-            "durationSeconds": None,
-            "taskCount": None,
-            "path": None,
-            "reason": f"Nx task graph artifact was {error or 'invalid'}.",
-        }
+        return None, f"Nx task graph artifact was {error or 'invalid'}."
     tasks_root = payload.get("tasks")
     dependencies = tasks_root.get("dependencies") if isinstance(tasks_root, dict) else None
     if not isinstance(dependencies, dict):
-        return {
-            "status": "unavailable",
-            "basis": "nx-task-graph",
-            "durationSeconds": None,
-            "taskCount": None,
-            "path": None,
-            "reason": "Nx task graph artifact contained no task dependencies.",
-        }
-    durations = {
-        task.task_id: float(task.duration_seconds)
-        for task in tasks
-        if task.duration_seconds is not None
+        return None, "Nx task graph artifact contained no task dependencies."
+    return dependencies, None
+
+
+def _task_dependency_map(
+    dependencies: dict[str, Any], durations: dict[str, float]
+) -> dict[str, list[str]]:
+    limited = {
+        str(key): value
+        for key, value in list(dependencies.items())[:MAX_GRAPH_NODES]
     }
-    limited = {str(key): value for key, value in list(dependencies.items())[:MAX_GRAPH_NODES]}
     deps_map: dict[str, list[str]] = {}
     for node, raw_deps in limited.items():
         if node not in durations:
@@ -564,15 +556,12 @@ def compute_graph_critical_path(
             for dep in raw_deps
             if str(dep) in durations and str(dep) in limited
         ]
-    if not deps_map:
-        return {
-            "status": "unavailable",
-            "basis": "nx-task-graph",
-            "durationSeconds": None,
-            "taskCount": None,
-            "path": None,
-            "reason": "No measured tasks matched the Nx task graph.",
-        }
+    return deps_map
+
+
+def _longest_dependency_path(
+    deps_map: dict[str, list[str]], durations: dict[str, float]
+) -> tuple[float, tuple[str, ...]]:
     memo: dict[str, tuple[float, tuple[str, ...]]] = {}
 
     def best_path(node: str, visiting: frozenset[str]) -> tuple[float, tuple[str, ...]]:
@@ -589,16 +578,34 @@ def compute_graph_critical_path(
         memo[node] = result
         return result
 
-    best = max(
+    return max(
         (best_path(node, frozenset()) for node in sorted(deps_map)),
         key=lambda item: (item[0], len(item[1])),
     )
+
+
+def compute_graph_critical_path(
+    graph_path: Path, tasks: list[ParsedTask]
+) -> dict[str, Any]:
+    """Compute the longest dependency chain from a real Nx task graph artifact."""
+    dependencies, reason = _load_task_dependencies(graph_path)
+    if reason is not None or dependencies is None:
+        return _critical_path_unavailable(reason or "Nx task graph was invalid.")
+    durations = {
+        task.task_id: float(task.duration_seconds)
+        for task in tasks
+        if task.duration_seconds is not None
+    }
+    deps_map = _task_dependency_map(dependencies, durations)
+    if not deps_map:
+        return _critical_path_unavailable("No measured tasks matched the Nx task graph.")
+    best_duration, best_tasks = _longest_dependency_path(deps_map, durations)
     return {
         "status": "available",
         "basis": "nx-task-graph",
-        "durationSeconds": best[0],
-        "taskCount": len(best[1]),
-        "path": list(best[1][:50]),
+        "durationSeconds": best_duration,
+        "taskCount": len(best_tasks),
+        "path": list(best_tasks[:50]),
         "reason": None,
     }
 
