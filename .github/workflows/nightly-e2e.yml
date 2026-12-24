@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: false
+      nx-parallel:
+        description: 'Nx task parallelism override (e.g. 3, 4 or 6; default from vars.NX_PARALLEL or measured default)'
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   group: nightly-e2e
@@ -41,6 +46,7 @@ jobs:
       NX_CLOUD_ENABLED: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'true' || 'false' }}
       NX_CLOUD_ACCESS_TOKEN: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && (github.ref == 'refs/heads/main' && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
       NX_NO_CLOUD: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'false' || 'true' }}
+      NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '3' }}
       # Nightly screenshots only build/run Angular web projects.
       NX_DOTNET_DISABLE: 'true'
 
@@ -209,6 +215,7 @@ jobs:
       NX_CLOUD_ENABLED: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'true' || 'false' }}
       NX_CLOUD_ACCESS_TOKEN: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && (github.ref == 'refs/heads/main' && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
       NX_NO_CLOUD: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'false' || 'true' }}
+      NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '3' }}
 
     steps:
       - name: Check out repo

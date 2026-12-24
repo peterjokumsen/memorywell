@@ -43,6 +43,14 @@
         "command": "./tools/shims/ci test-affected"
       },
       "inputs": ["default", "pythonShared"]
+    },
+    "benchmark-parallel": {
+      "cache": false,
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "./tools/shims/ci benchmark-parallel --mode full --targets lint --parallels 3,4,6"
+      },
+      "inputs": ["default", "pythonShared"]
     }
   }
 }

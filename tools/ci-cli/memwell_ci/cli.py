@@ -10,6 +10,7 @@ from . import (
     candidate_plan,
     coverage,
     distributed,
+    parallel_benchmark,
     preflight,
     release,
     reports,
@@ -33,6 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     release.configure_parser(subparsers)
     validation.configure_parser(subparsers)
     preflight.configure_parser(subparsers)
+    parallel_benchmark.configure_parser(subparsers)
     reports.configure_parser(subparsers)
     screenshot_publish.configure_parser(subparsers)
     distributed.configure_parser(subparsers)

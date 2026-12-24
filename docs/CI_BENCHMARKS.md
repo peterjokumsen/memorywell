@@ -29,6 +29,45 @@ setup; better cache reuse potentially 1–4 min; skipping unnecessary setup
 20–60 s on eligible no-op jobs; NuGet cache ~3–8 s/restore. These overlap and
 must not be summed.
 
+### Issue #407 baseline and parallelism benchmarks
+
+Historical baseline: PR #390 run `51550465781` unified validation took 208 s
+wall time with 50 successful tasks, 0/50 Nx cache hits, ~50.6 s Nx critical
+path and parallelism fixed at 3. Nx Cloud reported the organization disabled
+for exceeding the free plan, Ultracache HTTP 401 and remote artifact storage
+failure. This run predates merged #392 preflight/planning work, so later runs
+are not a same-candidate A/B unless explicitly noted.
+
+Reproducible local harness (`tools/ci-cli/memwell_ci/parallel_benchmark.py`,
+not part of affected/default task sets):
+
+```sh
+./tools/shims/ci benchmark-parallel \
+  --mode full \
+  --targets lint,build,format:check,test:coverage \
+  --parallels 3,4,6 \
+  --temperatures cold,warm \
+  --cpus 0-3 \
+  --report-root ci-reports/parallel-benchmark \
+  --output ci-reports/parallel-benchmark.json
+# or focused Nx target (default target definition runs lint):
+pnpm exec nx run ci-cli:benchmark-parallel
+```
+
+The harness records wall time, Nx duration, task/failed counts, local/remote
+cache hits, misses, non-cacheable tasks, hit rate, expected critical path with
+basis, task timeline peak concurrency, CPU affinity/CPU count, total memory and
+observed maximum child RSS. `cold` uses `--skip-nx-cache` and `warm` reuses the
+benchmark cache directory after one excluded warm-up case; missing metadata is
+reported `unavailable`, never fabricated. `NX_PARALLEL` is configurable through
+repository variable `vars.NX_PARALLEL` and workflow_dispatch input
+`nx-parallel` on `ci.yml`, `nightly-e2e.yml` and `release.yml`; `.github/actions/nx-affected`
+validates positive integer values before invoking Nx.
+
+Measured results from local pinned runs and live GitHub-hosted dispatch runs
+are recorded below once verified (see #407 for run IDs, comparable candidates,
+blockers and any unmeasured claims).
+
 ## Native implementation measurements
 
 ### Local Nx parallelism check
