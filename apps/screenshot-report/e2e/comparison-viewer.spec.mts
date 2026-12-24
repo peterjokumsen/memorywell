@@ -292,6 +292,12 @@ test.describe('comparison viewer overlay control', () => {
     await expect(page.getByTestId('lightbox')).toBeVisible();
 
     await page.getByRole('button', { name: 'Actual size' }).click();
+    await expect(page.getByRole('button', { name: 'Actual size' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.locator('.viewer-stage')).toHaveClass(/viewer-stage--actual/);
+    await expect(page.locator('.overlay-stage--actual')).toHaveCount(1);
     await expectPinned(page, { scrollable: true, horizontallyScrollable: true });
     await scrollStage(page, 1, 1);
     await expectPinned(page, { scrollable: true, horizontallyScrollable: true });
@@ -299,6 +305,7 @@ test.describe('comparison viewer overlay control', () => {
     await expectPinned(page, { scrollable: true, horizontallyScrollable: true });
 
     await page.getByRole('button', { name: 'Fit to screen' }).click();
+    await expect(page.locator('.viewer-stage')).not.toHaveClass(/viewer-stage--actual/);
     await expectPinned(page, { scrollable: true });
     await expect(page.locator('.viewer-image--actual')).toHaveCount(0);
 
