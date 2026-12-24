@@ -134,10 +134,24 @@ measurements, not same-candidate GitHub-hosted billing figures:
 
 The mandatory CI `preflight` job composes these steps after checkout and
 pinned graph-only toolchain setup, with read-only permissions and no
-environment/secrets/Nx Cloud. Its measured GitHub-hosted setup/step wall times
-and the end-to-end workflow timing/savings (including complete skipped E2E job
-runner allocations on PR/main/no-op cases) are recorded on issue #392 alongside
-the live Required/Sonar evidence; no billing or credit figures are fabricated.
+environment/secrets/Nx Cloud.
+
+### Live GitHub-hosted measurements (2026-12-24 stack validation)
+
+| Scenario / run                                | Preflight job                                                                     | Other jobs                                                                                                  | Workflow wall | Notes                                                                                                                                                                                      |
+| --------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| PR #398 tip `9e8f263` run `51538761006`       | 81 s total: setup 25 s, contracts 36 s, scope <1 s, plan 6 s, upload/collect ~3 s | Validate 205 s, Sonar 147 s, Required 15 s; E2E web/BFF skipped with 0 steps and no runner duration         | 459 s         | Exact Required + SonarCloud Code Analysis passed; verified no-task E2E skips accepted and synthesized in Required report                                                                   |
+| Main push `6fc0b5e` run `51540012144`         | 68 s total: setup 23 s, contracts 34 s, plan 3 s                                  | Validate 407 s, Sonar 134 s, Required 6 s; E2E web/BFF skipped with 0 steps and no runner duration          | 627 s         | Plan artifact proved full validation + `main-ci-e2e-excluded` for `push` `refs/heads/main`; Required failed only on Sonar S7631 for the publisher checkout expression (fixed in follow-up) |
+| Disposable failure draft PR run `51540813670` | 26 s (contract step failed)                                                       | Validate, Web E2E, BFF E2E and Sonar skipped with 0 steps/no runner; Required failed 12 s                   | 42 s          | Single root preflight-contract diagnostic; downstream jobs blocked, no missing-artifact wall                                                                                               |
+| Superseded PR #398 run `51535819144`          | Cancelled at 13 s                                                                 | All downstream jobs and Required concluded `cancelled` with 0 steps/no runner                               | 17 s          | Native cancellation preserved; Required remains non-passing                                                                                                                                |
+| Older workflow PR #397 run `51537476362`      | No preflight job                                                                  | E2E web 56 s and E2E BFF 44 s ran despite no affected E2E tasks; Validate 161 s, Sonar 123 s, Required 14 s | 309 s         | Shows ~100 s of unnecessary E2E job time avoided by whole-job skip; different candidate scope, so total wall is not a same-scope A/B claim                                                 |
+
+The measured preflight gate was 68 s on the warm main run (81 s on the stack PR
+run), 8 s above the ~60 s initial target including setup; setup
+(23–25 s) and the real 12-case Nx contract run (34–36 s) dominate. No coverage
+or contract cases were dropped to meet the target. Exact-candidate Required +
+Sonar evidence for all three stack layers and the follow-up fix is linked on
+issue #392; no billing or credit figures are fabricated.
 
 Residual workflow-list noise is intentionally bounded rather than hidden:
 `workflow_run` cannot inspect artifact presence before creating a run, so
