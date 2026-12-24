@@ -49,6 +49,21 @@ describe('findApiRouteViolations', () => {
     expect(findApiRouteViolations(root)).toEqual([]);
   });
 
+  it('validates multiple BFF route files in deterministic sorted order', () => {
+    const root = makeTempDir();
+    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
+    writeFileSync(
+      join(root, 'backends/bff/Functions/ZetaFunctions.cs'),
+      'Route = "timeline/{id}"\n',
+    );
+    writeFileSync(
+      join(root, 'backends/bff/Functions/AlphaFunctions.cs'),
+      'Route = "alias-history"\n',
+    );
+
+    expect(findApiRouteViolations(root)).toEqual([]);
+  });
+
   it('reports camelCase route violations', () => {
     const root = makeTempDir();
     mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
