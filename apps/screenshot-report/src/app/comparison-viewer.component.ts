@@ -167,6 +167,8 @@ export class ComparisonViewerComponent implements OnDestroy {
   }
 
   requestFullScreen(): void {
+    // Dialog elements are not valid fullscreen targets; use the viewer content
+    // element so the pinned controls and scrolling image region stay usable.
     const element = this.viewerContent()?.nativeElement;
     if (element?.requestFullscreen) {
       void element.requestFullscreen().catch(() => undefined);
