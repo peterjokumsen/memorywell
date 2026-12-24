@@ -85,7 +85,7 @@ function resolveExplicitFiles(workspaceRoot: string, configuredFiles: string[]):
     }
     files.push(toWorkspacePath(workspaceRoot, absolutePath));
   }
-  return [...new Set(files)].sort();
+  return [...new Set(files)].sort((left, right) => left.localeCompare(right));
 }
 
 export function resolveFormatFiles(
