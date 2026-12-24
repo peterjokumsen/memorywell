@@ -430,32 +430,25 @@ def _base_values(
     }
 
 
-def evaluate_pr_precheck(
-    env: dict[str, str],
-    *,
-    runner: Runner = _default_runner,
-) -> PrecheckResult:
+def _attribution_problem(env: dict[str, str]) -> PrecheckResult | None:
     repository = _env(env, "REPOSITORY")
     run_id = _env(env, "RUN_ID")
     head_sha = _env(env, "HEAD_SHA")
-    head_repo = _env(env, "HEAD_REPO")
-    base_ref = _env(env, "BASE_REF")
-    event = _env(env, "RUN_EVENT")
-    conclusion = _env(env, "RUN_CONCLUSION")
     if not repository or not run_id or not head_sha:
         return _fatal_error("metadata-unavailable", "Required upstream run metadata is missing.")
-    if event != "pull_request":
+    if _env(env, "RUN_EVENT") != "pull_request":
         return _ineligible(
             "event-not-pull-request",
             "Upstream CI run was not a pull request event.",
             **_base_values(env, None),
         )
-    if head_repo != repository:
+    if _env(env, "HEAD_REPO") != repository:
         return _ineligible(
             "fork-pr",
             "Upstream PR run is from a fork or unexpected repository.",
             **_base_values(env, None),
         )
+    conclusion = _env(env, "RUN_CONCLUSION")
     if conclusion == "cancelled":
         return _ineligible(
             "cancelled-run",
@@ -468,12 +461,86 @@ def evaluate_pr_precheck(
             "Upstream PR CI run has no completion conclusion.",
             **_base_values(env, None),
         )
+    base_ref = _env(env, "BASE_REF")
     if base_ref and base_ref != "main":
         return _ineligible(
             "base-not-main",
             "Upstream PR run did not target main.",
             **_base_values(env, None),
         )
+    return None
+
+
+def _artifact_problem(
+    artifact: dict[str, Any] | None,
+    run_id: str,
+    head_sha: str,
+) -> tuple[str, str, bool] | None:
+    if artifact is None:
+        return (
+            "artifact-missing",
+            "No web-screenshots artifact exists for the upstream CI run.",
+            False,
+        )
+    if artifact.get("expired") is True:
+        return ("artifact-expired", "The web-screenshots artifact has expired.", False)
+    if not _artifact_provenance_ok(artifact, run_id, head_sha):
+        return (
+            "artifact-provenance-invalid",
+            "web-screenshots artifact provenance does not match the run/candidate.",
+            True,
+        )
+    return None
+
+
+def _download_problem(
+    repository: str,
+    run_id: str,
+    screens: Path,
+    runner: Runner,
+    env: dict[str, str],
+) -> tuple[str, str, bool] | None:
+    ok, error = _download_artifact(
+        repository, run_id, WEB_SCREENSHOTS, screens, runner, env
+    )
+    if not ok:
+        return ("download-failed", error, True)
+    png_files, valid_pngs = _validate_screenshot_files(screens)
+    if png_files == 0:
+        return (
+            "artifact-empty",
+            "web-screenshots artifact did not contain captured PNG files.",
+            False,
+        )
+    if valid_pngs == 0:
+        return (
+            "artifact-invalid",
+            "web-screenshots artifact PNG files failed validation.",
+            True,
+        )
+    return None
+
+
+def _problem_result(
+    problem: tuple[str, str, bool], values: dict[str, str]
+) -> PrecheckResult:
+    reason, message, fatal = problem
+    if fatal:
+        return _fatal_error(reason, message, **values)
+    return _ineligible(reason, message, **values)
+
+
+def evaluate_pr_precheck(
+    env: dict[str, str],
+    *,
+    runner: Runner = _default_runner,
+) -> PrecheckResult:
+    attribution = _attribution_problem(env)
+    if attribution is not None:
+        return attribution
+    repository = _env(env, "REPOSITORY")
+    run_id = _env(env, "RUN_ID")
+    head_sha = _env(env, "HEAD_SHA")
     verified = _verify_run(repository, run_id, env, runner)
     if verified is not None:
         return verified
@@ -491,46 +558,18 @@ def evaluate_pr_precheck(
     )
     if artifact_error is not None:
         return artifact_error
-    artifact = _find_artifact(artifacts_payload, WEB_SCREENSHOTS)
-    if artifact is None:
-        return _ineligible(
-            "artifact-missing",
-            "No web-screenshots artifact exists for the upstream CI run.",
-            **base,
-        )
-    if artifact.get("expired") is True:
-        return _ineligible(
-            "artifact-expired",
-            "The web-screenshots artifact has expired.",
-            **base,
-        )
-    if not _artifact_provenance_ok(artifact, run_id, head_sha):
-        return _fatal_error(
-            "artifact-provenance-invalid",
-            "web-screenshots artifact provenance does not match the run/candidate.",
-            **base,
-        )
+    artifact_problem = _artifact_problem(
+        _find_artifact(artifacts_payload, WEB_SCREENSHOTS), run_id, head_sha
+    )
+    if artifact_problem is not None:
+        return _problem_result(artifact_problem, base)
     with tempfile.TemporaryDirectory(prefix="pr-screenshot-precheck-") as tmp:
         root = Path(tmp)
-        screens = root / "screens"
-        ok, error = _download_artifact(
-            repository, run_id, WEB_SCREENSHOTS, screens, runner, env
+        download_problem = _download_problem(
+            repository, run_id, root / "screens", runner, env
         )
-        if not ok:
-            return _fatal_error("download-failed", error, **base)
-        png_files, valid_pngs = _validate_screenshot_files(screens)
-        if png_files == 0:
-            return _ineligible(
-                "artifact-empty",
-                "web-screenshots artifact did not contain captured PNG files.",
-                **base,
-            )
-        if valid_pngs == 0:
-            return _fatal_error(
-                "artifact-invalid",
-                "web-screenshots artifact PNG files failed validation.",
-                **base,
-            )
+        if download_problem is not None:
+            return _problem_result(download_problem, base)
         diff_status = _check_diff_artifact(
             artifacts_payload, repository, run_id, head_sha, root, runner, env
         )

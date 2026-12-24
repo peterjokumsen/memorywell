@@ -2336,6 +2336,39 @@ def _plan_e2e_summary(raw: Any) -> dict[str, Any]:
     }
 
 
+def _plan_projects(payload: dict[str, Any]) -> tuple[list[str], int, bool] | None:
+    projects = payload.get("affectedProjects")
+    if not isinstance(projects, list) or not all(isinstance(item, str) for item in projects):
+        return None
+    count = payload.get("affectedProjectCount")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        count = len(projects)
+    known = payload.get("affectedProjectsKnown")
+    if not isinstance(known, bool):
+        return None
+    return projects, count, known
+
+
+def _plan_policy(payload: dict[str, Any]) -> str:
+    policy_raw = payload.get("policy")
+    if isinstance(policy_raw, dict) and policy_raw.get("mainCiE2eExcluded") is True:
+        return "main-ci-e2e-excluded"
+    return "default"
+
+
+def _plan_validation_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    raw = payload.get("validation") if isinstance(payload.get("validation"), dict) else {}
+    return {
+        "status": _s(raw.get("status") or "unknown", 100),
+        "reason": _s(raw.get("reason") or "", 200),
+        "conservative": raw.get("conservative") is True,
+        "taskCount": max(0, _parse_int(raw.get("taskCount"), 0)),
+        "hasDotnetTasks": raw.get("hasDotnetTasks") is True,
+        "hasBicepTasks": raw.get("hasBicepTasks") is True,
+        "needsPythonCoverage": raw.get("needsPythonCoverage") is True,
+    }
+
+
 def _plan_evidence_from_payload(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return _unavailable_plan_evidence("Plan artifact root was not a JSON object.")
@@ -2344,44 +2377,24 @@ def _plan_evidence_from_payload(payload: Any) -> dict[str, Any]:
         return _unavailable_plan_evidence(
             f"Plan artifact had unexpected plan status {status!r}."
         )
-    projects = payload.get("affectedProjects")
-    if not isinstance(projects, list) or not all(isinstance(item, str) for item in projects):
-        return _unavailable_plan_evidence("Plan artifact had an invalid affected project list.")
-    count = payload.get("affectedProjectCount")
-    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
-        count = len(projects)
-    known = payload.get("affectedProjectsKnown")
-    if not isinstance(known, bool):
-        return _unavailable_plan_evidence("Plan artifact omitted affected project certainty.")
-    policy_raw = payload.get("policy")
-    policy = (
-        "main-ci-e2e-excluded"
-        if isinstance(policy_raw, dict) and policy_raw.get("mainCiE2eExcluded") is True
-        else "default"
-    )
+    project_info = _plan_projects(payload)
+    if project_info is None:
+        return _unavailable_plan_evidence(
+            "Plan artifact had an invalid affected project list or certainty."
+        )
+    projects, count, known = project_info
     event = payload.get("event") if isinstance(payload.get("event"), dict) else {}
     e2e = payload.get("e2e") if isinstance(payload.get("e2e"), dict) else {}
-    validation_raw = payload.get("validation") if isinstance(payload.get("validation"), dict) else {}
-    validation = {
-        "status": _s(validation_raw.get("status") or "unknown", 100),
-        "reason": _s(validation_raw.get("reason") or "", 200),
-        "conservative": validation_raw.get("conservative") is True,
-        "taskCount": max(0, _parse_int(validation_raw.get("taskCount"), 0)),
-        "hasDotnetTasks": validation_raw.get("hasDotnetTasks") is True,
-        "hasBicepTasks": validation_raw.get("hasBicepTasks") is True,
-        "needsPythonCoverage": validation_raw.get("needsPythonCoverage") is True,
-    }
-    bounded_projects = [_s(item, 200) for item in projects[:MAX_TESTS]]
     return {
         "status": status,
         "reason": "",
-        "affectedProjects": bounded_projects,
+        "affectedProjects": [_s(item, 200) for item in projects[:MAX_TESTS]],
         "affectedProjectCount": count,
         "affectedProjectsKnown": known,
-        "policy": policy,
+        "policy": _plan_policy(payload),
         "eventName": _s(event.get("name") or "", 100),
         "eventRef": _s(event.get("ref") or "", 300),
-        "validation": validation,
+        "validation": _plan_validation_summary(payload),
         "e2e": {
             "web": _plan_e2e_summary(e2e.get("web")),
             "bff": _plan_e2e_summary(e2e.get("bff")),
@@ -2578,37 +2591,45 @@ def _not_applicable_dependency_result(
     return result, check
 
 
-def _verified_e2e_not_applicable(env: dict[str, str], job: str) -> str | None:
+def _preflight_verification_context(env: dict[str, str]) -> bool:
     if _env(env, "PREFLIGHT_RESULT").lower() != "success":
-        return None
+        return False
     candidate = _env(env, "CANDIDATE_SHA").lower()
     scope_head = _env(env, "PREFLIGHT_SCOPE_HEAD").lower()
     if not candidate or not scope_head or candidate != scope_head:
-        return None
+        return False
     if _env(env, "PREFLIGHT_AFFECTED_PROJECTS_KNOWN").lower() != "true":
-        return None
-    plan_status = _env(env, "PREFLIGHT_PLAN_STATUS")
-    if plan_status not in {"planned", "empty", "full", "conservative"}:
+        return False
+    return _env(env, "PREFLIGHT_PLAN_STATUS") in {
+        "planned",
+        "empty",
+        "full",
+        "conservative",
+    }
+
+
+def _main_policy_verified(env: dict[str, str], reason: str) -> bool:
+    return (
+        reason == "main-ci-e2e-excluded"
+        and _env(env, "PREFLIGHT_E2E_POLICY") == "main-ci-e2e-excluded"
+        and _env(env, "PREFLIGHT_EVENT_NAME") in {"push", "workflow_dispatch"}
+        and _env(env, "PREFLIGHT_EVENT_REF") in {"refs/heads/main", "main"}
+    )
+
+
+def _verified_e2e_not_applicable(env: dict[str, str], job: str) -> str | None:
+    if not _preflight_verification_context(env):
         return None
     prefix, platform = E2E_APPLICABILITY_ENV[job]
-    has = _env(env, f"PREFLIGHT_HAS_{prefix}").lower()
+    if _env(env, f"PREFLIGHT_HAS_{prefix}").lower() != "false":
+        return None
     status = _env(env, f"PREFLIGHT_{prefix}_STATUS")
     reason = _env(env, f"PREFLIGHT_{prefix}_REASON")
-    if has != "false":
-        return None
     if status == "not-applicable-no-tasks":
-        if reason != "no-tasks" or plan_status == "conservative":
+        if reason != "no-tasks" or _env(env, "PREFLIGHT_PLAN_STATUS") == "conservative":
             return None
         return f"Verified not applicable: no affected {platform} E2E tasks (preflight no-tasks)."
-    if status == "not-applicable-main-policy":
-        if reason != "main-ci-e2e-excluded":
-            return None
-        if _env(env, "PREFLIGHT_E2E_POLICY") != "main-ci-e2e-excluded":
-            return None
-        if _env(env, "PREFLIGHT_EVENT_NAME") not in {"push", "workflow_dispatch"}:
-            return None
-        if _env(env, "PREFLIGHT_EVENT_REF") not in {"refs/heads/main", "main"}:
-            return None
+    if status == "not-applicable-main-policy" and _main_policy_verified(env, reason):
         return "Verified not applicable by main CI E2E policy (main-ci-e2e-excluded)."
     return None
 
@@ -3750,18 +3771,10 @@ def _missing_producer_diagnostics(
     return missing, diagnostics
 
 
-def _verified_plan_not_applicable(
-    accepted: dict[str, tuple[str, Path, dict[str, Any]]],
-    producer: str,
-) -> tuple[str, str] | None:
-    preflight_entry = accepted.get("preflight")
-    if preflight_entry is None:
-        return None
-    preflight = preflight_entry[2]
-    if preflight.get("status") != "success":
-        return None
-    gate_results = _gate_result_map(accepted)
-    result = gate_results.get(producer)
+def _verified_skip_gate_result(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]], producer: str
+) -> dict[str, Any] | None:
+    result = _gate_result_map(accepted).get(producer)
     if not isinstance(result, dict):
         return None
     if (
@@ -3770,14 +3783,43 @@ def _verified_plan_not_applicable(
         or result.get("applicability") != "verified-not-applicable"
     ):
         return None
-    evidence_value = preflight.get("evidence")
+    return result
+
+
+def _preflight_plan(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]]
+) -> dict[str, Any] | None:
+    entry = accepted.get("preflight")
+    if entry is None or entry[2].get("status") != "success":
+        return None
+    evidence_value = entry[2].get("evidence")
     plan = evidence_value.get("plan") if isinstance(evidence_value, dict) else None
     if not isinstance(plan, dict):
         return None
-    plan_status = plan.get("status")
-    if plan_status not in {"planned", "empty", "full", "conservative"}:
+    if plan.get("status") not in {"planned", "empty", "full", "conservative"}:
         return None
     if plan.get("affectedProjectsKnown") is not True:
+        return None
+    return plan
+
+
+def _plan_main_policy_verified(plan: dict[str, Any], reason: str) -> bool:
+    return (
+        reason == "main-ci-e2e-excluded"
+        and plan.get("policy") == "main-ci-e2e-excluded"
+        and plan.get("eventName") in {"push", "workflow_dispatch"}
+        and plan.get("eventRef") in {"refs/heads/main", "main"}
+    )
+
+
+def _verified_plan_not_applicable(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]],
+    producer: str,
+) -> tuple[str, str] | None:
+    if _verified_skip_gate_result(accepted, producer) is None:
+        return None
+    plan = _preflight_plan(accepted)
+    if plan is None:
         return None
     e2e = plan.get("e2e") if isinstance(plan.get("e2e"), dict) else {}
     key = "web" if producer == "web-e2e" else "bff"
@@ -3785,21 +3827,13 @@ def _verified_plan_not_applicable(
     if suite is None or suite.get("applicable") is not False:
         return None
     status = suite.get("status")
-    reason = suite.get("reason")
+    reason = str(suite.get("reason") or "")
     if status == "not-applicable-no-tasks":
-        if reason != "no-tasks" or plan_status == "conservative":
+        if reason != "no-tasks" or plan.get("status") == "conservative":
             return None
-        return status, str(reason)
-    if status == "not-applicable-main-policy":
-        if reason != "main-ci-e2e-excluded":
-            return None
-        if plan.get("policy") != "main-ci-e2e-excluded":
-            return None
-        if plan.get("eventName") not in {"push", "workflow_dispatch"}:
-            return None
-        if plan.get("eventRef") not in {"refs/heads/main", "main"}:
-            return None
-        return status, str(reason)
+        return status, reason
+    if status == "not-applicable-main-policy" and _plan_main_policy_verified(plan, reason):
+        return status, reason
     return None
 
 
