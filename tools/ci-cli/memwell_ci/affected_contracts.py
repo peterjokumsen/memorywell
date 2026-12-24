@@ -560,6 +560,7 @@ def _evaluate_tasks(
     actual_pairs: set[tuple[str, str]],
     command: str,
     duration: float,
+    actual_projects: tuple[str, ...] = (),
 ) -> CaseResult:
     required = {(task.project, task.target) for task in case.required_tasks}
     missing = tuple(sorted(f"{project}:{target}" for project, target in required - actual_pairs))
@@ -572,6 +573,7 @@ def _evaluate_tasks(
             duration=duration,
             command=command,
             missing_tasks=missing,
+            actual_projects=actual_projects,
             actual_tasks=actual,
         )
     return _result(
@@ -580,6 +582,7 @@ def _evaluate_tasks(
         reason="passed",
         duration=duration,
         command=command,
+        actual_projects=actual_projects,
         actual_tasks=actual,
     )
 
@@ -652,8 +655,13 @@ def evaluate_case(
             actual_projects=actual,
             detail=graph_detail,
         )
-    task_result = _evaluate_tasks(case, pairs, graph_command, total_duration)
-    return dataclasses.replace(task_result, actual_projects=actual)
+    return _evaluate_tasks(
+        case,
+        pairs,
+        graph_command,
+        total_duration,
+        actual_projects=actual,
+    )
 
 
 def load_fixture_payload(path: Path) -> tuple[Any | None, tuple[str, ...]]:
