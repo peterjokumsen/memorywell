@@ -866,6 +866,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertLess(toolchain_pos, cloud_pos)
         self.assertLess(cloud_pos, final_recheck_pos)
         self.assertLess(final_recheck_pos, action_pos)
+        self.assertIn("repository: ${{ github.repository }}", publish)
+        self.assertNotIn("ref: ${{ github.event.repository.default_branch }}", text)
         self.assertIn("persist-credentials: false", publish)
 
     def test_ci_cli_shims_exist_and_forward_help(self):

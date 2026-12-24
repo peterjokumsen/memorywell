@@ -38,7 +38,9 @@ jobs:
       - name: Check out trusted default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          # workflow_run executes on the trusted default branch; an explicit
+          # branch expression is unnecessary and triggers Sonar S7631.
+          repository: ${{ github.repository }}
           persist-credentials: false
 
       - name: Check PR eligibility and screenshot artifacts
@@ -85,7 +87,9 @@ jobs:
       - name: Check out trusted default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          # workflow_run executes on the trusted default branch; an explicit
+          # branch expression is unnecessary and triggers Sonar S7631.
+          repository: ${{ github.repository }}
           persist-credentials: false
 
       - name: Recheck pull request candidate is current
