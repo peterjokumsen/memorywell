@@ -58,7 +58,7 @@ jobs:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
 
       - name: Set up native gate toolchain
         if: ${{ github.event_name == 'push' }}

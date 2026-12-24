@@ -1416,7 +1416,13 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("NX_CLOUD_ENABLED: 'false'", gate_header)
         self.assertIn("eligible: ${{ steps.gate.outputs.eligible }}", gate_header)
         self.assertIn("reason: ${{ steps.gate.outputs.reason }}", gate_header)
-        self.assertIn("fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}", gate)
+        fetch_expression = "${{ github.event_name == 'push' && '0' || '1' }}"
+        self.assertIn(f"fetch-depth: {fetch_expression}", gate)
+        self.assertEqual(evaluate_template(fetch_expression, {"event_name": "push"}), "0")
+        self.assertEqual(evaluate_template(fetch_expression, {"event_name": "schedule"}), "1")
+        self.assertEqual(
+            evaluate_template(fetch_expression, {"event_name": "workflow_dispatch"}), "1"
+        )
         self.assertNotIn("uses: ./.github/actions/nx-cloud-setup", gate)
         setup_block = gate.split("- name: Set up native gate toolchain", 1)[1].split(
             "\n      - name:", 1
