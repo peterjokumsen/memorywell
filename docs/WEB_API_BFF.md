@@ -13,6 +13,9 @@ The BFF registers collection and item routes for:
 `households`, `chronicles`, `contributors`, `invites`, `prompts`, `memories`,
 `transcripts`, `flags`, and `alias-history`.
 
+It also serves `GET /api/session` as the server-authoritative authenticated
+session/membership contract described below.
+
 With the default Functions `/api` route prefix, each entity supports:
 
 - `GET /api/{entity}` — list, with optional `householdId`, `chronicleId`,
@@ -108,28 +111,87 @@ Do not edit generated files by hand.
 - Product HTTP endpoints require an authenticated Easy Auth / Static Web Apps
   principal carried by the platform-issued `x-ms-client-principal` header.
   The raw principal-id header fallback is not accepted, malformed headers are
-  rejected, and API endpoints require a domain role. Only public
-  health/validation endpoints (`/health`, `/ready`, OpenAPI, and CORS
-  preflight `OPTIONS`) are reachable without one. Hosting must terminate Easy
-  Auth / SWA authentication at the trusted edge before forwarding these
-  headers to the API or BFF.
+  rejected. Only public health/validation endpoints (`/health`, `/ready`,
+  OpenAPI, and CORS preflight `OPTIONS`) are reachable without an
+  authenticated principal. Hosting must terminate Easy Auth / SWA
+  authentication at the trusted edge before forwarding these headers to the
+  BFF.
+- **Membership-only authorization:** the verified edge principal contributes
+  only identity (`userId`, display/userDetails, `identityProvider`). Legacy
+  role and household/chronicle scope claims are parsed as ignored identity
+  data (or rejected/absent) and never grant product access. Domain roles and
+  household scope come exclusively from Cosmos `contributors` documents
+  matched by stored verified `userId` (plus `identityProvider` when recorded);
+  email/contact/userDetails are never used to authorize. Duplicate/ambiguous
+  matches fail closed. Legacy contributor documents without `userId` require
+  explicit operator repair.
+- `GET /api/session` returns `401` when unauthenticated, `503` when Cosmos is
+  not configured, or `200` with:
+  `{ status, user: { userId, displayName, identityProvider }, memberships:
+[{ householdId, contributorId, role }], canInitializeHousehold }`.
+  `status` is `ready` when the principal has at least one unambiguous
+  membership, `setup_required` when the matching initial-owner bootstrap is
+  pending with zero households, otherwise `unassigned`. The client may keep
+  the selected household locally, but role/navigation resolve from that
+  membership and reset when it disappears; every API request authorizes
+  independently against the target household. A stale or revoked membership
+  fails closed (`403`).
+- **Initial-owner bootstrap:** `infra/modules/cosmos.bicep` defines the
+  dedicated `instance` container (`partition key /id`). The singleton
+  `instance/owner` document stores `{ id: "owner", identityProvider, userId,
+status: pending|initializing|claimed, householdId?, contributorId?,
+claimToken?, claimStartedAt?, claimMode?, createdAt?, claimedAt?,
+updatedAt? }` and is written by `memwell owner bootstrap/repair` (see
+  [`CLI.md`](CLI.md)). Only a matching pending record with zero households
+  grants `setup_required`: the BFF then permits only `GET /api/session` and
+  `POST /api/households`. That request atomically claims
+  `pending -> initializing` with an ETag-conditional replace that records a
+  fresh `claimToken`, `claimStartedAt` and `claimMode: "setup"`, creates the
+  first household and deterministic founder `Owner` contributor, then marks
+  the record `claimed` only if the stored version, claim token, identity and
+  `initializing` status still match; the same fences guard rollback to
+  `pending`. Completion/rollback clear the claim marker fields. Setup household
+  and contributor documents carry operation/version ownership markers; writes
+  and cleanup recheck the active claim and only conditionally delete an
+  unedited operation-owned document after confirming rollback ownership.
+  Ambiguous upsert/replace responses are reconciled by re-reading the singleton
+  and documents so committed-but-response-lost completions return success while
+  recovered, edited, or uncertain resources are preserved for operator repair.
+  Concurrent or stale attempts yield one success and conflicts (`409`) for
+  others without overwriting changed identity/version state.
+  Strict single-household rule: once any household exists,
+  `POST /api/households` returns `409`; there is no persistent instance-wide
+  role or additional household creation path.
+- **Guarded repair:** `memwell owner repair --household <id> --yes` is the
+  documented recovery path when households exist without an active Owner or an
+  initialization was interrupted/stale. It uses versioned owner reservations
+  (`claimToken`/`claimStartedAt`/ETag), conditional contributor writes with
+  snapshot/version revalidation and reconciliation of ambiguous write responses
+  before compensation, preserves unrelated memberships/data, never overwrites
+  an active Owner, requires explicit `--household`/`--replace` and
+  confirmation, and supports `--dry-run` and `--stale-after` (default `2m`).
+  Active initialization is refused; stale initialization is inspected and
+  reconciled idempotently. `memwell owner status` reports recorded Cosmos state
+  (including initialization activity) only; `/api/ready` remains dependency
+  readiness and does not assert authenticated owner verification. Declare
+  authenticated-owner readiness only after owner-approved signed-in
+  verification.
 - Memory reads enforce role/privacy visibility: Full Contributors see only
   their own memories, Observers see non-private memories, and Owners see all
   except memories marked private by another Owner/Admin. Only Owners may set
-  `isPrivate` on memory create/update.
-- Roles are derived server-side from verified role claims and, when present,
-  the household contributor membership document. Owners manage households,
-  chronicles, contributors, invites, and flags; Owners and Full Contributors
-  can write memories, prompts, transcripts, and alias history; Observers are
-  read-only. Principals without a domain role are rejected. Household/chronicle
-  scope claims further restrict access to matching resources when present; the
-  BFF also resolves contributor membership within the target household and
-  never searches across households to infer a role.
+  `isPrivate` on memory create/update. Owners manage households, chronicles,
+  contributors, invites, and flags; Owners and Full Contributors can write
+  memories, prompts, transcripts, `uploads`, and alias history; Observers are
+  read-only. Recipients remain locked to their dedicated view.
 - The retired API proxy is no longer part of the request path. BFF memory,
-  prompt, upload and invite-claim routes enforce the same role, household/
-  chronicle scope and privacy rules directly through shared Core and BFF
-  authorization services; the duplicate Workers invite HTTP trigger is
-  removed.
+  prompt, upload and invite-claim routes enforce the same membership role,
+  household/chronicle scope and privacy rules directly through shared Core
+  and BFF authorization services; the duplicate Workers invite HTTP trigger
+  is removed. Invite claim persists the invitee's verified `userId` and
+  `identityProvider`; the frontend refreshes `GET /api/session` after a
+  successful claim, confirms the exact claimed household membership before
+  navigation, and retries only the session check (never the invite) while
+  pending instead of inferring authority from claims.
 - CORS uses an explicit allowlist from `CORS_ALLOWED_ORIGINS` (comma-separated
   origins, usually the Static Web App URL plus local development ports).
   Wildcards are rejected. The API fails preflight/requests from origins outside

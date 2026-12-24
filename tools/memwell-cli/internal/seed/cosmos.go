@@ -14,6 +14,7 @@ const (
 // infra/modules/cosmos.bicep.
 var PartitionKeys = map[string]string{
 	"households":   "/id",
+	"instance":     "/id",
 	"chronicles":   partitionHouseholdID,
 	"contributors": partitionHouseholdID,
 	"invites":      partitionHouseholdID,

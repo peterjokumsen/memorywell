@@ -23,6 +23,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/generateenv"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/owner"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/provision"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/screenshotreport"
@@ -36,6 +37,7 @@ import (
 
 const (
 	dryRunFlag            = "dry-run"
+	nonInteractiveFlag    = "non-interactive"
 	commandClearCache     = "clear-cache"
 	ignoreCacheUsage      = "ignore cached provision results"
 	skipConfirmationUsage = "skip destructive-change confirmations"
@@ -121,6 +123,8 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return provisionCommand(ctx, rc, rest)
 	case "seed":
 		return seedCommand(ctx, rc)
+	case "owner":
+		return ownerCommand(ctx, rc, rest)
 	case "verify-seed":
 		return verifySeedCommand(ctx, rc)
 	case "summarize-coverage":
@@ -221,7 +225,7 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 	dryRun := fs.Bool(dryRunFlag, false, "inventory and validate without deleting anything")
 	yes := fs.Bool("yes", false, teardownYesUsage)
 	fs.BoolVar(yes, "y", false, teardownYesUsage)
-	fs.BoolVar(yes, "non-interactive", false, teardownYesUsage)
+	fs.BoolVar(yes, nonInteractiveFlag, false, teardownYesUsage)
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
 	}
@@ -511,6 +515,9 @@ Commands:
   workspace-release publish  Create tags and GitHub Releases after merge
   workspace-release pr-body  Render the release PR description from a commit range
   seed            Seed Cosmos DB and PostgreSQL with sample data
+  owner bootstrap Initialize the explicit initial-owner bootstrap record
+  owner status    Inspect recorded owner bootstrap/membership state (read-only)
+  owner repair    Guarded repair of missing/inconsistent owner state
   verify-seed     Verify the seeded data (read-only)
   summarize-coverage  Render coverage reports as a Markdown table
   visual-diff compare  Compare screenshot directories and render an HTML diff report
@@ -545,6 +552,142 @@ func (v validateAdapter) Resources(ctx context.Context) int {
 	return validate.RunResources(ctx, v.opts)
 }
 
+type ownerFlags struct {
+	dryRun      *bool
+	yes         *bool
+	replace     *bool
+	jsonOut     *bool
+	provider    *string
+	userID      *string
+	householdID *string
+	staleAfter  *time.Duration
+}
+
+func defineOwnerFlags(subcommand string, fs *flag.FlagSet) (ownerFlags, bool) {
+	flags := ownerFlags{
+		dryRun: fs.Bool(dryRunFlag, false, "inspect state without writing"),
+		yes:    fs.Bool("yes", false, skipConfirmationUsage),
+	}
+	fs.BoolVar(flags.yes, "y", false, skipConfirmationUsage)
+	fs.BoolVar(flags.yes, nonInteractiveFlag, false, skipConfirmationUsage)
+	switch subcommand {
+	case "bootstrap":
+		flags.provider = fs.String("identity-provider", "", "identity provider (e.g. aad, github)")
+		flags.userID = fs.String("user-id", "", "verified SWA userId")
+	case "status":
+		flags.jsonOut = fs.Bool("json", false, "emit machine-readable JSON status")
+	case "repair":
+		flags.provider = fs.String("identity-provider", "", "identity provider (e.g. aad, github)")
+		flags.userID = fs.String("user-id", "", "verified SWA userId")
+		flags.householdID = fs.String("household", "", "explicit household id for membership repair")
+		flags.replace = fs.Bool("replace", false, "explicitly replace an unconsumed/claimed identity configuration")
+		flags.staleAfter = fs.Duration("stale-after", 0, "minimum age before an interrupted initialization may be reconciled (default 2m)")
+	default:
+		return flags, false
+	}
+	return flags, true
+}
+
+func hasOwnerIdentity(subcommand string, flags ownerFlags) bool {
+	if subcommand == "status" {
+		return true
+	}
+	return flags.provider != nil && flags.userID != nil &&
+		strings.TrimSpace(*flags.provider) != "" && strings.TrimSpace(*flags.userID) != ""
+}
+
+func buildOwnerOptions(rc *RunContext, subcommand string, flags ownerFlags, store owner.Store) owner.Options {
+	opts := owner.Options{
+		Command: subcommand,
+		Log:     rc.Logger,
+		Out:     rc.Stdout,
+		Store:   store,
+		Yes:     *flags.yes,
+	}
+	if flags.provider != nil {
+		opts.IdentityProvider = *flags.provider
+	}
+	if flags.userID != nil {
+		opts.UserID = *flags.userID
+	}
+	if flags.householdID != nil {
+		opts.HouseholdID = *flags.householdID
+	}
+	if flags.replace != nil {
+		opts.Replace = *flags.replace
+	}
+	if flags.jsonOut != nil {
+		opts.JSON = *flags.jsonOut
+	}
+	if flags.staleAfter != nil {
+		opts.StaleAfter = *flags.staleAfter
+	}
+	return opts
+}
+
+func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
+	if len(args) == 0 {
+		rc.Logger.Error("Usage: memwell owner bootstrap|status|repair [options]")
+		return 2
+	}
+	subcommand := args[0]
+	fs := flag.NewFlagSet("owner "+subcommand, flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	flags, ok := defineOwnerFlags(subcommand, fs)
+	if !ok {
+		rc.Logger.Error("Unknown owner command: " + subcommand + " (expected bootstrap, status or repair)")
+		return 2
+	}
+	positional, code := parseInterspersed(fs, args[1:])
+	if code >= 0 {
+		return code
+	}
+	if len(positional) > 0 {
+		rc.Logger.Error("Unexpected argument for owner " + subcommand + ": " + positional[0])
+		return 2
+	}
+	if *flags.dryRun {
+		rc.Logger.SetDryRun(true)
+	}
+	if *flags.yes {
+		rc.Yes = true
+	}
+	if !hasOwnerIdentity(subcommand, flags) {
+		rc.Logger.Error("--identity-provider and --user-id are required for owner " + subcommand + ".")
+		return 2
+	}
+	if err := rc.Config.ValidateBaseName(); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	store, err := owner.NewCosmosStore(rc.Config.CosmosEndpoint, rc.Config.CosmosDatabase)
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	defer store.Close()
+	return owner.Run(ctx, buildOwnerOptions(rc, subcommand, flags, store))
+}
+func newOwnerProvisionRunner(rc *RunContext) func(context.Context, config.Config, *log.Logger, string, string) int {
+	return func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int {
+		store, err := owner.NewCosmosStore(cfg.CosmosEndpoint, cfg.CosmosDatabase)
+		if err != nil {
+			logger.Error(err.Error())
+			return 1
+		}
+		defer store.Close()
+		return owner.Run(ctx, owner.Options{
+			Command:          "bootstrap",
+			Log:              logger,
+			Out:              rc.Stdout,
+			Store:            store,
+			IdentityProvider: provider,
+			UserID:           userID,
+			Yes:              rc.Yes,
+		})
+	}
+}
+
 func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if len(args) == 0 && deploy.IsTTY(rc.Stdin) {
 		args = provisionMenu(rc)
@@ -561,9 +704,11 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.BoolVar(ignoreCache, "force", false, ignoreCacheUsage)
 	skipVerify := fs.Bool("skip-verify", false, "skip post-deploy validation")
 	skipPreflight := fs.Bool("skip-preflight", false, "skip prerequisite checks")
+	initialOwnerProvider := fs.String("initial-owner-provider", "", "identity provider for initial-owner bootstrap (e.g. aad)")
+	initialOwnerUserID := fs.String("initial-owner-user-id", "", "verified SWA userId for initial-owner bootstrap")
 	yes := fs.Bool("yes", false, skipConfirmationUsage)
 	fs.BoolVar(yes, "y", false, skipConfirmationUsage)
-	fs.BoolVar(yes, "non-interactive", false, skipConfirmationUsage)
+	fs.BoolVar(yes, nonInteractiveFlag, false, skipConfirmationUsage)
 	fs.BoolVar(yes, "ci", false, skipConfirmationUsage)
 	clearCache := fs.Bool(commandClearCache, false, "delete provision and publish caches first")
 	dryRun := fs.Bool(dryRunFlag, false, "mock mutating commands")
@@ -613,6 +758,9 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 		SkipVerify:     *skipVerify,
 		SkipPreflight:  *skipPreflight,
 		ClearCache:     *clearCache,
+		OwnerProvider:  *initialOwnerProvider,
+		OwnerUserID:    *initialOwnerUserID,
+		OwnerRunner:    newOwnerProvisionRunner(rc),
 	}, target)
 }
 
