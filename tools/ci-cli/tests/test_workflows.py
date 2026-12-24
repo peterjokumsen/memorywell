@@ -484,15 +484,15 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("NX_NO_CLOUD=true", affected_action)
         self.assertIn("retrying once locally", affected_action)
         self.assertIn('exit "$code"', affected_action)
-        self.assertIn('parallel="${NX_PARALLEL:-3}"', affected_action)
+        self.assertIn('parallel="${NX_PARALLEL:-4}"', affected_action)
         for text in (ci_text, nightly_text, release_text):
             self.assertIn("nx-parallel:", text)
             self.assertIn(
-                "NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '3' }}",
+                "NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '4' }}",
                 text,
             )
-        self.assertIn('--parallel "${NX_PARALLEL:-3}"', ci_text)
-        self.assertIn("NX_PARALLEL: ${{ vars.NX_PARALLEL || '3' }}", publish_text)
+        self.assertIn('--parallel "${NX_PARALLEL:-4}"', ci_text)
+        self.assertIn("NX_PARALLEL: ${{ vars.NX_PARALLEL || '4' }}", publish_text)
 
     def test_nx_cloud_setup_precedes_first_nx_command(self):
         setup_path = ROOT / ".github" / "actions" / "nx-cloud-setup" / "action.yml"

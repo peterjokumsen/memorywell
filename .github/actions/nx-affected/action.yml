@@ -135,7 +135,7 @@ runs:
       run: |
         set -euo pipefail
         read -r -a target_args <<<"$TARGETS"
-        parallel="${NX_PARALLEL:-3}"
+        parallel="${NX_PARALLEL:-4}"
         if ! [[ "$parallel" =~ ^[1-9][0-9]?$ ]]; then
           echo "::error::Invalid NX_PARALLEL value '${parallel}'; expected a positive integer." >&2
           exit 1

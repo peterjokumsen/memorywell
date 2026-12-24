@@ -935,7 +935,7 @@ def configure_parser(subparsers: Any) -> None:
     validate.add_argument("--base", default="")
     validate.add_argument("--head", default="")
     validate.add_argument("--targets", default=DEFAULT_TARGETS)
-    validate.add_argument("--parallel", type=int, default=2)
+    validate.add_argument("--parallel", type=int, default=4)
     validate.add_argument("--report-dir", default="")
     validate.add_argument("--distribute", default="false")
     validate.add_argument("--fresh", default="false")

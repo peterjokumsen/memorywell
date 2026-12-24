@@ -66,7 +66,8 @@ local.
 `validate` runs `./tools/shims/ci nx-validate`:
 
 1. **Local default** (`distribute=false`): existing `nx affected`/`run-many`
-   command with `--parallel=3` and normal cache policy. No workers start.
+   command with the configurable `NX_PARALLEL` value (default 4; previously 3)
+   and normal cache policy. No workers start.
 2. **Fresh validation** (`fresh-validation`): local command with
    `--skip-nx-cache`; no workers, no Cloud resource report.
 3. **Explicit no-Cloud** (`no-cloud` dispatch input,

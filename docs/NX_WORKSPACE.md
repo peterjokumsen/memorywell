@@ -176,7 +176,7 @@ never credentials, `.nx/workspace-data`, `node_modules` or coverage/report
 artifacts; GitHub's 10 GB repository cache LRU bounds retention, misses execute
 normally, and `fresh-validation` skips restore/save plus `--skip-nx-cache`, and
 `NX_PARALLEL` (workflow_dispatch input `nx-parallel` or `vars.NX_PARALLEL`,
-default 3 until measured tuning) overrides Nx parallelism across
+default 4 selected from the calibrated local cold-run series (see `CI_BENCHMARKS.md`)) overrides Nx parallelism across
 `ci nx-validate` and `.github/actions/nx-affected` after positive-integer
 validation. Local benchmark harness:
 `./tools/shims/ci benchmark-parallel` (see [`CI_BENCHMARKS.md`](CI_BENCHMARKS.md)).

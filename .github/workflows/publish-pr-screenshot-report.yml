@@ -15,7 +15,7 @@ env:
   # Keep the pnpm store at a stable path shared by setup-native-toolchain.
   pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
   NX_CACHE_DIRECTORY: .nx/cache
-  NX_PARALLEL: ${{ vars.NX_PARALLEL || '3' }}
+  NX_PARALLEL: ${{ vars.NX_PARALLEL || '4' }}
 
 defaults:
   run:

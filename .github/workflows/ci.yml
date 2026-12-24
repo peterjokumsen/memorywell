@@ -269,7 +269,7 @@ jobs:
       NX_CLOUD_ENABLED: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
       NX_CLOUD_ACCESS_TOKEN: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
       NX_NO_CLOUD: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'false' || 'true' }}
-      NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '3' }}
+      NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '4' }}
       FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
@@ -407,7 +407,7 @@ jobs:
             --base "$SCOPE_BASE" \
             --head "$SCOPE_HEAD" \
             --targets lint,build,format:check,test:coverage \
-            --parallel "${NX_PARALLEL:-3}" \
+            --parallel "${NX_PARALLEL:-4}" \
             --report-dir "$CI_REPORT_DIR" \
             --distribute "${NX_DISTRIBUTE_WORKERS:-false}" \
             --fresh "${FRESH_VALIDATION:-false}" \
@@ -579,7 +579,7 @@ jobs:
       NX_CLOUD_ENABLED: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
       NX_CLOUD_ACCESS_TOKEN: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
       NX_NO_CLOUD: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'false' || 'true' }}
-      NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '3' }}
+      NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '4' }}
       FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
@@ -801,7 +801,7 @@ jobs:
       NX_CLOUD_ENABLED: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
       NX_CLOUD_ACCESS_TOKEN: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
       NX_NO_CLOUD: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'false' || 'true' }}
-      NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '3' }}
+      NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '4' }}
       FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
