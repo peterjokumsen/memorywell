@@ -26,6 +26,7 @@ import argparse
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -700,11 +701,13 @@ def _cmd_sonar_plan(args: argparse.Namespace) -> int:
     if decision["classification"] == CLASSIFICATION_UNKNOWN:
         print(
             "::warning::Sonar scanner mode planning was incomplete; the complete .NET scanner/build path runs and the reason is recorded.",
+            file=sys.stderr,
             flush=True,
         )
     if decision["buildFreeEligible"]:
         print(
             "::notice::Candidate has no verified .NET impact, but the build-free analysis path is not proven equivalent; running the complete .NET scanner/build path.",
+            file=sys.stderr,
             flush=True,
         )
     return 0
