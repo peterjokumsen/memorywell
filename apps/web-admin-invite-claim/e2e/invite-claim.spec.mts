@@ -122,4 +122,98 @@ test.describe('invite claim', () => {
     );
     await expectNoTechnicalErrorDetails(banner);
   });
+
+  test('pending invite confirmation survives session failure and retries only session until exact membership matches', async ({
+    page,
+  }) => {
+    let claimCalls = 0;
+    let postClaimSessionCalls = 0;
+    await mockBff(page, {
+      households: [],
+      chronicles: [],
+      contributors: [],
+      invites: [],
+      memories: [],
+      flags: [],
+    });
+    await page.route('**/api/session', (route) => {
+      if (claimCalls === 0) {
+        return route.fulfill({ status: 200, json: sessionBody(UNASSIGNED_PRINCIPAL) });
+      }
+      postClaimSessionCalls += 1;
+      if (postClaimSessionCalls === 1) {
+        return route.fulfill({ status: 503, json: { detail: 'Unavailable' } });
+      }
+      if (postClaimSessionCalls === 2) {
+        return route.fulfill({
+          status: 200,
+          json: sessionBody({
+            ...UNASSIGNED_PRINCIPAL,
+            status: 'ready',
+            role: 'Observer',
+            householdId: 'household-other',
+            contributorId: 'contributor-other',
+          }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        json: sessionBody({
+          ...UNASSIGNED_PRINCIPAL,
+          status: 'ready',
+          role: 'Full Contributor',
+          householdId: 'household-granted',
+          contributorId: 'contributor-granted',
+        }),
+      });
+    });
+    await page.route('**/api/invites/claim', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.fallback();
+        return;
+      }
+      claimCalls += 1;
+      await route.fulfill({
+        status: 200,
+        json: {
+          id: 'invite-pending',
+          householdId: 'household-granted',
+          contributorId: 'contributor-granted',
+          role: 'Full Contributor',
+          canonicalRelation: 'Cousin',
+          status: 'claimed',
+        },
+      });
+    });
+
+    await page.goto('/invite');
+    await page.locator('input[name="code"]').fill('FAMILY-SECRET-123');
+    await page.locator('input[name="displayAlias"]').fill('Nana');
+    await page.getByRole('button', { name: 'Join Circle of Care' }).click();
+
+    await expect(page).toHaveURL(/\/invite$/);
+    await expect(page.getByRole('heading', { name: 'Confirm household access' })).toBeVisible();
+    expect(claimCalls).toBe(1);
+
+    await page.getByRole('button', { name: 'Retry session' }).click();
+    await expect(page).toHaveURL(/\/invite$/);
+    await expect(page.getByRole('heading', { name: 'Confirm household access' })).toBeVisible();
+    await expect(page.getByText(/could not confirm access/)).toBeVisible();
+    expect(claimCalls).toBe(1);
+
+    await page.getByRole('button', { name: 'Retry session' }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.locator('.user-role')).toContainText('Full Contributor');
+    await expect(page.getByRole('heading', { name: 'Confirm household access' })).toHaveCount(0);
+    expect(claimCalls).toBe(1);
+
+    const storedState = await page.evaluate(() =>
+      JSON.stringify({
+        local: { ...localStorage },
+        session: { ...sessionStorage },
+        text: document.body.innerText,
+      }),
+    );
+    expect(storedState).not.toContain('FAMILY-SECRET-123');
+  });
 });

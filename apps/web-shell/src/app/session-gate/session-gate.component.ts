@@ -27,6 +27,11 @@ const SIGN_OUT_HREF = '/.auth/logout?post_logout_redirect_uri=/';
   template: `
     <section class="session-gate" aria-live="polite">
       @switch (auth.state()) {
+        @case ('loading') {
+          <mat-card appearance="outlined" class="session-card">
+            <mat-card-content>Checking your session…</mat-card-content>
+          </mat-card>
+        }
         @case ('setup_required') {
           <mat-card appearance="outlined" class="session-card">
             <mat-card-header>
@@ -106,6 +111,11 @@ const SIGN_OUT_HREF = '/.auth/logout?post_logout_redirect_uri=/';
               </button>
               <a mat-button [href]="signOutHref">Sign out</a>
             </mat-card-actions>
+          </mat-card>
+        }
+        @default {
+          <mat-card appearance="outlined" class="session-card">
+            <mat-card-content>Checking your access…</mat-card-content>
           </mat-card>
         }
       }

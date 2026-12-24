@@ -3,7 +3,14 @@ import { Injector, runInInjectionContext } from '@angular/core';
 import { Router, type CanActivateFn } from '@angular/router';
 import type { Role } from '@memorywell/ts-lib-domain';
 import { describe, expect, it, vi } from 'vitest';
-import { authGuard, contributorGuard, lockedRecipientGuard, ownerGuard } from './auth.guard';
+import {
+  authGuard,
+  contributorGuard,
+  lockedRecipientGuard,
+  ownerGuard,
+  redirectForRouteGuard,
+  routeGuardKindForPath,
+} from './auth.guard';
 import { AuthService } from './auth.service';
 
 interface AccessState {
@@ -72,5 +79,31 @@ describe('web-lib-auth route guards', () => {
       commands: ['/dashboard'],
     });
     expect(runGuard(lockedRecipientGuard, { authenticated: true, role: 'Recipient' })).toBe(true);
+  });
+
+  it('maps public and protected paths and shares redirect decisions', () => {
+    expect(routeGuardKindForPath('/')).toBeNull();
+    expect(routeGuardKindForPath('/invite?code=secret')).toBeNull();
+    expect(routeGuardKindForPath('/dashboard?tab=1')).toBe('auth');
+    expect(routeGuardKindForPath('/timeline')).toBe('auth');
+    expect(routeGuardKindForPath('/capture')).toBe('contributor');
+    expect(routeGuardKindForPath('/chat')).toBe('contributor');
+    expect(routeGuardKindForPath('/review')).toBe('owner');
+    expect(routeGuardKindForPath('/admin/users')).toBe('owner');
+    expect(routeGuardKindForPath('/locked')).toBe('locked');
+
+    const owner = { isAuthenticated: () => true, currentRole: () => 'Owner' as const };
+    const observer = { isAuthenticated: () => true, currentRole: () => 'Observer' as const };
+    const recipient = { isAuthenticated: () => true, currentRole: () => 'Recipient' as const };
+    const guest = { isAuthenticated: () => false, currentRole: () => undefined };
+
+    expect(redirectForRouteGuard(owner, 'owner')).toBeNull();
+    expect(redirectForRouteGuard(observer, 'owner')).toBe('/dashboard');
+    expect(redirectForRouteGuard(observer, 'contributor')).toBe('/dashboard');
+    expect(redirectForRouteGuard(owner, 'locked')).toBe('/dashboard');
+    expect(redirectForRouteGuard(recipient, 'locked')).toBeNull();
+    expect(redirectForRouteGuard(recipient, 'auth')).toBe('/locked');
+    expect(redirectForRouteGuard(guest, 'auth')).toBe('/');
+    expect(redirectForRouteGuard(guest, 'locked')).toBe('/');
   });
 });

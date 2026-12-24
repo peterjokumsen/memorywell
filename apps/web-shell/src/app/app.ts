@@ -4,15 +4,22 @@ import {
   type ElementRef,
   HostListener,
   computed,
+  effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { isRecipientRole } from '@memorywell/ts-lib-domain';
-import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
+import {
+  AuthService,
+  SessionContextService,
+  redirectForRouteGuard,
+  routeGuardKindForPath,
+} from '@memorywell/web-lib-auth';
 import { filter, map, startWith } from 'rxjs';
 import { NAV_ICON_PATHS, navigationForRole, overflowNavItems } from './navigation';
 import { SessionGateComponent } from './session-gate/session-gate.component';
@@ -168,7 +175,7 @@ const SUN_ICON =
       }
 
       <main id="main-content" class="shell-main" tabindex="-1">
-        @if (showSessionGate()) {
+        @if (showSessionGate() || remounting()) {
           <mw-session-gate />
         } @else {
           <router-outlet />
@@ -233,12 +240,76 @@ export class App {
     this.overflowItems().some((item) => this.currentUrl().startsWith(item.path)),
   );
 
-  readonly showSessionGate = computed(() => {
-    const state = this.auth.state();
-    if (state === 'error' || state === 'setup_required') return true;
-    if (state === 'unassigned') return !this.currentUrl().startsWith('/invite');
-    return false;
+  private readonly currentPath = computed(() => this.currentUrl().split(/[?#]/, 1)[0] ?? '');
+  private readonly isInviteRoute = computed(
+    () => this.currentPath() === '/invite' || this.currentPath().startsWith('/invite/'),
+  );
+  private readonly protectedRouteKind = computed(() => routeGuardKindForPath(this.currentUrl()));
+  private readonly routeRedirect = computed(() => {
+    const kind = this.protectedRouteKind();
+    if (!kind || this.auth.state() !== 'ready') return null;
+    return redirectForRouteGuard(this.auth, kind);
   });
+  private readyRouteContext: string | null = null;
+  readonly remounting = signal(false);
+
+  readonly showSessionGate = computed(() => {
+    if (this.isInviteRoute()) return false;
+    const state = this.auth.state();
+    if (state === 'error' || state === 'setup_required' || state === 'unassigned') return true;
+    if (!this.protectedRouteKind()) return false;
+    if (state === 'ready') return this.routeRedirect() !== null;
+    return state === 'loading' || state === 'signed_out';
+  });
+
+  constructor() {
+    effect(() => {
+      const state = this.auth.state();
+      const kind = this.protectedRouteKind();
+      if (state !== 'ready') {
+        this.readyRouteContext = null;
+        if (state === 'signed_out' && kind) {
+          untracked(() => {
+            void this.router.navigateByUrl('/', { replaceUrl: true });
+          });
+        }
+        return;
+      }
+      if (!kind) {
+        this.readyRouteContext = null;
+        return;
+      }
+      const redirect = redirectForRouteGuard(this.auth, kind);
+      if (redirect) {
+        this.readyRouteContext = null;
+        untracked(() => {
+          void this.router.navigateByUrl(redirect, { replaceUrl: true });
+        });
+        return;
+      }
+      const context = this.readySessionContext();
+      const previous = this.readyRouteContext;
+      this.readyRouteContext = context;
+      if (previous !== null && previous !== context) {
+        this.remounting.set(true);
+        queueMicrotask(() => {
+          this.remounting.set(false);
+        });
+      }
+    });
+  }
+
+  private readySessionContext(): string {
+    const principal = this.auth.principal();
+    const membership = this.auth.activeMembership();
+    return [
+      principal?.identityProvider ?? '',
+      principal?.userId ?? '',
+      this.session.activeHouseholdId() ?? '',
+      membership?.contributorId ?? '',
+      membership?.role ?? '',
+    ].join('|');
+  }
 
   toggleOverflow(): void {
     this.overflowOpen.update((open) => !open);

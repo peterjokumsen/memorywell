@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -162,9 +162,28 @@ export class InviteClaimComponent {
     householdId: string;
     contributorId?: string;
     role?: string;
+    claimantUserId: string;
+    claimantIdentityProvider: string;
   } | null>(null);
   readonly statusMessage = signal<string | null>(null);
   readonly statusTone = signal<'info' | 'success' | 'error'>('info');
+
+  constructor() {
+    effect(() => {
+      const pending = this.pendingClaim();
+      const principal = this.auth.principal();
+      const state = this.auth.state();
+      if (
+        !pending ||
+        !principal ||
+        !this.isVerifiedSessionState(state) ||
+        this.matchesClaimant(pending, principal)
+      ) {
+        return;
+      }
+      this.clearPendingForAccountChange();
+    });
+  }
 
   get signInHref(): string {
     const path =
@@ -204,10 +223,21 @@ export class InviteClaimComponent {
         );
         return;
       }
+      const claimant = this.auth.principal();
+      if (!claimant) {
+        this.statusTone.set('error');
+        this.statusMessage.set(
+          'Your invitation was claimed, but we could not verify your account. Sign in again and retry the session check.',
+        );
+        return;
+      }
+      this.code = '';
       this.pendingClaim.set({
         householdId: claimed.householdId,
         contributorId: claimed.contributorId?.trim() || undefined,
         role: claimed.role,
+        claimantUserId: claimant.userId,
+        claimantIdentityProvider: claimant.identityProvider,
       });
       await this.confirmClaimedMembership();
     } catch (err) {
@@ -241,7 +271,17 @@ export class InviteClaimComponent {
     const pending = this.pendingClaim();
     if (!pending) return;
     await this.auth.loadSession();
-    if (this.auth.state() === 'ready') {
+    const principal = this.auth.principal();
+    const state = this.auth.state();
+    if (
+      principal &&
+      this.isVerifiedSessionState(state) &&
+      !this.matchesClaimant(pending, principal)
+    ) {
+      this.clearPendingForAccountChange();
+      return;
+    }
+    if (state === 'ready') {
       const membership = this.auth
         .memberships()
         .find(
@@ -261,9 +301,34 @@ export class InviteClaimComponent {
     }
     this.statusTone.set('error');
     this.statusMessage.set(
-      this.auth.state() === 'error'
+      state === 'error'
         ? 'Your invitation was claimed, but we could not refresh your session. Retry the session check without resubmitting the invite.'
         : 'Your invitation was claimed, but we could not confirm access to the claimed household yet. Retry the session check without resubmitting the invite.',
+    );
+  }
+
+  private isVerifiedSessionState(state: ReturnType<AuthService['state']>): boolean {
+    return state === 'ready' || state === 'setup_required' || state === 'unassigned';
+  }
+
+  private matchesClaimant(
+    pending: {
+      claimantUserId: string;
+      claimantIdentityProvider: string;
+    },
+    principal: NonNullable<ReturnType<AuthService['principal']>>,
+  ): boolean {
+    return (
+      pending.claimantUserId === principal.userId &&
+      pending.claimantIdentityProvider.toLowerCase() === principal.identityProvider.toLowerCase()
+    );
+  }
+
+  private clearPendingForAccountChange(): void {
+    this.pendingClaim.set(null);
+    this.statusTone.set('error');
+    this.statusMessage.set(
+      'The signed-in account changed before this invitation could be confirmed. Sign in as the claimant and enter a new invitation to continue.',
     );
   }
 }

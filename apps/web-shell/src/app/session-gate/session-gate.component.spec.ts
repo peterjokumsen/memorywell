@@ -92,4 +92,13 @@ describe('SessionGateComponent', () => {
     await fixture.componentInstance.retrySession();
     expect(retry).toHaveBeenCalled();
   });
+
+  it('renders fail-closed loading and ready-fallback placeholders', async () => {
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Checking your session');
+
+    await auth.loadSession(sessionFetch(createSessionResponse({ role: 'Owner' })));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Checking your access');
+  });
 });

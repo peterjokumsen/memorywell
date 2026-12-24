@@ -101,6 +101,7 @@ describe('InviteClaimComponent', () => {
         sessionFetch(
           createSessionResponse({
             status: 'ready',
+            userId: 'invitee-1',
             memberships: [
               { householdId: 'h1', contributorId: 'c1', role: 'Observer' },
               { householdId: 'h2', contributorId: 'c2', role: 'Full Contributor' },
@@ -119,6 +120,7 @@ describe('InviteClaimComponent', () => {
 
     expect(claim).toHaveBeenCalledWith('FAMILY-123', 'Nana');
     expect(refresh).toHaveBeenCalled();
+    expect(comp.code).toBe('');
     expect(session.activeHouseholdId()).toBe('h2');
     expect(auth.currentRole()).toBe('Full Contributor');
     expect(comp.statusTone()).toBe('success');
@@ -163,6 +165,7 @@ describe('InviteClaimComponent', () => {
     const originalLoad = auth.loadSession.bind(auth);
     let refreshed = createSessionResponse({
       status: 'ready',
+      userId: 'invitee-1',
       memberships: [{ householdId: 'h1', contributorId: 'c1', role: 'Observer' }],
     });
     const load = vi
@@ -188,6 +191,7 @@ describe('InviteClaimComponent', () => {
 
     refreshed = createSessionResponse({
       status: 'ready',
+      userId: 'invitee-1',
       memberships: [
         { householdId: 'h1', contributorId: 'c1', role: 'Observer' },
         { householdId: 'h2', contributorId: 'c2', role: 'Full Contributor' },
@@ -206,6 +210,55 @@ describe('InviteClaimComponent', () => {
     expect(navigate).toHaveBeenCalledWith('/dashboard');
   });
 
+  it('clears pending claim confirmation when the verified account changes', async () => {
+    const claim = vi.spyOn(defaultBffClient, 'claimInvite').mockResolvedValue({
+      id: 'invite-1',
+      householdId: 'h2',
+      role: 'Full Contributor',
+      canonicalRelation: 'Cousin',
+      status: 'claimed',
+    });
+    const originalLoad = auth.loadSession.bind(auth);
+    let refreshedUserId = 'invitee-1';
+    let firstLoad = true;
+    vi.spyOn(auth, 'loadSession').mockImplementation(() => {
+      if (firstLoad) {
+        firstLoad = false;
+        return originalLoad(sessionFetch(503));
+      }
+      return originalLoad(
+        sessionFetch(
+          createSessionResponse({
+            status: 'ready',
+            userId: refreshedUserId,
+            memberships: [
+              { householdId: 'h1', contributorId: 'c1', role: 'Observer' },
+              { householdId: 'h2', contributorId: 'c2', role: 'Full Contributor' },
+            ],
+          }),
+        ),
+      );
+    });
+    const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+
+    await comp.claim();
+    expect(comp.pendingClaim()).not.toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+
+    refreshedUserId = 'different-account';
+    await comp.retrySession();
+    fixture.detectChanges();
+
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(comp.pendingClaim()).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(comp.statusMessage()).toContain('signed-in account changed');
+  });
+
   it('does not confirm a refreshed household whose membership does not match the claimed invite', async () => {
     const claim = vi.spyOn(defaultBffClient, 'claimInvite').mockResolvedValue({
       id: 'invite-1',
@@ -221,6 +274,7 @@ describe('InviteClaimComponent', () => {
         sessionFetch(
           createSessionResponse({
             status: 'ready',
+            userId: 'invitee-1',
             memberships: [{ householdId: 'h2', contributorId: 'other', role: 'Full Contributor' }],
           }),
         ),
