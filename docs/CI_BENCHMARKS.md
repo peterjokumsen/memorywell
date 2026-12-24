@@ -287,6 +287,59 @@ scan; it only consumes the existing #392 plan artifact and cumulative git
 range. Reported PR measurements are recorded on issue #395 and the PR; none are
 extrapolated to billing or credit claims.
 
+## SonarCloud phase profiling baseline (#420)
+
+Read-only baseline profiling used existing GitHub Actions job/step timestamps
+and scanner logs on pinned `ubuntu-24.04` runs (warm dependency/tool caches
+unless noted). Main/full analysis scans the full workspace (for example 685
+source files submitted by SCM Publisher); PR analysis is incremental against
+its cumulative diff (for example 6 changed files in PR #419), so PR and main
+timings are **not equivalent scan scopes** and are not compared as speedups.
+
+| Candidate / run                  | Scope                   | Setup | Sonar pkg cache | Scanner install | Begin | Build | End   | Verify | Job total |
+| -------------------------------- | ----------------------- | ----- | --------------- | --------------- | ----- | ----- | ----- | ------ | --------- |
+| main `ad8bf27` run `51628672952` | full main, 685 files    | 34 s  | 5 s             | 3 s             | 10 s  | 40 s  | 95 s  | 2 s    | 202 s     |
+| main `dbdca7e` run `51618288085` | full main, 685 files    | 24 s  | 3 s             | 2 s             | 7 s   | 33 s  | 79 s  | 2 s    | 159 s     |
+| main run `51599390132`           | full main, 685 files    | 30 s  | 5 s             | 4 s             | 10 s  | 39 s  | 104 s | 2 s    | 207 s     |
+| dispatch main run `51576710019`  | full main               | 27 s  | 5 s             | 3 s             | 7 s   | 31 s  | 76 s  | 1 s    | 165 s     |
+| PR #419 run `51627284452`        | cumulative PR, 6 files  | 24 s  | 3 s             | 3 s             | 6 s   | 37 s  | 61 s  | 1 s    | 146 s     |
+| PR #416 run `51616957764`        | cumulative PR, frontend | 28 s  | 4 s             | 3 s             | 9 s   | 34 s  | 65 s  | 2 s    | 157 s     |
+| PR #418 run `51621282661`        | cumulative PR, CI-only  | 20 s  | 4 s             | 3 s             | 5 s   | 36 s  | 48 s  | 1 s    | 129 s     |
+| PR #389 run `51588911181`        | cumulative PR, CLI/.NET | 27 s  | 8 s             | 3 s             | 10 s  | 24 s  | 51 s  | 4 s    | 146 s     |
+
+Medians from these samples: full main setup ~28.5 s, begin ~8.5 s, build
+~36 s, end ~87 s, verify ~2 s, job ~183.5 s; PR incremental setup ~24 s,
+begin ~7.5 s, build ~35 s, end ~56 s, verify ~1.5 s, job ~146 s. All sampled
+runs restored the Go, NuGet and `~/.sonar/cache` package caches; the warm NuGet
+cache was ~329 MB (restore ~3.7 s) followed by solution restore (~7 s), and the
+Sonar package cache was ~406 MB (restore ~2.4–3.3 s).
+
+End phase sensor breakdown (warm full main run `51628672952`, end step 95 s,
+scanner-reported `Analysis total time` 92.9 s): JavaScript/TypeScript/CSS
+22.4 s, Python 14.3 s, Go 5.2 s, JS security 5.0 s, pythonbugs 4.9 s, Python
+security 3.8 s, text/secrets 2.1 s, SCM Publisher 2.0 s, report
+generation/compression/upload 2.9 s, SCA upload/sensor-cache publish ~5 s,
+engine startup/config/index/sensor-cache load ~15 s and quality-gate wait
+~1 s (other small sensors/C# analysis make up the remainder). The earlier main
+run `51618288085` showed the same shape (JS/TS 17.6 s, Python 10.3 s, Go
+3.8 s, pythonbugs 3.3 s, Python security 3.2 s, JS security 4.1 s, report
+upload 3.9 s, gate wait 5.5 s). Cold-cache setup costs are covered by the #379
+native baseline (~52 s cold vs ~39 s warm validation setup), not claimed as
+same-candidate Sonar savings here.
+
+Tuning decision for the implementation PR: target only supported,
+parity-preserving experiments on the measured dominant phases — scanner
+runtime/end settings (including bounded heap/parallelism and sensor-cache
+behavior), MSBuild compile/analyzer parallelism, scanner/setup cache
+correctness, exact gate-wait consolidation (only if bounded timeout, CE
+`SUCCESS`, exact `analysisId`, gate `OK`, decoration and error semantics are
+demonstrably equivalent), and safe preparation overlap with Nx validation
+(only if total runner minutes do not increase). Keep the full supported
+`.NET` scanner begin/build/end path, cumulative coverage, all languages and
+security sensors, mandatory analyzers, and existing quality gates; retain only
+measured wins and document neutral/negative experiments. The #395 build-free
+deferral remains unchanged.
+
 ## Mandatory preflight, centralized planning and PR publication (#392)
 
 Local measurements used the repository workspace with Node 22.23.4 / pnpm

@@ -968,6 +968,171 @@ class ProducerBuilderTests(unittest.TestCase):
             )
             self.assertEqual(reports.validate_producer_report(invalid), [])
 
+    def test_sonar_phase_and_verifier_timings_are_bounded_and_normalized(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sonar_path = root / "sonar-verify.json"
+            write_json(
+                sonar_path,
+                {
+                    "schemaVersion": 1,
+                    "status": "success",
+                    "projectKey": "proj",
+                    "ceTaskId": "T1",
+                    "analysisId": "A1",
+                    "gateStatus": "OK",
+                    "conditions": [],
+                    "error": None,
+                    "timings": {
+                        "ceTaskWaitSeconds": 5.5,
+                        "pollCount": 2,
+                        "gateQuerySeconds": 0.4,
+                        "totalSeconds": 6.1,
+                    },
+                },
+            )
+            base_env = {
+                **BASE_ENV,
+                "SONAR_REPORT_PATH": str(sonar_path),
+                "SONAR_BEGIN_OUTCOME": "success",
+                "SONAR_BUILD_OUTCOME": "success",
+                "SONAR_END_OUTCOME": "success",
+                "SONAR_VERIFY_OUTCOME": "success",
+                "SONAR_PREPARE_MS": "24000",
+                "SONAR_SCANNER_INSTALL_MS": "2500",
+                "SONAR_BEGIN_MS": "7000",
+                "SONAR_BUILD_MS": "33000",
+                "SONAR_END_MS": "79000",
+                "SONAR_VERIFY_MS": "1800",
+                "SONAR_TOTAL_MS": "147300",
+            }
+            report = reports.build_sonar_report(base_env)
+            self.assertEqual(reports.validate_producer_report(report), [])
+            sonar = report["evidence"]["sonar"]
+            self.assertEqual(sonar["status"], "success")
+            timings = sonar["phaseTimings"]
+            self.assertEqual(timings["status"], "available")
+            self.assertIsNone(timings["reason"])
+            self.assertEqual(timings["totalSeconds"], 147.3)
+            self.assertEqual(
+                [item["id"] for item in timings["phases"]],
+                ["prepare", "scanner-install", "begin", "build", "end", "verify"],
+            )
+            self.assertEqual(timings["phases"][0]["durationSeconds"], 24.0)
+            self.assertEqual(sonar["verifierTimings"]["ceTaskWaitSeconds"], 5.5)
+            self.assertEqual(sonar["verifierTimings"]["pollCount"], 2)
+            self.assertEqual(sonar["verifierTimings"]["gateQuerySeconds"], 0.4)
+            checks = {item["id"]: item for item in report["checks"]}
+            self.assertEqual(checks["sonar-begin"]["durationSeconds"], 7.0)
+            self.assertEqual(checks["sonar-build"]["durationSeconds"], 33.0)
+            self.assertEqual(checks["sonar-end"]["durationSeconds"], 79.0)
+            self.assertEqual(checks["sonar-gate"]["durationSeconds"], 1.8)
+
+            legacy_env = {
+                key: value
+                for key, value in base_env.items()
+                if not key.endswith("_MS")
+            }
+            legacy = reports.build_sonar_report(legacy_env)
+            self.assertEqual(reports.validate_producer_report(legacy), [])
+            legacy_timings = legacy["evidence"]["sonar"]["phaseTimings"]
+            self.assertEqual(legacy_timings["status"], "not-collected")
+            self.assertEqual(legacy_timings["phases"], [])
+            self.assertIsNone(legacy_timings["totalSeconds"])
+
+            partial_env = {
+                **base_env,
+                "SONAR_PREPARE_MS": "abc",
+                "SONAR_BEGIN_MS": "-5",
+                "SONAR_BUILD_MS": "999999999999",
+                "SONAR_END_MS": "NaN",
+                "SONAR_TOTAL_MS": "1e3",
+            }
+            partial = reports.build_sonar_report(partial_env)
+            self.assertEqual(reports.validate_producer_report(partial), [])
+            partial_timings = partial["evidence"]["sonar"]["phaseTimings"]
+            self.assertEqual(partial_timings["status"], "partial")
+            self.assertIn("missing or invalid", partial_timings["reason"])
+            self.assertEqual(
+                [item["id"] for item in partial_timings["phases"]],
+                ["scanner-install", "verify"],
+            )
+            self.assertIsNone(partial_timings["totalSeconds"])
+
+            invalid_all = reports.build_sonar_report(
+                {
+                    **base_env,
+                    "SONAR_PREPARE_MS": "not-a-number",
+                    "SONAR_SCANNER_INSTALL_MS": "",
+                    "SONAR_BEGIN_MS": "0x10",
+                    "SONAR_BUILD_MS": "Infinity",
+                    "SONAR_END_MS": "1e9",
+                    "SONAR_VERIFY_MS": "-1",
+                    "SONAR_TOTAL_MS": "bad",
+                }
+            )
+            self.assertEqual(reports.validate_producer_report(invalid_all), [])
+            self.assertEqual(
+                invalid_all["evidence"]["sonar"]["phaseTimings"]["status"],
+                "not-collected",
+            )
+            self.assertIn(
+                "missing or invalid",
+                invalid_all["evidence"]["sonar"]["phaseTimings"]["reason"],
+            )
+
+            invalid_payload_path = root / "invalid-timings.json"
+            write_json(
+                invalid_payload_path,
+                {
+                    "schemaVersion": 1,
+                    "status": "success",
+                    "projectKey": "proj",
+                    "ceTaskId": "T1",
+                    "analysisId": "A1",
+                    "gateStatus": "OK",
+                    "conditions": [],
+                    "error": None,
+                    "timings": {
+                        "ceTaskWaitSeconds": -5,
+                        "pollCount": 999999999,
+                        "gateQuerySeconds": "bad",
+                        "totalSeconds": 100000000,
+                    },
+                },
+            )
+            cleaned = reports.build_sonar_report(
+                {**base_env, "SONAR_REPORT_PATH": str(invalid_payload_path)}
+            )
+            self.assertEqual(reports.validate_producer_report(cleaned), [])
+            verifier = cleaned["evidence"]["sonar"]["verifierTimings"]
+            self.assertIsNone(verifier["ceTaskWaitSeconds"])
+            self.assertIsNone(verifier["pollCount"])
+            self.assertIsNone(verifier["gateQuerySeconds"])
+            self.assertIsNone(verifier["totalSeconds"])
+
+            broken = json.loads(json.dumps(report))
+            broken["evidence"]["sonar"]["phaseTimings"]["status"] = "made-up"
+            broken["evidence"]["sonar"]["phaseTimings"]["phases"][0]["durationSeconds"] = -1
+            broken["evidence"]["sonar"]["phaseTimings"]["totalSeconds"] = "123"
+            broken["evidence"]["sonar"]["verifierTimings"]["pollCount"] = -2
+            errors = reports.validate_producer_report(broken)
+            self.assertTrue(any("phaseTimings.status" in item for item in errors))
+            self.assertTrue(any("durationSeconds" in item for item in errors))
+            self.assertTrue(any("phaseTimings.totalSeconds" in item for item in errors))
+            self.assertTrue(any("verifierTimings.pollCount" in item for item in errors))
+
+            duplicate = json.loads(json.dumps(report))
+            duplicate["evidence"]["sonar"]["phaseTimings"]["phases"].append(
+                duplicate["evidence"]["sonar"]["phaseTimings"]["phases"][0]
+            )
+            self.assertTrue(
+                any(
+                    "phaseTimings.phases" in item
+                    for item in reports.validate_producer_report(duplicate)
+                )
+            )
+
     def test_sonar_image_and_required_builders(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

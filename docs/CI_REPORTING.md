@@ -73,6 +73,15 @@ Producer reports also record:
     (candidate-plan state, changed files/matched shared inputs/categories and
     vendor constraints). Missing/malformed input yields explicit `unknown`
     evidence with `buildRequired=true`, never a passing optimization claim.
+    It also carries bounded timing telemetry: `phaseTimings` (`status`
+    `available`/`partial`/`not-collected`, optional `reason`, ordered `phases`
+    with `id`/`label`/`durationSeconds` for `prepare`, `scanner-install`,
+    `begin`, `build`, `end`, `verify`, and measured `totalSeconds` from
+    preparation start through gate verification) and `verifierTimings`
+    (`ceTaskWaitSeconds`, `pollCount`, `gateQuerySeconds`, `totalSeconds` from
+    the exact gate verifier). Timing values are informational, sanitized and
+    bounded, never affect check status or the gate, and missing/malformed or
+    oversized values are omitted or reported as `partial`/`not-collected`.
   - `ci-image` (legacy read-only compatibility): applicability decision,
     matched inputs, build/smoke outcome, candidate reference and image ID when
     available.

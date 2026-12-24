@@ -113,6 +113,29 @@ cumulative range added 0.31–0.34 s. Because the build remains unconditional,
 this work claims no runner-minute savings; the measurements establish the
 baseline and the cost of the conservative decision only.
 
+## Bounded phase timing telemetry
+
+The `sonar` job records bounded, wall-clock phase durations without changing
+scanner analysis or quality-gate decisions:
+
+- The workflow records a preparation start marker before toolchain setup; phase
+  timings cover preparation (toolchain setup, caches/restore and coverage
+  artifact retrieval), pinned scanner install, scanner `begin`, instrumented
+  `.NET` build, scanner `end`, exact gate verification and the measured total
+  from preparation start through verification. Shell phases use failure-safe
+  `EXIT` traps so failed phases still record elapsed time.
+- `ci_verify-sonar-gate --report` records the exact-verifier internals
+  (`ceTaskWaitSeconds`, `pollCount`, `gateQuerySeconds`, `totalSeconds`) in
+  `.sonarqube/sonar-verify.json`.
+- `ci report collect sonar` normalizes those values into
+  `evidence.sonar.phaseTimings` and `evidence.sonar.verifierTimings` (converted
+  to seconds, bounded to non-negative finite values up to 24 hours, at most 20
+  phases/polls capped at 100000). Missing, malformed or oversized timing values
+  are omitted or reported as `partial`/`not-collected`; telemetry never changes
+  check status or the authoritative Required gate. Legacy reports without
+  timings remain valid, and the consolidated dashboard renders available phase
+  and verifier timings.
+
 ## Explicit quality gate verification
 
 CI configures the scanner to wait for the quality gate and then runs

@@ -2402,7 +2402,123 @@ def build_e2e_report(producer: str, env: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def _sonar_checks(env: dict[str, str]) -> list[dict[str, Any]]:
+SONAR_PHASE_SPECS = (
+    ("prepare", "Preparation (toolchain setup, caches/restore, coverage download)", "SONAR_PREPARE_MS"),
+    ("scanner-install", "SonarScanner install", "SONAR_SCANNER_INSTALL_MS"),
+    ("begin", "Scanner begin", "SONAR_BEGIN_MS"),
+    ("build", "Instrumented .NET build", "SONAR_BUILD_MS"),
+    ("end", "Scanner end", "SONAR_END_MS"),
+    ("verify", "Exact gate verification", "SONAR_VERIFY_MS"),
+)
+SONAR_TOTAL_ENV = "SONAR_TOTAL_MS"
+SONAR_PHASE_IDS = {phase_id for phase_id, _, _ in SONAR_PHASE_SPECS}
+SONAR_CHECK_PHASES = {
+    "sonar-begin": "begin",
+    "sonar-build": "build",
+    "sonar-end": "end",
+    "sonar-gate": "verify",
+}
+MAX_SONAR_TIMING_SECONDS = 86400.0
+MAX_SONAR_VERIFY_POLLS = 100000
+
+
+def _timing_seconds(value: Any) -> float | None:
+    number = _parse_float(value)
+    if (
+        number is None
+        or not math.isfinite(number)
+        or number < 0
+        or number > MAX_SONAR_TIMING_SECONDS
+    ):
+        return None
+    return round(number, 3)
+
+
+def _parse_ms_seconds(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    text = str(value).strip()
+    if not text or len(text) > 32 or not DURATION_RE.fullmatch(text):
+        return None
+    return _timing_seconds(float(text) / 1000.0)
+
+
+def _valid_poll_count(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 0 <= value <= MAX_SONAR_VERIFY_POLLS else None
+    if isinstance(value, str) and value.strip().isdigit():
+        parsed = int(value.strip())
+        return parsed if 0 <= parsed <= MAX_SONAR_VERIFY_POLLS else None
+    return None
+
+
+def _collect_sonar_phases(
+    env: dict[str, str],
+) -> tuple[list[dict[str, Any]], bool, bool, bool]:
+    phases: list[dict[str, Any]] = []
+    attempted = False
+    invalid = False
+    missing = False
+    for phase_id, label, env_name in SONAR_PHASE_SPECS:
+        raw = _env(env, env_name)
+        if not raw:
+            missing = True
+            continue
+        attempted = True
+        seconds = _parse_ms_seconds(raw)
+        if seconds is None:
+            invalid = True
+            continue
+        phases.append({"id": phase_id, "label": label, "durationSeconds": seconds})
+    return phases, attempted, invalid, missing
+
+
+def _phase_timing_status(
+    phase_count: int, total_present: bool, attempted: bool, problem: bool
+) -> tuple[str, str | None]:
+    if phase_count == 0 and not total_present:
+        if attempted:
+            return "not-collected", "Sonar phase timings were missing or invalid."
+        return "not-collected", "Sonar phase timings were not recorded for this run."
+    if problem:
+        return "partial", "Some Sonar phase timings were missing or invalid."
+    return "available", None
+
+
+def _sonar_phase_timings(env: dict[str, str]) -> dict[str, Any]:
+    phases, attempted, invalid, missing = _collect_sonar_phases(env)
+    total_raw = _env(env, SONAR_TOTAL_ENV)
+    total_seconds = _parse_ms_seconds(total_raw) if total_raw else None
+    total_problem = bool(total_raw) and total_seconds is None
+    attempted = attempted or bool(total_raw)
+    problem = invalid or missing or total_problem or not total_raw
+    status, reason = _phase_timing_status(
+        len(phases), total_seconds is not None, attempted, problem
+    )
+    return {
+        "status": status,
+        "reason": reason,
+        "phases": phases[:20],
+        "totalSeconds": total_seconds,
+    }
+
+
+def _clean_verifier_timings(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    return {
+        "ceTaskWaitSeconds": _timing_seconds(raw.get("ceTaskWaitSeconds")),
+        "pollCount": _valid_poll_count(raw.get("pollCount")),
+        "gateQuerySeconds": _timing_seconds(raw.get("gateQuerySeconds")),
+        "totalSeconds": _timing_seconds(raw.get("totalSeconds")),
+    }
+
+
+def _sonar_checks(
+    env: dict[str, str], phase_timings: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
     specs = [
         ("sonar-begin", "SonarCloud scanner begin", "SONAR_BEGIN_OUTCOME"),
@@ -2410,9 +2526,17 @@ def _sonar_checks(env: dict[str, str]) -> list[dict[str, Any]]:
         ("sonar-end", "SonarCloud scanner end", "SONAR_END_OUTCOME"),
         ("sonar-gate", "Exact SonarCloud quality gate verification", "SONAR_VERIFY_OUTCOME"),
     ]
+    phase_durations = {
+        item["id"]: item["durationSeconds"]
+        for item in (phase_timings or {}).get("phases", [])
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    }
     for check_id, label, env_name in specs:
         item = _env_check(env, check_id, label, env_name, required=True)
         if item is not None:
+            phase_id = SONAR_CHECK_PHASES.get(check_id)
+            if phase_id in phase_durations:
+                item["durationSeconds"] = phase_durations[phase_id]
             checks.append(item)
     return checks
 
@@ -2435,6 +2559,7 @@ def _sonar_unavailable_evidence(error: str | None) -> dict[str, Any]:
         "analysisId": None,
         "projectKey": None,
         "conditions": [],
+        "verifierTimings": None,
     }
 
 
@@ -2455,6 +2580,7 @@ def _sonar_evidence(payload: dict[str, Any]) -> dict[str, Any]:
         "analysisId": _s(payload.get("analysisId"), 200) or None,
         "gateStatus": _s(payload.get("gateStatus"), 50) or "unknown",
         "conditions": cleaned,
+        "verifierTimings": _clean_verifier_timings(payload.get("timings")),
     }
 
 
@@ -2528,8 +2654,10 @@ def build_sonar_report(env: dict[str, str]) -> dict[str, Any]:
     run = _run_context(env)
     scope = _scope_from_env(env)
     report_path = Path(_env(env, "SONAR_REPORT_PATH", ".sonarqube/sonar-verify.json"))
-    checks = _sonar_checks(env)
+    phase_timings = _sonar_phase_timings(env)
+    checks = _sonar_checks(env, phase_timings)
     sonar_evidence = _load_sonar_evidence(report_path)
+    sonar_evidence["phaseTimings"] = phase_timings
     sonar_evidence["scanner"] = sonar_plan.scanner_evidence(env)
     _apply_sonar_gate_check(checks, sonar_evidence)
     sonar_url = _sonar_dashboard_url(sonar_evidence)
@@ -3945,6 +4073,80 @@ def _validate_sonar_scanner(scanner: Any, errors: list[str]) -> None:
         errors.append("evidence.sonar.scanner.proof.changedFiles.matchedInputs is invalid")
 
 
+def _validate_bounded_seconds(value: Any) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(float(value))
+        and 0 <= float(value) <= MAX_SONAR_TIMING_SECONDS
+    )
+
+
+def _valid_timing_reason(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and len(value) <= 1000)
+
+
+def _valid_phase_label(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 200
+
+
+def _validate_sonar_phase_entry(
+    item: Any, index: int, seen: set[str], errors: list[str]
+) -> None:
+    if not isinstance(item, dict):
+        errors.append(f"evidence.sonar.phaseTimings.phases[{index}] must be an object")
+        return
+    phase_id = item.get("id")
+    if phase_id not in SONAR_PHASE_IDS or phase_id in seen:
+        errors.append(f"evidence.sonar.phaseTimings.phases[{index}].id is invalid")
+    else:
+        seen.add(phase_id)
+    if not _valid_phase_label(item.get("label")):
+        errors.append(f"evidence.sonar.phaseTimings.phases[{index}].label is invalid")
+    if not _validate_bounded_seconds(item.get("durationSeconds")):
+        errors.append(f"evidence.sonar.phaseTimings.phases[{index}].durationSeconds is invalid")
+
+
+def _validate_sonar_phase_timings(timings: Any, errors: list[str]) -> None:
+    if not isinstance(timings, dict):
+        errors.append("evidence.sonar.phaseTimings must be an object")
+        return
+    if timings.get("status") not in {"available", "partial", "not-collected"}:
+        errors.append("evidence.sonar.phaseTimings.status is invalid")
+    if not _valid_timing_reason(timings.get("reason")):
+        errors.append("evidence.sonar.phaseTimings.reason is invalid")
+    phases = timings.get("phases")
+    if not isinstance(phases, list) or len(phases) > 20:
+        errors.append("evidence.sonar.phaseTimings.phases must be a bounded list")
+        return
+    seen: set[str] = set()
+    for index, item in enumerate(phases):
+        _validate_sonar_phase_entry(item, index, seen, errors)
+    total = timings.get("totalSeconds")
+    if total is not None and not _validate_bounded_seconds(total):
+        errors.append("evidence.sonar.phaseTimings.totalSeconds is invalid")
+
+
+def _validate_verifier_timings(timings: Any, errors: list[str]) -> None:
+    if timings is None:
+        return
+    if not isinstance(timings, dict):
+        errors.append("evidence.sonar.verifierTimings must be an object or null")
+        return
+    for key in ("ceTaskWaitSeconds", "gateQuerySeconds", "totalSeconds"):
+        value = timings.get(key)
+        if value is not None and not _validate_bounded_seconds(value):
+            errors.append(f"evidence.sonar.verifierTimings.{key} is invalid")
+    polls = timings.get("pollCount")
+    if polls is not None and (
+        isinstance(polls, bool)
+        or not isinstance(polls, int)
+        or polls < 0
+        or polls > MAX_SONAR_VERIFY_POLLS
+    ):
+        errors.append("evidence.sonar.verifierTimings.pollCount is invalid")
+
+
 def _validate_sonar(sonar: Any, errors: list[str]) -> None:
     if not isinstance(sonar, dict):
         errors.append("evidence.sonar must be an object")
@@ -3953,6 +4155,10 @@ def _validate_sonar(sonar: Any, errors: list[str]) -> None:
         errors.append("evidence.sonar.status is required")
     if not isinstance(sonar.get("conditions", []), list):
         errors.append("evidence.sonar.conditions must be a list")
+    if "phaseTimings" in sonar:
+        _validate_sonar_phase_timings(sonar.get("phaseTimings"), errors)
+    if "verifierTimings" in sonar:
+        _validate_verifier_timings(sonar.get("verifierTimings"), errors)
     scanner = sonar.get("scanner")
     if scanner is not None:
         _validate_sonar_scanner(scanner, errors)
