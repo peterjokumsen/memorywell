@@ -663,10 +663,93 @@ class _NxValidateRun:
             }
         return None
 
+    def _append_no_cloud_env(self) -> None:
+        self.env["NX_NO_CLOUD"] = "true"
+        env_path = os.environ.get("GITHUB_ENV")
+        if not env_path:
+            return
+        try:
+            with open(env_path, "a", encoding="utf-8") as handle:
+                handle.write("NX_NO_CLOUD=true\n")
+        except OSError:
+            return
+
+    def _mark_cloud_failure(self, classification: str, output: str) -> None:
+        self.meta["fallback"] = {
+            "used": True,
+            "classification": classification,
+            "reason": sanitize_text(output, 500)
+            or f"Nx Cloud failure classified as {classification}.",
+            "circuitBreaker": True,
+            "retriedLocally": False,
+        }
+        self.meta["cloudState"] = CLOUD_STATE_BY_CLASSIFICATION.get(
+            classification, "cloud-outage"
+        )
+        self._append_no_cloud_env()
+
+    def _retry_local_no_cloud(self, classification: str) -> CommandResult:
+        _reset_attempt_artifacts(self.report_dir)
+        child_env = dict(self.env)
+        child_env["NX_NO_CLOUD"] = "true"
+        command = self._nx_command(skip_cache=False, distributed=False)
+        started = self.now()
+        result = _run_nx(self.report_dir, self.root, child_env, command, self.runner)
+        self._record_attempt(
+            "local-fallback",
+            "cloud-circuit-breaker-local-retry",
+            " ".join(command),
+            started,
+            self.now(),
+            result.returncode,
+            classification,
+        )
+        self.meta["executionMode"] = "local-fallback"
+        self.meta["executionReason"] = (
+            f"Nx Cloud failure classified as {classification}; retried once locally "
+            "with NX_NO_CLOUD=true and preserved task results."
+        )
+        self.meta["exitCode"] = result.returncode
+        self.meta["fallback"]["retriedLocally"] = True
+        return result
+
+    def _handle_local_cloud_failure(
+        self, result: CommandResult, local: dict[str, Any]
+    ) -> CommandResult:
+        if (
+            local.get("no_cloud_child")
+            or not self.token_present
+            or self.fresh
+            or self.no_cloud
+            or self.env_no_cloud
+        ):
+            return result
+        classification = evidence.classify_cloud_error(result.output)
+        if classification is None:
+            return result
+        self._mark_cloud_failure(classification, result.output)
+        if result.returncode == 0:
+            self.meta["executionReason"] = (
+                f"Nx Cloud failure classified as {classification}; local task "
+                "execution completed and Nx Cloud was disabled for remaining commands."
+            )
+            return result
+        task_evidence = evidence.nx_task_failure_evidence(self.report_dir)
+        if task_evidence["failedTaskIds"] or task_evidence["taskMetadataAmbiguous"]:
+            self.meta["executionReason"] = (
+                f"Nx Cloud failure classified as {classification}; retained "
+                "authoritative task failure without local retry."
+            )
+            return result
+        return self._retry_local_no_cloud(classification)
+
     def _dispatch(self) -> dict[str, Any]:
         local = self._select_local_mode()
         if local is not None:
-            self._run_local(**local)
+            result = self._run_local(**local)
+            if local["execution_mode"] == "local":
+                result = self._handle_local_cloud_failure(result, local)
+                self.meta["exitCode"] = result.returncode
             self.write_meta()
             return self.meta
         return self._run_distributed()

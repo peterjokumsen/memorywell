@@ -63,13 +63,18 @@ and direct pushes remain blocked by branch protection.
 ### Nx Cloud setup
 
 Every Nx-running job calls `.github/actions/nx-cloud-setup` before its first Nx
-command. The action runs `pnpm exec nx-cloud start-ci-run --no-distribution`
-when Nx Cloud is enabled and a token is present, establishing the CI pipeline
-execution setup before Ultracache/Nx tasks run. It safely skips when
-`NX_NO_CLOUD=true`, when distributed worker orchestration owns the run, or when
-no token is available (for example fork pull requests and `github-pages`-only
-jobs). Release previews use the `nx-cloud-read` environment; scheduled/manual
-release and release-commit publish jobs on `main` use `nx-cloud-main`.
+command. CI defaults to no-cloud (`NX_NO_CLOUD=true`); opting in requires
+repository variable `NX_CLOUD_ENABLED=true` or workflow_dispatch input
+`enable-nx-cloud`. The action runs `pnpm exec nx-cloud start-ci-run
+--no-distribution` only when opted in and a token is present. It safely skips
+by default, when `NX_NO_CLOUD=true`, when distributed worker orchestration owns
+the run, or when no token is available (for example fork pull requests and
+`github-pages`-only jobs). Opt-in cloud failures use the first-failure
+circuit-breaker fallback described in [`CI_REPORTING.md`](CI_REPORTING.md);
+task failures are preserved. Release previews keep the `nx-cloud-read`
+environment; scheduled/manual release and release-commit publish jobs on
+`main` keep `nx-cloud-main` for opt-in runs. Restores of `.nx/cache` come from
+trusted main runs; release jobs never write the shared cache.
 
 ### Approval behavior
 

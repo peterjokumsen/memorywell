@@ -39,6 +39,11 @@ Nx Cloud credentials, so contract validation and candidate planning never
 depend on Cloud availability or workers. E2E jobs skipped by verified
 not-applicable applicability or main CI event policy never allocate runners or
 start workers; nightly full E2E remains separate from worker distribution.
+All other Nx jobs also default to no-cloud and require explicit
+`NX_CLOUD_ENABLED=true`/`enable-nx-cloud` opt-in; opt-in cloud failures use the
+first-failure circuit breaker, while GitHub Actions restores a read-only
+content-addressed `.nx/cache` from trusted main validation runs (see
+`docs/STACKED_PRS.md`).
 
 ## Enabling, benchmarking and rollback
 

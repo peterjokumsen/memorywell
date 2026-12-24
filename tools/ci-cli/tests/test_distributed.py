@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from memwell_ci import distributed
 
@@ -205,6 +207,121 @@ class NxValidateTests(unittest.TestCase):
         self.assertFalse(no_token_meta["distributedAttempted"])
         _, env, _ = no_token_runner.calls[0]
         self.assertEqual(env.get("NX_NO_CLOUD"), "true")
+
+    def test_local_cloud_failure_circuit_breaker_retries_once_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            github_env = Path(tmp) / "github-env"
+            github_env.write_text("")
+
+            def cloud_failure_effect(args, env, cwd):
+                if args[:3] == ["pnpm", "exec", "nx"] and "affected" in args:
+                    if env.get("NX_NO_CLOUD") != "true":
+                        return distributed.CommandResult(
+                            1, "Nx Cloud: HTTP 503 service unavailable"
+                        )
+                    return distributed.CommandResult(0, "Successfully ran target")
+                return None
+
+            runner = FakeRunner(side_effects=[cloud_failure_effect])
+            with mock.patch.dict(os.environ, {"GITHUB_ENV": str(github_env)}):
+                meta, _, _ = self.run_validate(runner=runner, env=snapshot_env())
+            self.assertEqual(meta["executionMode"], "local-fallback")
+            self.assertEqual(meta["cloudState"], "cloud-outage")
+            self.assertEqual(meta["exitCode"], 0)
+            self.assertTrue(meta["fallback"]["used"])
+            self.assertEqual(meta["fallback"]["classification"], "cloud-outage")
+            self.assertTrue(meta["fallback"]["retriedLocally"])
+            nx_calls = [
+                call for call in runner.calls if call[0][:3] == ["pnpm", "exec", "nx"]
+            ]
+            self.assertEqual(len(nx_calls), 2)
+            self.assertNotEqual(nx_calls[0][1].get("NX_NO_CLOUD"), "true")
+            self.assertEqual(nx_calls[1][1].get("NX_NO_CLOUD"), "true")
+            self.assertIn("NX_NO_CLOUD=true", github_env.read_text())
+            self.assertEqual(
+                [item["mode"] for item in meta["attempts"]],
+                ["local", "local-fallback"],
+            )
+
+            def failing_retry_effect(args, env, cwd):
+                if env.get("NX_NO_CLOUD") != "true":
+                    return distributed.CommandResult(
+                        1, "Nx Cloud: HTTP 503 service unavailable"
+                    )
+                return distributed.CommandResult(1, "task failed after fallback")
+
+            failing_retry = FakeRunner(side_effects=[failing_retry_effect])
+            with mock.patch.dict(os.environ, {"GITHUB_ENV": str(github_env)}):
+                failed_meta, _, _ = self.run_validate(
+                    runner=failing_retry, env=snapshot_env()
+                )
+            self.assertEqual(failed_meta["exitCode"], 1)
+            self.assertEqual(failed_meta["executionMode"], "local-fallback")
+            self.assertTrue(failed_meta["fallback"]["retriedLocally"])
+            self.assertEqual(len(failing_retry.calls), 2)
+
+    def test_local_cloud_failure_on_success_records_fallback_without_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            github_env = Path(tmp) / "github-env"
+            github_env.write_text("")
+            runner = FakeRunner(
+                responses={
+                    "affected": distributed.CommandResult(
+                        0, "Nx Cloud encountered problems: HTTP 401 unauthorized"
+                    )
+                }
+            )
+            with mock.patch.dict(os.environ, {"GITHUB_ENV": str(github_env)}):
+                meta, _, _ = self.run_validate(runner=runner, env=snapshot_env())
+            self.assertEqual(meta["executionMode"], "local")
+            self.assertEqual(meta["cloudState"], "auth-failed")
+            self.assertEqual(meta["exitCode"], 0)
+            self.assertTrue(meta["fallback"]["used"])
+            self.assertEqual(meta["fallback"]["classification"], "auth-failed")
+            self.assertFalse(meta["fallback"]["retriedLocally"])
+            self.assertEqual(len(runner.calls), 1)
+            self.assertIn("NX_NO_CLOUD=true", github_env.read_text())
+
+    def test_local_cloud_failure_with_task_failure_preserves_failure_without_retry(self):
+        def task_failure_effect(args, env, cwd):
+            if args[:3] == ["pnpm", "exec", "nx"] and "affected" in args:
+                report_dir = Path(cwd) / "ci-reports"
+                report_dir.mkdir(parents=True, exist_ok=True)
+                (report_dir / "nx-profile.json").write_text(
+                    json.dumps(
+                        [
+                            {
+                                "name": "web:test:coverage",
+                                "ph": "X",
+                                "dur": 1000,
+                                "args": {
+                                    "target": {"project": "web", "target": "test:coverage"},
+                                    "status": "failure",
+                                },
+                            }
+                        ]
+                    )
+                )
+                return distributed.CommandResult(
+                    1, "Nx Cloud: HTTP 401 unauthorized\nweb:test:coverage failed"
+                )
+            return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            github_env = Path(tmp) / "github-env"
+            github_env.write_text("")
+            runner = FakeRunner(side_effects=[task_failure_effect])
+            with mock.patch.dict(os.environ, {"GITHUB_ENV": str(github_env)}):
+                meta, _, _ = self.run_validate(runner=runner, env=snapshot_env())
+            self.assertEqual(meta["executionMode"], "local")
+            self.assertEqual(meta["exitCode"], 1)
+            self.assertEqual(meta["cloudState"], "auth-failed")
+            self.assertTrue(meta["fallback"]["used"])
+            self.assertFalse(meta["fallback"]["retriedLocally"])
+            nx_calls = [
+                call for call in runner.calls if call[0][:3] == ["pnpm", "exec", "nx"]
+            ]
+            self.assertEqual(len(nx_calls), 1)
 
     def test_distributed_success_starts_runs_and_stops_workers(self):
         runner = FakeRunner()

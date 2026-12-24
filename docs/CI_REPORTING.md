@@ -156,6 +156,16 @@ output from an `nx-cloud` command), so task logs containing generic words such
 as credit, quota, 403 or network error are not misclassified. A Cloud failure
 never changes a task result or turns a failed task into success.
 
+CI defaults to no-cloud (`NX_NO_CLOUD=true`); opting in requires
+`NX_CLOUD_ENABLED=true` or the `enable-nx-cloud` dispatch input. For opt-in
+cloud runs, a first-failure circuit breaker records `fallback.circuitBreaker:
+true`, `fallback.classification`, `fallback.reason` and
+`fallback.retriedLocally`: cloud failures classified on a command that
+completed locally preserve its exit code, disable Cloud for later commands in
+the same job (`GITHUB_ENV`) and retry once locally only when the command failed
+without recorded task failures or ambiguous task metadata. Task failures stay
+authoritative and are never retried into success.
+
 ## Distribution, workers and fallback
 
 `validate` calls `ci nx-validate` (see [`CI_WORKERS.md`](CI_WORKERS.md)).
@@ -171,7 +181,9 @@ exposes it under `evidence.nx`:
   and the ordered attempts/timing list.
 - `fallback`: `used`, `classification` (`quota-exhausted`, `auth-failed`,
   `cloud-outage`, `worker-startup-failed`, `task-failure` or
-  `unclassified-failure`), sanitized reason and cleaned output paths.
+  `unclassified-failure`), normalized sanitized reason, cleaned output paths
+  and for first-failure circuit-breaker events `circuitBreaker: true` and
+  `retriedLocally` (boolean).
 - `resourceUsage.mode` is `distributed` for worker runs. Worker CPU/memory
   timelines stay in Nx Cloud worker resource reports; raw worker metrics are
   not available on the coordinator and are explicitly `unavailable` with the

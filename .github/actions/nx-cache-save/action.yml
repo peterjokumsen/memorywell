@@ -1,0 +1,22 @@
+name: Save Nx local cache
+description: Save the content-addressed Nx local cache only from trusted main validation runs.
+
+inputs:
+  save:
+    description: Whether this run is allowed to write the shared main cache
+    required: false
+    default: 'false'
+  fresh:
+    description: Skip cache save for fresh validation runs
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Save Nx local cache
+      if: ${{ inputs.save == 'true' && inputs.fresh != 'true' && success() }}
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: .nx/cache
+        key: nx-cache-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}

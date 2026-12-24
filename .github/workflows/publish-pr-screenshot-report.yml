@@ -14,6 +14,7 @@ on:
 env:
   # Keep the pnpm store at a stable path shared by setup-native-toolchain.
   pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+  NX_CACHE_DIRECTORY: .nx/cache
 
 defaults:
   run:
@@ -77,6 +78,10 @@ jobs:
       pull-requests: write
     env:
       NX_DOTNET_DISABLE: 'true'
+      # github-pages environment cannot load nx-cloud-main; default remains
+      # no-cloud and the Nx cache is restored read-only from trusted main runs.
+      NX_NO_CLOUD: 'true'
+      NX_CLOUD_ENABLED: 'false'
     environment:
       name: github-pages
       url: ${{ format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
@@ -145,6 +150,9 @@ jobs:
           node: 'true'
           install-node-deps: 'true'
           go: 'true'
+
+      - name: Restore Nx local cache
+        uses: ./.github/actions/nx-cache-restore
 
       # github-pages environment cannot also load nx-cloud-main; setup skips
       # safely without a token and preserves the existing local Nx cache path.
