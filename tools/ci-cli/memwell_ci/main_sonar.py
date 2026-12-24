@@ -80,6 +80,30 @@ def _safe_relative(value: Any, name: str) -> Path:
     return path
 
 
+def _coverage_pattern_values(line: str) -> list[str]:
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#") or "=" not in stripped:
+        return []
+    key, value = stripped.split("=", 1)
+    if not key.strip().endswith(REPORT_KEY_SUFFIXES):
+        return []
+    return [raw.strip() for raw in value.split(",") if raw.strip()]
+
+
+def _append_unique_pattern(
+    patterns: list[str], seen: set[str], entry: str
+) -> None:
+    normalized = _safe_relative(entry, "coverage pattern").as_posix()
+    if normalized in seen:
+        return
+    if len(patterns) >= MAX_PATTERNS:
+        raise MainSonarError(
+            f"Sonar properties contain more than {MAX_PATTERNS} coverage patterns."
+        )
+    seen.add(normalized)
+    patterns.append(normalized)
+
+
 def expected_coverage_patterns(
     root: Path, properties: Path | None = None
 ) -> list[str]:
@@ -92,25 +116,8 @@ def expected_coverage_patterns(
     patterns: list[str] = []
     seen: set[str] = set()
     for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        key, value = stripped.split("=", 1)
-        if not key.strip().endswith(REPORT_KEY_SUFFIXES):
-            continue
-        for raw in value.split(","):
-            entry = raw.strip()
-            if not entry:
-                continue
-            normalized = _safe_relative(entry, "coverage pattern").as_posix()
-            if normalized in seen:
-                continue
-            if len(patterns) >= MAX_PATTERNS:
-                raise MainSonarError(
-                    f"Sonar properties contain more than {MAX_PATTERNS} coverage patterns."
-                )
-            seen.add(normalized)
-            patterns.append(normalized)
+        for entry in _coverage_pattern_values(line):
+            _append_unique_pattern(patterns, seen, entry)
     if not patterns:
         raise MainSonarError(
             f"No required coverage report patterns were found in {config}."
@@ -284,6 +291,24 @@ def _verify_provenance_header(
         raise MainSonarError("Coverage provenance ref does not match this workflow run.")
 
 
+def _verify_report_file(root: Path, relative: str, item: dict[str, Any]) -> None:
+    target = root / relative
+    if not target.is_file():
+        raise MainSonarError(f"Coverage report is missing: {relative}")
+    resolved = target.resolve()
+    _relative_workspace_path(root, resolved, "report path")
+    size = item.get("sizeBytes")
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+        raise MainSonarError(f"Coverage report size is invalid: {relative}")
+    if resolved.stat().st_size != size:
+        raise MainSonarError(f"Coverage report size changed: {relative}")
+    digest = str(item.get("sha256") or "")
+    if not SHA256_RE.fullmatch(digest):
+        raise MainSonarError(f"Coverage report digest is invalid: {relative}")
+    if _sha256_file(resolved) != digest:
+        raise MainSonarError(f"Coverage report content changed: {relative}")
+
+
 def _verify_pattern_files(
     root: Path, entry: Any, expected_pattern: str
 ) -> int:
@@ -308,21 +333,7 @@ def _verify_pattern_files(
         if relative in seen:
             raise MainSonarError(f"Duplicate coverage report entry: {relative}")
         seen.add(relative)
-        target = root / relative
-        if not target.is_file():
-            raise MainSonarError(f"Coverage report is missing: {relative}")
-        resolved = target.resolve()
-        _relative_workspace_path(root, resolved, "report path")
-        size = item.get("sizeBytes")
-        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
-            raise MainSonarError(f"Coverage report size is invalid: {relative}")
-        if resolved.stat().st_size != size:
-            raise MainSonarError(f"Coverage report size changed: {relative}")
-        digest = str(item.get("sha256") or "")
-        if not SHA256_RE.fullmatch(digest):
-            raise MainSonarError(f"Coverage report digest is invalid: {relative}")
-        if _sha256_file(resolved) != digest:
-            raise MainSonarError(f"Coverage report content changed: {relative}")
+        _verify_report_file(root, relative, item)
     return len(files)
 
 
