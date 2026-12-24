@@ -867,6 +867,10 @@ class WorkflowContractTests(unittest.TestCase):
         report = nightly.split("\n  screenshot-report:\n", 1)[1]
         self.assertIn("needs: web-screenshots", report)
         self.assertIn("uses: ./.github/actions/publish-screenshot-report", report)
+        self.assertIn(
+            "find dist/.playwright/screenshots -type f -name '*.png' -print -quit",
+            report,
+        )
         self.assertIn("group: screenshot-report-pages", report)
         self.assertIn("name: github-pages", report)
         action = (
