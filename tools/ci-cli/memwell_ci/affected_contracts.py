@@ -762,16 +762,8 @@ def _validate_evaluator_workspace(
     return set(projects_raw), targets_by_project, ""
 
 
-def _evaluate_cases_with_evaluator(
-    cases: tuple[ContractCase, ...],
-    workspace: Path,
-    *,
-    timeout: int,
-    env: dict[str, str],
-    evaluator: graph_evaluator.Evaluator,
-) -> SuiteOutcome:
-    started = time.monotonic()
-    request_cases = [
+def _evaluator_request_cases(cases: tuple[ContractCase, ...]) -> list[dict[str, Any]]:
+    return [
         {
             "id": case.id,
             "files": list(case.files),
@@ -779,96 +771,131 @@ def _evaluate_cases_with_evaluator(
         }
         for case in cases
     ]
+
+
+def _evaluator_error_outcome(
+    *,
+    fixture_path: Path,
+    started: float,
+    response: graph_evaluator.EvaluationResponse,
+    errors: tuple[str, ...],
+) -> SuiteOutcome:
+    return SuiteOutcome(
+        fixture_path=str(fixture_path),
+        results=(),
+        errors=errors,
+        duration_seconds=time.monotonic() - started,
+        engine="evaluator",
+        graph_initializations=response.graph_initialization_count,
+        nx_subprocesses=response.nx_subprocess_count,
+    )
+
+
+def _index_evaluator_results(
+    raw_results: list[dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]] | None, str]:
+    by_id: dict[str, dict[str, Any]] = {}
+    for item in raw_results:
+        case_id = item.get("id")
+        if not isinstance(case_id, str) or case_id in by_id:
+            return None, "Nx graph evaluator returned duplicate or unidentified case results."
+        by_id[case_id] = item
+    return by_id, ""
+
+
+def _evaluator_case_results(
+    cases: tuple[ContractCase, ...],
+    by_id: dict[str, dict[str, Any]],
+) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    for case in cases:
+        raw = by_id.get(case.id)
+        if raw is not None:
+            results.append(_evaluator_case_result(case, raw))
+            continue
+        results.append(
+            _result(
+                case,
+                passed=False,
+                reason="malformed-evaluator-response",
+                duration=0.0,
+                command=_reference_case_command(case),
+                detail="Nx graph evaluator omitted this contract result.",
+            )
+        )
+    return results
+
+
+def _evaluator_graph_seconds(payload: dict[str, Any]) -> float:
+    metrics = payload.get("metrics")
+    if not isinstance(metrics, dict):
+        return 0.0
+    graph_ms = metrics.get("graphInitializationMs")
+    if isinstance(graph_ms, (int, float)) and not isinstance(graph_ms, bool):
+        return float(graph_ms) / 1000.0
+    return 0.0
+
+
+def _evaluate_cases_with_evaluator(
+    cases: tuple[ContractCase, ...],
+    workspace: Path,
+    fixture_path: Path,
+    *,
+    timeout: int,
+    env: dict[str, str],
+    evaluator: graph_evaluator.Evaluator,
+) -> SuiteOutcome:
+    started = time.monotonic()
     response = evaluator(
-        [{"kind": "contracts", "cases": request_cases}],
+        [{"kind": "contracts", "cases": _evaluator_request_cases(cases)}],
         root=workspace,
         timeout=timeout,
         env=env,
     )
     if not response.ok or not isinstance(response.payload, dict):
-        return SuiteOutcome(
-            fixture_path=str(DEFAULT_FIXTURE),
-            results=(),
+        return _evaluator_error_outcome(
+            fixture_path=fixture_path,
+            started=started,
+            response=response,
             errors=(f"Nx graph evaluator failed: {response.error or 'unknown error'}",),
-            duration_seconds=time.monotonic() - started,
-            engine="evaluator",
-            graph_initializations=response.graph_initialization_count,
-            nx_subprocesses=response.nx_subprocess_count,
         )
     projects, targets_by_project, workspace_error = _validate_evaluator_workspace(
         response.payload
     )
     if workspace_error or projects is None or targets_by_project is None:
-        return SuiteOutcome(
-            fixture_path=str(DEFAULT_FIXTURE),
-            results=(),
+        return _evaluator_error_outcome(
+            fixture_path=fixture_path,
+            started=started,
+            response=response,
             errors=(workspace_error or "Nx graph evaluator workspace metadata unavailable.",),
-            duration_seconds=time.monotonic() - started,
-            engine="evaluator",
-            graph_initializations=response.graph_initialization_count,
-            nx_subprocesses=response.nx_subprocess_count,
         )
     name_errors = _validate_expected_names(cases, projects, targets_by_project)
     if name_errors:
-        return SuiteOutcome(
-            fixture_path=str(DEFAULT_FIXTURE),
-            results=(),
+        return _evaluator_error_outcome(
+            fixture_path=fixture_path,
+            started=started,
+            response=response,
             errors=name_errors,
-            duration_seconds=time.monotonic() - started,
-            engine="evaluator",
-            graph_initializations=response.graph_initialization_count,
-            nx_subprocesses=response.nx_subprocess_count,
         )
-    raw_results = response.operation_results("contracts")
-    by_id: dict[str, dict[str, Any]] = {}
-    malformed = ""
-    for item in raw_results:
-        case_id = item.get("id")
-        if not isinstance(case_id, str) or case_id in by_id:
-            malformed = "Nx graph evaluator returned duplicate or unidentified case results."
-            break
-        by_id[case_id] = item
-    if malformed:
-        return SuiteOutcome(
-            fixture_path=str(DEFAULT_FIXTURE),
-            results=(),
-            errors=(malformed,),
-            duration_seconds=time.monotonic() - started,
-            engine="evaluator",
-            graph_initializations=response.graph_initialization_count,
-            nx_subprocesses=response.nx_subprocess_count,
-        )
-    results: list[CaseResult] = []
-    for case in cases:
-        raw = by_id.get(case.id)
-        if raw is None:
-            results.append(
-                _result(
-                    case,
-                    passed=False,
-                    reason="malformed-evaluator-response",
-                    duration=0.0,
-                    command=_reference_case_command(case),
-                    detail="Nx graph evaluator omitted this contract result.",
-                )
-            )
-            continue
-        results.append(_evaluator_case_result(case, raw))
-    graph_ms = response.payload.get("metrics", {}).get("graphInitializationMs")
-    graph_seconds = (
-        float(graph_ms) / 1000.0
-        if isinstance(graph_ms, (int, float)) and not isinstance(graph_ms, bool)
-        else 0.0
+    by_id, index_error = _index_evaluator_results(
+        response.operation_results("contracts")
     )
+    if by_id is None:
+        return _evaluator_error_outcome(
+            fixture_path=fixture_path,
+            started=started,
+            response=response,
+            errors=(index_error,),
+        )
     return SuiteOutcome(
-        fixture_path=str(DEFAULT_FIXTURE),
-        results=tuple(results),
+        fixture_path=str(fixture_path),
+        results=tuple(_evaluator_case_results(cases, by_id)),
         errors=(),
         duration_seconds=time.monotonic() - started,
         engine="evaluator",
         graph_initializations=response.graph_initialization_count,
         nx_subprocesses=response.nx_subprocess_count,
-        graph_initialization_seconds=graph_seconds,
+        graph_initialization_seconds=_evaluator_graph_seconds(response.payload),
     )
 
 
@@ -884,6 +911,163 @@ def load_fixture_payload(path: Path) -> tuple[Any | None, tuple[str, ...]]:
     return payload, ()
 
 
+class _CountingRunner:
+    def __init__(self, runner: Runner) -> None:
+        self.runner = runner
+        self.calls = 0
+
+    def __call__(
+        self, command: list[str], env: dict[str, str], timeout: int, cwd: Path
+    ) -> CommandResult:
+        self.calls += 1
+        return self.runner(command, env, timeout, cwd)
+
+
+def _reference_error_outcome(
+    *,
+    fixture_path: Path,
+    started: float,
+    counter: _CountingRunner,
+    errors: tuple[str, ...],
+) -> SuiteOutcome:
+    return SuiteOutcome(
+        fixture_path=str(fixture_path),
+        results=(),
+        errors=errors,
+        duration_seconds=time.monotonic() - started,
+        engine="reference-cli",
+        nx_subprocesses=counter.calls,
+    )
+
+
+def _run_reference_contracts(
+    *,
+    cases: tuple[ContractCase, ...],
+    fixture_path: Path,
+    workspace: Path,
+    command_env: dict[str, str],
+    timeout: int,
+    runner: Runner,
+) -> SuiteOutcome:
+    started = time.monotonic()
+    counter = _CountingRunner(runner)
+    projects, project_error = _query_workspace_projects(
+        workspace, command_env, timeout, counter
+    )
+    if project_error:
+        return _reference_error_outcome(
+            fixture_path=fixture_path,
+            started=started,
+            counter=counter,
+            errors=(project_error,),
+        )
+    targets_by_project, graph_error = _query_project_targets(
+        workspace, command_env, timeout, counter
+    )
+    if graph_error or targets_by_project is None:
+        return _reference_error_outcome(
+            fixture_path=fixture_path,
+            started=started,
+            counter=counter,
+            errors=(graph_error or "workspace graph query failed",),
+        )
+    name_errors = _validate_expected_names(cases, projects, targets_by_project)
+    if name_errors:
+        return _reference_error_outcome(
+            fixture_path=fixture_path,
+            started=started,
+            counter=counter,
+            errors=name_errors,
+        )
+    results: list[CaseResult] = []
+    with tempfile.TemporaryDirectory(prefix="affected-contracts-") as tmp:
+        temp_dir = Path(tmp)
+        for case in cases:
+            results.append(
+                evaluate_case(
+                    case,
+                    root=workspace,
+                    env=command_env,
+                    timeout=timeout,
+                    runner=counter,
+                    temp_dir=temp_dir,
+                )
+            )
+    return SuiteOutcome(
+        fixture_path=str(fixture_path),
+        results=tuple(results),
+        errors=(),
+        duration_seconds=time.monotonic() - started,
+        engine="reference-cli",
+        nx_subprocesses=counter.calls,
+    )
+
+
+def _resolve_contract_engine(
+    engine: str | None,
+    *,
+    runner: Runner,
+    evaluator: graph_evaluator.Evaluator | None,
+) -> str:
+    if engine is not None:
+        return engine
+    if evaluator is not None or runner is run_process:
+        return "evaluator"
+    return "reference-cli"
+
+
+def _load_contract_cases(
+    *,
+    fixture_path: Path,
+    workspace: Path,
+    tracked_files: set[str] | None,
+    engine: str,
+) -> tuple[tuple[ContractCase, ...] | None, tuple[str, ...], SuiteOutcome | None]:
+    started = time.monotonic()
+    payload, load_errors = load_fixture_payload(fixture_path)
+    if payload is None:
+        return (
+            None,
+            (),
+            SuiteOutcome(
+                fixture_path=str(fixture_path),
+                results=(),
+                errors=load_errors,
+                duration_seconds=time.monotonic() - started,
+                engine=engine,
+            ),
+        )
+    tracked = tracked_files
+    if tracked is None:
+        tracked, tracked_error = discover_tracked_files(workspace)
+        if tracked_error:
+            return (
+                None,
+                (),
+                SuiteOutcome(
+                    fixture_path=str(fixture_path),
+                    results=(),
+                    errors=(tracked_error,),
+                    duration_seconds=time.monotonic() - started,
+                    engine=engine,
+                ),
+            )
+    cases, schema_errors = validate_fixture_payload(payload, tracked)
+    if schema_errors:
+        return (
+            None,
+            (),
+            SuiteOutcome(
+                fixture_path=str(fixture_path),
+                results=(),
+                errors=schema_errors,
+                duration_seconds=time.monotonic() - started,
+                engine=engine,
+            ),
+        )
+    return cases, tuple(), None
+
+
 def run_contracts(
     fixture_path: Path = DEFAULT_FIXTURE,
     *,
@@ -897,122 +1081,43 @@ def run_contracts(
 ) -> SuiteOutcome:
     started = time.monotonic()
     workspace = (root or Path.cwd()).resolve()
-    if engine is None:
-        engine = (
-            "evaluator"
-            if evaluator is not None or runner is run_process
-            else "reference-cli"
-        )
-    if engine not in {"evaluator", "reference-cli"}:
+    resolved_engine = _resolve_contract_engine(
+        engine, runner=runner, evaluator=evaluator
+    )
+    if resolved_engine not in {"evaluator", "reference-cli"}:
         return SuiteOutcome(
             fixture_path=str(fixture_path),
             results=(),
-            errors=(f"unsupported affected contract engine: {engine}",),
+            errors=(f"unsupported affected contract engine: {resolved_engine}",),
             duration_seconds=time.monotonic() - started,
+            engine=resolved_engine,
         )
-    payload, load_errors = load_fixture_payload(fixture_path)
-    if payload is None:
-        return SuiteOutcome(
-            fixture_path=str(fixture_path),
-            results=(),
-            errors=load_errors,
-            duration_seconds=time.monotonic() - started,
-            engine=engine,
-        )
-    tracked = tracked_files
-    if tracked is None:
-        tracked, tracked_error = discover_tracked_files(workspace)
-        if tracked_error:
-            return SuiteOutcome(
-                fixture_path=str(fixture_path),
-                results=(),
-                errors=(tracked_error,),
-                duration_seconds=time.monotonic() - started,
-                engine=engine,
-            )
-    cases, schema_errors = validate_fixture_payload(payload, tracked)
-    if schema_errors:
-        return SuiteOutcome(
-            fixture_path=str(fixture_path),
-            results=(),
-            errors=schema_errors,
-            duration_seconds=time.monotonic() - started,
-            engine=engine,
-        )
+    cases, _tracked, load_outcome = _load_contract_cases(
+        fixture_path=fixture_path,
+        workspace=workspace,
+        tracked_files=tracked_files,
+        engine=resolved_engine,
+    )
+    if load_outcome is not None:
+        return load_outcome
+    assert cases is not None
     command_env = nx_env(env)
-    if engine == "evaluator":
-        outcome = _evaluate_cases_with_evaluator(
+    if resolved_engine == "evaluator":
+        return _evaluate_cases_with_evaluator(
             cases,
             workspace,
+            fixture_path,
             timeout=timeout,
             env=command_env,
             evaluator=evaluator or graph_evaluator.run_operations,
         )
-        return dataclasses.replace(outcome, fixture_path=str(fixture_path))
-    calls = 0
-
-    def counting_runner(
-        command: list[str], command_env: dict[str, str], timeout: int, cwd: Path
-    ) -> CommandResult:
-        nonlocal calls
-        calls += 1
-        return runner(command, command_env, timeout, cwd)
-
-    projects, project_error = _query_workspace_projects(
-        workspace, command_env, timeout, counting_runner
-    )
-    if project_error:
-        return SuiteOutcome(
-            fixture_path=str(fixture_path),
-            results=(),
-            errors=(project_error,),
-            duration_seconds=time.monotonic() - started,
-            engine="reference-cli",
-            nx_subprocesses=calls,
-        )
-    targets_by_project, graph_error = _query_project_targets(
-        workspace, command_env, timeout, counting_runner
-    )
-    if graph_error or targets_by_project is None:
-        return SuiteOutcome(
-            fixture_path=str(fixture_path),
-            results=(),
-            errors=(graph_error or "workspace graph query failed",),
-            duration_seconds=time.monotonic() - started,
-            engine="reference-cli",
-            nx_subprocesses=calls,
-        )
-    name_errors = _validate_expected_names(cases, projects, targets_by_project)
-    if name_errors:
-        return SuiteOutcome(
-            fixture_path=str(fixture_path),
-            results=(),
-            errors=name_errors,
-            duration_seconds=time.monotonic() - started,
-            engine="reference-cli",
-            nx_subprocesses=calls,
-        )
-    results: list[CaseResult] = []
-    with tempfile.TemporaryDirectory(prefix="affected-contracts-") as tmp:
-        temp_dir = Path(tmp)
-        for case in cases:
-            results.append(
-                evaluate_case(
-                    case,
-                    root=workspace,
-                    env=command_env,
-                    timeout=timeout,
-                    runner=counting_runner,
-                    temp_dir=temp_dir,
-                )
-            )
-    return SuiteOutcome(
-        fixture_path=str(fixture_path),
-        results=tuple(results),
-        errors=(),
-        duration_seconds=time.monotonic() - started,
-        engine="reference-cli",
-        nx_subprocesses=calls,
+    return _run_reference_contracts(
+        cases=cases,
+        fixture_path=fixture_path,
+        workspace=workspace,
+        command_env=command_env,
+        timeout=timeout,
+        runner=runner,
     )
 
 

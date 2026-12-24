@@ -1143,9 +1143,13 @@ def build_candidate_plan(
     env: dict[str, str] | None = None,
     runner: Runner = run_process,
     resolved_scope: dict[str, str] | None = None,
-    engine: str = "auto",
-    evaluator: graph_evaluator.Evaluator | None = None,
+    **options: Any,
 ) -> dict[str, Any]:
+    engine = str(options.pop("engine", "auto"))
+    evaluator = options.pop("evaluator", None)
+    if options:
+        unexpected = ", ".join(sorted(options))
+        raise TypeError(f"Unexpected candidate plan option(s): {unexpected}")
     workspace = (root or Path.cwd()).resolve()
     command_env = nx_env(env)
     parsed_incremental_targets = preflight.split_targets(incremental_targets)

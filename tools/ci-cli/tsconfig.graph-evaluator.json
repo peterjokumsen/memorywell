@@ -10,5 +10,9 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["memwell_ci/affected_graph_evaluator.ts"]
+  "include": [
+    "memwell_ci/affected_graph_evaluator.ts",
+    "tests/affected_graph_evaluator.spec.ts",
+    "vitest.config.mts"
+  ]
 }

@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 interface EvaluatorRequest {
   protocolVersion: number;
@@ -84,7 +85,7 @@ function elapsed(started: number): number {
   return Math.round((performance.now() - started) * 1000) / 1000;
 }
 
-function parseArgs(argv: string[]): { input: string; output: string } {
+export function parseArgs(argv: string[]): { input: string; output: string } {
   let input = '';
   let output = '';
   for (let index = 0; index < argv.length; index += 1) {
@@ -105,7 +106,7 @@ function parseArgs(argv: string[]): { input: string; output: string } {
   return { input, output };
 }
 
-function writeResponse(outputPath: string, payload: Record<string, unknown>): void {
+export function writeResponse(outputPath: string, payload: Record<string, unknown>): void {
   writeFileSync(outputPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
 }
 
@@ -241,13 +242,18 @@ function loadAdapter(workspaceRoot: string): NxAdapter {
   return { nxVersion, ...required } as NxAdapter;
 }
 
-function nodeTags(node: any): string[] {
+export function nodeTags(node: any): string[] {
   const data = node?.data && typeof node.data === 'object' ? node.data : {};
-  const tags = Array.isArray(data.tags) ? data.tags : Array.isArray(node?.tags) ? node.tags : [];
-  return [...new Set((tags as unknown[]).map((tag) => String(tag)))].sort();
+  let tags: unknown[] = [];
+  if (Array.isArray(data.tags)) {
+    tags = data.tags;
+  } else if (Array.isArray(node?.tags)) {
+    tags = node.tags;
+  }
+  return [...new Set(tags.map(String))].sort((left, right) => left.localeCompare(right));
 }
 
-function taskGraphSnapshot(taskGraph: any): CompactTaskGraph {
+export function taskGraphSnapshot(taskGraph: any): CompactTaskGraph {
   const tasks = Object.values(taskGraph?.tasks ?? {})
     .filter((task: any) => task && typeof task === 'object')
     .map((task: any) => {
@@ -323,7 +329,7 @@ async function touchedFiles(
   query: Pick<QueryInput, 'mode' | 'base' | 'head' | 'files'>,
 ): Promise<any[]> {
   if (Array.isArray(query.files)) {
-    const files = query.files.map((file) => String(file));
+    const files = query.files.map(String);
     return adapter.calculateFileChanges(files, { files });
   }
   if (query.mode !== 'affected') {
@@ -342,19 +348,17 @@ async function touchedFiles(
   });
 }
 
-function affectedNodes(
+async function affectedNodes(
   adapter: NxAdapter,
   graph: any,
   nxJson: any,
   packageJson: any,
   touched: any[],
-  exclude?: string[],
-): Record<string, any> {
-  const affectedGraph = adapter.filterAffected(graph, touched, nxJson, packageJson);
-  return affectedGraph;
+): Promise<Record<string, any>> {
+  return adapter.filterAffected(graph, touched, nxJson, packageJson);
 }
 
-function applyExclude(
+export function applyExclude(
   adapter: NxAdapter,
   nodes: Record<string, any>,
   exclude?: string[],
@@ -367,10 +371,10 @@ function applyExclude(
 }
 
 function fullProjectNames(graph: any): string[] {
-  return Object.keys(graph.nodes ?? {}).sort();
+  return Object.keys(graph.nodes ?? {}).sort((left, right) => left.localeCompare(right));
 }
 
-function projectsToRun(
+export function projectsToRun(
   adapter: NxAdapter,
   graph: any,
   targets: string[],
@@ -398,7 +402,7 @@ function projectsToRun(
       delete selected[projectName];
     }
   }
-  return Object.keys(selected).sort();
+  return Object.keys(selected).sort((left, right) => left.localeCompare(right));
 }
 
 async function evaluateProjectQuery(
@@ -421,7 +425,7 @@ async function evaluateProjectQuery(
   const touched = await touchedFiles(adapter, query);
   const affectedGraph = await affectedNodes(adapter, graph, nxJson, packageJson, touched);
   const nodes = applyExclude(adapter, affectedGraph.nodes ?? {}, query.exclude);
-  const projects = Object.keys(nodes).sort();
+  const projects = Object.keys(nodes).sort((left, right) => left.localeCompare(right));
   return {
     projects,
     affectedProjects: projects,
@@ -436,7 +440,7 @@ async function evaluateTaskQuery(
 ): Promise<Record<string, unknown>> {
   const { adapter, graph, nxJson, packageJson } = state;
   const targets = Array.isArray(query.targets)
-    ? [...new Set(query.targets.map((target) => String(target)).filter(Boolean))]
+    ? [...new Set(query.targets.map(String).filter(Boolean))]
     : [];
   if (targets.length === 0) {
     return evaluateProjectQuery(state, query);
@@ -451,12 +455,12 @@ async function evaluateTaskQuery(
     const touched = await touchedFiles(adapter, query);
     const affectedGraph = await affectedNodes(adapter, graph, nxJson, packageJson, touched);
     const nodes = applyExclude(adapter, affectedGraph.nodes ?? {}, query.exclude);
-    affectedProjects = Object.keys(nodes).sort();
+    affectedProjects = Object.keys(nodes).sort((left, right) => left.localeCompare(right));
     const nodeList = Object.values(nodes);
     selectedProjects = nodeList
       .filter((node: any) => targets.some((target) => adapter.projectHasTarget(node, target)))
       .map((node: any) => String(node.name))
-      .sort();
+      .sort((left, right) => left.localeCompare(right));
   } else {
     throw new Error(`unsupported-query-mode: ${String(query.mode)}`);
   }
@@ -495,16 +499,14 @@ async function evaluateContractCase(
   const started = performance.now();
   try {
     if (!Array.isArray(input.files)) {
-      throw new Error('contract case files must be a list.');
+      throw new TypeError('contract case files must be a list.');
     }
     const projectResult = await evaluateProjectQuery(state, {
       id: input.id,
       mode: 'affected',
       files: input.files,
     });
-    const targets = Array.isArray(input.targets)
-      ? input.targets.map((target) => String(target)).filter(Boolean)
-      : [];
+    const targets = Array.isArray(input.targets) ? input.targets.map(String).filter(Boolean) : [];
     let taskGraph: CompactTaskGraph | null = null;
     if (targets.length > 0) {
       const taskResult = await evaluateTaskQuery(state, {
@@ -533,7 +535,7 @@ async function evaluateContractCase(
   }
 }
 
-async function evaluateOperations(request: EvaluatorRequest): Promise<Record<string, unknown>> {
+function validateRequest(request: EvaluatorRequest): void {
   if (request.protocolVersion !== 1) {
     throw new Error(
       `unsupported-protocol-version: expected 1, got ${String(request.protocolVersion)}`,
@@ -542,79 +544,104 @@ async function evaluateOperations(request: EvaluatorRequest): Promise<Record<str
   if (!Array.isArray(request.operations) || request.operations.length === 0) {
     throw new Error('evaluator request requires at least one operation.');
   }
+}
+
+async function evaluateContractsOperation(
+  state: LoadedEvaluatorState,
+  operation: EvaluatorOperation,
+): Promise<Record<string, unknown>> {
+  const started = performance.now();
+  const cases = Array.isArray(operation.cases) ? operation.cases : [];
+  const results: Record<string, unknown>[] = [];
+  for (const input of cases) {
+    results.push(await evaluateContractCase(state, input));
+  }
+  return { kind: 'contracts', results, durationMs: elapsed(started) };
+}
+
+async function evaluateSingleQuery(
+  state: LoadedEvaluatorState,
+  query: QueryInput,
+): Promise<Record<string, unknown>> {
+  const started = performance.now();
+  try {
+    const result = await evaluateQuery(state, query);
+    return {
+      id: query.id,
+      ...result,
+      durationMs: elapsed(started),
+      error: null,
+    };
+  } catch (error) {
+    return {
+      id: query.id,
+      projects: null,
+      affectedProjects: null,
+      nodeTags: {},
+      taskGraph: null,
+      durationMs: elapsed(started),
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+async function evaluateQueriesOperation(
+  state: LoadedEvaluatorState,
+  operation: EvaluatorOperation,
+): Promise<Record<string, unknown>> {
+  const started = performance.now();
+  const queries = Array.isArray(operation.queries) ? operation.queries : [];
+  const results: Record<string, unknown>[] = [];
+  for (const query of queries) {
+    results.push(await evaluateSingleQuery(state, query));
+  }
+  return { kind: 'queries', results, durationMs: elapsed(started) };
+}
+
+function workspaceProjectTargets(graph: any): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  for (const projectName of Object.keys(graph.nodes ?? {}).sort((left, right) =>
+    left.localeCompare(right),
+  )) {
+    result[projectName] = Object.keys(graph.nodes[projectName]?.data?.targets ?? {}).sort(
+      (left, right) => left.localeCompare(right),
+    );
+  }
+  return result;
+}
+
+export async function evaluateOperations(
+  request: EvaluatorRequest,
+): Promise<Record<string, unknown>> {
+  validateRequest(request);
   const workspaceRoot = resolve(request.workspaceRoot || process.cwd());
   process.chdir(workspaceRoot);
   process.env.NX_DAEMON = 'false';
   process.env.NX_NO_CLOUD = 'true';
-
   const started = performance.now();
   const adapter = loadAdapter(workspaceRoot);
   const graphStarted = performance.now();
   const graph = await adapter.createProjectGraphAsync();
   const graphInitializationMs = elapsed(graphStarted);
-  const nxJson = adapter.readNxJson();
-  const packageJson = adapter.readPackageJson();
   const state: LoadedEvaluatorState = {
     adapter,
     workspaceRoot,
     graph,
-    nxJson,
-    packageJson,
+    nxJson: adapter.readNxJson(),
+    packageJson: adapter.readPackageJson(),
     graphInitializationMs,
   };
   const operations: Record<string, unknown>[] = [];
   for (const operation of request.operations) {
-    const operationStarted = performance.now();
     if (operation.kind === 'contracts') {
-      const cases = Array.isArray(operation.cases) ? operation.cases : [];
-      const results: Record<string, unknown>[] = [];
-      for (const input of cases) {
-        results.push(await evaluateContractCase(state, input));
-      }
-      operations.push({
-        kind: 'contracts',
-        results,
-        durationMs: elapsed(operationStarted),
-      });
+      operations.push(await evaluateContractsOperation(state, operation));
     } else if (operation.kind === 'queries') {
-      const queries = Array.isArray(operation.queries) ? operation.queries : [];
-      const results: Record<string, unknown>[] = [];
-      for (const query of queries) {
-        const queryStarted = performance.now();
-        try {
-          const result = await evaluateQuery(state, query);
-          results.push({
-            id: query.id,
-            ...result,
-            durationMs: elapsed(queryStarted),
-            error: null,
-          });
-        } catch (error) {
-          results.push({
-            id: query.id,
-            projects: null,
-            affectedProjects: null,
-            nodeTags: {},
-            taskGraph: null,
-            durationMs: elapsed(queryStarted),
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-      operations.push({
-        kind: 'queries',
-        results,
-        durationMs: elapsed(operationStarted),
-      });
+      operations.push(await evaluateQueriesOperation(state, operation));
     } else {
       throw new Error(`unsupported-operation-kind: ${String((operation as any).kind)}`);
     }
   }
-  const workspaceProjects: Record<string, string[]> = {};
-  for (const projectName of Object.keys(graph.nodes ?? {}).sort()) {
-    const targets = Object.keys(graph.nodes[projectName]?.data?.targets ?? {}).sort();
-    workspaceProjects[projectName] = targets;
-  }
+  const targetsByProject = workspaceProjectTargets(graph);
   return {
     schemaVersion: 1,
     evaluator: {
@@ -630,8 +657,8 @@ async function evaluateOperations(request: EvaluatorRequest): Promise<Record<str
       workspaceRoot,
     },
     workspace: {
-      projects: Object.keys(workspaceProjects).sort(),
-      targetsByProject: workspaceProjects,
+      projects: Object.keys(targetsByProject).sort((left, right) => left.localeCompare(right)),
+      targetsByProject,
     },
     operations,
   };
@@ -678,14 +705,13 @@ async function main(): Promise<number> {
   }
 }
 
-main().then(
-  (code) => {
-    process.exitCode = code;
-  },
-  (error) => {
-    process.stderr.write(
-      `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
-    );
-    process.exitCode = 1;
-  },
-);
+export function isEntrypoint(scriptPath = process.argv[1]): boolean {
+  if (!scriptPath) {
+    return false;
+  }
+  return resolve(scriptPath) === fileURLToPath(import.meta.url);
+}
+
+if (isEntrypoint()) {
+  process.exitCode = await main();
+}
