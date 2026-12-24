@@ -497,15 +497,23 @@ func TestOwnerContributorChangeAndReservationErrors(t *testing.T) {
 	replaceFailure.contributorVersions[versionKey("h1", "c1")] = 1
 	opts = ownerOptsForStore(replaceFailure)
 	if _, err := applyContributorChange(ctx, opts, id, "h1", membershipPlan{
-		contributorID: "c1", needsWrite: true,
+		contributorID: "c1",
+		needsWrite:    true,
+		snapshot:      snapshotContributor(replaceFailure.contributors["h1"][0]),
 	}, "now"); err == nil || !strings.Contains(err.Error(), "update Owner membership") {
 		t.Fatalf("replace error = %v", err)
 	}
 
 	deleteFailure := &faultStore{fakeStore: newFakeStore(), deleteContributorErr: errors.New("delete failed")}
+	deleteFailure.contributors["h1"] = []map[string]any{{
+		"id": "c1", "householdId": "h1", "userId": "owner-1", "role": "Owner",
+	}}
 	opts = ownerOptsForStore(deleteFailure)
 	if err := compensateContributor(ctx, opts, "h1", contributorChange{
-		created: true, contributorID: "c1", newVersion: "1",
+		created:       true,
+		contributorID: "c1",
+		appliedDoc:    deleteFailure.contributors["h1"][0],
+		newVersion:    "1",
 	}); err == nil {
 		t.Fatal("expected delete compensation error")
 	}
@@ -559,6 +567,18 @@ func TestOwnerContributorChangeAndReservationErrors(t *testing.T) {
 	}
 
 	completeFailure := &faultStore{fakeStore: newFakeStore(), createContributorErr: errors.New("create failed")}
+	reservationRecord := Record{
+		ID:               OwnerDocumentID,
+		IdentityProvider: "aad",
+		UserID:           "owner-1",
+		Status:           StatusInitializing,
+		HouseholdID:      "h1",
+		ContributorID:    "c1",
+		ClaimToken:       "claim-token",
+		ClaimMode:        claimModeRepair,
+	}
+	completeFailure.owner = &reservationRecord
+	completeFailure.ownerVersion = 1
 	opts = ownerOptsForStore(completeFailure)
 	if err := applyMembershipAndComplete(
 		ctx,
@@ -566,8 +586,11 @@ func TestOwnerContributorChangeAndReservationErrors(t *testing.T) {
 		id,
 		"h1",
 		membershipPlan{contributorID: "c1", needsWrite: true, create: true},
-		&ownerReservation{reservation: Record{ID: OwnerDocumentID}, reservationVer: "missing"},
-	); err == nil || !strings.Contains(err.Error(), "reservation rollback failed") {
-		t.Fatalf("applyMembershipAndComplete rollback error = %v", err)
+		&ownerReservation{reservation: reservationRecord, reservationVer: "1"},
+	); err == nil || !strings.Contains(err.Error(), "create Owner membership") {
+		t.Fatalf("applyMembershipAndComplete create error = %v", err)
+	}
+	if completeFailure.owner != nil {
+		t.Fatalf("reservation was not canceled: %+v", completeFailure.owner)
 	}
 }

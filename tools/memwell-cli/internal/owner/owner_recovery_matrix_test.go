@@ -364,10 +364,19 @@ func testLogger(t *testing.T) *log.Logger {
 func TestCompensationErrorPaths(t *testing.T) {
 	store := newFakeStore()
 	store.households = []Household{{ID: "h1", Name: "Family"}}
+	store.contributors["h1"] = []map[string]any{{
+		"id": "c1", "householdId": "h1", "userId": "owner-2", "role": "Owner",
+	}}
+	store.contributorVersions[versionKey("h1", "c1")] = 2
 	ctx := context.Background()
-	change := contributorChange{created: true, contributorID: "c1", newVersion: "missing-version"}
+	change := contributorChange{
+		created:       true,
+		contributorID: "c1",
+		appliedDoc:    map[string]any{"id": "c1", "userId": "owner-2", "role": "Owner"},
+		newVersion:    "missing-version",
+	}
 	if err := compensateContributor(ctx, Options{Log: testLogger(t), Store: store}, "h1", change); err == nil {
-		t.Fatal("expected delete false to fail compensation")
+		t.Fatal("expected changed contributor to fail compensation")
 	}
 	if err := compensateContributor(ctx, Options{Log: testLogger(t), Store: store}, "h1", contributorChange{}); err != nil {
 		t.Fatal(err)

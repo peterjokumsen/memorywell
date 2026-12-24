@@ -63,9 +63,17 @@ initial-owner bootstrap.
     different household, and leaves unrelated memberships/data untouched.
   - Mutations use versioned Cosmos CAS reservations (`claimToken` /
     `claimStartedAt` / ETag), conditional contributor writes and compensating
-    rollback. Concurrent repair attempts, pending-identity replacement and
-    membership edits fail closed: the losing/cancelled path restores or removes
-    its contributor write and never leaves an extra Owner membership.
+    rollback. Contributor plans are bound to the validated identity, role and
+    deletion snapshot and revalidated against the exact versioned document and
+    active reservation before CAS. Concurrent repair attempts, pending-identity
+    replacement and membership edits fail closed: the losing/cancelled path
+    restores or removes its contributor write and never leaves an extra Owner
+    membership.
+  - Ambiguous write responses are reconciled by re-reading the singleton and
+    exact contributor version: confirmed matching commits count as success,
+    only demonstrably uncommitted operation-owned writes are compensated, and
+    uncertain/superseded states are preserved for safe operator reconciliation
+    rather than guessed away.
   - Replacing a pending identity or reconciling a claimed record that has no
     household requires `--replace` plus `--yes`.
   - Interrupted or stale `initializing` records are reconciled with the

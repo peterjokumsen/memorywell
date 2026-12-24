@@ -150,9 +150,15 @@ updatedAt? }` and is written by `memwell owner bootstrap/repair` (see
   first household and deterministic founder `Owner` contributor, then marks
   the record `claimed` only if the stored version, claim token, identity and
   `initializing` status still match; the same fences guard rollback to
-  `pending`. Completion/rollback clear the claim marker fields. Concurrent or
-  stale attempts yield one success and conflicts (`409`) for others without
-  overwriting changed identity/version state.
+  `pending`. Completion/rollback clear the claim marker fields. Setup household
+  and contributor documents carry operation/version ownership markers; writes
+  and cleanup recheck the active claim and only conditionally delete an
+  unedited operation-owned document after confirming rollback ownership.
+  Ambiguous upsert/replace responses are reconciled by re-reading the singleton
+  and documents so committed-but-response-lost completions return success while
+  recovered, edited, or uncertain resources are preserved for operator repair.
+  Concurrent or stale attempts yield one success and conflicts (`409`) for
+  others without overwriting changed identity/version state.
   Strict single-household rule: once any household exists,
   `POST /api/households` returns `409`; there is no persistent instance-wide
   role or additional household creation path.
@@ -160,8 +166,9 @@ updatedAt? }` and is written by `memwell owner bootstrap/repair` (see
   documented recovery path when households exist without an active Owner or an
   initialization was interrupted/stale. It uses versioned owner reservations
   (`claimToken`/`claimStartedAt`/ETag), conditional contributor writes with
-  compensating rollback, preserves unrelated memberships/data, never
-  overwrites an active Owner, requires explicit `--household`/`--replace` and
+  snapshot/version revalidation and reconciliation of ambiguous write responses
+  before compensation, preserves unrelated memberships/data, never overwrites
+  an active Owner, requires explicit `--household`/`--replace` and
   confirmation, and supports `--dry-run` and `--stale-after` (default `2m`).
   Active initialization is refused; stale initialization is inspected and
   reconciled idempotently. `memwell owner status` reports recorded Cosmos state

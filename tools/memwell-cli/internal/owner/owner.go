@@ -54,7 +54,8 @@ var (
 	// ErrConflict indicates a conditional or create-only write lost a race.
 	ErrConflict = errors.New("owner record conflict")
 	// ErrNotFound indicates an item does not exist.
-	ErrNotFound = errors.New("not found")
+	ErrNotFound         = errors.New("not found")
+	errAmbiguousOutcome = errors.New("ambiguous persistence outcome")
 )
 
 // Record is the operator-managed initial-owner bootstrap document.
@@ -717,10 +718,39 @@ func requireYesForMutation(opts Options, action string) bool {
 	return false
 }
 
+type contributorSnapshot struct {
+	exists           bool
+	userID           string
+	identityProvider string
+	role             string
+	deleted          bool
+}
+
 type membershipPlan struct {
 	contributorID string
 	needsWrite    bool
 	create        bool
+	snapshot      contributorSnapshot
+}
+
+func snapshotContributor(doc map[string]any) contributorSnapshot {
+	if doc == nil {
+		return contributorSnapshot{}
+	}
+	return contributorSnapshot{
+		exists:           true,
+		userID:           stringField(doc, "userId"),
+		identityProvider: stringField(doc, "identityProvider"),
+		role:             stringField(doc, "role"),
+		deleted:          !isActiveContributor(doc),
+	}
+}
+
+func matchesContributorSnapshot(doc map[string]any, snapshot contributorSnapshot) bool {
+	if doc == nil || !snapshot.exists {
+		return false
+	}
+	return snapshotContributor(doc) == snapshot
 }
 
 func buildMembershipPlan(
@@ -756,6 +786,7 @@ func buildMembershipPlan(
 			contributorID: stringField(existing, "id"),
 			needsWrite:    true,
 			create:        false,
+			snapshot:      snapshotContributor(existing),
 		}, true
 	}
 	contributorID := strings.TrimSpace(preferredContributorID)
@@ -861,36 +892,151 @@ func reserveOwner(
 ) (*ownerReservation, error) {
 	if existing == nil {
 		version, err := opts.Store.CreateOwner(ctx, record)
-		if err != nil {
-			return nil, err
+		if err == nil {
+			return &ownerReservation{reservation: record, reservationVer: version}, nil
 		}
-		return &ownerReservation{reservation: record, reservationVer: version}, nil
-	}
-	version, err := opts.Store.ReplaceOwner(ctx, record, existingVersion)
-	if err != nil {
+		current, readErr := opts.Store.GetOwnerVersioned(ctx)
+		if readErr != nil {
+			return nil, fmt.Errorf("%w: verify owner reservation: %v", errAmbiguousOutcome, readErr)
+		}
+		if current != nil && reservationRecordMatches(current.Record, record) {
+			return &ownerReservation{reservation: record, reservationVer: current.Version}, nil
+		}
+		if current != nil {
+			return nil, ErrConflict
+		}
 		return nil, err
 	}
-	previous := existing.clone()
-	return &ownerReservation{
-		previous:       &previous,
-		reservation:    record,
-		reservationVer: version,
-	}, nil
+	version, err := opts.Store.ReplaceOwner(ctx, record, existingVersion)
+	if err == nil {
+		previous := existing.clone()
+		return &ownerReservation{
+			previous:       &previous,
+			reservation:    record,
+			reservationVer: version,
+		}, nil
+	}
+	current, readErr := opts.Store.GetOwnerVersioned(ctx)
+	if readErr != nil {
+		return nil, fmt.Errorf("%w: verify owner reservation: %v", errAmbiguousOutcome, readErr)
+	}
+	if current != nil && reservationRecordMatches(current.Record, record) {
+		previous := existing.clone()
+		return &ownerReservation{
+			previous:       &previous,
+			reservation:    record,
+			reservationVer: current.Version,
+		}, nil
+	}
+	if current != nil &&
+		current.Version == existingVersion &&
+		reservationRecordMatches(current.Record, *existing) {
+		return nil, err
+	}
+	return nil, ErrConflict
+}
+
+func reservationRecordMatches(got, want Record) bool {
+	return got.ID == want.ID &&
+		got.IdentityProvider == want.IdentityProvider &&
+		got.UserID == want.UserID &&
+		got.Status == want.Status &&
+		got.HouseholdID == want.HouseholdID &&
+		got.ContributorID == want.ContributorID &&
+		got.ClaimToken == want.ClaimToken &&
+		got.ClaimStartedAt == want.ClaimStartedAt &&
+		got.ClaimMode == want.ClaimMode &&
+		got.ClaimedAt == want.ClaimedAt
+}
+
+func finalizedRecordMatches(got, want Record) bool {
+	return got.ID == want.ID &&
+		got.IdentityProvider == want.IdentityProvider &&
+		got.UserID == want.UserID &&
+		got.Status == StatusClaimed &&
+		got.HouseholdID == want.HouseholdID &&
+		got.ContributorID == want.ContributorID &&
+		got.ClaimToken == "" &&
+		got.ClaimStartedAt == "" &&
+		got.ClaimMode == ""
+}
+
+func checkReservationActive(ctx context.Context, opts Options, reservation *ownerReservation) error {
+	if reservation == nil {
+		return nil
+	}
+	current, err := opts.Store.GetOwnerVersioned(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: verify owner reservation: %v", errAmbiguousOutcome, err)
+	}
+	if current == nil ||
+		current.Version != reservation.reservationVer ||
+		!reservationRecordMatches(current.Record, reservation.reservation) {
+		return fmt.Errorf("%w: owner reservation is no longer active", ErrConflict)
+	}
+	return nil
 }
 
 func cancelReservation(ctx context.Context, opts Options, reservation *ownerReservation) error {
+	current, err := opts.Store.GetOwnerVersioned(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: verify reservation rollback: %v", errAmbiguousOutcome, err)
+	}
+	if current == nil ||
+		current.Version != reservation.reservationVer ||
+		!reservationRecordMatches(current.Record, reservation.reservation) {
+		return ErrConflict
+	}
 	if reservation.previous == nil {
-		removed, err := opts.Store.DeleteOwner(ctx, reservation.reservationVer)
-		if err != nil {
-			return err
+		removed, deleteErr := opts.Store.DeleteOwner(ctx, reservation.reservationVer)
+		if deleteErr == nil && removed {
+			return nil
 		}
-		if !removed {
-			return ErrConflict
-		}
+		return reconcileDeletedReservation(ctx, opts, reservation, deleteErr)
+	}
+	_, replaceErr := opts.Store.ReplaceOwner(ctx, *reservation.previous, reservation.reservationVer)
+	if replaceErr == nil {
 		return nil
 	}
-	_, err := opts.Store.ReplaceOwner(ctx, *reservation.previous, reservation.reservationVer)
-	return err
+	return reconcileRestoredReservation(ctx, opts, reservation, replaceErr)
+}
+
+func reconcileDeletedReservation(
+	ctx context.Context,
+	opts Options,
+	reservation *ownerReservation,
+	deleteErr error,
+) error {
+	current, readErr := opts.Store.GetOwnerVersioned(ctx)
+	if readErr != nil {
+		return fmt.Errorf("%w: verify reservation rollback: %v", errAmbiguousOutcome, readErr)
+	}
+	if current == nil {
+		return nil
+	}
+	if deleteErr != nil && reservationRecordMatches(current.Record, reservation.reservation) {
+		return deleteErr
+	}
+	return ErrConflict
+}
+
+func reconcileRestoredReservation(
+	ctx context.Context,
+	opts Options,
+	reservation *ownerReservation,
+	replaceErr error,
+) error {
+	current, readErr := opts.Store.GetOwnerVersioned(ctx)
+	if readErr != nil {
+		return fmt.Errorf("%w: verify reservation rollback: %v", errAmbiguousOutcome, readErr)
+	}
+	if current != nil && reservationRecordMatches(current.Record, *reservation.previous) {
+		return nil
+	}
+	if current != nil && reservationRecordMatches(current.Record, reservation.reservation) {
+		return replaceErr
+	}
+	return ErrConflict
 }
 
 func applyFreshReservation(
@@ -902,7 +1048,9 @@ func applyFreshReservation(
 ) error {
 	contributors, err := opts.Store.ListContributors(ctx, targetHousehold)
 	if err != nil {
-		_ = cancelReservation(ctx, opts, reservation)
+		if cancelErr := cancelReservation(ctx, opts, reservation); cancelErr != nil {
+			return fmt.Errorf("load contributors: %w (reservation rollback failed: %v)", err, cancelErr)
+		}
 		return fmt.Errorf("load contributors: %w", err)
 	}
 	plan, ok := buildMembershipPlan(
@@ -925,6 +1073,7 @@ type contributorChange struct {
 	created       bool
 	contributorID string
 	previousDoc   map[string]any
+	appliedDoc    map[string]any
 	newVersion    string
 }
 
@@ -936,53 +1085,175 @@ func applyMembershipAndComplete(
 	plan membershipPlan,
 	reservation *ownerReservation,
 ) error {
-	now := timestamp(opts)
-	change, err := applyContributorChange(ctx, opts, id, targetHousehold, plan, now)
-	if err != nil {
-		cancelErr := cancelReservation(ctx, opts, reservation)
-		if cancelErr != nil {
-			return fmt.Errorf("%w (reservation rollback failed: %v)", err, cancelErr)
-		}
+	if err := checkReservationActive(ctx, opts, reservation); err != nil {
 		return err
 	}
+	now := timestamp(opts)
+	change, err := applyContributorChangeChecked(
+		ctx,
+		opts,
+		id,
+		targetHousehold,
+		plan,
+		now,
+		reservation,
+	)
+	if err != nil {
+		return handleContributorApplyError(ctx, opts, reservation, err)
+	}
 	if plan.needsWrite {
-		if err := validateMembershipAfterWrite(
+		if err := validateAppliedMembership(
 			ctx,
 			opts,
 			id,
 			targetHousehold,
 			plan.contributorID,
+			reservation,
+			change,
 		); err != nil {
-			compensationErr := compensateContributor(ctx, opts, targetHousehold, change)
-			if compensationErr == nil {
-				compensationErr = cancelReservation(ctx, opts, reservation)
-			}
-			if compensationErr != nil {
-				return fmt.Errorf("%w (compensation failed: %v)", err, compensationErr)
-			}
 			return err
 		}
 	}
+	return finalizeMembershipReservation(
+		ctx,
+		opts,
+		targetHousehold,
+		plan.contributorID,
+		reservation,
+		change,
+		now,
+	)
+}
+
+func handleContributorApplyError(
+	ctx context.Context,
+	opts Options,
+	reservation *ownerReservation,
+	applyErr error,
+) error {
+	if errors.Is(applyErr, errAmbiguousOutcome) || errors.Is(applyErr, ErrConflict) {
+		return applyErr
+	}
+	if cancelErr := cancelReservation(ctx, opts, reservation); cancelErr != nil {
+		return fmt.Errorf("%w (reservation rollback failed: %v)", applyErr, cancelErr)
+	}
+	return applyErr
+}
+
+func validateAppliedMembership(
+	ctx context.Context,
+	opts Options,
+	id identity,
+	targetHousehold, contributorID string,
+	reservation *ownerReservation,
+	change contributorChange,
+) error {
+	if err := checkReservationActive(ctx, opts, reservation); err != nil {
+		return err
+	}
+	err := validateMembershipAfterWrite(ctx, opts, id, targetHousehold, contributorID)
+	if err == nil || errors.Is(err, errAmbiguousOutcome) {
+		return err
+	}
+	if compensationErr := compensateAndCancel(
+		ctx,
+		opts,
+		targetHousehold,
+		reservation,
+		change,
+	); compensationErr != nil {
+		return fmt.Errorf("%w (compensation failed: %v)", err, compensationErr)
+	}
+	return err
+}
+
+func finalizeMembershipReservation(
+	ctx context.Context,
+	opts Options,
+	targetHousehold, contributorID string,
+	reservation *ownerReservation,
+	change contributorChange,
+	now string,
+) error {
 	finalized := reservation.reservation.clone()
 	finalized.Status = StatusClaimed
 	finalized.HouseholdID = targetHousehold
-	finalized.ContributorID = plan.contributorID
+	finalized.ContributorID = contributorID
 	finalized.UpdatedAt = now
 	finalized.ClaimedAt = now
 	finalized.ClaimToken = ""
 	finalized.ClaimStartedAt = ""
 	finalized.ClaimMode = ""
-	if _, err := opts.Store.ReplaceOwner(ctx, finalized, reservation.reservationVer); err != nil {
-		compensationErr := compensateContributor(ctx, opts, targetHousehold, change)
-		if compensationErr != nil {
-			return fmt.Errorf("finalize owner recovery failed: %v (membership compensation failed: %v)", err, compensationErr)
-		}
-		if cancelErr := cancelReservation(ctx, opts, reservation); cancelErr != nil {
-			return fmt.Errorf("finalize owner recovery failed: %v (reservation rollback failed: %v)", err, cancelErr)
-		}
-		return fmt.Errorf("finalize owner recovery failed: %v; no membership changes were kept", err)
+	_, err := opts.Store.ReplaceOwner(ctx, finalized, reservation.reservationVer)
+	if err == nil {
+		return nil
 	}
-	return nil
+	state, readErr := reconcileOwnerAction(ctx, opts, reservation, func(record Record) bool {
+		return finalizedRecordMatches(record, finalized)
+	})
+	if state == ownerWriteCommitted {
+		return nil
+	}
+	if state != ownerWriteActive {
+		if readErr != nil {
+			return fmt.Errorf("%w: finalize owner recovery failed: %v", readErr, err)
+		}
+		return fmt.Errorf("finalize owner recovery was superseded or could not be confirmed: %v", err)
+	}
+	if compensationErr := compensateAndCancel(
+		ctx,
+		opts,
+		targetHousehold,
+		reservation,
+		change,
+	); compensationErr != nil {
+		return fmt.Errorf("finalize owner recovery failed: %v (membership compensation failed: %v)", err, compensationErr)
+	}
+	return fmt.Errorf("finalize owner recovery failed: %v; no membership changes were kept", err)
+}
+
+type ownerWriteState int
+
+const (
+	ownerWriteActive ownerWriteState = iota
+	ownerWriteCommitted
+	ownerWriteSuperseded
+)
+
+func reconcileOwnerAction(
+	ctx context.Context,
+	opts Options,
+	reservation *ownerReservation,
+	matches func(Record) bool,
+) (ownerWriteState, error) {
+	current, err := opts.Store.GetOwnerVersioned(ctx)
+	if err != nil {
+		return ownerWriteSuperseded, fmt.Errorf("%w: verify owner write: %v", errAmbiguousOutcome, err)
+	}
+	if current == nil {
+		return ownerWriteSuperseded, nil
+	}
+	if matches(current.Record) {
+		return ownerWriteCommitted, nil
+	}
+	if current.Version == reservation.reservationVer &&
+		reservationRecordMatches(current.Record, reservation.reservation) {
+		return ownerWriteActive, nil
+	}
+	return ownerWriteSuperseded, nil
+}
+
+func compensateAndCancel(
+	ctx context.Context,
+	opts Options,
+	targetHousehold string,
+	reservation *ownerReservation,
+	change contributorChange,
+) error {
+	if err := compensateContributor(ctx, opts, targetHousehold, change); err != nil {
+		return err
+	}
+	return cancelReservation(ctx, opts, reservation)
 }
 
 func validateMembershipAfterWrite(
@@ -993,7 +1264,7 @@ func validateMembershipAfterWrite(
 ) error {
 	contributors, err := opts.Store.ListContributors(ctx, targetHousehold)
 	if err != nil {
-		return fmt.Errorf("recheck contributors: %w", err)
+		return fmt.Errorf("%w: recheck contributors: %v", errAmbiguousOutcome, err)
 	}
 	plan, ok := buildMembershipPlan(
 		opts,
@@ -1016,16 +1287,43 @@ func applyContributorChange(
 	plan membershipPlan,
 	now string,
 ) (contributorChange, error) {
+	return applyContributorChangeChecked(ctx, opts, id, targetHousehold, plan, now, nil)
+}
+
+func applyContributorChangeChecked(
+	ctx context.Context,
+	opts Options,
+	id identity,
+	targetHousehold string,
+	plan membershipPlan,
+	now string,
+	reservation *ownerReservation,
+) (contributorChange, error) {
 	if !plan.needsWrite {
 		return contributorChange{}, nil
 	}
 	if plan.create {
 		document, _ := buildOwnerContributor(targetHousehold, nil, id, plan.contributorID, now)
-		version, err := opts.Store.CreateContributor(ctx, targetHousehold, document)
-		if err != nil {
-			return contributorChange{}, fmt.Errorf("create Owner membership: %w", err)
+		if err := checkReservationActive(ctx, opts, reservation); err != nil {
+			return contributorChange{}, err
 		}
-		return contributorChange{created: true, contributorID: plan.contributorID, newVersion: version}, nil
+		version, err := opts.Store.CreateContributor(ctx, targetHousehold, document)
+		if err == nil {
+			return contributorChange{
+				created:       true,
+				contributorID: plan.contributorID,
+				appliedDoc:    document,
+				newVersion:    version,
+			}, nil
+		}
+		return reconcileContributorCreation(
+			ctx,
+			opts,
+			targetHousehold,
+			plan.contributorID,
+			document,
+			err,
+		)
 	}
 	current, err := opts.Store.GetContributorVersioned(ctx, targetHousehold, plan.contributorID)
 	if err != nil {
@@ -1034,6 +1332,9 @@ func applyContributorChange(
 	if current == nil {
 		return contributorChange{}, errors.New("Owner membership changed concurrently")
 	}
+	if !matchesContributorSnapshot(current.Document, plan.snapshot) {
+		return contributorChange{}, errors.New("Owner membership identity, role, or deletion state changed concurrently")
+	}
 	updated, contributorID := buildOwnerContributor(
 		targetHousehold,
 		current.Document,
@@ -1041,16 +1342,108 @@ func applyContributorChange(
 		plan.contributorID,
 		now,
 	)
-	version, err := opts.Store.ReplaceContributor(ctx, targetHousehold, updated, current.Version)
-	if err != nil {
-		return contributorChange{}, fmt.Errorf("update Owner membership: %w", err)
+	if err := checkReservationActive(ctx, opts, reservation); err != nil {
+		return contributorChange{}, err
 	}
+	version, err := opts.Store.ReplaceContributor(ctx, targetHousehold, updated, current.Version)
 	previous := cloneMap(current.Document)
+	if err == nil {
+		return contributorChange{
+			contributorID: contributorID,
+			previousDoc:   previous,
+			appliedDoc:    updated,
+			newVersion:    version,
+		}, nil
+	}
+	return reconcileContributorUpdate(
+		ctx,
+		opts,
+		targetHousehold,
+		contributorID,
+		previous,
+		updated,
+		err,
+	)
+}
+
+func contributorDocumentsEquivalent(got, want map[string]any) bool {
+	return contributorCanonicalJSON(got) == contributorCanonicalJSON(want)
+}
+
+func contributorCanonicalJSON(document map[string]any) string {
+	cleaned := make(map[string]any, len(document))
+	for key, value := range document {
+		if strings.HasPrefix(key, "_") {
+			continue
+		}
+		cleaned[key] = value
+	}
+	encoded, err := json.Marshal(cleaned)
+	if err != nil {
+		return fmt.Sprintf("%#v", cleaned)
+	}
+	return string(encoded)
+}
+
+func reconcileContributorCreation(
+	ctx context.Context,
+	opts Options,
+	targetHousehold, contributorID string,
+	intended map[string]any,
+	writeErr error,
+) (contributorChange, error) {
+	current, readErr := opts.Store.GetContributorVersioned(ctx, targetHousehold, contributorID)
+	if readErr != nil {
+		return contributorChange{}, fmt.Errorf("%w: create Owner membership: %v", errAmbiguousOutcome, readErr)
+	}
+	if current == nil {
+		return contributorChange{}, fmt.Errorf("create Owner membership: %w", writeErr)
+	}
+	if !contributorDocumentsEquivalent(current.Document, intended) {
+		return contributorChange{}, fmt.Errorf("%w: created Owner membership changed concurrently", errAmbiguousOutcome)
+	}
 	return contributorChange{
+		created:       true,
 		contributorID: contributorID,
-		previousDoc:   previous,
-		newVersion:    version,
+		appliedDoc:    intended,
+		newVersion:    current.Version,
 	}, nil
+}
+
+func reconcileContributorUpdate(
+	ctx context.Context,
+	opts Options,
+	targetHousehold, contributorID string,
+	previous, updated map[string]any,
+	writeErr error,
+) (contributorChange, error) {
+	current, readErr := opts.Store.GetContributorVersioned(ctx, targetHousehold, contributorID)
+	if readErr != nil {
+		return contributorChange{}, fmt.Errorf("%w: update Owner membership: %v", errAmbiguousOutcome, readErr)
+	}
+	if current == nil {
+		return contributorChange{}, fmt.Errorf("update Owner membership changed concurrently: %v", writeErr)
+	}
+	if contributorDocumentsEquivalent(current.Document, updated) {
+		return contributorChange{
+			contributorID: contributorID,
+			previousDoc:   previous,
+			appliedDoc:    updated,
+			newVersion:    current.Version,
+		}, nil
+	}
+	if contributorDocumentsEquivalent(current.Document, previous) ||
+		(snapshotContributor(current.Document) == snapshotContributor(previous) &&
+			!contributorDocumentsEquivalent(current.Document, updated)) {
+		if errors.Is(writeErr, ErrConflict) {
+			return contributorChange{}, fmt.Errorf("update Owner membership changed concurrently: %v", writeErr)
+		}
+		return contributorChange{}, fmt.Errorf("update Owner membership changed concurrently: %v", writeErr)
+	}
+	if errors.Is(writeErr, ErrConflict) {
+		return contributorChange{}, fmt.Errorf("update Owner membership changed concurrently: %v", writeErr)
+	}
+	return contributorChange{}, fmt.Errorf("%w: updated Owner membership changed concurrently", errAmbiguousOutcome)
 }
 
 func compensateContributor(
@@ -1069,13 +1462,10 @@ func compensateContributor(
 			change.contributorID,
 			change.newVersion,
 		)
-		if err != nil {
-			return err
+		if err == nil && removed {
+			return nil
 		}
-		if !removed {
-			return errors.New("created Owner membership changed concurrently")
-		}
-		return nil
+		return reconcileCreatedCompensation(ctx, opts, targetHousehold, change, err)
 	}
 	if change.previousDoc == nil {
 		return nil
@@ -1086,7 +1476,61 @@ func compensateContributor(
 		change.previousDoc,
 		change.newVersion,
 	)
-	return err
+	if err == nil {
+		return nil
+	}
+	return reconcileUpdatedCompensation(ctx, opts, targetHousehold, change, err)
+}
+
+func reconcileCreatedCompensation(
+	ctx context.Context,
+	opts Options,
+	targetHousehold string,
+	change contributorChange,
+	deleteErr error,
+) error {
+	current, readErr := opts.Store.GetContributorVersioned(
+		ctx,
+		targetHousehold,
+		change.contributorID,
+	)
+	if readErr != nil {
+		return fmt.Errorf("%w: verify Owner membership deletion: %v", errAmbiguousOutcome, readErr)
+	}
+	if current == nil {
+		return nil
+	}
+	if deleteErr != nil && contributorDocumentsEquivalent(current.Document, change.appliedDoc) {
+		return deleteErr
+	}
+	return errors.New("created Owner membership changed concurrently")
+}
+
+func reconcileUpdatedCompensation(
+	ctx context.Context,
+	opts Options,
+	targetHousehold string,
+	change contributorChange,
+	replaceErr error,
+) error {
+	current, readErr := opts.Store.GetContributorVersioned(
+		ctx,
+		targetHousehold,
+		change.contributorID,
+	)
+	if readErr != nil {
+		return fmt.Errorf("%w: verify Owner membership restore: %v", errAmbiguousOutcome, readErr)
+	}
+	if current == nil {
+		return fmt.Errorf("%w: restored Owner membership disappeared", errAmbiguousOutcome)
+	}
+	if contributorDocumentsEquivalent(current.Document, change.previousDoc) {
+		return nil
+	}
+	if replaceErr != nil && contributorDocumentsEquivalent(current.Document, change.appliedDoc) {
+		return replaceErr
+	}
+	return errors.New("updated Owner membership changed concurrently")
 }
 
 func runRepair(ctx context.Context, opts Options) int {
