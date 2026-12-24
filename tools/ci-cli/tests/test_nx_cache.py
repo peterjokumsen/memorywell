@@ -12,24 +12,31 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 TASK_ID = "ci-cli:lint"
 
 
 class NxCacheIndexRegressionTests(unittest.TestCase):
-    def _run_lint(self, cache_dir: Path, data_dir: Path) -> str:
+    def _run_lint(self, cache_dir: Path, data_dir: Path) -> tuple[str, str]:
         cache_dir.mkdir(parents=True, exist_ok=True)
         data_dir.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         for key in (
             "NX_CLOUD_ACCESS_TOKEN",
             "NX_CLOUD_AUTH_TOKEN",
+            "NX_DISABLE_NX_CACHE",
             "NX_PROJECT_GRAPH_CACHE_DIRECTORY",
+            # An outer Nx fresh-validation run (--skip-nx-cache) exports this
+            # to every child task; nested Nx invocations under test must still
+            # exercise real local cache reads/writes.
+            "NX_SKIP_NX_CACHE",
             "NX_DB_NAME",
         ):
             env.pop(key, None)
@@ -66,41 +73,74 @@ class NxCacheIndexRegressionTests(unittest.TestCase):
             if isinstance(item, dict) and item.get("taskId") == TASK_ID
         ]
         self.assertEqual(len(tasks), 1, tasks)
-        return str(tasks[0].get("cacheStatus"))
+        cache_status = tasks[0].get("cacheStatus")
+        task_hash = tasks[0].get("hash")
+        self.assertIsInstance(cache_status, str, tasks[0])
+        self.assertIsInstance(task_hash, str, tasks[0])
+        return cache_status, task_hash
 
     def test_restored_outputs_need_workspace_data_cache_index_db(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cold_cache = root / "cold-cache"
-            cold_data = root / "cold-data"
-            self.assertEqual(self._run_lint(cold_cache, cold_data), "cache-miss")
-            index_files = sorted(cold_data.glob("*.db*"))
-            self.assertTrue(index_files, "Nx did not create a workspace-data cache index DB")
-            # Nx must use the workflow-pinned deterministic DB name, not the
-            # host /etc/machine-id hash that differs across GitHub runners.
-            self.assertTrue(
-                all(name.startswith("ci-nx-cache-v6.db") for name in (p.name for p in index_files)),
-                index_files,
-            )
+        # Simulate the inherited environment of an outer fresh-validation Nx
+        # run so the fixture's cache isolation stays covered on every run.
+        inherited = {
+            "NX_DISABLE_NX_CACHE": "true",
+            "NX_SKIP_NX_CACHE": "true",
+        }
+        with mock.patch.dict(os.environ, inherited):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cold_cache = root / "cold-cache"
+                cold_data = root / "cold-data"
+                cold_status, cold_hash = self._run_lint(cold_cache, cold_data)
+                self.assertEqual(cold_status, "cache-miss")
+                index_files = sorted(cold_data.glob("*.db*"))
+                self.assertTrue(
+                    index_files, "Nx did not create a workspace-data cache index DB"
+                )
+                # Nx must use the workflow-pinned deterministic DB name, not the
+                # host /etc/machine-id hash that differs across GitHub runners.
+                self.assertTrue(
+                    all(
+                        name.startswith("ci-nx-cache-v6.db")
+                        for name in (p.name for p in index_files)
+                    ),
+                    index_files,
+                )
 
-            # Restoring only .nx/cache outputs on a fresh runner is not enough.
-            outputs_only_cache = root / "outputs-only-cache"
-            shutil.copytree(cold_cache, outputs_only_cache)
-            self.assertEqual(
-                self._run_lint(outputs_only_cache, root / "fresh-data-outputs-only"),
-                "cache-miss",
-            )
+                # The restored index must actually carry this task's cache row.
+                probe_data = root / "probe-data"
+                probe_data.mkdir()
+                for source in index_files:
+                    shutil.copy2(source, probe_data / source.name)
+                probe_db = probe_data / "ci-nx-cache-v6.db"
+                self.assertTrue(probe_db.is_file(), index_files)
+                with sqlite3.connect(probe_db) as connection:
+                    index_rows = connection.execute(
+                        "select hash, is_cache_entry from cache_outputs"
+                    ).fetchall()
+                self.assertIn((cold_hash, 1), index_rows)
 
-            # Restoring outputs plus the DB index yields a real local cache hit.
-            indexed_cache = root / "indexed-cache"
-            indexed_data = root / "indexed-data"
-            shutil.copytree(cold_cache, indexed_cache)
-            indexed_data.mkdir()
-            for source in index_files:
-                shutil.copy2(source, indexed_data / source.name)
-            self.assertEqual(
-                self._run_lint(indexed_cache, indexed_data), "local-cache-hit"
-            )
+                # Restoring only .nx/cache outputs on a fresh runner is not enough.
+                outputs_only_cache = root / "outputs-only-cache"
+                shutil.copytree(cold_cache, outputs_only_cache)
+                outputs_only_status, outputs_only_hash = self._run_lint(
+                    outputs_only_cache, root / "fresh-data-outputs-only"
+                )
+                self.assertEqual(outputs_only_status, "cache-miss")
+                self.assertEqual(outputs_only_hash, cold_hash)
+
+                # Restoring outputs plus the DB index yields a real local cache hit.
+                indexed_cache = root / "indexed-cache"
+                indexed_data = root / "indexed-data"
+                shutil.copytree(cold_cache, indexed_cache)
+                indexed_data.mkdir()
+                for source in index_files:
+                    shutil.copy2(source, indexed_data / source.name)
+                indexed_status, indexed_hash = self._run_lint(
+                    indexed_cache, indexed_data
+                )
+                self.assertEqual(indexed_status, "local-cache-hit")
+                self.assertEqual(indexed_hash, cold_hash)
 
 
 if __name__ == "__main__":
