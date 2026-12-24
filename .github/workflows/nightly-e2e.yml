@@ -336,7 +336,7 @@ jobs:
         id: screenshots
         run: |
           set -euo pipefail
-          if find dist/.playwright/screenshots -type f -name '*.png' 2>/dev/null | grep -q .; then
+          if [[ -n "$(find dist/.playwright/screenshots -type f -name '*.png' -print -quit 2>/dev/null)" ]]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
