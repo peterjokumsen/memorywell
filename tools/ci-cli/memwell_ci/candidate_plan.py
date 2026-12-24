@@ -13,12 +13,11 @@ import dataclasses
 import datetime as dt
 import json
 import os
-import subprocess
-import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from . import preflight, scope
+from .command_runner import CommandResult, Runner, nx_env, run_process
 from .validation import sanitize_text
 
 DEFAULT_TARGETS = "lint,build,format:check,test:coverage"
@@ -31,18 +30,6 @@ MAIN_CI_POLICY = "main-ci-e2e-excluded"
 NO_TASK_E2E_REASON = "no-tasks"
 
 
-@dataclasses.dataclass(frozen=True)
-class CommandResult:
-    returncode: int
-    stdout: str = ""
-    stderr: str = ""
-    timed_out: bool = False
-    duration_seconds: float = 0.0
-
-
-Runner = Callable[[list[str], dict[str, str], int, Path], CommandResult]
-
-
 def utc_now() -> str:
     return (
         dt.datetime.now(dt.timezone.utc)
@@ -50,56 +37,6 @@ def utc_now() -> str:
         .isoformat()
         .replace("+00:00", "Z")
     )
-
-
-def _default_runner(
-    command: list[str], env: dict[str, str], timeout: int, cwd: Path
-) -> CommandResult:
-    started = time.monotonic()
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as error:
-        return CommandResult(
-            returncode=124,
-            stdout=_decode_output(error.stdout),
-            stderr=_decode_output(error.stderr),
-            timed_out=True,
-            duration_seconds=time.monotonic() - started,
-        )
-    except OSError as error:
-        return CommandResult(
-            returncode=127,
-            stderr=str(error),
-            duration_seconds=time.monotonic() - started,
-        )
-    return CommandResult(
-        returncode=completed.returncode,
-        stdout=completed.stdout or "",
-        stderr=completed.stderr or "",
-        duration_seconds=time.monotonic() - started,
-    )
-
-
-def _decode_output(value: bytes | str | None) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        return value.decode("utf-8", errors="replace")
-    return value
-
-
-def _nx_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
-    env = dict(os.environ if base_env is None else base_env)
-    env["NX_NO_CLOUD"] = "true"
-    return env
 
 
 def _excerpt(result: CommandResult) -> str:
@@ -439,10 +376,10 @@ def build_candidate_plan(
     timeout: int = DEFAULT_TIMEOUT,
     root: Path | None = None,
     env: dict[str, str] | None = None,
-    runner: Runner = _default_runner,
+    runner: Runner = run_process,
 ) -> dict[str, Any]:
     workspace = (root or Path.cwd()).resolve()
-    nx_env = _nx_env(env)
+    command_env = nx_env(env)
     scope_info = resolve_candidate_scope(
         event_name,
         base_sha,
@@ -455,13 +392,13 @@ def build_candidate_plan(
     head = scope_info["head"]
     policy_excluded = is_main_ci_policy(event_name, ref)
     parsed_targets = preflight.split_targets(targets)
-    preflight_runner = _preflight_runner(workspace, nx_env, runner)
+    preflight_runner = _preflight_runner(workspace, command_env, runner)
     affected_projects, project_error = query_affected_projects(
         mode=mode,
         base=base,
         head=head,
         root=workspace,
-        env=nx_env,
+        env=command_env,
         timeout=timeout,
         runner=runner,
     )
