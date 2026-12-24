@@ -92,9 +92,10 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
                     cancellationToken: cancellationToken);
                 return response.Resource;
             }
-            catch (CosmosException)
+            catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                // Match the Python BFF's cross-partition lookup fallback.
+                // A supplied partition key is authoritative; never fall back to reading the id from another partition.
+                return null;
             }
         }
 
@@ -148,7 +149,8 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
             }
             catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                // Fall through to the cross-partition lookup used by legacy callers.
+                // A supplied partition key is authoritative; never resolve a version from another partition.
+                return null;
             }
         }
 
