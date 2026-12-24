@@ -43,7 +43,6 @@ SUMMARY_FIELDS = (
     "cacheableObserved",
     "cacheHitRatePercent",
 )
-UNAVAILABLE_SUMMARY = {field: None for field in SUMMARY_FIELDS}
 
 
 def parse_parallels(raw: str) -> list[int]:
@@ -52,6 +51,11 @@ def parse_parallels(raw: str) -> list[int]:
         selected = [int(item) for item in values if item]
     except ValueError as error:
         raise ValidationError(f"Invalid parallelism value(s): {raw!r}") from error
+    _validate_parallel_values(selected)
+    return selected
+
+
+def _validate_parallel_values(selected: list[int]) -> None:
     if not selected:
         raise ValidationError("At least one parallelism value is required.")
     if any(value < 1 or value > MAX_PARALLEL for value in selected):
@@ -60,7 +64,6 @@ def parse_parallels(raw: str) -> list[int]:
         )
     if len(set(selected)) != len(selected):
         raise ValidationError("Parallelism values must be unique.")
-    return selected
 
 
 def parse_temperatures(raw: str) -> list[str]:
@@ -75,6 +78,19 @@ def parse_temperatures(raw: str) -> list[str]:
     return values
 
 
+def _parse_cpu_part(part: str) -> set[int]:
+    if "-" not in part:
+        value = int(part)
+        if value < 0:
+            raise ValueError("negative CPU index")
+        return {value}
+    start_text, end_text = part.split("-", 1)
+    start, end = int(start_text), int(end_text)
+    if start < 0 or end < start:
+        raise ValueError("invalid CPU range")
+    return set(range(start, end + 1))
+
+
 def parse_cpu_set(raw: str) -> set[int] | None:
     text = str(raw or "").strip()
     if not text:
@@ -85,17 +101,7 @@ def parse_cpu_set(raw: str) -> set[int] | None:
         if not part:
             continue
         try:
-            if "-" in part:
-                start_text, end_text = part.split("-", 1)
-                start, end = int(start_text), int(end_text)
-                if start < 0 or end < start:
-                    raise ValueError
-                cpus.update(range(start, end + 1))
-            else:
-                value = int(part)
-                if value < 0:
-                    raise ValueError
-                cpus.add(value)
+            cpus.update(_parse_cpu_part(part))
         except ValueError as error:
             raise ValidationError(f"Invalid CPU set value: {raw!r}") from error
     if not cpus:
@@ -176,7 +182,7 @@ def summarize_report_dir(report_dir: Path, cacheability: dict[str, Any]) -> dict
     }
 
 
-def _apply_affinity(cpus: set[int] | None) -> tuple[set[int] | None]:
+def _apply_affinity(cpus: set[int] | None) -> set[int] | None:
     if not cpus:
         return None
     try:
