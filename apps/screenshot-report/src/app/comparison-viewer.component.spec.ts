@@ -110,7 +110,7 @@ describe('ComparisonViewerComponent', () => {
     component.modeChange.subscribe((mode) => modes.push(mode));
     component.step.subscribe((delta) => steps.push(delta));
     component.copyScreenshotLink.subscribe(() => (copies += 1));
-    component.close.subscribe(() => (closes += 1));
+    component.viewerClose.subscribe(() => (closes += 1));
 
     clickButton(dialog, 'Overlay slider');
     expect(modes).toEqual(['overlay']);

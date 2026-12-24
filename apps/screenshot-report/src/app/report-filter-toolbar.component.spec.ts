@@ -115,7 +115,7 @@ describe('ReportFilterToolbarComponent', () => {
     expect(element.querySelector('.app-count-chip.is-active')?.textContent).toContain(
       'web-dashboard',
     );
-    expect(element.querySelectorAll('[aria-label^="Remove "]').length).toBe(2);
+    expect(element.querySelectorAll('[aria-label^="Remove "]')).toHaveLength(2);
     expect(element.textContent).toContain('Latest report link — mutable');
     expect(element.textContent).toContain('run 101 · commit head456');
   });
@@ -130,7 +130,7 @@ describe('ReportFilterToolbarComponent', () => {
     component.searchChange.subscribe((value) => events.push(['search', value]));
     component.filterToggle.subscribe((value) => events.push(['filter', value]));
     component.copyViewLink.subscribe(() => events.push(['copy']));
-    component.reset.subscribe(() => events.push(['reset']));
+    component.resetFilters.subscribe(() => events.push(['reset']));
 
     element.querySelector<HTMLButtonElement>('[data-testid="view-changes"]')!.click();
     const sort = element.querySelector<HTMLSelectElement>('[data-testid="sort-order"]')!;

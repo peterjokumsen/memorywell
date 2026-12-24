@@ -54,7 +54,7 @@ export class ReportFilterToolbarComponent {
   readonly searchChange = output<string>();
   readonly filterToggle = output<{ field: FilterField; value: string }>();
   readonly chipRemove = output<ActiveFilterChip>();
-  readonly reset = output<void>();
+  readonly resetFilters = output<void>();
   readonly copyViewLink = output<void>();
 
   readonly sortOptions = REPORT_SORT_OPTIONS;

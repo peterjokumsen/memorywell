@@ -47,7 +47,7 @@ export class ComparisonViewerComponent implements OnDestroy {
   readonly runContextLabel = input.required<string>();
 
   readonly modeChange = output<ViewerMode>();
-  readonly close = output<void>();
+  readonly viewerClose = output<void>();
   readonly step = output<number>();
   readonly copyScreenshotLink = output<void>();
 
@@ -94,11 +94,11 @@ export class ComparisonViewerComponent implements OnDestroy {
 
   @HostListener('document:keydown.escape')
   onEscape(): void {
-    this.close.emit();
+    this.viewerClose.emit();
   }
 
   closeViewer(): void {
-    this.close.emit();
+    this.viewerClose.emit();
   }
 
   stepViewer(delta: number): void {

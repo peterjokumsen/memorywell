@@ -49,7 +49,7 @@ describe('ReportFilterMenuComponent', () => {
     expect(element.querySelector('.filter-option-count')?.textContent?.trim()).toBe('3');
 
     const toggles: string[] = [];
-    fixture.componentInstance.toggle.subscribe((value) => toggles.push(value));
+    fixture.componentInstance.optionToggle.subscribe((value) => toggles.push(value));
     checkboxes[1].dispatchEvent(new Event('change'));
     expect(toggles).toEqual(['new']);
   });

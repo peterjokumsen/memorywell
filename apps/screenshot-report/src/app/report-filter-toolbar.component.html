@@ -62,7 +62,7 @@
           class="reset-button"
           data-testid="clear-filters"
           [disabled]="!hasActiveFilters()"
-          (click)="reset.emit()"
+          (click)="resetFilters.emit()"
         >
           Clear all
         </button>
@@ -81,7 +81,7 @@
         [selected]="menu.selected"
         [emptyMessage]="menu.emptyMessage"
         [wide]="menu.wide"
-        (toggle)="filterToggle.emit({ field: menu.field, value: $event })"
+        (optionToggle)="filterToggle.emit({ field: menu.field, value: $event })"
       />
     }
   </div>

@@ -63,7 +63,7 @@
       (searchChange)="state.updateSearch($event)"
       (filterToggle)="state.toggleFilter($event.field, $event.value)"
       (chipRemove)="state.removeActiveFilter($event)"
-      (reset)="state.resetFilters()"
+      (resetFilters)="state.resetFilters()"
       (copyViewLink)="state.copyFilteredViewLink()"
     />
 
@@ -117,7 +117,7 @@
       [copyFallbackUrl]="copyFallbackUrl()"
       [runContextLabel]="state.runContextLabel()"
       (modeChange)="state.setViewerMode($event)"
-      (close)="state.closeViewer()"
+      (viewerClose)="state.closeViewer()"
       (step)="state.stepViewer($event)"
       (copyScreenshotLink)="state.copyScreenshotLink()"
     />

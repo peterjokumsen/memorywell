@@ -28,7 +28,7 @@ export interface ReportFilterMenuOption {
               type="checkbox"
               [attr.value]="option.value"
               [checked]="selected().includes(option.value)"
-              (change)="toggle.emit(option.value)"
+              (change)="optionToggle.emit(option.value)"
             />
             @if (option.icon) {
               <span class="status-icon" aria-hidden="true">{{ option.icon }}</span>
@@ -161,5 +161,5 @@ export class ReportFilterMenuComponent {
   readonly selected = input.required<readonly string[]>();
   readonly emptyMessage = input('');
   readonly wide = input(false);
-  readonly toggle = output<string>();
+  readonly optionToggle = output<string>();
 }
