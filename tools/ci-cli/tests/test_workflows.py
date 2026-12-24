@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
@@ -14,6 +15,164 @@ NX_ACTION = ROOT / ".github" / "actions" / "nx-affected" / "action.yml"
 
 def action_refs(text: str) -> list[str]:
     return re.findall(r"^\s*uses:\s*([^\s#]+)", text, flags=re.MULTILINE)
+
+
+def _parse_multiline_value(
+    lines: list[str], start: int, parent_indent: int, folded: bool
+) -> tuple[str, int]:
+    parts: list[str] = []
+    index = start
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if stripped and indent <= parent_indent:
+            break
+        if stripped:
+            parts.append(stripped)
+        index += 1
+    return (" " if folded else "\n").join(parts), index
+
+
+def _parse_concurrency_block(lines: list[str], start: int, indent: int) -> dict[str, str]:
+    values: dict[str, str] = {}
+    index = start
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            index += 1
+            continue
+        line_indent = len(line) - len(line.lstrip())
+        if line_indent <= indent:
+            break
+        key, separator, raw_value = stripped.partition(":")
+        if not separator:
+            index += 1
+            continue
+        key = key.strip()
+        raw_value = raw_value.strip()
+        if key == "group" and raw_value in {">", ">-", "|", "|-"}:
+            values[key], index = _parse_multiline_value(
+                lines, index + 1, line_indent, raw_value.startswith(">")
+            )
+            continue
+        values[key] = raw_value
+        index += 1
+    return values
+
+
+def concurrency_blocks(text: str) -> list[dict[str, str]]:
+    lines = text.splitlines()
+    blocks: list[dict[str, str]] = []
+    for index, line in enumerate(lines):
+        match = re.match(r"^(\s*)concurrency:\s*$", line)
+        if not match:
+            continue
+        block = _parse_concurrency_block(lines, index + 1, len(match.group(1)))
+        block["line"] = str(index + 1)
+        blocks.append(block)
+    return blocks
+
+
+class _GithubContext:
+    def __init__(self, values: dict[str, object]) -> None:
+        self._values = values
+
+    def attribute(self, name: str) -> object:
+        value = self._values.get(name, "")
+        return _GithubContext(value) if isinstance(value, dict) else value
+
+
+def _eval_bool_op(node: ast.BoolOp, github: _GithubContext) -> object:
+    if isinstance(node.op, ast.And):
+        result: object = True
+        for value in node.values:
+            result = _eval_ast(value, github)
+            if not result:
+                return result
+        return result
+    if isinstance(node.op, ast.Or):
+        result = False
+        for value in node.values:
+            result = _eval_ast(value, github)
+            if result:
+                return result
+        return result
+    raise ValueError(f"Unsupported boolean operator: {type(node.op).__name__}")
+
+
+def _eval_compare(node: ast.Compare, github: _GithubContext) -> bool:
+    left = _eval_ast(node.left, github)
+    for operator, comparator in zip(node.ops, node.comparators):
+        right = _eval_ast(comparator, github)
+        if isinstance(operator, ast.Eq):
+            passed = left == right
+        elif isinstance(operator, ast.NotEq):
+            passed = left != right
+        else:
+            raise ValueError(f"Unsupported comparison: {type(operator).__name__}")
+        if not passed:
+            return False
+        left = right
+    return True
+
+
+def _eval_call(node: ast.Call, github: _GithubContext) -> object:
+    if (
+        not isinstance(node.func, ast.Name)
+        or node.func.id != "format"
+        or node.keywords
+    ):
+        raise ValueError("Only format(...) calls are supported in concurrency expressions")
+    args = [_eval_ast(arg, github) for arg in node.args]
+    if not args or not isinstance(args[0], str):
+        raise ValueError("format(...) requires a string template")
+    return args[0].format(*args[1:])
+
+
+def _eval_ast(node: ast.AST, github: _GithubContext) -> object:
+    if isinstance(node, ast.Expression):
+        return _eval_ast(node.body, github)
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        if node.id == "github":
+            return github
+        raise ValueError(f"Unsupported expression name: {node.id}")
+    if isinstance(node, ast.Attribute):
+        base = _eval_ast(node.value, github)
+        if not isinstance(base, _GithubContext):
+            raise ValueError(f"Invalid attribute access on {type(base).__name__}")
+        return base.attribute(node.attr)
+    if isinstance(node, ast.BoolOp):
+        return _eval_bool_op(node, github)
+    if isinstance(node, ast.Compare):
+        return _eval_compare(node, github)
+    if isinstance(node, ast.Call):
+        return _eval_call(node, github)
+    raise ValueError(f"Unsupported expression node: {type(node).__name__}")
+
+
+def evaluate_github_expression(expression: str, context: dict[str, object]) -> object:
+    translated = expression.replace("&&", " and ").replace("||", " or ")
+    tree = ast.parse(translated, mode="eval")
+    return _eval_ast(tree, _GithubContext(context))
+
+
+def evaluate_template(template: str, context: dict[str, object]) -> object:
+    full_expression = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", template, re.DOTALL)
+    if full_expression:
+        return evaluate_github_expression(full_expression.group(1), context)
+
+    def replace(match: re.Match[str]) -> str:
+        value = evaluate_github_expression(match.group(1), context)
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return "" if value is None else str(value)
+
+    return re.sub(r"\$\{\{\s*(.*?)\s*\}\}", replace, template, flags=re.DOTALL)
+
 
 
 class WorkflowContractTests(unittest.TestCase):
@@ -41,6 +200,134 @@ class WorkflowContractTests(unittest.TestCase):
             if ref.startswith("./"):
                 continue
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
+
+    def test_ci_concurrency_policy_isolates_events_and_main_validation(self):
+        blocks = concurrency_blocks(CI.read_text(encoding="utf-8"))
+        self.assertEqual(len(blocks), 1)
+        block = blocks[0]
+        self.assertEqual(
+            block["group"],
+            "ci-${{ github.event_name }}-${{ "
+            "(github.event_name == 'pull_request' && "
+            "format('pr-{0}', github.event.pull_request.number)) || "
+            "(github.event_name == 'workflow_dispatch' && "
+            "format('run-{0}', github.run_id)) || github.ref }}",
+        )
+        self.assertEqual(
+            block["cancel-in-progress"],
+            "${{ github.event_name != 'workflow_dispatch' }}",
+        )
+        scenarios = {
+            "main_push": (
+                {
+                    "event_name": "push",
+                    "ref": "refs/heads/main",
+                    "run_id": "100",
+                    "event": {},
+                },
+                "ci-push-refs/heads/main",
+            ),
+            "pr_open": (
+                {
+                    "event_name": "pull_request",
+                    "ref": "refs/pull/401/merge",
+                    "run_id": "101",
+                    "event": {"pull_request": {"number": 401}},
+                },
+                "ci-pull_request-pr-401",
+            ),
+            "pr_merged": (
+                {
+                    "event_name": "pull_request",
+                    "ref": "refs/heads/main",
+                    "run_id": "102",
+                    "event": {"pull_request": {"number": 401, "merged": True}},
+                },
+                "ci-pull_request-pr-401",
+            ),
+            "pr_other": (
+                {
+                    "event_name": "pull_request",
+                    "ref": "refs/pull/402/merge",
+                    "run_id": "103",
+                    "event": {"pull_request": {"number": 402}},
+                },
+                "ci-pull_request-pr-402",
+            ),
+            "merge_group": (
+                {
+                    "event_name": "merge_group",
+                    "ref": "refs/heads/gh-readonly-queue/main/pr-401-abc",
+                    "run_id": "104",
+                    "event": {"merge_group": {"base_ref": "main"}},
+                },
+                "ci-merge_group-refs/heads/gh-readonly-queue/main/pr-401-abc",
+            ),
+            "dispatch_a": (
+                {
+                    "event_name": "workflow_dispatch",
+                    "ref": "refs/heads/main",
+                    "run_id": "200",
+                    "event": {},
+                },
+                "ci-workflow_dispatch-run-200",
+            ),
+            "dispatch_b": (
+                {
+                    "event_name": "workflow_dispatch",
+                    "ref": "refs/heads/main",
+                    "run_id": "201",
+                    "event": {},
+                },
+                "ci-workflow_dispatch-run-201",
+            ),
+        }
+        groups: dict[str, str] = {}
+        for name, (context, expected_group) in scenarios.items():
+            group = evaluate_template(block["group"], context)
+            self.assertEqual(group, expected_group, name)
+            self.assertIsInstance(group, str, name)
+            groups[name] = str(group)
+            expected_cancel = name not in {"dispatch_a", "dispatch_b"}
+            self.assertIs(
+                evaluate_template(block["cancel-in-progress"], context),
+                expected_cancel,
+                name,
+            )
+        self.assertNotEqual(groups["pr_merged"], groups["main_push"])
+        self.assertEqual(groups["pr_open"], groups["pr_merged"])
+        self.assertNotEqual(groups["pr_open"], groups["pr_other"])
+        self.assertNotEqual(groups["merge_group"], groups["main_push"])
+        self.assertNotEqual(groups["dispatch_a"], groups["main_push"])
+        self.assertNotEqual(groups["dispatch_a"], groups["dispatch_b"])
+
+    def test_concurrency_groups_are_audited_across_workflows(self):
+        shared: dict[str, list[tuple[str, dict[str, str]]]] = {}
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for block in concurrency_blocks(path.read_text(encoding="utf-8")):
+                shared.setdefault(block["group"], []).append((path.name, block))
+                if path.name == "ci.yml":
+                    continue
+                self.assertEqual(
+                    block["cancel-in-progress"],
+                    "false",
+                    f"{path.name}:{block['line']}",
+                )
+                self.assertFalse(
+                    block["group"].startswith("ci-"),
+                    f"{path.name}:{block['line']} {block['group']}",
+                )
+        collisions = {
+            group: entries for group, entries in shared.items() if len(entries) > 1
+        }
+        self.assertEqual(set(collisions), {"screenshot-report-pages"})
+        pages_entries = collisions["screenshot-report-pages"]
+        self.assertEqual(
+            sorted(name for name, _ in pages_entries),
+            ["nightly-e2e.yml", "publish-pr-screenshot-report.yml"],
+        )
+        for name, block in pages_entries:
+            self.assertEqual(block["cancel-in-progress"], "false", name)
 
     def test_all_ci_jobs_run_native_on_pinned_ubuntu(self):
         self.assertFalse((ROOT / ".github" / "actions" / "setup-workspace").exists())

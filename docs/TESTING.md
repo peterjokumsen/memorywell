@@ -35,6 +35,8 @@ enabled, and manual dispatch:
   cancellation; the Nx Cloud worker cleanup step keeps `if: always()`. Shell
   exit codes cannot request GitHub's `cancelled` conclusion, so
   `ci required-gate` exits nonzero fail-closed for any non-success result.
+  Workflow concurrency namespaces, the `#403` incident evidence and the
+  cross-workflow group audit live in [`CI_CONCURRENCY.md`](CI_CONCURRENCY.md).
 
 PR jobs check out the actual head commit and validate the cumulative affected
 scope against current `main` (covering stacked parent + child changes), with a

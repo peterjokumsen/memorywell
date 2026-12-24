@@ -45,10 +45,19 @@ on:
 permissions:
   contents: read
 
-# A new push to the same PR supersedes the previous run.
+# Namespace concurrency by event identity so unrelated events cannot cancel
+# each other. `github.ref` alone is unsafe: a merged pull_request run reports
+# the base branch ref (`refs/heads/main`) and collides with main push runs.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    ci-${{ github.event_name }}-${{
+      (github.event_name == 'pull_request' &&
+       format('pr-{0}', github.event.pull_request.number)) ||
+      (github.event_name == 'workflow_dispatch' &&
+       format('run-{0}', github.run_id)) ||
+      github.ref
+    }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
   # Keep the pnpm store at a stable path that actions/cache can restore inside
