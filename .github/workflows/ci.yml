@@ -78,6 +78,9 @@ env:
   NX_CACHE_DIRECTORY: .nx/cache
   # Keep the Nx cache index SQLite DB at a stable cacheable workspace path.
   NX_WORKSPACE_DATA_DIRECTORY: .nx/workspace-data
+  # Nx otherwise names the SQLite DB from the host machine-id, which
+  # differs per hosted runner and defeats cross-runner cache restore.
+  NX_DB_NAME: ci-nx-cache
 
 defaults:
   run:

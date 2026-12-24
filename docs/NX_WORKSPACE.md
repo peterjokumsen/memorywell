@@ -171,9 +171,12 @@ the shared default no-cloud mode (opt-in via `NX_CLOUD_ENABLED` or
 `NX_CACHE_DIRECTORY=.nx/cache` and `NX_WORKSPACE_DATA_DIRECTORY=.nx/workspace-data`;
 only trusted `main` `ci.yml` validation runs save the cache, while PRs, forks
 and other workflows restore from the main-scoped `nx-cache-<runner.os>-`
-prefix. The cache archive holds Nx's content-addressed task outputs
-(validated against task inputs/outputs hashes) plus only the SQLite cache
-index files `.nx/workspace-data/*.db*` (Nx 24 indexes outputs in its
+prefix, with `NX_DB_NAME=ci-nx-cache` so Nx does not derive the DB filename
+from each hosted runner's `/etc/machine-id` (the post-merge #419 warm run
+restored the archive but opened a new machine-id DB and reported 0 hits). The
+cache archive holds Nx's content-addressed task outputs (validated against
+task inputs/outputs hashes) plus only the deterministic SQLite cache index
+files `.nx/workspace-data/ci-nx-cache-v6.db*` (Nx 24 indexes outputs in its
 `cache_outputs` DB; restoring outputs without the DB cannot produce hits). It
 never includes daemon logs/locks, project-graph caches, credentials,
 `node_modules` or coverage/report artifacts; GitHub's 10 GB repository cache

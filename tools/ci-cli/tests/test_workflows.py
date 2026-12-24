@@ -699,6 +699,7 @@ class WorkflowContractTests(unittest.TestCase):
         ]:
             self.assertIn("NX_CACHE_DIRECTORY: .nx/cache", text, name)
             self.assertIn("NX_WORKSPACE_DATA_DIRECTORY: .nx/workspace-data", text, name)
+            self.assertIn("NX_DB_NAME: ci-nx-cache", text, name)
             self.assertIn("NX_NO_CLOUD:", text, name)
             self.assertIn("uses: ./.github/actions/nx-cache-restore", text, name)
         for text in (ci_text, nightly_text, release_text):
