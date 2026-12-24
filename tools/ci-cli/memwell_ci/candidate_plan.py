@@ -528,6 +528,162 @@ def _plans_status(
     return "planned"
 
 
+class _CliPlanSession:
+    def __init__(
+        self,
+        workspace: Path,
+        command_env: dict[str, str],
+        timeout: int,
+        runner: Runner,
+    ) -> None:
+        self.workspace = workspace
+        self.command_env = command_env
+        self.timeout = timeout
+        self.runner = runner
+        self.preflight_runner = _preflight_runner(workspace, command_env, runner)
+        self.project_cache: dict[
+            tuple[str, str, str], tuple[tuple[str, ...] | None, str]
+        ] = {}
+        self.plan_cache: dict[
+            tuple[str, str, str, tuple[str, ...]], preflight.PlanOutcome
+        ] = {}
+
+    def projects_for(
+        self, scope_entry: dict[str, Any], scope_name: str
+    ) -> tuple[tuple[str, ...] | None, str]:
+        mode = scope_entry["mode"]
+        if mode == "unknown":
+            return None, _scope_query_diagnostic(mode, scope_name)
+        key = _scope_query_key(mode, scope_entry["base"], scope_entry["head"])
+        if key not in self.project_cache:
+            self.project_cache[key] = query_affected_projects(
+                mode=mode,
+                base=scope_entry["base"],
+                head=scope_entry["head"],
+                root=self.workspace,
+                env=self.command_env,
+                timeout=self.timeout,
+                runner=self.runner,
+            )
+        return self.project_cache[key]
+
+    def _plan_outcome(
+        self,
+        scope_entry: dict[str, Any],
+        targets: tuple[str, ...],
+    ) -> preflight.PlanOutcome:
+        mode = scope_entry["mode"]
+        base = scope_entry["base"] if mode == "affected" else ""
+        head = scope_entry["head"] if mode == "affected" else ""
+        key = (mode, base, head, targets)
+        if key not in self.plan_cache:
+            self.plan_cache[key] = _validation_plan(
+                mode=mode,
+                base=base,
+                head=head,
+                targets=targets,
+                timeout=self.timeout,
+                runner=self.preflight_runner,
+            )
+        return self.plan_cache[key]
+
+    def validation_section(
+        self,
+        scope_entry: dict[str, Any],
+        targets: tuple[str, ...],
+        *,
+        projects_known: bool,
+        project_error: str,
+        scope_name: str,
+    ) -> dict[str, Any]:
+        if not projects_known:
+            return _conservative_validation_section(
+                project_error
+                or _scope_query_diagnostic(scope_entry["mode"], scope_name)
+            )
+        outcome = self._plan_outcome(scope_entry, targets)
+        return _validation_section(outcome, scope_entry["mode"])
+
+
+def _assemble_candidate_plan(
+    *,
+    event_name: str,
+    ref: str,
+    scope_model: dict[str, Any],
+    incremental_targets: tuple[str, ...],
+    cumulative_targets: tuple[str, ...],
+    policy_excluded: bool,
+    incremental_projects: tuple[str, ...] | None,
+    cumulative_projects: tuple[str, ...] | None,
+    incremental_validation: dict[str, Any],
+    cumulative_validation: dict[str, Any],
+    web: dict[str, Any],
+    bff: dict[str, Any],
+) -> dict[str, Any]:
+    incremental_known = incremental_projects is not None
+    cumulative_known = cumulative_projects is not None
+    incremental_projects_list = list(incremental_projects or ())
+    cumulative_projects_list = list(cumulative_projects or ())
+    incremental_status = _scope_status(
+        scope_mode=scope_model["incremental"]["mode"],
+        known=incremental_known,
+        validation=incremental_validation,
+        e2e={"web": web, "bff": bff},
+    )
+    cumulative_status = _scope_status(
+        scope_mode=scope_model["cumulative"]["mode"],
+        known=cumulative_known,
+        validation=cumulative_validation,
+    )
+    scope_model["incremental"]["status"] = incremental_status
+    scope_model["cumulative"]["status"] = cumulative_status
+    status = _plans_status(
+        scope_model=scope_model,
+        incremental_status=incremental_status,
+        cumulative_status=cumulative_status,
+    )
+    incremental_section = {
+        "mode": scope_model["incremental"]["mode"],
+        "base": scope_model["incremental"]["base"],
+        "head": scope_model["incremental"]["head"],
+        "reason": scope_model["incremental"]["reason"],
+        "status": incremental_status,
+        "affectedProjects": incremental_projects_list,
+        "affectedProjectCount": len(incremental_projects_list),
+        "affectedProjectsKnown": incremental_known,
+        "targets": list(incremental_targets),
+        "validation": incremental_validation,
+        "e2e": {"web": web, "bff": bff},
+    }
+    cumulative_section = {
+        "mode": scope_model["cumulative"]["mode"],
+        "base": scope_model["cumulative"]["base"],
+        "head": scope_model["cumulative"]["head"],
+        "reason": scope_model["cumulative"]["reason"],
+        "status": cumulative_status,
+        "affectedProjects": cumulative_projects_list,
+        "affectedProjectCount": len(cumulative_projects_list),
+        "affectedProjectsKnown": cumulative_known,
+        "targets": list(cumulative_targets),
+        "validation": cumulative_validation,
+        # Explicit cumulative .NET applicability for follow-up #395.
+        "hasDotnetTasks": cumulative_validation["hasDotnetTasks"],
+    }
+    return {
+        "schemaVersion": PLAN_SCHEMA_VERSION,
+        "generatedAt": utc_now(),
+        "event": {"name": event_name, "ref": ref},
+        "policy": {"mainCiE2eExcluded": policy_excluded},
+        "planStatus": status,
+        "scope": scope_model,
+        "incremental": incremental_section,
+        "cumulative": cumulative_section,
+        "comparison": _comparison_section(
+            incremental_section, cumulative_section
+        ),
+    }
+
+
 def build_candidate_plan(
     *,
     event_name: str,
@@ -558,163 +714,48 @@ def build_candidate_plan(
     policy_excluded = is_main_ci_policy(event_name, ref)
     parsed_incremental_targets = preflight.split_targets(incremental_targets)
     parsed_cumulative_targets = preflight.split_targets(cumulative_targets)
-    preflight_runner = _preflight_runner(workspace, command_env, runner)
-    project_cache: dict[tuple[str, str, str], tuple[tuple[str, ...] | None, str]] = {}
-    plan_cache: dict[tuple[str, str, str, tuple[str, ...]], preflight.PlanOutcome] = {}
-
-    def projects_for(
-        scope_entry: dict[str, Any], scope_name: str
-    ) -> tuple[tuple[str, ...] | None, str]:
-        mode = scope_entry["mode"]
-        if mode == "unknown":
-            return None, _scope_query_diagnostic(mode, scope_name)
-        key = _scope_query_key(mode, scope_entry["base"], scope_entry["head"])
-        if key not in project_cache:
-            project_cache[key] = query_affected_projects(
-                mode=mode,
-                base=scope_entry["base"],
-                head=scope_entry["head"],
-                root=workspace,
-                env=command_env,
-                timeout=timeout,
-                runner=runner,
-            )
-        return project_cache[key]
-
-    def validation_for(
-        scope_entry: dict[str, Any],
-        targets: tuple[str, ...],
-        *,
-        scope_name: str,
-    ) -> tuple[dict[str, Any], bool]:
-        mode = scope_entry["mode"]
-        if mode == "unknown":
-            return (
-                _conservative_validation_section(
-                    _scope_query_diagnostic(mode, scope_name)
-                ),
-                False,
-            )
-        key = (
-            mode,
-            scope_entry["base"] if mode == "affected" else "",
-            scope_entry["head"] if mode == "affected" else "",
-            targets,
-        )
-        if key not in plan_cache:
-            plan_cache[key] = _validation_plan(
-                mode=mode,
-                base=key[1],
-                head=key[2],
-                targets=targets,
-                timeout=timeout,
-                runner=preflight_runner,
-            )
-        outcome = plan_cache[key]
-        return _validation_section(outcome, mode), not outcome.conservative
-
-    incremental_projects, incremental_error = projects_for(
+    session = _CliPlanSession(workspace, command_env, timeout, runner)
+    incremental_projects, incremental_error = session.projects_for(
         scope_model["incremental"], "incremental"
     )
-    incremental_known = incremental_projects is not None
-    if incremental_known:
-        incremental_validation = validation_for(
-            scope_model["incremental"],
-            parsed_incremental_targets,
-            scope_name="incremental",
-        )[0]
-    else:
-        incremental_validation = _conservative_validation_section(
-            incremental_error
-            or _scope_query_diagnostic(
-                scope_model["incremental"]["mode"], "incremental"
-            )
-        )
+    incremental_validation = session.validation_section(
+        scope_model["incremental"],
+        parsed_incremental_targets,
+        projects_known=incremental_projects is not None,
+        project_error=incremental_error,
+        scope_name="incremental",
+    )
     web, bff = _e2e_sections_for_incremental(
         scope_model=scope_model,
         timeout=timeout,
-        runner=preflight_runner,
+        runner=session.preflight_runner,
         policy_excluded=policy_excluded,
         incremental_validation=incremental_validation,
     )
-    incremental_projects_list = list(incremental_projects or ())
-    incremental_status = _scope_status(
-        scope_mode=scope_model["incremental"]["mode"],
-        known=incremental_known,
-        validation=incremental_validation,
-        e2e={"web": web, "bff": bff},
-    )
-
-    cumulative_projects, cumulative_error = projects_for(
+    cumulative_projects, cumulative_error = session.projects_for(
         scope_model["cumulative"], "cumulative"
     )
-    cumulative_known = cumulative_projects is not None
-    if cumulative_known:
-        cumulative_validation = validation_for(
-            scope_model["cumulative"],
-            parsed_cumulative_targets,
-            scope_name="cumulative",
-        )[0]
-    else:
-        cumulative_validation = _conservative_validation_section(
-            cumulative_error
-            or _scope_query_diagnostic(
-                scope_model["cumulative"]["mode"], "cumulative"
-            )
-        )
-    cumulative_projects_list = list(cumulative_projects or ())
-    cumulative_status = _scope_status(
-        scope_mode=scope_model["cumulative"]["mode"],
-        known=cumulative_known,
-        validation=cumulative_validation,
+    cumulative_validation = session.validation_section(
+        scope_model["cumulative"],
+        parsed_cumulative_targets,
+        projects_known=cumulative_projects is not None,
+        project_error=cumulative_error,
+        scope_name="cumulative",
     )
-    scope_model["incremental"]["status"] = incremental_status
-    scope_model["cumulative"]["status"] = cumulative_status
-    status = _plans_status(
+    return _assemble_candidate_plan(
+        event_name=event_name,
+        ref=ref,
         scope_model=scope_model,
-        incremental_status=incremental_status,
-        cumulative_status=cumulative_status,
+        incremental_targets=parsed_incremental_targets,
+        cumulative_targets=parsed_cumulative_targets,
+        policy_excluded=policy_excluded,
+        incremental_projects=incremental_projects,
+        cumulative_projects=cumulative_projects,
+        incremental_validation=incremental_validation,
+        cumulative_validation=cumulative_validation,
+        web=web,
+        bff=bff,
     )
-    incremental_section = {
-        "mode": scope_model["incremental"]["mode"],
-        "base": scope_model["incremental"]["base"],
-        "head": scope_model["incremental"]["head"],
-        "reason": scope_model["incremental"]["reason"],
-        "status": incremental_status,
-        "affectedProjects": incremental_projects_list,
-        "affectedProjectCount": len(incremental_projects_list),
-        "affectedProjectsKnown": incremental_known,
-        "targets": list(parsed_incremental_targets),
-        "validation": incremental_validation,
-        "e2e": {"web": web, "bff": bff},
-    }
-    cumulative_section = {
-        "mode": scope_model["cumulative"]["mode"],
-        "base": scope_model["cumulative"]["base"],
-        "head": scope_model["cumulative"]["head"],
-        "reason": scope_model["cumulative"]["reason"],
-        "status": cumulative_status,
-        "affectedProjects": cumulative_projects_list,
-        "affectedProjectCount": len(cumulative_projects_list),
-        "affectedProjectsKnown": cumulative_known,
-        "targets": list(parsed_cumulative_targets),
-        "validation": cumulative_validation,
-        # Explicit cumulative .NET applicability for follow-up #395.
-        "hasDotnetTasks": cumulative_validation["hasDotnetTasks"],
-    }
-    return {
-        "schemaVersion": PLAN_SCHEMA_VERSION,
-        "generatedAt": utc_now(),
-        "event": {"name": event_name, "ref": ref},
-        "policy": {"mainCiE2eExcluded": policy_excluded},
-        "planStatus": status,
-        "scope": scope_model,
-        "incremental": incremental_section,
-        "cumulative": cumulative_section,
-        "comparison": _comparison_section(
-            incremental_section, cumulative_section
-        ),
-    }
 
 
 def _bool(value: Any) -> str:

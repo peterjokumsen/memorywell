@@ -201,6 +201,96 @@ def _load_plan(plan_path: Path) -> tuple[dict[str, Any] | None, str]:
     return payload, ""
 
 
+def _normalized_entry(
+    *,
+    plan_status: str,
+    scope_mode: str,
+    validation_mode: str,
+    validation: dict[str, Any],
+    known: bool,
+    cumulative_base: str,
+    incremental_base: str,
+    scope_base: str,
+    head: str,
+) -> dict[str, Any]:
+    return {
+        "planStatus": plan_status,
+        "scopeMode": scope_mode,
+        "validationMode": validation_mode,
+        "validationStatus": str(validation.get("status") or ""),
+        "validationConservative": validation.get("conservative") is True,
+        "hasDotnetTasks": validation.get("hasDotnetTasks") is True,
+        "affectedProjectsKnown": known,
+        "cumulativeBase": cumulative_base,
+        "incrementalBase": incremental_base,
+        "scopeBase": scope_base,
+        "head": head,
+    }
+
+
+def _normalize_plan_v2(
+    payload: dict[str, Any], plan_status: str
+) -> tuple[dict[str, Any] | None, str]:
+    scope = payload.get("scope")
+    cumulative = payload.get("cumulative")
+    if not isinstance(scope, dict) or not isinstance(cumulative, dict):
+        return None, REASON_PLAN_INVALID
+    cumulative_scope = scope.get("cumulative")
+    incremental_scope = scope.get("incremental")
+    validation = cumulative.get("validation")
+    if (
+        not isinstance(cumulative_scope, dict)
+        or not isinstance(incremental_scope, dict)
+        or not isinstance(validation, dict)
+    ):
+        return None, REASON_PLAN_INVALID
+    known = cumulative.get("affectedProjectsKnown")
+    if not isinstance(known, bool):
+        return None, REASON_PLAN_INVALID
+    cumulative_base = str(cumulative_scope.get("base") or "")
+    mode = str(cumulative_scope.get("mode") or "")
+    return (
+        _normalized_entry(
+            plan_status=plan_status,
+            scope_mode=mode,
+            validation_mode=mode,
+            validation=validation,
+            known=known,
+            cumulative_base=cumulative_base,
+            incremental_base=str(incremental_scope.get("base") or ""),
+            scope_base=cumulative_base,
+            head=str(scope.get("head") or cumulative_scope.get("head") or ""),
+        ),
+        "",
+    )
+
+
+def _normalize_plan_v1(
+    payload: dict[str, Any], plan_status: str
+) -> tuple[dict[str, Any] | None, str]:
+    scope = payload.get("scope")
+    validation = payload.get("validation")
+    if not isinstance(scope, dict) or not isinstance(validation, dict):
+        return None, REASON_PLAN_INVALID
+    known = payload.get("affectedProjectsKnown")
+    if not isinstance(known, bool):
+        return None, REASON_PLAN_INVALID
+    return (
+        _normalized_entry(
+            plan_status=plan_status,
+            scope_mode=str(scope.get("mode") or ""),
+            validation_mode=str(scope.get("validationMode") or ""),
+            validation=validation,
+            known=known,
+            cumulative_base=str(scope.get("cumulativeBase") or scope.get("base") or ""),
+            incremental_base=str(scope.get("incrementalBase") or scope.get("base") or ""),
+            scope_base=str(scope.get("base") or ""),
+            head=str(scope.get("head") or ""),
+        ),
+        "",
+    )
+
+
 def _normalize_plan(
     payload: dict[str, Any] | None, load_error: str
 ) -> tuple[dict[str, Any] | None, str]:
@@ -210,57 +300,8 @@ def _normalize_plan(
     if not isinstance(plan_status, str) or not plan_status:
         return None, REASON_PLAN_INVALID
     if payload.get("schemaVersion") == 2:
-        scope = payload.get("scope")
-        cumulative = payload.get("cumulative")
-        if not isinstance(scope, dict) or not isinstance(cumulative, dict):
-            return None, REASON_PLAN_INVALID
-        cumulative_scope = scope.get("cumulative")
-        incremental_scope = scope.get("incremental")
-        validation = cumulative.get("validation")
-        if (
-            not isinstance(cumulative_scope, dict)
-            or not isinstance(incremental_scope, dict)
-            or not isinstance(validation, dict)
-        ):
-            return None, REASON_PLAN_INVALID
-        known = cumulative.get("affectedProjectsKnown")
-        if not isinstance(known, bool):
-            return None, REASON_PLAN_INVALID
-        cumulative_base = str(cumulative_scope.get("base") or "")
-        return {
-            "planStatus": plan_status,
-            "scopeMode": str(cumulative_scope.get("mode") or ""),
-            "validationMode": str(cumulative_scope.get("mode") or ""),
-            "validationStatus": str(validation.get("status") or ""),
-            "validationConservative": validation.get("conservative") is True,
-            "hasDotnetTasks": validation.get("hasDotnetTasks") is True,
-            "affectedProjectsKnown": known,
-            "cumulativeBase": cumulative_base,
-            "incrementalBase": str(incremental_scope.get("base") or ""),
-            "scopeBase": cumulative_base,
-            "head": str(scope.get("head") or cumulative_scope.get("head") or ""),
-        }, ""
-    scope = payload.get("scope")
-    validation = payload.get("validation")
-    if not isinstance(scope, dict) or not isinstance(validation, dict):
-        return None, REASON_PLAN_INVALID
-    known = payload.get("affectedProjectsKnown")
-    if not isinstance(known, bool):
-        return None, REASON_PLAN_INVALID
-    normalized = {
-        "planStatus": plan_status,
-        "scopeMode": str(scope.get("mode") or ""),
-        "validationMode": str(scope.get("validationMode") or ""),
-        "validationStatus": str(validation.get("status") or ""),
-        "validationConservative": validation.get("conservative") is True,
-        "hasDotnetTasks": validation.get("hasDotnetTasks") is True,
-        "affectedProjectsKnown": known,
-        "cumulativeBase": str(scope.get("cumulativeBase") or scope.get("base") or ""),
-        "incrementalBase": str(scope.get("incrementalBase") or scope.get("base") or ""),
-        "scopeBase": str(scope.get("base") or ""),
-        "head": str(scope.get("head") or ""),
-    }
-    return normalized, ""
+        return _normalize_plan_v2(payload, plan_status)
+    return _normalize_plan_v1(payload, plan_status)
 
 
 def _scope_decision(

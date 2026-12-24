@@ -165,6 +165,8 @@ DURATION_RE = re.compile(r"^\d+(?:\.\d+)?$")
 MAX_TEXT = 20000
 COLLECTED_BY = "tools/ci-cli memwell_ci.reports v1"
 WORKFLOW_RUN_LABEL = "Workflow run"
+SCOPE_UNAVAILABLE = "scope unavailable"
+NX_OUTPUT_LOG = "nx-output.log"
 
 
 def utc_now() -> str:
@@ -840,9 +842,9 @@ def _scope_or_default(env: dict[str, str]) -> dict[str, Any]:
     head = _env(env, "CANDIDATE_SHA")
     return {
         "mode": "unknown",
-        "reason": "scope unavailable",
+        "reason": SCOPE_UNAVAILABLE,
         "validationMode": "unknown",
-        "validationReason": "scope unavailable",
+        "validationReason": SCOPE_UNAVAILABLE,
         "base": "",
         "head": head,
         "incrementalBase": "",
@@ -851,14 +853,14 @@ def _scope_or_default(env: dict[str, str]) -> dict[str, Any]:
             "mode": "unknown",
             "base": "",
             "head": head,
-            "reason": "scope unavailable",
+            "reason": SCOPE_UNAVAILABLE,
             "status": "unknown",
         },
         "cumulative": {
             "mode": "unknown",
             "base": "",
             "head": head,
-            "reason": "scope unavailable",
+            "reason": SCOPE_UNAVAILABLE,
             "status": "unknown",
         },
     }
@@ -926,7 +928,7 @@ def _validate_invocation(
     command: str | None = None,
     scope_mode: str | None = None,
 ) -> dict[str, Any]:
-    log_path = report_dir / "nx-output.log"
+    log_path = report_dir / NX_OUTPUT_LOG
     return evidence.collect_nx_invocation(
         report_dir,
         evidence.load_cacheability(Path.cwd()),
@@ -962,6 +964,33 @@ def _combined_nx_outcome(env: dict[str, str]) -> str:
     return _env(env, "NX_OUTCOME")
 
 
+def _meta_text(meta: Any, key: str) -> str:
+    if not isinstance(meta, dict):
+        return ""
+    value = meta.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _meta_attempt_command(meta: Any) -> str:
+    attempts = meta.get("attempts") if isinstance(meta, dict) else None
+    if not isinstance(attempts, list):
+        return ""
+    for attempt in reversed(attempts):
+        if not isinstance(attempt, dict):
+            continue
+        value = attempt.get("command")
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+def _meta_targets(meta: Any, default_targets: tuple[str, ...]) -> list[str]:
+    raw_targets = meta.get("targets") if isinstance(meta, dict) else None
+    if isinstance(raw_targets, list) and raw_targets:
+        return [str(item) for item in raw_targets if isinstance(item, str)]
+    return list(default_targets)
+
+
 def _phase_command(
     env: dict[str, str],
     phase_name: str,
@@ -972,33 +1001,14 @@ def _phase_command(
     explicit = _env(env, f"NX_{phase_name.upper()}_COMMAND")
     if explicit:
         return explicit
-    mode = str(side.get("mode") or "affected")
-    base = str(side.get("base") or "")
-    head = str(side.get("head") or "")
-    targets = list(default_targets)
-    if isinstance(meta, dict):
-        attempts = meta.get("attempts")
-        if isinstance(attempts, list):
-            for attempt in reversed(attempts):
-                if not isinstance(attempt, dict):
-                    continue
-                value = attempt.get("command")
-                if isinstance(value, str) and value.strip():
-                    return value
-        meta_mode = meta.get("mode")
-        if isinstance(meta_mode, str) and meta_mode:
-            mode = meta_mode
-        meta_targets = meta.get("targets")
-        if isinstance(meta_targets, list) and meta_targets:
-            targets = [str(item) for item in meta_targets if isinstance(item, str)]
-        meta_base = meta.get("base")
-        if isinstance(meta_base, str) and meta_base:
-            base = meta_base
-        meta_head = meta.get("head")
-        if isinstance(meta_head, str) and meta_head:
-            head = meta_head
+    attempt_command = _meta_attempt_command(meta)
+    if attempt_command:
+        return attempt_command
+    mode = _meta_text(meta, "mode") or str(side.get("mode") or "affected")
+    base = _meta_text(meta, "base") or str(side.get("base") or "")
+    head = _meta_text(meta, "head") or str(side.get("head") or "")
+    target_text = " ".join(_meta_targets(meta, default_targets))
     parallel = _env(env, "NX_PARALLEL", "2")
-    target_text = " ".join(targets)
     if mode == "full":
         return f"nx run-many -t {target_text} --parallel={parallel}"
     if mode == "affected" and base and head:
@@ -1015,6 +1025,140 @@ DUAL_VALIDATION_PHASES = (
 )
 
 
+def _phase_env(env: dict[str, str], outcome_key: str) -> dict[str, str]:
+    phase_env = dict(env)
+    outcome = _env(env, outcome_key)
+    if outcome:
+        phase_env["NX_OUTCOME"] = outcome
+    return phase_env
+
+
+def _phase_metadata(phase_dir: Path) -> dict[str, Any] | None:
+    meta_raw, _ = _load_json_object(phase_dir / "nx-exec.json")
+    return meta_raw if isinstance(meta_raw, dict) else None
+
+
+def _phase_scope_values(
+    scope: dict[str, Any], phase_name: str
+) -> tuple[dict[str, Any], str, str, str]:
+    side = scope.get(phase_name)
+    side_dict = side if isinstance(side, dict) else {}
+    mode = str(side_dict.get("mode") or scope.get("mode") or "affected")
+    base = str(side_dict.get("base") or "")
+    head = str(side_dict.get("head") or scope.get("head") or "")
+    return side_dict, mode, base, head
+
+
+def _phase_entry(
+    *,
+    phase_name: str,
+    mode: str,
+    base: str,
+    head: str,
+    targets: list[str],
+    invocation: dict[str, Any],
+    execution_mode: str,
+    execution_reason: str,
+    cloud: dict[str, Any],
+    resource: dict[str, Any],
+    exec_info: dict[str, Any],
+    phase_env: dict[str, str],
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "name": phase_name,
+        "scopeMode": mode,
+        "base": base,
+        "head": head,
+        "targets": targets,
+        "invocationId": invocation["id"],
+        "executionMode": execution_mode,
+        "executionReason": _s(execution_reason, 500),
+        "cloud": cloud,
+        "resourceUsage": resource,
+    }
+    workers = _workers_evidence(exec_info)
+    if workers is not None:
+        entry["workers"] = workers
+    fallback = _fallback_evidence(
+        phase_env, execution_mode, execution_reason, exec_info
+    )
+    if fallback is not None:
+        entry["fallback"] = fallback
+    return entry
+
+
+def _collect_dual_phase(
+    report_dir: Path,
+    env: dict[str, str],
+    scope: dict[str, Any],
+    auto_discover_nx: bool,
+    phase_name: str,
+    outcome_key: str,
+    default_targets: tuple[str, ...],
+) -> tuple[dict[str, Any], dict[str, Any], str, dict[str, Any]]:
+    phase_dir = report_dir / phase_name
+    side, mode, base, head = _phase_scope_values(scope, phase_name)
+    phase_env = _phase_env(env, outcome_key)
+    meta = _phase_metadata(phase_dir)
+    exec_info = _exec_info(_load_exec_meta(phase_dir))
+    execution_mode, execution_reason = _validate_execution(phase_env, exec_info)
+    invocation = _validate_invocation(
+        phase_dir,
+        phase_env,
+        scope,
+        auto_discover_nx,
+        execution_mode,
+        invocation_id=f"nx-{phase_name}",
+        command=_phase_command(env, phase_name, side, meta, default_targets),
+        scope_mode=mode,
+    )
+    phase_log = _read_report_text(phase_dir / NX_OUTPUT_LOG, 200000)
+    cloud, resource = _validate_resource(
+        phase_env,
+        phase_dir,
+        phase_log,
+        execution_mode,
+        execution_reason,
+        exec_info,
+        invocation,
+    )
+    entry = _phase_entry(
+        phase_name=phase_name,
+        mode=mode,
+        base=base,
+        head=head,
+        targets=_meta_targets(meta, default_targets),
+        invocation=invocation,
+        execution_mode=execution_mode,
+        execution_reason=execution_reason,
+        cloud=cloud,
+        resource=resource,
+        exec_info=exec_info,
+        phase_env=phase_env,
+    )
+    return invocation, entry, phase_log, exec_info
+
+
+def _combined_phase_execution_mode(phases: list[dict[str, Any]]) -> str:
+    modes = [str(item.get("executionMode") or "") for item in phases]
+    for candidate in ("distributed", "local-fallback"):
+        if candidate in modes:
+            return candidate
+    return modes[0] if modes else "unknown"
+
+
+def _primary_phase_payload(primary: dict[str, Any] | None) -> dict[str, Any]:
+    if primary is not None:
+        return primary
+    return {
+        "cloud": {"state": "unavailable", "reason": "No validation phase metadata."},
+        "resourceUsage": {
+            "status": "unavailable",
+            "reason": "No validation phase metadata.",
+        },
+    }
+
+
 def _collect_dual_validation_phases(
     report_dir: Path,
     env: dict[str, str],
@@ -1027,97 +1171,31 @@ def _collect_dual_validation_phases(
     primary: dict[str, Any] | None = None
     primary_exec_info: dict[str, Any] = _exec_info(None)
     for phase_name, outcome_key, default_targets in DUAL_VALIDATION_PHASES:
-        phase_dir = report_dir / phase_name
-        side = scope.get(phase_name) if isinstance(scope.get(phase_name), dict) else {}
-        phase_env = dict(env)
-        outcome = _env(env, outcome_key)
-        if outcome:
-            phase_env["NX_OUTCOME"] = outcome
-        meta_raw, _ = _load_json_object(phase_dir / "nx-exec.json")
-        meta = meta_raw if isinstance(meta_raw, dict) else None
-        exec_info = _exec_info(_load_exec_meta(phase_dir))
-        execution_mode, execution_reason = _validate_execution(phase_env, exec_info)
-        mode = str(side.get("mode") or scope.get("mode") or "affected")
-        base = str(side.get("base") or "")
-        head = str(side.get("head") or scope.get("head") or "")
-        command = _phase_command(
-            env, phase_name, side, meta, default_targets
-        )
-        invocation = _validate_invocation(
-            phase_dir,
-            phase_env,
+        invocation, entry, phase_log, exec_info = _collect_dual_phase(
+            report_dir,
+            env,
             scope,
             auto_discover_nx,
-            execution_mode,
-            invocation_id=f"nx-{phase_name}",
-            command=command,
-            scope_mode=mode,
+            phase_name,
+            outcome_key,
+            default_targets,
         )
-        phase_log = _read_report_text(phase_dir / "nx-output.log", 200000)
+        phases.append(entry)
+        invocations.append(invocation)
         if phase_log:
             logs.append(phase_log)
-        cloud, resource = _validate_resource(
-            phase_env,
-            phase_dir,
-            phase_log,
-            execution_mode,
-            execution_reason,
-            exec_info,
-            invocation,
-        )
-        meta_targets = meta.get("targets") if isinstance(meta, dict) else None
-        targets = (
-            [str(item) for item in meta_targets if isinstance(item, str)]
-            if isinstance(meta_targets, list) and meta_targets
-            else list(default_targets)
-        )
-        phase_entry: dict[str, Any] = {
-            "name": phase_name,
-            "scopeMode": mode,
-            "base": base,
-            "head": head,
-            "targets": targets,
-            "invocationId": invocation["id"],
-            "executionMode": execution_mode,
-            "executionReason": _s(execution_reason, 500),
-            "cloud": cloud,
-            "resourceUsage": resource,
-        }
-        workers = _workers_evidence(exec_info)
-        if workers is not None:
-            phase_entry["workers"] = workers
-        fallback = _fallback_evidence(
-            phase_env, execution_mode, execution_reason, exec_info
-        )
-        if fallback is not None:
-            phase_entry["fallback"] = fallback
-        phases.append(phase_entry)
-        invocations.append(invocation)
         if primary is None:
-            primary = phase_entry
+            primary = entry
             primary_exec_info = exec_info
-    modes = [str(item["executionMode"]) for item in phases]
-    if "distributed" in modes:
-        execution_mode = "distributed"
-    elif "local-fallback" in modes:
-        execution_mode = "local-fallback"
-    elif modes:
-        execution_mode = modes[0]
-    else:
-        execution_mode = "unknown"
-    execution_reason = "; ".join(
-        f"{item['name']}: {item['executionReason']}" for item in phases
-    )
-    safe_primary = primary or {
-        "cloud": {"state": "unavailable", "reason": "No validation phase metadata."},
-        "resourceUsage": {"status": "unavailable", "reason": "No validation phase metadata."},
-    }
+    safe_primary = _primary_phase_payload(primary)
     return {
         "invocations": invocations,
         "phases": phases,
         "logText": "\n".join(logs),
-        "executionMode": execution_mode,
-        "executionReason": execution_reason,
+        "executionMode": _combined_phase_execution_mode(phases),
+        "executionReason": "; ".join(
+            f"{item['name']}: {item['executionReason']}" for item in phases
+        ),
         "cloud": safe_primary["cloud"],
         "resourceUsage": safe_primary["resourceUsage"],
         "execInfo": primary_exec_info,
@@ -1670,7 +1748,7 @@ def build_validate_report(
         checks_env = dict(env)
         checks_env["NX_OUTCOME"] = _combined_nx_outcome(env)
     else:
-        log_text = _read_report_text(report_dir / "nx-output.log", 200000)
+        log_text = _read_report_text(report_dir / NX_OUTPUT_LOG, 200000)
         exec_info = _exec_info(_load_exec_meta(report_dir))
         execution_mode, execution_reason = _validate_execution(env, exec_info)
         invocation = _validate_invocation(
@@ -2836,6 +2914,52 @@ def _plan_comparison_summary(raw: Any) -> dict[str, Any]:
     }
 
 
+def _legacy_scope_status(status: str) -> str:
+    return {
+        "conservative": "conservative",
+        "full": "full",
+        "empty": "empty",
+    }.get(status, "planned")
+
+
+def _legacy_plan_scope(
+    payload: dict[str, Any], status: str, head: str
+) -> dict[str, Any]:
+    legacy_scope = payload.get("scope") if isinstance(payload.get("scope"), dict) else {}
+    mode = legacy_scope.get("mode")
+    mode = mode if mode in PLAN_SCOPE_MODES else "unknown"
+    scope_status = _legacy_scope_status(status)
+    incremental_status = "empty" if status == "empty" else scope_status
+    return {
+        "head": head,
+        "incremental": {
+            "mode": mode,
+            "base": _s(
+                legacy_scope.get("incrementalBase") or legacy_scope.get("base") or "",
+                40,
+            ),
+            "head": head,
+            "reason": "pr-incremental",
+            "status": incremental_status,
+        },
+        "cumulative": {
+            "mode": mode,
+            "base": _s(
+                legacy_scope.get("cumulativeBase") or legacy_scope.get("base") or "",
+                40,
+            ),
+            "head": head,
+            "reason": "pr-cumulative",
+            "status": scope_status,
+        },
+    }
+
+
+def _legacy_plan_event(payload: dict[str, Any]) -> tuple[str, str]:
+    event = payload.get("event") if isinstance(payload.get("event"), dict) else {}
+    return _s(event.get("name") or "", 100), _s(event.get("ref") or "", 300)
+
+
 def _legacy_plan_evidence(payload: dict[str, Any]) -> dict[str, Any] | None:
     status = payload.get("planStatus")
     if status not in PLAN_STATUSES - {"unavailable"}:
@@ -2843,56 +2967,23 @@ def _legacy_plan_evidence(payload: dict[str, Any]) -> dict[str, Any] | None:
     project_info = _plan_projects(payload)
     if project_info is None:
         return None
-    projects, count, known = project_info
-    validation_raw = payload.get("validation")
-    if not isinstance(validation_raw, dict):
+    if not isinstance(payload.get("validation"), dict):
         return None
+    projects, count, known = project_info
     validation = _plan_validation_summary(payload)
     legacy_scope = payload.get("scope") if isinstance(payload.get("scope"), dict) else {}
     head = _s(legacy_scope.get("head") or "", 40)
-    mode = legacy_scope.get("mode") if legacy_scope.get("mode") in PLAN_SCOPE_MODES else "unknown"
-    incremental_base = _s(
-        legacy_scope.get("incrementalBase") or legacy_scope.get("base") or "", 40
-    )
-    cumulative_base = _s(
-        legacy_scope.get("cumulativeBase") or legacy_scope.get("base") or "", 40
-    )
-    inc_status = "conservative" if status == "conservative" else status
-    scope_status = (
-        "conservative" if status == "conservative" else "full" if status == "full" else "planned"
-    )
     projects_bounded = [_s(item, 200) for item in projects[:MAX_TESTS]]
     e2e_raw = payload.get("e2e") if isinstance(payload.get("e2e"), dict) else {}
+    event_name, event_ref = _legacy_plan_event(payload)
     return {
         "schemaVersion": 1,
         "status": status,
         "reason": "",
         "policy": _plan_policy(payload),
-        "eventName": _s(
-            (payload.get("event") or {}).get("name") if isinstance(payload.get("event"), dict) else "",
-            100,
-        ),
-        "eventRef": _s(
-            (payload.get("event") or {}).get("ref") if isinstance(payload.get("event"), dict) else "",
-            300,
-        ),
-        "scope": {
-            "head": head,
-            "incremental": {
-                "mode": mode,
-                "base": incremental_base,
-                "head": head,
-                "reason": "pr-incremental",
-                "status": scope_status if inc_status != "empty" else "empty",
-            },
-            "cumulative": {
-                "mode": mode,
-                "base": cumulative_base,
-                "head": head,
-                "reason": "pr-cumulative",
-                "status": scope_status,
-            },
-        },
+        "eventName": event_name,
+        "eventRef": event_ref,
+        "scope": _legacy_plan_scope(payload, status, head),
         "incremental": {
             "affectedProjects": projects_bounded,
             "affectedProjectCount": count,
@@ -3669,6 +3760,30 @@ def _validate_nx_resource(nx: dict[str, Any], errors: list[str]) -> None:
         _validate_nx_resource_metrics(resource, errors)
 
 
+def _validate_nx_phase_identity(
+    phase: dict[str, Any], prefix: str, errors: list[str]
+) -> None:
+    if not isinstance(phase.get("name"), str) or not phase["name"]:
+        errors.append(f"{prefix}.name is required")
+    if phase.get("scopeMode") not in {"affected", "full", "unknown"}:
+        errors.append(f"{prefix}.scopeMode is invalid")
+    if phase.get("executionMode") not in EXECUTION_MODES:
+        errors.append(f"{prefix}.executionMode is invalid")
+
+
+def _validate_nx_phase_runtime(
+    phase: dict[str, Any], prefix: str, errors: list[str]
+) -> None:
+    cloud = phase.get("cloud")
+    if not isinstance(cloud, dict) or cloud.get("state") not in CLOUD_STATES:
+        errors.append(f"{prefix}.cloud.state is invalid")
+    resource = phase.get("resourceUsage")
+    if not isinstance(resource, dict) or not isinstance(resource.get("status"), str):
+        errors.append(f"{prefix}.resourceUsage must be an object with a status")
+    if not isinstance(phase.get("targets"), list):
+        errors.append(f"{prefix}.targets must be a list")
+
+
 def _validate_nx_phases(phases: Any, errors: list[str]) -> None:
     if phases is None:
         return
@@ -3680,26 +3795,8 @@ def _validate_nx_phases(phases: Any, errors: list[str]) -> None:
         if not isinstance(phase, dict):
             errors.append(f"{prefix} must be an object")
             continue
-        if not isinstance(phase.get("name"), str) or not phase["name"]:
-            errors.append(f"{prefix}.name is required")
-        if phase.get("scopeMode") not in {"affected", "full", "unknown"}:
-            errors.append(f"{prefix}.scopeMode is invalid")
-        if phase.get("executionMode") not in EXECUTION_MODES:
-            errors.append(f"{prefix}.executionMode is invalid")
-        cloud = phase.get("cloud")
-        if (
-            not isinstance(cloud, dict)
-            or cloud.get("state") not in CLOUD_STATES
-        ):
-            errors.append(f"{prefix}.cloud.state is invalid")
-        resource = phase.get("resourceUsage")
-        if (
-            not isinstance(resource, dict)
-            or not isinstance(resource.get("status"), str)
-        ):
-            errors.append(f"{prefix}.resourceUsage must be an object with a status")
-        if not isinstance(phase.get("targets"), list):
-            errors.append(f"{prefix}.targets must be a list")
+        _validate_nx_phase_identity(phase, prefix, errors)
+        _validate_nx_phase_runtime(phase, prefix, errors)
 
 
 def _validate_nx(nx: Any, errors: list[str]) -> None:
@@ -3927,12 +4024,9 @@ def _validate_plan_e2e_suite(suite: Any, prefix: str, errors: list[str]) -> None
         errors.append(f"{prefix}.taskCount must be a non-negative integer")
 
 
-def _validate_plan_scope_side(
-    raw: Any, prefix: str, errors: list[str], *, include_e2e: bool
+def _validate_plan_projects(
+    raw: dict[str, Any], prefix: str, errors: list[str]
 ) -> None:
-    if not isinstance(raw, dict):
-        errors.append(f"{prefix} must be an object")
-        return
     projects = raw.get("affectedProjects", [])
     if not isinstance(projects, list) or len(projects) > MAX_TESTS:
         errors.append(f"{prefix}.affectedProjects must be a bounded list")
@@ -3943,42 +4037,66 @@ def _validate_plan_scope_side(
         errors.append(f"{prefix}.affectedProjectCount must be a non-negative integer")
     if not isinstance(raw.get("affectedProjectsKnown"), bool):
         errors.append(f"{prefix}.affectedProjectsKnown must be boolean")
+
+
+def _validate_plan_targets(
+    raw: dict[str, Any], prefix: str, errors: list[str]
+) -> None:
     targets = raw.get("targets", [])
-    if not isinstance(targets, list) or len(targets) > 50 or not all(
-        isinstance(item, str) for item in targets
-    ):
+    valid = (
+        isinstance(targets, list)
+        and len(targets) <= 50
+        and all(isinstance(item, str) for item in targets)
+    )
+    if not valid:
         errors.append(f"{prefix}.targets must be a bounded list of strings")
+
+
+def _validate_plan_validation_summary(
+    raw: dict[str, Any], prefix: str, errors: list[str]
+) -> None:
     validation = raw.get("validation")
     if not isinstance(validation, dict):
         errors.append(f"{prefix}.validation must be an object")
-    else:
-        if not isinstance(validation.get("status"), str):
-            errors.append(f"{prefix}.validation.status must be a string")
-        for key in (
-            "conservative",
-            "hasTasks",
-            "hasDotnetTasks",
-            "hasBicepTasks",
-            "needsPythonCoverage",
-        ):
-            if not isinstance(validation.get(key), bool):
-                errors.append(f"{prefix}.validation.{key} must be boolean")
-        task_count = validation.get("taskCount", 0)
-        if (
-            not isinstance(task_count, int)
-            or isinstance(task_count, bool)
-            or task_count < 0
-        ):
-            errors.append(f"{prefix}.validation.taskCount must be a non-negative integer")
+        return
+    if not isinstance(validation.get("status"), str):
+        errors.append(f"{prefix}.validation.status must be a string")
+    for key in (
+        "conservative",
+        "hasTasks",
+        "hasDotnetTasks",
+        "hasBicepTasks",
+        "needsPythonCoverage",
+    ):
+        if not isinstance(validation.get(key), bool):
+            errors.append(f"{prefix}.validation.{key} must be boolean")
+    task_count = validation.get("taskCount", 0)
+    if not isinstance(task_count, int) or isinstance(task_count, bool) or task_count < 0:
+        errors.append(f"{prefix}.validation.taskCount must be a non-negative integer")
+
+
+def _validate_plan_e2e_block(
+    raw: dict[str, Any], prefix: str, errors: list[str]
+) -> None:
+    e2e = raw.get("e2e")
+    if not isinstance(e2e, dict):
+        errors.append(f"{prefix}.e2e must be an object")
+        return
+    for suite in ("web", "bff"):
+        _validate_plan_e2e_suite(e2e.get(suite), f"{prefix}.e2e.{suite}", errors)
+
+
+def _validate_plan_scope_side(
+    raw: Any, prefix: str, errors: list[str], *, include_e2e: bool
+) -> None:
+    if not isinstance(raw, dict):
+        errors.append(f"{prefix} must be an object")
+        return
+    _validate_plan_projects(raw, prefix, errors)
+    _validate_plan_targets(raw, prefix, errors)
+    _validate_plan_validation_summary(raw, prefix, errors)
     if include_e2e:
-        e2e = raw.get("e2e")
-        if not isinstance(e2e, dict):
-            errors.append(f"{prefix}.e2e must be an object")
-        else:
-            for suite in ("web", "bff"):
-                _validate_plan_e2e_suite(
-                    e2e.get(suite), f"{prefix}.e2e.{suite}", errors
-                )
+        _validate_plan_e2e_block(raw, prefix, errors)
     elif not isinstance(raw.get("hasDotnetTasks"), bool):
         errors.append(f"{prefix}.hasDotnetTasks must be boolean")
 
@@ -4004,10 +4122,9 @@ def _validate_plan_scope_header(
         errors.append(f"{prefix}.head must match scope.head")
 
 
-def _validate_plan(plan: Any, errors: list[str]) -> None:
-    if not isinstance(plan, dict):
-        errors.append("evidence.plan must be an object")
-        return
+def _validate_plan_header_fields(
+    plan: dict[str, Any], errors: list[str]
+) -> None:
     if plan.get("schemaVersion", 1) not in {1, 2}:
         errors.append("evidence.plan.schemaVersion is unsupported")
     if plan.get("status") not in PLAN_STATUSES:
@@ -4019,16 +4136,28 @@ def _validate_plan(plan: Any, errors: list[str]) -> None:
     for key in ("eventName", "eventRef"):
         if not isinstance(plan.get(key, ""), str):
             errors.append(f"evidence.plan.{key} must be a string")
+
+
+def _validate_plan_scope_headers(
+    plan: dict[str, Any], errors: list[str]
+) -> None:
     scope = plan.get("scope")
-    scope_head = ""
     if not isinstance(scope, dict):
         errors.append("evidence.plan.scope must be an object")
-    else:
-        scope_head = scope.get("head") if isinstance(scope.get("head"), str) else ""
-        for side in ("incremental", "cumulative"):
-            _validate_plan_scope_header(
-                scope.get(side), f"evidence.plan.scope.{side}", scope_head, errors
-            )
+        return
+    scope_head = scope.get("head") if isinstance(scope.get("head"), str) else ""
+    for side in ("incremental", "cumulative"):
+        _validate_plan_scope_header(
+            scope.get(side), f"evidence.plan.scope.{side}", scope_head, errors
+        )
+
+
+def _validate_plan(plan: Any, errors: list[str]) -> None:
+    if not isinstance(plan, dict):
+        errors.append("evidence.plan must be an object")
+        return
+    _validate_plan_header_fields(plan, errors)
+    _validate_plan_scope_headers(plan, errors)
     _validate_plan_scope_side(
         plan.get("incremental"), "evidence.plan.incremental", errors, include_e2e=True
     )
@@ -4661,6 +4790,39 @@ def _plan_main_policy_verified(plan: dict[str, Any], reason: str) -> bool:
     )
 
 
+def _incremental_e2e_suite(
+    plan: dict[str, Any], producer: str
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
+    incremental = plan.get("incremental")
+    if not isinstance(incremental, dict):
+        return None
+    e2e = incremental.get("e2e") if isinstance(incremental.get("e2e"), dict) else {}
+    key = "web" if producer == "web-e2e" else "bff"
+    suite = e2e.get(key) if isinstance(e2e.get(key), dict) else None
+    if suite is None or suite.get("applicable") is not False:
+        return None
+    return incremental, e2e, suite
+
+
+def _incremental_validation(plan_incremental: dict[str, Any]) -> dict[str, Any]:
+    validation = plan_incremental.get("validation")
+    return validation if isinstance(validation, dict) else {}
+
+
+def _no_task_skip_verified(
+    plan: dict[str, Any],
+    incremental: dict[str, Any],
+    reason: str,
+) -> bool:
+    validation = _incremental_validation(incremental)
+    return (
+        reason == "no-tasks"
+        and plan.get("status") != "conservative"
+        and incremental.get("affectedProjectsKnown") is True
+        and validation.get("conservative") is not True
+    )
+
+
 def _verified_plan_not_applicable(
     accepted: dict[str, tuple[str, Path, dict[str, Any]]],
     producer: str,
@@ -4670,30 +4832,18 @@ def _verified_plan_not_applicable(
     plan = _preflight_plan(accepted)
     if plan is None:
         return None
-    incremental = plan.get("incremental")
-    if not isinstance(incremental, dict):
+    resolved = _incremental_e2e_suite(plan, producer)
+    if resolved is None:
         return None
-    e2e = incremental.get("e2e") if isinstance(incremental.get("e2e"), dict) else {}
-    key = "web" if producer == "web-e2e" else "bff"
-    suite = e2e.get(key) if isinstance(e2e.get(key), dict) else None
-    if suite is None or suite.get("applicable") is not False:
-        return None
+    incremental, _e2e, suite = resolved
     status = suite.get("status")
     reason = str(suite.get("reason") or "")
     if status == "not-applicable-no-tasks":
-        validation = (
-            incremental.get("validation")
-            if isinstance(incremental.get("validation"), dict)
-            else {}
+        return (
+            (status, reason)
+            if _no_task_skip_verified(plan, incremental, reason)
+            else None
         )
-        if (
-            reason != "no-tasks"
-            or plan.get("status") == "conservative"
-            or incremental.get("affectedProjectsKnown") is not True
-            or validation.get("conservative") is True
-        ):
-            return None
-        return status, reason
     if status == "not-applicable-main-policy" and _plan_main_policy_verified(plan, reason):
         return status, reason
     return None
