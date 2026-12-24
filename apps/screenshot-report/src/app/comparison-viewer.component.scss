@@ -40,7 +40,19 @@
   border-radius: var(--report-radius-lg);
   background: var(--report-surface);
   color: var(--report-text);
-  overflow: auto;
+  overflow: hidden;
+}
+
+.lightbox-content > :not(.viewer-stage) {
+  flex-shrink: 0;
+}
+
+.lightbox-content:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
 }
 
 .lightbox-header {
@@ -56,6 +68,11 @@
   max-width: 100%;
   max-height: calc(94vh - 5rem);
   object-fit: contain;
+}
+
+.lightbox-content img.viewer-image--actual {
+  max-width: none;
+  max-height: none;
 }
 
 .viewer-title {
@@ -115,9 +132,10 @@
 
 .viewer-stage {
   display: flex;
+  flex: 1 1 auto;
   justify-content: center;
   align-items: flex-start;
-  min-height: 12rem;
+  min-height: min(12rem, 30vh);
   max-height: 68vh;
   padding: var(--report-space-2);
   overflow: auto;
@@ -185,6 +203,17 @@
   font-weight: 600;
 }
 
+.overlay-control-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: var(--report-space-2) var(--report-space-3);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-sm);
+  background: var(--report-surface-variant);
+}
+
 .overlay-stage {
   position: relative;
   display: flex;
@@ -207,12 +236,22 @@
   pointer-events: none;
 }
 
+.overlay-stage--actual {
+  width: max-content;
+  min-width: 100%;
+}
+
+.overlay-stage--actual .overlay-layer {
+  width: auto;
+  overflow: visible;
+}
+
 .overlay-slider {
   display: flex;
   align-items: center;
   gap: var(--report-space-2);
   width: min(100%, 32rem);
-  margin-top: var(--report-space-2);
+  margin-top: 0;
   color: var(--report-text-muted);
   font-size: 0.8rem;
   font-weight: 600;
@@ -220,8 +259,9 @@
 
 .overlay-slider input[type='range'] {
   flex: 1;
-  min-width: 8rem;
+  min-width: 6rem;
   accent-color: var(--report-primary);
+  touch-action: pan-x;
 }
 
 .viewer-downloads {
@@ -261,5 +301,34 @@
 
   .viewer-stage {
     max-height: 52vh;
+  }
+}
+
+@media (max-height: 600px) {
+  .lightbox {
+    padding: var(--report-space-1);
+  }
+
+  .lightbox-content {
+    gap: var(--report-space-1);
+    max-height: 98vh;
+    padding: var(--report-space-2);
+  }
+
+  .lightbox-header {
+    gap: var(--report-space-2);
+  }
+
+  .viewer-toolbar {
+    gap: 0.25rem;
+  }
+
+  .lightbox-content .reset-button {
+    padding: 0.2rem 0.45rem;
+    font-size: 0.75rem;
+  }
+
+  .viewer-stage {
+    min-height: 2.5rem;
   }
 }

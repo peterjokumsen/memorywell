@@ -268,6 +268,69 @@ describe('ComparisonViewerComponent', () => {
     component.setOverlayPosition(30);
   });
 
+  it('pins the overlay reveal control above the scrolling image stage without starting pan', async () => {
+    const fixture = await render({ mode: 'overlay' });
+    const element = fixture.nativeElement as HTMLElement;
+    const component = fixture.componentInstance;
+    const dialog = element.querySelector<HTMLElement>('[data-testid="lightbox"]')!;
+    const controls = dialog.querySelector<HTMLElement>('[data-testid="overlay-controls"]')!;
+    const stage = dialog.querySelector<HTMLElement>('.viewer-stage')!;
+    const ranges = dialog.querySelectorAll<HTMLInputElement>('input[type="range"]');
+    const range = ranges[0];
+
+    expect(ranges).toHaveLength(1);
+    expect(controls.contains(range)).toBe(true);
+    expect(stage.contains(range)).toBe(false);
+    expect(controls.compareDocumentPosition(stage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(controls.textContent).toContain('Overlay reveal');
+
+    clickButton(dialog, 'Zoom in');
+    fixture.detectChanges();
+    range.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 9,
+        button: 0,
+        pointerType: 'touch',
+        clientX: 40,
+        clientY: 10,
+        bubbles: true,
+      }),
+    );
+    range.dispatchEvent(
+      new PointerEvent('pointermove', {
+        pointerId: 9,
+        pointerType: 'touch',
+        clientX: 90,
+        clientY: 10,
+        bubbles: true,
+      }),
+    );
+    range.dispatchEvent(
+      new PointerEvent('pointerup', {
+        pointerId: 9,
+        pointerType: 'touch',
+        clientX: 90,
+        clientY: 10,
+        bubbles: true,
+      }),
+    );
+    expect(component.pan()).toEqual({ x: 0, y: 0 });
+
+    range.value = '70';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    expect(component.overlayPosition()).toBe(70);
+    expect(component.pan()).toEqual({ x: 0, y: 0 });
+    expect(dialog.querySelector<HTMLElement>('.overlay-layer--current')?.style.clipPath).toBe(
+      'inset(0 0 0 70%)',
+    );
+
+    fixture.componentRef.setInput('mode', 'side-by-side');
+    fixture.detectChanges();
+    expect(dialog.querySelectorAll('input[type="range"]')).toHaveLength(0);
+    expect(dialog.querySelector('[data-testid="overlay-controls"]')).toBeNull();
+  });
+
   it('toggles blink with timers, honors reduced motion and cleans up timers on destroy', async () => {
     const fixture = await render();
     vi.useFakeTimers();
@@ -386,5 +449,6 @@ describe('ComparisonViewerComponent', () => {
     clickButton(dialog, 'Full screen');
     await Promise.resolve();
     expect(requestFullscreen).toHaveBeenCalled();
+    expect(requestFullscreen.mock.contexts[0]).toBe(dialog.querySelector('.lightbox-content'));
   });
 });

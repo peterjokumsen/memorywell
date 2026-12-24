@@ -1,7 +1,14 @@
 # MemoryWell
 
+[![CI](https://github.com/peterjokumsen/memorywell/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/memorywell/actions/workflows/ci.yml)
+[![Nightly E2E](https://github.com/peterjokumsen/memorywell/actions/workflows/nightly-e2e.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/memorywell/actions/workflows/nightly-e2e.yml)
+[![Release](https://github.com/peterjokumsen/memorywell/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/memorywell/actions/workflows/release.yml)
+
 MemoryWell is a family chronicle for preserving text, photos, and voice notes
 for children to revisit later.
+
+Browse [Screenshot reports](https://peterjokumsen.github.io/memorywell/) for the
+latest nightly visual regression report and recent pull request reports.
 
 ## Documentation
 
@@ -31,6 +38,11 @@ for children to revisit later.
 `.github/workflows/ci.yml` runs pre-commit, BFF/Workers/Core/web/tools tests,
 the web build and lint, Bicep validation/formatting, shell checks, and
 documentation duplication checks.
+
+`.github/workflows/nightly-e2e.yml` runs the full Web and BFF E2E suites with
+screenshot capture, comparison and report publication. It runs on its nightly
+schedule and manual dispatch, and on main pushes only when Nx reports the
+screenshot-report project as affected.
 
 `.github/workflows/release.yml` automates semantic versioning and GitHub releases
 with Nx Release on push to `main` (and via manual dispatch); see

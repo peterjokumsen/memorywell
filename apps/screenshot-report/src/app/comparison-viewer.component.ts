@@ -52,6 +52,7 @@ export class ComparisonViewerComponent implements OnDestroy {
   readonly copyScreenshotLink = output<void>();
 
   private readonly viewerDialog = viewChild<ElementRef<HTMLElement>>('viewerDialog');
+  private readonly viewerContent = viewChild<ElementRef<HTMLElement>>('viewerContent');
 
   readonly viewerModes = VIEWER_MODES;
   readonly statusIcon = statusIcon;
@@ -166,7 +167,7 @@ export class ComparisonViewerComponent implements OnDestroy {
   }
 
   requestFullScreen(): void {
-    const element = this.viewerDialog()?.nativeElement;
+    const element = this.viewerContent()?.nativeElement;
     if (element?.requestFullscreen) {
       void element.requestFullscreen().catch(() => undefined);
     }
