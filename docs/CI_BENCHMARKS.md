@@ -68,6 +68,32 @@ Measured results from local pinned runs and live GitHub-hosted dispatch runs
 are recorded below once verified (see #407 for run IDs, comparable candidates,
 blockers and any unmeasured claims).
 
+### Local pinned benchmark (2026-12-24, pre-live, `lint` full target)
+
+Environment: 16 logical CPUs, 4 CPUs pinned (`0-3` via `sched_setaffinity`),
+30,991 MiB total memory, Nx 24.1.1, Node 22.23.4/pnpm 12.21.0, mode `full`,
+targets `lint` (29 tasks). Peak child RSS from `RUSAGE_CHILDREN` was
+~608–611 MiB across cases; this is an observed maximum child value, not an
+isolated per-case measurement. Cold = `--skip-nx-cache`; warm = reused Nx cache
+after one excluded warm-up case. Runs were sequential (cold 3, 4, 6 then warm
+3, 4, 6), so page-cache/order effects are possible; no claims are isolated to
+parallelism alone from this single series.
+
+| Parallel | Temp | Wall (s) | Nx duration (s) | Tasks | Cache           | Hit rate | Nx CLI critical path | Peak concurrency | Exit |
+| -------- | ---- | -------- | --------------- | ----- | --------------- | -------- | -------------------- | ---------------- | ---- |
+| 3        | cold | 115.570  | 111.164         | 29    | 0 hit / 29 miss | 0.0%     | 44.6s (2 tasks)      | 3                | 0    |
+| 4        | cold | 90.454   | 87.293          | 29    | 0 hit / 29 miss | 0.0%     | 82.0s (2 tasks)      | 4                | 0    |
+| 6        | cold | 102.282  | 98.993          | 29    | 0 hit / 29 miss | 0.0%     | 96.0s (2 tasks)      | 6                | 0    |
+| 3        | warm | 2.794    | 0.026           | 29    | 29 hit / 0 miss | 100.0%   | 0.006s (1 task)      | 28               | 0    |
+| 4        | warm | 2.766    | 0.022           | 29    | 29 hit / 0 miss | 100.0%   | 0.003s (1 task)      | 28               | 0    |
+| 6        | warm | 2.798    | 0.022           | 29    | 29 hit / 0 miss | 100.0%   | 0.003s (1 task)      | 28               | 0    |
+
+Raw evidence: `/tmp/opencode/bench-lint.json` (local only; not committed).
+This subset shows 4 workers fastest among cold runs under the 4-CPU pin, while
+warm cache reuse dominated absolute time regardless of parallelism. Full live
+validation evidence and the final default decision are recorded below after
+dispatch runs complete.
+
 ## Native implementation measurements
 
 ### Local Nx parallelism check
