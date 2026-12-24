@@ -38,9 +38,10 @@ jobs:
       - name: Check out trusted default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # workflow_run executes on the trusted default branch; an explicit
-          # branch expression is unnecessary and triggers Sonar S7631.
-          repository: ${{ github.repository }}
+          # workflow_run executes on the trusted default branch; use the
+          # literal same-organization repository name so Sonar S7631 can verify
+          # the trusted checkout target.
+          repository: peterjokumsen/memorywell
           persist-credentials: false
 
       - name: Check PR eligibility and screenshot artifacts
@@ -87,9 +88,10 @@ jobs:
       - name: Check out trusted default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # workflow_run executes on the trusted default branch; an explicit
-          # branch expression is unnecessary and triggers Sonar S7631.
-          repository: ${{ github.repository }}
+          # workflow_run executes on the trusted default branch; use the
+          # literal same-organization repository name so Sonar S7631 can verify
+          # the trusted checkout target.
+          repository: peterjokumsen/memorywell
           persist-credentials: false
 
       - name: Recheck pull request candidate is current
