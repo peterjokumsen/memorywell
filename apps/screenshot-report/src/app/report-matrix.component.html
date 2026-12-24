@@ -1,0 +1,85 @@
+<div class="report-groups">
+  @for (group of groups(); track group.platform + '/' + group.app) {
+    <section
+      class="report-group app-group matrix-group"
+      [attr.data-platform]="group.platform"
+      [attr.data-app]="group.app"
+    >
+      <header class="group-header">
+        <button
+          type="button"
+          class="reset-button group-toggle"
+          [attr.aria-expanded]="!isCollapsed(group.platform, group.app)"
+          [attr.aria-controls]="panelId(group.platform, group.app)"
+          (click)="groupToggle.emit({ platform: group.platform, app: group.app })"
+        >
+          <span class="group-chevron" aria-hidden="true">{{
+            isCollapsed(group.platform, group.app) ? '▸' : '▾'
+          }}</span>
+          <span>{{ group.app }}</span>
+        </button>
+        <span class="platform-chip">{{ group.platform }}</span>
+        <span class="group-count">{{ group.rows.length }} states</span>
+      </header>
+      <div
+        [attr.id]="panelId(group.platform, group.app)"
+        [hidden]="isCollapsed(group.platform, group.app)"
+      >
+        <section class="matrix-scroll" [attr.aria-label]="'Comparison matrix for ' + group.app">
+          <table class="matrix-table">
+            <caption class="matrix-caption">
+              {{
+                group.app
+              }}
+              comparison matrix by state and device
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">State</th>
+                @for (device of group.devices; track device) {
+                  <th scope="col">{{ device }}</th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of group.rows; track row.state) {
+                <tr>
+                  <th scope="row">
+                    <span class="matrix-state">{{ row.state }}</span>
+                    <span class="theme-chip">{{ row.theme }}</span>
+                  </th>
+                  @for (cell of row.cells; track cell.key) {
+                    <td>
+                      @if (cell.entry; as entry) {
+                        <button
+                          type="button"
+                          [class]="'matrix-cell status-badge ' + cell.cssClass"
+                          [attr.aria-label]="
+                            'Open ' + entry.state + ' on ' + cell.device + ' (' + cell.label + ')'
+                          "
+                          (click)="openEntry.emit(entry)"
+                        >
+                          <span class="status-icon" aria-hidden="true">{{
+                            statusIcon(cell.outcome)
+                          }}</span>
+                          {{ cell.label }}
+                        </button>
+                      } @else {
+                        <span [class]="'matrix-cell matrix-cell--static ' + cell.cssClass">
+                          <span class="status-icon" aria-hidden="true">{{
+                            statusIcon(cell.outcome)
+                          }}</span>
+                          {{ cell.label }}
+                        </span>
+                      }
+                    </td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </section>
+      </div>
+    </section>
+  }
+</div>

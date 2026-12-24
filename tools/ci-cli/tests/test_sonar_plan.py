@@ -4,7 +4,8 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from unittest import mock
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from memwell_ci import cli, command_runner, sonar_plan
@@ -459,6 +460,44 @@ class SonarPlanClassificationTests(unittest.TestCase):
             )
             self.assertEqual(values["classification"], sonar_plan.CLASSIFICATION_FULL_SCOPE)
             self.assertEqual(values["build_required"], "true")
+            self.assertTrue(artifact.is_file())
+
+    def test_cli_keeps_github_output_machine_readable_for_no_dotnet_impact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            decision, _ = run_plan(
+                root,
+                candidate_plan_payload(),
+                git=FakeGit(["apps/web-dashboard/src/main.ts"]),
+            )
+            self.assertEqual(
+                decision["classification"], sonar_plan.CLASSIFICATION_NO_DOTNET_IMPACT
+            )
+            self.assertTrue(decision["buildFreeEligible"])
+            artifact = root / "sonar-plan.json"
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with mock.patch.object(sonar_plan, "build_sonar_plan", return_value=decision):
+                with redirect_stdout(stdout), redirect_stderr(stderr):
+                    code = cli.main(
+                        [
+                            "sonar-plan",
+                            "--plan-file",
+                            str(root / "ci-plan.json"),
+                            "--event-name",
+                            "pull_request",
+                            "--output",
+                            str(artifact),
+                        ]
+                    )
+            self.assertEqual(code, 0)
+            lines = stdout.getvalue().splitlines()
+            self.assertTrue(lines)
+            self.assertTrue(all("=" in line and not line.startswith("::") for line in lines))
+            values = dict(line.split("=", 1) for line in lines)
+            self.assertEqual(values["build_free_eligible"], "true")
+            self.assertEqual(values["plan_file"], str(artifact))
+            self.assertIn("::notice::", stderr.getvalue())
             self.assertTrue(artifact.is_file())
 
 

@@ -25,7 +25,7 @@
             "tsConfig": "tsconfig.app.json",
             "inlineStyleLanguage": "scss",
             "baseHref": "./",
-            "styles": ["src/styles.scss"]
+            "styles": ["src/report-theme.css", "src/styles.scss"]
           },
           "configurations": {
             "production": {

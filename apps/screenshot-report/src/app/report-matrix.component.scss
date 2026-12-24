@@ -1,0 +1,125 @@
+:host {
+  display: block;
+}
+
+.matrix-scroll {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-md);
+  scroll-margin-top: 14rem;
+}
+
+.matrix-table {
+  width: 100%;
+  min-width: max-content;
+  border-collapse: collapse;
+  font-size: var(--report-font-size-sm);
+}
+
+.matrix-table th,
+.matrix-table td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: var(--report-border-width) solid var(--report-border);
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.matrix-table thead th {
+  background: var(--report-surface-variant);
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.matrix-table tbody th {
+  font-weight: 600;
+  white-space: normal;
+}
+
+.matrix-table tbody tr:last-child th,
+.matrix-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.matrix-caption {
+  padding: var(--report-space-2) 0.6rem;
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  text-align: left;
+}
+
+.matrix-state {
+  font-weight: 700;
+}
+
+.theme-chip {
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--report-radius-pill);
+  background: var(--report-surface-variant);
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.matrix-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-width: 5.5rem;
+  padding: 0.35rem 0.55rem;
+  border: var(--report-border-width) solid transparent;
+  border-radius: var(--report-radius-pill);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+button.matrix-cell {
+  cursor: pointer;
+}
+
+button.matrix-cell:hover {
+  filter: brightness(0.96);
+}
+
+.matrix-cell--static {
+  font-weight: 600;
+}
+
+.matrix-status-missing {
+  border-color: var(--report-status-missing-border);
+  background: var(--report-status-missing-bg);
+  color: var(--report-status-missing-fg);
+}
+
+.matrix-status-failed {
+  border-color: var(--report-notice-error-border);
+  background: var(--report-notice-error-bg);
+  color: var(--report-notice-error-fg);
+}
+
+.matrix-status-not-run {
+  background: var(--report-surface-variant);
+  color: var(--report-text-muted);
+}
+
+.matrix-status-not-applicable,
+.matrix-status-unsupported,
+.matrix-status-not-present {
+  border-color: var(--report-border);
+  background: transparent;
+  color: var(--report-text-muted);
+}
+
+.matrix-status-unknown {
+  border-color: var(--report-notice-warning-border);
+  background: var(--report-notice-warning-bg);
+  color: var(--report-notice-warning-fg);
+}

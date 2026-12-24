@@ -317,6 +317,24 @@ func TestAssembleSitePublishesPrunesAndBuildsRootIndex(t *testing.T) {
 			t.Errorf("root index should not include %q", unwanted)
 		}
 	}
+	for _, want := range []string{
+		"./report-theme.css",
+		"./report-theme.js",
+		`data-report-theme-option="system"`,
+		`data-report-theme-option="light"`,
+		`data-report-theme-option="dark"`,
+		"applyStoredReportTheme",
+		"initReportTheme",
+		`aria-pressed="true"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("root index missing %q: %s", want, text)
+		}
+	}
+	if strings.Contains(text, `href="/`) || strings.Contains(text, `src="/`) {
+		t.Errorf("root index must keep relative asset/report links: %s", text)
+	}
+	assertRootThemeAssets(t, site)
 
 	// Re-publishing an existing PR replaces it and moves it to the front.
 	replacement := filepath.Join(root, "pr-report-3-new")
@@ -769,3 +787,179 @@ func TestLoadReportMetadata(t *testing.T) {
 }
 
 func boolPointer(value bool) *bool { return &value }
+
+func assertRootThemeAssets(t *testing.T, siteDir string) {
+	t.Helper()
+	for name, want := range map[string][]byte{
+		reportThemeCSSFileName: reportThemeCSS,
+		reportThemeJSFileName:  reportThemeJS,
+	} {
+		got, err := os.ReadFile(filepath.Join(siteDir, name))
+		if err != nil {
+			t.Fatalf("missing root theme asset %s: %v", name, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("root theme asset %s does not match embedded canonical asset", name)
+		}
+	}
+	css := string(reportThemeCSS)
+	if !strings.Contains(css, "--report-text") || !strings.Contains(css, "prefers-color-scheme: dark") {
+		t.Errorf("embedded theme CSS missing shared tokens or system fallback")
+	}
+	js := string(reportThemeJS)
+	for _, want := range []string{
+		"mw-screenshot-report-theme",
+		"data-report-theme",
+		"createReportThemeController",
+		"initReportTheme",
+		"applyStoredReportTheme",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("embedded theme runtime missing %q", want)
+		}
+	}
+}
+
+func TestRootIndexEmptyStatesAndMetadataEscaping(t *testing.T) {
+	root := t.TempDir()
+	emptySite := filepath.Join(root, "empty-site")
+	if err := renderRootIndex(emptySite, nil, 5); err != nil {
+		t.Fatal(err)
+	}
+	emptyIndex, err := os.ReadFile(filepath.Join(emptySite, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyText := string(emptyIndex)
+	for _, want := range []string{
+		"Latest nightly report",
+		"No nightly report has been published yet.",
+		"Recent pull request reports (last 5)",
+		"No pull request reports have been published yet.",
+		"./report-theme.css",
+		"./report-theme.js",
+	} {
+		if !strings.Contains(emptyText, want) {
+			t.Errorf("empty root index missing %q: %s", want, emptyText)
+		}
+	}
+	assertRootThemeAssets(t, emptySite)
+
+	_, err = os.Stat(filepath.Join(emptySite, "pr"))
+	if !os.IsNotExist(err) {
+		t.Errorf("empty root index should not create report directories, err=%v", err)
+	}
+
+	prReport := filepath.Join(root, "pr-report")
+	writeTestReport(t, prReport, "2026-12-21T05:00:00Z", 2)
+	escapedSite := filepath.Join(root, "escaped-site")
+	runURL := `https://example.test/run/"><script>alert(1)</script>`
+	if err := AssembleSite(AssembleOptions{
+		Report:    prReport,
+		Output:    escapedSite,
+		Kind:      "pr",
+		PRNumber:  9,
+		UpdatedAt: time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC),
+		RunURL:    runURL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	escapedIndex, err := os.ReadFile(filepath.Join(escapedSite, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	escapedText := string(escapedIndex)
+	if strings.Contains(escapedText, "<script>alert(1)</script>") {
+		t.Fatalf("root index did not escape run URL metadata: %s", escapedText)
+	}
+	for _, want := range []string{
+		"PR #9 screenshot gallery",
+		`href="pr/9/"`,
+		"0 changed, 0 new, 0 removed, 2 unchanged",
+		"&lt;script&gt;alert(1)&lt;/script&gt;",
+		"No nightly report has been published yet.",
+	} {
+		if !strings.Contains(escapedText, want) {
+			t.Errorf("escaped root index missing %q: %s", want, escapedText)
+		}
+	}
+	assertRootThemeAssets(t, escapedSite)
+}
+
+func TestAssembleSiteAddsRootThemeAssetsToRestoredSite(t *testing.T) {
+	root := t.TempDir()
+	existing := filepath.Join(root, "existing-site")
+	oldPR := filepath.Join(existing, "pr", "4")
+	if err := os.MkdirAll(oldPR, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldPR, "index.html"), []byte("<h1>legacy report</h1>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldPR, ManifestFileName), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(existing, "stale.txt"), []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	nightlyReport := filepath.Join(root, "nightly-report")
+	writeTestReport(t, nightlyReport, "2026-12-21T03:00:00Z", 1)
+	output := filepath.Join(root, "assembled-site")
+	if err := AssembleSite(AssembleOptions{
+		Site:      existing,
+		Report:    nightlyReport,
+		Output:    output,
+		Kind:      "nightly",
+		UpdatedAt: time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC),
+		RunURL:    "https://example.test/run/nightly",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyIndex, err := os.ReadFile(filepath.Join(output, "pr", "4", "index.html"))
+	if err != nil {
+		t.Fatalf("retained legacy PR report missing: %v", err)
+	}
+	if string(legacyIndex) != "<h1>legacy report</h1>" {
+		t.Fatalf("legacy PR report was modified: %q", legacyIndex)
+	}
+	if _, err := os.Stat(filepath.Join(output, "stale.txt")); err != nil {
+		t.Fatalf("restored site file missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(output, "nightly", ManifestFileName)); err != nil {
+		t.Fatalf("new nightly report missing: %v", err)
+	}
+	assertRootThemeAssets(t, output)
+	index, err := os.ReadFile(filepath.Join(output, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(index)
+	for _, want := range []string{"nightly/", "pr/4/", "PR #4 screenshot gallery", "./report-theme.css"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("restored root index missing %q: %s", want, text)
+		}
+	}
+}
+
+func TestSharedThemeAssetsMatchReportAppCopies(t *testing.T) {
+	reportAppSource := filepath.Join("..", "..", "..", "..", "apps", "screenshot-report", "src")
+	for name, expected := range map[string][]byte{
+		reportThemeCSSFileName: reportThemeCSS,
+		reportThemeJSFileName:  reportThemeJS,
+	} {
+		got, err := os.ReadFile(filepath.Join(reportAppSource, name))
+		if err != nil {
+			t.Fatalf("missing report app theme asset %s: %v", name, err)
+		}
+		if !bytes.Equal(got, expected) {
+			t.Errorf(
+				"%s differs from the canonical embedded theme asset; copy tools/memwell-cli/internal/screenshotreport/assets/%s to apps/screenshot-report/src/%s",
+				name,
+				name,
+				name,
+			)
+		}
+	}
+}

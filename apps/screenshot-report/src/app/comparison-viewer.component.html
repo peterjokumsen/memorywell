@@ -1,0 +1,333 @@
+@let current = entry();
+<dialog
+  open
+  #viewerDialog
+  class="lightbox"
+  data-testid="lightbox"
+  aria-modal="true"
+  tabindex="-1"
+  [attr.aria-label]="
+    'Screenshot viewer: ' + current.app + ' ' + current.device + ' ' + current.state
+  "
+  (keydown)="onViewerKeydown($event)"
+>
+  <button
+    type="button"
+    class="lightbox-backdrop"
+    aria-label="Close screenshot viewer"
+    (click)="closeViewer()"
+  ></button>
+  <div class="lightbox-content" [class.lightbox-content--actual]="actualSize()">
+    <header class="lightbox-header">
+      <span class="viewer-title">
+        {{ imageCaption(current, current.status) }}
+        <span [class]="'status-badge status-' + current.status">
+          <span class="status-icon" aria-hidden="true">{{ statusIcon(current.status) }}</span>
+          {{ current.status }}
+        </span>
+      </span>
+      <div class="viewer-nav">
+        <button
+          type="button"
+          class="reset-button"
+          [disabled]="!canNavigate()"
+          (click)="stepViewer(-1)"
+        >
+          Previous
+        </button>
+        <span class="viewer-position" aria-live="polite">
+          {{ viewerIndex() + 1 }} / {{ entries().length }}
+        </span>
+        <button
+          type="button"
+          class="reset-button"
+          [disabled]="!canNavigate()"
+          (click)="stepViewer(1)"
+        >
+          Next
+        </button>
+        <button
+          type="button"
+          class="reset-button"
+          data-testid="copy-screenshot-link"
+          (click)="copyScreenshotLink.emit()"
+        >
+          Copy link
+        </button>
+        <button type="button" class="reset-button viewer-close" autofocus (click)="closeViewer()">
+          Close
+        </button>
+      </div>
+    </header>
+
+    <div class="viewer-toolbar" role="toolbar" aria-label="Comparison modes and zoom">
+      @for (mode of viewerModes; track mode) {
+        <button
+          type="button"
+          class="reset-button"
+          [class.is-active]="effectiveViewerMode(current) === mode"
+          [attr.aria-pressed]="effectiveViewerMode(current) === mode"
+          [disabled]="!isModeAvailable(current, mode)"
+          [attr.title]="modeUnavailableReason(current, mode) ?? modeLabel(mode)"
+          (click)="setViewerMode(mode)"
+        >
+          {{ modeLabel(mode) }}
+        </button>
+      }
+    </div>
+
+    <div class="viewer-toolbar" role="toolbar" aria-label="Viewer zoom and actions">
+      <button type="button" class="reset-button" (click)="resetZoom()">Fit to screen</button>
+      <button
+        type="button"
+        class="reset-button"
+        [attr.aria-pressed]="actualSize()"
+        (click)="toggleActualSize()"
+      >
+        Actual size
+      </button>
+      <button type="button" class="reset-button" aria-label="Zoom in" (click)="zoomIn()">
+        Zoom in
+      </button>
+      <button type="button" class="reset-button" aria-label="Zoom out" (click)="zoomOut()">
+        Zoom out
+      </button>
+      <span class="viewer-zoom" aria-live="polite">{{ zoom() }}×</span>
+      <button
+        type="button"
+        class="reset-button"
+        [disabled]="!isModeAvailable(current, 'blink')"
+        [attr.aria-pressed]="blinkOn()"
+        [attr.title]="modeUnavailableReason(current, 'blink') ?? 'Toggle blink comparison'"
+        (click)="toggleBlink()"
+      >
+        {{ blinkOn() ? 'Stop blink' : 'Start blink' }}
+      </button>
+      <button type="button" class="reset-button" (click)="requestFullScreen()">Full screen</button>
+    </div>
+
+    @if (disabledModeReasons(current).length > 0) {
+      <output class="mode-note">
+        Unavailable modes: {{ disabledModeReasons(current).join(' ') }}
+      </output>
+    }
+    @if (dimensionMismatch(current); as mismatch) {
+      <output class="dimension-warning">
+        Image dimensions differ — {{ mismatch }}. Images are shown at their own aspect ratio and not
+        stretched.
+      </output>
+    }
+    @if (current.status === 'new') {
+      <output class="viewer-note">New screenshot — no baseline is available yet.</output>
+    } @else if (current.status === 'removed') {
+      <output class="viewer-note">
+        Removed screenshot — only the baseline image is available.
+      </output>
+    } @else if (current.status === 'unchanged') {
+      <output class="viewer-note">No visual change detected against the baseline.</output>
+    } @else if (effectiveViewerMode(current) === 'blink' && blinkOn()) {
+      <output class="viewer-note">
+        Showing {{ blinkShowCurrent() ? 'current' : 'baseline' }} frame.
+      </output>
+    }
+
+    <div
+      class="viewer-stage"
+      [class.viewer-stage--zoomed]="zoom() > 1 || actualSize()"
+      (pointerdown)="startPan($event)"
+      (pointermove)="movePan($event)"
+      (pointerup)="endPan($event)"
+      (pointercancel)="endPan($event)"
+    >
+      @switch (effectiveViewerMode(current)) {
+        @case ('side-by-side') {
+          <div class="viewer-compare-grid">
+            <figure class="viewer-figure">
+              <figcaption>Previous</figcaption>
+              @if (current.images.previous && !isImageFailed(current, 'previous')) {
+                <img
+                  class="viewer-image"
+                  [class.viewer-image--actual]="actualSize()"
+                  [style.transform]="viewerTransform()"
+                  [src]="current.images.previous"
+                  [alt]="'Previous screenshot of ' + current.app + ' ' + current.state"
+                  draggable="false"
+                  (load)="onImageLoad(current, 'previous', $event)"
+                  (error)="onImageError(current, 'previous')"
+                />
+              } @else {
+                <p class="image-fallback">Previous image unavailable</p>
+              }
+            </figure>
+            <figure class="viewer-figure">
+              <figcaption>Current</figcaption>
+              @if (current.images.current && !isImageFailed(current, 'current')) {
+                <img
+                  class="viewer-image"
+                  [class.viewer-image--actual]="actualSize()"
+                  [style.transform]="viewerTransform()"
+                  [src]="current.images.current"
+                  [alt]="'Current screenshot of ' + current.app + ' ' + current.state"
+                  draggable="false"
+                  (load)="onImageLoad(current, 'current', $event)"
+                  (error)="onImageError(current, 'current')"
+                />
+              } @else {
+                <p class="image-fallback">Current image unavailable</p>
+              }
+            </figure>
+          </div>
+        }
+        @case ('overlay') {
+          <div class="overlay-stage">
+            <div class="overlay-layer">
+              @if (current.images.previous && !isImageFailed(current, 'previous')) {
+                <img
+                  class="viewer-image"
+                  [class.viewer-image--actual]="actualSize()"
+                  [style.transform]="viewerTransform()"
+                  [src]="current.images.previous"
+                  [alt]="'Baseline overlay screenshot of ' + current.app + ' ' + current.state"
+                  draggable="false"
+                  (load)="onImageLoad(current, 'previous', $event)"
+                  (error)="onImageError(current, 'previous')"
+                />
+              } @else {
+                <p class="image-fallback">Baseline image unavailable</p>
+              }
+            </div>
+            <div class="overlay-layer overlay-layer--current" [style.clip-path]="overlayClipPath()">
+              @if (current.images.current && !isImageFailed(current, 'current')) {
+                <img
+                  class="viewer-image"
+                  [class.viewer-image--actual]="actualSize()"
+                  [style.transform]="viewerTransform()"
+                  [src]="current.images.current"
+                  [alt]="'Current overlay screenshot of ' + current.app + ' ' + current.state"
+                  draggable="false"
+                  (load)="onImageLoad(current, 'current', $event)"
+                  (error)="onImageError(current, 'current')"
+                />
+              } @else {
+                <p class="image-fallback">Current image unavailable</p>
+              }
+            </div>
+            <label class="overlay-slider">
+              <span>Overlay reveal</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                [value]="overlayPosition()"
+                aria-label="Overlay reveal position"
+                (input)="setOverlayPosition($any($event.target).value)"
+              />
+            </label>
+          </div>
+        }
+        @case ('diff') {
+          @if (current.images.diff && !isImageFailed(current, 'diff')) {
+            <img
+              class="viewer-image"
+              [class.viewer-image--actual]="actualSize()"
+              [style.transform]="viewerTransform()"
+              [src]="current.images.diff"
+              [alt]="'Pixel diff of ' + current.app + ' ' + current.state"
+              draggable="false"
+              (load)="onImageLoad(current, 'diff', $event)"
+              (error)="onImageError(current, 'diff')"
+            />
+          } @else {
+            <p class="image-fallback">Pixel-diff image unavailable</p>
+          }
+        }
+        @case ('blink') {
+          @let blinkSource = blinkShowCurrent() ? current.images.current : current.images.previous;
+          @let blinkKind = blinkShowCurrent() ? 'current' : 'previous';
+          @if (blinkSource && !isImageFailed(current, blinkKind)) {
+            <img
+              class="viewer-image"
+              [class.viewer-image--actual]="actualSize()"
+              [style.transform]="viewerTransform()"
+              [src]="blinkSource"
+              [alt]="
+                (blinkShowCurrent() ? 'Current' : 'Baseline') +
+                ' blink screenshot of ' +
+                current.app +
+                ' ' +
+                current.state
+              "
+              draggable="false"
+              (load)="onImageLoad(current, blinkKind, $event)"
+              (error)="onImageError(current, blinkKind)"
+            />
+          } @else {
+            <p class="image-fallback">Blink image unavailable</p>
+          }
+        }
+        @case ('current') {
+          @if (current.images.current && !isImageFailed(current, 'current')) {
+            <img
+              class="viewer-image"
+              [class.viewer-image--actual]="actualSize()"
+              [style.transform]="viewerTransform()"
+              [src]="current.images.current"
+              [alt]="'Current screenshot of ' + current.app + ' ' + current.state"
+              draggable="false"
+              (load)="onImageLoad(current, 'current', $event)"
+              (error)="onImageError(current, 'current')"
+            />
+          } @else {
+            <p class="image-fallback">Current image unavailable</p>
+          }
+        }
+        @case ('baseline') {
+          @if (current.images.previous && !isImageFailed(current, 'previous')) {
+            <img
+              class="viewer-image"
+              [class.viewer-image--actual]="actualSize()"
+              [style.transform]="viewerTransform()"
+              [src]="current.images.previous"
+              [alt]="'Baseline screenshot of ' + current.app + ' ' + current.state"
+              draggable="false"
+              (load)="onImageLoad(current, 'previous', $event)"
+              (error)="onImageError(current, 'previous')"
+            />
+          } @else {
+            <p class="image-fallback">Baseline image unavailable</p>
+          }
+        }
+      }
+    </div>
+
+    <div class="viewer-downloads">
+      @if (current.images.current) {
+        <a [href]="current.images.current" [attr.download]="downloadName(current, 'current')">
+          Download current
+        </a>
+      }
+      @if (current.images.previous) {
+        <a [href]="current.images.previous" [attr.download]="downloadName(current, 'previous')">
+          Download baseline
+        </a>
+      }
+      @if (current.images.diff) {
+        <a [href]="current.images.diff" [attr.download]="downloadName(current, 'diff')">
+          Download pixel diff
+        </a>
+      }
+    </div>
+    @if (copyStatus()) {
+      <output class="copy-status">{{ copyStatus() }}</output>
+    }
+    @if (copyFallbackUrl(); as fallbackUrl) {
+      <p class="copy-fallback">
+        Copy manually: <code>{{ fallbackUrl }}</code>
+      </p>
+    }
+    <p class="url-mutability-note">
+      <strong>Latest report link — mutable:</strong> this link tracks the latest published report
+      and is not an immutable historical snapshot. Current run context: {{ runContextLabel() }}.
+    </p>
+  </div>
+</dialog>

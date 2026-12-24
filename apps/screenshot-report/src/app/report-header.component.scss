@@ -1,0 +1,112 @@
+:host {
+  display: block;
+}
+
+.report-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--report-space-4);
+  margin-bottom: var(--report-space-5);
+}
+
+.report-header h1 {
+  margin: var(--report-space-1) 0 var(--report-space-2);
+  font-size: var(--report-font-size-xl);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.report-header__intro {
+  min-width: 0;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--report-primary);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.baseline,
+.generated-at {
+  margin: var(--report-space-1) 0;
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-sm);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--report-space-2);
+  min-width: 0;
+  width: 100%;
+  margin: var(--report-space-4) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.summary-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 6.5rem;
+  padding: var(--report-space-2) var(--report-space-3);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-md);
+  background: var(--report-surface);
+  color: var(--report-text);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--report-shadow-sm);
+}
+
+.summary-item.is-active {
+  border-color: var(--report-primary);
+  box-shadow: inset 0 0 0 1px var(--report-primary);
+  background: var(--report-surface-variant);
+}
+
+.summary-label {
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.summary-value {
+  margin-top: 0.15rem;
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-changed .summary-value {
+  color: var(--report-danger);
+}
+
+.summary-new .summary-value {
+  color: var(--report-success);
+}
+
+.summary-removed .summary-value {
+  color: var(--report-warning);
+}
+
+@media (max-width: 760px) {
+  .report-header {
+    flex-direction: column;
+    margin-bottom: var(--report-space-4);
+  }
+}
+
+@media (max-width: 520px) {
+  .summary-item {
+    min-width: 5.5rem;
+    flex: 1 1 5.5rem;
+  }
+}

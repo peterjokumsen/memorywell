@@ -1,0 +1,104 @@
+:host {
+  display: block;
+}
+
+.provenance {
+  margin-bottom: var(--report-space-5);
+}
+
+.provenance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: var(--report-space-3);
+}
+
+.provenance-card {
+  min-width: 0;
+  padding: var(--report-space-3) var(--report-space-4);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-md);
+  background: var(--report-surface);
+  box-shadow: var(--report-shadow-sm);
+}
+
+.provenance-card h2 {
+  margin: 0 0 var(--report-space-2);
+  font-size: var(--report-font-size-base);
+}
+
+.provenance-card dl {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.provenance-card dl > div {
+  display: grid;
+  grid-template-columns: minmax(6rem, auto) minmax(0, 1fr);
+  gap: var(--report-space-2);
+}
+
+.provenance-card dt {
+  color: var(--report-text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.provenance-card dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--report-font-size-sm);
+}
+
+.provenance-card a {
+  color: var(--report-primary);
+  font-weight: 600;
+}
+
+.overview-notices {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: var(--report-space-3);
+}
+
+.overview-notice {
+  padding: var(--report-space-3);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-md);
+  background: var(--report-surface);
+}
+
+.overview-notice h2 {
+  margin: 0 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+.overview-notice p {
+  margin: 0;
+  font-size: var(--report-font-size-sm);
+}
+
+.overview-notice--warning {
+  border-color: var(--report-notice-warning-border);
+  background: var(--report-notice-warning-bg);
+  color: var(--report-notice-warning-fg);
+}
+
+.overview-notice--error {
+  border-color: var(--report-notice-error-border);
+  background: var(--report-notice-error-bg);
+  color: var(--report-notice-error-fg);
+}
+
+.overview-notice--info {
+  border-color: var(--report-primary);
+  background: var(--report-surface-variant);
+}
+
+@media (max-width: 520px) {
+  .provenance-card dl > div {
+    grid-template-columns: 1fr;
+    gap: 0.1rem;
+  }
+}

@@ -1,0 +1,118 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.entry-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--report-space-2);
+  min-width: 0;
+  padding: var(--report-space-3);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-md);
+  background: var(--report-bg);
+}
+
+.entry-card[data-status='changed'] {
+  grid-column: 1 / -1;
+}
+
+.entry-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--report-space-2);
+}
+
+.entry-header h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.image-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 0;
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-sm);
+  background: var(--report-surface-inset);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+
+.image-button img {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+.thumbnail-button {
+  aspect-ratio: 16 / 10;
+  padding: var(--report-space-1);
+}
+
+.thumbnail-button img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--report-space-3);
+}
+
+.compare-figure {
+  margin: 0;
+  min-width: 0;
+}
+
+.compare-figure figcaption {
+  margin-bottom: 0.3rem;
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.compare-figure .image-button {
+  height: clamp(10rem, 22vw, 17rem);
+  padding: var(--report-space-1);
+}
+
+.compare-figure .image-button img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+
+.diff-stats {
+  margin: 0;
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-sm);
+}
+
+.inspect-button {
+  align-self: flex-start;
+}
+
+@media (max-width: 900px) {
+  .compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .entry-card[data-status='changed'] {
+    grid-column: auto;
+  }
+}

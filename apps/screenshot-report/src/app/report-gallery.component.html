@@ -1,0 +1,71 @@
+@if (reportView() === 'changes') {
+  <mw-report-changes-summary
+    [changeCount]="changeCount()"
+    [unchangedCount]="unchangedCount()"
+    [showUnchanged]="showUnchangedInChanges()"
+    (toggleUnchanged)="toggleUnchanged.emit()"
+  />
+}
+@if (groups().length === 0) {
+  <p class="state-message">
+    {{
+      reportView() === 'changes'
+        ? 'No changed, new or removed screenshots match the current filters. Unchanged matches stay collapsed above.'
+        : 'No screenshots match the current filters.'
+    }}
+  </p>
+} @else {
+  <div class="report-groups" [attr.id]="reportView() === 'changes' ? 'changes-unchanged' : null">
+    @for (group of groups(); track group.platform + '/' + group.app) {
+      <section class="report-group app-group">
+        <header class="group-header">
+          <button
+            type="button"
+            class="reset-button group-toggle"
+            [attr.aria-expanded]="!isCollapsed(group.platform, group.app)"
+            [attr.aria-controls]="panelId(group.platform, group.app)"
+            (click)="groupToggle.emit({ platform: group.platform, app: group.app })"
+          >
+            <span class="group-chevron" aria-hidden="true">{{
+              isCollapsed(group.platform, group.app) ? '▸' : '▾'
+            }}</span>
+            <span>{{ group.app }}</span>
+          </button>
+          <span class="platform-chip">{{ group.platform }}</span>
+          <span class="group-count">
+            {{ format(group.entries.length) }} screenshot{{ group.entries.length === 1 ? '' : 's' }}
+          </span>
+        </header>
+        <div
+          class="group-body"
+          [attr.id]="panelId(group.platform, group.app)"
+          [hidden]="isCollapsed(group.platform, group.app)"
+        >
+          @for (deviceGroup of group.devices; track deviceGroup.device) {
+            <section
+              class="device-group"
+              [attr.aria-label]="group.app + ' on ' + deviceGroup.device"
+            >
+              <header class="device-header">
+                <h3>{{ deviceGroup.device }}</h3>
+                <span class="device-count">
+                  {{ format(deviceGroup.entries.length) }} screenshot{{
+                    deviceGroup.entries.length === 1 ? '' : 's'
+                  }}
+                </span>
+              </header>
+              <div class="gallery-grid">
+                @for (
+                  entry of deviceGroup.entries;
+                  track entry.platform + '/' + entry.app + '/' + entry.device + '/' + entry.state
+                ) {
+                  <mw-report-screenshot-card [entry]="entry" (open)="openEntry.emit($event)" />
+                }
+              </div>
+            </section>
+          }
+        </div>
+      </section>
+    }
+  </div>
+}

@@ -1,6 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from './app.component';
+import { ComparisonViewerComponent } from './comparison-viewer.component';
 import {
   summarizeEntries,
   type ScreenshotManifest,
@@ -76,6 +78,12 @@ async function render(
   await fixture.whenStable();
   fixture.detectChanges();
   return fixture;
+}
+
+function viewerComponent(fixture: ComponentFixture<AppComponent>): ComparisonViewerComponent {
+  const debug = fixture.debugElement.query(By.directive(ComparisonViewerComponent));
+  expect(debug).not.toBeNull();
+  return debug.componentInstance as ComparisonViewerComponent;
 }
 
 function viewer(element: HTMLElement): HTMLElement {
@@ -167,7 +175,7 @@ describe('AppComponent viewer', () => {
     range!.value = '25';
     range!.dispatchEvent(new Event('input'));
     fixture.detectChanges();
-    expect(fixture.componentInstance.overlayPosition()).toBe(25);
+    expect(viewerComponent(fixture).overlayPosition()).toBe(25);
 
     clickButton(dialog, 'Pixel diff');
     fixture.detectChanges();
@@ -250,7 +258,7 @@ describe('AppComponent viewer', () => {
     const dialog = viewer(element);
     clickButton(dialog, 'Zoom in');
     fixture.detectChanges();
-    expect(fixture.componentInstance.zoom()).toBe(1.25);
+    expect(viewerComponent(fixture).zoom()).toBe(1.25);
     const stage = dialog.querySelector<HTMLElement>('.viewer-stage') as HTMLElement;
     stage.dispatchEvent(
       new PointerEvent('pointerdown', {
@@ -268,16 +276,16 @@ describe('AppComponent viewer', () => {
       new PointerEvent('pointerup', { pointerId: 1, clientX: 30, clientY: 25, bubbles: true }),
     );
     fixture.detectChanges();
-    expect(fixture.componentInstance.pan()).toEqual({ x: 20, y: 15 });
+    expect(viewerComponent(fixture).pan()).toEqual({ x: 20, y: 15 });
 
     clickButton(dialog, 'Actual size');
     fixture.detectChanges();
-    expect(fixture.componentInstance.actualSize()).toBe(true);
+    expect(viewerComponent(fixture).actualSize()).toBe(true);
     expect(dialog.querySelector('.viewer-image--actual')).not.toBeNull();
     clickButton(dialog, 'Fit to screen');
     fixture.detectChanges();
-    expect(fixture.componentInstance.actualSize()).toBe(false);
-    expect(fixture.componentInstance.zoom()).toBe(1);
+    expect(viewerComponent(fixture).actualSize()).toBe(false);
+    expect(viewerComponent(fixture).zoom()).toBe(1);
   });
 
   it('shows dimension mismatch and broken image fallbacks without stretching', async () => {
@@ -288,17 +296,17 @@ describe('AppComponent viewer', () => {
       'Inspect comparison',
     );
     fixture.detectChanges();
-    const component = fixture.componentInstance;
-    component.onImageLoad(changed, 'previous', {
+    const component = viewerComponent(fixture);
+    viewerComponent(fixture).onImageLoad(changed, 'previous', {
       target: { naturalWidth: 800, naturalHeight: 1200 },
     } as unknown as Event);
-    component.onImageLoad(changed, 'current', {
+    viewerComponent(fixture).onImageLoad(changed, 'current', {
       target: { naturalWidth: 800, naturalHeight: 1400 },
     } as unknown as Event);
     fixture.detectChanges();
     expect(viewer(element).textContent).toContain('Image dimensions differ');
     expect(viewer(element).textContent).toContain('800×1200px');
-    component.onImageError(changed, 'previous');
+    viewerComponent(fixture).onImageError(changed, 'previous');
     fixture.detectChanges();
     expect(viewer(element).textContent).toContain('Previous image unavailable');
   });
@@ -314,11 +322,11 @@ describe('AppComponent viewer', () => {
     const dialog = viewer(element);
     clickButton(dialog, 'Start blink');
     fixture.detectChanges();
-    expect(fixture.componentInstance.blinkOn()).toBe(true);
+    expect(viewerComponent(fixture).blinkOn()).toBe(true);
     expect(dialog.textContent).toContain('Showing baseline frame');
     clickButton(viewer(element), 'Stop blink');
     fixture.detectChanges();
-    expect(fixture.componentInstance.blinkOn()).toBe(false);
+    expect(viewerComponent(fixture).blinkOn()).toBe(false);
 
     fixture.componentInstance.reducedMotion.set(true);
     fixture.componentInstance.setViewerMode('overlay');
@@ -614,9 +622,9 @@ describe('AppComponent viewer', () => {
     stage.dispatchEvent(
       new PointerEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10, bubbles: true }),
     );
-    expect(fixture.componentInstance.pan()).toEqual({ x: 0, y: 0 });
-    fixture.componentInstance.setOverlayPosition('not-a-number');
-    expect(fixture.componentInstance.overlayPosition()).toBe(50);
+    expect(viewerComponent(fixture).pan()).toEqual({ x: 0, y: 0 });
+    viewerComponent(fixture).setOverlayPosition('not-a-number');
+    expect(viewerComponent(fixture).overlayPosition()).toBe(50);
   });
 
   it('handles missing-mode fallbacks, unchanged entries and focus restoration', async () => {
@@ -631,22 +639,23 @@ describe('AppComponent viewer', () => {
     const dialog = viewer(element);
     expect(dialog.textContent).toContain('No visual change detected against the baseline.');
     fixture.componentInstance.setViewerMode('overlay');
-    fixture.componentInstance.onViewerKeydown(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    viewerComponent(fixture).onViewerKeydown(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
     fixture.detectChanges();
     expect(viewer(element).querySelector('.viewer-image')?.getAttribute('src')).toContain(
       'previous/',
     );
-    fixture.componentInstance.onImageLoad(changed, 'current', {
+    viewerComponent(fixture).onImageLoad(changed, 'current', {
       target: { naturalWidth: 0, naturalHeight: 0 },
     } as unknown as Event);
-    fixture.componentInstance.onImageError(changed, 'current');
-    fixture.componentInstance.onImageLoad(changed, 'current', {
+    viewerComponent(fixture).onImageError(changed, 'current');
+    viewerComponent(fixture).onImageLoad(changed, 'current', {
       target: { naturalWidth: 100, naturalHeight: 100 },
     } as unknown as Event);
-    expect(fixture.componentInstance.isImageFailed(changed, 'current')).toBe(false);
+    expect(viewerComponent(fixture).isImageFailed(changed, 'current')).toBe(false);
     fixture.componentInstance.reducedMotion.set(true);
-    fixture.componentInstance.toggleBlink();
-    expect(fixture.componentInstance.blinkOn()).toBe(false);
+    fixture.detectChanges();
+    viewerComponent(fixture).toggleBlink();
+    expect(viewerComponent(fixture).blinkOn()).toBe(false);
     clickButton(viewer(element), 'Close');
     fixture.detectChanges();
     expect(element.querySelector('[data-testid="lightbox"]')).toBeNull();
@@ -1095,7 +1104,7 @@ describe('AppComponent viewer', () => {
       'Inspect comparison',
     );
     fixture.detectChanges();
-    fixture.componentInstance.onImageError(longEntry, 'previous');
+    viewerComponent(fixture).onImageError(longEntry, 'previous');
     fixture.detectChanges();
     expect(viewer(element).textContent).toContain('Previous image unavailable');
     expect(viewer(element).querySelector('.image-fallback')).not.toBeNull();

@@ -2,17 +2,27 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const stylesheetPath = [
+const sharedThemePath = [
+  resolve(process.cwd(), 'src/report-theme.css'),
+  resolve(process.cwd(), 'apps/screenshot-report/src/report-theme.css'),
+  resolve(
+    process.cwd(),
+    '../../tools/memwell-cli/internal/screenshotreport/assets/report-theme.css',
+  ),
+].find(existsSync);
+const globalStylesPath = [
   resolve(process.cwd(), 'src/styles.scss'),
   resolve(process.cwd(), 'apps/screenshot-report/src/styles.scss'),
 ].find(existsSync);
-if (!stylesheetPath) throw new Error('Could not locate screenshot-report styles.scss');
-const stylesheet = readFileSync(stylesheetPath, 'utf8');
+if (!sharedThemePath) throw new Error('Could not locate shared report theme stylesheet');
+if (!globalStylesPath) throw new Error('Could not locate screenshot-report styles.scss');
+const stylesheet = readFileSync(sharedThemePath, 'utf8');
+const globalStyles = readFileSync(globalStylesPath, 'utf8');
 
-function tokenBlock(start: string, end: string): Record<string, string> {
+function tokenBlock(start: string, end?: string): Record<string, string> {
   const startIndex = stylesheet.indexOf(start);
-  const endIndex = stylesheet.indexOf(end, startIndex + start.length);
   expect(startIndex).toBeGreaterThanOrEqual(0);
+  const endIndex = end === undefined ? stylesheet.length : stylesheet.indexOf(end, startIndex);
   expect(endIndex).toBeGreaterThan(startIndex);
   const tokens: Record<string, string> = {};
   for (const match of stylesheet
@@ -38,7 +48,11 @@ function contrast(foreground: string, background: string): number {
 }
 
 const light = tokenBlock(':root {', ":root[data-report-theme='dark']");
-const dark = tokenBlock('@mixin dark-theme-tokens {', ':root {');
+const dark = tokenBlock(
+  ":root[data-report-theme='dark'] {",
+  '@media (prefers-color-scheme: dark) {',
+);
+const mediaDark = tokenBlock('@media (prefers-color-scheme: dark) {');
 
 const CONTRAST_PAIRS: Array<[string, string, string]> = [
   ['report text on page background', '--report-text', '--report-bg'],
@@ -57,7 +71,7 @@ const CONTRAST_PAIRS: Array<[string, string, string]> = [
 ];
 
 describe('report theme tokens', () => {
-  it('defines report-local typography, spacing, border, surface and status tokens', () => {
+  it('defines shared report-local typography, spacing, border, surface and status tokens', () => {
     for (const token of [
       '--report-font-sans',
       '--report-font-size-base',
@@ -98,8 +112,14 @@ describe('report theme tokens', () => {
     }
   });
 
+  it('keeps system-preference fallback tokens aligned with the explicit dark theme', () => {
+    expect(Object.keys(dark).length).toBeGreaterThan(0);
+    expect(mediaDark).toEqual(dark);
+  });
+
   it('keeps report theme styling from tinting screenshot images', () => {
     expect(stylesheet).not.toMatch(/img[^}]*filter\s*:/i);
     expect(stylesheet).not.toMatch(/filter\s*:\s*(invert|hue-rotate|sepia|grayscale)/i);
+    expect(globalStyles).not.toMatch(/filter\s*:\s*(invert|hue-rotate|sepia|grayscale)/i);
   });
 });
