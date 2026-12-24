@@ -59,6 +59,9 @@ public sealed class BffOwnerBootstrapCasTests
         Assert.True(start.Started);
         Assert.NotNull(start.OwnerVersion);
         Assert.NotNull(start.ClaimToken);
+        var initializing = await store.FindAsync("instance", "owner", "owner", CancellationToken.None);
+        Assert.Equal("setup", initializing!["claimMode"]?.Value<string>());
+        Assert.False(string.IsNullOrWhiteSpace(initializing["claimStartedAt"]?.Value<string>()));
 
         var current = await store.FindVersionedAsync("instance", "owner", "owner", CancellationToken.None);
         var changed = (JObject)current!.Document.DeepClone();
@@ -102,10 +105,13 @@ public sealed class BffOwnerBootstrapCasTests
         Assert.False(await owners.CompleteInitializationAsync(principal, wrongVersion, "h1", "c1", CancellationToken.None));
         var stillInitializing = await store.FindAsync("instance", "owner", "owner", CancellationToken.None);
         Assert.Equal("initializing", stillInitializing!["status"]?.Value<string>());
+        Assert.Equal("setup", stillInitializing["claimMode"]?.Value<string>());
 
         Assert.True(await owners.RollbackInitializationAsync(principal, start, CancellationToken.None));
         var pending = await store.FindAsync("instance", "owner", "owner", CancellationToken.None);
         Assert.Equal("pending", pending!["status"]?.Value<string>());
+        Assert.Null(pending["claimMode"]);
+        Assert.Null(pending["claimStartedAt"]);
         Assert.False(await owners.CompleteInitializationAsync(principal, start, "h1", "c1", CancellationToken.None));
     }
 
@@ -125,6 +131,8 @@ public sealed class BffOwnerBootstrapCasTests
         Assert.Equal("h1", owner["householdId"]?.Value<string>());
         Assert.Equal("c1", owner["contributorId"]?.Value<string>());
         Assert.Null(owner["claimToken"]);
+        Assert.Null(owner["claimMode"]);
+        Assert.Null(owner["claimStartedAt"]);
         Assert.False(await owners.CompleteInitializationAsync(principal, start, "h2", "c2", CancellationToken.None));
         Assert.False(await owners.RollbackInitializationAsync(principal, start, CancellationToken.None));
     }

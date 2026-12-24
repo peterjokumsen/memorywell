@@ -30,6 +30,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
     private const string UserIdField = "userId";
     private const string ClaimTokenField = "claimToken";
     private const string ClaimStartedAtField = "claimStartedAt";
+    private const string ClaimModeField = "claimMode";
+    private const string SetupClaimMode = "setup";
     private const string HouseholdIdField = "householdId";
     private const string ContributorIdField = "contributorId";
     private const string UpdatedAtField = "updatedAt";
@@ -89,6 +91,7 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         updated[StatusField] = InitializingStatus;
         updated[ClaimTokenField] = claimToken;
         updated[ClaimStartedAtField] = now;
+        updated[ClaimModeField] = SetupClaimMode;
         updated[UpdatedAtField] = now;
         updated.Remove(HouseholdIdField);
         updated.Remove(ContributorIdField);
@@ -131,6 +134,7 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         updated[UpdatedAtField] = now;
         updated.Remove(ClaimTokenField);
         updated.Remove(ClaimStartedAtField);
+        updated.Remove(ClaimModeField);
         var replaced = await store.ReplaceIfVersionAsync(
             InstanceEntity,
             updated,
@@ -152,6 +156,7 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         updated[UpdatedAtField] = UtcNowString();
         updated.Remove(ClaimTokenField);
         updated.Remove(ClaimStartedAtField);
+        updated.Remove(ClaimModeField);
         updated.Remove(HouseholdIdField);
         updated.Remove(ContributorIdField);
         updated.Remove("claimedAt");
