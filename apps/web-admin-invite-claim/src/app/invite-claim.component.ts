@@ -40,7 +40,9 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
       @case ('signed_out') {
         <mat-card appearance="outlined" class="invite-card">
           <mat-card-header>
-            <mat-card-title>Sign in to claim your invitation</mat-card-title>
+            <mat-card-title role="heading" aria-level="2"
+              >Sign in to claim your invitation</mat-card-title
+            >
           </mat-card-header>
           <mat-card-content>
             <p>
@@ -55,7 +57,7 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
       @case ('error') {
         <mat-card appearance="outlined" class="invite-card">
           <mat-card-header>
-            <mat-card-title>Session unavailable</mat-card-title>
+            <mat-card-title role="heading" aria-level="2">Session unavailable</mat-card-title>
           </mat-card-header>
           <mat-card-content>
             <p>

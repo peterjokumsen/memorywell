@@ -160,7 +160,7 @@ test.describe('shell', () => {
     ).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
     await expect(page.locator('.user-role')).toContainText('Awaiting invite');
-    await expect(page.getByRole('link', { name: 'Sign out' })).toBeVisible();
+    await expect(page.getByRole('banner').getByRole('link', { name: 'Sign out' })).toBeVisible();
   });
 
   test('session lookup failure shows a distinguishable retryable state', async ({ page }) => {

@@ -30,7 +30,7 @@ const SIGN_OUT_HREF = '/.auth/logout?post_logout_redirect_uri=/';
         @case ('setup_required') {
           <mat-card appearance="outlined" class="session-card">
             <mat-card-header>
-              <mat-card-title>Set up your household</mat-card-title>
+              <mat-card-title role="heading" aria-level="2">Set up your household</mat-card-title>
             </mat-card-header>
             <mat-card-content>
               <p>
@@ -63,7 +63,9 @@ const SIGN_OUT_HREF = '/.auth/logout?post_logout_redirect_uri=/';
         @case ('unassigned') {
           <mat-card appearance="outlined" class="session-card">
             <mat-card-header>
-              <mat-card-title>Awaiting a household invitation</mat-card-title>
+              <mat-card-title role="heading" aria-level="2"
+                >Awaiting a household invitation</mat-card-title
+              >
             </mat-card-header>
             <mat-card-content>
               <p>
@@ -83,7 +85,7 @@ const SIGN_OUT_HREF = '/.auth/logout?post_logout_redirect_uri=/';
         @case ('error') {
           <mat-card appearance="outlined" class="session-card">
             <mat-card-header>
-              <mat-card-title>Session unavailable</mat-card-title>
+              <mat-card-title role="heading" aria-level="2">Session unavailable</mat-card-title>
             </mat-card-header>
             <mat-card-content>
               <p>
