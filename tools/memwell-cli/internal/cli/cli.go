@@ -37,6 +37,7 @@ import (
 
 const (
 	dryRunFlag            = "dry-run"
+	nonInteractiveFlag    = "non-interactive"
 	commandClearCache     = "clear-cache"
 	ignoreCacheUsage      = "ignore cached provision results"
 	skipConfirmationUsage = "skip destructive-change confirmations"
@@ -224,7 +225,7 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 	dryRun := fs.Bool(dryRunFlag, false, "inventory and validate without deleting anything")
 	yes := fs.Bool("yes", false, teardownYesUsage)
 	fs.BoolVar(yes, "y", false, teardownYesUsage)
-	fs.BoolVar(yes, "non-interactive", false, teardownYesUsage)
+	fs.BoolVar(yes, nonInteractiveFlag, false, teardownYesUsage)
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
 	}
@@ -562,7 +563,7 @@ func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
 	dryRun := fs.Bool(dryRunFlag, false, "inspect state without writing")
 	yes := fs.Bool("yes", false, skipConfirmationUsage)
 	fs.BoolVar(yes, "y", false, skipConfirmationUsage)
-	fs.BoolVar(yes, "non-interactive", false, skipConfirmationUsage)
+	fs.BoolVar(yes, nonInteractiveFlag, false, skipConfirmationUsage)
 	var provider, userID, householdID *string
 	var replace, jsonOut *bool
 	switch subcommand {
@@ -634,6 +635,26 @@ func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
 	return owner.Run(ctx, opts)
 }
 
+func newOwnerProvisionRunner(rc *RunContext) func(context.Context, config.Config, *log.Logger, string, string) int {
+	return func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int {
+		store, err := owner.NewCosmosStore(cfg.CosmosEndpoint, cfg.CosmosDatabase)
+		if err != nil {
+			logger.Error(err.Error())
+			return 1
+		}
+		defer store.Close()
+		return owner.Run(ctx, owner.Options{
+			Command:          "bootstrap",
+			Log:              logger,
+			Out:              rc.Stdout,
+			Store:            store,
+			IdentityProvider: provider,
+			UserID:           userID,
+			Yes:              rc.Yes,
+		})
+	}
+}
+
 func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if len(args) == 0 && deploy.IsTTY(rc.Stdin) {
 		args = provisionMenu(rc)
@@ -654,7 +675,7 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	initialOwnerUserID := fs.String("initial-owner-user-id", "", "verified SWA userId for initial-owner bootstrap")
 	yes := fs.Bool("yes", false, skipConfirmationUsage)
 	fs.BoolVar(yes, "y", false, skipConfirmationUsage)
-	fs.BoolVar(yes, "non-interactive", false, skipConfirmationUsage)
+	fs.BoolVar(yes, nonInteractiveFlag, false, skipConfirmationUsage)
 	fs.BoolVar(yes, "ci", false, skipConfirmationUsage)
 	clearCache := fs.Bool(commandClearCache, false, "delete provision and publish caches first")
 	dryRun := fs.Bool(dryRunFlag, false, "mock mutating commands")
@@ -706,23 +727,7 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 		ClearCache:     *clearCache,
 		OwnerProvider:  *initialOwnerProvider,
 		OwnerUserID:    *initialOwnerUserID,
-		OwnerRunner: func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int {
-			store, err := owner.NewCosmosStore(cfg.CosmosEndpoint, cfg.CosmosDatabase)
-			if err != nil {
-				logger.Error(err.Error())
-				return 1
-			}
-			defer store.Close()
-			return owner.Run(ctx, owner.Options{
-				Command:          "bootstrap",
-				Log:              logger,
-				Out:              rc.Stdout,
-				Store:            store,
-				IdentityProvider: provider,
-				UserID:           userID,
-				Yes:              rc.Yes,
-			})
-		},
+		OwnerRunner:    newOwnerProvisionRunner(rc),
 	}, target)
 }
 

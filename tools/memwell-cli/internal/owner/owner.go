@@ -34,6 +34,10 @@ const (
 	RoleOwner = "Owner"
 	// ExitUsage is returned for invalid command usage.
 	ExitUsage = 2
+
+	inspectOwnerStateErrorPrefix = "Could not inspect owner state: "
+	alreadyPendingPrefix         = "Owner bootstrap is already pending for "
+	idempotentSuffix             = " (idempotent)."
 )
 
 var (
@@ -183,7 +187,7 @@ func runBootstrap(ctx context.Context, opts Options) int {
 	}
 	state, err := loadState(ctx, opts.Store, "")
 	if err != nil {
-		opts.Log.Error("Could not inspect owner state: " + err.Error())
+		opts.Log.Error(inspectOwnerStateErrorPrefix + err.Error())
 		return 1
 	}
 	if state.owner != nil {
@@ -221,7 +225,7 @@ func runBootstrap(ctx context.Context, opts Options) int {
 			return 1
 		}
 		if refreshed.owner != nil && recordMatches(refreshed.owner, id) && refreshed.owner.Status == StatusPending && len(refreshed.households) == 0 {
-			opts.Log.Success("Owner bootstrap is already pending for " + id.Provider + "/" + id.UserID + " (idempotent).")
+			opts.Log.Success(alreadyPendingPrefix + id.Provider + "/" + id.UserID + idempotentSuffix)
 			return 0
 		}
 		opts.Log.Error("Owner bootstrap conflicted with an existing or concurrent record. Run `memwell owner status` before retrying.")
@@ -240,13 +244,13 @@ func handleExistingBootstrap(ctx context.Context, opts Options, state ownerState
 		return 1
 	}
 	if record.Status == StatusPending && len(state.households) == 0 {
-		opts.Log.Success("Owner bootstrap is already pending for " + id.Provider + "/" + id.UserID + " (idempotent).")
+		opts.Log.Success(alreadyPendingPrefix + id.Provider + "/" + id.UserID + idempotentSuffix)
 		return 0
 	}
 	if record.Status == StatusClaimed && len(state.households) > 0 {
 		report, _ := buildStatusReport(ctx, state, opts)
 		if report.Status == "initialized" {
-			opts.Log.Success("Owner bootstrap is already initialized for household " + report.HouseholdID + " (idempotent).")
+			opts.Log.Success("Owner bootstrap is already initialized for household " + report.HouseholdID + idempotentSuffix)
 			return 0
 		}
 		opts.Log.Error("Owner bootstrap is consumed but owner state needs repair: " + report.Reason)
@@ -260,7 +264,7 @@ func handleExistingBootstrap(ctx context.Context, opts Options, state ownerState
 func runStatus(ctx context.Context, opts Options) int {
 	state, err := loadState(ctx, opts.Store, opts.HouseholdID)
 	if err != nil {
-		opts.Log.Error("Could not inspect owner state: " + err.Error())
+		opts.Log.Error(inspectOwnerStateErrorPrefix + err.Error())
 		return 1
 	}
 	report, err := buildStatusReport(ctx, state, opts)
@@ -390,45 +394,51 @@ func buildStatusReport(ctx context.Context, state ownerState, opts Options) (Sta
 }
 
 func classifyStatus(report *StatusReport, state ownerState, matchingOwners int) {
-	switch {
-	case state.owner == nil && len(state.households) == 0:
-		report.Status = "unconfigured"
-		report.Reason = "no owner bootstrap record and no households"
-	case state.owner != nil && state.owner.Status == StatusPending && len(state.households) == 0:
-		report.Status = "pending"
-		report.NeedsRepair = true
-		report.Reason = "owner bootstrap is installed but has not been consumed"
-	case state.owner != nil && state.owner.Status == StatusClaimed && len(state.households) == 0:
-		report.Status = "needs_repair"
-		report.NeedsRepair = true
-		report.Reason = "owner bootstrap is claimed but no household exists"
-	case state.owner != nil && state.owner.Status == StatusClaimed && len(state.households) > 0:
-		if state.owner.HouseholdID == "" {
-			report.Reason = "claimed bootstrap is missing its household link"
-		} else if !hasHousehold(state.households, state.owner.HouseholdID) {
-			report.Reason = "claimed bootstrap household does not exist"
-		} else if matchingOwners != 1 {
-			report.Reason = "owner household does not have exactly one matching active Owner membership"
-		} else if report.ActiveOwnerMemberships != 1 {
-			report.Reason = "owner household has additional active Owner memberships"
+	status, reason := resolveOwnerStatus(state, matchingOwners, report.ActiveOwnerMemberships)
+	report.Status = status
+	report.Reason = reason
+	report.NeedsRepair = status == "pending" || status == "needs_repair"
+}
+
+func resolveOwnerStatus(state ownerState, matchingOwners, activeOwners int) (string, string) {
+	if state.owner == nil {
+		if len(state.households) == 0 {
+			return "unconfigured", "no owner bootstrap record and no households"
 		}
-		if report.Reason == "" {
-			report.Status = "initialized"
-		} else {
-			report.Status = "needs_repair"
-			report.NeedsRepair = true
-		}
-	case state.owner != nil && state.owner.Status == StatusInitializing:
-		report.Status = "needs_repair"
-		report.NeedsRepair = true
-		report.Reason = "owner bootstrap is stuck in initializing state"
-	default:
-		report.Status = "needs_repair"
-		report.NeedsRepair = true
-		if report.Reason == "" {
-			report.Reason = "owner bootstrap record and household data are inconsistent"
-		}
+		return "needs_repair", "owner bootstrap record and household data are inconsistent"
 	}
+	switch state.owner.Status {
+	case StatusPending:
+		if len(state.households) == 0 {
+			return "pending", "owner bootstrap is installed but has not been consumed"
+		}
+		return "needs_repair", "owner bootstrap record and household data are inconsistent"
+	case StatusClaimed:
+		return resolveClaimedStatus(state, matchingOwners, activeOwners)
+	case StatusInitializing:
+		return "needs_repair", "owner bootstrap is stuck in initializing state"
+	default:
+		return "needs_repair", "owner bootstrap record and household data are inconsistent"
+	}
+}
+
+func resolveClaimedStatus(state ownerState, matchingOwners, activeOwners int) (string, string) {
+	if len(state.households) == 0 {
+		return "needs_repair", "owner bootstrap is claimed but no household exists"
+	}
+	if state.owner.HouseholdID == "" {
+		return "needs_repair", "claimed bootstrap is missing its household link"
+	}
+	if !hasHousehold(state.households, state.owner.HouseholdID) {
+		return "needs_repair", "claimed bootstrap household does not exist"
+	}
+	if matchingOwners != 1 {
+		return "needs_repair", "owner household does not have exactly one matching active Owner membership"
+	}
+	if activeOwners != 1 {
+		return "needs_repair", "owner household has additional active Owner memberships"
+	}
+	return "initialized", ""
 }
 
 func isDeletedDocument(doc map[string]any) bool {
@@ -586,7 +596,7 @@ func runRepair(ctx context.Context, opts Options) int {
 	householdID := strings.TrimSpace(opts.HouseholdID)
 	state, err := loadState(ctx, opts.Store, householdID)
 	if err != nil {
-		opts.Log.Error("Could not inspect owner state: " + err.Error())
+		opts.Log.Error(inspectOwnerStateErrorPrefix + err.Error())
 		return 1
 	}
 	return repairState(ctx, opts, id, householdID, state)
@@ -728,76 +738,133 @@ func repairPendingWithoutHouseholds(ctx context.Context, opts Options, id identi
 func repairClaimedRecord(ctx context.Context, opts Options, id identity, householdID string, state ownerState) int {
 	record := *state.owner
 	identityChanged := !recordMatches(&record, id)
-	if identityChanged && !opts.Replace {
-		opts.Log.Error("Claimed owner bootstrap belongs to a different identity; add --replace for an explicit guarded replacement.")
-		return 1
-	}
-	if record.HouseholdID != "" && householdID != "" && record.HouseholdID != householdID {
-		opts.Log.Error("Refusing to move owner recovery to a different household than the claimed record.")
+	if !validateClaimedRepair(opts, record, householdID, identityChanged) {
 		return 1
 	}
 	if len(state.households) == 0 {
 		return resetClaimedWithoutHouseholds(ctx, opts, id, record, identityChanged)
 	}
-	targetHousehold := householdID
-	if targetHousehold == "" {
-		targetHousehold = record.HouseholdID
-	}
-	if targetHousehold == "" {
-		opts.Log.Error("Claimed owner bootstrap has no household link; provide --household <id> explicitly.")
+	targetHousehold, ok := resolveClaimedTargetHousehold(opts, record, householdID, state.households)
+	if !ok {
 		return 1
 	}
-	if !hasHousehold(state.households, targetHousehold) {
-		opts.Log.Error("Claimed owner bootstrap household was not found; provide a valid existing --household <id> explicitly.")
+	contributors, ok := loadHouseholdContributors(ctx, opts, state, targetHousehold)
+	if !ok {
 		return 1
-	}
-	contributors := state.contributors[targetHousehold]
-	if contributors == nil {
-		loaded, err := opts.Store.ListContributors(ctx, targetHousehold)
-		if err != nil {
-			opts.Log.Error("Could not load contributors: " + err.Error())
-			return 1
-		}
-		contributors = loaded
 	}
 	if err := ensureNoConflictingOwner(opts, contributors, id); err != nil {
 		return 1
 	}
+	found, ownerDoc, ok := resolveClaimedOwner(opts, contributors, id, householdID)
+	if !ok {
+		return 1
+	}
+	if found != nil && ownerDoc != nil {
+		return updateClaimedRecordForExistingOwner(ctx, opts, record, id, targetHousehold, found, identityChanged)
+	}
+	return repairMembershipAndRecord(ctx, opts, id, state, targetHousehold, &record, StatusClaimed)
+}
+
+func validateClaimedRepair(opts Options, record Record, householdID string, identityChanged bool) bool {
+	if identityChanged && !opts.Replace {
+		opts.Log.Error("Claimed owner bootstrap belongs to a different identity; add --replace for an explicit guarded replacement.")
+		return false
+	}
+	if record.HouseholdID != "" && householdID != "" && record.HouseholdID != householdID {
+		opts.Log.Error("Refusing to move owner recovery to a different household than the claimed record.")
+		return false
+	}
+	return true
+}
+
+func resolveClaimedTargetHousehold(
+	opts Options,
+	record Record,
+	householdID string,
+	households []Household,
+) (string, bool) {
+	target := householdID
+	if target == "" {
+		target = record.HouseholdID
+	}
+	if target == "" {
+		opts.Log.Error("Claimed owner bootstrap has no household link; provide --household <id> explicitly.")
+		return "", false
+	}
+	if !hasHousehold(households, target) {
+		opts.Log.Error("Claimed owner bootstrap household was not found; provide a valid existing --household <id> explicitly.")
+		return "", false
+	}
+	return target, true
+}
+
+func loadHouseholdContributors(
+	ctx context.Context,
+	opts Options,
+	state ownerState,
+	householdID string,
+) ([]map[string]any, bool) {
+	if contributors := state.contributors[householdID]; contributors != nil {
+		return contributors, true
+	}
+	loaded, err := opts.Store.ListContributors(ctx, householdID)
+	if err != nil {
+		opts.Log.Error("Could not load contributors: " + err.Error())
+		return nil, false
+	}
+	return loaded, true
+}
+
+func resolveClaimedOwner(
+	opts Options,
+	contributors []map[string]any,
+	id identity,
+	householdID string,
+) (map[string]any, map[string]any, bool) {
 	found, err := findMatchingContributor(contributors, id)
 	if err != nil {
 		opts.Log.Error(err.Error())
-		return 1
+		return nil, nil, false
 	}
 	ownerDoc := firstActiveOwnerMatching(contributors, id)
 	if ownerDoc == nil && householdID == "" {
 		opts.Log.Error("Owner household has no active Owner membership for the configured identity; provide --household <id> explicitly to restore it.")
+		return nil, nil, false
+	}
+	return found, ownerDoc, true
+}
+
+func updateClaimedRecordForExistingOwner(
+	ctx context.Context,
+	opts Options,
+	record Record,
+	id identity,
+	targetHousehold string,
+	found map[string]any,
+	identityChanged bool,
+) int {
+	contributorID, _ := found["id"].(string)
+	if !identityChanged && record.HouseholdID == targetHousehold && record.ContributorID == contributorID {
+		opts.Log.Success("Owner bootstrap already matches active Owner membership " + contributorID + " in household " + targetHousehold + " (no changes).")
+		return 0
+	}
+	if !requireYesForMutation(opts, "update the claimed owner record") {
 		return 1
 	}
-	if found != nil && ownerDoc != nil {
-		contributorID, _ := found["id"].(string)
-		if !identityChanged && record.HouseholdID == targetHousehold && record.ContributorID == contributorID {
-			opts.Log.Success("Owner bootstrap already matches active Owner membership " + contributorID + " in household " + targetHousehold + " (no changes).")
-			return 0
-		}
-		if !requireYesForMutation(opts, "update the claimed owner record") {
-			return 1
-		}
-		updated := buildClaimedRecord(record, id, targetHousehold, contributorID, timestamp(opts))
-		if identityChanged {
-			updated.CreatedAt = timestamp(opts)
-			updated.ClaimedAt = updated.UpdatedAt
-		}
-		if dryRun(opts) {
-			fmt.Fprintf(opts.Out, "[dry-run] Would update claimed owner record to household %s contributor %s for %s/%s.\n",
-				targetHousehold, contributorID, id.Provider, id.UserID)
-			return 0
-		}
-		if err := opts.Store.ReplaceOwner(ctx, updated, StatusClaimed); err != nil {
-			return reportRepairError(opts, "update claimed owner record", err)
-		}
-		return reportRepairSuccess(opts, "Updated claimed owner record for household "+targetHousehold+".")
+	updated := buildClaimedRecord(record, id, targetHousehold, contributorID, timestamp(opts))
+	if identityChanged {
+		updated.CreatedAt = timestamp(opts)
+		updated.ClaimedAt = updated.UpdatedAt
 	}
-	return repairMembershipAndRecord(ctx, opts, id, state, targetHousehold, &record, StatusClaimed)
+	if dryRun(opts) {
+		fmt.Fprintf(opts.Out, "[dry-run] Would update claimed owner record to household %s contributor %s for %s/%s.\n",
+			targetHousehold, contributorID, id.Provider, id.UserID)
+		return 0
+	}
+	if err := opts.Store.ReplaceOwner(ctx, updated, StatusClaimed); err != nil {
+		return reportRepairError(opts, "update claimed owner record", err)
+	}
+	return reportRepairSuccess(opts, "Updated claimed owner record for household "+targetHousehold+".")
 }
 
 func resetClaimedWithoutHouseholds(ctx context.Context, opts Options, id identity, record Record, identityChanged bool) int {
