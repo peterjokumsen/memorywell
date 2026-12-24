@@ -66,6 +66,105 @@ def candidate_plan_payload(
     }
 
 
+def candidate_plan_payload_v2(
+    *,
+    plan_status: str = "planned",
+    incremental_base: str = BASE,
+    cumulative_base: str = BASE,
+    head: str = HEAD,
+    incremental_known: bool = True,
+    cumulative_known: bool = True,
+    incremental_has_dotnet: bool = False,
+    cumulative_has_dotnet: bool = False,
+    cumulative_status: str = "planned",
+    cumulative_conservative: bool = False,
+) -> dict:
+    def validation(tasks: list[str], has_dotnet: bool, status: str, conservative: bool) -> dict:
+        return {
+            "status": status,
+            "reason": "planned" if status == "planned" else "no-tasks",
+            "conservative": conservative,
+            "hasTasks": status == "planned",
+            "taskCount": 2 if status == "planned" else 0,
+            "projects": ["web-dashboard"],
+            "platforms": [],
+            "targets": tasks,
+            "hasDotnetTasks": has_dotnet,
+            "hasBicepTasks": False,
+            "needsPythonCoverage": False,
+            "diagnostic": "",
+        }
+    return {
+        "schemaVersion": 2,
+        "planStatus": plan_status,
+        "policy": {"mainCiE2eExcluded": False},
+        "event": {"name": "pull_request", "ref": "refs/pull/395/merge"},
+        "scope": {
+            "head": head,
+            "incremental": {
+                "mode": "affected",
+                "base": incremental_base,
+                "head": head,
+                "reason": "pr-incremental",
+                "status": "planned",
+            },
+            "cumulative": {
+                "mode": "affected",
+                "base": cumulative_base,
+                "head": head,
+                "reason": "pr-cumulative",
+                "status": cumulative_status,
+            },
+        },
+        "incremental": {
+            "affectedProjects": ["web-dashboard"],
+            "affectedProjectCount": 1,
+            "affectedProjectsKnown": incremental_known,
+            "targets": ["lint", "build", "format:check"],
+            "validation": validation(
+                ["lint", "build", "format:check"], incremental_has_dotnet, "planned", False
+            ),
+            "e2e": {
+                "web": {
+                    "applicable": True,
+                    "status": "applicable",
+                    "reason": "planned",
+                    "conservative": False,
+                    "taskCount": 1,
+                },
+                "bff": {
+                    "applicable": False,
+                    "status": "not-applicable-no-tasks",
+                    "reason": "no-tasks",
+                    "conservative": False,
+                    "taskCount": 0,
+                },
+            },
+        },
+        "cumulative": {
+            "affectedProjects": ["web-dashboard"],
+            "affectedProjectCount": 1,
+            "affectedProjectsKnown": cumulative_known,
+            "targets": ["test:coverage"],
+            "validation": validation(
+                ["test:coverage"],
+                cumulative_has_dotnet,
+                cumulative_status,
+                cumulative_conservative,
+            ),
+            "hasDotnetTasks": cumulative_has_dotnet,
+        },
+        "comparison": {
+            "available": True,
+            "overlapProjectCount": 1,
+            "cumulativeOnlyProjectCount": 0,
+            "incrementalOnlyProjectCount": 0,
+            "cumulativeOnlyProjects": [],
+            "incrementalOnlyProjects": [],
+        },
+    }
+
+
 class FakeGit:
     def __init__(
         self,
@@ -192,6 +291,40 @@ class SonarPlanClassificationTests(unittest.TestCase):
                         changed,
                     )
                     self.assertTrue(decision["buildFreeEligible"])
+
+    def test_v2_plan_consumes_cumulative_scope_not_incremental(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = candidate_plan_payload_v2(
+                incremental_base=OTHER,
+                cumulative_base=BASE,
+                incremental_has_dotnet=False,
+                cumulative_has_dotnet=True,
+            )
+            decision, git = run_plan(Path(tmp), payload, git=FakeGit(["apps/web-dashboard/src/main.ts"]))
+            self.assertEqual(decision["classification"], sonar_plan.CLASSIFICATION_DOTNET_IMPACT)
+            self.assertEqual(decision["reason"], sonar_plan.REASON_DOTNET_TASKS)
+            self.assertEqual(decision["proof"]["candidatePlan"]["cumulativeBase"], BASE)
+            self.assertEqual(decision["proof"]["candidatePlan"]["incrementalBase"], OTHER)
+            self.assertEqual(git.calls, [])
+
+    def test_v2_plan_cumulative_git_diff_and_malformed_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            decision, git = run_plan(
+                root,
+                candidate_plan_payload_v2(),
+                git=FakeGit(["apps/web-dashboard/src/main.ts"]),
+            )
+            self.assertEqual(
+                decision["classification"],
+                sonar_plan.CLASSIFICATION_NO_DOTNET_IMPACT,
+            )
+            self.assertEqual(git.calls[0][:5], ["git", "diff", "--name-only", "--no-renames", BASE])
+            malformed = candidate_plan_payload_v2()
+            del malformed["cumulative"]["validation"]
+            bad, _ = run_plan(root, malformed)
+            self.assertEqual(bad["classification"], sonar_plan.CLASSIFICATION_UNKNOWN)
+            self.assertEqual(bad["reason"], sonar_plan.REASON_PLAN_INVALID)
 
     def test_stacked_cumulative_ancestor_dotnet_change_prevents_eligibility(self):
         with tempfile.TemporaryDirectory() as tmp:

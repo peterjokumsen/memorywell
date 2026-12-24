@@ -51,6 +51,8 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(push["reason"], "direct-base")
                 self.assertEqual(push["base"], parent)
                 self.assertEqual(push["incremental_base"], parent)
+                self.assertEqual(push["incremental_reason"], "direct-base")
+                self.assertEqual(push["cumulative_reason"], "direct-base")
                 run_git(repo, "update-ref", "refs/remotes/origin/main", base)
                 pr = self.parse(scope.resolve_scope("pull_request", parent, head))
                 self.assertEqual(pr["mode"], "affected")
@@ -58,6 +60,8 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(pr["base"], base)
                 self.assertEqual(pr["incremental_base"], parent)
                 self.assertEqual(pr["cumulative_base"], base)
+                self.assertEqual(pr["incremental_reason"], "pr-incremental")
+                self.assertEqual(pr["cumulative_reason"], "pr-cumulative")
                 self.assertEqual(pr["head"], head)
                 # Missing/zero base falls back or resolves HEAD.
                 head_from_default = self.parse(scope.resolve_scope("push", "0" * 40, head))

@@ -184,39 +184,59 @@ without additional workflows, secrets or GitHub Apps.
 `.github/workflows/ci.yml` checks out the actual pull request head commit
 (`github.event.pull_request.head.sha`), not the synthetic merge commit. The
 mandatory read-only `preflight` job runs the affected dependency contracts
-first, then resolves the range once through `.github/actions/resolve-ci-scope`
-and runs `./tools/shims/ci candidate-plan` once for actual candidate validation
-and Angular/.NET E2E applicability. Validate, Web E2E, BFF E2E, Sonar and
-Required consume those outputs and do not re-resolve scope or re-plan tasks:
+first, then resolves the exact candidate head and both scope bases once through
+`.github/actions/resolve-ci-scope`:
 
-- **Incremental range:** merge-base of the immediate PR base (`base.sha`) and
+- `incremental_base`: merge-base of the immediate PR target (`base.sha`) and
   the candidate head.
-- **Cumulative range:** merge-base of `origin/main` and the candidate head,
-  which contains the parent and child changes for a stacked PR. Jobs run the
-  cumulative affected scope, which covers the incremental child scope, and
-  record both bases in the job summary.
+- `cumulative_base`: merge-base of `origin/main` and the candidate head, which
+  contains parent and child changes for a stacked PR.
+- `head`: the exact resolved candidate head SHA.
+
+`./tools/shims/ci candidate-plan` then computes separate incremental and
+cumulative Nx project/task plans from the real graphs (reusing the equivalent
+project query when the bases coincide, as on root PRs) and publishes bounded
+explicit `incremental_*` / `cumulative_*` outputs plus the detailed schema-v2
+`ci-plan` artifact:
+
+- **Incremental PR targets:** `lint`, ordinary `build`, `format:check` and
+  Web/BFF E2E applicability/execution use incremental mode/base/head. The
+  incremental plan carries its own affected-project list, certainty, target
+  plans/counts and platform flags.
+- **Cumulative PR targets:** `test:coverage` selection, required coverage
+  artifact verification and Sonar analysis use cumulative mode/base/head
+  (including parent-only changes). The cumulative plan carries its own
+  affected-project list, target plan/counts and explicit `.NET` applicability
+  for follow-up #395; it never substitutes for incremental E2E proof.
 - **Full fallback / main / manual:** when the head/base is missing or
   unavailable, history is shallow, a merge-base fails, a direct base is not an
   ancestor, or the cumulative base is not an ancestor of the immediate base
-  merge-base, jobs run every project with `run-many` instead of skipping work.
-  Pushes to `main` and manual dispatches run the full Nx test/coverage suite
-  and full validation regardless of the changed-file range. Normal `main`
-  CI (`push` or `workflow_dispatch` on `refs/heads/main`) explicitly skips both
-  complete E2E jobs by event policy; full Web and BFF E2E execution is owned
-  by scheduled/manual `nightly-e2e.yml`. PR/stacked PR E2E runs only affected
-  applicable suites, while merge-group/unresolved PR scope stays conservative.
-  The candidate plan's Nx project/task graph (never a separate file matcher)
-  is authoritative; planning errors conservatively run validation/E2E and are
-  never interpreted as no tasks. A verified not-applicable E2E skip is accepted
-  by Required only with successful preflight, exact candidate/run metadata and
-  explicit applicability evidence; arbitrary skips remain blocking.
+  merge-base, both scopes use full (`run-many`) plans. Pushes to `main` and
+  manual dispatches run full validation/coverage/Sonar regardless of the
+  changed-file range. Normal `main` CI (`push` or `workflow_dispatch` on
+  `refs/heads/main`) explicitly skips both complete E2E jobs by event policy;
+  full Web and BFF E2E execution is owned by scheduled/manual
+  `nightly-e2e.yml`. Merge-group/non-main dispatch keeps conservative full
+  behavior. The candidate plan's Nx project/task graph (never a separate file
+  matcher) is authoritative; planning errors conservatively run
+  validation/E2E and are never interpreted as no tasks.
+- **Fail-closed proof and Required:** missing, malformed, oversized, unknown or
+  stale plan evidence is never treated as an empty scope. Required accepts an
+  E2E job-level skip only from verified incremental no-task proof or the
+  explicit main-event policy, with successful preflight and exact
+  candidate/run metadata, and still requires cumulative coverage verification
+  and exact SonarCloud analysis; arbitrary skips remain blocking.
 
-The consolidated validation job runs the unified Nx graph
-`lint build format:check test:coverage` across all platforms (with cumulative
-`test:coverage` targets, mandatory coverage-output verification and explicit
-artifact integrity), plus formatting/hygiene, conformance, docs duplication,
-Bicep (inferred Nx targets), shell and logging checks. E2E remains separate because of its browser,
-local-service and resource requirements.
+`validate` runs two Nx phases: incremental validation (`lint`, `build`,
+`format:check` using incremental base/head) and cumulative coverage validation
+(`test:coverage` using cumulative base/head). Formatting/hygiene checks use
+incremental scope where applicable; mandatory coverage-output verification and
+Sonar attribution use the cumulative range, so a child PR still verifies and
+analyzes parent-only `.NET`, web, Go and Python coverage. Root PRs therefore
+avoid repeating parent-only non-cacheable work while stacked children retain
+main-based coverage/Sonar and independent parent checks. Reports and the
+consolidated dashboard show both ranges, modes, statuses, reasons, target
+plans, affected-project counts, overlap/parent-only projects and skip proof.
 
 Each job also writes a bounded, versioned (schema v1) structured report
 (`ci-report-*` artifact); `required` validates them against the current

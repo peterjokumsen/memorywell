@@ -40,6 +40,12 @@ outputs:
   validation_reason:
     description: Validation reason
     value: ${{ steps.scope.outputs.validation_reason }}
+  incremental_reason:
+    description: Incremental PR scope reason
+    value: ${{ steps.scope.outputs.incremental_reason }}
+  cumulative_reason:
+    description: Cumulative main-based scope reason
+    value: ${{ steps.scope.outputs.cumulative_reason }}
 
 runs:
   using: composite
@@ -72,7 +78,7 @@ runs:
           if [[ -z "$resolved_head" ]]; then
             resolved_head="$(git rev-parse HEAD)"
           fi
-          scope="$(printf 'mode=full\nreason=%s\nbase=\nhead=%s\nincremental_base=\ncumulative_base=\n' "$NON_PR_REASON" "$resolved_head")"
+          scope="$(printf 'mode=full\nreason=%s\nbase=\nhead=%s\nincremental_base=\ncumulative_base=\nincremental_reason=%s\ncumulative_reason=%s\n' "$NON_PR_REASON" "$resolved_head" "$NON_PR_REASON" "$NON_PR_REASON")"
         fi
         printf '%s\n' "$scope" >> "$GITHUB_OUTPUT"
         mode="$(printf '%s\n' "$scope" | sed -n 's/^mode=//p')"

@@ -89,27 +89,47 @@ jobs:
     permissions:
       contents: read
     outputs:
-      scope_mode: ${{ steps.plan.outputs.scope_mode }}
-      scope_reason: ${{ steps.plan.outputs.scope_reason }}
-      scope_base: ${{ steps.plan.outputs.scope_base }}
-      scope_head: ${{ steps.plan.outputs.scope_head }}
-      scope_incremental_base: ${{ steps.plan.outputs.scope_incremental_base }}
-      scope_cumulative_base: ${{ steps.plan.outputs.scope_cumulative_base }}
-      validation_mode: ${{ steps.plan.outputs.validation_mode }}
-      validation_reason: ${{ steps.plan.outputs.validation_reason }}
+      plan_schema_version: ${{ steps.plan.outputs.plan_schema_version }}
       event_name: ${{ steps.plan.outputs.event_name }}
       event_ref: ${{ steps.plan.outputs.event_ref }}
       plan_status: ${{ steps.plan.outputs.plan_status }}
       plan_file: ${{ steps.plan.outputs.plan_file }}
-      affected_projects_known: ${{ steps.plan.outputs.affected_projects_known }}
-      affected_projects_truncated: ${{ steps.plan.outputs.affected_projects_truncated }}
-      affected_projects: ${{ steps.plan.outputs.affected_projects }}
-      affected_project_count: ${{ steps.plan.outputs.affected_project_count }}
-      validation_plan_status: ${{ steps.plan.outputs.validation_plan_status }}
-      validation_plan_reason: ${{ steps.plan.outputs.validation_plan_reason }}
-      validation_conservative: ${{ steps.plan.outputs.validation_conservative }}
-      validation_has_tasks: ${{ steps.plan.outputs.validation_has_tasks }}
-      validation_task_count: ${{ steps.plan.outputs.validation_task_count }}
+      e2e_policy: ${{ steps.plan.outputs.e2e_policy }}
+      head: ${{ steps.plan.outputs.head }}
+      incremental_base: ${{ steps.plan.outputs.incremental_base }}
+      incremental_mode: ${{ steps.plan.outputs.incremental_mode }}
+      incremental_reason: ${{ steps.plan.outputs.incremental_reason }}
+      incremental_status: ${{ steps.plan.outputs.incremental_status }}
+      incremental_affected_projects: ${{ steps.plan.outputs.incremental_affected_projects }}
+      incremental_affected_projects_known: ${{ steps.plan.outputs.incremental_affected_projects_known }}
+      incremental_affected_projects_truncated: ${{ steps.plan.outputs.incremental_affected_projects_truncated }}
+      incremental_affected_project_count: ${{ steps.plan.outputs.incremental_affected_project_count }}
+      incremental_validation_plan_status: ${{ steps.plan.outputs.incremental_validation_plan_status }}
+      incremental_validation_plan_reason: ${{ steps.plan.outputs.incremental_validation_plan_reason }}
+      incremental_validation_conservative: ${{ steps.plan.outputs.incremental_validation_conservative }}
+      incremental_validation_has_tasks: ${{ steps.plan.outputs.incremental_validation_has_tasks }}
+      incremental_validation_task_count: ${{ steps.plan.outputs.incremental_validation_task_count }}
+      incremental_validation_targets: ${{ steps.plan.outputs.incremental_validation_targets }}
+      incremental_has_dotnet_tasks: ${{ steps.plan.outputs.incremental_has_dotnet_tasks }}
+      incremental_has_bicep_tasks: ${{ steps.plan.outputs.incremental_has_bicep_tasks }}
+      incremental_needs_python_coverage: ${{ steps.plan.outputs.incremental_needs_python_coverage }}
+      cumulative_base: ${{ steps.plan.outputs.cumulative_base }}
+      cumulative_mode: ${{ steps.plan.outputs.cumulative_mode }}
+      cumulative_reason: ${{ steps.plan.outputs.cumulative_reason }}
+      cumulative_status: ${{ steps.plan.outputs.cumulative_status }}
+      cumulative_affected_projects: ${{ steps.plan.outputs.cumulative_affected_projects }}
+      cumulative_affected_projects_known: ${{ steps.plan.outputs.cumulative_affected_projects_known }}
+      cumulative_affected_projects_truncated: ${{ steps.plan.outputs.cumulative_affected_projects_truncated }}
+      cumulative_affected_project_count: ${{ steps.plan.outputs.cumulative_affected_project_count }}
+      cumulative_validation_plan_status: ${{ steps.plan.outputs.cumulative_validation_plan_status }}
+      cumulative_validation_plan_reason: ${{ steps.plan.outputs.cumulative_validation_plan_reason }}
+      cumulative_validation_conservative: ${{ steps.plan.outputs.cumulative_validation_conservative }}
+      cumulative_validation_has_tasks: ${{ steps.plan.outputs.cumulative_validation_has_tasks }}
+      cumulative_validation_task_count: ${{ steps.plan.outputs.cumulative_validation_task_count }}
+      cumulative_validation_targets: ${{ steps.plan.outputs.cumulative_validation_targets }}
+      cumulative_has_dotnet_tasks: ${{ steps.plan.outputs.cumulative_has_dotnet_tasks }}
+      cumulative_has_bicep_tasks: ${{ steps.plan.outputs.cumulative_has_bicep_tasks }}
+      cumulative_needs_python_coverage: ${{ steps.plan.outputs.cumulative_needs_python_coverage }}
       has_dotnet_tasks: ${{ steps.plan.outputs.has_dotnet_tasks }}
       has_bicep_tasks: ${{ steps.plan.outputs.has_bicep_tasks }}
       needs_python_coverage: ${{ steps.plan.outputs.needs_python_coverage }}
@@ -121,7 +141,6 @@ jobs:
       bff_e2e_status: ${{ steps.plan.outputs.bff_e2e_status }}
       bff_e2e_reason: ${{ steps.plan.outputs.bff_e2e_reason }}
       bff_e2e_task_count: ${{ steps.plan.outputs.bff_e2e_task_count }}
-      e2e_policy: ${{ steps.plan.outputs.e2e_policy }}
       sonar_scanner_mode: ${{ steps.sonar-plan.outputs.scanner_mode }}
       sonar_classification: ${{ steps.sonar-plan.outputs.classification }}
       sonar_reason: ${{ steps.sonar-plan.outputs.reason }}
@@ -168,12 +187,11 @@ jobs:
           EVENT_REF: ${{ github.ref }}
           SCOPE_MODE: ${{ steps.scope.outputs.mode }}
           SCOPE_REASON: ${{ steps.scope.outputs.reason }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
           SCOPE_HEAD: ${{ steps.scope.outputs.head }}
           SCOPE_INCREMENTAL_BASE: ${{ steps.scope.outputs.incremental_base }}
           SCOPE_CUMULATIVE_BASE: ${{ steps.scope.outputs.cumulative_base }}
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          VALIDATION_REASON: ${{ steps.scope.outputs.validation_reason }}
+          SCOPE_INCREMENTAL_REASON: ${{ steps.scope.outputs.incremental_reason }}
+          SCOPE_CUMULATIVE_REASON: ${{ steps.scope.outputs.cumulative_reason }}
         run: |
           set -euo pipefail
           ./tools/shims/ci candidate-plan \
@@ -181,12 +199,11 @@ jobs:
             --ref "$EVENT_REF" \
             --scope-mode "$SCOPE_MODE" \
             --scope-reason "$SCOPE_REASON" \
-            --scope-base "$SCOPE_BASE" \
             --scope-head "$SCOPE_HEAD" \
             --scope-incremental-base "$SCOPE_INCREMENTAL_BASE" \
             --scope-cumulative-base "$SCOPE_CUMULATIVE_BASE" \
-            --validation-mode "$VALIDATION_MODE" \
-            --validation-reason "$VALIDATION_REASON" \
+            --incremental-reason "$SCOPE_INCREMENTAL_REASON" \
+            --cumulative-reason "$SCOPE_CUMULATIVE_REASON" \
             --plan-file "$CI_REPORT_DIR/ci-plan.json" >> "$GITHUB_OUTPUT"
 
       - name: Upload detailed candidate plan artifact
@@ -232,14 +249,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
-          SCOPE_REASON: ${{ steps.scope.outputs.reason }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
-          SCOPE_INCREMENTAL_BASE: ${{ steps.scope.outputs.incremental_base }}
-          SCOPE_CUMULATIVE_BASE: ${{ steps.scope.outputs.cumulative_base }}
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          VALIDATION_REASON: ${{ steps.scope.outputs.validation_reason }}
+          HEAD: ${{ steps.plan.outputs.head }}
+          INCREMENTAL_MODE: ${{ steps.plan.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ steps.plan.outputs.incremental_base }}
+          INCREMENTAL_REASON: ${{ steps.plan.outputs.incremental_reason }}
+          INCREMENTAL_STATUS: ${{ steps.plan.outputs.incremental_status }}
+          CUMULATIVE_MODE: ${{ steps.plan.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ steps.plan.outputs.cumulative_base }}
+          CUMULATIVE_REASON: ${{ steps.plan.outputs.cumulative_reason }}
+          CUMULATIVE_STATUS: ${{ steps.plan.outputs.cumulative_status }}
           CONTRACTS_OUTCOME: ${{ steps.contracts.outcome }}
           SCOPE_OUTCOME: ${{ steps.scope.outcome }}
           PLAN_OUTCOME: ${{ steps.plan.outcome }}
@@ -327,14 +345,14 @@ jobs:
       - name: Check formatting (nx)
         id: format-nx
         env:
-          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
-          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
-          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          HEAD: ${{ needs.preflight.outputs.head }}
         run: |
           set -euo pipefail
-          if [[ "$SCOPE_MODE" == "affected" ]]; then
-            echo "Running: pnpm exec nx format:check --base=$SCOPE_BASE --head=$SCOPE_HEAD"
-            pnpm exec nx format:check --base="$SCOPE_BASE" --head="$SCOPE_HEAD"
+          if [[ "$INCREMENTAL_MODE" == "affected" ]]; then
+            echo "Running: pnpm exec nx format:check --base=$INCREMENTAL_BASE --head=$HEAD"
+            pnpm exec nx format:check --base="$INCREMENTAL_BASE" --head="$HEAD"
           else
             pnpm exec nx format:check --all
           fi
@@ -342,15 +360,15 @@ jobs:
       - name: Check .NET formatting
         id: format-dotnet
         env:
-          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
-          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
-          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          HEAD: ${{ needs.preflight.outputs.head }}
         run: |
           set -euo pipefail
-          if [[ "$SCOPE_MODE" != "affected" ]]; then
+          if [[ "$INCREMENTAL_MODE" != "affected" ]]; then
             dotnet format MemoryWell.slnx --verify-no-changes --no-restore
           else
-            diff_out="$(git diff --name-only --diff-filter=d "$SCOPE_BASE" "$SCOPE_HEAD" -- '*.cs' '*.csproj')"
+            diff_out="$(git diff --name-only --diff-filter=d "$INCREMENTAL_BASE" "$HEAD" -- '*.cs' '*.csproj')"
             if [ -z "$diff_out" ]; then
               echo "No .NET files changed; skipping format check."
             else
@@ -402,22 +420,43 @@ jobs:
         id: docs-dup
         run: pnpm run docs:dup
 
-      - name: Run unified Nx validation
-        id: nx-validation
+      - name: Run incremental Nx validation
+        id: nx-validation-incremental
         env:
-          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
-          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
-          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          HEAD: ${{ needs.preflight.outputs.head }}
         run: |
           set -euo pipefail
-          mkdir -p "$CI_REPORT_DIR"
+          mkdir -p "$CI_REPORT_DIR/incremental"
           ./tools/shims/ci nx-validate \
-            --mode "$VALIDATION_MODE" \
-            --base "$SCOPE_BASE" \
-            --head "$SCOPE_HEAD" \
-            --targets lint,build,format:check,test:coverage \
+            --mode "$INCREMENTAL_MODE" \
+            --base "$INCREMENTAL_BASE" \
+            --head "$HEAD" \
+            --targets lint,build,format:check \
             --parallel "${NX_PARALLEL:-4}" \
-            --report-dir "$CI_REPORT_DIR" \
+            --report-dir "$CI_REPORT_DIR/incremental" \
+            --distribute "${NX_DISTRIBUTE_WORKERS:-false}" \
+            --fresh "${FRESH_VALIDATION:-false}" \
+            --no-cloud "${NX_NO_CLOUD:-false}" \
+            --worker-template "${NX_WORKER_TEMPLATE:-pilot}"
+
+      - name: Run cumulative Nx coverage validation
+        id: nx-validation-cumulative
+        env:
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_REPORT_DIR/cumulative"
+          ./tools/shims/ci nx-validate \
+            --mode "$CUMULATIVE_MODE" \
+            --base "$CUMULATIVE_BASE" \
+            --head "$HEAD" \
+            --targets test:coverage \
+            --parallel "${NX_PARALLEL:-4}" \
+            --report-dir "$CI_REPORT_DIR/cumulative" \
             --distribute "${NX_DISTRIBUTE_WORKERS:-false}" \
             --fresh "${FRESH_VALIDATION:-false}" \
             --no-cloud "${NX_NO_CLOUD:-false}" \
@@ -426,17 +465,17 @@ jobs:
       - name: Verify mandatory coverage outputs
         id: verify-coverage
         env:
-          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
-          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
-          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+          HEAD: ${{ needs.preflight.outputs.head }}
         run: |
           set -euo pipefail
           mkdir -p "$CI_REPORT_DIR"
-          if [[ "$VALIDATION_MODE" == "affected" ]]; then
+          if [[ "$CUMULATIVE_MODE" == "affected" ]]; then
             ./tools/shims/ci verify-coverage \
               --scope-mode affected \
-              --base "$SCOPE_BASE" \
-              --head "$SCOPE_HEAD" 2>&1 | tee "$CI_REPORT_DIR/coverage-verify.log"
+              --base "$CUMULATIVE_BASE" \
+              --head "$HEAD" 2>&1 | tee "$CI_REPORT_DIR/coverage-verify.log"
           else
             ./tools/shims/ci verify-coverage --scope-mode full 2>&1 | tee "$CI_REPORT_DIR/coverage-verify.log"
           fi
@@ -511,14 +550,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
-          SCOPE_REASON: ${{ needs.preflight.outputs.scope_reason }}
-          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
-          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
-          SCOPE_INCREMENTAL_BASE: ${{ needs.preflight.outputs.scope_incremental_base }}
-          SCOPE_CUMULATIVE_BASE: ${{ needs.preflight.outputs.scope_cumulative_base }}
-          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
-          VALIDATION_REASON: ${{ needs.preflight.outputs.validation_reason }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          INCREMENTAL_REASON: ${{ needs.preflight.outputs.incremental_reason }}
+          INCREMENTAL_STATUS: ${{ needs.preflight.outputs.incremental_status }}
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+          CUMULATIVE_REASON: ${{ needs.preflight.outputs.cumulative_reason }}
+          CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           PRE_COMMIT_OUTCOME: ${{ steps.pre-commit.outcome }}
           FORMAT_NX_OUTCOME: ${{ steps.format-nx.outcome }}
           FORMAT_DOTNET_OUTCOME: ${{ steps.format-dotnet.outcome }}
@@ -526,7 +566,8 @@ jobs:
           SHELL_OUTCOME: ${{ steps.shell-logging.outcome }}
           CONFORMANCE_OUTCOME: ${{ steps.conformance.outcome }}
           DOCS_DUP_OUTCOME: ${{ steps.docs-dup.outcome }}
-          NX_OUTCOME: ${{ steps.nx-validation.outcome }}
+          NX_INCREMENTAL_OUTCOME: ${{ steps.nx-validation-incremental.outcome }}
+          NX_CUMULATIVE_OUTCOME: ${{ steps.nx-validation-cumulative.outcome }}
           VERIFY_COVERAGE_OUTCOME: ${{ steps.verify-coverage.outcome }}
           COVERAGE_DOTNET_OUTCOME: ${{ steps.coverage-summary-dotnet.outcome }}
           COVERAGE_WEB_OUTCOME: ${{ steps.coverage-summary-web.outcome }}
@@ -571,7 +612,9 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          ./tools/shims/ci nx-stop-workers --report-dir "$CI_REPORT_DIR" || true
+          for phase in incremental cumulative; do
+            ./tools/shims/ci nx-stop-workers --report-dir "$CI_REPORT_DIR/$phase" || true
+          done
 
   web-e2e:
     name: E2E (web)
@@ -642,12 +685,12 @@ jobs:
           platform: angular
           base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           fresh: ${{ env.FRESH_VALIDATION }}
-          scope-mode: ${{ needs.preflight.outputs.scope_mode }}
-          scope-reason: ${{ needs.preflight.outputs.scope_reason }}
-          scope-base: ${{ needs.preflight.outputs.scope_base }}
-          scope-head: ${{ needs.preflight.outputs.scope_head }}
-          scope-incremental-base: ${{ needs.preflight.outputs.scope_incremental_base }}
-          scope-cumulative-base: ${{ needs.preflight.outputs.scope_cumulative_base }}
+          scope-mode: ${{ needs.preflight.outputs.incremental_mode }}
+          scope-reason: ${{ needs.preflight.outputs.incremental_reason }}
+          scope-base: ${{ needs.preflight.outputs.incremental_base }}
+          scope-head: ${{ needs.preflight.outputs.head }}
+          scope-incremental-base: ${{ needs.preflight.outputs.incremental_base }}
+          scope-cumulative-base: ${{ needs.preflight.outputs.cumulative_base }}
 
       - name: Upload web Playwright report artifacts
         id: upload-web-playwright-report
@@ -750,14 +793,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
-          SCOPE_REASON: ${{ needs.preflight.outputs.scope_reason }}
-          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
-          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
-          SCOPE_INCREMENTAL_BASE: ${{ needs.preflight.outputs.scope_incremental_base }}
-          SCOPE_CUMULATIVE_BASE: ${{ needs.preflight.outputs.scope_cumulative_base }}
-          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
-          VALIDATION_REASON: ${{ needs.preflight.outputs.validation_reason }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          INCREMENTAL_REASON: ${{ needs.preflight.outputs.incremental_reason }}
+          INCREMENTAL_STATUS: ${{ needs.preflight.outputs.incremental_status }}
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+          CUMULATIVE_REASON: ${{ needs.preflight.outputs.cumulative_reason }}
+          CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           CAPTURE_OUTCOME: ${{ steps.web-e2e-pr.outcome }}
           BASELINE_OUTCOME: ${{ steps.screenshot-baseline.outcome }}
           BASELINE_STATUS: ${{ steps.screenshot-baseline.outputs.status }}
@@ -853,12 +897,12 @@ jobs:
           platform: dotnet
           base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           fresh: ${{ env.FRESH_VALIDATION }}
-          scope-mode: ${{ needs.preflight.outputs.scope_mode }}
-          scope-reason: ${{ needs.preflight.outputs.scope_reason }}
-          scope-base: ${{ needs.preflight.outputs.scope_base }}
-          scope-head: ${{ needs.preflight.outputs.scope_head }}
-          scope-incremental-base: ${{ needs.preflight.outputs.scope_incremental_base }}
-          scope-cumulative-base: ${{ needs.preflight.outputs.scope_cumulative_base }}
+          scope-mode: ${{ needs.preflight.outputs.incremental_mode }}
+          scope-reason: ${{ needs.preflight.outputs.incremental_reason }}
+          scope-base: ${{ needs.preflight.outputs.incremental_base }}
+          scope-head: ${{ needs.preflight.outputs.head }}
+          scope-incremental-base: ${{ needs.preflight.outputs.incremental_base }}
+          scope-cumulative-base: ${{ needs.preflight.outputs.cumulative_base }}
 
       - name: Upload BFF Playwright report artifacts
         id: upload-bff-playwright-report
@@ -909,14 +953,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
-          SCOPE_REASON: ${{ needs.preflight.outputs.scope_reason }}
-          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
-          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
-          SCOPE_INCREMENTAL_BASE: ${{ needs.preflight.outputs.scope_incremental_base }}
-          SCOPE_CUMULATIVE_BASE: ${{ needs.preflight.outputs.scope_cumulative_base }}
-          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
-          VALIDATION_REASON: ${{ needs.preflight.outputs.validation_reason }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          INCREMENTAL_REASON: ${{ needs.preflight.outputs.incremental_reason }}
+          INCREMENTAL_STATUS: ${{ needs.preflight.outputs.incremental_status }}
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+          CUMULATIVE_REASON: ${{ needs.preflight.outputs.cumulative_reason }}
+          CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           E2E_OUTCOME: ${{ steps.bff-e2e-pr.outcome }}
           TEST_PUBLISH_OUTCOME: ${{ steps.bff-e2e-results.outcome }}
           TEST_REPORT_URL: ${{ steps.bff-e2e-results.outputs.url_html }}
@@ -1140,6 +1185,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          INCREMENTAL_REASON: ${{ needs.preflight.outputs.incremental_reason }}
+          INCREMENTAL_STATUS: ${{ needs.preflight.outputs.incremental_status }}
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+          CUMULATIVE_REASON: ${{ needs.preflight.outputs.cumulative_reason }}
+          CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           SONAR_REPORT_PATH: .sonarqube/sonar-verify.json
           SONAR_SCANNER_MODE: ${{ needs.preflight.outputs.sonar_scanner_mode }}
           SONAR_SCANNER_CLASSIFICATION: ${{ needs.preflight.outputs.sonar_classification }}
@@ -1210,10 +1264,25 @@ jobs:
         id: gate
         env:
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          INCREMENTAL_REASON: ${{ needs.preflight.outputs.incremental_reason }}
+          INCREMENTAL_STATUS: ${{ needs.preflight.outputs.incremental_status }}
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+          CUMULATIVE_REASON: ${{ needs.preflight.outputs.cumulative_reason }}
+          CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           PREFLIGHT_PLAN_STATUS: ${{ needs.preflight.outputs.plan_status }}
-          PREFLIGHT_SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
-          PREFLIGHT_AFFECTED_PROJECTS_KNOWN: ${{ needs.preflight.outputs.affected_projects_known }}
+          PREFLIGHT_HEAD: ${{ needs.preflight.outputs.head }}
+          PREFLIGHT_INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          PREFLIGHT_INCREMENTAL_STATUS: ${{ needs.preflight.outputs.incremental_status }}
+          PREFLIGHT_INCREMENTAL_AFFECTED_PROJECTS_KNOWN: ${{ needs.preflight.outputs.incremental_affected_projects_known }}
+          PREFLIGHT_INCREMENTAL_VALIDATION_CONSERVATIVE: ${{ needs.preflight.outputs.incremental_validation_conservative }}
+          PREFLIGHT_CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          PREFLIGHT_CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
+          PREFLIGHT_CUMULATIVE_AFFECTED_PROJECTS_KNOWN: ${{ needs.preflight.outputs.cumulative_affected_projects_known }}
           PREFLIGHT_HAS_WEB_E2E: ${{ needs.preflight.outputs.has_web_e2e }}
           PREFLIGHT_WEB_E2E_STATUS: ${{ needs.preflight.outputs.web_e2e_status }}
           PREFLIGHT_WEB_E2E_REASON: ${{ needs.preflight.outputs.web_e2e_reason }}
@@ -1254,10 +1323,25 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          INCREMENTAL_REASON: ${{ needs.preflight.outputs.incremental_reason }}
+          INCREMENTAL_STATUS: ${{ needs.preflight.outputs.incremental_status }}
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+          CUMULATIVE_REASON: ${{ needs.preflight.outputs.cumulative_reason }}
+          CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           PREFLIGHT_PLAN_STATUS: ${{ needs.preflight.outputs.plan_status }}
-          PREFLIGHT_SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
-          PREFLIGHT_AFFECTED_PROJECTS_KNOWN: ${{ needs.preflight.outputs.affected_projects_known }}
+          PREFLIGHT_HEAD: ${{ needs.preflight.outputs.head }}
+          PREFLIGHT_INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          PREFLIGHT_INCREMENTAL_STATUS: ${{ needs.preflight.outputs.incremental_status }}
+          PREFLIGHT_INCREMENTAL_AFFECTED_PROJECTS_KNOWN: ${{ needs.preflight.outputs.incremental_affected_projects_known }}
+          PREFLIGHT_INCREMENTAL_VALIDATION_CONSERVATIVE: ${{ needs.preflight.outputs.incremental_validation_conservative }}
+          PREFLIGHT_CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          PREFLIGHT_CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
+          PREFLIGHT_CUMULATIVE_AFFECTED_PROJECTS_KNOWN: ${{ needs.preflight.outputs.cumulative_affected_projects_known }}
           PREFLIGHT_HAS_WEB_E2E: ${{ needs.preflight.outputs.has_web_e2e }}
           PREFLIGHT_WEB_E2E_STATUS: ${{ needs.preflight.outputs.web_e2e_status }}
           PREFLIGHT_WEB_E2E_REASON: ${{ needs.preflight.outputs.web_e2e_reason }}

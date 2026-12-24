@@ -259,13 +259,17 @@ controlled failing expectation.
 
 `.github/workflows/ci.yml` runs the contract suite unconditionally in the first
 read-only `preflight` job on every supported event before any heavy runner,
-toolchain or Nx validation work. After contracts pass, that job resolves
-candidate scope once and runs `ci candidate-plan` to publish affected projects
-and Angular/.NET E2E applicability; downstream validation/E2E/Sonar jobs consume
-those outputs. Normal main CI explicitly skips both complete E2E jobs
-(`main-ci-e2e-excluded`), PR/stacked runs execute only verified applicable
-affected E2E suites, and nightly `nightly-e2e.yml` owns full Web and BFF E2E
-coverage. See [`CI_NATIVE_RUNNERS.md`](CI_NATIVE_RUNNERS.md) and
+toolchain or Nx validation work. After contracts pass, that job resolves the
+exact candidate head and both scope bases once and runs `ci candidate-plan` to
+publish separate incremental/cumulative affected-project and task plans,
+including incremental Angular/.NET E2E applicability and cumulative `.NET`
+coverage applicability. Downstream validation runs incremental
+`lint/build/format:check` and cumulative `test:coverage` phases; E2E consumes
+incremental scope, while coverage verification/Sonar consume cumulative scope.
+Normal main CI explicitly skips both complete E2E jobs
+(`main-ci-e2e-excluded`), PR/stacked runs execute only verified incrementally
+applicable affected E2E suites, and nightly `nightly-e2e.yml` owns full Web and
+BFF E2E coverage. See [`CI_NATIVE_RUNNERS.md`](CI_NATIVE_RUNNERS.md) and
 [`CI_REPORTING.md`](CI_REPORTING.md).
 
 ## Web build preflight and stale legacy directories
