@@ -31,6 +31,10 @@ class NxCacheIndexRegressionTests(unittest.TestCase):
             "NX_CLOUD_AUTH_TOKEN",
             "NX_PROJECT_GRAPH_CACHE_DIRECTORY",
             "NX_DB_NAME",
+            "NX_SKIP_NX_CACHE",
+            "NX_DISABLE_NX_CACHE",
+            "NX_DISABLE_REMOTE_CACHE",
+            "NX_SKIP_REMOTE_CACHE",
         ):
             env.pop(key, None)
         env.update(
