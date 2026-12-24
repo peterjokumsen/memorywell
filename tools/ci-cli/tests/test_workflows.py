@@ -118,11 +118,14 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("container:", required_block)
         self.assertNotIn("WORKSPACE_IMAGE", required_block)
         self.assertIn("fetch-depth: 1", required_block)
-        self.assertIn("if: always()", required_block)
+        self.assertIn("./tools/shims/ci required-gate", required_block)
         self.assertIn("uses: actions/checkout@", required_block)
         for dependency in ["validate", "web-e2e", "bff-e2e", "sonar"]:
             self.assertIn(dependency, required_block.split("steps:", 1)[0])
-        self.assertIn("SonarCloud is unavailable for fork pull requests", required_block)
+        required_header = required_block.split("steps:", 1)[0]
+        self.assertIn("if: ${{ !cancelled() }}", required_header)
+        self.assertNotIn("if: always()", required_header)
+        self.assertIn("skipped required checks count as passing", required_header)
         self.assertIn("NX_CLOUD_READ_TOKEN", ci_text)
         self.assertIn("NX_NO_CLOUD", ci_text)
         self.assertIn("'nx-cloud-main'", ci_text)
@@ -139,6 +142,35 @@ class WorkflowContractTests(unittest.TestCase):
         )[0]
         self.assertIn("include-hidden-files: true", coverage_block)
         self.assertIn(".no-coverage", ci_text)
+
+    def test_cancellation_skips_reporting_but_retains_worker_cleanup(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        self.assertEqual(ci_text.count("if: always()"), 1)
+        cleanup_block = ci_text.split("- name: Ensure Nx Cloud workers are stopped", 1)[1].split(
+            "\n      - name:", 1
+        )[0]
+        self.assertIn("if: always()", cleanup_block)
+        self.assertIn("ci nx-stop-workers", cleanup_block)
+        self.assertGreater(ci_text.count("if: ${{ !cancelled() }}"), 20)
+        for name in [
+            "Summarize .NET coverage",
+            "Upload coverage artifacts",
+            "Collect structured validation report",
+            "Upload structured validation report",
+            "Upload web Playwright report artifacts",
+            "Publish web E2E test results",
+            "Collect structured web E2E report",
+            "Collect structured BFF E2E report",
+            "Collect structured SonarCloud report",
+            "Download structured CI reports",
+            "Collect structured required gate report",
+            "Aggregate structured CI reports",
+            "Render consolidated CI dashboard",
+            "Upload aggregated workflow report",
+        ]:
+            block = ci_text.split(f"- name: {name}", 1)[1].split("\n      - name:", 1)[0]
+            self.assertIn("if: ${{ !cancelled()", block, name)
+            self.assertNotIn("if: always()", block, name)
 
     def test_all_workflow_actions_are_pinned(self):
         for path in WORKFLOWS.glob("*.yml"):
@@ -209,6 +241,13 @@ class WorkflowContractTests(unittest.TestCase):
         nightly_text = (WORKFLOWS / "nightly-web-screenshots.yml").read_text(
             encoding="utf-8"
         )
+        test_workflows = CI.read_text(encoding="utf-8")
+        for expected in [
+            "if: ${{ !cancelled() }}",
+            "if: ${{ !cancelled() && github.event_name == 'pull_request'",
+            "if: ${{ !cancelled() && (github.event_name != 'pull_request'",
+        ]:
+            self.assertIn(expected, test_workflows)
         expected_inputs = [
             "use-actions-summary: 'false'",
             "only-summary: 'true'",

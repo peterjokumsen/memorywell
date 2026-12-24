@@ -2257,7 +2257,9 @@ def _required_dependency_result(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     status = _result_status(raw) if raw != "missing" else "unknown"
     reason = None
-    if job == "sonar" and raw == "skipped" and fork_pr:
+    if status == "cancelled":
+        reason = "Dependency was cancelled before completion; cancellation is non-passing."
+    elif job == "sonar" and raw == "skipped" and fork_pr:
         reason = (
             "SonarCloud is unavailable for fork pull requests (OIDC is not granted); "
             "owner-approved exact-candidate verification is required."
@@ -2287,6 +2289,18 @@ def _required_dependency_diagnostics(
     for item in results:
         if item["result"] == "success":
             continue
+        check_id = f"gate-{item['job']}"
+        if item["status"] == "cancelled":
+            diagnostics.append(
+                _diagnostic(
+                    "warning",
+                    "required-job-cancelled",
+                    f"Required job '{item['job']}' was cancelled "
+                    f"(result: {item['result']}).",
+                    check_id=check_id,
+                )
+            )
+            continue
         message = item["reason"]
         if not message:
             message = (
@@ -2298,16 +2312,22 @@ def _required_dependency_diagnostics(
                 "error",
                 "required-job-not-succeeded",
                 message,
-                check_id=f"gate-{item['job']}",
+                check_id=check_id,
             )
         )
     return diagnostics
 
 
-def build_required_report(env: dict[str, str]) -> dict[str, Any]:
-    now = utc_now()
-    run = _run_context(env)
-    scope = _scope_from_env(env)
+def _required_gate_status(results: list[dict[str, Any]]) -> str:
+    non_success = [item for item in results if item["result"] != "success"]
+    if not non_success:
+        return "success"
+    if all(item["status"] == "cancelled" for item in non_success):
+        return "cancelled"
+    return "failure"
+
+
+def evaluate_required_gate(env: dict[str, str]) -> dict[str, Any]:
     fork_pr = _env(env, "FORK_PR").lower() == "true"
     results: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
@@ -2319,7 +2339,37 @@ def build_required_report(env: dict[str, str]) -> dict[str, Any]:
         checks.append(check)
         if raw != "success":
             failed_jobs.append(job)
-    gate_status = "success" if not failed_jobs else "failure"
+    status = _required_gate_status(results)
+    return {
+        "status": status,
+        "forkPr": fork_pr,
+        "failedJobs": failed_jobs,
+        "results": results,
+        "checks": checks,
+        "diagnostics": _required_dependency_diagnostics(results),
+    }
+
+
+def build_required_report(env: dict[str, str]) -> dict[str, Any]:
+    now = utc_now()
+    run = _run_context(env)
+    scope = _scope_from_env(env)
+    decision = evaluate_required_gate(env)
+    gate_status = decision["status"]
+    failed_jobs = decision["failedJobs"]
+    results = decision["results"]
+    checks = list(decision["checks"])
+    if gate_status == "success":
+        gate_reason = None
+    elif gate_status == "cancelled":
+        gate_reason = (
+            "Mandatory dependencies were cancelled; Required did not validate "
+            "the candidate."
+        )
+    else:
+        gate_reason = (
+            "Required dependencies did not succeed: " + ", ".join(failed_jobs)
+        )
     checks.append(
         {
             "id": "required-gate",
@@ -2327,9 +2377,7 @@ def build_required_report(env: dict[str, str]) -> dict[str, Any]:
             "required": True,
             "status": gate_status,
             "durationSeconds": None,
-            "reason": None
-            if gate_status == "success"
-            else f"Required dependencies did not succeed: {', '.join(failed_jobs)}",
+            "reason": gate_reason,
         }
     )
     return {
@@ -2346,13 +2394,13 @@ def build_required_report(env: dict[str, str]) -> dict[str, Any]:
                 "status": gate_status,
                 "authoritative": True,
                 "required": True,
-                "forkPr": fork_pr,
+                "forkPr": decision["forkPr"],
                 "results": results,
                 "failedJobs": failed_jobs,
             }
         },
         "links": _safe_links([_link(WORKFLOW_RUN_LABEL, run["url"], "run")]),
-        "diagnostics": _dedupe_diagnostics(_required_dependency_diagnostics(results)),
+        "diagnostics": _dedupe_diagnostics(decision["diagnostics"]),
         "provenance": {
             "producer": "required",
             "job": "required",
@@ -2692,7 +2740,7 @@ def _validate_gate(gate: Any, errors: list[str]) -> None:
     if not isinstance(gate, dict):
         errors.append("evidence.gate must be an object")
         return
-    if gate.get("status") not in {"success", "failure", "unknown"}:
+    if gate.get("status") not in {"success", "failure", "cancelled", "unknown"}:
         errors.append("evidence.gate.status is invalid")
     if gate.get("authoritative") is not True:
         errors.append("evidence.gate.authoritative must be true")
@@ -3376,7 +3424,7 @@ GATE_UNKNOWN = {
 def _normalize_gate_status(evidence_sections: dict[str, Any]) -> str:
     gate = evidence_sections.get("gate")
     status = gate.get("status") if isinstance(gate, dict) else "unknown"
-    if status in {"success", "failure"}:
+    if status in {"success", "failure", "cancelled"}:
         return status
     return "unknown"
 
@@ -3747,7 +3795,63 @@ def _cmd_render(args: argparse.Namespace) -> int:
     return 0
 
 
+def _required_result_env_override(
+    value: str | None, env_name: str
+) -> str:
+    if value is not None:
+        return value
+    return os.environ.get(env_name, "")
+
+
+def _cmd_required_gate(args: argparse.Namespace) -> int:
+    env = {
+        "VALIDATE_RESULT": _required_result_env_override(
+            args.validate_result, "VALIDATE_RESULT"
+        ),
+        "WEB_E2E_RESULT": _required_result_env_override(
+            args.web_e2e_result, "WEB_E2E_RESULT"
+        ),
+        "BFF_E2E_RESULT": _required_result_env_override(
+            args.bff_e2e_result, "BFF_E2E_RESULT"
+        ),
+        "SONAR_RESULT": _required_result_env_override(
+            args.sonar_result, "SONAR_RESULT"
+        ),
+        "FORK_PR": _required_result_env_override(args.fork_pr, "FORK_PR"),
+    }
+    decision = evaluate_required_gate(env)
+    for item in decision["diagnostics"]:
+        level = "warning" if item["severity"] == "warning" else "error"
+        print(f"::{level}::{item['message']}", flush=True)
+    if decision["status"] == "success":
+        print("Required CI gate passed.")
+        return 0
+    print(
+        "Required CI gate did not pass "
+        f"(decision: {decision['status']}; failed: {', '.join(decision['failedJobs'])}).",
+        flush=True,
+    )
+    if decision["status"] == "cancelled":
+        print(
+            "Cancellation cannot be emitted from a shell exit code; failing closed "
+            "with exit 1.",
+            flush=True,
+        )
+    return 1
+
+
 def configure_parser(subparsers: Any) -> None:
+    gate = subparsers.add_parser(
+        "required-gate",
+        help="Evaluate mandatory Required dependency results fail-closed",
+    )
+    gate.add_argument("--validate-result", default=None)
+    gate.add_argument("--web-e2e-result", default=None)
+    gate.add_argument("--bff-e2e-result", default=None)
+    gate.add_argument("--sonar-result", default=None)
+    gate.add_argument("--fork-pr", default=None)
+    gate.set_defaults(func=_cmd_required_gate)
+
     report = subparsers.add_parser(
         "report",
         help="Collect, validate and aggregate versioned CI evidence reports",

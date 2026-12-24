@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memwell_ci import cli, reports
+from memwell_ci import cli, dashboard, reports
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "reports"
@@ -725,6 +725,203 @@ class ProducerBuilderTests(unittest.TestCase):
             ][0]
             self.assertEqual(sonar_check["status"], "skipped")
             self.assertIn("fork pull requests", sonar_check["reason"])
+
+
+class RequiredGateTests(unittest.TestCase):
+    def _env(self, **overrides: str) -> dict[str, str]:
+        env = {
+            **BASE_ENV,
+            "VALIDATE_RESULT": "success",
+            "WEB_E2E_RESULT": "success",
+            "BFF_E2E_RESULT": "success",
+            "SONAR_RESULT": "success",
+            "FORK_PR": "false",
+        }
+        env.update(overrides)
+        return env
+
+    def _cli_gate(self, **overrides: str) -> tuple[int, str]:
+        args = ["required-gate"]
+        for key, flag in [
+            ("VALIDATE_RESULT", "--validate-result"),
+            ("WEB_E2E_RESULT", "--web-e2e-result"),
+            ("BFF_E2E_RESULT", "--bff-e2e-result"),
+            ("SONAR_RESULT", "--sonar-result"),
+            ("FORK_PR", "--fork-pr"),
+        ]:
+            value = overrides.get(key, self._env()[key])
+            args.extend([flag, value])
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = cli.main(args)
+        return code, stdout.getvalue()
+
+    def test_gate_success_failure_and_cli_exit(self):
+        success = reports.evaluate_required_gate(self._env())
+        self.assertEqual(success["status"], "success")
+        self.assertEqual(success["failedJobs"], [])
+        self.assertEqual(success["diagnostics"], [])
+        code, output = self._cli_gate()
+        self.assertEqual(code, 0)
+        self.assertIn("Required CI gate passed.", output)
+        self.assertNotIn("::error::", output)
+
+        failed = reports.evaluate_required_gate(
+            self._env(VALIDATE_RESULT="failure")
+        )
+        self.assertEqual(failed["status"], "failure")
+        self.assertEqual(failed["failedJobs"], ["validate"])
+        self.assertEqual(failed["diagnostics"][0]["severity"], "error")
+        self.assertEqual(failed["diagnostics"][0]["code"], "required-job-not-succeeded")
+        code, output = self._cli_gate(VALIDATE_RESULT="failure")
+        self.assertEqual(code, 1)
+        self.assertIn("::error::", output)
+        self.assertIn("Required job 'validate' did not succeed (result: failure).", output)
+
+    def test_all_cancelled_is_cancelled_not_failure_and_fails_closed_in_gate_cli(self):
+        env = self._env(
+            VALIDATE_RESULT="cancelled",
+            WEB_E2E_RESULT="cancelled",
+            BFF_E2E_RESULT="cancelled",
+            SONAR_RESULT="cancelled",
+        )
+        decision = reports.evaluate_required_gate(env)
+        self.assertEqual(decision["status"], "cancelled")
+        self.assertEqual(
+            decision["failedJobs"], ["validate", "web-e2e", "bff-e2e", "sonar"]
+        )
+        self.assertTrue(
+            all(item["severity"] == "warning" for item in decision["diagnostics"])
+        )
+        self.assertTrue(
+            all(item["code"] == "required-job-cancelled" for item in decision["diagnostics"])
+        )
+        builder_env = {
+            **env,
+            "JOB_STATUS": "cancelled",
+        }
+        report = reports.build_required_report(builder_env)
+        self.assertEqual(report["status"], "cancelled")
+        self.assertEqual(reports.validate_producer_report(report), [])
+        self.assertEqual(report["evidence"]["gate"]["status"], "cancelled")
+        gate_check = [item for item in report["checks"] if item["id"] == "required-gate"][0]
+        self.assertEqual(gate_check["status"], "cancelled")
+        self.assertIn("did not validate", gate_check["reason"])
+        self.assertTrue(
+            all(item["severity"] == "warning" for item in report["diagnostics"])
+        )
+        code, output = self._cli_gate(
+            VALIDATE_RESULT="cancelled",
+            WEB_E2E_RESULT="cancelled",
+            BFF_E2E_RESULT="cancelled",
+            SONAR_RESULT="cancelled",
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("::warning::", output)
+        self.assertNotIn("::error::", output)
+        self.assertIn("failing closed", output)
+
+    def test_mixed_failure_and_cancellation_stays_failure(self):
+        env = self._env(
+            VALIDATE_RESULT="failure",
+            WEB_E2E_RESULT="cancelled",
+            BFF_E2E_RESULT="cancelled",
+            SONAR_RESULT="cancelled",
+        )
+        decision = reports.evaluate_required_gate(env)
+        self.assertEqual(decision["status"], "failure")
+        codes = [item["code"] for item in decision["diagnostics"]]
+        self.assertEqual(codes.count("required-job-not-succeeded"), 1)
+        self.assertEqual(codes.count("required-job-cancelled"), 3)
+        severity = {
+            item["checkId"]: item["severity"] for item in decision["diagnostics"]
+        }
+        self.assertEqual(severity["gate-validate"], "error")
+        self.assertEqual(severity["gate-web-e2e"], "warning")
+        report = reports.build_required_report({**env, "JOB_STATUS": "failure"})
+        self.assertEqual(report["status"], "failure")
+        self.assertEqual(reports.validate_producer_report(report), [])
+        code, output = self._cli_gate(
+            VALIDATE_RESULT="failure",
+            WEB_E2E_RESULT="cancelled",
+            BFF_E2E_RESULT="cancelled",
+            SONAR_RESULT="cancelled",
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("::error::Required job 'validate'", output)
+        self.assertIn("::warning::Required job 'web-e2e' was cancelled", output)
+
+    def test_cancellation_without_failure_is_cancelled_but_non_passing(self):
+        decision = reports.evaluate_required_gate(
+            self._env(WEB_E2E_RESULT="cancelled", SONAR_RESULT="cancelled")
+        )
+        self.assertEqual(decision["status"], "cancelled")
+        self.assertEqual(decision["failedJobs"], ["web-e2e", "sonar"])
+        self.assertTrue(
+            all(item["severity"] == "warning" for item in decision["diagnostics"])
+        )
+
+    def test_skipped_missing_and_fork_cases_fail_closed(self):
+        cases = [
+            {"SONAR_RESULT": "skipped", "FORK_PR": "true"},
+            {"WEB_E2E_RESULT": "skipped"},
+            {"BFF_E2E_RESULT": "skipped"},
+            {"VALIDATE_RESULT": "missing"},
+            {"SONAR_RESULT": "unknown"},
+            {"SONAR_RESULT": "skipped", "FORK_PR": "true"},
+        ]
+        for overrides in cases:
+            decision = reports.evaluate_required_gate(self._env(**overrides))
+            self.assertEqual(decision["status"], "failure", overrides)
+            self.assertTrue(decision["failedJobs"], overrides)
+            self.assertTrue(
+                all(item["severity"] == "error" for item in decision["diagnostics"]),
+                overrides,
+            )
+        fork = reports.evaluate_required_gate(
+            self._env(SONAR_RESULT="skipped", FORK_PR="true")
+        )
+        self.assertEqual(fork["failedJobs"], ["sonar"])
+        sonar_check = [item for item in fork["checks"] if item["id"] == "gate-sonar"][0]
+        self.assertEqual(sonar_check["status"], "skipped")
+        self.assertIn("fork pull requests", sonar_check["reason"])
+        code, output = self._cli_gate(SONAR_RESULT="skipped", FORK_PR="true")
+        self.assertEqual(code, 1)
+        self.assertIn("fork pull requests", output)
+
+    def test_aggregate_and_dashboard_preserve_cancelled_gate_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = self._env(
+                VALIDATE_RESULT="cancelled",
+                WEB_E2E_RESULT="cancelled",
+                BFF_E2E_RESULT="cancelled",
+                SONAR_RESULT="cancelled",
+                JOB_STATUS="cancelled",
+            )
+            cancelled_required = reports.build_required_report(env)
+            required_path = write_json(root / "required.json", cancelled_required)
+            aggregate = reports.aggregate_reports(
+                [
+                    ("validate", REFERENCE / "validate.json"),
+                    ("web-e2e", REFERENCE / "web-e2e.json"),
+                    ("bff-e2e", REFERENCE / "bff-e2e.json"),
+                    ("sonar", REFERENCE / "sonar.json"),
+                    ("required", required_path),
+                ],
+                expected_repository="peterjokumsen/memorywell",
+                expected_run_id=51279026798,
+                expected_run_attempt=1,
+                expected_candidate_sha=SHA,
+            )
+            self.assertEqual(reports.validate_workflow_report(aggregate), [])
+            self.assertEqual(aggregate["status"], "cancelled")
+            self.assertEqual(aggregate["evidence"]["gate"]["status"], "cancelled")
+            rendered = dashboard.render_workflow_report(aggregate)
+            self.assertIn("**CANCELLED**", rendered)
+            self.assertIn("Required gate was cancelled", rendered)
+            self.assertIn("**Required gate cancelled**", rendered)
+            self.assertNotIn("**Required gate failed**", rendered)
 
 
 class ContractValidationTests(unittest.TestCase):

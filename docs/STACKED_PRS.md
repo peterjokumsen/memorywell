@@ -369,29 +369,38 @@ Checked on 2026-12-22 via the GitHub API before the #344 migration:
   humans must verify `Required` and `SonarCloud Code Analysis` on the latest
   candidate before merging stacked PRs (agents never merge).
 - The `ci` workflow's `Required` job is the complete merge-gate aggregate. It
-  uses explicit `needs`, `if: always()` and a fail-closed result check over
-  `validate`, `web-e2e`, `bff-e2e` and `sonar`; no missing,
-  failed, cancelled, skipped or indeterminate dependency produces green. It
-  is always present on every supported PR (including docs-only/no-affected,
-  stacked child, edited/retargeted/reopened/synchronize) and on `merge_group`
-  if a merge queue is enabled. The emitted check context is `Required` from
-  the GitHub Actions integration. The job summary records each dependency
-  result and the workflow run link.
+  uses explicit `needs`, `if: ${{ !cancelled() }}` and a fail-closed result
+  check over `validate`, `web-e2e`, `bff-e2e` and `sonar`; no missing,
+  failed, cancelled, skipped or indeterminate dependency produces green. On
+  workflow cancellation or a superseding push the native GitHub Actions
+  conclusion is `cancelled` (zero steps, never `skipped`); on an active run the
+  gate exits nonzero for every non-success dependency, including mixed
+  failure/cancellation and fork Sonar skips. Shell exit codes cannot set a
+  `cancelled` conclusion, so `if: ${{ !cancelled() }}` is the native mechanism
+  and `ci required-gate` remains fail-closed. It is always present on every
+  supported PR (including docs-only/no-affected, stacked child,
+  edited/retargeted/reopened/synchronize) and on `merge_group` if a merge queue
+  is enabled. The emitted check context is `Required` from the GitHub Actions
+  integration. The job summary records each dependency result and the workflow
+  run link.
+- Rechecked live on 2026-12-24: the active `main` ruleset requires both
+  `SonarCloud Code Analysis` (integration `12526`) and `Required` (integration
+  `15368`). A hidden or `skipped` `Required` job would count as passing, so never
+  replace `if: ${{ !cancelled() }}` with `!cancelled()` as a step-only guard or
+  add a condition that can evaluate false without cancellation; only the native
+  `cancelled`/`failure` conclusions are non-passing and block merge.
 
 Owner-only configuration guidance (owner approval required; agents must not
 weaken gates or silently change repository settings):
 
-- Keep the existing `main` ruleset intact and keep the SonarCloud app check
-  `SonarCloud Code Analysis` (integration id `12526`). Before adding the
-  aggregate, verify on a real PR that `Required` registers for the current
-  head/run, has failed when a mandatory validation fails, and has passed when
-  all checks (including exact Sonar quality-gate verification and native
-  toolchain validation) succeed. Then add `Required` as a required status check on
-  `main` from the GitHub Actions integration. Some UI/ruleset references label
-  the workflow/job as `ci / Required`, but confirm the actual registered check
-  context from the integration before saving. Do not claim enforcement until
-  the live ruleset shows both checks and both have been observed failing and
-  passing.
+- Keep the existing `main` ruleset intact with the SonarCloud app check
+  `SonarCloud Code Analysis` (integration id `12526`) and `Required`
+  (integration id `15368`). Any future ruleset change requires owner approval
+  and re-verification that `Required` registers for the current head/run,
+  fails when mandatory validation fails or cancellation occurs, and passes
+  only when all mandatory checks (including exact Sonar quality-gate
+  verification and native toolchain validation) succeed. Do not weaken or
+  remove either required check.
 - If no-affected/docs-only PRs are tested, confirm they emit the explicit
   successful `Required` result and that a failed mandatory validation cannot
   merge even when Sonar is decorated green.

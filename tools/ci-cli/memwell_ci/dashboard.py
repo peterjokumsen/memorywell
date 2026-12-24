@@ -185,6 +185,8 @@ def _overall_word(report: dict[str, Any]) -> str:
     status = str(report.get("status") or "unknown")
     if status == "success":
         return "PASS"
+    if status == "cancelled":
+        return "CANCELLED"
     if status == "failure":
         return "FAIL"
     return "UNKNOWN"
@@ -216,11 +218,17 @@ def _reporting_note(report: dict[str, Any]) -> str | None:
 
 def _render_header(report: dict[str, Any]) -> list[str]:
     word = _overall_word(report)
+    status = str(report.get("status") or "unknown")
     lines = [f"## CI workflow dashboard — **{word}**"]
     note = _reporting_note(report)
     if note:
         lines.append(note)
-    if str(report.get("status")) not in {"success", "failure"}:
+    if status == "cancelled":
+        lines.append(
+            "> Required gate was cancelled; this run did not validate the candidate "
+            "and must not be treated as passing."
+        )
+    elif status not in {"success", "failure"}:
         lines.append(
             "> Authoritative `Required` report is unavailable or invalid; do not treat this run as validated."
         )
@@ -246,8 +254,14 @@ def _blocked_reason(gate_results: list[Any], result: dict[str, Any]) -> str | No
 
 
 def _gate_attention(report: dict[str, Any], results: list[dict[str, Any]]) -> list[str]:
-    if report.get("status") == "success":
+    status = str(report.get("status") or "unknown")
+    if status == "success":
         return []
+    if status == "cancelled":
+        return [
+            "**Required gate cancelled** — mandatory dependencies were cancelled; "
+            "no validation result was produced and the run is non-passing."
+        ]
     failed = [
         str(item.get("job"))
         for item in results

@@ -1,7 +1,7 @@
 name: ci
 
 # Complete PR/support gate. Every mandatory validation, E2E, Sonar and image
-# check feeds the always-evaluated Required job. Deploys are separate — see
+# check feeds the cancellation-aware Required job. Deploys are separate — see
 # teardown.yml and docs/CI_TEARDOWN.md; stacked PR rules live in
 # docs/STACKED_PRS.md.
 on:
@@ -257,7 +257,7 @@ jobs:
 
       - name: Summarize .NET coverage
         id: coverage-summary-dotnet
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p "$CI_REPORT_DIR"
           ./tools/shims/memwell summarize-coverage --label ".NET" \
@@ -267,7 +267,7 @@ jobs:
 
       - name: Summarize web and agnostic coverage
         id: coverage-summary-web
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p "$CI_REPORT_DIR"
           ./tools/shims/memwell summarize-coverage --label "Web and agnostic libs" \
@@ -278,7 +278,7 @@ jobs:
 
       - name: Summarize tools coverage
         id: coverage-summary-tools
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p "$CI_REPORT_DIR"
           if [[ -f coverage/tools/memwell-cli/coverage.out ]]; then
@@ -295,7 +295,7 @@ jobs:
             > "$CI_REPORT_DIR/coverage-ci-cli.md"
 
       - name: Ensure coverage artifact marker
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           mkdir -p coverage
@@ -304,7 +304,7 @@ jobs:
           fi
 
       - name: Upload coverage artifacts
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: coverage
@@ -313,7 +313,7 @@ jobs:
           path: coverage
 
       - name: Collect structured validation report
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           RUN_REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -354,7 +354,7 @@ jobs:
             --output "$CI_REPORT_DIR/validate.json"
 
       - name: Upload structured validation report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ci-report-validate
@@ -366,6 +366,7 @@ jobs:
             ci-reports/coverage-ci-cli.md
 
       - name: Ensure Nx Cloud workers are stopped
+        # Cleanup must still run when the workflow is cancelled.
         if: always()
         run: |
           set -euo pipefail
@@ -472,7 +473,7 @@ jobs:
 
       - name: Upload web Playwright report artifacts
         id: upload-web-playwright-report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: playwright-report-web
@@ -484,7 +485,7 @@ jobs:
 
       - name: Upload web Playwright test output artifacts
         id: upload-web-playwright-output
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: playwright-test-output-web
@@ -493,7 +494,7 @@ jobs:
 
       - name: Upload web screenshot artifacts
         id: upload-web-screenshots
-        if: always() && github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: web-screenshots
@@ -502,12 +503,12 @@ jobs:
 
       - name: Download screenshot baseline
         id: screenshot-baseline
-        if: always() && github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false' }}
         uses: ./.github/actions/download-screenshot-baseline
 
       - name: Compare web screenshots with baseline
         id: visual-diff-compare
-        if: always() && github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false' }}
         env:
           BASELINE_LABEL: ${{ steps.screenshot-baseline.outputs.source }}
         run: |
@@ -521,7 +522,7 @@ jobs:
 
       - name: Write screenshot report provenance
         id: visual-provenance
-        if: always() && github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false' }}
         uses: ./.github/actions/write-screenshot-provenance
         with:
           capture-outcome: ${{ steps.web-e2e-pr.outcome }}
@@ -536,7 +537,7 @@ jobs:
 
       - name: Upload web visual diff artifacts
         id: visual-diff
-        if: always() && github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: web-screenshot-diff
@@ -545,7 +546,7 @@ jobs:
 
       - name: Publish web E2E test results
         id: web-e2e-results
-        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
         with:
           name: Web E2E tests
@@ -559,7 +560,7 @@ jobs:
           use-actions-summary: 'false'
 
       - name: Collect structured web E2E report
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           RUN_REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -610,7 +611,7 @@ jobs:
             --output "$CI_REPORT_DIR/web-e2e.json"
 
       - name: Upload structured web E2E report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ci-report-web-e2e
@@ -706,7 +707,7 @@ jobs:
 
       - name: Upload BFF Playwright report artifacts
         id: upload-bff-playwright-report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: playwright-report-bff
@@ -718,7 +719,7 @@ jobs:
 
       - name: Upload BFF Playwright test output artifacts
         id: upload-bff-playwright-output
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: playwright-test-output-bff
@@ -727,7 +728,7 @@ jobs:
 
       - name: Publish BFF E2E test results
         id: bff-e2e-results
-        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
         with:
           name: BFF E2E tests
@@ -741,7 +742,7 @@ jobs:
           use-actions-summary: 'false'
 
       - name: Collect structured BFF E2E report
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           RUN_REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -776,7 +777,7 @@ jobs:
             --output "$CI_REPORT_DIR/bff-e2e.json"
 
       - name: Upload structured BFF E2E report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ci-report-bff-e2e
@@ -969,7 +970,7 @@ jobs:
             --report .sonarqube/sonar-verify.json
 
       - name: Collect structured SonarCloud report
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           CI_REPORT_DIR: ci-reports
           RUN_REPOSITORY: ${{ github.repository }}
@@ -996,7 +997,7 @@ jobs:
             --output "$CI_REPORT_DIR/sonar.json"
 
       - name: Upload structured SonarCloud report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ci-report-sonar
@@ -1008,7 +1009,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: [validate, web-e2e, bff-e2e, sonar]
-    if: always()
+    # Never skip: skipped required checks count as passing. Workflow cancellation
+    # evaluates this false and records the native `cancelled` conclusion.
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
       actions: read
@@ -1049,29 +1052,10 @@ jobs:
           FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail
-          failed=false
-          check_job() {
-            local name="$1"
-            local result="$2"
-            if [[ "$result" != "success" ]]; then
-              failed=true
-              echo "::error::Required job '${name}' did not succeed (result: ${result:-missing})."
-              if [[ "$name" == "sonar" && "$result" == "skipped" && "$FORK_PR" == "true" ]]; then
-                echo "::error::SonarCloud is unavailable for fork pull requests (OIDC is not granted); owner-approved exact-candidate verification is required before merge readiness."
-              fi
-            fi
-          }
-          check_job validate "$VALIDATE_RESULT"
-          check_job web-e2e "$WEB_E2E_RESULT"
-          check_job bff-e2e "$BFF_E2E_RESULT"
-          check_job sonar "$SONAR_RESULT"
-          if [[ "$failed" == "true" ]]; then
-            exit 1
-          fi
-          echo "Required CI gate passed."
+          ./tools/shims/ci required-gate
 
       - name: Download structured CI reports
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ci-report-*
@@ -1079,7 +1063,7 @@ jobs:
           merge-multiple: true
 
       - name: Collect structured required gate report
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           CI_REPORT_DIR: ci-reports
           RUN_REPOSITORY: ${{ github.repository }}
@@ -1105,7 +1089,7 @@ jobs:
             --output "$CI_REPORT_DIR/required.json"
 
       - name: Aggregate structured CI reports
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -1122,7 +1106,7 @@ jobs:
             --fetch-run-timings
 
       - name: Render consolidated CI dashboard
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           ./tools/shims/ci report render \
@@ -1131,7 +1115,7 @@ jobs:
             --summary-file "$GITHUB_STEP_SUMMARY"
 
       - name: Upload aggregated workflow report
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ci-report-workflow
