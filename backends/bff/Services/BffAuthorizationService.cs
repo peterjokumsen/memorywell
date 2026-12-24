@@ -20,9 +20,9 @@ public sealed record BffAccessDecision(
 /// Server-side authorization for BFF CRUD. Domain roles come exclusively from
 /// active Cosmos contributor memberships matched to the verified principal
 /// userId (and recorded identity provider); role or scope claims from the edge
-/// principal are never consulted. The backend resolves the target household
-/// from the query or document and fails closed when scope or membership is
-/// missing or ambiguous.
+/// principal are never consulted. Scope is derived from the authoritative
+/// persisted document (or the validated submitted payload for creation), and
+/// every caller-supplied query/path/body scope value must match it.
 /// </summary>
 public sealed class BffAuthorizationService(IBffCosmosStore store)
 {
@@ -33,6 +33,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
     private const string ChronicleIdField = "chronicleId";
     private const string UserIdField = "userId";
     private const string IdentityProviderField = "identityProvider";
+
+    private sealed record AuthorizedScope(string HouseholdId, string? ChronicleId);
 
     public async Task<BffAccessDecision> AuthorizeAsync(
         AuthenticatedPrincipal? principal,
@@ -46,16 +48,16 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         if (principal is null)
             return BffAccessDecision.Unauthorized();
 
-        var (targetHouseholdId, validScope) = await ResolveTargetHouseholdAsync(
+        var (scope, validScope) = await ResolveAuthoritativeScopeAsync(
             entity,
             householdId,
-            document,
             chronicleId,
+            document,
             cancellationToken);
-        if (!validScope || string.IsNullOrWhiteSpace(targetHouseholdId))
+        if (!validScope || scope is null)
             return BffAccessDecision.Forbidden();
 
-        var membership = await FindMembershipAsync(principal, targetHouseholdId, cancellationToken);
+        var membership = await FindMembershipAsync(principal, scope.HouseholdId, cancellationToken);
         if (membership is null)
             return BffAccessDecision.Forbidden();
 
@@ -68,7 +70,7 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
             && !await IsMemoryOperationAllowedAsync(
                 role,
                 read,
-                targetHouseholdId,
+                scope.HouseholdId,
                 membership,
                 document,
                 cancellationToken))
@@ -148,41 +150,152 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         return chronicle?[HouseholdIdField]?.Value<string>();
     }
 
-    private async Task<(string? HouseholdId, bool Valid)> ResolveTargetHouseholdAsync(
+    private async Task<(AuthorizedScope? Scope, bool Valid)> ResolveAuthoritativeScopeAsync(
         string entity,
-        string? householdId,
+        string? requestedHouseholdId,
+        string? requestedChronicleId,
         JObject? document,
+        CancellationToken cancellationToken)
+    {
+        if (document is null)
+        {
+            return await ResolveScopeFromRequestedIdsAsync(
+                entity,
+                requestedHouseholdId,
+                requestedChronicleId,
+                cancellationToken);
+        }
+
+        var documentHouseholdId = ReadString(document, HouseholdIdField);
+        var documentChronicleId = ReadString(document, ChronicleIdField);
+        var documentId = ReadString(document, "id");
+        var hasAuthoritativeScope = !string.IsNullOrWhiteSpace(documentHouseholdId)
+            || !string.IsNullOrWhiteSpace(documentChronicleId)
+            || (entity == HouseholdsEntity && !string.IsNullOrWhiteSpace(documentId));
+        if (!hasAuthoritativeScope)
+        {
+            // A submitted mutation body for a missing item may omit scope when the
+            // caller supplied a query scope. Persisted documents always carry id
+            // and never fall back to caller scope.
+            if (documentId is not null)
+                return (null, false);
+            return await ResolveScopeFromRequestedIdsAsync(
+                entity,
+                requestedHouseholdId,
+                requestedChronicleId,
+                cancellationToken);
+        }
+
+        if (entity == HouseholdsEntity)
+        {
+            var householdScopeId = documentId ?? documentHouseholdId;
+            if (string.IsNullOrWhiteSpace(householdScopeId)
+                || !ScopeValueMatches(householdScopeId, requestedHouseholdId)
+                || !NonEmptyValueAllowed(requestedChronicleId))
+            {
+                return (null, false);
+            }
+            return (new AuthorizedScope(householdScopeId, null), true);
+        }
+
+        if (entity == ChroniclesEntity)
+        {
+            if (string.IsNullOrWhiteSpace(documentHouseholdId)
+                || !ScopeValueMatches(documentHouseholdId, requestedHouseholdId)
+                || !ScopeValueMatches(documentId ?? documentChronicleId, requestedChronicleId))
+            {
+                return (null, false);
+            }
+            return (new AuthorizedScope(documentHouseholdId, null), true);
+        }
+
+        var chronicleHouseholdId = await ResolveChronicleHouseholdAsync(
+            documentChronicleId,
+            cancellationToken);
+        if (documentChronicleId is not null && chronicleHouseholdId is null)
+            return (null, false);
+        var householdId = !string.IsNullOrWhiteSpace(documentHouseholdId)
+            ? documentHouseholdId
+            : chronicleHouseholdId;
+        if (string.IsNullOrWhiteSpace(householdId))
+            return (null, false);
+        if (!string.IsNullOrWhiteSpace(documentHouseholdId)
+            && chronicleHouseholdId is not null
+            && !string.Equals(documentHouseholdId, chronicleHouseholdId, StringComparison.Ordinal))
+        {
+            return (null, false);
+        }
+        if (!ScopeValueMatches(householdId, requestedHouseholdId)
+            || !ScopeValueMatches(documentChronicleId, requestedChronicleId))
+        {
+            return (null, false);
+        }
+        return (new AuthorizedScope(householdId, documentChronicleId), true);
+    }
+
+    private async Task<(AuthorizedScope? Scope, bool Valid)> ResolveScopeFromRequestedIdsAsync(
+        string entity,
+        string? requestedHouseholdId,
+        string? requestedChronicleId,
+        CancellationToken cancellationToken)
+    {
+        var householdId = ReadNonEmpty(requestedHouseholdId);
+        var chronicleId = ReadNonEmpty(requestedChronicleId);
+        if (entity == HouseholdsEntity)
+        {
+            if (householdId is null || chronicleId is not null)
+                return (null, false);
+            return (new AuthorizedScope(householdId, null), true);
+        }
+
+        if (chronicleId is not null)
+        {
+            var chronicleHouseholdId = await ResolveChronicleHouseholdAsync(
+                chronicleId,
+                cancellationToken);
+            if (chronicleHouseholdId is null)
+                return (null, false);
+            if (householdId is not null
+                && !string.Equals(householdId, chronicleHouseholdId, StringComparison.Ordinal))
+            {
+                return (null, false);
+            }
+            householdId = chronicleHouseholdId;
+        }
+        if (householdId is null)
+            return (null, false);
+        return (new AuthorizedScope(householdId, chronicleId), true);
+    }
+
+    private async Task<string?> ResolveChronicleHouseholdAsync(
         string? chronicleId,
         CancellationToken cancellationToken)
     {
-        var resolvedChronicleId = !string.IsNullOrWhiteSpace(chronicleId)
-            ? chronicleId
-            : document?[ChronicleIdField]?.Value<string>();
-        var resolvedHouseholdId = !string.IsNullOrWhiteSpace(householdId)
-            ? householdId
-            : document?[HouseholdIdField]?.Value<string>();
-        if (entity == HouseholdsEntity && string.IsNullOrWhiteSpace(resolvedHouseholdId))
-            resolvedHouseholdId = document?["id"]?.Value<string>();
-
-        if (string.IsNullOrWhiteSpace(resolvedChronicleId))
-            return (resolvedHouseholdId, true);
-
-        var chronicle = await store.FindAsync(
-            ChroniclesEntity,
-            resolvedChronicleId,
-            null,
-            cancellationToken);
+        if (string.IsNullOrWhiteSpace(chronicleId))
+            return null;
+        var chronicle = await store.FindAsync(ChroniclesEntity, chronicleId, null, cancellationToken);
         if (chronicle is null || IsDeleted(chronicle))
-            return (null, false);
-        var chronicleHouseholdId = chronicle[HouseholdIdField]?.Value<string>();
-        if (string.IsNullOrWhiteSpace(chronicleHouseholdId))
-            return (null, false);
-        if (string.IsNullOrWhiteSpace(resolvedHouseholdId))
-            return (chronicleHouseholdId, true);
-        return string.Equals(resolvedHouseholdId, chronicleHouseholdId, StringComparison.Ordinal)
-            ? (resolvedHouseholdId, true)
-            : (null, false);
+            return null;
+        return ReadNonEmpty(chronicle[HouseholdIdField]?.Value<string>());
     }
+
+    private static bool ScopeValueMatches(string? authoritative, string? requested)
+    {
+        var normalizedRequested = ReadNonEmpty(requested);
+        return normalizedRequested is null
+            || (authoritative is not null
+                && string.Equals(authoritative, normalizedRequested, StringComparison.Ordinal));
+    }
+
+    private static bool NonEmptyValueAllowed(string? requested) => ReadNonEmpty(requested) is null;
+
+    private static string? ReadNonEmpty(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private static string? ReadString(JObject document, string property) =>
+        document[property]?.Type == JTokenType.String
+            ? ReadNonEmpty(document[property]!.Value<string>())
+            : null;
 
     private static bool IsOperationAllowed(string entity, bool read, MemoryWellRole role)
     {

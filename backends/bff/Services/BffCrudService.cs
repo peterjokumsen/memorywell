@@ -76,14 +76,16 @@ public sealed class BffCrudService
         if (validation is not null)
             return validation;
 
-        var authorizationHousehold = await ResolveCollectionHouseholdAsync(query, cancellationToken);
+        query.TryGetValue(HouseholdIdField, out var requestedHouseholdId);
+        query.TryGetValue(ChronicleIdField, out var requestedChronicleId);
         var decision = await authorization.AuthorizeAsync(
             principal,
             entityName,
             method,
-            authorizationHousehold,
+            requestedHouseholdId,
             body,
-            cancellationToken);
+            cancellationToken,
+            requestedChronicleId);
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
@@ -143,18 +145,33 @@ public sealed class BffCrudService
             householdWritten = true;
             await store.UpsertAsync("contributors", contributor, cancellationToken);
             contributorWritten = true;
-            if (!await owners.CompleteInitializationAsync(householdId, contributorId, cancellationToken))
+            if (!await owners.CompleteInitializationAsync(
+                    principal,
+                    start,
+                    householdId,
+                    contributorId,
+                    cancellationToken))
+            {
                 throw new InvalidOperationException("Owner initialization could not be completed");
+            }
             return BffResult.Json(201, created.ToString());
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await RollbackInitialHouseholdAsync(householdId, householdWritten, contributorId, contributorWritten);
+            await RollbackInitialHouseholdAsync(
+                principal,
+                start,
+                householdId,
+                householdWritten,
+                contributorId,
+                contributorWritten);
             throw;
         }
         catch (Exception)
         {
             var rolledBack = await RollbackInitialHouseholdAsync(
+                principal,
+                start,
                 householdId,
                 householdWritten,
                 contributorId,
@@ -168,6 +185,8 @@ public sealed class BffCrudService
     }
 
     private async Task<bool> RollbackInitialHouseholdAsync(
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start,
         string householdId,
         bool householdWritten,
         string contributorId,
@@ -189,7 +208,12 @@ public sealed class BffCrudService
                 householdId);
         }
         if (allRemoved)
-            allRemoved = await owners.RollbackInitializationAsync(CancellationToken.None);
+        {
+            allRemoved = await owners.RollbackInitializationAsync(
+                principal,
+                start,
+                CancellationToken.None);
+        }
         return allRemoved;
     }
 
@@ -215,18 +239,6 @@ public sealed class BffCrudService
             }
         }
         return false;
-    }
-
-    private async Task<string?> ResolveCollectionHouseholdAsync(
-        IReadOnlyDictionary<string, string> query,
-        CancellationToken cancellationToken)
-    {
-        query.TryGetValue(HouseholdIdField, out var householdId);
-        query.TryGetValue(ChronicleIdField, out var chronicleId);
-        return await authorization.ResolveHouseholdIdForQueryAsync(
-            householdId,
-            chronicleId,
-            cancellationToken);
     }
 
     private async Task<BffResult> CreateInviteAsync(
@@ -685,7 +697,8 @@ public sealed class BffCrudService
             method,
             householdId,
             existing,
-            cancellationToken);
+            cancellationToken,
+            chronicleId);
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
@@ -697,7 +710,7 @@ public sealed class BffCrudService
             principal,
             entityName,
             method,
-            householdId,
+            existing,
             body,
             decision.Role,
             cancellationToken);
@@ -742,11 +755,30 @@ public sealed class BffCrudService
         AuthenticatedPrincipal principal,
         string entityName,
         string method,
-        string? householdId,
+        JObject existing,
         JObject body,
         MemoryWellRole? role,
         CancellationToken cancellationToken)
     {
+        if (HasScopeChange(existing, body))
+            return BffResult.Text(403, "Forbidden");
+        if (body[HouseholdIdField] is not null || body[ChronicleIdField] is not null)
+        {
+            var bodyDecision = await authorization.AuthorizeAsync(
+                principal,
+                entityName,
+                method,
+                body[HouseholdIdField]?.Type == JTokenType.String
+                    ? body[HouseholdIdField]!.Value<string>()
+                    : null,
+                body,
+                cancellationToken,
+                body[ChronicleIdField]?.Type == JTokenType.String
+                    ? body[ChronicleIdField]!.Value<string>()
+                    : null);
+            if (!bodyDecision.Allowed)
+                return BffResult.Text(bodyDecision.StatusCode, bodyDecision.Message);
+        }
         if (entityName == MemoriesEntity
             && (body[IsPrivateField]?.Type == JTokenType.Boolean
                 || body[IsPrivateSnakeField]?.Type == JTokenType.Boolean))
@@ -756,19 +788,25 @@ public sealed class BffCrudService
             if (body[IsPrivateSnakeField]?.Type == JTokenType.Boolean && body[IsPrivateField] is null)
                 body[IsPrivateField] = body[IsPrivateSnakeField]!.DeepClone();
         }
-        if (body[HouseholdIdField] is not null || body[ChronicleIdField] is not null)
-        {
-            var bodyDecision = await authorization.AuthorizeAsync(
-                principal,
-                entityName,
-                method,
-                body[HouseholdIdField]?.Value<string>() ?? householdId,
-                body,
-                cancellationToken);
-            if (!bodyDecision.Allowed)
-                return BffResult.Text(bodyDecision.StatusCode, bodyDecision.Message);
-        }
         return null;
+    }
+
+    private static bool HasScopeChange(JObject existing, JObject body)
+    {
+        foreach (var field in new[] { HouseholdIdField, ChronicleIdField })
+        {
+            if (body[field] is null)
+                continue;
+            var existingValue = existing[field]?.Type == JTokenType.String
+                ? existing[field]!.Value<string>()
+                : null;
+            var bodyValue = body[field]!.Type == JTokenType.String
+                ? body[field]!.Value<string>()
+                : null;
+            if (!string.Equals(existingValue, bodyValue, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
     }
 
     private async Task<BffResult> GetItemAsync(
