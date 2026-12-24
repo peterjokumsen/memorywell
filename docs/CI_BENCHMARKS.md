@@ -310,7 +310,10 @@ pinned local Python 3.11; includes Python startup, read-only `git diff` and the
 decision artifact write). The classifier does not invoke Nx, restore, build or
 scan; it only consumes the existing #392 plan artifact and cumulative git
 range. Reported PR measurements are recorded on issue #395 and the PR; none are
-extrapolated to billing or credit claims.
+extrapolated to billing or credit claims. #436 subsequently confirmed no
+equivalent CLI path could be proven and removed this speculative planning
+orchestration/artifact from CI, retaining the full scanner path and explicit
+retained-policy report evidence.
 
 ## SonarCloud phase profiling baseline (#420)
 

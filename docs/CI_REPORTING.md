@@ -18,9 +18,10 @@ Contract version: `schemaVersion: 1`.
 - **Producer report** (`kind: "ci-producer-report"`): written by `preflight`,
   `validate`, `web-e2e`, `bff-e2e`, `sonar` and `required` as artifact
   `ci-report-<producer>` (file `<producer>.json`). The `preflight` job also
-  publishes the separate detailed candidate plan artifact `ci-plan` and, on
-  PR/merge-group runs only, the conservative scanner decision artifact
-  `ci-sonar-plan`; its producer report carries a bounded `plan` summary.
+  publishes the separate detailed candidate plan artifact `ci-plan`; its
+  producer report carries a bounded `plan` summary. Scanner-mode planning
+  artifacts (`ci-sonar-plan`) are historical only after #436 retained the full
+  supported .NET scanner path without conditional orchestration.
   Historical `ci-image` reports remain readable for archived runs/fixtures;
   current CI neither produces nor requires them. On main pushes and main-only
   manual dispatch, `sonar` is not part of `ci.yml`; `Required` records it as
@@ -351,10 +352,6 @@ continues. `required` failures are never hidden by reporting errors.
 - `./tools/shims/ci report render --report <workflow.json> [--output <md>] [--summary-file <file>]`
 - `./tools/shims/ci nx-validate ...` / `./tools/shims/ci nx-stop-workers ...`
   (worker pilot, safe fallback, explicit no-Cloud switch)
-- `./tools/shims/ci sonar-plan --plan-file ci-reports/ci-plan.json --event-name <event> --output ci-reports/sonar-plan.json`
-  (conservative cumulative `.NET`-impact classification and full-scanner
-  fallback decision; PR/merge-group preflight only, emits bounded outputs
-  consumed by the `sonar` report)
 - `./tools/shims/ci test-only-validate --mode affected|full ...`
   (Nx `show projects --with-target test` minus `test:coverage`; runs `test`
   only for test-only projects and reports `test-only-targets`)
