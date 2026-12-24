@@ -29,6 +29,26 @@ class NxInputBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.nx = load_json(NX_JSON)
 
+    def test_screenshot_report_inputs_cover_generator_cli_and_report_actions(self):
+        project = load_json(ROOT / "apps" / "screenshot-report" / "project.json")
+        self.assertNotIn("implicitDependencies", project)
+        for target_name in ("build", "test", "test:coverage"):
+            inputs = project["targets"][target_name]["inputs"]
+            self.assertIn("screenshotReport", inputs, target_name)
+        report_inputs = set(named_inputs(self.nx, "screenshotReport"))
+        for expected in [
+            "{workspaceRoot}/tools/memwell-cli/internal/screenshotreport/**/*",
+            "{workspaceRoot}/tools/memwell-cli/internal/visualdiff/*.go",
+            "{workspaceRoot}/tools/memwell-cli/internal/cli/cli.go",
+            "{workspaceRoot}/tools/memwell-cli/cmd/memwell/main.go",
+            "{workspaceRoot}/tools/memwell-cli/go.mod",
+            "{workspaceRoot}/tools/memwell-cli/go.sum",
+            "{workspaceRoot}/.github/actions/publish-screenshot-report/action.yml",
+            "{workspaceRoot}/.github/actions/write-screenshot-provenance/action.yml",
+            "{workspaceRoot}/.github/actions/download-screenshot-baseline/action.yml",
+        ]:
+            self.assertIn(expected, report_inputs)
+
     def test_shared_globals_do_not_leak_platform_or_image_inputs(self):
         self.assertNotIn("sharedGlobals", self.nx["namedInputs"])
         joined = json.dumps(self.nx)

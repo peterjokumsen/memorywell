@@ -1054,7 +1054,7 @@ class WorkflowContractTests(unittest.TestCase):
         cleanup = release.split("\n  cleanup:\n", 1)[1].split("\n  publish:\n", 1)[0]
         self.assertNotIn(setup_ref, cleanup)
         self.assertIn("uses: actions/create-github-app-token@", cleanup)
-        self.assertEqual(nightly.count(setup_ref), 3)
+        self.assertEqual(nightly.count(setup_ref), 4)
         self.assertIn("playwright: 'true'", nightly)
         self.assertIn("NX_DOTNET_DISABLE: 'true'", nightly)
         self.assertIn("functions: 'true'", nightly)
@@ -1360,25 +1360,27 @@ class WorkflowContractTests(unittest.TestCase):
     def test_nightly_full_e2e_rename_and_baseline_migration(self):
         self.assertFalse((WORKFLOWS / "nightly-web-screenshots.yml").exists())
         nightly = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
-        self.assertTrue(nightly.startswith("name: Nightly E2E\n"))
+        self.assertTrue(nightly.startswith("name: nightly-e2e\n"))
+        self.assertIn("  push:\n    branches: [main]\n", nightly)
         self.assertIn("group: nightly-e2e", nightly)
         self.assertIn("cancel-in-progress: false", nightly)
         self.assertIn("cron: '0 3 * * *'", nightly)
         self.assertIn("workflow_dispatch:", nightly)
+        self.assertIn("\n  gate:\n", nightly)
         self.assertIn("\n  web-screenshots:\n", nightly)
         self.assertIn("\n  bff-e2e:\n", nightly)
         self.assertIn("\n  screenshot-report:\n", nightly)
         bff = nightly.split("\n  bff-e2e:\n", 1)[1].split(
             "\n  screenshot-report:\n", 1
         )[0]
-        self.assertNotIn("needs:", bff.split("steps:", 1)[0])
+        self.assertIn("needs: gate", bff.split("steps:", 1)[0])
         self.assertIn("pnpm exec nx run-many -t e2e --projects=tag:platform:dotnet", bff)
         for artifact in ["playwright-report-bff", "playwright-test-output-bff"]:
             self.assertIn(f"name: {artifact}", bff)
         self.assertIn("name: BFF E2E tests", bff)
         self.assertIn("### BFF E2E tests", bff)
         report = nightly.split("\n  screenshot-report:\n", 1)[1]
-        self.assertIn("needs: web-screenshots", report)
+        self.assertIn("needs: [gate, web-screenshots]", report)
         self.assertIn("uses: ./.github/actions/publish-screenshot-report", report)
         self.assertIn(
             "find dist/.playwright/screenshots -type f -name '*.png' -print -quit",
@@ -1394,6 +1396,91 @@ class WorkflowContractTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("nightly-e2e.yml,nightly-web-screenshots.yml,ci.yml", cli_go)
+
+    def test_nightly_gate_main_push_policy_and_preserved_full_runs(self):
+        nightly = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "\non:\n  push:\n    branches: [main]\n  schedule:\n    - cron: '0 3 * * *'\n  workflow_dispatch:\n",
+            nightly,
+        )
+        self.assertNotIn("paths:", nightly.split("\njobs:\n", 1)[0])
+        gate = nightly.split("\n  gate:\n", 1)[1].split("\n  web-screenshots:\n", 1)[0]
+        gate_header = gate.split("steps:", 1)[0]
+        self.assertIn("name: Check screenshot-report affected", gate)
+        self.assertIn("timeout-minutes: 10", gate)
+        self.assertIn("permissions:\n      contents: read", gate)
+        for forbidden in ["pages: write", "id-token: write", "issues: write", "pull-requests: write"]:
+            self.assertNotIn(forbidden, gate_header)
+        self.assertNotIn("environment:", gate_header)
+        self.assertIn("NX_NO_CLOUD: 'true'", gate_header)
+        self.assertIn("NX_CLOUD_ENABLED: 'false'", gate_header)
+        self.assertIn("eligible: ${{ steps.gate.outputs.eligible }}", gate_header)
+        self.assertIn("reason: ${{ steps.gate.outputs.reason }}", gate_header)
+        self.assertIn("fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}", gate)
+        self.assertNotIn("uses: ./.github/actions/nx-cloud-setup", gate)
+        setup_block = gate.split("- name: Set up native gate toolchain", 1)[1].split(
+            "\n      - name:", 1
+        )[0]
+        self.assertIn("if: ${{ github.event_name == 'push' }}", setup_block)
+        self.assertIn("node: 'true'", setup_block)
+        self.assertIn("install-node-deps: 'true'", setup_block)
+        for forbidden_input in ["dotnet: 'true'", "go: 'true'", "python: 'true'", "functions: 'true'", "playwright: 'true'"]:
+            self.assertNotIn(forbidden_input, setup_block)
+        self.assertIn("./tools/shims/ci nightly-gate", gate)
+        self.assertIn('--event-name "$EVENT_NAME"', gate)
+        self.assertIn('--ref "$EVENT_REF"', gate)
+        self.assertIn('--base-sha "$BEFORE_SHA"', gate)
+        self.assertIn('--head-sha "$AFTER_SHA"', gate)
+        self.assertIn('--github-output "$GITHUB_OUTPUT"', gate)
+        self.assertIn('--summary-file "$GITHUB_STEP_SUMMARY"', gate)
+
+        heavy_jobs = {}
+        for name, end in [
+            ("web-screenshots", "bff-e2e"),
+            ("bff-e2e", "screenshot-report"),
+        ]:
+            heavy_jobs[name] = nightly.split(f"\n  {name}:\n", 1)[1].split(
+                f"\n  {end}:\n", 1
+            )[0].split("steps:", 1)[0]
+        for name, header in heavy_jobs.items():
+            with self.subTest(job=name):
+                self.assertIn("needs: gate", header)
+                self.assertIn("needs.gate.result == 'success'", header)
+                self.assertIn("needs.gate.outputs.eligible == 'true'", header)
+        report_header = nightly.split("\n  screenshot-report:\n", 1)[1].split("steps:", 1)[0]
+        self.assertIn("needs: [gate, web-screenshots]", report_header)
+        self.assertIn("!cancelled()", report_header)
+        self.assertIn("needs.gate.result == 'success'", report_header)
+        self.assertIn("needs.gate.outputs.eligible == 'true'", report_header)
+
+    def test_nightly_gate_contract_preserves_baseline_publication_and_concurrency(self):
+        nightly = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
+        blocks = concurrency_blocks(nightly)
+        nightly_group = next(block for block in blocks if block["group"] == "nightly-e2e")
+        self.assertEqual(nightly_group["cancel-in-progress"], "false")
+        report = nightly.split("\n  screenshot-report:\n", 1)[1]
+        self.assertIn("group: screenshot-report-pages", report)
+        self.assertIn("cancel-in-progress: false", report)
+        self.assertIn("name: github-pages", report)
+        self.assertIn("Download screenshot baseline", nightly)
+        self.assertIn("uses: ./.github/actions/download-screenshot-baseline", nightly)
+        self.assertIn("Compare web screenshots with baseline", nightly)
+        self.assertIn("uses: ./.github/actions/write-screenshot-provenance", nightly)
+        self.assertIn("scope: full", nightly)
+        self.assertIn("Check for captured screenshots", report)
+        self.assertIn("if: steps.screenshots.outputs.present == 'true'", report)
+        self.assertEqual(nightly.count("uses: ./.github/actions/publish-screenshot-report"), 1)
+        self.assertNotIn("publish-pr-screenshot-report", nightly)
+        baseline_action = (
+            ROOT / ".github" / "actions" / "download-screenshot-baseline" / "action.yml"
+        ).read_text(encoding="utf-8")
+        default_line = next(
+            line for line in baseline_action.splitlines() if "nightly-e2e.yml" in line
+        )
+        self.assertIn("nightly-e2e.yml,nightly-web-screenshots.yml,ci.yml", default_line)
+        self.assertIn("screenshot-baseline.outputs", nightly)
+        self.assertNotIn("nx-cache-save", nightly)
+        self.assertNotIn("actions/deploy-pages", nightly)
 
     def test_pr_screenshot_publisher_precheck_and_trust_boundaries(self):
         text = (WORKFLOWS / "publish-pr-screenshot-report.yml").read_text(encoding="utf-8")

@@ -60,7 +60,7 @@ per-workflow namespace. Current groups are:
 | Workflow                           | Scope                   | Group                                      | Cancellation | Purpose                                                                                           |
 | ---------------------------------- | ----------------------- | ------------------------------------------ | ------------ | ------------------------------------------------------------------------------------------------- |
 | `ci.yml`                           | workflow                | Event-namespaced expression above          | Conditional  | Cancel superseded same-PR runs and same-ref main pushes; isolate manual, PR and merge-group runs. |
-| `nightly-e2e.yml`                  | workflow                | `nightly-e2e`                              | `false`      | Serialize full nightly/manual E2E runs without cancelling an active run.                          |
+| `nightly-e2e.yml`                  | workflow                | `nightly-e2e`                              | `false`      | Serialize full scheduled/manual/gated main-push E2E runs without cancelling an active run.        |
 | `nightly-e2e.yml`                  | `screenshot-report` job | `screenshot-report-pages`                  | `false`      | Serialize Pages publication with PR report publication.                                           |
 | `publish-pr-screenshot-report.yml` | `publish` job           | `screenshot-report-pages`                  | `false`      | Shared Pages publication lock; intentional collision with the nightly report job.                 |
 | `release.yml`                      | workflow                | `release-<github.ref>`                     | `false`      | Serialize release PR updates and publish runs on `main`; never auto-cancel.                       |
@@ -69,7 +69,11 @@ per-workflow namespace. Current groups are:
 `ci.yml` is the only workflow with `cancel-in-progress` enabled. The shared
 `screenshot-report-pages` group is intentional and cancellation-free. Other
 workflow groups have distinct prefixes, and no non-CI group starts with `ci-`.
-The release workflow's `github.ref` expression may collide with other `main`
+The gated `nightly-e2e.yml` main-push trigger keeps the same `nightly-e2e`
+workflow group with `cancel-in-progress: false`: a newer pending push replaces
+an older pending candidate, while a running candidate completes before newer
+work begins, preserving report ordering and the shared publication lock. The
+release workflow's `github.ref` expression may collide with other `main`
 release events (push, schedule, manual dispatch, merged PR); that serialization
 is intentional and `cancel-in-progress: false` prevents cancellation.
 

@@ -10,6 +10,7 @@ from . import (
     candidate_plan,
     coverage,
     distributed,
+    nightly_gate,
     parallel_benchmark,
     preflight,
     release,
@@ -27,6 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     affected_contracts.configure_parser(subparsers)
     candidate_plan.configure_parser(subparsers)
+    nightly_gate.configure_parser(subparsers)
     scope.configure_parser(subparsers)
     coverage.configure_parser(subparsers)
     sonar.configure_parser(subparsers)

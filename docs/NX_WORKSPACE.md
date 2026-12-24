@@ -309,6 +309,19 @@ applicable affected E2E suites, and nightly `nightly-e2e.yml` owns full Web and
 BFF E2E coverage. See [`CI_NATIVE_RUNNERS.md`](CI_NATIVE_RUNNERS.md) and
 [`CI_REPORTING.md`](CI_REPORTING.md).
 
+`screenshot-report` declares explicit `screenshotReport` named-input
+dependencies for actual report rebuild inputs: shared theme/generator assets
+under `tools/memwell-cli/internal/screenshotreport`, transitive `visualdiff` Go
+sources, CLI command wiring (`internal/cli/cli.go`, `cmd/memwell/main.go`) and
+Go module files, plus the report-specific GitHub actions
+(`publish-screenshot-report`, `write-screenshot-provenance`,
+`download-screenshot-baseline`). This keeps task hashes correct and makes
+`nx show projects --affected` select `screenshot-report` for generator and
+publication-action changes without a broad implicit dependency on all of
+`memwell-cli`; unrelated dashboard/docs changes do not select it. The
+`nightly-e2e.yml` main-push gate queries this Nx selection over the exact push
+range instead of using path filters.
+
 ## Web build preflight and stale legacy directories
 
 Angular apps use Native Federation, which scans directories under `apps/` for

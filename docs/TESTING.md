@@ -165,11 +165,24 @@ review. Screenshots are attached to the Playwright HTML report and uploaded as
 the `web-screenshots` artifact.
 
 Screenshot capture runs on affected PR web E2E runs (`WEB_E2E_SCREENSHOTS=1`)
-and on `.github/workflows/nightly-e2e.yml` (nightly schedule and
-`workflow_dispatch`, all web apps plus full BFF/.NET E2E). Normal `main` push
-and `workflow_dispatch` CI explicitly skips both complete E2E jobs by policy
-and does not upload screenshot artifacts; PR/stacked PR runs capture affected
-valid E2E screenshots only when their Nx graph requests them.
+and on `.github/workflows/nightly-e2e.yml`, whose display name is `nightly-e2e`.
+Scheduled and authorized manual-dispatch runs always execute the full Web/BFF
+E2E flow, while a `main` push executes it only when the lightweight read-only,
+no-cloud gate (`ci nightly-gate`) verifies that Nx selects `screenshot-report`
+as affected over the exact pushed `before` → `after` commit range. Verified
+unaffected main pushes skip all heavy jobs and Pages deployment before runner
+setup; missing/invalid ranges, graph failures and malformed output fail the
+gate closed with range/selection evidence in the workflow summary. Normal
+`main` push and `workflow_dispatch` CI explicitly skips both complete E2E jobs
+by policy and does not upload screenshot artifacts; PR/stacked PR runs capture
+affected valid E2E screenshots only when their Nx graph requests them. Nx
+inputs for `screenshot-report` cover the Angular app, shared theme/generator
+assets (`tools/memwell-cli/internal/screenshotreport`), transitive `visualdiff`,
+CLI wiring and Go module files, plus the report-specific
+publication/provenance/baseline actions. `tools/ci-cli/tests/test_nightly_gate.py`
+covers the event/failure matrix and output contract, and
+`tools/ci-cli/tests/test_workflows.py` covers trigger, gate prerequisites,
+summary/fallback policy, publication, baseline and concurrency preservation.
 
 ### Local screenshot and visual diff workflow
 
@@ -208,6 +221,15 @@ by `memwell screenshot-report baseline` and:
 - falls back to older runs when an artifact is missing, expired, unreadable or
   empty, and reports `awaiting-baseline` when no prior successful baseline run
   exists versus `unavailable` when a prior run has no usable artifact.
+
+Eligible gated main-push runs publish through the same `nightly/` and root
+Pages paths, artifact names, capture-evidence behavior and baseline/provenance
+contract as scheduled/manual runs. No captured screenshots means no Pages
+deployment. The existing non-cancelling `nightly-e2e` workflow serialization
+and shared `screenshot-report-pages` job lock serialize publication with PR
+reports, so newer pending candidates replace older pending ones, a running
+candidate completes before newer work begins, and retained PR reports are not
+lost.
 
 First-run behavior is explicit: with no prior successful baseline, the report
 is marked `awaiting-baseline` and every current screenshot is `new` (not a
