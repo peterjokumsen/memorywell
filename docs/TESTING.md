@@ -291,9 +291,10 @@ Gallery behavior:
   changed/new/removed/unchanged/missing statuses with WCAG AA contrast in both
   themes. Canonical theme tokens and the browser-compatible theme controller
   live in `tools/memwell-cli/internal/screenshotreport/assets/report-theme.css`
-  and `report-theme.js`; the Angular app consumes the same files through
+  and `report-theme.js`; the Angular app consumes synced copies under
   `apps/screenshot-report/src/report-theme.*` and bundles them, while the Go CLI
-  embeds and publishes them as relative root assets. A System/Light/Dark
+  embeds and publishes them as relative root assets. A Go test verifies those
+  copies stay byte-identical to the canonical assets. A System/Light/Dark
   **Report theme** control honors the OS `prefers-color-scheme` initially,
   follows OS changes while System is active, persists explicit selections
   locally under `mw-screenshot-report-theme`, synchronizes same-origin tabs via

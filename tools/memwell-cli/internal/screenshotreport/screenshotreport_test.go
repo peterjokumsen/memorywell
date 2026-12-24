@@ -942,3 +942,24 @@ func TestAssembleSiteAddsRootThemeAssetsToRestoredSite(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedThemeAssetsMatchReportAppCopies(t *testing.T) {
+	reportAppSource := filepath.Join("..", "..", "..", "..", "apps", "screenshot-report", "src")
+	for name, expected := range map[string][]byte{
+		reportThemeCSSFileName: reportThemeCSS,
+		reportThemeJSFileName:  reportThemeJS,
+	} {
+		got, err := os.ReadFile(filepath.Join(reportAppSource, name))
+		if err != nil {
+			t.Fatalf("missing report app theme asset %s: %v", name, err)
+		}
+		if !bytes.Equal(got, expected) {
+			t.Errorf(
+				"%s differs from the canonical embedded theme asset; copy tools/memwell-cli/internal/screenshotreport/assets/%s to apps/screenshot-report/src/%s",
+				name,
+				name,
+				name,
+			)
+		}
+	}
+}
