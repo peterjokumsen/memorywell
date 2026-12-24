@@ -476,6 +476,8 @@ func TestProvisionOutputFixtures(t *testing.T) {
 		logger := log.New(fixedLogOptions(opts.Config.Root, buf, 120, false, false, false, log.FormatLocal))
 		opts.Log = logger
 		opts.Sub.Log = logger
+		opts.Sub.PollEvery = time.Hour
+		opts.Sub.Timeout = time.Hour
 		opts.Publisher = &stubPublisher{}
 		opts.SkipVerify = true
 		calls := 0
