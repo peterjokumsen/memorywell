@@ -573,7 +573,7 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 			files: map[string]bool{"web-shell/desktop-chrome/ready.png": true},
 			metadata: &ReportMetadata{
 				Baseline: &Baseline{
-					Label: "nightly-web-screenshots.yml run #100",
+					Label: "nightly-e2e.yml run #100",
 					Run: &RunProvenance{
 						RunID:      100,
 						RunURL:     "https://github.com/org/repo/actions/runs/100",
@@ -597,7 +597,7 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 				Capture:    &CaptureInfo{Status: "succeeded", Scope: "affected"},
 				Comparison: &ComparisonInfo{Status: "compared", Complete: boolPointer(true)},
 			},
-			wantBaseline:   "nightly-web-screenshots.yml run #100",
+			wantBaseline:   "nightly-e2e.yml run #100",
 			wantCapture:    "succeeded",
 			wantComplete:   true,
 			wantComparison: "compared",
@@ -628,12 +628,12 @@ func TestBuildWebReportConsumesProvenanceMetadata(t *testing.T) {
 			name:  "partial capture reports missing expected scenarios",
 			files: map[string]bool{"web-shell/desktop-chrome/ready.png": true},
 			metadata: &ReportMetadata{
-				Baseline:   &Baseline{Label: "nightly-web-screenshots.yml run #100"},
+				Baseline:   &Baseline{Label: "nightly-e2e.yml run #100"},
 				Capture:    &CaptureInfo{Status: "succeeded", Scope: "full"},
 				Comparison: &ComparisonInfo{Status: "compared", Complete: boolPointer(true)},
 				Current:    &RunProvenance{RunID: 101, Status: "succeeded", Scope: "full"},
 			},
-			wantBaseline:   "nightly-web-screenshots.yml run #100",
+			wantBaseline:   "nightly-e2e.yml run #100",
 			wantCapture:    "partial",
 			wantComplete:   false,
 			wantComparison: "compared",

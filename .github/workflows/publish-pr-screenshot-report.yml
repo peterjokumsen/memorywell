@@ -2,11 +2,14 @@ name: publish-pr-screenshot-report
 
 # Publish same-repo PR screenshot reports from the default branch. The
 # github-pages environment remains restricted to main, while the PR's
-# screenshot artifacts are downloaded from the completed ci run.
+# screenshot artifacts are downloaded from the completed ci run. Main head
+# branch runs are excluded at trigger level; non-main eligible runs are gated
+# by a lightweight read-only precheck before any Pages environment or setup.
 on:
   workflow_run:
     workflows: [ci]
     types: [completed]
+    branches-ignore: [main]
 
 env:
   # Keep the pnpm store at a stable path shared by setup-native-toolchain.
@@ -17,13 +20,48 @@ defaults:
     shell: bash
 
 jobs:
-  publish:
-    name: Publish PR screenshot report
+  precheck:
+    name: Check PR screenshot eligibility
     if: >-
       ${{ github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion != 'cancelled' &&
       github.event.workflow_run.pull_requests[0].base.ref == 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Check out trusted default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Check PR eligibility and screenshot artifacts
+        id: eligibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
+          EVENT_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci pr-screenshot-precheck --github-output "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish PR screenshot report
+    needs: precheck
+    if: ${{ needs.precheck.result == 'success' && needs.precheck.outputs.eligible == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     continue-on-error: true
@@ -44,20 +82,24 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - name: Check out repo
+      - name: Check out trusted default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up native screenshot report toolchain
-        uses: ./.github/actions/setup-native-toolchain
         with:
-          node: 'true'
-          install-node-deps: 'true'
-          go: 'true'
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
 
-      # github-pages environment cannot also load nx-cloud-read; setup skips
-      # safely without a token and preserves the existing local Nx cache path.
-      - name: Set up Nx Cloud
-        uses: ./.github/actions/nx-cloud-setup
+      - name: Recheck pull request candidate is current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.precheck.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.precheck.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci pr-screenshot-recheck \
+            --repository "$REPOSITORY" \
+            --pr "$PR_NUMBER" \
+            --head-sha "$HEAD_SHA"
 
       - name: Download web screenshot artifacts from CI run
         continue-on-error: true
@@ -70,6 +112,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Download web visual diff artifacts from CI run
+        if: ${{ needs.precheck.outputs.diff_artifact == 'valid' }}
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -83,39 +126,42 @@ jobs:
         id: screenshots
         run: |
           set -euo pipefail
-          if find dist/.playwright/screenshots -type f -name '*.png' 2>/dev/null | grep -q .; then
+          if find dist/.playwright/screenshots -type f -name '*.png' -print -quit | grep -q .; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "No web screenshots were captured; skipping screenshot report publication."
-          fi
-
-      - name: Resolve pull request
-        id: pr
-        if: steps.screenshots.outputs.present == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          EVENT_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
-        run: |
-          set -euo pipefail
-          pr_number="${EVENT_PR:-}"
-          if [[ -z "$pr_number" || "$pr_number" == "null" ]]; then
-            pr_number="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/pulls" \
-              --jq 'map(select(.state == "open")) | .[0].number // empty')"
-          fi
-          if [[ -z "$pr_number" || "$pr_number" == "null" ]]; then
-            echo "Could not resolve pull request number for ${HEAD_SHA}."
+            echo "::error::No captured screenshots were downloaded; skipping toolchain setup and publication."
             exit 1
           fi
-          echo "number=${pr_number}" >> "$GITHUB_OUTPUT"
-          echo "gallery-url=https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/pr/${pr_number}/" >> "$GITHUB_OUTPUT"
+
+      - name: Set up native screenshot report toolchain
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          node: 'true'
+          install-node-deps: 'true'
+          go: 'true'
+
+      # github-pages environment cannot also load nx-cloud-main; setup skips
+      # safely without a token and preserves the existing local Nx cache path.
+      - name: Set up Nx Cloud
+        uses: ./.github/actions/nx-cloud-setup
+
+      - name: Recheck pull request candidate before deploy and comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.precheck.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.precheck.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci pr-screenshot-recheck \
+            --repository "$REPOSITORY" \
+            --pr "$PR_NUMBER" \
+            --head-sha "$HEAD_SHA"
 
       - name: Publish screenshot report
-        if: steps.screenshots.outputs.present == 'true'
         uses: ./.github/actions/publish-screenshot-report
         with:
           kind: pr
-          pr-number: ${{ steps.pr.outputs.number }}
-          gallery-url: ${{ steps.pr.outputs.gallery-url }}
+          pr-number: ${{ needs.precheck.outputs.pr_number }}
+          gallery-url: ${{ needs.precheck.outputs.gallery_url }}
           run-url: ${{ github.event.workflow_run.html_url }}

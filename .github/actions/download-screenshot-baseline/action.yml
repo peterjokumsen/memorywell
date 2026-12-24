@@ -13,7 +13,7 @@ inputs:
   workflows:
     description: Comma-separated workflow files eligible to provide a baseline
     required: false
-    default: nightly-web-screenshots.yml,ci.yml
+    default: nightly-e2e.yml,nightly-web-screenshots.yml,ci.yml
   branch:
     description: Branch whose successful runs may provide a baseline
     required: false

@@ -1,7 +1,7 @@
 # Native CI runners and pinned toolchains
 
 All CI workflows (`ci.yml`, `release.yml`, `teardown.yml`,
-`nightly-web-screenshots.yml`, `publish-pr-screenshot-report.yml`) execute
+`nightly-e2e.yml`, `publish-pr-screenshot-report.yml`) execute
 directly on pinned `ubuntu-24.04` runners. The former universal workspace
 container and image validation/publish workflows were retired after parity
 validation; see [`CI_WORKSPACE_IMAGE.md`](CI_WORKSPACE_IMAGE.md) for the
@@ -51,17 +51,18 @@ required them; the action does not install Azure CLI or browsers globally.
 
 ## Job matrix
 
-| Job               | Native tools                                                                                              | Removed container-only work  |
-| ----------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `validate`        | Node/pnpm + frozen install, .NET restore, Go, Python + pre-commit + coverage, Bicep                       | Universal toolchain image    |
-| `web-e2e`         | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies   | Universal toolchain image    |
-| `bff-e2e`         | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start` | Universal toolchain image    |
-| `sonar`           | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                    | Node/pnpm not needed         |
-| `release`         | Node/pnpm + frozen install, .NET SDK for Nx graph, Go, Python where the release CLI runs                  | Universal toolchain image    |
-| `release` cleanup | Preinstalled `gh` and a GitHub App token only                                                             | All language toolchains      |
-| `teardown`        | Go for the CLI, preinstalled `az` and standard runner tools                                               | Node/.NET/Python image       |
-| `nightly`/reports | Node/pnpm + frozen install, Go; Playwright only for nightly capture; `NX_DOTNET_DISABLE=true`             | .NET/unused tools and image  |
-| `Required`        | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                   | Container init (~83% of job) |
+| Job               | Native tools                                                                                                                                                                                 | Removed container-only work             |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `preflight`       | Node/pnpm + frozen install, .NET SDK, Go, Python for graph construction only; no restore/build/test/browser/Functions/Bicep/coverage/pre-commit/java                                         | Universal toolchain image               |
+| `validate`        | Node/pnpm + frozen install, .NET restore, Go, Python + pre-commit + coverage, Bicep                                                                                                          | Universal toolchain image               |
+| `web-e2e`         | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies                                                                                      | Universal toolchain image               |
+| `bff-e2e`         | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start`                                                                                    | Universal toolchain image               |
+| `sonar`           | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                                                                                                       | Node/pnpm not needed                    |
+| `release`         | Node/pnpm + frozen install, .NET SDK for Nx graph, Go, Python where the release CLI runs                                                                                                     | Universal toolchain image               |
+| `release` cleanup | Preinstalled `gh` and a GitHub App token only                                                                                                                                                | All language toolchains                 |
+| `teardown`        | Go for the CLI, preinstalled `az` and standard runner tools                                                                                                                                  | Node/.NET/Python image                  |
+| `nightly`/reports | Parallel full Web E2E (Node/pnpm, Go, Playwright, `NX_DOTNET_DISABLE=true`) and full BFF E2E (Node/pnpm, .NET restore, Go, Functions, checks write); report publisher uses Node/pnpm/Go only | .NET/browser/unused tools in report job |
+| `Required`        | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                                                                                                      | Container init (~83% of job)            |
 
 Playwright browsers and Playwright versioned cache keys are handled only by
 jobs that run browser tests. `validate` and `sonar` keep their separate
@@ -110,48 +111,74 @@ runs from an isolated virtualenv exposed only via a `pre-commit` symlink, so
 it cannot shadow the Python interpreter used for coverage. Existing Nx cache
 and Nx Cloud token boundaries are unchanged; fork PRs still receive no token.
 
-## Scope-first bootstrap and no-op evidence
+## Mandatory preflight gate and E2E event policy
 
-`validate`, `web-e2e` and `bff-e2e` call the shared
-`.github/actions/resolve-ci-scope` action immediately after checkout, before
-any toolchain or dependency setup. It uses the existing stack-aware resolver
-and keeps `main`/manual pushes, merge groups, shallow/ambiguous history and
-`fresh-validation` on the full path; PRs use the cumulative affected range.
+`.github/workflows/ci.yml` starts every supported event with a read-only
+`preflight` job (`Validate Nx affected dependencies`) with no protected
+environment, no secrets, no Nx Cloud token and `NX_NO_CLOUD=true`. It installs
+only pinned tools needed to build the full Nx graph with all language plugins
+enabled (Node/pnpm frozen install, .NET SDK, Go, Python), without .NET restore,
+build/test execution, browser, Functions, Bicep CLI, coverage, pre-commit or
+Java setup.
 
-After only the tools needed to build the Nx project graph are installed,
-`./tools/shims/ci plan` asks Nx itself to produce the affected/full task graph
-without executing tasks (`--graph`, `--skipSync`, `NX_NO_CLOUD=true`). The Nx
-project/target graph is the sole authority on applicability; the command
-never reimplements a changed-file matcher. Its key=value output records
-`has_tasks`, task count, projects, platforms, targets and whether .NET restore,
-Bicep CLI setup or Python coverage setup is needed. Any planning failure is conservative:
-`has_tasks=true` and all tool setup runs so validation can never be skipped by
-a preflight error.
+Its steps run in order:
 
-- `validate` skips NuGet restore when no `platform:dotnet` task is affected,
-  skips Bicep CLI setup when no `platform:bicep` task is planned (Bicep
-  `build`/`lint`/`format:check` run through the unified Nx graph), and skips
-  Python coverage installation when `ci-cli:test:coverage` is not planned.
-  Pre-commit, formatting, conformance, shell/logging, mandatory coverage
-  verification, Sonar and the full `Required` gate run on every active
-  (non-cancelled) run; workflow cancellation yields the native `cancelled`
-  conclusion instead of running reporting/cleanup work except Nx worker cleanup.
-- `web-e2e` disables the .NET graph analyzer (`NX_DOTNET_DISABLE=true`, which
-  is an explicit supported option of `@nx/dotnet`) and skips Playwright
-  browser/dependency setup and E2E execution when no `platform:angular` `e2e`
-  task is planned.
-- `bff-e2e` skips .NET restore and E2E execution when no `platform:dotnet`
-  `e2e` task is planned.
-- Unaffected E2E jobs emit an explicit `not-applicable`/`not-run` report entry
-  with the preflight reason instead of failing or fabricating test counts.
-  The jobs still succeed and register in `Required`; visual comparison is
-  `not-applicable` when no web E2E tasks run.
+1. **Affected dependency contracts** — `./tools/shims/ci test-affected` runs the
+   real Nx contract suite directly and unconditionally (the uncached
+   `ci-cli:test-affected` target is local convenience only). Contract failure
+   fails closed and prevents downstream jobs from starting.
+2. **Resolve CI scope once** — `.github/actions/resolve-ci-scope` resolves the
+   stack-aware immediate/cumulative range, preserving exact candidate head,
+   validation mode/reason and full fallbacks for shallow/ambiguous history,
+   non-PR and manual runs.
+3. **Centralized candidate planning** — `./tools/shims/ci candidate-plan`
+   consumes the resolved scope outputs and plans actual candidate validation
+   and Angular/.NET E2E applicability once from Nx's real task graphs (see
+   below). It writes bounded `GITHUB_OUTPUT` values plus the detailed `ci-plan`
+   JSON artifact (`ci-reports/ci-plan.json`, uploaded as `ci-plan`).
+
+`validate`, `web-e2e` and `bff-e2e` have job-level `needs: [preflight]` and no
+longer re-resolve scope or re-plan tasks; they consume `needs.preflight.outputs`
+and the existing scope inputs of `ci nx-validate`/`nx-affected`. SonarCloud
+analysis depends on both `preflight` and `validate`; the cancellation-aware
+`Required` job runs after and needs all five jobs, evaluates the preflight
+result explicitly and fails closed. A preflight failure blocks downstream
+jobs without starting their runners/toolchains; Required reports the single
+root preflight failure rather than a wall of missing downstream artifacts.
+
+E2E applicability is derived from `nx affected/run-many -t e2e` graphs for
+`tag:platform:angular` and `tag:platform:dotnet`, never from project-name
+prefixes, changed-path matching or arbitrary web project presence:
+
+- Normal CI on `main` (`push` or `workflow_dispatch` targeting
+  `refs/heads/main`) explicitly excludes both complete E2E jobs before runner
+  allocation with `not-applicable-main-policy`/`main-ci-e2e-excluded`;
+  validation, coverage, Sonar and Required still run.
+- PRs and stacked PRs use cumulative affected scope and run only applicable
+  affected E2E suites; merge-group and non-main dispatch keep conservative
+  planning. Full E2E ownership belongs to `nightly-e2e.yml`.
+- An explicitly verified no-task result skips the entire corresponding E2E job
+  before checkout, toolchain, browser, Functions or CLI setup. Unknown,
+  missing, malformed or conservative planning output fails closed or runs the
+  relevant E2E job conservatively (`has_web_e2e`/`has_bff_e2e=true`) and is
+  never interpreted as no tasks. Main policy skips E2E even if validation
+  planning falls back conservatively.
+- `Required` accepts a skipped E2E job only when the preflight job succeeded,
+  the exact candidate/output metadata matches and the explicit verified
+  not-applicable status/reason is present; unexpected skips, missing outputs,
+  invalid data or a failed/cancelled preflight remain blocking. Required
+  aggregation synthesizes a minimal structured `not-applicable` producer
+  record from the preflight plan/aggregate instead of relying on an artifact
+  from a job that never started.
+- `web-e2e` keeps `NX_DOTNET_DISABLE=true`; when it runs, Playwright and CLI
+  setup execute only inside the already-scheduled affected/required job.
 
 ## Centralized candidate planning
 
-`./tools/shims/ci candidate-plan` resolves the stack-aware candidate scope and
-plans actual candidate validation/E2E applicability once from Nx's real task
-graphs. It preserves the immediate/cumulative bases, exact head, scope and
+`./tools/shims/ci candidate-plan` resolves the stack-aware candidate scope
+(when invoked locally) or consumes the pre-resolved scope outputs from the
+separate scope step, then plans actual candidate validation/E2E applicability
+once from Nx's real task graphs. It preserves the immediate/cumulative bases, exact head, scope and
 validation mode/reason, and does not use synthetic contract scenarios for
 scheduling. The command emits bounded `key=value` GitHub Actions outputs and,
 with `--plan-file`, writes the detailed schema-v1 JSON plan artifact.
