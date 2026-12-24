@@ -17,7 +17,7 @@
     aria-label="Close screenshot viewer"
     (click)="closeViewer()"
   ></button>
-  <div class="lightbox-content" [class.lightbox-content--actual]="actualSize()">
+  <div #viewerContent class="lightbox-content" [class.lightbox-content--actual]="actualSize()">
     <header class="lightbox-header">
       <span class="viewer-title">
         {{ imageCaption(current, current.status) }}
@@ -130,10 +130,26 @@
         Showing {{ blinkShowCurrent() ? 'current' : 'baseline' }} frame.
       </output>
     }
+    @if (effectiveViewerMode(current) === 'overlay') {
+      <div class="overlay-control-strip" data-testid="overlay-controls">
+        <label class="overlay-slider">
+          <span>Overlay reveal</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            [value]="overlayPosition()"
+            aria-label="Overlay reveal position"
+            (input)="setOverlayPosition($any($event.target).value)"
+          />
+        </label>
+      </div>
+    }
 
     <div
       class="viewer-stage"
-      [class.viewer-stage--zoomed]="zoom() > 1 || actualSize()"
+      [class.viewer-stage--zoomed]="zoom() > 1"
+      [class.viewer-stage--actual]="actualSize()"
       (pointerdown)="startPan($event)"
       (pointermove)="movePan($event)"
       (pointerup)="endPan($event)"
@@ -179,7 +195,7 @@
           </div>
         }
         @case ('overlay') {
-          <div class="overlay-stage">
+          <div class="overlay-stage" [class.overlay-stage--actual]="actualSize()">
             <div class="overlay-layer">
               @if (current.images.previous && !isImageFailed(current, 'previous')) {
                 <img
@@ -212,17 +228,6 @@
                 <p class="image-fallback">Current image unavailable</p>
               }
             </div>
-            <label class="overlay-slider">
-              <span>Overlay reveal</span>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                [value]="overlayPosition()"
-                aria-label="Overlay reveal position"
-                (input)="setOverlayPosition($any($event.target).value)"
-              />
-            </label>
           </div>
         }
         @case ('diff') {

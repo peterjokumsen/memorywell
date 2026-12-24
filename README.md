@@ -1,7 +1,14 @@
 # MemoryWell
 
+[![CI](https://github.com/peterjokumsen/memorywell/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/memorywell/actions/workflows/ci.yml)
+[![Nightly E2E](https://github.com/peterjokumsen/memorywell/actions/workflows/nightly-e2e.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/memorywell/actions/workflows/nightly-e2e.yml)
+[![Release](https://github.com/peterjokumsen/memorywell/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/peterjokumsen/memorywell/actions/workflows/release.yml)
+
 MemoryWell is a family chronicle for preserving text, photos, and voice notes
 for children to revisit later.
+
+Browse [Screenshot reports](https://peterjokumsen.github.io/memorywell/) for the
+latest nightly visual regression report and recent pull request reports.
 
 ## Documentation
 

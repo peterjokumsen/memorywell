@@ -376,9 +376,20 @@ Gallery behavior:
   side-by-side, draggable overlay slider, pixel-diff, blink, current-only and
   baseline-only modes. Modes that need missing assets are disabled with a
   visible explanation; dimension changes show the previous/current sizes and
-  are never stretched. Fit-to-screen, actual-size, synchronized zoom/pan
-  (mouse/pointer/touch), full-screen when supported, and download links for
-  available images work on long full-page captures.
+  are never stretched. Fit-to-screen, actual-size (scrolling tall and wide
+  captures), synchronized zoom/pan (mouse/pointer/touch), full-screen and
+  download links for available images work on long full-page captures. The
+  single labelled 0–100 overlay reveal slider lives in a non-scrolling control
+  strip above the independently scrolling image stage, so it stays visible on
+  desktop, short/narrow mobile viewports and full-screen; dragging or touching
+  it never starts image pan, navigation or dialog dismissal.
+- `apps/screenshot-report/e2e/comparison-viewer.spec.mts` (the inferred
+  `screenshot-report:e2e` Playwright target, run by affected PR web E2E and the
+  nightly full Angular E2E suite) uses synthetic tall/wide screenshots to verify
+  the pinned slider across stage scroll positions, zoom, actual size, narrow and
+  short viewports, keyboard focus/range input, pointer and touch dragging,
+  light/dark contrast and full-screen, plus a non-overlay mode without a reveal
+  slider.
 - Previous/Next navigate within the current filtered order; ArrowLeft/ArrowRight
   and Escape are handled without hijacking slider/input keys, Tab stays in the
   dialog, and focus returns to the trigger on close. Broken/missing images show
