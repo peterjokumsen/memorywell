@@ -406,43 +406,79 @@ func buildStatusReport(ctx context.Context, state ownerState, opts Options) (Sta
 		OwnerStatus:    "absent",
 		Status:         "unconfigured",
 	}
-	if state.owner != nil {
-		report.OwnerStatus = state.owner.Status
-		report.IdentityProvider = state.owner.IdentityProvider
-		report.UserID = state.owner.UserID
-		report.HouseholdID = state.owner.HouseholdID
-		report.ClaimMode = state.owner.ClaimMode
-		report.ClaimStartedAt = state.owner.ClaimStartedAt
-		report.CanInitializeHousehold = state.owner.Status == StatusPending && len(state.households) == 0
-		if state.owner.Status == StatusInitializing {
-			active, _, known := initializationActivity(opts, state.owner)
-			report.InitializationActive = known && active
-		}
+	fillOwnerStatus(&report, state, opts)
+	contributors, err := loadOwnerContributors(ctx, state, opts)
+	if err != nil {
+		return report, err
 	}
-	contributors := state.contributors
-	if state.owner != nil && state.owner.HouseholdID != "" && contributors[state.owner.HouseholdID] == nil {
-		loaded, err := opts.Store.ListContributors(ctx, state.owner.HouseholdID)
-		if err != nil {
-			return report, err
-		}
-		contributors = map[string][]map[string]any{state.owner.HouseholdID: loaded}
+	matchingOwners := countOwnerMemberships(&report, state, contributors)
+	classifyStatus(&report, state, matchingOwners, opts)
+	return report, nil
+}
+
+func fillOwnerStatus(report *StatusReport, state ownerState, opts Options) {
+	if state.owner == nil {
+		return
 	}
+	report.OwnerStatus = state.owner.Status
+	report.IdentityProvider = state.owner.IdentityProvider
+	report.UserID = state.owner.UserID
+	report.HouseholdID = state.owner.HouseholdID
+	report.ClaimMode = state.owner.ClaimMode
+	report.ClaimStartedAt = state.owner.ClaimStartedAt
+	report.CanInitializeHousehold = state.owner.Status == StatusPending && len(state.households) == 0
+	if state.owner.Status != StatusInitializing {
+		return
+	}
+	active, _, known := initializationActivity(opts, state.owner)
+	report.InitializationActive = known && active
+}
+
+func loadOwnerContributors(
+	ctx context.Context,
+	state ownerState,
+	opts Options,
+) (map[string][]map[string]any, error) {
+	if state.owner == nil ||
+		state.owner.HouseholdID == "" ||
+		state.contributors[state.owner.HouseholdID] != nil {
+		return state.contributors, nil
+	}
+	loaded, err := opts.Store.ListContributors(ctx, state.owner.HouseholdID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string][]map[string]any{state.owner.HouseholdID: loaded}, nil
+}
+
+func countOwnerMemberships(
+	report *StatusReport,
+	state ownerState,
+	contributors map[string][]map[string]any,
+) int {
 	matchingOwners := 0
 	for householdID, docs := range contributors {
 		for _, doc := range docs {
-			if !isActiveContributor(doc) || !isOwnerRole(doc) {
+			if !isActiveOwner(doc) {
 				continue
 			}
 			report.ActiveOwnerMemberships++
-			if state.owner != nil &&
-				state.owner.HouseholdID == householdID &&
-				contributorMatchesIdentity(doc, state.owner.IdentityProvider, state.owner.UserID) {
+			if matchesOwnerHousehold(state, householdID, doc) {
 				matchingOwners++
 			}
 		}
 	}
-	classifyStatus(&report, state, matchingOwners, opts)
-	return report, nil
+	return matchingOwners
+}
+
+func isActiveOwner(doc map[string]any) bool {
+	return isActiveContributor(doc) && isOwnerRole(doc)
+}
+
+func matchesOwnerHousehold(state ownerState, householdID string, doc map[string]any) bool {
+	return state.owner != nil &&
+		state.owner.HouseholdID == householdID &&
+		contributorMatchesIdentity(doc, state.owner.IdentityProvider, state.owner.UserID)
 }
 
 func classifyStatus(report *StatusReport, state ownerState, matchingOwners int, opts Options) {
@@ -454,8 +490,7 @@ func classifyStatus(report *StatusReport, state ownerState, matchingOwners int, 
 
 func resolveOwnerStatus(
 	state ownerState,
-	matchingOwners int,
-	activeOwners int,
+	matchingOwners, activeOwners int,
 	opts Options,
 ) (string, string) {
 	if state.owner == nil {
@@ -630,8 +665,7 @@ func buildOwnerContributor(
 	householdID string,
 	existing map[string]any,
 	id identity,
-	preferredContributorID string,
-	now string,
+	preferredContributorID, now string,
 ) (map[string]any, string) {
 	if existing != nil {
 		updated := cloneMap(existing)
@@ -693,8 +727,7 @@ func buildMembershipPlan(
 	opts Options,
 	contributors []map[string]any,
 	id identity,
-	targetHousehold string,
-	preferredContributorID string,
+	targetHousehold, preferredContributorID string,
 ) (membershipPlan, bool) {
 	if err := ensureNoConflictingOwner(opts, contributors, id); err != nil {
 		return membershipPlan{}, false
@@ -781,10 +814,7 @@ type ownerReservation struct {
 func newReservationRecord(
 	existing *Record,
 	id identity,
-	householdID string,
-	contributorID string,
-	claimMode string,
-	now string,
+	householdID, contributorID, claimMode, now string,
 ) Record {
 	if existing == nil {
 		return Record{
@@ -959,8 +989,7 @@ func validateMembershipAfterWrite(
 	ctx context.Context,
 	opts Options,
 	id identity,
-	targetHousehold string,
-	contributorID string,
+	targetHousehold, contributorID string,
 ) error {
 	contributors, err := opts.Store.ListContributors(ctx, targetHousehold)
 	if err != nil {
@@ -1131,15 +1160,19 @@ func repairWithoutRecord(ctx context.Context, opts Options, id identity, househo
 	if !plan.needsWrite {
 		return createClaimedRecordForExistingOwner(ctx, opts, id, householdID, plan.contributorID)
 	}
-	return reserveAndRecover(ctx, opts, id, householdID, nil, "", plan, claimModeRepair)
+	return reserveAndRecover(ctx, opts, recoveryRequest{
+		id:              id,
+		targetHousehold: householdID,
+		plan:            plan,
+		claimMode:       claimModeRepair,
+	})
 }
 
 func createClaimedRecordForExistingOwner(
 	ctx context.Context,
 	opts Options,
 	id identity,
-	householdID string,
-	contributorID string,
+	householdID, contributorID string,
 ) int {
 	if dryRun(opts) {
 		fmt.Fprintf(opts.Out, "[dry-run] Would create claimed owner record for household %s contributor %s.\n", householdID, contributorID)
@@ -1167,40 +1200,47 @@ func createClaimedRecordForExistingOwner(
 	return reportRepairSuccess(opts, "Linked owner bootstrap to existing Owner membership "+contributorID+" in household "+householdID+".")
 }
 
-func reserveAndRecover(
-	ctx context.Context,
-	opts Options,
-	id identity,
-	targetHousehold string,
-	existing *Record,
-	existingVersion string,
-	plan membershipPlan,
-	claimMode string,
-) int {
+type recoveryRequest struct {
+	id              identity
+	targetHousehold string
+	existing        *Record
+	existingVersion string
+	plan            membershipPlan
+	claimMode       string
+}
+
+func reserveAndRecover(ctx context.Context, opts Options, request recoveryRequest) int {
 	if dryRun(opts) {
-		printDryRunPlan(opts, targetHousehold, plan, existing != nil)
+		printDryRunPlan(opts, request.targetHousehold, request.plan, request.existing != nil)
 		return 0
 	}
-	action := "restore Owner membership for household " + targetHousehold
-	if existing != nil {
-		action = "reserve and apply guarded owner recovery for household " + targetHousehold
+	action := "restore Owner membership for household " + request.targetHousehold
+	if request.existing != nil {
+		action = "reserve and apply guarded owner recovery for household " + request.targetHousehold
 	}
 	if !requireYesForMutation(opts, action) {
 		return 1
 	}
 	now := timestamp(opts)
-	record := newReservationRecord(existing, id, targetHousehold, plan.contributorID, claimMode, now)
-	reservation, err := reserveOwner(ctx, opts, existing, existingVersion, record)
+	record := newReservationRecord(
+		request.existing,
+		request.id,
+		request.targetHousehold,
+		request.plan.contributorID,
+		request.claimMode,
+		now,
+	)
+	reservation, err := reserveOwner(ctx, opts, request.existing, request.existingVersion, record)
 	if err != nil {
 		return reportRepairError(opts, "reserve owner recovery", err)
 	}
-	if err := applyFreshReservation(ctx, opts, id, targetHousehold, reservation); err != nil {
+	if err := applyFreshReservation(ctx, opts, request.id, request.targetHousehold, reservation); err != nil {
 		return reportRepairError(opts, "apply owner recovery", err)
 	}
-	if existing == nil {
-		return reportRepairSuccess(opts, "Restored Owner membership "+plan.contributorID+" and recorded owner bootstrap for household "+targetHousehold+".")
+	if request.existing == nil {
+		return reportRepairSuccess(opts, "Restored Owner membership "+request.plan.contributorID+" and recorded owner bootstrap for household "+request.targetHousehold+".")
 	}
-	return reportRepairSuccess(opts, "Restored Owner membership for household "+targetHousehold+" and updated owner bootstrap.")
+	return reportRepairSuccess(opts, "Restored Owner membership for household "+request.targetHousehold+" and updated owner bootstrap.")
 }
 
 func printDryRunPlan(opts Options, targetHousehold string, plan membershipPlan, reselect bool) {
@@ -1268,15 +1308,21 @@ func repairPendingRecord(ctx context.Context, opts Options, id identity, househo
 	if !plan.needsWrite {
 		return updateExistingRecordToClaimed(ctx, opts, id, householdID, plan.contributorID, &record, state.ownerVersion)
 	}
-	return reserveAndRecover(ctx, opts, id, householdID, &record, state.ownerVersion, plan, claimModeRepair)
+	return reserveAndRecover(ctx, opts, recoveryRequest{
+		id:              id,
+		targetHousehold: householdID,
+		existing:        &record,
+		existingVersion: state.ownerVersion,
+		plan:            plan,
+		claimMode:       claimModeRepair,
+	})
 }
 
 func updateExistingRecordToClaimed(
 	ctx context.Context,
 	opts Options,
 	id identity,
-	targetHousehold string,
-	contributorID string,
+	targetHousehold, contributorID string,
 	record *Record,
 	version string,
 ) int {
@@ -1371,7 +1417,14 @@ func repairClaimedRecord(ctx context.Context, opts Options, id identity, househo
 	if !plan.needsWrite {
 		return updateExistingRecordToClaimed(ctx, opts, id, targetHousehold, plan.contributorID, &record, state.ownerVersion)
 	}
-	return reserveAndRecover(ctx, opts, id, targetHousehold, &record, state.ownerVersion, plan, claimModeRepair)
+	return reserveAndRecover(ctx, opts, recoveryRequest{
+		id:              id,
+		targetHousehold: targetHousehold,
+		existing:        &record,
+		existingVersion: state.ownerVersion,
+		plan:            plan,
+		claimMode:       claimModeRepair,
+	})
 }
 
 func validateClaimedRepair(opts Options, record Record, householdID string, identityChanged bool) bool {

@@ -3,10 +3,12 @@ package cli
 import (
 	"bytes"
 	"context"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/check"
@@ -863,5 +865,109 @@ func TestProvisionClearCacheBehaviourInDryRun(t *testing.T) {
 	}
 	if _, err := os.Stat(cachePath); err != nil {
 		t.Fatalf("dry-run clear-cache removed cache file: %v", err)
+	}
+}
+
+func TestOwnerCommandHelpers(t *testing.T) {
+	rc, _, _ := newRunContext(t)
+	repairSet := flag.NewFlagSet("owner repair", flag.ContinueOnError)
+	flags, ok := defineOwnerFlags("repair", repairSet)
+	if !ok {
+		t.Fatal("repair flags were not defined")
+	}
+	if err := repairSet.Parse([]string{
+		"--dry-run", "--yes", "--replace", "--identity-provider", "aad",
+		"--user-id", "owner-1", "--household", "h1", "--stale-after", "30s",
+	}); err != nil {
+		t.Fatalf("parse repair flags: %v", err)
+	}
+	opts := buildOwnerOptions(rc, "repair", flags, nil)
+	if opts.Command != "repair" || !opts.Yes || !opts.Replace ||
+		opts.IdentityProvider != "aad" || opts.UserID != "owner-1" ||
+		opts.HouseholdID != "h1" || opts.StaleAfter != 30*time.Second {
+		t.Fatalf("mapped repair options = %+v", opts)
+	}
+	if !hasOwnerIdentity("repair", flags) || !hasOwnerIdentity("status", ownerFlags{}) {
+		t.Fatal("expected owner identities to validate")
+	}
+	if hasOwnerIdentity("bootstrap", ownerFlags{}) {
+		t.Fatal("bootstrap without identity should not validate")
+	}
+
+	statusSet := flag.NewFlagSet("owner status", flag.ContinueOnError)
+	statusFlags, ok := defineOwnerFlags("status", statusSet)
+	if !ok {
+		t.Fatal("status flags were not defined")
+	}
+	if err := statusSet.Parse([]string{"--json"}); err != nil {
+		t.Fatalf("parse status flags: %v", err)
+	}
+	if !buildOwnerOptions(rc, "status", statusFlags, nil).JSON {
+		t.Fatal("status --json was not mapped")
+	}
+
+	allValues := ownerFlags{
+		dryRun:      boolPointer(true),
+		yes:         boolPointer(true),
+		replace:     boolPointer(true),
+		jsonOut:     boolPointer(true),
+		provider:    stringPointer("aad"),
+		userID:      stringPointer("owner-1"),
+		householdID: stringPointer("h1"),
+		staleAfter:  durationPointer(45 * time.Second),
+	}
+	full := buildOwnerOptions(rc, "repair", allValues, nil)
+	if full.IdentityProvider != "aad" || full.UserID != "owner-1" || full.HouseholdID != "h1" ||
+		!full.Replace || !full.JSON || full.StaleAfter != 45*time.Second {
+		t.Fatalf("full owner options = %+v", full)
+	}
+	if _, ok := defineOwnerFlags("unknown", flag.NewFlagSet("owner unknown", flag.ContinueOnError)); ok {
+		t.Fatal("unknown owner subcommand should not define flags")
+	}
+}
+
+func boolPointer(value bool) *bool       { return &value }
+func stringPointer(value string) *string { return &value }
+func durationPointer(value time.Duration) *time.Duration {
+	return &value
+}
+
+func TestOwnerCommandRuntimeValidation(t *testing.T) {
+	ctx := context.Background()
+	rc, _, stderr := newRunContext(t)
+	if code := Run(ctx, rc, []string{"owner", "status", "extra"}); code != 2 ||
+		!strings.Contains(stderr.String(), "Unexpected argument") {
+		t.Fatalf("positional error code=%d stderr=%s", code, stderr.String())
+	}
+
+	rc, _, stderr = newRunContext(t)
+	rc.Config.BaseName = ""
+	if code := Run(ctx, rc, []string{"owner", "status"}); code != 1 ||
+		!strings.Contains(stderr.String(), "BASE_NAME is not set") {
+		t.Fatalf("invalid base name code=%d stderr=%s", code, stderr.String())
+	}
+
+	rc, _, stderr = newRunContext(t)
+	rc.Config.CosmosEndpoint = ""
+	if code := Run(ctx, rc, []string{"owner", "status", "--dry-run", "--yes"}); code != 1 ||
+		!strings.Contains(stderr.String(), "Cosmos endpoint is not configured") {
+		t.Fatalf("unconfigured status code=%d stderr=%s", code, stderr.String())
+	}
+
+	rc, _, stderr = newRunContext(t)
+	rc.Config.CosmosEndpoint = ""
+	if code := Run(ctx, rc, []string{
+		"owner", "bootstrap", "--identity-provider", "aad", "--user-id", "owner-1", "--yes",
+	}); code != 1 || !strings.Contains(stderr.String(), "Cosmos endpoint is not configured") {
+		t.Fatalf("unconfigured bootstrap code=%d stderr=%s", code, stderr.String())
+	}
+
+	rc, _, stderr = newRunContext(t)
+	rc.Config.CosmosEndpoint = ""
+	runner := newOwnerProvisionRunner(rc)
+	logger := log.New(log.Options{Out: stderr, Data: &bytes.Buffer{}, Format: log.FormatLocal})
+	if code := runner(ctx, rc.Config, logger, "aad", "owner-1"); code != 1 ||
+		!strings.Contains(stderr.String(), "Cosmos endpoint is not configured") {
+		t.Fatalf("provision runner code=%d stderr=%s", code, stderr.String())
 	}
 }

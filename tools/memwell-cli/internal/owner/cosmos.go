@@ -274,8 +274,7 @@ func (s *CosmosStore) ListContributors(ctx context.Context, householdID string) 
 // GetContributorVersioned reads one contributor document with its ETag.
 func (s *CosmosStore) GetContributorVersioned(
 	ctx context.Context,
-	householdID string,
-	contributorID string,
+	householdID, contributorID string,
 ) (*StoredDocument, error) {
 	container, err := s.getContainer(ContainerContributors)
 	if err != nil {
@@ -368,9 +367,7 @@ func (s *CosmosStore) ReplaceContributor(
 // DeleteContributor removes a contributor only when its version matches.
 func (s *CosmosStore) DeleteContributor(
 	ctx context.Context,
-	householdID string,
-	contributorID string,
-	expectedVersion string,
+	householdID, contributorID, expectedVersion string,
 ) (bool, error) {
 	if strings.TrimSpace(expectedVersion) == "" {
 		return false, nil

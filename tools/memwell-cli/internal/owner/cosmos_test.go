@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -428,5 +430,63 @@ func TestCosmosStoreFactoryErrorsAndPagerAdapter(t *testing.T) {
 	}
 	if pager.More() {
 		t.Fatal("expected exhausted pager")
+	}
+}
+
+func TestCosmosStoreFactoryAndErrorBranches(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewCosmosStore("https://example.documents.azure.com:443/", "db")
+	if err != nil {
+		t.Fatalf("NewCosmosStore: %v", err)
+	}
+	if _, err := store.sdkContainer(ContainerInstance); err != nil {
+		t.Fatalf("sdkContainer: %v", err)
+	}
+	store.Close()
+	var nilStore *CosmosStore
+	nilStore.Close()
+	(&CosmosStore{}).Close()
+
+	bad := storeWithContainer(func(string) (cosmosContainer, error) {
+		return nil, errors.New("factory error")
+	})
+	calls := []struct {
+		name string
+		run  func() error
+	}{
+		{"get owner", func() error { _, err := bad.GetOwnerVersioned(ctx); return err }},
+		{"create owner", func() error { _, err := bad.CreateOwner(ctx, Record{}); return err }},
+		{"replace owner", func() error { _, err := bad.ReplaceOwner(ctx, Record{}, "v"); return err }},
+		{"delete owner", func() error { _, err := bad.DeleteOwner(ctx, "v"); return err }},
+		{"list households", func() error { _, err := bad.ListHouseholds(ctx); return err }},
+		{"list contributors", func() error { _, err := bad.ListContributors(ctx, "h1"); return err }},
+		{"get contributor", func() error { _, err := bad.GetContributorVersioned(ctx, "h1", "c1"); return err }},
+		{"create contributor", func() error { _, err := bad.CreateContributor(ctx, "h1", map[string]any{"id": "c1"}); return err }},
+		{"replace contributor", func() error {
+			_, err := bad.ReplaceContributor(ctx, "h1", map[string]any{"id": "c1"}, "v")
+			return err
+		}},
+		{"delete contributor", func() error { _, err := bad.DeleteContributor(ctx, "h1", "c1", "v"); return err }},
+	}
+	for _, call := range calls {
+		if err := call.run(); err == nil || !strings.Contains(err.Error(), "factory error") {
+			t.Fatalf("%s err = %v", call.name, err)
+		}
+	}
+
+	valid := storeWithFakeContainer(t, &fakeContainer{
+		createItem: func(context.Context, azcosmos.PartitionKey, []byte, *azcosmos.ItemOptions) (azcosmos.ItemResponse, error) {
+			return itemResponse("", "etag"), nil
+		},
+		replaceItem: func(context.Context, azcosmos.PartitionKey, string, []byte, *azcosmos.ItemOptions) (azcosmos.ItemResponse, error) {
+			return itemResponse("", "etag"), nil
+		},
+	})
+	invalid := map[string]any{"id": "c1", "bad": math.Inf(1)}
+	if _, err := valid.CreateContributor(ctx, "h1", invalid); err == nil {
+		t.Fatal("expected contributor encode error")
+	}
+	if _, err := valid.ReplaceContributor(ctx, "h1", invalid, "etag"); err == nil {
+		t.Fatal("expected contributor replace encode error")
 	}
 }
