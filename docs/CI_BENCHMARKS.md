@@ -132,6 +132,29 @@ measured-default decision with the noted comparison limits, not a claim of
 isolated speedup over run `51550465781`. Final candidate Required/Sonar
 evidence and any remaining blockers are tracked on #407.
 
+### Post-merge warm-cache finding and fix (2026-12-24)
+
+Post-merge main push run `51574806650` saved `nx-cache-Linux-51574806650-1`
+(146.47 MiB), but follow-up main `workflow_dispatch` run `51576710019`
+restored that archive successfully and still reported **0 local/remote hits,
+66 misses** (226.459 s Nx wall, 69 tasks; no measured warm benefit vs the
+244.719 s cold main invocation). Comparing both `ci-report-validate`
+artifacts showed **0 task hash differences** across all 69 tasks.
+
+Root cause: Nx 24 `DbCache` stores task outputs under `.nx/cache` but indexes
+them in a SQLite `cache_outputs` DB under the workspace-data directory
+(`.nx/workspace-data/<db>-v6.db`). Restoring only `.nx/cache` to a fresh
+runner leaves an empty index, so Nx re-runs every task. The same-run local
+warm benchmark passed because it reused the same workspace-data DB.
+
+Fix (branch `fix/407-nx-cache-index-db`): pin
+`NX_WORKSPACE_DATA_DIRECTORY=.nx/workspace-data`, persist/restore only
+`.nx/cache` plus `.nx/workspace-data/*.db*` (cache index DB/journal files),
+and add a fresh-runner regression test that proves outputs-only restore
+misses while outputs-plus-DB restore returns `local-cache-hit`. Live warm
+cache-hit re-verification and measured savings remain pending until this fix
+merges to main; do not claim warm-cache improvement from prior runs.
+
 ## Native implementation measurements
 
 ### Local Nx parallelism check

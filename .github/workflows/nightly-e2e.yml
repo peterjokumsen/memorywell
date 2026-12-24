@@ -27,6 +27,8 @@ env:
   # Keep the pnpm store at a stable path shared by setup-native-toolchain.
   pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
   NX_CACHE_DIRECTORY: .nx/cache
+  # Keep the Nx cache index SQLite DB at a stable cacheable workspace path.
+  NX_WORKSPACE_DATA_DIRECTORY: .nx/workspace-data
 
 defaults:
   run:
