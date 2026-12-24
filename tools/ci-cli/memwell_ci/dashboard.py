@@ -1299,6 +1299,37 @@ def _sonar_scanner_lines(scanner: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _sonar_phase_timing_lines(sonar: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    phase_timings = _dict(sonar.get("phaseTimings"))
+    if phase_timings:
+        phases = [item for item in _list(phase_timings.get("phases")) if isinstance(item, dict)]
+        parts = [
+            f"{_md(item.get('id'))} {_fmt_duration(item.get('durationSeconds'))}"
+            for item in phases[:20]
+        ]
+        total = phase_timings.get("totalSeconds")
+        if total is not None:
+            parts.append(f"total {_fmt_duration(total)}")
+        if parts:
+            suffix = ""
+            if phase_timings.get("status") != "available" and phase_timings.get("reason"):
+                suffix = f" · incomplete: {_md(phase_timings.get('reason'))}"
+            lines.append(f"  - Phase timings (measured): {' · '.join(parts)}{suffix}")
+        elif phase_timings.get("reason"):
+            lines.append(f"  - Phase timings: unavailable — {_md(phase_timings.get('reason'))}")
+    verifier = _dict(sonar.get("verifierTimings"))
+    if verifier and any(verifier.get(key) is not None for key in verifier):
+        lines.append(
+            "  - Verify timing (measured): "
+            f"CE wait {_fmt_duration(verifier.get('ceTaskWaitSeconds'))} · "
+            f"polls {_fmt_int(verifier.get('pollCount'))} · "
+            f"gate query {_fmt_duration(verifier.get('gateQuerySeconds'))} · "
+            f"verifier total {_fmt_duration(verifier.get('totalSeconds'))}"
+        )
+    return lines
+
+
 def _sonar_section_lines(report: dict[str, Any], evidence: dict[str, Any]) -> list[str]:
     sonar = _dict(evidence.get("sonar"))
     if not sonar:
@@ -1313,6 +1344,7 @@ def _sonar_section_lines(report: dict[str, Any], evidence: dict[str, Any]) -> li
     scanner = _dict(sonar.get("scanner"))
     if scanner:
         lines.extend(_sonar_scanner_lines(scanner))
+    lines.extend(_sonar_phase_timing_lines(sonar))
     conditions = [item for item in _list(sonar.get("conditions")) if isinstance(item, dict)]
     if conditions:
         rows = _sonar_condition_rows(conditions)

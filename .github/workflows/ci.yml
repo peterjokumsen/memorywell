@@ -997,6 +997,12 @@ jobs:
     permissions:
       id-token: write
       contents: read
+    env:
+      # Optional timing file written before toolchain setup; the report
+      # collector turns bounded phase markers into structured evidence.
+      # Optional timing file written before toolchain setup; the report
+      # collector turns bounded phase markers into structured evidence.
+      SONAR_TIMING_START_FILE: .sonarqube-timing-start
 
     steps:
       - name: Check out repo
@@ -1004,6 +1010,12 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
+
+      - name: Record Sonar preparation start
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$SONAR_TIMING_START_FILE")"
+          date +%s%3N > "$SONAR_TIMING_START_FILE"
 
       - name: Set up native SonarCloud toolchain
         uses: ./.github/actions/setup-native-toolchain
@@ -1050,6 +1062,13 @@ jobs:
       - name: Echo coverage report locations
         run: |
           set -euo pipefail
+          if [[ -n "${SONAR_TIMING_START_FILE:-}" && -f "$SONAR_TIMING_START_FILE" ]]; then
+            prepare_start_ms="$(cat "$SONAR_TIMING_START_FILE")"
+            prepare_now_ms="$(date +%s%3N)"
+            if [[ "$prepare_start_ms" =~ ^[0-9]+$ ]] && (( prepare_now_ms >= prepare_start_ms )); then
+              echo "SONAR_PREPARE_MS=$(( prepare_now_ms - prepare_start_ms ))" >> "$GITHUB_ENV"
+            fi
+          fi
           echo "Coverage reports found:"
           find . -type f \( -name 'coverage.cobertura.xml' -o -name 'lcov.info' -o -name 'coverage.xml' -o -name 'coverage.out' \) -print | sort
 
@@ -1065,6 +1084,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          phase_start_ms="$(date +%s%3N)"
+          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_SCANNER_INSTALL_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
           version="$(tr -d '[:space:]' < .github/toolchains/sonarscanner-version)"
           installed="$(dotnet tool list --global | awk '$1 == "dotnet-sonarscanner" { print $2 }')"
           if [[ "$installed" != "$version" ]]; then
@@ -1093,6 +1114,8 @@ jobs:
           METADATA_FILE: ${{ github.workspace }}/.sonarqube/report-task.txt
         run: |
           set -euo pipefail
+          phase_start_ms="$(date +%s%3N)"
+          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_BEGIN_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
           export PATH="$HOME/.dotnet/tools:$PATH"
           mkdir -p "$(dirname "$METADATA_FILE")"
           BEGIN_ARGS=(
@@ -1152,7 +1175,11 @@ jobs:
       # uninstrumented cached build or partial scanner run.
       - name: Build .NET solution
         id: sonar-build
-        run: dotnet build MemoryWell.slnx --no-restore
+        run: |
+          set -euo pipefail
+          phase_start_ms="$(date +%s%3N)"
+          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_BUILD_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
+          dotnet build MemoryWell.slnx --no-restore
 
       - name: End SonarCloud analysis
         id: sonar-end
@@ -1160,6 +1187,8 @@ jobs:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
         run: |
           set -euo pipefail
+          phase_start_ms="$(date +%s%3N)"
+          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_END_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
           export PATH="$HOME/.dotnet/tools:$PATH"
           # Only token/auth may be passed to end; metadata path set during
           # begin is persisted on disk and reused in the end phase.
@@ -1171,6 +1200,8 @@ jobs:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
         run: |
           set -euo pipefail
+          phase_start_ms="$(date +%s%3N)"
+          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_VERIFY_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
           ./tools/shims/ci_verify-sonar-gate \
             --metadata .sonarqube/report-task.txt \
             --timeout 600 \
@@ -1214,8 +1245,17 @@ jobs:
           JOB_STATUS: ${{ job.status }}
         run: |
           set -euo pipefail
+          total_ms=""
+          if [[ -n "${SONAR_TIMING_START_FILE:-}" && -f "$SONAR_TIMING_START_FILE" ]]; then
+            total_start_ms="$(cat "$SONAR_TIMING_START_FILE")"
+            total_now_ms="$(date +%s%3N)"
+            if [[ "$total_start_ms" =~ ^[0-9]+$ ]] && (( total_now_ms >= total_start_ms )); then
+              total_ms="$(( total_now_ms - total_start_ms ))"
+              echo "SONAR_TOTAL_MS=${total_ms}"
+            fi
+          fi
           mkdir -p "$CI_REPORT_DIR"
-          ./tools/shims/ci report collect sonar \
+          SONAR_TOTAL_MS="${total_ms}" ./tools/shims/ci report collect sonar \
             --report-dir "$CI_REPORT_DIR" \
             --output "$CI_REPORT_DIR/sonar.json"
 

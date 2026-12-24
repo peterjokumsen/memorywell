@@ -82,10 +82,13 @@ def _wait_for_analysis_id(
     http_get: Callable[[str, str], dict[str, Any]],
     sleep: Callable[[float], None],
     clock: Callable[[], float],
+    timings: dict[str, Any] | None = None,
 ) -> str:
     deadline = clock() + timeout_seconds
     while True:
         task_json = http_get(f"{server_url}/api/ce/task?id={ce_task_id}", token)
+        if timings is not None:
+            timings["pollCount"] = int(timings.get("pollCount") or 0) + 1
         task = task_json.get("task") if isinstance(task_json.get("task"), dict) else {}
         if _task_status(task, ce_task_id) == "SUCCESS":
             return str(task.get("analysisId") or "")
@@ -94,6 +97,10 @@ def _wait_for_analysis_id(
                 f"Timed out waiting for SonarCloud task {ce_task_id} (timeout {timeout_seconds}s)."
             )
         sleep(poll_seconds)
+
+
+def _elapsed_seconds(started: float, clock: Callable[[], float]) -> float:
+    return round(max(0.0, clock() - started), 3)
 
 
 def _gate_conditions(project_status: dict[str, Any]) -> list[Any]:
@@ -134,6 +141,13 @@ def verify_sonar_gate(
     clock: Callable[[], float] = time.monotonic,
     report_path: Path | None = None,
 ) -> str:
+    started = clock()
+    timings: dict[str, Any] = {
+        "ceTaskWaitSeconds": None,
+        "pollCount": 0,
+        "gateQuerySeconds": None,
+        "totalSeconds": None,
+    }
     payload: dict[str, Any] = {
         "schemaVersion": 1,
         "status": "failure",
@@ -143,6 +157,7 @@ def verify_sonar_gate(
         "gateStatus": "unknown",
         "conditions": [],
         "error": None,
+        "timings": timings,
     }
     try:
         if not token:
@@ -150,22 +165,29 @@ def verify_sonar_gate(
         project_key, server_url, ce_task_id = parse_metadata(metadata_path)
         payload["projectKey"] = project_key
         payload["ceTaskId"] = ce_task_id
-        analysis_id = _wait_for_analysis_id(
-            server_url,
-            ce_task_id,
-            token,
-            timeout_seconds,
-            poll_seconds,
-            http_get,
-            sleep,
-            clock,
-        )
+        wait_started = clock()
+        try:
+            analysis_id = _wait_for_analysis_id(
+                server_url,
+                ce_task_id,
+                token,
+                timeout_seconds,
+                poll_seconds,
+                http_get,
+                sleep,
+                clock,
+                timings,
+            )
+        finally:
+            timings["ceTaskWaitSeconds"] = _elapsed_seconds(wait_started, clock)
         payload["analysisId"] = analysis_id
         if not analysis_id or analysis_id == "null":
             raise SonarGateError(f"SonarCloud task {ce_task_id} succeeded without an analysisId.")
+        gate_started = clock()
         gate_json = http_get(
             f"{server_url}/api/qualitygates/project_status?analysisId={analysis_id}", token
         )
+        timings["gateQuerySeconds"] = _elapsed_seconds(gate_started, clock)
         project_status = (
             gate_json.get("projectStatus") if isinstance(gate_json.get("projectStatus"), dict) else {}
         )
@@ -179,14 +201,17 @@ def verify_sonar_gate(
                 f"(status: {gate_status or 'unknown'}). {_failed_conditions(conditions)}"
             )
             payload["error"] = message
+            timings["totalSeconds"] = _elapsed_seconds(started, clock)
             _write_report(report_path, payload)
             raise SonarGateError(message)
         payload["status"] = "success"
+        timings["totalSeconds"] = _elapsed_seconds(started, clock)
         _write_report(report_path, payload)
         return f"SonarCloud quality gate passed for analysis {analysis_id} (project {project_key})."
     except SonarGateError as error:
         payload["status"] = "failure"
         payload["error"] = str(error)
+        timings["totalSeconds"] = _elapsed_seconds(started, clock)
         _write_report(report_path, payload)
         raise
 

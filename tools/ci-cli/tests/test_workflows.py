@@ -1357,6 +1357,59 @@ class WorkflowContractTests(unittest.TestCase):
         for retained in ["sonarcloud.io", "sonar.qualitygate.wait=true", "sonar.qualitygate.timeout=300"]:
             self.assertIn(retained, sonar)
 
+    def test_sonar_phase_timing_is_bounded_and_preserves_analysis_gate(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        sonar = ci_text.split("\n  sonar:\n", 1)[1].split(
+            "\n  required:\n", 1
+        )[0]
+        setup_action = (
+            ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("TIMING_START_FILE", setup_action)
+        self.assertIn("name: Record Sonar preparation start", sonar)
+        self.assertIn("SONAR_TIMING_START_FILE: .sonarqube-timing-start", sonar)
+        self.assertIn('date +%s%3N > "$SONAR_TIMING_START_FILE"', sonar)
+        for env_name in [
+            "SONAR_PREPARE_MS",
+            "SONAR_SCANNER_INSTALL_MS",
+            "SONAR_BEGIN_MS",
+            "SONAR_BUILD_MS",
+            "SONAR_END_MS",
+            "SONAR_VERIFY_MS",
+            "SONAR_TOTAL_MS",
+        ]:
+            self.assertIn(f'echo "{env_name}=', sonar)
+        self.assertNotIn("SONAR_TIMING_START_FILE=", CI.read_text(encoding="utf-8").split(
+            "\n  preflight:\n", 1
+        )[1])
+        collect_block = sonar.split("- name: Collect structured SonarCloud report", 1)[1]
+        self.assertLess(
+            collect_block.index('echo "SONAR_TOTAL_MS='),
+            collect_block.index("./tools/shims/ci report collect sonar"),
+        )
+        self.assertIn(
+            'SONAR_TOTAL_MS="${total_ms}" ./tools/shims/ci report collect sonar',
+            collect_block,
+        )
+        for required_command in [
+            "dotnet sonarscanner begin",
+            "dotnet build MemoryWell.slnx --no-restore",
+            "dotnet sonarscanner end",
+            "./tools/shims/ci_verify-sonar-gate",
+            "sonar.qualitygate.wait=true",
+        ]:
+            self.assertIn(required_command, sonar)
+        for forbidden in [
+            "RunAnalyzers=false",
+            "SkipFrontendBuild=true",
+            "continue-on-error: true",
+            "--no-incremental",
+            "DeleteReport",
+        ]:
+            self.assertNotIn(forbidden, sonar)
+        self.assertIn("phase_end_ms", sonar)
+        self.assertIn('>> "$GITHUB_ENV"', sonar)
+
     def test_nightly_full_e2e_rename_and_baseline_migration(self):
         self.assertFalse((WORKFLOWS / "nightly-web-screenshots.yml").exists())
         nightly = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")

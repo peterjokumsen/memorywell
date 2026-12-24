@@ -147,6 +147,69 @@ class SonarTests(unittest.TestCase):
         finally:
             sonar.urllib.request.urlopen = original
 
+    def test_verifier_records_bounded_timings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata = self.metadata(root)
+            report = root / "sonar-verify.json"
+            clock = {"now": 100.0}
+            calls = {"task": 0}
+
+            def http_get(url: str, token: str):
+                if "/api/ce/task" in url:
+                    calls["task"] += 1
+                    if calls["task"] == 1:
+                        return {"task": {"status": "PENDING"}}
+                    return {"task": {"status": "SUCCESS", "analysisId": "A9"}}
+                clock["now"] += 1.5
+                return {"projectStatus": {"status": "OK", "conditions": []}}
+
+            def sleep(seconds: float):
+                clock["now"] += seconds
+
+            sonar.verify_sonar_gate(
+                metadata,
+                "tok",
+                timeout_seconds=30,
+                poll_seconds=5,
+                http_get=http_get,
+                sleep=sleep,
+                clock=lambda: clock["now"],
+                report_path=report,
+            )
+            payload = json.loads(report.read_text(encoding="utf-8"))
+            timings = payload["timings"]
+            self.assertEqual(timings["ceTaskWaitSeconds"], 5.0)
+            self.assertEqual(timings["pollCount"], 2)
+            self.assertEqual(timings["gateQuerySeconds"], 1.5)
+            self.assertEqual(timings["totalSeconds"], 6.5)
+
+            # Timeout still records attempted polls and wait elapsed in a bounded report.
+            def pending_http_get(url: str, token: str):
+                return {"task": {"status": "IN_PROGRESS"}}
+
+            clock["now"] = 50.0
+
+            def endless_sleep(seconds: float):
+                clock["now"] += seconds
+
+            with self.assertRaisesRegex(sonar.SonarGateError, "Timed out"):
+                sonar.verify_sonar_gate(
+                    metadata,
+                    "tok",
+                    timeout_seconds=5,
+                    poll_seconds=5,
+                    http_get=pending_http_get,
+                    sleep=endless_sleep,
+                    clock=lambda: clock["now"],
+                    report_path=report,
+                )
+            failed = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(failed["status"], "failure")
+            self.assertGreaterEqual(failed["timings"]["pollCount"], 1)
+            self.assertEqual(failed["timings"]["ceTaskWaitSeconds"], 5.0)
+            self.assertGreaterEqual(failed["timings"]["totalSeconds"], 5.0)
+
     def test_cli(self):
         class Args:
             metadata = "missing"

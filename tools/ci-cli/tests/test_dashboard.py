@@ -973,6 +973,69 @@ class DashboardGoldenTests(unittest.TestCase):
         self.assertIn("3 cumulative", rendered)
         self.assertIn("backends/core/Service.cs", rendered)
 
+    def test_sonar_phase_and_verifier_timings_are_rendered(self):
+        report = reference_report()
+        report["evidence"]["sonar"]["phaseTimings"] = {
+            "status": "available",
+            "reason": None,
+            "phases": [
+                {"id": "prepare", "label": "Preparation", "durationSeconds": 24},
+                {"id": "scanner-install", "label": "Install", "durationSeconds": 3},
+                {"id": "begin", "label": "Begin", "durationSeconds": 7},
+                {"id": "build", "label": "Build", "durationSeconds": 33},
+                {"id": "end", "label": "End", "durationSeconds": 79},
+                {"id": "verify", "label": "Verify", "durationSeconds": 2},
+            ],
+            "totalSeconds": 148,
+        }
+        report["evidence"]["sonar"]["verifierTimings"] = {
+            "ceTaskWaitSeconds": 5.5,
+            "pollCount": 2,
+            "gateQuerySeconds": 0.4,
+            "totalSeconds": 6.1,
+        }
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn(
+            "Phase timings (measured): prepare 24s · scanner-install 3s · begin 7s · "
+            "build 33s · end 1m 19s · verify 2s · total 2m 28s",
+            rendered,
+        )
+        self.assertIn(
+            "Verify timing (measured): CE wait 5.5s · polls 2 · gate query 0.4s · "
+            "verifier total 6.1s",
+            rendered,
+        )
+
+        partial = copy.deepcopy(report)
+        partial["evidence"]["sonar"]["phaseTimings"].update(
+            {
+                "status": "partial",
+                "reason": "Some <partial> timings were invalid",
+                "phases": [
+                    {"id": "build", "label": "Build", "durationSeconds": 33}
+                ],
+                "totalSeconds": None,
+            }
+        )
+        partial["evidence"]["sonar"]["verifierTimings"] = None
+        rendered_partial = dashboard.render_workflow_report(partial)
+        self.assertIn(
+            "Phase timings (measured): build 33s · incomplete: Some &lt;partial&gt; timings were invalid",
+            rendered_partial,
+        )
+        self.assertNotIn("Verify timing (measured)", rendered_partial)
+
+        unavailable = copy.deepcopy(report)
+        unavailable["evidence"]["sonar"]["phaseTimings"] = {
+            "status": "not-collected",
+            "reason": "No timings recorded.",
+            "phases": [],
+            "totalSeconds": None,
+        }
+        rendered_unavailable = dashboard.render_workflow_report(unavailable)
+        self.assertIn("Phase timings: unavailable — No timings recorded.", rendered_unavailable)
+
     def test_escaping_redaction_and_output_bounds(self):
         report = reference_report()
         secret = "ghp_" + "a" * 36
