@@ -20,6 +20,7 @@ public sealed class BffCrudService
     private const string IsPrivateSnakeField = "is_private";
     private const string ExpiresAtField = "expiresAt";
     private const string DisplayAliasField = "displayAlias";
+    private const string ForbiddenMessage = "Forbidden";
     private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, ContributorIdField];
     private static readonly HashSet<string> InviteProfiles = new(StringComparer.Ordinal)
     {
@@ -319,7 +320,7 @@ public sealed class BffCrudService
         body ??= new JObject();
         var isPrivate = ReadBool(body, IsPrivateField) ?? ReadBool(body, IsPrivateSnakeField) ?? false;
         if (isPrivate && role != MemoryWellRole.Owner)
-            return BffResult.Text(403, "Forbidden");
+            return BffResult.Text(403, ForbiddenMessage);
         var chronicleId = ReadString(body, "chronicleId") ?? ReadString(body, "chronicle_id");
         if (string.IsNullOrWhiteSpace(chronicleId))
             return BffResult.Text(400, "Missing chronicleId");
@@ -433,7 +434,7 @@ public sealed class BffCrudService
             .Select(membership => membership.HouseholdId)
             .ToHashSet(StringComparer.Ordinal);
         if (!string.IsNullOrWhiteSpace(requestedHouseholdId) && !permitted.Contains(requestedHouseholdId))
-            return BffResult.Text(403, "Forbidden");
+            return BffResult.Text(403, ForbiddenMessage);
 
         var includeDeleted = query.TryGetValue("includeDeleted", out var includeDeletedValue)
             && includeDeletedValue == "true";
@@ -540,7 +541,7 @@ public sealed class BffCrudService
         }
     }
 
-    private static IReadOnlyList<JObject> FilterMemoriesByContributor(
+    private static JObject[] FilterMemoriesByContributor(
         IReadOnlyDictionary<string, string> query,
         IEnumerable<JObject> documents)
     {
@@ -761,33 +762,60 @@ public sealed class BffCrudService
         CancellationToken cancellationToken)
     {
         if (HasScopeChange(existing, body))
-            return BffResult.Text(403, "Forbidden");
-        if (body[HouseholdIdField] is not null || body[ChronicleIdField] is not null)
-        {
-            var bodyDecision = await authorization.AuthorizeAsync(
-                principal,
-                entityName,
-                method,
-                body[HouseholdIdField]?.Type == JTokenType.String
-                    ? body[HouseholdIdField]!.Value<string>()
-                    : null,
-                body,
-                cancellationToken,
-                body[ChronicleIdField]?.Type == JTokenType.String
-                    ? body[ChronicleIdField]!.Value<string>()
-                    : null);
-            if (!bodyDecision.Allowed)
-                return BffResult.Text(bodyDecision.StatusCode, bodyDecision.Message);
-        }
-        if (entityName == MemoriesEntity
-            && (body[IsPrivateField]?.Type == JTokenType.Boolean
-                || body[IsPrivateSnakeField]?.Type == JTokenType.Boolean))
-        {
-            if (role != MemoryWellRole.Owner)
-                return BffResult.Text(403, "Forbidden");
-            if (body[IsPrivateSnakeField]?.Type == JTokenType.Boolean && body[IsPrivateField] is null)
-                body[IsPrivateField] = body[IsPrivateSnakeField]!.DeepClone();
-        }
+            return BffResult.Text(403, ForbiddenMessage);
+        var scopeFailure = await AuthorizeBodyScopeAsync(
+            principal,
+            entityName,
+            method,
+            body,
+            cancellationToken);
+        if (scopeFailure is not null)
+            return scopeFailure;
+        return NormalizeMemoryPrivacy(entityName, body, role);
+    }
+
+    private async Task<BffResult?> AuthorizeBodyScopeAsync(
+        AuthenticatedPrincipal principal,
+        string entityName,
+        string method,
+        JObject body,
+        CancellationToken cancellationToken)
+    {
+        if (body[HouseholdIdField] is null && body[ChronicleIdField] is null)
+            return null;
+        var bodyDecision = await authorization.AuthorizeAsync(
+            principal,
+            entityName,
+            method,
+            ReadOptionalString(body, HouseholdIdField),
+            body,
+            cancellationToken,
+            ReadOptionalString(body, ChronicleIdField));
+        return bodyDecision.Allowed
+            ? null
+            : BffResult.Text(bodyDecision.StatusCode, bodyDecision.Message);
+    }
+
+    private static string? ReadOptionalString(JObject document, string field) =>
+        document[field]?.Type == JTokenType.String
+            ? document[field]!.Value<string>()
+            : null;
+
+    private static BffResult? NormalizeMemoryPrivacy(
+        string entityName,
+        JObject body,
+        MemoryWellRole? role)
+    {
+        if (entityName != MemoriesEntity)
+            return null;
+        var camelPrivate = body[IsPrivateField]?.Type == JTokenType.Boolean;
+        var snakePrivate = body[IsPrivateSnakeField]?.Type == JTokenType.Boolean;
+        if (!camelPrivate && !snakePrivate)
+            return null;
+        if (role != MemoryWellRole.Owner)
+            return BffResult.Text(403, ForbiddenMessage);
+        if (snakePrivate && body[IsPrivateField] is null)
+            body[IsPrivateField] = body[IsPrivateSnakeField]!.DeepClone();
         return null;
     }
 
@@ -797,12 +825,8 @@ public sealed class BffCrudService
         {
             if (body[field] is null)
                 continue;
-            var existingValue = existing[field]?.Type == JTokenType.String
-                ? existing[field]!.Value<string>()
-                : null;
-            var bodyValue = body[field]!.Type == JTokenType.String
-                ? body[field]!.Value<string>()
-                : null;
+            var existingValue = ReadOptionalString(existing, field);
+            var bodyValue = ReadOptionalString(body, field);
             if (!string.Equals(existingValue, bodyValue, StringComparison.Ordinal))
                 return true;
         }

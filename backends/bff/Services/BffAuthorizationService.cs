@@ -169,46 +169,105 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         var documentHouseholdId = ReadString(document, HouseholdIdField);
         var documentChronicleId = ReadString(document, ChronicleIdField);
         var documentId = ReadString(document, "id");
-        var hasAuthoritativeScope = !string.IsNullOrWhiteSpace(documentHouseholdId)
-            || !string.IsNullOrWhiteSpace(documentChronicleId)
-            || (entity == HouseholdsEntity && !string.IsNullOrWhiteSpace(documentId));
-        if (!hasAuthoritativeScope)
+        if (!HasAuthoritativeScope(entity, documentHouseholdId, documentChronicleId, documentId))
         {
             // A submitted mutation body for a missing item may omit scope when the
             // caller supplied a query scope. Persisted documents always carry id
             // and never fall back to caller scope.
-            if (documentId is not null)
-                return (null, false);
-            return await ResolveScopeFromRequestedIdsAsync(
+            return await ResolveSubmittedScopeAsync(
                 entity,
+                documentId,
                 requestedHouseholdId,
                 requestedChronicleId,
                 cancellationToken);
         }
 
-        if (entity == HouseholdsEntity)
+        return entity switch
         {
-            var householdScopeId = documentId ?? documentHouseholdId;
-            if (string.IsNullOrWhiteSpace(householdScopeId)
-                || !ScopeValueMatches(householdScopeId, requestedHouseholdId)
-                || !NonEmptyValueAllowed(requestedChronicleId))
-            {
-                return (null, false);
-            }
-            return (new AuthorizedScope(householdScopeId, null), true);
-        }
+            HouseholdsEntity => ResolveHouseholdDocumentScope(
+                documentHouseholdId,
+                documentId,
+                requestedHouseholdId,
+                requestedChronicleId),
+            ChroniclesEntity => ResolveChronicleDocumentScope(
+                documentHouseholdId,
+                documentId,
+                documentChronicleId,
+                requestedHouseholdId,
+                requestedChronicleId),
+            _ => await ResolveChildDocumentScopeAsync(
+                documentHouseholdId,
+                documentChronicleId,
+                requestedHouseholdId,
+                requestedChronicleId,
+                cancellationToken),
+        };
+    }
 
-        if (entity == ChroniclesEntity)
+    private static bool HasAuthoritativeScope(
+        string entity,
+        string? documentHouseholdId,
+        string? documentChronicleId,
+        string? documentId) =>
+        !string.IsNullOrWhiteSpace(documentHouseholdId)
+        || !string.IsNullOrWhiteSpace(documentChronicleId)
+        || (entity == HouseholdsEntity && !string.IsNullOrWhiteSpace(documentId));
+
+    private async Task<(AuthorizedScope? Scope, bool Valid)> ResolveSubmittedScopeAsync(
+        string entity,
+        string? documentId,
+        string? requestedHouseholdId,
+        string? requestedChronicleId,
+        CancellationToken cancellationToken)
+    {
+        if (documentId is not null)
+            return (null, false);
+        return await ResolveScopeFromRequestedIdsAsync(
+            entity,
+            requestedHouseholdId,
+            requestedChronicleId,
+            cancellationToken);
+    }
+
+    private static (AuthorizedScope? Scope, bool Valid) ResolveHouseholdDocumentScope(
+        string? documentHouseholdId,
+        string? documentId,
+        string? requestedHouseholdId,
+        string? requestedChronicleId)
+    {
+        var householdScopeId = documentId ?? documentHouseholdId;
+        if (string.IsNullOrWhiteSpace(householdScopeId)
+            || !ScopeValueMatches(householdScopeId, requestedHouseholdId)
+            || !NonEmptyValueAllowed(requestedChronicleId))
         {
-            if (string.IsNullOrWhiteSpace(documentHouseholdId)
-                || !ScopeValueMatches(documentHouseholdId, requestedHouseholdId)
-                || !ScopeValueMatches(documentId ?? documentChronicleId, requestedChronicleId))
-            {
-                return (null, false);
-            }
-            return (new AuthorizedScope(documentHouseholdId, null), true);
+            return (null, false);
         }
+        return (new AuthorizedScope(householdScopeId, null), true);
+    }
 
+    private static (AuthorizedScope? Scope, bool Valid) ResolveChronicleDocumentScope(
+        string? documentHouseholdId,
+        string? documentId,
+        string? documentChronicleId,
+        string? requestedHouseholdId,
+        string? requestedChronicleId)
+    {
+        if (string.IsNullOrWhiteSpace(documentHouseholdId)
+            || !ScopeValueMatches(documentHouseholdId, requestedHouseholdId)
+            || !ScopeValueMatches(documentId ?? documentChronicleId, requestedChronicleId))
+        {
+            return (null, false);
+        }
+        return (new AuthorizedScope(documentHouseholdId, null), true);
+    }
+
+    private async Task<(AuthorizedScope? Scope, bool Valid)> ResolveChildDocumentScopeAsync(
+        string? documentHouseholdId,
+        string? documentChronicleId,
+        string? requestedHouseholdId,
+        string? requestedChronicleId,
+        CancellationToken cancellationToken)
+    {
         var chronicleHouseholdId = await ResolveChronicleHouseholdAsync(
             documentChronicleId,
             cancellationToken);
@@ -217,21 +276,25 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         var householdId = !string.IsNullOrWhiteSpace(documentHouseholdId)
             ? documentHouseholdId
             : chronicleHouseholdId;
-        if (string.IsNullOrWhiteSpace(householdId))
+        if (string.IsNullOrWhiteSpace(householdId) || HasHouseholdMismatch(documentHouseholdId, chronicleHouseholdId))
             return (null, false);
-        if (!string.IsNullOrWhiteSpace(documentHouseholdId)
-            && chronicleHouseholdId is not null
-            && !string.Equals(documentHouseholdId, chronicleHouseholdId, StringComparison.Ordinal))
-        {
+        if (!MatchesRequestedScope(householdId, documentChronicleId, requestedHouseholdId, requestedChronicleId))
             return (null, false);
-        }
-        if (!ScopeValueMatches(householdId, requestedHouseholdId)
-            || !ScopeValueMatches(documentChronicleId, requestedChronicleId))
-        {
-            return (null, false);
-        }
         return (new AuthorizedScope(householdId, documentChronicleId), true);
     }
+
+    private static bool HasHouseholdMismatch(string? documentHouseholdId, string? chronicleHouseholdId) =>
+        !string.IsNullOrWhiteSpace(documentHouseholdId)
+        && chronicleHouseholdId is not null
+        && !string.Equals(documentHouseholdId, chronicleHouseholdId, StringComparison.Ordinal);
+
+    private static bool MatchesRequestedScope(
+        string householdId,
+        string? documentChronicleId,
+        string? requestedHouseholdId,
+        string? requestedChronicleId) =>
+        ScopeValueMatches(householdId, requestedHouseholdId)
+        && ScopeValueMatches(documentChronicleId, requestedChronicleId);
 
     private async Task<(AuthorizedScope? Scope, bool Valid)> ResolveScopeFromRequestedIdsAsync(
         string entity,
