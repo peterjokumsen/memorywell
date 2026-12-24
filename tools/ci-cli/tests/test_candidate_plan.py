@@ -275,9 +275,11 @@ class FakeEvaluator:
         *,
         error: str = "",
         malformed_task_for: str = "",
+        mixed_platform_e2e: bool = False,
     ) -> None:
         self.error = error
         self.malformed_task_for = malformed_task_for
+        self.mixed_platform_e2e = mixed_platform_e2e
         self.operations: list[list[dict]] = []
         self.kwargs: list[dict] = []
 
@@ -329,6 +331,15 @@ class FakeEvaluator:
                         {"id": "web-dashboard:e2e", "project": "web-dashboard", "target": "e2e"}
                     ]
                     tags = {"web-dashboard": ["platform:angular"]}
+                elif self.mixed_platform_e2e:
+                    tasks = [
+                        {"id": "backends-bff:e2e", "project": "backends-bff", "target": "e2e"},
+                        {"id": "web-shell:build", "project": "web-shell", "target": "build"},
+                    ]
+                    tags = {
+                        "backends-bff": ["platform:dotnet"],
+                        "web-shell": ["platform:angular"],
+                    }
                 else:
                     tasks = []
                     tags = {}
@@ -1066,6 +1077,36 @@ class CandidatePlanTests(unittest.TestCase):
         self.assertEqual(plan["evaluation"]["nxSubprocessCount"], 0)
         self.assertEqual(plan["evaluation"]["queryCount"], 5)
         self.assertEqual(evaluator.kwargs[0]["root"], Path("/tmp"))
+
+    def test_evaluator_e2e_filters_dependency_tasks_to_the_suite_platform(self):
+        evaluator = FakeEvaluator(mixed_platform_e2e=True)
+        resolved = {
+            "mode": "affected",
+            "reason": "pr-cumulative",
+            "base": BASE,
+            "head": HEAD,
+            "incremental_base": BASE,
+            "cumulative_base": BASE,
+            "incremental_reason": "pr-incremental",
+            "cumulative_reason": "pr-cumulative",
+            "validation_mode": "affected",
+            "validation_reason": "pr-cumulative",
+        }
+        plan = candidate_plan.build_candidate_plan(
+            event_name="pull_request",
+            base_sha=BASE,
+            head_sha=HEAD,
+            ref="refs/pull/413/merge",
+            timeout=30,
+            root=Path("/tmp"),
+            resolved_scope=resolved,
+            engine="evaluator",
+            evaluator=evaluator,
+        )
+        bff = plan["incremental"]["e2e"]["bff"]
+        self.assertEqual(bff["status"], "applicable")
+        self.assertEqual(bff["projects"], ["backends-bff"])
+        self.assertEqual(bff["taskCount"], 1)
 
     def test_evaluator_failure_falls_back_conservatively_not_unaffected(self):
         evaluator = FakeEvaluator(error="incompatible-nx-api: missing filterAffected")

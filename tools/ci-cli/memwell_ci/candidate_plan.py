@@ -962,8 +962,10 @@ def _evaluator_e2e_section(
     query_id: str | None,
     scope_name: str,
     mode: str,
+    *,
+    platform: str,
 ) -> dict[str, Any]:
-    outcome, error = results.outcome(query_id, scope_name, mode)
+    outcome, error = results.outcome(query_id, scope_name, mode, platform=platform)
     if outcome is None:
         return _conservative_e2e_section(error)
     return _e2e_section(outcome)
@@ -999,12 +1001,14 @@ def _evaluator_e2e_sections(
             batch.e2e_ids["web"],
             "incremental angular E2E",
             mode,
+            platform="angular",
         ),
         _evaluator_e2e_section(
             results,
             batch.e2e_ids["bff"],
             "incremental .NET E2E",
             mode,
+            platform="dotnet",
         ),
     )
 
