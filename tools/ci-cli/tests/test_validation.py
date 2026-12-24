@@ -256,6 +256,74 @@ class WatchAndDiagnoseTests(unittest.TestCase):
         ]:
             self.assertEqual(exception.exit_code, code)
 
+    def test_watch_stops_registration_wait_on_terminal_required_failure(self):
+        fake = FakeGh()
+        fake.default_checks = [
+            check(
+                "Required",
+                bucket="fail",
+                state="FAILURE",
+                link="https://github.com/peterjokumsen/memorywell/actions/runs/1/job/2",
+            ),
+            check("SonarCloud analysis", bucket="skipping", state="SKIPPED"),
+            check(
+                "Validate Nx workspace",
+                bucket="fail",
+                state="FAILURE",
+                link="https://github.com/peterjokumsen/memorywell/actions/runs/1/job/3",
+            ),
+        ]
+        fake.watch_results = deque([result(1, "Validate Nx workspace failed")])
+        clock = FakeClock()
+        outcome = val.watch_pr(
+            fake,
+            292,
+            REPO,
+            registration_grace=1800,
+            clock=clock.clock,
+            sleep=clock.sleep,
+        )
+        self.assertEqual(outcome["status"], "checks-failed")
+        self.assertEqual(outcome["exit_code"], 1)
+        self.assertEqual(clock.sleeps, [])
+        self.assertIn("Validate Nx workspace", val.format_watch_text(outcome))
+
+        for present in (
+            check("Required"),
+            check("Required", bucket="pending", state="IN_PROGRESS"),
+        ):
+            fake = FakeGh()
+            fake.check_batches = deque([[present]])
+            clock = FakeClock()
+            with self.assertRaises(val.ChecksNotRegisteredError):
+                val.wait_for_checks_registered(
+                    fake,
+                    292,
+                    REPO,
+                    snapshot(),
+                    grace_seconds=4,
+                    interval_seconds=2,
+                    clock=clock.clock,
+                    sleep=clock.sleep,
+                )
+            self.assertTrue(clock.sleeps)
+
+        fake = FakeGh()
+        fake.check_batches = deque(
+            [[check("Required", bucket="skipping", state="SKIPPED")]]
+        )
+        clock = FakeClock()
+        val.wait_for_checks_registered(
+            fake,
+            292,
+            REPO,
+            snapshot(),
+            grace_seconds=1800,
+            clock=clock.clock,
+            sleep=clock.sleep,
+        )
+        self.assertEqual(clock.sleeps, [])
+
     def test_watch_failure_collects_actionable_redacted_logs(self):
         fake = FakeGh()
         failed_check = check(

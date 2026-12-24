@@ -28,18 +28,19 @@ between layers.
    `pr-watch` captures `headRefOid`, `headRefName`, `baseRefName`,
    `baseRefOid` and PR state, rejects closed PRs, waits a bounded time
    (`--registration-grace`, default 1800s, bounded by the watch timeout) for
-   the required checks to register on the current head, then runs the blocking
-   `gh pr checks <pr> --watch --fail-fast` command. The default required checks
-   are the aggregate `Required` check and `SonarCloud Code Analysis`
-   (registered by the GitHub Actions and SonarCloud integrations); both must
-   be present on the current head and report real `SUCCESS`, including on
-   stacked child PRs. `--require-check NAME` adds more named checks. An empty
-   check list, missing required check, `SKIPPED`/`NEUTRAL`/cancelled state, or
-   an external Sonar-only pass is never treated as success. Use
-   `--required-only` only as an additional branch-protection filter; it does
-   not diminish the default required checks. If `gh run watch` is preferred
-   for one run, use `gh run watch <run-id> --exit-status` as the blocking
-   equivalent.
+   the required checks to register on the current head unless a registered
+   required check has already reached a terminal non-success state, then runs
+   the blocking `gh pr checks <pr> --watch --fail-fast` command. The default
+   required checks are the aggregate `Required` check and
+   `SonarCloud Code Analysis` (registered by the GitHub Actions and
+   SonarCloud integrations); both must be present on the current head and
+   report real `SUCCESS`, including on stacked child PRs.
+   `--require-check NAME` adds more named checks. An empty check list, missing
+   required check, `SKIPPED`/`NEUTRAL`/cancelled state, or an external
+   Sonar-only pass is never treated as success. Use `--required-only` only as
+   an additional branch-protection filter; it does not diminish the default
+   required checks. If `gh run watch` is preferred for one run, use
+   `gh run watch <run-id> --exit-status` as the blocking equivalent.
 
 3. A passing watch returns exit code 0. On failure it automatically runs
    `pr-diagnose` (disable with `--no-diagnose`) and prints a concise summary

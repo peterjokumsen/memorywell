@@ -259,6 +259,27 @@ def _check_passed(check: dict[str, Any]) -> bool:
     return bucket == "pass" and state == "SUCCESS"
 
 
+PENDING_CHECK_STATES = frozenset({"PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"})
+
+
+def _check_terminal(check: dict[str, Any]) -> bool:
+    bucket = str(check.get("bucket") or "").lower()
+    state = str(check.get("state") or "").upper()
+    return bucket not in {"", "pending"} and state not in PENDING_CHECK_STATES
+
+
+def _has_terminal_required_failure(
+    checks: list[dict[str, Any]], required: tuple[str, ...]
+) -> bool:
+    required_names = {name.casefold() for name in required}
+    return any(
+        str(item.get("name") or "").casefold() in required_names
+        and _check_terminal(item)
+        and not _check_passed(item)
+        for item in checks
+    )
+
+
 def _required_not_passed(
     checks: list[dict[str, Any]], required: tuple[str, ...]
 ) -> list[dict[str, Any]]:
@@ -300,7 +321,9 @@ def wait_for_checks_registered(
         _check_candidate(initial, current)
         checks = list_checks(runner, pr, repo)
         missing = _missing_required(checks, required)
-        if checks and not missing:
+        if checks and (
+            not missing or _has_terminal_required_failure(checks, required)
+        ):
             return checks
         if clock() >= deadline:
             found = sorted(str(item.get("name") or "") for item in checks)
