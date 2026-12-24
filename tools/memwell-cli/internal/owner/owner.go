@@ -47,6 +47,7 @@ const (
 	idempotentSuffix               = " (idempotent)."
 	activeInitializationMessage    = "owner initialization appears active; wait until it is stale or inspect the running provisioner"
 	interruptedInitializationLabel = "interrupted/stale"
+	inconsistentOwnerStateReason   = "owner bootstrap record and household data are inconsistent"
 )
 
 var (
@@ -461,20 +462,20 @@ func resolveOwnerStatus(
 		if len(state.households) == 0 {
 			return "unconfigured", "no owner bootstrap record and no households"
 		}
-		return "needs_repair", "owner bootstrap record and household data are inconsistent"
+		return "needs_repair", inconsistentOwnerStateReason
 	}
 	switch state.owner.Status {
 	case StatusPending:
 		if len(state.households) == 0 {
 			return "pending", "owner bootstrap is installed but has not been consumed"
 		}
-		return "needs_repair", "owner bootstrap record and household data are inconsistent"
+		return "needs_repair", inconsistentOwnerStateReason
 	case StatusClaimed:
 		return resolveClaimedStatus(state, matchingOwners, activeOwners)
 	case StatusInitializing:
 		return resolveInitializingStatus(opts, state.owner)
 	default:
-		return "needs_repair", "owner bootstrap record and household data are inconsistent"
+		return "needs_repair", inconsistentOwnerStateReason
 	}
 }
 

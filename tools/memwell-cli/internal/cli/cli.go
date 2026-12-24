@@ -552,6 +552,79 @@ func (v validateAdapter) Resources(ctx context.Context) int {
 	return validate.RunResources(ctx, v.opts)
 }
 
+type ownerFlags struct {
+	dryRun      *bool
+	yes         *bool
+	replace     *bool
+	jsonOut     *bool
+	provider    *string
+	userID      *string
+	householdID *string
+	staleAfter  *time.Duration
+}
+
+func defineOwnerFlags(subcommand string, fs *flag.FlagSet) (ownerFlags, bool) {
+	flags := ownerFlags{
+		dryRun: fs.Bool(dryRunFlag, false, "inspect state without writing"),
+		yes:    fs.Bool("yes", false, skipConfirmationUsage),
+	}
+	fs.BoolVar(flags.yes, "y", false, skipConfirmationUsage)
+	fs.BoolVar(flags.yes, nonInteractiveFlag, false, skipConfirmationUsage)
+	switch subcommand {
+	case "bootstrap":
+		flags.provider = fs.String("identity-provider", "", "identity provider (e.g. aad, github)")
+		flags.userID = fs.String("user-id", "", "verified SWA userId")
+	case "status":
+		flags.jsonOut = fs.Bool("json", false, "emit machine-readable JSON status")
+	case "repair":
+		flags.provider = fs.String("identity-provider", "", "identity provider (e.g. aad, github)")
+		flags.userID = fs.String("user-id", "", "verified SWA userId")
+		flags.householdID = fs.String("household", "", "explicit household id for membership repair")
+		flags.replace = fs.Bool("replace", false, "explicitly replace an unconsumed/claimed identity configuration")
+		flags.staleAfter = fs.Duration("stale-after", 0, "minimum age before an interrupted initialization may be reconciled (default 2m)")
+	default:
+		return flags, false
+	}
+	return flags, true
+}
+
+func hasOwnerIdentity(subcommand string, flags ownerFlags) bool {
+	if subcommand == "status" {
+		return true
+	}
+	return flags.provider != nil && flags.userID != nil &&
+		strings.TrimSpace(*flags.provider) != "" && strings.TrimSpace(*flags.userID) != ""
+}
+
+func buildOwnerOptions(rc *RunContext, subcommand string, flags ownerFlags, store owner.Store) owner.Options {
+	opts := owner.Options{
+		Command: subcommand,
+		Log:     rc.Logger,
+		Out:     rc.Stdout,
+		Store:   store,
+		Yes:     *flags.yes,
+	}
+	if flags.provider != nil {
+		opts.IdentityProvider = *flags.provider
+	}
+	if flags.userID != nil {
+		opts.UserID = *flags.userID
+	}
+	if flags.householdID != nil {
+		opts.HouseholdID = *flags.householdID
+	}
+	if flags.replace != nil {
+		opts.Replace = *flags.replace
+	}
+	if flags.jsonOut != nil {
+		opts.JSON = *flags.jsonOut
+	}
+	if flags.staleAfter != nil {
+		opts.StaleAfter = *flags.staleAfter
+	}
+	return opts
+}
+
 func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if len(args) == 0 {
 		rc.Logger.Error("Usage: memwell owner bootstrap|status|repair [options]")
@@ -560,26 +633,8 @@ func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
 	subcommand := args[0]
 	fs := flag.NewFlagSet("owner "+subcommand, flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
-	dryRun := fs.Bool(dryRunFlag, false, "inspect state without writing")
-	yes := fs.Bool("yes", false, skipConfirmationUsage)
-	fs.BoolVar(yes, "y", false, skipConfirmationUsage)
-	fs.BoolVar(yes, nonInteractiveFlag, false, skipConfirmationUsage)
-	var provider, userID, householdID *string
-	var replace, jsonOut *bool
-	var staleAfter *time.Duration
-	switch subcommand {
-	case "bootstrap":
-		provider = fs.String("identity-provider", "", "identity provider (e.g. aad, github)")
-		userID = fs.String("user-id", "", "verified SWA userId")
-	case "status":
-		jsonOut = fs.Bool("json", false, "emit machine-readable JSON status")
-	case "repair":
-		provider = fs.String("identity-provider", "", "identity provider (e.g. aad, github)")
-		userID = fs.String("user-id", "", "verified SWA userId")
-		householdID = fs.String("household", "", "explicit household id for membership repair")
-		replace = fs.Bool("replace", false, "explicitly replace an unconsumed/claimed identity configuration")
-		staleAfter = fs.Duration("stale-after", 0, "minimum age before an interrupted initialization may be reconciled (default 2m)")
-	default:
+	flags, ok := defineOwnerFlags(subcommand, fs)
+	if !ok {
 		rc.Logger.Error("Unknown owner command: " + subcommand + " (expected bootstrap, status or repair)")
 		return 2
 	}
@@ -591,14 +646,13 @@ func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
 		rc.Logger.Error("Unexpected argument for owner " + subcommand + ": " + positional[0])
 		return 2
 	}
-	if *dryRun {
+	if *flags.dryRun {
 		rc.Logger.SetDryRun(true)
 	}
-	if *yes {
+	if *flags.yes {
 		rc.Yes = true
 	}
-	if subcommand != "status" && (provider == nil || userID == nil ||
-		strings.TrimSpace(*provider) == "" || strings.TrimSpace(*userID) == "") {
+	if !hasOwnerIdentity(subcommand, flags) {
 		rc.Logger.Error("--identity-provider and --user-id are required for owner " + subcommand + ".")
 		return 2
 	}
@@ -612,34 +666,8 @@ func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
 		return 1
 	}
 	defer store.Close()
-	opts := owner.Options{
-		Command: subcommand,
-		Log:     rc.Logger,
-		Out:     rc.Stdout,
-		Store:   store,
-		Yes:     *yes,
-	}
-	if provider != nil {
-		opts.IdentityProvider = *provider
-	}
-	if userID != nil {
-		opts.UserID = *userID
-	}
-	if householdID != nil {
-		opts.HouseholdID = *householdID
-	}
-	if replace != nil {
-		opts.Replace = *replace
-	}
-	if jsonOut != nil {
-		opts.JSON = *jsonOut
-	}
-	if staleAfter != nil {
-		opts.StaleAfter = *staleAfter
-	}
-	return owner.Run(ctx, opts)
+	return owner.Run(ctx, buildOwnerOptions(rc, subcommand, flags, store))
 }
-
 func newOwnerProvisionRunner(rc *RunContext) func(context.Context, config.Config, *log.Logger, string, string) int {
 	return func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int {
 		store, err := owner.NewCosmosStore(cfg.CosmosEndpoint, cfg.CosmosDatabase)
