@@ -1,0 +1,250 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "dotnet-core-change-selects-hosts-and-tests",
+      "description": "Core library changes must select Core, BFF, Workers and their test projects without selecting Angular apps or tooling.",
+      "files": ["backends/core/Persistence/MemoryDocument.cs"],
+      "requiredProjects": [
+        "backends-core",
+        "backends-core-tests",
+        "backends-bff",
+        "backends-bff-tests",
+        "backends-workers",
+        "backends-workers-tests"
+      ],
+      "forbiddenProjects": [
+        "web-shell",
+        "web-dashboard",
+        "screenshot-report",
+        "ci-cli",
+        "memwell-cli",
+        "infra"
+      ],
+      "requiredTasks": [
+        { "project": "backends-core", "target": "build" },
+        { "project": "backends-core", "target": "lint" },
+        { "project": "backends-core-tests", "target": "test:coverage" },
+        { "project": "backends-bff", "target": "build" },
+        { "project": "backends-bff-tests", "target": "test:coverage" },
+        { "project": "backends-workers", "target": "build" },
+        { "project": "backends-workers-tests", "target": "test:coverage" }
+      ]
+    },
+    {
+      "id": "bff-only-change-is-isolated-from-workers",
+      "description": "A BFF host change selects BFF and its tests, not Core, Workers, Angular apps or tooling.",
+      "files": ["backends/bff/Program.cs"],
+      "requiredProjects": ["backends-bff", "backends-bff-tests"],
+      "forbiddenProjects": [
+        "backends-core",
+        "backends-core-tests",
+        "backends-workers",
+        "backends-workers-tests",
+        "web-shell",
+        "web-dashboard"
+      ]
+    },
+    {
+      "id": "workers-only-change-is-isolated-from-bff",
+      "description": "A Workers host change selects Workers and its tests, not Core, BFF, Angular apps or tooling.",
+      "files": ["backends/workers/Program.cs"],
+      "requiredProjects": ["backends-workers", "backends-workers-tests"],
+      "forbiddenProjects": [
+        "backends-core",
+        "backends-core-tests",
+        "backends-bff",
+        "backends-bff-tests",
+        "web-shell",
+        "web-dashboard"
+      ]
+    },
+    {
+      "id": "shared-ts-api-client-reaches-angular-consumers",
+      "description": "A shared API client change selects the library and all direct/transitive Angular consumers without selecting .NET hosts or tooling.",
+      "files": ["libs/ts-lib-api-client/src/bff-client.ts"],
+      "requiredProjects": [
+        "ts-lib-api-client",
+        "web-lib-auth",
+        "web-shell",
+        "web-dashboard",
+        "web-timeline",
+        "web-capture",
+        "web-chat",
+        "web-review",
+        "web-admin",
+        "web-admin-invite-claim"
+      ],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-bff-tests",
+        "backends-workers",
+        "backends-workers-tests",
+        "backends-core",
+        "backends-core-tests",
+        "memwell-cli",
+        "ci-cli",
+        "infra"
+      ]
+    },
+    {
+      "id": "web-dashboard-leaf-change",
+      "description": "A dashboard source change selects only the dashboard project; E2E and build prerequisite tasks are distinct from affected projects.",
+      "files": ["apps/web-dashboard/src/main.ts"],
+      "requiredProjects": ["web-dashboard"],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-workers",
+        "backends-core",
+        "web-shell",
+        "web-timeline",
+        "infra"
+      ],
+      "requiredTasks": [
+        { "project": "web-dashboard", "target": "build" },
+        { "project": "web-dashboard", "target": "test:coverage" },
+        { "project": "web-dashboard", "target": "e2e" }
+      ]
+    },
+    {
+      "id": "bicep-module-selects-inferred-infra",
+      "description": "A Bicep module change selects the inferred infra project with build/lint/format checks; memwell-cli:build is a prerequisite task, not an affected project.",
+      "files": ["infra/modules/storage.bicep"],
+      "requiredProjects": ["infra"],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-core",
+        "backends-workers",
+        "web-shell",
+        "web-dashboard",
+        "ci-cli",
+        "memwell-cli"
+      ],
+      "requiredTasks": [
+        { "project": "infra", "target": "build" },
+        { "project": "infra", "target": "lint" },
+        { "project": "infra", "target": "format:check" },
+        { "project": "memwell-cli", "target": "build" }
+      ]
+    },
+    {
+      "id": "go-cli-change-selects-cli-and-bicep-consumer",
+      "description": "A Go CLI source change selects the CLI and its Bicep validation consumer, not web, .NET or Python projects.",
+      "files": ["tools/memwell-cli/cmd/memwell/main.go"],
+      "requiredProjects": ["memwell-cli", "infra"],
+      "forbiddenProjects": [
+        "web-shell",
+        "web-dashboard",
+        "backends-bff",
+        "backends-core",
+        "backends-workers",
+        "ci-cli"
+      ],
+      "requiredTasks": [
+        { "project": "memwell-cli", "target": "build" },
+        { "project": "memwell-cli", "target": "test:coverage" },
+        { "project": "infra", "target": "build" }
+      ]
+    },
+    {
+      "id": "web-plugin-source-reaches-web-consumers",
+      "description": "A local web executor plugin change selects the plugin and Angular consumers without selecting .NET hosts or other tooling.",
+      "files": ["tools/web-plugin/src/index.ts"],
+      "requiredProjects": [
+        "@memorywell/web-plugin",
+        "screenshot-report",
+        "web-lib-auth",
+        "web-lib-ui",
+        "web-shell",
+        "web-dashboard"
+      ],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-bff-tests",
+        "backends-workers",
+        "backends-core",
+        "memwell-cli",
+        "ci-cli",
+        "infra"
+      ],
+      "requiredTasks": [
+        { "project": "@memorywell/web-plugin", "target": "test:coverage" },
+        { "project": "web-dashboard", "target": "build" },
+        { "project": "web-dashboard", "target": "test:coverage" }
+      ]
+    },
+    {
+      "id": "nx-bicep-plugin-source-reaches-infra",
+      "description": "A local Bicep plugin change selects the plugin and the inferred infra consumer with its validation tasks.",
+      "files": ["tools/nx-bicep/src/index.ts"],
+      "requiredProjects": ["@memorywell/nx-bicep", "infra"],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-core",
+        "backends-workers",
+        "web-shell",
+        "web-dashboard",
+        "memwell-cli",
+        "ci-cli"
+      ],
+      "requiredTasks": [
+        { "project": "@memorywell/nx-bicep", "target": "test:coverage" },
+        { "project": "infra", "target": "build" },
+        { "project": "infra", "target": "lint" },
+        { "project": "infra", "target": "format:check" }
+      ]
+    },
+    {
+      "id": "shared-node-toolchain-pin-selection",
+      "description": "The pinned Node toolchain version invalidates Node/web/tool projects without selecting .NET, Go, Python or Bicep projects.",
+      "files": [".github/toolchains/node-version"],
+      "requiredProjects": [
+        "web-shell",
+        "web-dashboard",
+        "ts-lib-api-client",
+        "ts-lib-domain",
+        "@memorywell/web-plugin",
+        "screenshot-report"
+      ],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-bff-tests",
+        "backends-workers",
+        "backends-core",
+        "memwell-cli",
+        "ci-cli",
+        "infra"
+      ],
+      "requiredTasks": [
+        { "project": "web-dashboard", "target": "build" },
+        { "project": "ts-lib-api-client", "target": "test:coverage" },
+        { "project": "@memorywell/web-plugin", "target": "test:coverage" }
+      ]
+    },
+    {
+      "id": "shared-dotnet-toolchain-pin-selection",
+      "description": "The pinned .NET toolchain version selects all .NET projects and tests without selecting web, Go, Python or Bicep projects.",
+      "files": [".github/toolchains/dotnet-version"],
+      "requiredProjects": [
+        "backends-core",
+        "backends-core-tests",
+        "backends-bff",
+        "backends-bff-tests",
+        "backends-workers",
+        "backends-workers-tests"
+      ],
+      "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "ci-cli", "infra"],
+      "requiredTasks": [
+        { "project": "backends-core", "target": "build" },
+        { "project": "backends-bff-tests", "target": "test:coverage" },
+        { "project": "backends-workers-tests", "target": "test:coverage" }
+      ]
+    },
+    {
+      "id": "pure-docs-change-selects-no-projects",
+      "description": "A documentation-only file change selects no Nx projects under current workspace policy.",
+      "files": ["docs/NX_WORKSPACE.md"],
+      "expectNoProjects": true
+    }
+  ]
+}

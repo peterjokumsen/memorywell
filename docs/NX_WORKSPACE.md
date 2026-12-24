@@ -195,6 +195,54 @@ part of CI and is never cached.
   `project.json`/`angular.json`/an `nx` package block fail graph construction
   with the manifest path in the message.
 
+## Affected dependency contracts
+
+`tools/ci-cli/memwell_ci/affected_contracts.py` owns a declarative suite of real
+Nx selection contracts in
+`tools/ci-cli/tests/fixtures/affected-contracts.json`. Each case simulates a
+tracked file change through `pnpm exec nx show projects --affected
+--files=<path> --json` and, for selected cases, checks graph-only task planning
+with `pnpm exec nx affected -t <targets> --files=<path> --graph=<file>
+--skipSync`. Nx remains the only authority for affected matching; the runner
+never reimplements path ownership or regenerates expectations from observed
+output.
+
+Run it locally (offline from Nx Cloud, with remote cache disabled for the Nx
+queries and without being part of the affected/default validation task set):
+
+```sh
+NX_NO_CLOUD=true ./tools/shims/ci test-affected
+# or the uncached workspace target:
+pnpm exec nx run ci-cli:test-affected
+```
+
+Cases validate meaningful IDs, actual tracked representative file paths,
+required projects, deliberate forbidden-isolation projects and optional
+required `project`/`target` pairs. Unknown/stale paths or project/target names,
+overlapping required/forbidden expectations, malformed fixture JSON, malformed
+or empty Nx results, Nx command failures and timeouts fail nonzero with
+failure-first diagnostics including files, missing/unexpected projects/tasks,
+actual selected projects/tasks, duration and a reproducible local command.
+Pure docs behavior requires the explicit `expectNoProjects` flag.
+
+The task-selection checks distinguish affected projects from prerequisite
+tasks: for example, an `infra` Bicep change selects only the `infra` project
+while its graph includes the `memwell-cli:build` prerequisite, and an Angular
+dashboard change selects only `web-dashboard` while its E2E graph includes
+prerequisite builds. Existing local plugin tests keep the synthetic
+two-manifest Bicep cross-project dependency coverage; do not add artificial
+production projects for that contract.
+
+Add or update cases only when an architectural graph/dependency contract
+changes or a new representative boundary is needed, not for every new project
+or file. Keep assertions to required inclusion and deliberate isolation
+boundaries rather than exact full project lists. Workspace-wide toolchain or
+root input changes may conservatively select many projects; verify that
+intended consumers/tasks and toolchain flags are included rather than pinning a
+brittle full list. `tools/ci-cli/tests/test_affected_contracts.py` covers the
+schema, evaluations, failure/timeout paths and real Nx integration including a
+controlled failing expectation.
+
 ## Web build preflight and stale legacy directories
 
 Angular apps use Native Federation, which scans directories under `apps/` for
