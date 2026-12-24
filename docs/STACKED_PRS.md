@@ -287,12 +287,17 @@ fallback live in [`CI_WORKERS.md`](CI_WORKERS.md).
   (`nx-cache-<runner.os>-`). Only trusted `main` `ci.yml` validation runs
   write cache via `.github/actions/nx-cache-save`; PR, fork, merge-group,
   nightly, release and publication runs are restore-only. CI pins
-  `NX_CACHE_DIRECTORY=.nx/cache`, never caches `.nx/workspace-data`,
-  credentials, `node_modules` or coverage/report artifacts, and Nx still
+  `NX_CACHE_DIRECTORY=.nx/cache` and `NX_WORKSPACE_DATA_DIRECTORY=.nx/workspace-data`.
+  Nx 24 stores task outputs under `.nx/cache` but indexes them in a SQLite
+  `cache_outputs` DB under workspace-data, so the archive contains only
+  `.nx/cache` plus `.nx/workspace-data/*.db*` (cache index DB and SQLite
+  journal files). It never caches daemon logs/locks, project-graph caches,
+  `node_modules`, coverage/report artifacts or credentials, and Nx still
   validates task inputs/outputs hashes before restoring outputs. GitHub
   enforces branch/PR cache scope and evicts entries on its 10 GB repository
   LRU budget; retention is not guaranteed, and a cache miss executes the task
-  normally. Docs/steps record this trust boundary and size/retention policy.
+  normally. The fresh-runner regression test verifies outputs-only restore
+  misses while outputs-plus-DB restore yields `local-cache-hit`.
 - Nx Cloud outages, missing tokens or quota failures fall back to actual local
   task execution; task failures are never swallowed and a missing cache never
   skips validation.

@@ -168,13 +168,17 @@ schedule `infra:build`, `infra:lint` and `infra:format:check` through Nx, and
 the shared default no-cloud mode (opt-in via `NX_CLOUD_ENABLED` or
 `enable-nx-cloud`), first-failure circuit breaker and read-only GitHub Actions
 `.nx/cache` restore behavior apply to every project. CI pins
-`NX_CACHE_DIRECTORY=.nx/cache`; only trusted `main` `ci.yml` validation runs
-save the cache, while PRs, forks and other workflows restore from the
-main-scoped `nx-cache-<runner.os>-` prefix. The cache holds only Nx's
-content-addressed task entries (validated against task inputs/outputs hashes),
-never credentials, `.nx/workspace-data`, `node_modules` or coverage/report
-artifacts; GitHub's 10 GB repository cache LRU bounds retention, misses execute
-normally, and `fresh-validation` skips restore/save plus `--skip-nx-cache`, and
+`NX_CACHE_DIRECTORY=.nx/cache` and `NX_WORKSPACE_DATA_DIRECTORY=.nx/workspace-data`;
+only trusted `main` `ci.yml` validation runs save the cache, while PRs, forks
+and other workflows restore from the main-scoped `nx-cache-<runner.os>-`
+prefix. The cache archive holds Nx's content-addressed task outputs
+(validated against task inputs/outputs hashes) plus only the SQLite cache
+index files `.nx/workspace-data/*.db*` (Nx 24 indexes outputs in its
+`cache_outputs` DB; restoring outputs without the DB cannot produce hits). It
+never includes daemon logs/locks, project-graph caches, credentials,
+`node_modules` or coverage/report artifacts; GitHub's 10 GB repository cache
+LRU bounds retention, misses execute normally, and `fresh-validation` skips
+restore/save plus `--skip-nx-cache`, and
 `NX_PARALLEL` (workflow_dispatch input `nx-parallel` or `vars.NX_PARALLEL`,
 default 4 selected from the calibrated local cold-run series (see `CI_BENCHMARKS.md`)) overrides Nx parallelism across
 `ci nx-validate` and `.github/actions/nx-affected` after positive-integer

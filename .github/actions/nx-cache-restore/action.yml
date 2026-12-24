@@ -14,7 +14,12 @@ runs:
       if: ${{ inputs.fresh != 'true' }}
       uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
-        path: .nx/cache
+        # Nx 24 keeps task outputs in .nx/cache but indexes them in a SQLite
+        # cache_outputs DB under workspace-data. Restore both the trusted main
+        # outputs and the index DB, never daemon logs, locks or other state.
+        path: |
+          .nx/cache
+          .nx/workspace-data/*.db*
         key: nx-cache-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
           nx-cache-${{ runner.os }}-

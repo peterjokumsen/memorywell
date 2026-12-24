@@ -698,6 +698,7 @@ class WorkflowContractTests(unittest.TestCase):
             ("publish-pr-screenshot-report.yml", publish_text),
         ]:
             self.assertIn("NX_CACHE_DIRECTORY: .nx/cache", text, name)
+            self.assertIn("NX_WORKSPACE_DATA_DIRECTORY: .nx/workspace-data", text, name)
             self.assertIn("NX_NO_CLOUD:", text, name)
             self.assertIn("uses: ./.github/actions/nx-cache-restore", text, name)
         for text in (ci_text, nightly_text, release_text):
@@ -750,7 +751,13 @@ class WorkflowContractTests(unittest.TestCase):
             ROOT / ".github" / "actions" / "nx-cache-save" / "action.yml"
         ).read_text(encoding="utf-8")
         for action in (restore_action, save_action):
-            self.assertIn("path: .nx/cache", action)
+            self.assertIn(
+                "path: |\n          .nx/cache\n          .nx/workspace-data/*.db*\n",
+                action,
+            )
+            self.assertNotIn("path: .nx/workspace-data\n", action)
+            self.assertNotIn("daemon.log", action)
+            self.assertNotIn("project-graph.json", action)
             self.assertIn("actions/cache/", action)
             self.assertIn("@caa296126883cff596d87d8935842f9db880ef25", action)
             self.assertIn("nx-cache-${{ runner.os }}-", action)
