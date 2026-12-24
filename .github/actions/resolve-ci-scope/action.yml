@@ -14,6 +14,10 @@ inputs:
     description: Validation reason used for push, schedule or manual dispatch runs
     required: false
     default: main-or-manual-full
+  token:
+    description: Read-only GitHub token used to read prior successful main CI runs
+    required: false
+    default: ''
 
 outputs:
   mode:
@@ -55,6 +59,9 @@ runs:
       shell: bash
       env:
         EVENT_NAME: ${{ github.event_name }}
+        EVENT_REF: ${{ github.ref }}
+        REPOSITORY: ${{ github.repository }}
+        TOKEN: ${{ inputs.token }}
         BASE_SHA: ${{ inputs.base-sha }}
         HEAD_SHA: ${{ inputs.head-sha || github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         NON_PR_REASON: ${{ inputs.non-pr-reason }}
@@ -65,12 +72,21 @@ runs:
             --event-name "$EVENT_NAME" \
             --base-sha "$BASE_SHA" \
             --head-sha "$HEAD_SHA")"
+        elif [[ "$EVENT_NAME" == "push" && "$EVENT_REF" == "refs/heads/main" ]]; then
+          scope="$(./tools/shims/ci_resolve-scope \
+            --event-name "$EVENT_NAME" \
+            --ref "$EVENT_REF" \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --repo "$REPOSITORY" \
+            --token "$TOKEN" \
+            --workflow-file ci.yml)"
         else
           scope="$(./tools/shims/ci_resolve-scope \
             --event-name "$EVENT_NAME" \
             --base-sha "$BASE_SHA" \
             --head-sha "$HEAD_SHA" || true)"
-          # Push, schedule and manual dispatch always validate the full workspace.
+          # Schedule, manual dispatch and non-main pushes validate the full workspace.
           resolved_head="$(printf '%s\n' "$scope" | sed -n 's/^head=//p')"
           if [[ -z "$resolved_head" ]]; then
             resolved_head="$HEAD_SHA"
@@ -89,7 +105,7 @@ runs:
         cumulative_base="$(printf '%s\n' "$scope" | sed -n 's/^cumulative_base=//p')"
         validation_mode="$mode"
         validation_reason="$reason"
-        if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "merge_group" ]]; then
+        if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "merge_group" && ! ( "$EVENT_NAME" == "push" && "$EVENT_REF" == "refs/heads/main" ) ]]; then
           validation_mode="full"
           validation_reason="$NON_PR_REASON"
         fi

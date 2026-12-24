@@ -125,8 +125,10 @@ and Nx Cloud token boundaries are unchanged; fork PRs still receive no token.
 ## Mandatory preflight gate and E2E event policy
 
 `.github/workflows/ci.yml` starts every supported event with a read-only
-`preflight` job (`Validate Nx affected dependencies`) with no protected
-environment, no secrets, no Nx Cloud token and `NX_NO_CLOUD=true`. It installs
+`preflight` job (`Validate Nx affected dependencies`) with read-only
+`contents: read` and `actions: read` permissions (the latter only to read prior
+successful main CI run SHAs for main-push affected scope; no write APIs, no
+protected environment, no secrets, no Nx Cloud token and `NX_NO_CLOUD=true`). It installs
 only pinned tools needed to build the full Nx graph with all language plugins
 enabled (Node/pnpm frozen install, .NET SDK, Go, Python), without .NET restore,
 build/test execution, browser, Functions, Bicep CLI, coverage, pre-commit or
@@ -147,7 +149,10 @@ Its steps run in order:
    exact candidate head and both stack-aware bases
    (`incremental_base=merge-base(immediate PR target, head)`,
    `cumulative_base=merge-base(origin/main, head)`), preserving conservative
-   full fallbacks for shallow/ambiguous history, non-PR and manual runs.
+   full fallbacks for shallow/ambiguous history, non-PR and manual runs. Main
+   pushes read prior successful main `ci.yml` runs with the read-only token,
+   select the newest validated ancestor of the candidate through git, and fall
+   back to full with explicit evidence reasons when unavailable/stale.
 3. **Centralized dual-scope candidate planning** — `./tools/shims/ci
 candidate-plan` consumes the resolved scope outputs and batches all
    incremental validation/E2E and cumulative coverage queries into one
@@ -167,18 +172,22 @@ candidate-plan` consumes the resolved scope outputs and batches all
 
 `validate`, `web-e2e` and `bff-e2e` have job-level `needs: [preflight]` and no
 longer re-resolve scope or re-plan tasks; they consume `needs.preflight.outputs`.
-`validate` runs a separate incremental `ci nx-validate` phase
-(`lint,build,format:check` with incremental mode/base/head, reporting into
-`ci-reports/incremental`) and cumulative coverage phase (`test:coverage` with
-cumulative mode/base/head, reporting into `ci-reports/cumulative`), and merges
-both Nx invocations/phases into structured validation evidence. Formatting
+`validate` first compares incremental and cumulative scopes: when modes and
+bases match it runs one unified `ci nx-validate`
+(`lint,build,format:check,test:coverage` reporting into `ci-reports`), while
+stacked PRs with distinct parent/cumulative bases keep incremental and
+cumulative phases reporting into `ci-reports/incremental` and
+`ci-reports/cumulative`. A bounded `ci test-only-validate` pass uses Nx
+`show projects --with-target` to run `test` only for projects without
+`test:coverage`, and both paths feed structured validation evidence. Formatting
 checks use incremental scope; mandatory coverage verification uses cumulative
-scope. E2E jobs consume incremental scope. SonarCloud analysis depends on both
-`preflight` and `validate`; the cancellation-aware `Required` job runs after
-and needs all five jobs, evaluates the preflight result explicitly and fails
-closed. A preflight failure blocks downstream jobs without starting their
-runners/toolchains; Required reports the single root preflight failure rather
-than a wall of missing downstream artifacts.
+scope. E2E jobs consume incremental scope and each consolidate their runtime
+setup into one toolchain action. SonarCloud analysis depends on both
+`preflight` and `validate` on PR/merge-group runs; the cancellation-aware
+`Required` job runs after and needs all five jobs, evaluates the preflight
+result explicitly and fails closed. A preflight failure blocks downstream jobs
+without starting their runners/toolchains; Required reports the single root
+preflight failure rather than a wall of missing downstream artifacts.
 
 E2E applicability is derived from `nx affected/run-many -t e2e` graphs for
 `tag:platform:angular` and `tag:platform:dotnet`, never from project-name

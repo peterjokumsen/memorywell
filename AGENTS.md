@@ -105,8 +105,9 @@ without its conversation history.
   `scripts/` (Cosmos emulator launcher), `bruno/`. See `docs/ARCHITECTURE.md`
   for details, `docs/CI_REPORTING.md` for structured CI reports/report
   contract/baseline, `docs/SONAR.md` for PR analysis and the standalone main
-  `sonar.yml` coverage/scan workflow, and `docs/CI_WORKERS.md` for the opt-in Nx Cloud worker
-  pilot, no-Cloud switch and safe fallback.
+  `sonar.yml` coverage/scan workflow, `docs/STACKED_PRS.md` for stack-aware
+  scopes and main validated-ancestor fallback, and `docs/CI_WORKERS.md` for
+  the opt-in Nx Cloud worker pilot, no-Cloud switch and safe fallback.
 
 ## Maintainability & Cognitive Complexity
 

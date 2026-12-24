@@ -14,11 +14,17 @@ Emits the same key=value contract previously provided by the shell resolver:
 from __future__ import annotations
 
 import dataclasses
+import os
+import re
 import subprocess
 from typing import Callable
 
+from . import main_scope
+
 DEFAULT_MAIN_REF = "origin/main"
 ZERO_SHA = "0000000000000000000000000000000000000000"
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+MAIN_REFS = {"refs/heads/main", "main"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -137,6 +143,49 @@ def _push_outcome(
     )
 
 
+def _main_push_outcome(
+    git: Callable[[list[str]], tuple[int, str]],
+    resolved_head: str,
+    successful_main_heads: tuple[str, ...] | list[str],
+) -> ScopeOutcome:
+    candidates = [
+        str(item).lower()
+        for item in successful_main_heads
+        if isinstance(item, str) and SHA_RE.fullmatch(str(item).lower())
+    ]
+    if not candidates:
+        return _full_outcome("main-no-validated-ancestor", resolved_head)
+    saw_unavailable = False
+    saw_non_ancestor = False
+    for candidate in candidates:
+        code, resolved = git(
+            ["rev-parse", "--verify", f"{candidate}^{{commit}}"]
+        )
+        if code != 0 or not resolved:
+            saw_unavailable = True
+            continue
+        if resolved == resolved_head:
+            return _full_outcome("main-head-already-validated", resolved_head)
+        code, _ = git(["merge-base", "--is-ancestor", resolved, resolved_head])
+        if code == 0:
+            return ScopeOutcome(
+                mode="affected",
+                reason="main-validated-ancestor",
+                head=resolved_head,
+                base=resolved,
+                incremental_base=resolved,
+                cumulative_base=resolved,
+                incremental_reason="main-validated-ancestor",
+                cumulative_reason="main-validated-ancestor",
+            )
+        saw_non_ancestor = True
+    if saw_non_ancestor:
+        return _full_outcome("main-no-validated-ancestor", resolved_head)
+    if saw_unavailable:
+        return _full_outcome("main-validated-ancestor-unavailable", resolved_head)
+    return _full_outcome("main-no-validated-ancestor", resolved_head)
+
+
 def _pr_outcome(
     git: Callable[[list[str]], tuple[int, str]],
     main_ref: str,
@@ -181,12 +230,28 @@ def resolve_scope(
     head_sha: str,
     main_ref: str = DEFAULT_MAIN_REF,
     git: Callable[[list[str]], tuple[int, str]] = _git,
+    *,
+    ref: str = "",
+    successful_main_heads: tuple[str, ...] | list[str] | None = None,
+    main_evidence_reason: str = "",
 ) -> list[str]:
     base_sha = "" if base_sha == ZERO_SHA else base_sha
     resolved_head, problem = _resolve_head(git, head_sha)
     if problem:
         fallback_head = resolved_head or head_sha
         return _outcome_lines(_full_outcome(problem, fallback_head))
+    if event_name == "push" and ref in MAIN_REFS:
+        if main_evidence_reason:
+            return _outcome_lines(
+                _full_outcome(main_evidence_reason, resolved_head)
+            )
+        if successful_main_heads is None:
+            return _outcome_lines(
+                _full_outcome("main-validation-evidence-unavailable", resolved_head)
+            )
+        return _outcome_lines(
+            _main_push_outcome(git, resolved_head, successful_main_heads)
+        )
     resolved_base, merge_base, problem = _resolve_base_and_merge(
         git, base_sha, resolved_head
     )
@@ -205,7 +270,32 @@ def configure_parser(subparsers: object) -> None:
     parser.add_argument("--base-sha", default="")
     parser.add_argument("--head-sha", default="")
     parser.add_argument("--main-ref", default=DEFAULT_MAIN_REF)
+    parser.add_argument("--ref", default="")
+    parser.add_argument("--repo", default="")
+    parser.add_argument("--token", default="")
+    parser.add_argument("--workflow-file", default=main_scope.DEFAULT_WORKFLOW_FILE)
+    parser.add_argument("--api-url", default=main_scope.DEFAULT_API_URL)
+    parser.add_argument("--api-timeout", type=int, default=main_scope.DEFAULT_TIMEOUT)
     parser.set_defaults(func=_cmd_resolve_scope)
+
+
+def _main_push_evidence(
+    args: object,
+) -> tuple[tuple[str, ...] | None, str]:
+    repo = str(getattr(args, "repo", "") or os.environ.get("GITHUB_REPOSITORY", ""))
+    if not repo:
+        return None, "main-validation-evidence-unavailable"
+    token = str(getattr(args, "token", "") or os.environ.get("GITHUB_TOKEN", ""))
+    heads, reason = main_scope.load_successful_main_heads(
+        repo,
+        token,
+        workflow_file=str(
+            getattr(args, "workflow_file", "") or main_scope.DEFAULT_WORKFLOW_FILE
+        ),
+        api_url=str(getattr(args, "api_url", "") or main_scope.DEFAULT_API_URL),
+        timeout=int(getattr(args, "api_timeout", main_scope.DEFAULT_TIMEOUT) or main_scope.DEFAULT_TIMEOUT),
+    )
+    return heads, reason
 
 
 def _cmd_resolve_scope(args: object) -> int:
@@ -213,6 +303,11 @@ def _cmd_resolve_scope(args: object) -> int:
     if not event_name:
         print("--event-name is required", flush=True)
         return 2
+    ref = str(getattr(args, "ref", "") or os.environ.get("GITHUB_REF", ""))
+    successful_main_heads: tuple[str, ...] | None = None
+    main_evidence_reason = ""
+    if event_name == "push" and ref in MAIN_REFS:
+        successful_main_heads, main_evidence_reason = _main_push_evidence(args)
     print(
         "\n".join(
             resolve_scope(
@@ -220,6 +315,9 @@ def _cmd_resolve_scope(args: object) -> int:
                 getattr(args, "base_sha", ""),
                 getattr(args, "head_sha", ""),
                 getattr(args, "main_ref", DEFAULT_MAIN_REF),
+                ref=ref,
+                successful_main_heads=successful_main_heads,
+                main_evidence_reason=main_evidence_reason,
             )
         )
     )

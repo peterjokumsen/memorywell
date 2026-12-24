@@ -108,14 +108,18 @@ def resolve_candidate_scope(
     *,
     main_ref: str = scope.DEFAULT_MAIN_REF,
     non_pr_reason: str = DEFAULT_NON_PR_REASON,
+    ref: str = "",
     resolved_scope: dict[str, str] | None = None,
 ) -> dict[str, str]:
     if resolved_scope is not None:
         return _normalize_resolved_scope(resolved_scope)
     resolved = _parse_scope_lines(
-        scope.resolve_scope(event_name, base_sha, head_sha, main_ref)
+        scope.resolve_scope(event_name, base_sha, head_sha, main_ref, ref=ref)
     )
-    if event_name in {"pull_request", "merge_group"}:
+    keep_scope = event_name in {"pull_request", "merge_group"} or (
+        event_name == "push" and ref in scope.MAIN_REFS
+    )
+    if keep_scope:
         validation_mode = resolved.get("mode", "full") or "full"
         validation_reason = resolved.get("reason", "") or "unknown"
     else:
@@ -1056,6 +1060,7 @@ def _build_candidate_plan_evaluator(
         head_sha,
         main_ref=main_ref,
         non_pr_reason=non_pr_reason,
+        ref=ref,
         resolved_scope=resolved_scope,
     )
     scope_model = _scope_model(scope_info)
@@ -1189,6 +1194,7 @@ def build_candidate_plan(
         head_sha,
         main_ref=main_ref,
         non_pr_reason=non_pr_reason,
+        ref=ref,
         resolved_scope=resolved_scope,
     )
     scope_model = _scope_model(scope_info)

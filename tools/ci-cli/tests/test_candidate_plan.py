@@ -647,6 +647,16 @@ class CandidatePlanTests(unittest.TestCase):
         self.assertTrue(plan["incremental"]["e2e"]["bff"]["applicable"])
 
     def test_main_ci_skips_both_e2e_for_push_and_dispatch(self):
+        full_lines = [
+            "mode=full",
+            "reason=main-or-manual-full",
+            "base=",
+            f"head={HEAD}",
+            "incremental_base=",
+            "cumulative_base=",
+            "incremental_reason=main-or-manual-full",
+            "cumulative_reason=main-or-manual-full",
+        ]
         for event_name in ("push", "workflow_dispatch"):
             with self.subTest(event=event_name):
                 runner = FakePlanNx(projects=["web-dashboard", "backends-bff", "ci-cli"])
@@ -654,6 +664,7 @@ class CandidatePlanTests(unittest.TestCase):
                     runner,
                     event_name=event_name,
                     ref="refs/heads/main",
+                    scope_lines=full_lines,
                 )
                 self.assertEqual(plan["planStatus"], "full")
                 self.assertEqual(plan["scope"]["incremental"]["mode"], "full")
@@ -681,6 +692,58 @@ class CandidatePlanTests(unittest.TestCase):
                 self.assertFalse(
                     any("e2e" in command for command in runner.commands)
                 )
+
+    def test_main_push_affected_plan_uses_validated_ancestor_and_skips_e2e(self):
+        lines = [
+            "mode=affected",
+            "reason=main-validated-ancestor",
+            f"base={INCREMENTAL}",
+            f"head={HEAD}",
+            f"incremental_base={INCREMENTAL}",
+            f"cumulative_base={INCREMENTAL}",
+            "incremental_reason=main-validated-ancestor",
+            "cumulative_reason=main-validated-ancestor",
+        ]
+        runner = FakePlanNx(
+            affected_projects=["web-dashboard"],
+            incremental_validation_tasks=[("web-dashboard", "lint")],
+            cumulative_validation_tasks=[("web-dashboard", "test:coverage")],
+        )
+        plan = build_plan(
+            runner,
+            event_name="push",
+            ref="refs/heads/main",
+            scope_lines=lines,
+        )
+        self.assertEqual(plan["planStatus"], "planned")
+        self.assertEqual(plan["scope"]["incremental"]["mode"], "affected")
+        self.assertEqual(plan["scope"]["cumulative"]["mode"], "affected")
+        self.assertEqual(plan["scope"]["incremental"]["base"], INCREMENTAL)
+        self.assertEqual(plan["scope"]["cumulative"]["base"], INCREMENTAL)
+        self.assertEqual(plan["scope"]["incremental"]["reason"], "main-validated-ancestor")
+        self.assertTrue(plan["policy"]["mainCiE2eExcluded"])
+        for suite in ("web", "bff"):
+            self.assertFalse(plan["incremental"]["e2e"][suite]["applicable"])
+            self.assertEqual(
+                plan["incremental"]["e2e"][suite]["status"],
+                "not-applicable-main-policy",
+            )
+        outputs = output_map(plan)
+        self.assertEqual(outputs["incremental_mode"], "affected")
+        self.assertEqual(outputs["incremental_base"], INCREMENTAL)
+        self.assertEqual(outputs["cumulative_mode"], "affected")
+        self.assertEqual(outputs["cumulative_base"], INCREMENTAL)
+        self.assertEqual(outputs["e2e_policy"], "main-ci-e2e-excluded")
+        self.assertEqual(outputs["has_web_e2e"], "false")
+        affected_queries = [
+            command
+            for command in runner.commands
+            if "show" in command and "--affected" in command
+        ]
+        self.assertTrue(affected_queries)
+        self.assertTrue(
+            all(f"--base={INCREMENTAL}" in command for command in affected_queries)
+        )
 
     def test_non_main_dispatch_full_conservative_e2e_plans(self):
         lines = [
