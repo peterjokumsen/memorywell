@@ -82,9 +82,12 @@ The setup action restores only safe dependency/tool locations:
 - Go module/build cache keyed by OS, architecture, resolved Go version and
   `tools/memwell-cli/go.sum`, with compatible restore keys
 - NuGet packages keyed by OS, architecture, resolved .NET SDK version and
-  `global.json`/`Directory.Build.props`/solution/project dependency
-  definitions, with compatible restore keys, followed by `dotnet restore`
-  verification
+  `global.json`/`Directory.Build.props`/solution/project definitions plus the
+  repository local tool manifest `.config/dotnet-tools.json`, with compatible
+  restore keys, followed by `dotnet restore` verification. Jobs that need the
+  pinned formatter request opt-in `restore-dotnet-tools: 'true'`, which runs
+  `dotnet tool restore` from the repository manifest after setup; no global
+  tool install is used.
 - pip download cache keyed by OS, architecture, resolved Python version and
   tool version files; pre-commit hook cache keyed by OS/architecture/resolved
   Python and `.pre-commit-config.yaml`; pre-commit virtualenv keyed by

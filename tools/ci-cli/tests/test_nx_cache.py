@@ -38,6 +38,10 @@ class NxCacheIndexRegressionTests(unittest.TestCase):
             # exercise real local cache reads/writes.
             "NX_SKIP_NX_CACHE",
             "NX_DB_NAME",
+            "NX_SKIP_NX_CACHE",
+            "NX_DISABLE_NX_CACHE",
+            "NX_DISABLE_REMOTE_CACHE",
+            "NX_SKIP_REMOTE_CACHE",
         ):
             env.pop(key, None)
         env.update(

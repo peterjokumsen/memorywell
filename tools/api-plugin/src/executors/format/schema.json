@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "type": "object",
+  "properties": {
+    "check": {
+      "type": "boolean",
+      "description": "Verify formatting without modifying files."
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Workspace-relative files to format instead of the project's owned source files."
+    }
+  },
+  "additionalProperties": false
+}
