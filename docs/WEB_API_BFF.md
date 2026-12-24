@@ -140,25 +140,35 @@ Do not edit generated files by hand.
   dedicated `instance` container (`partition key /id`). The singleton
   `instance/owner` document stores `{ id: "owner", identityProvider, userId,
 status: pending|initializing|claimed, householdId?, contributorId?,
-createdAt?, claimedAt?, updatedAt? }` and is written by
-  `memwell owner bootstrap/repair` (see [`CLI.md`](CLI.md)). Only a matching
-  pending record with zero households grants `setup_required`: the BFF then
-  permits only `GET /api/session` and `POST /api/households`. That request
-  atomically claims `pending -> initializing` (Cosmos ETag / conditional
-  replace), creates the first household and deterministic founder `Owner`
-  contributor, then marks the record `claimed` with rollback on failure.
-  Concurrent attempts yield one success and conflicts (`409`) for others.
+claimToken?, claimStartedAt?, claimMode?, createdAt?, claimedAt?,
+updatedAt? }` and is written by `memwell owner bootstrap/repair` (see
+  [`CLI.md`](CLI.md)). Only a matching pending record with zero households
+  grants `setup_required`: the BFF then permits only `GET /api/session` and
+  `POST /api/households`. That request atomically claims
+  `pending -> initializing` with an ETag-conditional replace that records a
+  fresh `claimToken`, `claimStartedAt` and `claimMode: "setup"`, creates the
+  first household and deterministic founder `Owner` contributor, then marks
+  the record `claimed` only if the stored version, claim token, identity and
+  `initializing` status still match; the same fences guard rollback to
+  `pending`. Completion/rollback clear the claim marker fields. Concurrent or
+  stale attempts yield one success and conflicts (`409`) for others without
+  overwriting changed identity/version state.
   Strict single-household rule: once any household exists,
   `POST /api/households` returns `409`; there is no persistent instance-wide
   role or additional household creation path.
 - **Guarded repair:** `memwell owner repair --household <id> --yes` is the
-  documented recovery path when households exist without an active Owner. It
-  preserves unrelated memberships/data, never overwrites an active Owner,
-  requires explicit `--household`/`--replace` and confirmation, and supports
-  `--dry-run`. `memwell owner status` reports recorded Cosmos state only;
-  `/api/ready` remains dependency readiness and does not assert authenticated
-  owner verification. Declare authenticated-owner readiness only after
-  owner-approved signed-in verification.
+  documented recovery path when households exist without an active Owner or an
+  initialization was interrupted/stale. It uses versioned owner reservations
+  (`claimToken`/`claimStartedAt`/ETag), conditional contributor writes with
+  compensating rollback, preserves unrelated memberships/data, never
+  overwrites an active Owner, requires explicit `--household`/`--replace` and
+  confirmation, and supports `--dry-run` and `--stale-after` (default `2m`).
+  Active initialization is refused; stale initialization is inspected and
+  reconciled idempotently. `memwell owner status` reports recorded Cosmos state
+  (including initialization activity) only; `/api/ready` remains dependency
+  readiness and does not assert authenticated owner verification. Declare
+  authenticated-owner readiness only after owner-approved signed-in
+  verification.
 - Memory reads enforce role/privacy visibility: Full Contributors see only
   their own memories, Observers see non-private memories, and Owners see all
   except memories marked private by another Owner/Admin. Only Owners may set
@@ -172,7 +182,9 @@ createdAt?, claimedAt?, updatedAt? }` and is written by
   and BFF authorization services; the duplicate Workers invite HTTP trigger
   is removed. Invite claim persists the invitee's verified `userId` and
   `identityProvider`; the frontend refreshes `GET /api/session` after a
-  successful claim instead of inferring authority from claims.
+  successful claim, confirms the exact claimed household membership before
+  navigation, and retries only the session check (never the invite) while
+  pending instead of inferring authority from claims.
 - CORS uses an explicit allowlist from `CORS_ALLOWED_ORIGINS` (comma-separated
   origins, usually the Static Web App URL plus local development ports).
   Wildcards are rejected. The API fails preflight/requests from origins outside
