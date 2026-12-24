@@ -306,7 +306,7 @@
     },
     {
       "id": "shared-dotnet-toolchain-pin-selection",
-      "description": "The pinned .NET toolchain version selects all .NET projects and tests without selecting web, Go, Python or Bicep projects.",
+      "description": "The pinned .NET toolchain version selects all .NET projects including the shared .NET formatting project without selecting web, Go, Python or Bicep projects.",
       "files": [".github/toolchains/dotnet-version"],
       "requiredProjects": [
         "backends-core",
@@ -314,13 +314,58 @@
         "backends-bff",
         "backends-bff-tests",
         "backends-workers",
-        "backends-workers-tests"
+        "backends-workers-tests",
+        "dotnet-workspace"
       ],
       "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "ci-cli", "infra"],
       "requiredTasks": [
         { "project": "backends-core", "target": "build" },
         { "project": "backends-bff-tests", "target": "test:coverage" },
-        { "project": "backends-workers-tests", "target": "test:coverage" }
+        { "project": "backends-workers-tests", "target": "test:coverage" },
+        { "project": "dotnet-workspace", "target": "format:check" }
+      ]
+    },
+    {
+      "id": "dotnet-format-config-selects-formatter-targets",
+      "description": "CSharpier tool/config/ignore changes select all .NET formatting projects and their format:check tasks without selecting unrelated languages.",
+      "files": [".csharpierrc.json", ".csharpierignore", ".config/dotnet-tools.json"],
+      "requiredProjects": [
+        "backends-bff",
+        "backends-bff-tests",
+        "backends-core",
+        "backends-core-tests",
+        "backends-workers",
+        "backends-workers-tests",
+        "dotnet-workspace"
+      ],
+      "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "ci-cli", "infra"],
+      "requiredTasks": [
+        { "project": "backends-bff", "target": "format:check" },
+        { "project": "backends-bff-tests", "target": "format:check" },
+        { "project": "backends-core", "target": "format:check" },
+        { "project": "backends-core-tests", "target": "format:check" },
+        { "project": "backends-workers", "target": "format:check" },
+        { "project": "backends-workers-tests", "target": "format:check" },
+        { "project": "dotnet-workspace", "target": "format:check" }
+      ]
+    },
+    {
+      "id": "root-dotnet-shared-xml-selects-workspace-formatter",
+      "description": "Root shared .NET XML changes select the dedicated workspace formatter scope and .NET projects without selecting unrelated languages.",
+      "files": ["Directory.Build.props", "MemoryWell.slnx"],
+      "requiredProjects": [
+        "backends-bff",
+        "backends-bff-tests",
+        "backends-core",
+        "backends-core-tests",
+        "backends-workers",
+        "backends-workers-tests",
+        "dotnet-workspace"
+      ],
+      "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "ci-cli", "infra"],
+      "requiredTasks": [
+        { "project": "backends-core", "target": "format:check" },
+        { "project": "dotnet-workspace", "target": "format:check" }
       ]
     },
     {

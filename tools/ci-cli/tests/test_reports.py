@@ -68,7 +68,6 @@ def validation_env(**overrides: str) -> dict[str, str]:
         "NX_OUTCOME": "success",
         "PRE_COMMIT_OUTCOME": "success",
         "FORMAT_NX_OUTCOME": "success",
-        "FORMAT_DOTNET_OUTCOME": "success",
         "FORMAT_GO_OUTCOME": "success",
         "SHELL_OUTCOME": "success",
         "CONFORMANCE_OUTCOME": "success",
@@ -315,7 +314,6 @@ class ProducerBuilderTests(unittest.TestCase):
                 "NX_OUTCOME": "success",
                 "PRE_COMMIT_OUTCOME": "success",
                 "FORMAT_NX_OUTCOME": "success",
-                "FORMAT_DOTNET_OUTCOME": "success",
                 "FORMAT_GO_OUTCOME": "success",
                 "SHELL_OUTCOME": "success",
                 "CONFORMANCE_OUTCOME": "success",
@@ -347,6 +345,7 @@ class ProducerBuilderTests(unittest.TestCase):
             checks = {item["id"]: item for item in report["checks"]}
             self.assertNotIn("bicep-build", checks)
             self.assertNotIn("bicep-format", checks)
+            self.assertNotIn("format-dotnet", checks)
             self.assertEqual(checks["coverage-summary-web"]["required"], False)
             coverage = report["evidence"]["coverage"]
             self.assertEqual(coverage["status"], "success")
@@ -616,7 +615,6 @@ class ProducerBuilderTests(unittest.TestCase):
                 "NX_OUTCOME": "failure",
                 "PRE_COMMIT_OUTCOME": "success",
                 "FORMAT_NX_OUTCOME": "success",
-                "FORMAT_DOTNET_OUTCOME": "success",
                 "FORMAT_GO_OUTCOME": "success",
                 "SHELL_OUTCOME": "success",
                 "CONFORMANCE_OUTCOME": "success",

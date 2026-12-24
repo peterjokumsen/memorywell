@@ -251,12 +251,14 @@ fallback live in [`CI_WORKERS.md`](CI_WORKERS.md).
 
 ### Nx cache policy
 
-- Deterministic `build`, `test`, `test:coverage` and `lint` targets may use the
-  local and remote Nx cache. Target inputs are platform-scoped named inputs
-  (`nodeShared`, `dotnetShared`, `goShared`, `pythonShared`, tooling and native
-  toolchain pins) plus project files/transitive production inputs; there is no
-  broad `sharedGlobals`, Docker or `WORKSPACE_IMAGE` input. Outputs are declared
-  (including .NET `bin`/`obj` and coverage report paths).
+- Deterministic `build`, `test`, `test:coverage`, `lint` and non-mutating
+  `format:check` targets may use the local and remote Nx cache. Target inputs
+  are platform-scoped named inputs (`nodeShared`, `dotnetShared`,
+  `dotnetFormatting`, `goShared`, `pythonShared`, tooling and native toolchain
+  pins) plus project files/transitive production inputs; there is no broad
+  `sharedGlobals`, Docker or `WORKSPACE_IMAGE` input. Outputs are declared
+  (including .NET `bin`/`obj` and coverage report paths). Explicit `format`
+  targets write files and are never cached.
 - E2E and Playwright atomized targets are non-cacheable because they depend on
   browsers, local services, network and live side effects. Sonar scanning,
   scanner begin/build/end and quality-gate verification are never Nx-cached or

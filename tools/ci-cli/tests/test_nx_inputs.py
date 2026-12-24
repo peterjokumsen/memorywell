@@ -87,6 +87,65 @@ class NxInputBoundaryTests(unittest.TestCase):
                 shared,
             )
 
+    def test_dotnet_formatting_inputs_and_targets_cover_tool_config_and_sources(self):
+        formatting = set(named_inputs(self.nx, "dotnetFormatting"))
+        for expected in [
+            "{workspaceRoot}/.config/dotnet-tools.json",
+            "{workspaceRoot}/.csharpierrc.json",
+            "{workspaceRoot}/.csharpierignore",
+            "{workspaceRoot}/.gitignore",
+            "{projectRoot}/.gitignore",
+        ]:
+            self.assertIn(expected, formatting)
+        self.assertNotIn("{workspaceRoot}/MemoryWell.slnx", formatting)
+        self.assertNotIn("nodeShared", formatting)
+        self.assertNotIn("goShared", formatting)
+
+        projects = [
+            "backends/bff",
+            "backends/bff/tests",
+            "backends/core",
+            "backends/core/tests",
+            "backends/workers",
+            "backends/workers/tests",
+        ]
+        for relative in projects:
+            targets = load_json(ROOT / relative / "project.json")["targets"]
+            for name, cache in (("format:check", True), ("format", False)):
+                self.assertIn(name, targets, relative)
+                target = targets[name]
+                self.assertEqual(target["executor"], "@memorywell/api-plugin:format")
+                self.assertIs(target["cache"], cache)
+                for expected in [
+                    "default",
+                    "!{projectRoot}/tests/**",
+                    "dotnetShared",
+                    "dotnetFormatting",
+                ]:
+                    self.assertIn(expected, target["inputs"], f"{relative}:{name}")
+                self.assertEqual(
+                    bool(target.get("options", {}).get("check", False)),
+                    name == "format:check",
+                )
+
+        workspace = load_json(ROOT / "backends" / "workspace" / "project.json")
+        self.assertEqual(workspace["name"], "dotnet-workspace")
+        self.assertIn("platform:dotnet", workspace["tags"])
+        for name, cache in (("format:check", True), ("format", False)):
+            target = workspace["targets"][name]
+            self.assertEqual(target["executor"], "@memorywell/api-plugin:format")
+            self.assertIs(target["cache"], cache)
+            for expected in ["default", "dotnetShared", "dotnetFormatting"]:
+                self.assertIn(expected, target["inputs"], f"dotnet-workspace:{name}")
+            self.assertEqual(
+                target["options"],
+                {
+                    "files": ["Directory.Build.props", "MemoryWell.slnx"],
+                    **({"check": True} if name == "format:check" else {}),
+                },
+            )
+        self.assertIn("!dotnet-workspace", self.nx["release"]["projects"])
+
     def test_every_project_declares_matching_platform_inputs(self):
         expected = {
             "platform:dotnet": "dotnetShared",

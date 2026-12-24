@@ -14,7 +14,7 @@
     "lint": {
       "implementation": "./src/executors/lint/executor",
       "schema": "./src/executors/lint/schema.json",
-      "description": "Lint a .NET API project and validate API route conventions."
+      "description": "Validate API route conventions for a .NET project."
     },
     "format": {
       "implementation": "./src/executors/format/executor",

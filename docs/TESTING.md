@@ -19,11 +19,14 @@ enabled, and manual dispatch:
   coverage phase (`test:coverage` including stacked parent changes) with
   mandatory cumulative coverage-output verification and a single `coverage`
   artifact plus summaries
-- pre-commit hooks across all files, Nx/.NET/Go formatting, shell syntax,
-  ShellCheck, logging self-check, conformance, documentation duplication, and
-  mandatory formatting checks run in the same consolidated setup without
-  per-platform dependency installs; Bicep build/lint/format:check are inferred
-  Nx targets in the unified graph (no separate Bicep cache or steps)
+- pre-commit hooks across all files, Nx formatting (Prettier), CSharpier-driven
+  .NET `format:check`, Go formatting, shell syntax, ShellCheck, logging
+  self-check, conformance, documentation duplication, and mandatory formatting
+  checks run in the same consolidated setup without per-platform dependency
+  installs; Bicep build/lint/format:check are inferred Nx targets and .NET
+  CSharpier check/format targets run in the unified Nx graph (no separate
+  Bicep/.NET formatting steps or cache, and legacy standalone `dotnet format`
+  gates are retired)
 - separate web and BFF Playwright E2E jobs preserve reports, traces,
   structured results, screenshot baselines/comparison/provenance and artifact
   consumers

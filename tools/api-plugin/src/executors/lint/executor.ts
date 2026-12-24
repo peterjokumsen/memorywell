@@ -1,5 +1,5 @@
 import { findApiRouteViolations } from '../../helpers/api-routes.js';
-import { resolveProjectRoot, runDotnetCommand } from '../../helpers/dotnet-command.js';
+import { resolveProjectRoot } from '../../helpers/dotnet-command.js';
 
 export default async function lintExecutor(_options: unknown, context: any) {
   const projectRoot = resolveProjectRoot(context);
@@ -7,10 +7,6 @@ export default async function lintExecutor(_options: unknown, context: any) {
     console.error(
       `Could not resolve the project root for "${context?.projectName ?? '<unknown>'}".`,
     );
-    return { success: false };
-  }
-  const formatResult = await runDotnetCommand('format', ['--verify-no-changes'], projectRoot);
-  if (!formatResult.success) {
     return { success: false };
   }
   const violations = await Promise.resolve(findApiRouteViolations(context.root));
