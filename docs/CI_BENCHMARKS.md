@@ -119,10 +119,11 @@ diagnostics code that were subsequently fixed at `1e301d8` (not a benchmark
 gate failure). A separate PR run (`51569339357`) confirmed the restore action
 attempted `nx-cache-Linux-51569339357-1` / `nx-cache-Linux-` and logged
 `Cache not found for input keys` because main-only cache writes cannot be
-seeded by pre-merge PR runs. Consequently live cold/warm comparisons at 3 and
-6 and live warm hits remain blocked pre-merge by runner wall time and the
-main-only cache write policy; local pinned cold/warm 3/4/6 evidence above is
-the supporting warm-cache measurement, with 29/29 hits at ~2.8 s.
+seeded by pre-merge PR runs. Live cold/warm comparisons at 3 and 6 were not
+executed on live runners because of runner wall-time cost; the local pinned
+cold/warm 3/4/6 evidence above is the supporting warm-cache measurement, with
+29/29 hits at ~2.8 s. Cross-run live warm hits were later verified post-merge
+(see below).
 
 Selected default: **4** (`NX_PARALLEL` / `nx-parallel` input overridable),
 based on the local 4-CPU-pinned cold series (90.454 s at 4 vs 115.570 s at 3
@@ -159,9 +160,33 @@ run opened a new empty DB while logs reported `Unrecognized Cache Artifacts`
 and restored files from two different DB filenames. Follow-up
 `fix/407-nx-cache-db-name` pins `NX_DB_NAME=ci-nx-cache` on all Nx workflows
 and asserts the deterministic `ci-nx-cache-v6.db*` filename in the regression
-test. Live warm cache-hit re-verification and measured savings remain pending
-until that follow-up merges to main; do not claim warm-cache improvement from
-prior runs.
+test.
+
+After that follow-up merged to `d8612d81`, live cross-run warm caching was
+verified:
+
+- Cold main push run `51637775349` (and Validate job 469 s, workflow wall
+  702 s) saved deterministic archive `nx-cache-Linux-51637775349-1`
+  (146.93 MiB) containing `.nx/cache` and
+  `.nx/workspace-data/ci-nx-cache-v6.db*`. It restored the older
+  pre-deterministic archive, so it still had only 6 same-run `.NET` hits / 60
+  misses / 2 non-cacheable (incremental validation 160.111 s).
+- Warm main `workflow_dispatch` run `51639662150` restored
+  `nx-cache-Linux-51637775349-1` (154,075,961 B) with no `Unrecognized Cache
+Artifacts` warning. Incremental validation: **67 local hits / 0 misses /
+  2 non-cacheable (100.0% hit rate)**, 0.206 s wall vs 160.111 s cold;
+  cumulative: **27 local hits / 0 misses / 2 non-cacheable (100.0%)**;
+  aggregate **94 local hits / 0 misses (100.0%)**. Validate job 163 s vs
+  469 s cold; workflow wall 418 s vs 702 s cold (~40% reduction). The
+  remaining critical path was SonarCloud analysis at 199 s.
+- Post-merge fresh-validation CI regression run `51655219369` failed the
+  `test_nx_cache.py` indexed restore assertion because an outer
+  `--skip-nx-cache` run exported `NX_SKIP_NX_CACHE=true` into the nested Nx
+  invocation; PR #435 (`9c5488fd`) isolates injected cache flags in the test
+  fixture and asserts matching task hashes, deterministic DB naming and the
+  `cache_outputs` index row. Production cache/security/fresh-validation
+  behavior was unchanged; main push run `51661026843` passed Required and
+  SonarCloud Code Analysis.
 
 ## Native implementation measurements
 
