@@ -1142,11 +1142,11 @@ def build_candidate_plan(
     root: Path | None = None,
     env: dict[str, str] | None = None,
     runner: Runner = run_process,
-    resolved_scope: dict[str, str] | None = None,
     **options: Any,
 ) -> dict[str, Any]:
     engine = str(options.pop("engine", "auto"))
     evaluator = options.pop("evaluator", None)
+    resolved_scope: dict[str, str] | None = options.pop("resolved_scope", None)
     if options:
         unexpected = ", ".join(sorted(options))
         raise TypeError(f"Unexpected candidate plan option(s): {unexpected}")

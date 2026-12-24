@@ -1065,7 +1065,7 @@ def _load_contract_cases(
                 engine=engine,
             ),
         )
-    return cases, tuple(), None
+    return cases, (), None
 
 
 def run_contracts(
