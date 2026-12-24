@@ -11,6 +11,15 @@ public sealed record OwnerInitializationStart(
     string? ClaimToken = null,
     string? OwnerVersion = null);
 
+public enum OwnerInitializationStatus
+{
+    Active,
+    Completed,
+    RolledBack,
+    ClaimLost,
+    Uncertain,
+}
+
 /// <summary>
 /// Resolves the operator-provisioned initial-owner bootstrap record stored in
 /// the dedicated Cosmos <c>instance</c> container. The bootstrap grants only a
@@ -31,6 +40,7 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
     private const string ClaimTokenField = "claimToken";
     private const string ClaimStartedAtField = "claimStartedAt";
     private const string ClaimModeField = "claimMode";
+    private const string LastOperationTokenField = "lastOperationToken";
     private const string SetupClaimMode = "setup";
     private const string HouseholdIdField = "householdId";
     private const string ContributorIdField = "contributorId";
@@ -96,12 +106,21 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         updated.Remove(HouseholdIdField);
         updated.Remove(ContributorIdField);
         updated.Remove("claimedAt");
+        updated.Remove(LastOperationTokenField);
 
-        var replaced = await store.ReplaceIfVersionAsync(
-            InstanceEntity,
-            updated,
-            versioned.Version,
-            cancellationToken);
+        BffVersionedDocument? replaced;
+        try
+        {
+            replaced = await store.ReplaceIfVersionAsync(
+                InstanceEntity,
+                updated,
+                versioned.Version,
+                cancellationToken);
+        }
+        catch (Exception)
+        {
+            replaced = await ReconcileStartAsync(principal, claimToken);
+        }
         if (replaced is null)
         {
             return new OwnerInitializationStart(
@@ -115,16 +134,100 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
             OwnerVersion: replaced.Version);
     }
 
-    public async Task<bool> CompleteInitializationAsync(
+    private async Task<BffVersionedDocument?> ReconcileStartAsync(
+        AuthenticatedPrincipal principal,
+        string claimToken)
+    {
+        try
+        {
+            var current = await store.FindVersionedAsync(
+                InstanceEntity,
+                OwnerDocumentId,
+                OwnerDocumentId,
+                CancellationToken.None);
+            if (current is null
+                || !string.Equals(
+                    ReadString(current.Document, StatusField),
+                    InitializingStatus,
+                    StringComparison.Ordinal)
+                || !string.Equals(
+                    ReadString(current.Document, ClaimTokenField),
+                    claimToken,
+                    StringComparison.Ordinal)
+                || !MatchesIdentity(current.Document, principal))
+            {
+                return null;
+            }
+            return current;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    public async Task<OwnerInitializationStatus> InspectClaimAsync(
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start,
+        string? householdId,
+        string? contributorId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(start.ClaimToken)
+            || string.IsNullOrWhiteSpace(start.OwnerVersion))
+        {
+            return OwnerInitializationStatus.ClaimLost;
+        }
+        BffVersionedDocument? current;
+        try
+        {
+            current = await store.FindVersionedAsync(
+                InstanceEntity,
+                OwnerDocumentId,
+                OwnerDocumentId,
+                cancellationToken);
+        }
+        catch (Exception)
+        {
+            return OwnerInitializationStatus.Uncertain;
+        }
+        if (current is null)
+            return OwnerInitializationStatus.ClaimLost;
+        if (MatchesFencedClaim(current, principal, start))
+            return OwnerInitializationStatus.Active;
+        if (IsCommittedCompletion(current.Document, principal, start, householdId, contributorId))
+            return OwnerInitializationStatus.Completed;
+        return OwnerInitializationStatus.ClaimLost;
+    }
+
+    public async Task<OwnerInitializationStatus> TryCompleteInitializationAsync(
         AuthenticatedPrincipal principal,
         OwnerInitializationStart start,
         string householdId,
         string contributorId,
         CancellationToken cancellationToken)
     {
-        var current = await FindFencedInitializationAsync(principal, start, cancellationToken);
-        if (current is null)
-            return false;
+        if (string.IsNullOrWhiteSpace(start.ClaimToken)
+            || string.IsNullOrWhiteSpace(start.OwnerVersion))
+        {
+            return OwnerInitializationStatus.ClaimLost;
+        }
+        BffVersionedDocument? current;
+        try
+        {
+            current = await store.FindVersionedAsync(
+                InstanceEntity,
+                OwnerDocumentId,
+                OwnerDocumentId,
+                cancellationToken);
+        }
+        catch (Exception)
+        {
+            return OwnerInitializationStatus.Uncertain;
+        }
+        if (current is null || !MatchesFencedClaim(current, principal, start))
+            return await ReconcileCompletionAsync(principal, start, householdId, contributorId);
+
         var updated = (JObject)current.Document.DeepClone();
         var now = UtcNowString();
         updated[StatusField] = ClaimedStatus;
@@ -135,22 +238,69 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         updated.Remove(ClaimTokenField);
         updated.Remove(ClaimStartedAtField);
         updated.Remove(ClaimModeField);
-        var replaced = await store.ReplaceIfVersionAsync(
-            InstanceEntity,
-            updated,
-            start.OwnerVersion!,
-            cancellationToken);
-        return replaced is not null;
+        updated.Remove(LastOperationTokenField);
+        try
+        {
+            var replaced = await store.ReplaceIfVersionAsync(
+                InstanceEntity,
+                updated,
+                start.OwnerVersion!,
+                cancellationToken);
+            if (replaced is not null)
+                return OwnerInitializationStatus.Completed;
+        }
+        catch (Exception)
+        {
+            // A failed response may still have committed; always reconcile before compensating.
+        }
+        return await ReconcileCompletionAsync(principal, start, householdId, contributorId);
     }
 
-    public async Task<bool> RollbackInitializationAsync(
+    public async Task<bool> CompleteInitializationAsync(
         AuthenticatedPrincipal principal,
         OwnerInitializationStart start,
+        string householdId,
+        string contributorId,
+        CancellationToken cancellationToken) =>
+        await TryCompleteInitializationAsync(
+            principal,
+            start,
+            householdId,
+            contributorId,
+            cancellationToken) == OwnerInitializationStatus.Completed;
+
+    public async Task<OwnerInitializationStatus> TryRollbackInitializationAsync(
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start,
+        string? householdId,
+        string? contributorId,
         CancellationToken cancellationToken)
     {
-        var current = await FindFencedInitializationAsync(principal, start, cancellationToken);
+        if (string.IsNullOrWhiteSpace(start.ClaimToken)
+            || string.IsNullOrWhiteSpace(start.OwnerVersion))
+        {
+            return OwnerInitializationStatus.ClaimLost;
+        }
+        BffVersionedDocument? current;
+        try
+        {
+            current = await store.FindVersionedAsync(
+                InstanceEntity,
+                OwnerDocumentId,
+                OwnerDocumentId,
+                cancellationToken);
+        }
+        catch (Exception)
+        {
+            return OwnerInitializationStatus.Uncertain;
+        }
         if (current is null)
-            return false;
+            return OwnerInitializationStatus.ClaimLost;
+        if (IsCommittedCompletion(current.Document, principal, start, householdId, contributorId))
+            return OwnerInitializationStatus.Completed;
+        if (!MatchesFencedClaim(current, principal, start))
+            return OwnerInitializationStatus.ClaimLost;
+
         var updated = (JObject)current.Document.DeepClone();
         updated[StatusField] = PendingStatus;
         updated[UpdatedAtField] = UtcNowString();
@@ -160,38 +310,138 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         updated.Remove(HouseholdIdField);
         updated.Remove(ContributorIdField);
         updated.Remove("claimedAt");
-        var replaced = await store.ReplaceIfVersionAsync(
-            InstanceEntity,
-            updated,
-            start.OwnerVersion!,
-            cancellationToken);
-        return replaced is not null;
+        updated[LastOperationTokenField] = start.ClaimToken;
+        try
+        {
+            var replaced = await store.ReplaceIfVersionAsync(
+                InstanceEntity,
+                updated,
+                start.OwnerVersion!,
+                cancellationToken);
+            if (replaced is not null)
+                return OwnerInitializationStatus.RolledBack;
+        }
+        catch (Exception)
+        {
+            // Re-read below to distinguish a committed rollback from a lost claim.
+        }
+        return await ReconcileRollbackAsync(principal, start, householdId, contributorId);
     }
 
-    private async Task<BffVersionedDocument?> FindFencedInitializationAsync(
+    public async Task<bool> RollbackInitializationAsync(
         AuthenticatedPrincipal principal,
         OwnerInitializationStart start,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        await TryRollbackInitializationAsync(
+            principal,
+            start,
+            null,
+            null,
+            cancellationToken) == OwnerInitializationStatus.RolledBack;
+
+    private async Task<OwnerInitializationStatus> ReconcileCompletionAsync(
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start,
+        string householdId,
+        string contributorId)
+    {
+        BffVersionedDocument? current;
+        try
+        {
+            current = await store.FindVersionedAsync(
+                InstanceEntity,
+                OwnerDocumentId,
+                OwnerDocumentId,
+                CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            return OwnerInitializationStatus.Uncertain;
+        }
+        if (current is null)
+            return OwnerInitializationStatus.ClaimLost;
+        if (IsCommittedCompletion(current.Document, principal, start, householdId, contributorId))
+            return OwnerInitializationStatus.Completed;
+        if (MatchesFencedClaim(current, principal, start))
+            return OwnerInitializationStatus.Active;
+        return OwnerInitializationStatus.ClaimLost;
+    }
+
+    private async Task<OwnerInitializationStatus> ReconcileRollbackAsync(
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start,
+        string? householdId,
+        string? contributorId)
+    {
+        BffVersionedDocument? current;
+        try
+        {
+            current = await store.FindVersionedAsync(
+                InstanceEntity,
+                OwnerDocumentId,
+                OwnerDocumentId,
+                CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            return OwnerInitializationStatus.Uncertain;
+        }
+        if (current is null)
+            return OwnerInitializationStatus.ClaimLost;
+        if (IsCommittedCompletion(current.Document, principal, start, householdId, contributorId))
+            return OwnerInitializationStatus.Completed;
+        if (MatchesFencedClaim(current, principal, start))
+            return OwnerInitializationStatus.Active;
+        if (string.Equals(ReadString(current.Document, StatusField), PendingStatus, StringComparison.Ordinal)
+            && string.Equals(
+                ReadString(current.Document, LastOperationTokenField),
+                start.ClaimToken,
+                StringComparison.Ordinal)
+            && MatchesIdentity(current.Document, principal))
+        {
+            return OwnerInitializationStatus.RolledBack;
+        }
+        return OwnerInitializationStatus.ClaimLost;
+    }
+
+    private static bool MatchesFencedClaim(
+        BffVersionedDocument current,
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start) =>
+        !string.IsNullOrWhiteSpace(start.ClaimToken)
+        && !string.IsNullOrWhiteSpace(start.OwnerVersion)
+        && string.Equals(current.Version, start.OwnerVersion, StringComparison.Ordinal)
+        && string.Equals(
+            ReadString(current.Document, StatusField),
+            InitializingStatus,
+            StringComparison.Ordinal)
+        && string.Equals(
+            ReadString(current.Document, ClaimTokenField),
+            start.ClaimToken,
+            StringComparison.Ordinal)
+        && MatchesIdentity(current.Document, principal);
+
+    private static bool IsCommittedCompletion(
+        JObject document,
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start,
+        string? householdId,
+        string? contributorId)
     {
         if (string.IsNullOrWhiteSpace(start.ClaimToken)
-            || string.IsNullOrWhiteSpace(start.OwnerVersion))
+            || string.IsNullOrWhiteSpace(start.OwnerVersion)
+            || !string.Equals(ReadString(document, StatusField), ClaimedStatus, StringComparison.Ordinal)
+            || !MatchesIdentity(document, principal))
         {
-            return null;
+            return false;
         }
-        var current = await store.FindVersionedAsync(
-            InstanceEntity,
-            OwnerDocumentId,
-            OwnerDocumentId,
-            cancellationToken);
-        if (current is null
-            || !string.Equals(current.Version, start.OwnerVersion, StringComparison.Ordinal)
-            || !string.Equals(ReadString(current.Document, StatusField), InitializingStatus, StringComparison.Ordinal)
-            || !string.Equals(ReadString(current.Document, ClaimTokenField), start.ClaimToken, StringComparison.Ordinal)
-            || !MatchesIdentity(current.Document, principal))
+        if (householdId is not null
+            && !string.Equals(ReadString(document, HouseholdIdField), householdId, StringComparison.Ordinal))
         {
-            return null;
+            return false;
         }
-        return current;
+        return contributorId is null
+            || string.Equals(ReadString(document, ContributorIdField), contributorId, StringComparison.Ordinal);
     }
 
     public static bool MatchesIdentity(JObject owner, AuthenticatedPrincipal principal)

@@ -57,4 +57,23 @@ public interface IBffCosmosStore
         existing["deletedAt"] = DateTimeOffset.UtcNow.ToString("O");
         await UpsertAsync(entity, existing, cancellationToken);
     }
+
+    async Task<bool> DeleteIfVersionAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        string expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(expectedVersion))
+            return false;
+        var current = await FindVersionedAsync(entity, id, partitionKey, cancellationToken);
+        if (current is null
+            || !string.Equals(current.Version, expectedVersion, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        await DeleteAsync(entity, id, partitionKey, cancellationToken);
+        return true;
+    }
 }

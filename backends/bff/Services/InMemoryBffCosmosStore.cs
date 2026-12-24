@@ -125,6 +125,32 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
         }
     }
 
+    public Task<bool> DeleteIfVersionAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        string expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (string.IsNullOrWhiteSpace(expectedVersion)
+                || !_items.TryGetValue(entity, out var items))
+            {
+                return Task.FromResult(false);
+            }
+            var index = items.FindIndex(item => item["id"]?.Value<string>() == id);
+            if (index < 0
+                || !string.Equals(CurrentVersion(entity, id), expectedVersion, StringComparison.Ordinal))
+            {
+                return Task.FromResult(false);
+            }
+            items.RemoveAt(index);
+            _versions.Remove(VersionKey(entity, id));
+            return Task.FromResult(true);
+        }
+    }
+
     private void SeedOwnerFromEnvironment()
     {
         var provider = Environment.GetEnvironmentVariable("BFF_E2E_INITIAL_OWNER_PROVIDER");

@@ -21,6 +21,8 @@ public sealed class BffCrudService
     private const string ExpiresAtField = "expiresAt";
     private const string DisplayAliasField = "displayAlias";
     private const string ForbiddenMessage = "Forbidden";
+    private const string SetupOperationIdField = "setupOperationId";
+    private const string SetupOwnerVersionField = "setupOwnerVersion";
     private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, ContributorIdField];
     private static readonly HashSet<string> InviteProfiles = new(StringComparer.Ordinal)
     {
@@ -105,6 +107,35 @@ public sealed class BffCrudService
         return BffResult.Json(201, created.ToString());
     }
 
+    private enum SetupWriteStatus
+    {
+        Written,
+        NotWritten,
+        Uncertain,
+        Conflict,
+    }
+
+    private sealed record SetupWriteResult(SetupWriteStatus Status, string? Version = null);
+
+    private enum SetupRollbackStatus
+    {
+        RolledBack,
+        Completed,
+        NotOwned,
+        Incomplete,
+        Uncertain,
+    }
+
+    private sealed record InitialSetupContext(
+        AuthenticatedPrincipal Principal,
+        OwnerInitializationStart Start,
+        JObject Created,
+        JObject Response,
+        JObject Contributor,
+        string HouseholdId,
+        string ContributorId,
+        string OperationId);
+
     private async Task<BffResult> CreateInitialHouseholdAsync(
         AuthenticatedPrincipal principal,
         JObject? body,
@@ -122,8 +153,33 @@ public sealed class BffCrudService
         var created = BuildCreatedDocument(householdEntity, body);
         var householdId = created["id"]!.Value<string>()!;
         var contributorId = Uuid5.Create($"contributor|{householdId}|{principal.UserId}").ToString();
+        var contributor = BuildInitialOwnerContributor(principal, householdId, contributorId);
+        var operationId = Guid.NewGuid().ToString("N");
+        MarkSetupDocument(created, operationId, start);
+        MarkSetupDocument(contributor, operationId, start);
+
+        var response = (JObject)created.DeepClone();
+        response.Remove(SetupOperationIdField);
+        response.Remove(SetupOwnerVersionField);
+        var context = new InitialSetupContext(
+            principal,
+            start,
+            created,
+            response,
+            contributor,
+            householdId,
+            contributorId,
+            operationId);
+        return await ExecuteInitialSetupAsync(context, cancellationToken);
+    }
+
+    private static JObject BuildInitialOwnerContributor(
+        AuthenticatedPrincipal principal,
+        string householdId,
+        string contributorId)
+    {
         var now = UtcNowString();
-        var contributor = new JObject
+        return new JObject
         {
             ["id"] = contributorId,
             [HouseholdIdField] = householdId,
@@ -137,110 +193,311 @@ public sealed class BffCrudService
             [CreatedAtField] = now,
             ["updatedAt"] = now,
         };
+    }
 
-        var householdWritten = false;
-        var contributorWritten = false;
+    private async Task<BffResult> ExecuteInitialSetupAsync(
+        InitialSetupContext context,
+        CancellationToken cancellationToken)
+    {
+        SetupWriteResult? householdWrite = null;
+        SetupWriteResult? contributorWrite = null;
         try
         {
-            await store.UpsertAsync(HouseholdsEntity, created, cancellationToken);
-            householdWritten = true;
-            await store.UpsertAsync("contributors", contributor, cancellationToken);
-            contributorWritten = true;
-            if (!await owners.CompleteInitializationAsync(
-                    principal,
-                    start,
-                    householdId,
-                    contributorId,
-                    cancellationToken))
+            var claim = await owners.InspectClaimAsync(
+                context.Principal,
+                context.Start,
+                null,
+                null,
+                cancellationToken);
+            if (claim != OwnerInitializationStatus.Active)
+                return NonActiveClaimResult(claim);
+
+            householdWrite = await WriteSetupDocumentAsync(
+                HouseholdsEntity,
+                context.Created,
+                context.HouseholdId,
+                context.HouseholdId,
+                context.OperationId,
+                cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException(cancellationToken);
+            if (householdWrite.Status == SetupWriteStatus.NotWritten)
             {
-                throw new InvalidOperationException("Owner initialization could not be completed");
+                return await RollbackFailureResultAsync(
+                    context,
+                    householdWrite,
+                    null);
             }
-            return BffResult.Json(201, created.ToString());
+            if (householdWrite.Status != SetupWriteStatus.Written)
+                return SetupWriteFailureResult(householdWrite.Status);
+
+            claim = await owners.InspectClaimAsync(
+                context.Principal,
+                context.Start,
+                context.HouseholdId,
+                context.ContributorId,
+                cancellationToken);
+            if (claim != OwnerInitializationStatus.Active)
+                return NonActiveClaimResult(claim);
+
+            contributorWrite = await WriteSetupDocumentAsync(
+                "contributors",
+                context.Contributor,
+                context.ContributorId,
+                context.HouseholdId,
+                context.OperationId,
+                cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException(cancellationToken);
+            if (contributorWrite.Status == SetupWriteStatus.NotWritten)
+            {
+                return await RollbackFailureResultAsync(
+                    context,
+                    householdWrite,
+                    contributorWrite);
+            }
+            if (contributorWrite.Status != SetupWriteStatus.Written)
+                return SetupWriteFailureResult(contributorWrite.Status);
+
+            var completion = await owners.TryCompleteInitializationAsync(
+                context.Principal,
+                context.Start,
+                context.HouseholdId,
+                context.ContributorId,
+                cancellationToken);
+            if (completion == OwnerInitializationStatus.Completed)
+                return BffResult.Json(201, context.Response.ToString());
+            if (completion == OwnerInitializationStatus.Uncertain)
+                return BffResult.Text(500, SetupRepairMessage);
+            if (completion == OwnerInitializationStatus.ClaimLost)
+                return BffResult.Text(409, SetupClaimChangedMessage);
+            return await RollbackFailureResultAsync(
+                context,
+                householdWrite,
+                contributorWrite);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             await RollbackInitialHouseholdAsync(
-                principal,
-                start,
-                householdId,
-                householdWritten,
-                contributorId,
-                contributorWritten);
+                context,
+                householdWrite,
+                contributorWrite);
             throw;
         }
         catch (Exception)
         {
-            var rolledBack = await RollbackInitialHouseholdAsync(
-                principal,
-                start,
-                householdId,
-                householdWritten,
-                contributorId,
-                contributorWritten);
-            return BffResult.Text(
-                500,
-                rolledBack
-                    ? "We could not create the initial household. No changes were kept."
-                    : "We could not create the initial household. Some changes may need operator repair.");
+            return await RollbackFailureResultAsync(
+                context,
+                householdWrite,
+                contributorWrite);
         }
     }
 
-    private async Task<bool> RollbackInitialHouseholdAsync(
-        AuthenticatedPrincipal principal,
-        OwnerInitializationStart start,
-        string householdId,
-        bool householdWritten,
-        string contributorId,
-        bool contributorWritten)
+    private const string SetupNoChangesMessage =
+        "We could not create the initial household. No changes were kept.";
+
+    private const string SetupRepairMessage =
+        "We could not create the initial household. Some changes may need operator repair.";
+
+    private const string SetupClaimChangedMessage =
+        "Owner initialization changed or was recovered. Existing changes were preserved.";
+
+    private static BffResult NonActiveClaimResult(OwnerInitializationStatus status)
     {
-        var allRemoved = true;
-        if (contributorWritten)
+        if (status == OwnerInitializationStatus.Uncertain)
+            return BffResult.Text(500, SetupRepairMessage);
+        return BffResult.Text(409, SetupClaimChangedMessage);
+    }
+
+    private static BffResult SetupWriteFailureResult(SetupWriteStatus status)
+    {
+        if (status == SetupWriteStatus.Uncertain)
+            return BffResult.Text(500, SetupRepairMessage);
+        return BffResult.Text(409, SetupClaimChangedMessage);
+    }
+
+    private async Task<BffResult> RollbackFailureResultAsync(
+        InitialSetupContext context,
+        SetupWriteResult? householdWrite,
+        SetupWriteResult? contributorWrite)
+    {
+        var rollback = await RollbackInitialHouseholdAsync(
+            context,
+            householdWrite,
+            contributorWrite);
+        if (rollback == SetupRollbackStatus.Completed)
+            return BffResult.Json(201, context.Response.ToString());
+        if (rollback == SetupRollbackStatus.RolledBack)
+            return BffResult.Text(500, SetupNoChangesMessage);
+        if (rollback == SetupRollbackStatus.NotOwned)
+            return BffResult.Text(409, SetupClaimChangedMessage);
+        return BffResult.Text(500, SetupRepairMessage);
+    }
+
+    private async Task<SetupRollbackStatus> RollbackInitialHouseholdAsync(
+        InitialSetupContext context,
+        SetupWriteResult? householdWrite,
+        SetupWriteResult? contributorWrite)
+    {
+        var ownerRollback = await owners.TryRollbackInitializationAsync(
+            context.Principal,
+            context.Start,
+            context.HouseholdId,
+            context.ContributorId,
+            CancellationToken.None);
+        if (ownerRollback == OwnerInitializationStatus.Completed)
+            return SetupRollbackStatus.Completed;
+        if (ownerRollback == OwnerInitializationStatus.Uncertain)
+            return SetupRollbackStatus.Uncertain;
+        if (ownerRollback != OwnerInitializationStatus.RolledBack)
+            return SetupRollbackStatus.NotOwned;
+
+        var contributorRemoved = true;
+        if (contributorWrite is { Status: SetupWriteStatus.Written })
         {
-            allRemoved &= await RetryDeleteAsync(
+            contributorRemoved = await DeleteOperationDocumentAsync(
                 "contributors",
-                contributorId,
-                householdId);
+                context.ContributorId,
+                context.HouseholdId,
+                context.OperationId,
+                contributorWrite.Version);
         }
-        if (householdWritten)
+        var householdRemoved = true;
+        if (householdWrite is { Status: SetupWriteStatus.Written })
         {
-            allRemoved &= await RetryDeleteAsync(
+            householdRemoved = await DeleteOperationDocumentAsync(
                 HouseholdsEntity,
-                householdId,
-                householdId);
+                context.HouseholdId,
+                context.HouseholdId,
+                context.OperationId,
+                householdWrite.Version);
         }
-        if (allRemoved)
+        return contributorRemoved && householdRemoved
+            ? SetupRollbackStatus.RolledBack
+            : SetupRollbackStatus.Incomplete;
+    }
+
+    private async Task<SetupWriteResult> WriteSetupDocumentAsync(
+        string entity,
+        JObject document,
+        string id,
+        string partitionKey,
+        string operationId,
+        CancellationToken cancellationToken)
+    {
+        try
         {
-            allRemoved = await owners.RollbackInitializationAsync(
-                principal,
-                start,
+            await store.UpsertAsync(entity, document, cancellationToken);
+        }
+        catch (Exception)
+        {
+            return await ReconcileSetupDocumentAsync(
+                entity,
+                id,
+                partitionKey,
+                operationId,
                 CancellationToken.None);
         }
-        return allRemoved;
+        try
+        {
+            var current = await store.FindVersionedAsync(
+                entity,
+                id,
+                partitionKey,
+                CancellationToken.None);
+            if (current is null)
+                return new SetupWriteResult(SetupWriteStatus.Written);
+            if (!MatchesSetupOperation(current.Document, operationId))
+                return new SetupWriteResult(SetupWriteStatus.Conflict);
+            return new SetupWriteResult(SetupWriteStatus.Written, current.Version);
+        }
+        catch (Exception)
+        {
+            return new SetupWriteResult(SetupWriteStatus.Written);
+        }
     }
 
-    private async Task<bool> RetryDeleteAsync(
+    private async Task<SetupWriteResult> ReconcileSetupDocumentAsync(
         string entity,
         string id,
-        string partitionKey)
+        string partitionKey,
+        string operationId,
+        CancellationToken cancellationToken)
     {
-        for (var attempt = 0; attempt < 3; attempt++)
+        BffVersionedDocument? current;
+        try
         {
-            try
-            {
-                await store.DeleteAsync(entity, id, partitionKey, CancellationToken.None);
-                return true;
-            }
-            catch (Exception) when (attempt < 2)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(25 * (attempt + 1)));
-            }
-            catch (Exception)
-            {
-                return false;
-            }
+            current = await store.FindVersionedAsync(entity, id, partitionKey, cancellationToken);
         }
-        return false;
+        catch (Exception)
+        {
+            return new SetupWriteResult(SetupWriteStatus.Uncertain);
+        }
+        if (current is null)
+            return new SetupWriteResult(SetupWriteStatus.NotWritten);
+        if (!MatchesSetupOperation(current.Document, operationId))
+            return new SetupWriteResult(SetupWriteStatus.Conflict);
+        return new SetupWriteResult(SetupWriteStatus.Written, current.Version);
     }
+
+    private async Task<bool> DeleteOperationDocumentAsync(
+        string entity,
+        string id,
+        string partitionKey,
+        string operationId,
+        string? expectedVersion)
+    {
+        if (string.IsNullOrWhiteSpace(expectedVersion))
+            return false;
+        BffVersionedDocument? current;
+        try
+        {
+            current = await store.FindVersionedAsync(
+                entity,
+                id,
+                partitionKey,
+                CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        if (current is null)
+            return true;
+        if (!MatchesSetupOperation(current.Document, operationId)
+            || !string.Equals(current.Version, expectedVersion, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        try
+        {
+            return await store.DeleteIfVersionAsync(
+                entity,
+                id,
+                partitionKey,
+                current.Version,
+                CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static void MarkSetupDocument(
+        JObject document,
+        string operationId,
+        OwnerInitializationStart start)
+    {
+        document[SetupOperationIdField] = operationId;
+        document[SetupOwnerVersionField] = start.OwnerVersion;
+    }
+
+    private static bool MatchesSetupOperation(JObject document, string operationId) =>
+        string.Equals(
+            document[SetupOperationIdField]?.Value<string>(),
+            operationId,
+            StringComparison.Ordinal);
 
     private async Task<BffResult> CreateInviteAsync(
         AuthenticatedPrincipal principal,

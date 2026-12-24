@@ -229,6 +229,36 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         }
     }
 
+    public async Task<bool> DeleteIfVersionAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        string expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(expectedVersion))
+            return false;
+        var container = await GetContainerAsync(entity, cancellationToken);
+        if (string.IsNullOrWhiteSpace(partitionKey))
+            throw new ArgumentException("Partition key is required for delete.", nameof(partitionKey));
+        try
+        {
+            await container.DeleteItemAsync<JObject>(
+                id,
+                new PartitionKey(partitionKey),
+                new ItemRequestOptions { IfMatchEtag = expectedVersion },
+                cancellationToken);
+            return true;
+        }
+        catch (CosmosException exception) when (
+            exception.StatusCode is System.Net.HttpStatusCode.NotFound
+                or System.Net.HttpStatusCode.PreconditionFailed
+                or System.Net.HttpStatusCode.Conflict)
+        {
+            return false;
+        }
+    }
+
     public void Dispose() => _client?.Dispose();
 
     private async Task<Container> GetContainerAsync(string entity, CancellationToken cancellationToken)
