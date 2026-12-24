@@ -128,14 +128,18 @@ Its steps run in order:
    `ci-cli:test-affected` target is local convenience only). Contract failure
    fails closed and prevents downstream jobs from starting.
 2. **Resolve CI scope once** — `.github/actions/resolve-ci-scope` resolves the
-   stack-aware immediate/cumulative range, preserving exact candidate head,
-   validation mode/reason and full fallbacks for shallow/ambiguous history,
-   non-PR and manual runs.
-3. **Centralized candidate planning** — `./tools/shims/ci candidate-plan`
-   consumes the resolved scope outputs and plans actual candidate validation
-   and Angular/.NET E2E applicability once from Nx's real task graphs (see
-   below). It writes bounded `GITHUB_OUTPUT` values plus the detailed `ci-plan`
-   JSON artifact (`ci-reports/ci-plan.json`, uploaded as `ci-plan`).
+   exact candidate head and both stack-aware bases
+   (`incremental_base=merge-base(immediate PR target, head)`,
+   `cumulative_base=merge-base(origin/main, head)`), preserving conservative
+   full fallbacks for shallow/ambiguous history, non-PR and manual runs.
+3. **Centralized dual-scope candidate planning** — `./tools/shims/ci
+candidate-plan` consumes the resolved scope outputs and plans the
+   incremental validation/E2E scope (`lint,build,format:check` plus incremental
+   E2E applicability) and cumulative coverage scope (`test:coverage`) once from
+   Nx's real task graphs (see below). It writes bounded explicit
+   `incremental_*` / `cumulative_*` `GITHUB_OUTPUT` values plus the detailed
+   schema-v2 `ci-plan` JSON artifact (`ci-reports/ci-plan.json`, uploaded as
+   `ci-plan`).
 4. **Conservative Sonar scanner mode** — `./tools/shims/ci sonar-plan` reads
    `ci-plan.json` and the cumulative git range to classify `.NET` impact and
    records the full-scanner fallback decision/artifact (`ci-sonar-plan`).
@@ -144,13 +148,19 @@ Its steps run in order:
    (see [`SONAR.md`](SONAR.md)).
 
 `validate`, `web-e2e` and `bff-e2e` have job-level `needs: [preflight]` and no
-longer re-resolve scope or re-plan tasks; they consume `needs.preflight.outputs`
-and the existing scope inputs of `ci nx-validate`/`nx-affected`. SonarCloud
-analysis depends on both `preflight` and `validate`; the cancellation-aware
-`Required` job runs after and needs all five jobs, evaluates the preflight
-result explicitly and fails closed. A preflight failure blocks downstream
-jobs without starting their runners/toolchains; Required reports the single
-root preflight failure rather than a wall of missing downstream artifacts.
+longer re-resolve scope or re-plan tasks; they consume `needs.preflight.outputs`.
+`validate` runs a separate incremental `ci nx-validate` phase
+(`lint,build,format:check` with incremental mode/base/head, reporting into
+`ci-reports/incremental`) and cumulative coverage phase (`test:coverage` with
+cumulative mode/base/head, reporting into `ci-reports/cumulative`), and merges
+both Nx invocations/phases into structured validation evidence. Formatting
+checks use incremental scope; mandatory coverage verification uses cumulative
+scope. E2E jobs consume incremental scope. SonarCloud analysis depends on both
+`preflight` and `validate`; the cancellation-aware `Required` job runs after
+and needs all five jobs, evaluates the preflight result explicitly and fails
+closed. A preflight failure blocks downstream jobs without starting their
+runners/toolchains; Required reports the single root preflight failure rather
+than a wall of missing downstream artifacts.
 
 E2E applicability is derived from `nx affected/run-many -t e2e` graphs for
 `tag:platform:angular` and `tag:platform:dotnet`, never from project-name
@@ -160,8 +170,9 @@ prefixes, changed-path matching or arbitrary web project presence:
   `refs/heads/main`) explicitly excludes both complete E2E jobs before runner
   allocation with `not-applicable-main-policy`/`main-ci-e2e-excluded`;
   validation, coverage, Sonar and Required still run.
-- PRs and stacked PRs use cumulative affected scope and run only applicable
-  affected E2E suites; merge-group and non-main dispatch keep conservative
+- PRs and stacked PRs compute E2E applicability/execution from the incremental
+  scope and run only applicable affected suites; cumulative scope still drives
+  coverage and Sonar. Merge-group and non-main dispatch keep conservative
   planning. Full E2E ownership belongs to `nightly-e2e.yml`.
 - An explicitly verified no-task result skips the entire corresponding E2E job
   before checkout, toolchain, browser, Functions or CLI setup. Unknown,
@@ -183,30 +194,35 @@ prefixes, changed-path matching or arbitrary web project presence:
 
 `./tools/shims/ci candidate-plan` resolves the stack-aware candidate scope
 (when invoked locally) or consumes the pre-resolved scope outputs from the
-separate scope step, then plans actual candidate validation/E2E applicability
-once from Nx's real task graphs. It preserves the immediate/cumulative bases, exact head, scope and
-validation mode/reason, and does not use synthetic contract scenarios for
-scheduling. The command emits bounded `key=value` GitHub Actions outputs and,
-with `--plan-file`, writes the detailed schema-v1 JSON plan artifact.
+separate scope step, then computes distinct incremental and cumulative Nx
+project/task plans from the real graphs. Root PR/full scopes that coincide
+reuse the equivalent project query; synthetic contract scenarios never
+participate in candidate scheduling. The command emits bounded `key=value`
+GitHub Actions outputs and, with `--plan-file`, writes the detailed schema-v2
+JSON plan artifact with explicit `scope.incremental`/`scope.cumulative`
+mode/base/head/reason/status, per-scope `affectedProjects`/certainty/targets/
+validation task plans/counts and scope comparison overlap.
 
-Outputs cover resolved scope/validation fields, `plan_status`
-(`planned`, `empty`, `full` or `conservative`), `affected_projects` as a sorted
-JSON array (omitted with `affected_projects_truncated=true` when over the
-inline size limit, with `affected_projects_known=false` when the project query
-is unavailable), project/task counts, validation toolchain flags
-(`has_dotnet_tasks`, `has_bicep_tasks`, `needs_python_coverage`), and per-suite
-E2E applicability (`has_web_e2e`/`has_bff_e2e`, statuses
-`applicable`, `not-applicable-no-tasks`, `not-applicable-main-policy` and
+Outputs cover explicit `incremental_base`, `cumulative_base`, `head`,
+`incremental_*` and `cumulative_*` project lists (each sorted JSON, omitted
+with `<scope>_affected_projects_truncated=true` when over the inline size limit
+and `<scope>_affected_projects_known=false` when the query is unavailable),
+project/task counts, target plans, validation toolchain flags
+(including `cumulative_has_dotnet_tasks` for #395 and combined conservative
+toolchain flags for setup), and incremental per-suite E2E applicability
+(`has_web_e2e`/`has_bff_e2e`, statuses `applicable`,
+`not-applicable-no-tasks`, `not-applicable-main-policy` and
 `conservative-applicable`, and reasons).
 
-E2E applicability comes from `nx affected/run-many -t e2e` graph planning for
-`tag:platform:angular` and `tag:platform:dotnet` rather than project-name or
-changed-path matching. Normal CI on `main` (`push` or `workflow_dispatch` with
-`refs/heads/main`) explicitly excludes both E2E suites with
-`not-applicable-main-policy`/`main-ci-e2e-excluded`; PRs and stacked PRs use
-their cumulative affected scope, and merge-group/non-main dispatch keep full
+E2E applicability comes from incremental `nx affected/run-many -t e2e` graph
+planning for `tag:platform:angular` and `tag:platform:dotnet` rather than
+project-name or changed-path matching. Normal CI on `main` (`push` or
+`workflow_dispatch` with `refs/heads/main`) explicitly excludes both E2E
+suites with `not-applicable-main-policy`/`main-ci-e2e-excluded`; PRs and
+stacked PRs execute incrementally applicable suites while cumulative coverage
+retains parent changes, and merge-group/non-main dispatch keep full
 conservative E2E planning. Any planning failure, malformed/missing graph or
-unknown affected-project list returns `plan_status=conservative` with all
+unknown affected-project list returns conservative scope evidence with all
 relevant validation/E2E flags conservative (`has_web_e2e`/`has_bff_e2e=true`
 unless main policy excludes E2E), so unknown output is never interpreted as no
 tasks.

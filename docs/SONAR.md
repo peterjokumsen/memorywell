@@ -40,8 +40,10 @@ the candidate head revision. SonarCloud does not reliably support pull request
 analysis targeting a short-lived branch, so any PR whose base is not `main`
 (`feat/**`, `fix/**`, `chore/*`) analyzes cumulatively against `main` instead;
 the job log states when this fallback is active. Coverage comes from the
-cumulative affected test run. See [`STACKED_PRS.md`](STACKED_PRS.md) for stack
-scope and owner configuration.
+cumulative affected `test:coverage` validation phase (`origin/main` merge-base
+to head), while ordinary lint/build/format/E2E work uses the incremental
+parent-to-child range. See [`STACKED_PRS.md`](STACKED_PRS.md) for stack scope,
+dual-scope routing and owner configuration.
 
 ## Conditional .NET build feasibility and scanner mode (#395)
 
@@ -67,9 +69,10 @@ for this single bound project:
 - The build omission is therefore explicitly deferred: CI keeps the full
   scanner/build path and makes no unmeasured savings or build-free claims.
 
-Because #392 centralized cumulative candidate planning, `preflight` runs
-`ci sonar-plan` against its `ci-plan.json` artifact and the cumulative
-`scope.cumulativeBase..head` git range. It records a conservative decision and
+Because #392 centralizes dual-scope candidate planning, `preflight` runs
+`ci sonar-plan` against its schema-v2 `ci-plan.json` artifact and the cumulative
+scope (`scope.cumulative.base..head` and cumulative `.NET` tasks) git range. It
+records a conservative decision and
 a detailed `ci-sonar-plan` artifact:
 
 - `full-dotnet-scanner-build` is always selected today, with

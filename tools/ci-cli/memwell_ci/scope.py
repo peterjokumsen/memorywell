@@ -7,6 +7,8 @@ Emits the same key=value contract previously provided by the shell resolver:
   head=<resolved head commit>
   incremental_base=<immediate PR base merge-base or direct base>
   cumulative_base=<main merge-base or direct base>
+  incremental_reason=<scope reason for immediate base>
+  cumulative_reason=<scope reason for cumulative main base>
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ class ScopeOutcome:
     base: str = ""
     incremental_base: str = ""
     cumulative_base: str = ""
+    incremental_reason: str = ""
+    cumulative_reason: str = ""
 
 
 def _git(args: list[str]) -> tuple[int, str]:
@@ -37,7 +41,13 @@ def _git(args: list[str]) -> tuple[int, str]:
 
 
 def _full_outcome(reason: str, head: str) -> ScopeOutcome:
-    return ScopeOutcome(mode="full", reason=reason, head=head)
+    return ScopeOutcome(
+        mode="full",
+        reason=reason,
+        head=head,
+        incremental_reason=reason,
+        cumulative_reason=reason,
+    )
 
 
 def _outcome_lines(outcome: ScopeOutcome) -> list[str]:
@@ -48,6 +58,8 @@ def _outcome_lines(outcome: ScopeOutcome) -> list[str]:
         f"head={outcome.head}",
         f"incremental_base={outcome.incremental_base}",
         f"cumulative_base={outcome.cumulative_base}",
+        f"incremental_reason={outcome.incremental_reason}",
+        f"cumulative_reason={outcome.cumulative_reason}",
     ]
 
 
@@ -120,6 +132,8 @@ def _push_outcome(
         base=merge_base,
         incremental_base=merge_base,
         cumulative_base=merge_base,
+        incremental_reason="direct-base",
+        cumulative_reason="direct-base",
     )
 
 
@@ -156,6 +170,8 @@ def _pr_outcome(
         base=cumulative_base,
         incremental_base=merge_base,
         cumulative_base=cumulative_base,
+        incremental_reason="pr-incremental",
+        cumulative_reason="pr-cumulative",
     )
 
 

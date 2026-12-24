@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,6 +81,128 @@ def validation_env(**overrides: str) -> dict[str, str]:
     }
     env.update(overrides)
     return env
+
+
+def dual_plan_payload(
+    *,
+    planStatus: str = "planned",
+    affectedProjects: list[str] | None = None,
+    affectedProjectsKnown: bool = True,
+    incrementalProjects: list[str] | None = None,
+    cumulativeProjects: list[str] | None = None,
+    incrementalKnown: bool = True,
+    cumulativeKnown: bool = True,
+    incrementalStatus: str = "planned",
+    cumulativeStatus: str = "planned",
+    incrementalMode: str = "affected",
+    cumulativeMode: str = "affected",
+    incrementalBase: str = BASE,
+    cumulativeBase: str = BASE,
+    head: str = SHA,
+    web: dict | None = None,
+    bff: dict | None = None,
+    incrementalValidation: dict | None = None,
+    cumulativeValidation: dict | None = None,
+    policy: bool = False,
+    eventName: str = "pull_request",
+    eventRef: str = "refs/pull/392/merge",
+) -> dict:
+    default_projects = list(affectedProjects if affectedProjects is not None else ["web-dashboard"])
+    inc_projects = list(incrementalProjects if incrementalProjects is not None else default_projects)
+    cum_projects = list(cumulativeProjects if cumulativeProjects is not None else default_projects)
+    inc_known = incrementalKnown if incrementalProjects is not None else affectedProjectsKnown
+    cum_known = cumulativeKnown if cumulativeProjects is not None else affectedProjectsKnown
+    web_entry = web or {
+        "applicable": False,
+        "status": "not-applicable-no-tasks",
+        "reason": "no-tasks",
+        "conservative": False,
+        "taskCount": 0,
+    }
+    bff_entry = bff or {
+        "applicable": True,
+        "status": "applicable",
+        "reason": "planned",
+        "conservative": False,
+        "taskCount": 2,
+    }
+    inc_validation = incrementalValidation or {
+        "status": incrementalStatus,
+        "reason": "planned",
+        "conservative": incrementalStatus == "conservative",
+        "hasTasks": incrementalStatus not in {"empty", "conservative"},
+        "taskCount": 0 if incrementalStatus in {"empty", "conservative"} else 3,
+        "projects": inc_projects,
+        "platforms": [],
+        "targets": ["lint", "build", "format:check"],
+        "hasDotnetTasks": False,
+        "hasBicepTasks": False,
+        "needsPythonCoverage": False,
+        "diagnostic": "",
+    }
+    cum_validation = cumulativeValidation or {
+        "status": cumulativeStatus,
+        "reason": "planned",
+        "conservative": cumulativeStatus == "conservative",
+        "hasTasks": cumulativeStatus not in {"empty", "conservative"},
+        "taskCount": 0 if cumulativeStatus in {"empty", "conservative"} else 2,
+        "projects": cum_projects,
+        "platforms": [],
+        "targets": ["test:coverage"],
+        "hasDotnetTasks": True,
+        "hasBicepTasks": False,
+        "needsPythonCoverage": True,
+        "diagnostic": "",
+    }
+    incremental_targets = inc_validation.get("targets", [])
+    cumulative_targets = cum_validation.get("targets", [])
+    return {
+        "schemaVersion": 2,
+        "planStatus": planStatus,
+        "policy": {"mainCiE2eExcluded": policy},
+        "event": {"name": eventName, "ref": eventRef},
+        "scope": {
+            "head": head,
+            "incremental": {
+                "mode": incrementalMode,
+                "base": incrementalBase,
+                "head": head,
+                "reason": "pr-incremental",
+                "status": incrementalStatus,
+            },
+            "cumulative": {
+                "mode": cumulativeMode,
+                "base": cumulativeBase,
+                "head": head,
+                "reason": "pr-cumulative",
+                "status": cumulativeStatus,
+            },
+        },
+        "incremental": {
+            "affectedProjects": inc_projects,
+            "affectedProjectCount": len(inc_projects),
+            "affectedProjectsKnown": inc_known,
+            "targets": incremental_targets,
+            "validation": inc_validation,
+            "e2e": {"web": web_entry, "bff": bff_entry},
+        },
+        "cumulative": {
+            "affectedProjects": cum_projects,
+            "affectedProjectCount": len(cum_projects),
+            "affectedProjectsKnown": cum_known,
+            "targets": cumulative_targets,
+            "validation": cum_validation,
+            "hasDotnetTasks": bool(cum_validation.get("hasDotnetTasks")),
+        },
+        "comparison": {
+            "available": bool(inc_known and cum_known),
+            "overlapProjectCount": len(set(inc_projects) & set(cum_projects)) if inc_known and cum_known else None,
+            "cumulativeOnlyProjectCount": len(set(cum_projects) - set(inc_projects)) if inc_known and cum_known else None,
+            "incrementalOnlyProjectCount": len(set(inc_projects) - set(cum_projects)) if inc_known and cum_known else None,
+            "cumulativeOnlyProjects": sorted(set(cum_projects) - set(inc_projects)) if inc_known and cum_known else [],
+            "incrementalOnlyProjects": sorted(set(inc_projects) - set(cum_projects)) if inc_known and cum_known else [],
+        },
+    }
 
 
 def aggregate_with_required(validate_path: Path) -> dict:
@@ -512,6 +635,144 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertTrue(any(d["code"] == "nx-task-failure" for d in report["diagnostics"]))
             self.assertEqual(report["evidence"]["coverage"]["status"], "not-run")
             self.assertEqual(report["checks"][-1]["id"], "coverage-verification")
+
+    def test_dual_phase_validation_report_combines_incremental_and_cumulative_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report_dir = root / "ci-reports"
+            incremental_dir = report_dir / "incremental"
+            cumulative_dir = report_dir / "cumulative"
+            incremental_dir.mkdir(parents=True)
+            cumulative_dir.mkdir(parents=True)
+            write_json(
+                incremental_dir / "nx-run.json",
+                {
+                    "run": {
+                        "command": "nx affected -t lint build format:check",
+                        "startTime": "2026-01-01T00:00:00Z",
+                        "endTime": "2026-01-01T00:00:02Z",
+                    },
+                    "tasks": [
+                        {
+                            "taskId": "web:build",
+                            "target": "build",
+                            "projectName": "web",
+                            "cacheStatus": "cache-miss",
+                            "status": 0,
+                        },
+                        {
+                            "taskId": "web:lint",
+                            "target": "lint",
+                            "projectName": "web",
+                            "cacheStatus": "local-cache-hit",
+                            "status": 0,
+                        },
+                    ],
+                },
+            )
+            write_json(
+                incremental_dir / "nx-profile.json",
+                [
+                    {
+                        "name": "web:build",
+                        "ph": "X",
+                        "dur": 1_000_000,
+                        "args": {
+                            "target": {"project": "web", "target": "build"},
+                            "status": "success",
+                        },
+                    }
+                ],
+            )
+            write_json(
+                cumulative_dir / "nx-run.json",
+                {
+                    "run": {
+                        "command": "nx affected -t test:coverage",
+                        "startTime": "2026-01-01T00:00:02Z",
+                        "endTime": "2026-01-01T00:00:04Z",
+                    },
+                    "tasks": [
+                        {
+                            "taskId": "web:test:coverage",
+                            "target": "test:coverage",
+                            "projectName": "web",
+                            "cacheStatus": "cache-miss",
+                            "status": 0,
+                        }
+                    ],
+                },
+            )
+            write_json(
+                cumulative_dir / "nx-profile.json",
+                [
+                    {
+                        "name": "web:test:coverage",
+                        "ph": "X",
+                        "dur": 2_000_000,
+                        "args": {
+                            "target": {"project": "web", "target": "test:coverage"},
+                            "status": "success",
+                        },
+                    }
+                ],
+            )
+            full_env = {
+                **validation_env(),
+                "HEAD": SHA,
+                "INCREMENTAL_MODE": "affected",
+                "INCREMENTAL_BASE": "3" * 40,
+                "INCREMENTAL_REASON": "pr-incremental",
+                "INCREMENTAL_STATUS": "planned",
+                "CUMULATIVE_MODE": "affected",
+                "CUMULATIVE_BASE": BASE,
+                "CUMULATIVE_REASON": "pr-cumulative",
+                "CUMULATIVE_STATUS": "planned",
+                "NX_INCREMENTAL_OUTCOME": "success",
+                "NX_CUMULATIVE_OUTCOME": "success",
+            }
+            full_env.pop("NX_OUTCOME", None)
+            report = reports.build_validate_report(
+                report_dir, full_env, auto_discover_nx=False
+            )
+            self.assertEqual(reports.validate_producer_report(report), [])
+            nx = report["evidence"]["nx"]
+            self.assertEqual(
+                [item["id"] for item in nx["invocations"]],
+                ["nx-incremental", "nx-cumulative"],
+            )
+            self.assertEqual(nx["aggregate"]["total"], 3)
+            self.assertEqual(nx["aggregate"]["localCacheHits"], 1)
+            self.assertEqual([item["name"] for item in nx["phases"]], ["incremental", "cumulative"])
+            self.assertEqual(nx["phases"][0]["targets"], ["lint", "build", "format:check"])
+            self.assertEqual(nx["phases"][1]["targets"], ["test:coverage"])
+            self.assertEqual(nx["phases"][0]["base"], "3" * 40)
+            self.assertEqual(nx["phases"][1]["base"], BASE)
+            self.assertIn("affected -t lint build format:check --base=" + "3" * 40, nx["invocations"][0]["command"])
+            self.assertIn("affected -t test:coverage --base=" + BASE, nx["invocations"][1]["command"])
+            self.assertEqual(report["scope"]["incremental"]["base"], "3" * 40)
+            self.assertEqual(report["scope"]["cumulative"]["base"], BASE)
+            checks = {item["id"]: item for item in report["checks"]}
+            self.assertEqual(checks["nx-validation"]["status"], "success")
+
+            shutil.rmtree(cumulative_dir)
+            failed_env = {
+                **full_env,
+                "JOB_STATUS": "failure",
+                "NX_INCREMENTAL_OUTCOME": "failure",
+                "NX_CUMULATIVE_OUTCOME": "skipped",
+                "VERIFY_COVERAGE_OUTCOME": "skipped",
+            }
+            failed_report = reports.build_validate_report(
+                report_dir, failed_env, auto_discover_nx=False
+            )
+            self.assertEqual(reports.validate_producer_report(failed_report), [])
+            self.assertEqual(failed_report["status"], "failure")
+            failed_checks = {item["id"]: item for item in failed_report["checks"]}
+            self.assertEqual(failed_checks["nx-validation"]["status"], "failure")
+            failed_nx = failed_report["evidence"]["nx"]
+            self.assertEqual(failed_nx["aggregate"]["unavailableInvocations"], 1)
+            self.assertEqual(failed_nx["aggregate"]["availableInvocations"], 1)
 
     def test_e2e_visual_baseline_states_and_counts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1577,36 +1838,7 @@ class ReportingCliTests(unittest.TestCase):
 
 class PreflightReportTests(unittest.TestCase):
     def _plan(self, **overrides: object) -> dict:
-        plan = {
-            "planStatus": "planned",
-            "affectedProjects": ["web-dashboard"],
-            "affectedProjectCount": 1,
-            "affectedProjectsKnown": True,
-            "policy": {"mainCiE2eExcluded": False},
-            "event": {"name": "pull_request", "ref": "refs/pull/392/merge"},
-            "e2e": {
-                "web": {
-                    "applicable": False,
-                    "status": "not-applicable-no-tasks",
-                    "reason": "no-tasks",
-                    "conservative": False,
-                    "taskCount": 0,
-                },
-                "bff": {
-                    "applicable": True,
-                    "status": "applicable",
-                    "reason": "planned",
-                    "conservative": False,
-                    "taskCount": 2,
-                },
-            },
-        }
-        for key, value in overrides.items():
-            if key in {"web", "bff"}:
-                plan["e2e"][key] = value
-            else:
-                plan[key] = value
-        return plan
+        return dual_plan_payload(**overrides)  # type: ignore[arg-type]
 
     def _env(self, plan_path: Path, **overrides: str) -> dict[str, str]:
         env = {
@@ -1629,13 +1861,20 @@ class PreflightReportTests(unittest.TestCase):
         self.assertEqual(report["status"], "success")
         self.assertEqual([check["status"] for check in report["checks"]], ["success", "success", "success"])
         plan = report["evidence"]["plan"]
+        self.assertEqual(plan["schemaVersion"], 2)
         self.assertEqual(plan["status"], "planned")
-        self.assertEqual(plan["affectedProjects"], ["web-dashboard"])
-        self.assertTrue(plan["affectedProjectsKnown"])
+        self.assertEqual(plan["incremental"]["affectedProjects"], ["web-dashboard"])
+        self.assertEqual(plan["cumulative"]["affectedProjects"], ["web-dashboard"])
+        self.assertTrue(plan["incremental"]["affectedProjectsKnown"])
+        self.assertTrue(plan["cumulative"]["hasDotnetTasks"])
         self.assertEqual(plan["policy"], "default")
-        self.assertEqual(plan["e2e"]["web"]["status"], "not-applicable-no-tasks")
-        self.assertFalse(plan["e2e"]["web"]["applicable"])
-        self.assertEqual(plan["e2e"]["bff"]["status"], "applicable")
+        self.assertEqual(
+            plan["incremental"]["e2e"]["web"]["status"], "not-applicable-no-tasks"
+        )
+        self.assertFalse(plan["incremental"]["e2e"]["web"]["applicable"])
+        self.assertEqual(plan["incremental"]["e2e"]["bff"]["status"], "applicable")
+        self.assertEqual(plan["scope"]["incremental"]["base"], BASE)
+        self.assertEqual(plan["scope"]["cumulative"]["base"], BASE)
         self.assertEqual(report["diagnostics"], [])
 
     def test_contract_failure_reports_single_root_cause_not_missing_artifacts(self):
@@ -1659,13 +1898,20 @@ class PreflightReportTests(unittest.TestCase):
         self.assertEqual(len([item for item in report["diagnostics"] if item["severity"] == "error"]), 1)
         self.assertEqual(report["diagnostics"][0]["code"], "preflight-contracts-failed")
         self.assertEqual(report["evidence"]["plan"]["status"], "unavailable")
-        self.assertFalse(report["evidence"]["plan"]["affectedProjectsKnown"])
+        self.assertFalse(
+            report["evidence"]["plan"]["incremental"]["affectedProjectsKnown"]
+        )
+        self.assertFalse(
+            report["evidence"]["plan"]["cumulative"]["affectedProjectsKnown"]
+        )
 
     def test_conservative_plan_is_warning_not_silent_success_claim(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             plan = self._plan(
                 planStatus="conservative",
+                incrementalStatus="conservative",
+                cumulativeStatus="conservative",
                 web={
                     "applicable": True,
                     "status": "conservative-applicable",
@@ -1688,7 +1934,9 @@ class PreflightReportTests(unittest.TestCase):
         codes = [item["code"] for item in report["diagnostics"]]
         self.assertIn("candidate-plan-conservative", codes)
         self.assertTrue(all(item["severity"] == "warning" for item in report["diagnostics"]))
-        self.assertTrue(report["evidence"]["plan"]["e2e"]["web"]["applicable"])
+        self.assertTrue(
+            report["evidence"]["plan"]["incremental"]["e2e"]["web"]["applicable"]
+        )
 
     def test_unavailable_plan_artifact_is_explicit_warning(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1710,8 +1958,10 @@ class VerifiedE2ESkipTests(unittest.TestCase):
             **BASE_ENV,
             "PREFLIGHT_RESULT": "success",
             "PREFLIGHT_PLAN_STATUS": "planned",
-            "PREFLIGHT_SCOPE_HEAD": SHA,
-            "PREFLIGHT_AFFECTED_PROJECTS_KNOWN": "true",
+            "PREFLIGHT_HEAD": SHA,
+            "PREFLIGHT_INCREMENTAL_AFFECTED_PROJECTS_KNOWN": "true",
+            "PREFLIGHT_INCREMENTAL_STATUS": "planned",
+            "PREFLIGHT_INCREMENTAL_VALIDATION_CONSERVATIVE": "false",
             "PREFLIGHT_HAS_WEB_E2E": "false",
             "PREFLIGHT_WEB_E2E_STATUS": "not-applicable-no-tasks",
             "PREFLIGHT_WEB_E2E_REASON": "no-tasks",
@@ -1775,9 +2025,11 @@ class VerifiedE2ESkipTests(unittest.TestCase):
                 "PREFLIGHT_PLAN_STATUS": "conservative",
                 "PREFLIGHT_WEB_E2E_STATUS": "not-applicable-no-tasks",
             },
-            {"PREFLIGHT_SCOPE_HEAD": "b" * 40},
-            {"PREFLIGHT_AFFECTED_PROJECTS_KNOWN": "false"},
-            {"PREFLIGHT_AFFECTED_PROJECTS_KNOWN": ""},
+            {"PREFLIGHT_HEAD": "b" * 40},
+            {"PREFLIGHT_INCREMENTAL_AFFECTED_PROJECTS_KNOWN": "false"},
+            {"PREFLIGHT_INCREMENTAL_AFFECTED_PROJECTS_KNOWN": ""},
+            {"PREFLIGHT_INCREMENTAL_STATUS": "conservative"},
+            {"PREFLIGHT_INCREMENTAL_VALIDATION_CONSERVATIVE": "true"},
             {"PREFLIGHT_WEB_E2E_REASON": "different"},
             {"PREFLIGHT_WEB_E2E_STATUS": "unknown"},
         ]
@@ -1844,36 +2096,7 @@ class VerifiedE2ESkipTests(unittest.TestCase):
 
 class PreflightAggregationTests(unittest.TestCase):
     def _plan(self, **overrides: object) -> dict:
-        plan = {
-            "planStatus": "planned",
-            "affectedProjects": ["web-dashboard"],
-            "affectedProjectCount": 1,
-            "affectedProjectsKnown": True,
-            "policy": {"mainCiE2eExcluded": False},
-            "event": {"name": "pull_request", "ref": "refs/pull/392/merge"},
-            "e2e": {
-                "web": {
-                    "applicable": False,
-                    "status": "not-applicable-no-tasks",
-                    "reason": "no-tasks",
-                    "conservative": False,
-                    "taskCount": 0,
-                },
-                "bff": {
-                    "applicable": True,
-                    "status": "applicable",
-                    "reason": "planned",
-                    "conservative": False,
-                    "taskCount": 2,
-                },
-            },
-        }
-        for key, value in overrides.items():
-            if key in {"web", "bff"}:
-                plan["e2e"][key] = value
-            else:
-                plan[key] = value
-        return plan
+        return dual_plan_payload(**overrides)  # type: ignore[arg-type]
 
     def _preflight_env(self, plan_path: Path, **overrides: str) -> dict[str, str]:
         env = {
@@ -1892,8 +2115,10 @@ class PreflightAggregationTests(unittest.TestCase):
             **BASE_ENV,
             "PREFLIGHT_RESULT": "success",
             "PREFLIGHT_PLAN_STATUS": "planned",
-            "PREFLIGHT_SCOPE_HEAD": SHA,
-            "PREFLIGHT_AFFECTED_PROJECTS_KNOWN": "true",
+            "PREFLIGHT_HEAD": SHA,
+            "PREFLIGHT_INCREMENTAL_AFFECTED_PROJECTS_KNOWN": "true",
+            "PREFLIGHT_INCREMENTAL_STATUS": "planned",
+            "PREFLIGHT_INCREMENTAL_VALIDATION_CONSERVATIVE": "false",
             "PREFLIGHT_HAS_WEB_E2E": "false",
             "PREFLIGHT_WEB_E2E_STATUS": "not-applicable-no-tasks",
             "PREFLIGHT_WEB_E2E_REASON": "no-tasks",
@@ -2041,6 +2266,89 @@ class PreflightAggregationTests(unittest.TestCase):
         for blocked in ("validate", "web-e2e", "bff-e2e", "sonar"):
             self.assertNotIn(f"Required gate failed for: {blocked}", rendered)
 
+
+    def test_incremental_empty_cumulative_coverage_plan_renders_both_scopes(self):
+        incremental_base = "3" * 40
+        plan = dual_plan_payload(
+            incrementalProjects=[],
+            cumulativeProjects=["backends-bff-tests"],
+            incrementalBase=incremental_base,
+            cumulativeBase=BASE,
+            incrementalStatus="empty",
+            cumulativeStatus="planned",
+            web={
+                "applicable": False,
+                "status": "not-applicable-no-tasks",
+                "reason": "no-tasks",
+                "conservative": False,
+                "taskCount": 0,
+            },
+            bff={
+                "applicable": False,
+                "status": "not-applicable-no-tasks",
+                "reason": "no-tasks",
+                "conservative": False,
+                "taskCount": 0,
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan_path = write_json(root / "ci-plan.json", plan)
+            preflight = reports.build_preflight_report(
+                root,
+                self._preflight_env(
+                    plan_path,
+                    HEAD=SHA,
+                    INCREMENTAL_MODE="affected",
+                    INCREMENTAL_BASE=incremental_base,
+                    INCREMENTAL_REASON="pr-incremental",
+                    INCREMENTAL_STATUS="empty",
+                    CUMULATIVE_MODE="affected",
+                    CUMULATIVE_BASE=BASE,
+                    CUMULATIVE_REASON="pr-cumulative",
+                    CUMULATIVE_STATUS="planned",
+                ),
+            )
+            preflight_path = write_json(root / "preflight.json", preflight)
+            required = reports.build_required_report(
+                self._required_env(
+                    PREFLIGHT_INCREMENTAL_STATUS="empty",
+                    PREFLIGHT_HAS_BFF_E2E="false",
+                    PREFLIGHT_BFF_E2E_STATUS="not-applicable-no-tasks",
+                    PREFLIGHT_BFF_E2E_REASON="no-tasks",
+                    BFF_E2E_RESULT="skipped",
+                )
+            )
+            required_path = write_json(root / "required.json", required)
+            aggregate = self._aggregate(
+                root, preflight_path, required_path, include_bff=False
+            )
+        self.assertEqual(reports.validate_workflow_report(aggregate, ), [])
+        self.assertEqual(aggregate["status"], "success")
+        self.assertEqual(aggregate["reportingStatus"], "complete")
+        evidence_plan = aggregate["evidence"]["plan"]
+        self.assertEqual(evidence_plan["incremental"]["affectedProjectCount"], 0)
+        self.assertEqual(evidence_plan["cumulative"]["affectedProjectCount"], 1)
+        self.assertEqual(
+            evidence_plan["cumulative"]["affectedProjects"], ["backends-bff-tests"]
+        )
+        self.assertTrue(evidence_plan["cumulative"]["hasDotnetTasks"])
+        self.assertEqual(evidence_plan["scope"]["incremental"]["base"], incremental_base)
+        self.assertEqual(evidence_plan["scope"]["cumulative"]["base"], BASE)
+        self.assertEqual(aggregate["scope"]["incremental"]["base"], incremental_base)
+        rendered = dashboard.render_workflow_report(aggregate)
+        self.assertIn("**Incremental scope:**", rendered)
+        self.assertIn("**Cumulative scope:**", rendered)
+        self.assertIn(f"base `{incremental_base}`", rendered)
+        self.assertIn("targets lint, build, format:check", rendered)
+        self.assertIn("targets test:coverage", rendered)
+        self.assertIn("cumulative-only 1", rendered)
+        self.assertIn("not-applicable", rendered)
+        for producer in ("web-e2e", "bff-e2e"):
+            result = next(
+                item for item in aggregate["gate"]["results"] if item.get("job") == producer
+            )
+            self.assertEqual(result["status"], "not-applicable")
 
 
 if __name__ == "__main__":

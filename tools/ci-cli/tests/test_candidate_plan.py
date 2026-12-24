@@ -27,13 +27,18 @@ PROJECT_TAGS = {
     "memwell-cli": ["platform:tools"],
     "infra": ["platform:bicep"],
 }
-DEFAULT_VALIDATION_TASKS = [
+DEFAULT_INCREMENTAL_TASKS = [
+    ("web-dashboard", "lint"),
     ("web-dashboard", "build"),
-    ("web-dashboard", "test:coverage"),
+    ("web-dashboard", "format:check"),
     ("backends-bff", "build"),
+    ("ci-cli", "format:check"),
+    ("infra", "build"),
+]
+DEFAULT_CUMULATIVE_TASKS = [
+    ("web-dashboard", "test:coverage"),
     ("backends-bff-tests", "test:coverage"),
     ("ci-cli", "test:coverage"),
-    ("infra", "build"),
 ]
 DEFAULT_ANGULAR_TASKS = [
     ("web-dashboard", "build"),
@@ -87,36 +92,72 @@ def command_targets(command: list[str]) -> tuple[list[str], str]:
     return targets, platform
 
 
+def command_base_head(command: list[str]) -> tuple[str, str]:
+    base = ""
+    head = ""
+    for arg in command:
+        if arg.startswith("--base="):
+            base = arg.split("=", 1)[1]
+        elif arg.startswith("--head="):
+            head = arg.split("=", 1)[1]
+    return base, head
+
+
+def _lookup(mapping: object, *keys: str):
+    if isinstance(mapping, dict):
+        for key in keys:
+            if key in mapping:
+                return mapping[key]
+        return None
+    return mapping
+
+
 class FakePlanNx:
     def __init__(
         self,
         *,
         projects: list[str] | None = None,
-        affected_projects: list[str] | None = None,
-        affected_error: candidate_plan.CommandResult | None = None,
-        validation_tasks: list[tuple[str, str]] | None = None,
-        angular_tasks: list[tuple[str, str]] | None = None,
-        dotnet_tasks: list[tuple[str, str]] | None = None,
-        validation_error: candidate_plan.CommandResult | None = None,
-        angular_error: candidate_plan.CommandResult | None = None,
-        dotnet_error: candidate_plan.CommandResult | None = None,
+        affected_projects: list[str] | dict[str, list[str]] | None = None,
+        affected_error: candidate_plan.CommandResult | dict[str, candidate_plan.CommandResult] | None = None,
+        incremental_validation_tasks: list[tuple[str, str]] | dict[str, list[tuple[str, str]]] | None = None,
+        cumulative_validation_tasks: list[tuple[str, str]] | dict[str, list[tuple[str, str]]] | None = None,
+        angular_tasks: list[tuple[str, str]] | dict[str, list[tuple[str, str]]] | None = None,
+        dotnet_tasks: list[tuple[str, str]] | dict[str, list[tuple[str, str]]] | None = None,
+        incremental_validation_error: candidate_plan.CommandResult | dict[str, candidate_plan.CommandResult] | None = None,
+        cumulative_validation_error: candidate_plan.CommandResult | dict[str, candidate_plan.CommandResult] | None = None,
+        validation_error: candidate_plan.CommandResult | dict[str, candidate_plan.CommandResult] | None = None,
+        angular_error: candidate_plan.CommandResult | dict[str, candidate_plan.CommandResult] | None = None,
+        dotnet_error: candidate_plan.CommandResult | dict[str, candidate_plan.CommandResult] | None = None,
         malformed_graphs: set[str] | None = None,
     ) -> None:
         self.projects = projects or ["web-dashboard", "backends-bff", "ci-cli"]
-        self.affected_projects = affected_projects if affected_projects is not None else []
+        self.affected_projects = (
+            ["web-dashboard", "backends-bff"]
+            if affected_projects is None
+            else affected_projects
+        )
         self.affected_error = affected_error
-        self.tasks = {
-            "validation": DEFAULT_VALIDATION_TASKS
-            if validation_tasks is None
-            else validation_tasks,
-            "angular": DEFAULT_ANGULAR_TASKS if angular_tasks is None else angular_tasks,
-            "dotnet": DEFAULT_DOTNET_TASKS if dotnet_tasks is None else dotnet_tasks,
+        self.incremental_validation_tasks = (
+            DEFAULT_INCREMENTAL_TASKS
+            if incremental_validation_tasks is None
+            else incremental_validation_tasks
+        )
+        self.cumulative_validation_tasks = (
+            DEFAULT_CUMULATIVE_TASKS
+            if cumulative_validation_tasks is None
+            else cumulative_validation_tasks
+        )
+        self.angular_tasks = (
+            DEFAULT_ANGULAR_TASKS if angular_tasks is None else angular_tasks
+        )
+        self.dotnet_tasks = (
+            DEFAULT_DOTNET_TASKS if dotnet_tasks is None else dotnet_tasks
+        )
+        self.validation_errors = {
+            "incremental": incremental_validation_error or validation_error,
+            "cumulative": cumulative_validation_error or validation_error,
         }
-        self.errors = {
-            "validation": validation_error,
-            "angular": angular_error,
-            "dotnet": dotnet_error,
-        }
+        self.e2e_errors = {"angular": angular_error, "dotnet": dotnet_error}
         self.malformed_graphs = malformed_graphs or set()
         self.commands: list[list[str]] = []
         self.envs: list[dict[str, str]] = []
@@ -130,41 +171,71 @@ class FakePlanNx:
     ) -> candidate_plan.CommandResult:
         self.commands.append(command)
         self.envs.append(env)
-        if command[3:6] == ["show", "projects", "--json"]:
+        if command[3:5] == ["show", "projects"] and "--json" in command:
+            if "--affected" in command:
+                base, _head = command_base_head(command)
+                kind = "cumulative" if base == CUMULATIVE and CUMULATIVE != INCREMENTAL else "incremental"
+                error = _lookup(self.affected_error, base, kind)
+                if error is not None:
+                    return error
+                projects = _lookup(self.affected_projects, base, kind)
+                return candidate_plan.CommandResult(0, json.dumps(projects or []))
             return candidate_plan.CommandResult(0, json.dumps(self.projects))
-        if command[3:5] == ["show", "projects"] and "--affected" in command:
-            if self.affected_error:
-                return self.affected_error
-            return candidate_plan.CommandResult(0, json.dumps(self.affected_projects))
         if command[3] in {"affected", "run-many"}:
             targets, platform = command_targets(command)
-            key = "validation"
+            base, _head = command_base_head(command)
+            kind = "cumulative" if "test:coverage" in targets else "incremental"
             if "e2e" in targets:
                 key = platform or "unknown"
-            error = self.errors.get(key)
-            if error:
-                return error
+                error = _lookup(self.e2e_errors.get(key), base, key, kind)
+                if error is not None:
+                    return error
+                tasks = _lookup(
+                    self.angular_tasks if key == "angular" else self.dotnet_tasks,
+                    base,
+                    key,
+                )
+                graph_key = key
+            else:
+                error = _lookup(self.validation_errors[kind], base, kind)
+                if error is not None:
+                    return error
+                tasks = _lookup(
+                    self.incremental_validation_tasks
+                    if kind == "incremental"
+                    else self.cumulative_validation_tasks,
+                    base,
+                    kind,
+                )
+                graph_key = f"{kind}-validation"
             graph_path = Path(
                 next(arg for arg in command if arg.startswith("--graph=")).split("=", 1)[1]
             )
-            if key in self.malformed_graphs:
+            if graph_key in self.malformed_graphs:
                 graph_path.write_text("{not json", encoding="utf-8")
             else:
                 graph_path.write_text(
-                    json.dumps(graph_payload(self.tasks.get(key, []))), encoding="utf-8"
+                    json.dumps(graph_payload(tasks or [])), encoding="utf-8"
                 )
             return candidate_plan.CommandResult(0, "")
         raise AssertionError(f"Unexpected command: {command}")
 
 
-def pr_scope_lines() -> list[str]:
+def pr_scope_lines(
+    *,
+    incremental_base: str = INCREMENTAL,
+    cumulative_base: str = CUMULATIVE,
+    reason: str = "pr-cumulative",
+) -> list[str]:
     return [
         "mode=affected",
-        "reason=pr-cumulative",
-        f"base={CUMULATIVE}",
+        f"reason={reason}",
+        f"base={cumulative_base}",
         f"head={HEAD}",
-        f"incremental_base={INCREMENTAL}",
-        f"cumulative_base={CUMULATIVE}",
+        f"incremental_base={incremental_base}",
+        f"cumulative_base={cumulative_base}",
+        "incremental_reason=pr-incremental",
+        f"cumulative_reason={reason}",
     ]
 
 
@@ -199,80 +270,253 @@ def output_map(plan: dict, **kwargs: object) -> dict[str, str]:
 
 
 class CandidatePlanTests(unittest.TestCase):
-    def test_affected_pr_plan_publishes_sorted_projects_and_e2e_applicability(self):
+    def test_affected_pr_dual_plan_sorted_projects_outputs_and_e2e(self):
         runner = FakePlanNx(
-            affected_projects=["web-dashboard", "backends-bff"],
+            affected_projects={
+                INCREMENTAL: ["web-dashboard"],
+                CUMULATIVE: ["web-dashboard", "backends-bff"],
+            },
+            incremental_validation_tasks=[
+                ("web-dashboard", "lint"),
+                ("web-dashboard", "build"),
+                ("web-dashboard", "format:check"),
+            ],
+            cumulative_validation_tasks=[
+                ("backends-bff-tests", "test:coverage"),
+                ("web-dashboard", "test:coverage"),
+            ],
             angular_tasks=DEFAULT_ANGULAR_TASKS,
             dotnet_tasks=[],
         )
         plan = build_plan(runner)
+        self.assertEqual(plan["schemaVersion"], 2)
         self.assertEqual(plan["planStatus"], "planned")
+        self.assertEqual(plan["scope"]["head"], HEAD)
         self.assertEqual(
-            plan["scope"],
+            plan["scope"]["incremental"],
             {
                 "mode": "affected",
-                "reason": "pr-cumulative",
-                "base": CUMULATIVE,
+                "base": INCREMENTAL,
                 "head": HEAD,
-                "incrementalBase": INCREMENTAL,
-                "cumulativeBase": CUMULATIVE,
-                "validationMode": "affected",
-                "validationReason": "pr-cumulative",
+                "reason": "pr-incremental",
+                "status": "planned",
             },
         )
-        self.assertEqual(plan["affectedProjects"], ["backends-bff", "web-dashboard"])
-        self.assertEqual(plan["affectedProjectCount"], 2)
-        self.assertTrue(plan["affectedProjectsKnown"])
-        self.assertEqual(plan["validation"]["status"], "planned")
-        self.assertTrue(plan["validation"]["hasTasks"])
-        self.assertTrue(plan["validation"]["hasDotnetTasks"])
-        self.assertTrue(plan["validation"]["hasBicepTasks"])
-        self.assertTrue(plan["validation"]["needsPythonCoverage"])
-        self.assertEqual(plan["e2e"]["web"]["status"], "applicable")
-        self.assertTrue(plan["e2e"]["web"]["applicable"])
-        self.assertEqual(plan["e2e"]["bff"]["status"], "not-applicable-no-tasks")
-        self.assertFalse(plan["e2e"]["bff"]["applicable"])
-        self.assertFalse(plan["policy"]["mainCiE2eExcluded"])
-        self.assertTrue(all(env.get("NX_NO_CLOUD") == "true" for env in runner.envs))
-        outputs = output_map(plan, plan_file="ci-reports/ci-plan.json")
-        self.assertEqual(outputs["scope_base"], CUMULATIVE)
-        self.assertEqual(outputs["scope_head"], HEAD)
-        self.assertEqual(outputs["scope_incremental_base"], INCREMENTAL)
-        self.assertEqual(outputs["scope_cumulative_base"], CUMULATIVE)
-        self.assertEqual(outputs["validation_mode"], "affected")
-        self.assertEqual(outputs["validation_reason"], "pr-cumulative")
-        self.assertEqual(outputs["affected_projects"], '["backends-bff","web-dashboard"]')
-        self.assertEqual(outputs["affected_projects_known"], "true")
-        self.assertEqual(outputs["affected_projects_truncated"], "false")
-        self.assertEqual(outputs["has_dotnet_tasks"], "true")
-        self.assertEqual(outputs["has_bicep_tasks"], "true")
-        self.assertEqual(outputs["needs_python_coverage"], "true")
-        self.assertEqual(outputs["has_web_e2e"], "true")
-        self.assertEqual(outputs["web_e2e_status"], "applicable")
-        self.assertEqual(outputs["has_bff_e2e"], "false")
-        self.assertEqual(outputs["bff_e2e_status"], "not-applicable-no-tasks")
-        self.assertEqual(outputs["plan_file"], "ci-reports/ci-plan.json")
-        show_commands = [
-            command for command in runner.commands if "--affected" in command
-        ]
-        self.assertTrue(any(f"--base={CUMULATIVE}" in command for command in show_commands))
-        self.assertTrue(any(f"--head={HEAD}" in command for command in show_commands))
-        self.assertTrue(
-            any(
-                "--exclude=*,!tag:platform:angular" in command
-                for command in runner.commands
-            )
+        self.assertEqual(
+            plan["scope"]["cumulative"],
+            {
+                "mode": "affected",
+                "base": CUMULATIVE,
+                "head": HEAD,
+                "reason": "pr-cumulative",
+                "status": "planned",
+            },
         )
-
-    def test_main_ci_skips_both_e2e_graph_plans_by_policy(self):
-        scope_lines = [
-            "mode=affected",
-            "reason=direct-base",
-            f"base={BASE}",
-            f"head={HEAD}",
-            f"incremental_base={BASE}",
-            f"cumulative_base={BASE}",
+        self.assertEqual(plan["incremental"]["affectedProjects"], ["web-dashboard"])
+        self.assertEqual(
+            plan["cumulative"]["affectedProjects"],
+            ["backends-bff", "web-dashboard"],
+        )
+        self.assertEqual(plan["incremental"]["targets"], ["lint", "build", "format:check"])
+        self.assertEqual(plan["cumulative"]["targets"], ["test:coverage"])
+        self.assertFalse(plan["incremental"]["validation"]["hasDotnetTasks"])
+        self.assertTrue(plan["cumulative"]["validation"]["hasDotnetTasks"])
+        self.assertTrue(plan["cumulative"]["hasDotnetTasks"])
+        self.assertEqual(plan["incremental"]["e2e"]["web"]["status"], "applicable")
+        self.assertEqual(
+            plan["incremental"]["e2e"]["bff"]["status"], "not-applicable-no-tasks"
+        )
+        self.assertTrue(plan["comparison"]["available"])
+        self.assertEqual(plan["comparison"]["cumulativeOnlyProjects"], ["backends-bff"])
+        self.assertEqual(plan["comparison"]["overlapProjectCount"], 1)
+        outputs = output_map(plan, plan_file="ci-reports/ci-plan.json")
+        self.assertEqual(outputs["plan_schema_version"], "2")
+        self.assertEqual(outputs["head"], HEAD)
+        self.assertEqual(outputs["incremental_base"], INCREMENTAL)
+        self.assertEqual(outputs["incremental_mode"], "affected")
+        self.assertEqual(outputs["incremental_reason"], "pr-incremental")
+        self.assertEqual(outputs["incremental_status"], "planned")
+        self.assertEqual(outputs["incremental_affected_projects"], '["web-dashboard"]')
+        self.assertEqual(outputs["incremental_affected_projects_known"], "true")
+        self.assertEqual(outputs["incremental_affected_projects_truncated"], "false")
+        self.assertEqual(outputs["incremental_affected_project_count"], "1")
+        self.assertEqual(outputs["incremental_validation_task_count"], "3")
+        self.assertEqual(
+            outputs["incremental_validation_targets"], "lint,build,format:check"
+        )
+        self.assertEqual(outputs["incremental_has_dotnet_tasks"], "false")
+        self.assertEqual(outputs["cumulative_base"], CUMULATIVE)
+        self.assertEqual(outputs["cumulative_mode"], "affected")
+        self.assertEqual(outputs["cumulative_reason"], "pr-cumulative")
+        self.assertEqual(outputs["cumulative_status"], "planned")
+        self.assertEqual(
+            outputs["cumulative_affected_projects"],
+            '["backends-bff","web-dashboard"]',
+        )
+        self.assertEqual(outputs["cumulative_affected_projects_known"], "true")
+        self.assertEqual(outputs["cumulative_affected_project_count"], "2")
+        self.assertEqual(outputs["cumulative_validation_targets"], "test:coverage")
+        self.assertEqual(outputs["cumulative_has_dotnet_tasks"], "true")
+        self.assertEqual(outputs["has_dotnet_tasks"], "true")
+        self.assertEqual(outputs["has_web_e2e"], "true")
+        self.assertEqual(outputs["has_bff_e2e"], "false")
+        self.assertEqual(outputs["plan_file"], "ci-reports/ci-plan.json")
+        self.assertTrue(all(env.get("NX_NO_CLOUD") == "true" for env in runner.envs))
+        affected_queries = [
+            command
+            for command in runner.commands
+            if "show" in command and "--affected" in command
         ]
+        self.assertTrue(
+            any(f"--base={INCREMENTAL}" in command for command in affected_queries)
+        )
+        self.assertTrue(
+            any(f"--base={CUMULATIVE}" in command for command in affected_queries)
+        )
+        e2e_commands = [
+            command for command in runner.commands if "e2e" in command
+        ]
+        self.assertTrue(e2e_commands)
+        for command in e2e_commands:
+            base, head = command_base_head(command)
+            self.assertEqual(base, INCREMENTAL)
+            self.assertEqual(head, HEAD)
+
+    def test_coincident_root_scopes_reuse_equivalent_project_query(self):
+        runner = FakePlanNx(affected_projects=["web-dashboard", "backends-bff"])
+        lines = pr_scope_lines(incremental_base=BASE, cumulative_base=BASE)
+        plan = build_plan(runner, scope_lines=lines)
+        affected_queries = [
+            command
+            for command in runner.commands
+            if "show" in command and "--affected" in command
+        ]
+        self.assertEqual(len(affected_queries), 1)
+        self.assertEqual(plan["scope"]["incremental"]["base"], BASE)
+        self.assertEqual(plan["scope"]["cumulative"]["base"], BASE)
+        self.assertEqual(
+            plan["incremental"]["affectedProjects"],
+            plan["cumulative"]["affectedProjects"],
+        )
+        self.assertEqual(plan["incremental"]["affectedProjects"], ["backends-bff", "web-dashboard"])
+        self.assertEqual(plan["comparison"]["cumulativeOnlyProjectCount"], 0)
+        self.assertEqual(plan["comparison"]["incrementalOnlyProjectCount"], 0)
+
+    def test_child_stack_parent_only_dotnet_change_cumulative_covers_dotnet(self):
+        runner = FakePlanNx(
+            affected_projects={
+                INCREMENTAL: ["web-dashboard"],
+                CUMULATIVE: ["backends-bff-tests", "web-dashboard"],
+            },
+            incremental_validation_tasks=[
+                ("web-dashboard", "lint"),
+                ("web-dashboard", "build"),
+                ("web-dashboard", "format:check"),
+            ],
+            cumulative_validation_tasks=[
+                ("backends-bff-tests", "test:coverage"),
+                ("web-dashboard", "test:coverage"),
+            ],
+            angular_tasks=[("web-dashboard", "e2e")],
+            dotnet_tasks=[],
+        )
+        plan = build_plan(runner)
+        self.assertTrue(plan["cumulative"]["validation"]["hasDotnetTasks"])
+        self.assertTrue(plan["cumulative"]["hasDotnetTasks"])
+        self.assertFalse(plan["incremental"]["validation"]["hasDotnetTasks"])
+        self.assertTrue(plan["incremental"]["e2e"]["web"]["applicable"])
+        self.assertFalse(plan["incremental"]["e2e"]["bff"]["applicable"])
+        self.assertEqual(plan["comparison"]["cumulativeOnlyProjects"], ["backends-bff-tests"])
+        outputs = output_map(plan)
+        self.assertEqual(outputs["incremental_has_dotnet_tasks"], "false")
+        self.assertEqual(outputs["cumulative_has_dotnet_tasks"], "true")
+        self.assertEqual(outputs["has_dotnet_tasks"], "true")
+        self.assertEqual(outputs["has_web_e2e"], "true")
+        self.assertEqual(outputs["has_bff_e2e"], "false")
+
+    def test_inverse_stack_incremental_dotnet_web_parent_only_cumulative(self):
+        runner = FakePlanNx(
+            affected_projects={
+                INCREMENTAL: ["backends-bff"],
+                CUMULATIVE: ["backends-bff", "web-dashboard"],
+            },
+            incremental_validation_tasks=[
+                ("backends-bff", "build"),
+                ("backends-bff", "lint"),
+            ],
+            cumulative_validation_tasks=[
+                ("backends-bff-tests", "test:coverage"),
+                ("web-dashboard", "test:coverage"),
+            ],
+            angular_tasks=[],
+            dotnet_tasks=[("backends-bff", "e2e")],
+        )
+        plan = build_plan(runner)
+        self.assertEqual(plan["incremental"]["e2e"]["web"]["status"], "not-applicable-no-tasks")
+        self.assertEqual(plan["incremental"]["e2e"]["bff"]["status"], "applicable")
+        self.assertTrue(plan["incremental"]["validation"]["hasDotnetTasks"])
+        self.assertTrue(plan["cumulative"]["hasDotnetTasks"])
+        self.assertEqual(plan["comparison"]["cumulativeOnlyProjects"], ["web-dashboard"])
+        outputs = output_map(plan)
+        self.assertEqual(outputs["has_web_e2e"], "false")
+        self.assertEqual(outputs["has_bff_e2e"], "true")
+        self.assertEqual(outputs["cumulative_has_dotnet_tasks"], "true")
+
+    def test_verified_empty_child_diff_still_runs_cumulative_parent_coverage(self):
+        runner = FakePlanNx(
+            affected_projects={INCREMENTAL: [], CUMULATIVE: ["backends-bff-tests"]},
+            incremental_validation_tasks=[],
+            cumulative_validation_tasks=[("backends-bff-tests", "test:coverage")],
+            angular_tasks=[],
+            dotnet_tasks=[],
+        )
+        plan = build_plan(runner)
+        self.assertEqual(plan["incremental"]["status"], "empty")
+        self.assertEqual(plan["incremental"]["validation"]["status"], "empty")
+        self.assertEqual(plan["cumulative"]["status"], "planned")
+        self.assertEqual(plan["cumulative"]["validation"]["status"], "planned")
+        self.assertEqual(plan["planStatus"], "planned")
+        self.assertEqual(plan["incremental"]["e2e"]["web"]["status"], "not-applicable-no-tasks")
+        self.assertEqual(plan["incremental"]["e2e"]["bff"]["status"], "not-applicable-no-tasks")
+        outputs = output_map(plan)
+        self.assertEqual(outputs["incremental_status"], "empty")
+        self.assertEqual(outputs["incremental_affected_projects"], "[]")
+        self.assertEqual(outputs["incremental_affected_projects_known"], "true")
+        self.assertEqual(outputs["incremental_affected_projects_truncated"], "false")
+        self.assertEqual(outputs["cumulative_affected_project_count"], "1")
+        self.assertEqual(outputs["cumulative_has_dotnet_tasks"], "true")
+
+    def test_both_scopes_verified_empty_plan_status_empty(self):
+        runner = FakePlanNx(
+            affected_projects={INCREMENTAL: [], CUMULATIVE: []},
+            incremental_validation_tasks=[],
+            cumulative_validation_tasks=[],
+            angular_tasks=[],
+            dotnet_tasks=[],
+        )
+        plan = build_plan(runner)
+        self.assertEqual(plan["planStatus"], "empty")
+        self.assertEqual(plan["scope"]["incremental"]["status"], "empty")
+        self.assertEqual(plan["scope"]["cumulative"]["status"], "empty")
+        self.assertEqual(plan["comparison"]["overlapProjectCount"], 0)
+
+    def test_shared_dependency_overlap_is_reported(self):
+        runner = FakePlanNx(
+            affected_projects={
+                INCREMENTAL: ["backends-bff", "web-dashboard"],
+                CUMULATIVE: ["backends-bff", "backends-core", "web-dashboard"],
+            },
+        )
+        plan = build_plan(runner)
+        comparison = plan["comparison"]
+        self.assertTrue(comparison["available"])
+        self.assertEqual(comparison["overlapProjectCount"], 2)
+        self.assertEqual(comparison["cumulativeOnlyProjectCount"], 1)
+        self.assertEqual(comparison["cumulativeOnlyProjects"], ["backends-core"])
+        self.assertTrue(plan["incremental"]["e2e"]["web"]["applicable"])
+        self.assertTrue(plan["incremental"]["e2e"]["bff"]["applicable"])
+
+    def test_main_ci_skips_both_e2e_for_push_and_dispatch(self):
         for event_name in ("push", "workflow_dispatch"):
             with self.subTest(event=event_name):
                 runner = FakePlanNx(projects=["web-dashboard", "backends-bff", "ci-cli"])
@@ -280,22 +524,24 @@ class CandidatePlanTests(unittest.TestCase):
                     runner,
                     event_name=event_name,
                     ref="refs/heads/main",
-                    scope_lines=scope_lines,
                 )
                 self.assertEqual(plan["planStatus"], "full")
-                self.assertEqual(plan["scope"]["mode"], "full")
-                self.assertEqual(plan["scope"]["reason"], "main-or-manual-full")
-                self.assertEqual(plan["scope"]["base"], "")
-                self.assertEqual(plan["scope"]["head"], HEAD)
-                self.assertEqual(plan["scope"]["validationMode"], "full")
+                self.assertEqual(plan["scope"]["incremental"]["mode"], "full")
+                self.assertEqual(plan["scope"]["cumulative"]["mode"], "full")
+                self.assertEqual(plan["scope"]["incremental"]["base"], "")
+                self.assertEqual(plan["scope"]["cumulative"]["base"], "")
+                self.assertEqual(plan["scope"]["incremental"]["status"], "full")
+                self.assertEqual(plan["scope"]["cumulative"]["status"], "full")
                 self.assertTrue(plan["policy"]["mainCiE2eExcluded"])
                 for suite in ("web", "bff"):
-                    self.assertFalse(plan["e2e"][suite]["applicable"])
+                    self.assertFalse(plan["incremental"]["e2e"][suite]["applicable"])
                     self.assertEqual(
-                        plan["e2e"][suite]["status"], "not-applicable-main-policy"
+                        plan["incremental"]["e2e"][suite]["status"],
+                        "not-applicable-main-policy",
                     )
                     self.assertEqual(
-                        plan["e2e"][suite]["reason"], "main-ci-e2e-excluded"
+                        plan["incremental"]["e2e"][suite]["reason"],
+                        "main-ci-e2e-excluded",
                     )
                 outputs = output_map(plan)
                 self.assertEqual(outputs["plan_status"], "full")
@@ -303,22 +549,20 @@ class CandidatePlanTests(unittest.TestCase):
                 self.assertEqual(outputs["has_web_e2e"], "false")
                 self.assertEqual(outputs["has_bff_e2e"], "false")
                 self.assertFalse(
-                    any("e2e" in command for command in runner.commands),
-                    runner.commands,
+                    any("e2e" in command for command in runner.commands)
                 )
 
-    def test_non_main_dispatch_runs_full_conservative_e2e_plans(self):
-        scope_lines = [
-            "mode=affected",
-            "reason=direct-base",
-            f"base={BASE}",
+    def test_non_main_dispatch_full_conservative_e2e_plans(self):
+        lines = [
+            "mode=full",
+            "reason=main-or-manual-full",
+            "base=",
             f"head={HEAD}",
-            f"incremental_base={BASE}",
-            f"cumulative_base={BASE}",
+            "incremental_base=",
+            "cumulative_base=",
         ]
         runner = FakePlanNx(
             projects=["web-dashboard", "backends-bff", "ci-cli"],
-            validation_tasks=DEFAULT_VALIDATION_TASKS,
             angular_tasks=DEFAULT_ANGULAR_TASKS,
             dotnet_tasks=DEFAULT_DOTNET_TASKS,
         )
@@ -326,145 +570,178 @@ class CandidatePlanTests(unittest.TestCase):
             runner,
             event_name="workflow_dispatch",
             ref="refs/heads/feat/392-2-ci-planning",
-            scope_lines=scope_lines,
+            scope_lines=lines,
         )
         self.assertEqual(plan["planStatus"], "full")
-        self.assertEqual(plan["scope"]["validationMode"], "full")
-        self.assertEqual(
-            plan["affectedProjects"],
-            ["backends-bff", "ci-cli", "web-dashboard"],
-        )
+        self.assertEqual(plan["scope"]["incremental"]["mode"], "full")
+        self.assertEqual(plan["scope"]["cumulative"]["mode"], "full")
+        self.assertEqual(plan["incremental"]["affectedProjects"], ["backends-bff", "ci-cli", "web-dashboard"])
         self.assertFalse(plan["policy"]["mainCiE2eExcluded"])
-        self.assertEqual(plan["e2e"]["web"]["status"], "applicable")
-        self.assertEqual(plan["e2e"]["bff"]["status"], "applicable")
-        self.assertTrue(plan["e2e"]["web"]["applicable"])
-        self.assertTrue(plan["e2e"]["bff"]["applicable"])
-        self.assertFalse(any("--affected" in command for command in runner.commands if "show" in command))
+        self.assertTrue(plan["incremental"]["e2e"]["web"]["applicable"])
+        self.assertTrue(plan["incremental"]["e2e"]["bff"]["applicable"])
+        self.assertFalse(
+            any(
+                "--affected" in command
+                for command in runner.commands
+                if "show" in command
+            )
+        )
 
     def test_merge_group_does_not_apply_main_policy(self):
-        scope_lines = [
-            "mode=affected",
-            "reason=direct-base",
-            f"base={BASE}",
-            f"head={HEAD}",
-            f"incremental_base={BASE}",
-            f"cumulative_base={BASE}",
-        ]
-        runner = FakePlanNx(angular_tasks=[], dotnet_tasks=DEFAULT_DOTNET_TASKS)
+        lines = pr_scope_lines(incremental_base=BASE, cumulative_base=BASE, reason="direct-base")
+        runner = FakePlanNx(
+            angular_tasks=[],
+            dotnet_tasks=DEFAULT_DOTNET_TASKS,
+        )
         plan = build_plan(
             runner,
             event_name="merge_group",
             ref="refs/heads/main",
-            scope_lines=scope_lines,
+            scope_lines=lines,
         )
         self.assertFalse(plan["policy"]["mainCiE2eExcluded"])
-        self.assertEqual(plan["scope"]["validationMode"], "affected")
-        self.assertEqual(plan["e2e"]["web"]["status"], "not-applicable-no-tasks")
-        self.assertEqual(plan["e2e"]["bff"]["status"], "applicable")
+        self.assertEqual(plan["scope"]["incremental"]["mode"], "affected")
+        self.assertEqual(plan["incremental"]["e2e"]["web"]["status"], "not-applicable-no-tasks")
+        self.assertEqual(plan["incremental"]["e2e"]["bff"]["status"], "applicable")
         self.assertEqual(plan["planStatus"], "planned")
 
-    def test_confirmed_empty_affected_plan(self):
+    def test_incremental_validation_plan_failure_conservatively_runs_all_flags(self):
         runner = FakePlanNx(
-            affected_projects=[],
-            validation_tasks=[],
-            angular_tasks=[],
-            dotnet_tasks=[],
-        )
-        plan = build_plan(runner)
-        self.assertEqual(plan["planStatus"], "empty")
-        self.assertEqual(plan["validation"]["status"], "empty")
-        self.assertFalse(plan["validation"]["hasTasks"])
-        self.assertFalse(plan["validation"]["hasDotnetTasks"])
-        self.assertFalse(plan["validation"]["hasBicepTasks"])
-        self.assertFalse(plan["validation"]["needsPythonCoverage"])
-        self.assertEqual(plan["e2e"]["web"]["status"], "not-applicable-no-tasks")
-        self.assertEqual(plan["e2e"]["bff"]["status"], "not-applicable-no-tasks")
-        outputs = output_map(plan)
-        self.assertEqual(outputs["plan_status"], "empty")
-        self.assertEqual(outputs["affected_projects"], "[]")
-        self.assertEqual(outputs["affected_project_count"], "0")
-        self.assertEqual(outputs["has_dotnet_tasks"], "false")
-        self.assertEqual(outputs["has_web_e2e"], "false")
-        self.assertEqual(outputs["has_bff_e2e"], "false")
-
-    def test_validation_plan_failure_conservatively_runs_all_flags(self):
-        runner = FakePlanNx(
-            affected_projects=["ci-cli"],
-            validation_error=candidate_plan.CommandResult(2, "", "nx graph boom"),
+            incremental_validation_error=candidate_plan.CommandResult(
+                2, "", "nx graph boom"
+            )
         )
         plan = build_plan(runner)
         self.assertEqual(plan["planStatus"], "conservative")
-        self.assertEqual(plan["validation"]["status"], "conservative")
-        self.assertTrue(plan["validation"]["conservative"])
-        self.assertTrue(plan["validation"]["hasDotnetTasks"])
-        self.assertTrue(plan["validation"]["hasBicepTasks"])
-        self.assertTrue(plan["validation"]["needsPythonCoverage"])
+        self.assertEqual(plan["incremental"]["status"], "conservative")
+        self.assertEqual(plan["incremental"]["validation"]["status"], "conservative")
+        self.assertTrue(plan["incremental"]["validation"]["conservative"])
+        self.assertTrue(plan["incremental"]["validation"]["hasDotnetTasks"])
+        self.assertTrue(plan["incremental"]["validation"]["hasBicepTasks"])
+        self.assertTrue(plan["incremental"]["validation"]["needsPythonCoverage"])
+        self.assertEqual(plan["cumulative"]["status"], "planned")
         for suite in ("web", "bff"):
-            self.assertTrue(plan["e2e"][suite]["applicable"])
-            self.assertTrue(plan["e2e"][suite]["conservative"])
+            self.assertTrue(plan["incremental"]["e2e"][suite]["applicable"])
+            self.assertTrue(plan["incremental"]["e2e"][suite]["conservative"])
             self.assertEqual(
-                plan["e2e"][suite]["status"], "conservative-applicable"
+                plan["incremental"]["e2e"][suite]["status"],
+                "conservative-applicable",
             )
         self.assertFalse(any("e2e" in command for command in runner.commands))
         outputs = output_map(plan)
         self.assertEqual(outputs["plan_status"], "conservative")
-        self.assertEqual(outputs["validation_conservative"], "true")
+        self.assertEqual(outputs["incremental_validation_conservative"], "true")
+        self.assertEqual(outputs["cumulative_validation_conservative"], "false")
         self.assertEqual(outputs["has_dotnet_tasks"], "true")
         self.assertEqual(outputs["has_web_e2e"], "true")
         self.assertEqual(outputs["has_bff_e2e"], "true")
 
+    def test_cumulative_validation_failure_marks_cumulative_and_top_conservative(self):
+        runner = FakePlanNx(
+            cumulative_validation_error=candidate_plan.CommandResult(
+                2, "", "coverage graph boom"
+            )
+        )
+        plan = build_plan(runner)
+        self.assertEqual(plan["planStatus"], "conservative")
+        self.assertEqual(plan["incremental"]["status"], "planned")
+        self.assertEqual(plan["cumulative"]["status"], "conservative")
+        self.assertEqual(plan["cumulative"]["validation"]["status"], "conservative")
+        self.assertTrue(plan["cumulative"]["hasDotnetTasks"])
+        outputs = output_map(plan)
+        self.assertEqual(outputs["incremental_validation_conservative"], "false")
+        self.assertEqual(outputs["cumulative_validation_conservative"], "true")
+
     def test_one_e2e_plan_failure_marks_plan_conservative(self):
         runner = FakePlanNx(
-            affected_projects=["web-dashboard", "backends-bff"],
             angular_error=candidate_plan.CommandResult(124, "", "", timed_out=True),
             dotnet_tasks=[],
         )
         plan = build_plan(runner)
         self.assertEqual(plan["planStatus"], "conservative")
-        self.assertEqual(plan["validation"]["status"], "planned")
-        self.assertTrue(plan["e2e"]["web"]["applicable"])
-        self.assertEqual(plan["e2e"]["web"]["status"], "conservative-applicable")
-        self.assertEqual(plan["e2e"]["bff"]["status"], "not-applicable-no-tasks")
-        self.assertFalse(plan["e2e"]["bff"]["applicable"])
+        self.assertEqual(plan["incremental"]["validation"]["status"], "planned")
+        self.assertTrue(plan["incremental"]["e2e"]["web"]["applicable"])
+        self.assertEqual(
+            plan["incremental"]["e2e"]["web"]["status"], "conservative-applicable"
+        )
+        self.assertEqual(
+            plan["incremental"]["e2e"]["bff"]["status"], "not-applicable-no-tasks"
+        )
+        self.assertFalse(plan["incremental"]["e2e"]["bff"]["applicable"])
 
     def test_malformed_graph_fails_conservatively(self):
         runner = FakePlanNx(
             affected_projects=["ci-cli"],
-            malformed_graphs={"validation"},
+            malformed_graphs={"incremental-validation"},
         )
         plan = build_plan(runner)
         self.assertEqual(plan["planStatus"], "conservative")
-        self.assertEqual(plan["validation"]["status"], "conservative")
-        self.assertEqual(plan["validation"]["reason"], "graph-unavailable")
-        self.assertTrue(plan["validation"]["hasDotnetTasks"])
+        self.assertEqual(plan["incremental"]["validation"]["status"], "conservative")
+        self.assertEqual(
+            plan["incremental"]["validation"]["reason"], "graph-unavailable"
+        )
+        self.assertTrue(plan["incremental"]["validation"]["hasDotnetTasks"])
 
-    def test_affected_project_query_failure_marks_projects_unknown(self):
+    def test_incremental_project_query_failure_marks_unknown_not_empty(self):
         runner = FakePlanNx(
-            affected_error=candidate_plan.CommandResult(2, "", "query failed"),
+            affected_error={
+                INCREMENTAL: candidate_plan.CommandResult(2, "", "query failed")
+            },
         )
         plan = build_plan(runner)
-        self.assertFalse(plan["affectedProjectsKnown"])
+        self.assertFalse(plan["incremental"]["affectedProjectsKnown"])
+        self.assertEqual(plan["incremental"]["status"], "conservative")
         self.assertEqual(plan["planStatus"], "conservative")
-        self.assertEqual(plan["validation"]["status"], "conservative")
-        self.assertEqual(plan["e2e"]["web"]["status"], "conservative-applicable")
-        self.assertEqual(plan["e2e"]["bff"]["status"], "conservative-applicable")
+        self.assertEqual(plan["incremental"]["validation"]["status"], "conservative")
+        self.assertEqual(
+            plan["incremental"]["e2e"]["web"]["status"], "conservative-applicable"
+        )
+        self.assertEqual(
+            plan["incremental"]["e2e"]["bff"]["status"], "conservative-applicable"
+        )
         outputs = output_map(plan)
-        self.assertEqual(outputs["affected_projects_known"], "false")
-        self.assertEqual(outputs["affected_projects"], "[]")
-        self.assertEqual(outputs["affected_project_count"], "0")
+        self.assertEqual(outputs["incremental_affected_projects_known"], "false")
+        self.assertEqual(outputs["incremental_affected_projects"], "[]")
+        self.assertEqual(outputs["incremental_affected_projects_truncated"], "false")
+        self.assertEqual(outputs["incremental_affected_project_count"], "0")
+        self.assertEqual(outputs["incremental_status"], "conservative")
         self.assertEqual(outputs["plan_status"], "conservative")
-        self.assertEqual(len(runner.commands), 1)
+        self.assertEqual(outputs["cumulative_status"], "planned")
+        # Failed incremental proof does not trigger validation/E2E graph queries.
+        self.assertFalse(any("e2e" in command for command in runner.commands))
 
-    def test_affected_project_query_malformed_marks_unknown(self):
+    def test_incremental_project_query_malformed_marks_unknown(self):
         runner = FakePlanNx(
-            affected_error=candidate_plan.CommandResult(0, "not-json"),
+            affected_error={
+                INCREMENTAL: candidate_plan.CommandResult(0, "not-json")
+            },
         )
         plan = build_plan(runner)
-        self.assertFalse(plan["affectedProjectsKnown"])
+        self.assertFalse(plan["incremental"]["affectedProjectsKnown"])
         self.assertEqual(plan["planStatus"], "conservative")
+        self.assertEqual(plan["incremental"]["status"], "conservative")
+
+    def test_cumulative_project_query_failure_marks_cumulative_unknown_not_empty(self):
+        runner = FakePlanNx(
+            affected_error={
+                CUMULATIVE: candidate_plan.CommandResult(2, "", "query failed")
+            },
+        )
+        plan = build_plan(runner)
+        self.assertTrue(plan["incremental"]["affectedProjectsKnown"])
+        self.assertFalse(plan["cumulative"]["affectedProjectsKnown"])
+        self.assertEqual(plan["incremental"]["status"], "planned")
+        self.assertEqual(plan["cumulative"]["status"], "conservative")
+        self.assertEqual(plan["planStatus"], "conservative")
+        outputs = output_map(plan)
+        self.assertEqual(outputs["cumulative_affected_projects_known"], "false")
+        self.assertEqual(outputs["cumulative_affected_projects"], "[]")
+        self.assertEqual(outputs["cumulative_affected_project_count"], "0")
+        self.assertEqual(outputs["cumulative_status"], "conservative")
+        self.assertEqual(outputs["cumulative_has_dotnet_tasks"], "true")
 
     def test_main_policy_still_excludes_e2e_even_on_validation_failure(self):
-        scope_lines = [
+        lines = [
             "mode=full",
             "reason=main-or-manual-full",
             "base=",
@@ -481,42 +758,58 @@ class CandidatePlanTests(unittest.TestCase):
             runner,
             event_name="push",
             ref="refs/heads/main",
-            scope_lines=scope_lines,
+            scope_lines=lines,
         )
         self.assertEqual(plan["planStatus"], "conservative")
-        self.assertTrue(plan["validation"]["conservative"])
-        self.assertFalse(plan["e2e"]["web"]["applicable"])
-        self.assertEqual(plan["e2e"]["web"]["status"], "not-applicable-main-policy")
-        self.assertEqual(plan["e2e"]["bff"]["status"], "not-applicable-main-policy")
+        self.assertTrue(plan["incremental"]["validation"]["conservative"])
+        self.assertTrue(plan["cumulative"]["validation"]["conservative"])
+        self.assertFalse(plan["incremental"]["e2e"]["web"]["applicable"])
+        self.assertEqual(
+            plan["incremental"]["e2e"]["web"]["status"],
+            "not-applicable-main-policy",
+        )
+        self.assertEqual(
+            plan["incremental"]["e2e"]["bff"]["status"],
+            "not-applicable-main-policy",
+        )
 
-    def test_job_outputs_bound_large_affected_project_lists(self):
+    def test_job_outputs_bound_each_project_list_independently(self):
         runner = FakePlanNx(
-            affected_projects=["web-dashboard", "backends-bff"],
+            affected_projects={
+                INCREMENTAL: ["ci-cli"],
+                CUMULATIVE: ["web-dashboard", "backends-bff"],
+            },
             angular_tasks=[],
             dotnet_tasks=[],
         )
         plan = build_plan(runner)
-        bounded = output_map(plan, max_output_chars=10)
-        self.assertEqual(bounded["affected_projects_truncated"], "true")
-        self.assertEqual(bounded["affected_projects"], "[]")
-        self.assertEqual(bounded["affected_projects_known"], "true")
-        self.assertEqual(bounded["affected_project_count"], "2")
+        bounded = output_map(plan, max_output_chars=12)
+        self.assertEqual(bounded["incremental_affected_projects_truncated"], "false")
+        self.assertEqual(bounded["incremental_affected_projects"], '["ci-cli"]')
+        self.assertEqual(bounded["cumulative_affected_projects_truncated"], "true")
+        self.assertEqual(bounded["cumulative_affected_projects"], "[]")
+        self.assertEqual(bounded["cumulative_affected_projects_known"], "true")
+        self.assertEqual(bounded["cumulative_affected_project_count"], "2")
         normal = output_map(plan)
-        self.assertEqual(normal["affected_projects_truncated"], "false")
-        self.assertEqual(json.loads(normal["affected_projects"]), ["backends-bff", "web-dashboard"])
+        self.assertEqual(normal["incremental_affected_projects_truncated"], "false")
+        self.assertEqual(normal["cumulative_affected_projects_truncated"], "false")
 
-    def test_plan_file_is_valid_detailed_json(self):
+    def test_plan_file_is_valid_detailed_v2_json(self):
         runner = FakePlanNx(affected_projects=["ci-cli"])
         plan = build_plan(runner)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "nested" / "ci-plan.json"
             candidate_plan.write_plan_file(path, plan)
             loaded = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(loaded["schemaVersion"], 1)
+        self.assertEqual(loaded["schemaVersion"], 2)
         self.assertEqual(loaded["planStatus"], "planned")
-        self.assertEqual(loaded["affectedProjects"], ["ci-cli"])
-        self.assertIn("diagnostic", loaded["validation"])
-        self.assertIn("web", loaded["e2e"])
+        self.assertNotIn("affectedProjects", loaded)
+        self.assertEqual(loaded["incremental"]["affectedProjects"], ["ci-cli"])
+        self.assertIn("validation", loaded["incremental"])
+        self.assertIn("web", loaded["incremental"]["e2e"])
+        self.assertIn("validation", loaded["cumulative"])
+        self.assertIn("comparison", loaded)
+        self.assertIn("scope", loaded)
 
     def test_pre_resolved_scope_outputs_are_used_without_duplicate_git_resolution(self):
         runner = FakePlanNx(affected_projects=["ci-cli"])
@@ -527,6 +820,8 @@ class CandidatePlanTests(unittest.TestCase):
             "head": HEAD,
             "incremental_base": INCREMENTAL,
             "cumulative_base": CUMULATIVE,
+            "incremental_reason": "pr-incremental",
+            "cumulative_reason": "pr-cumulative",
             "validation_mode": "affected",
             "validation_reason": "pr-cumulative",
         }
@@ -545,17 +840,27 @@ class CandidatePlanTests(unittest.TestCase):
                 runner=runner,
                 resolved_scope=resolved,
             )
-        self.assertEqual(plan["scope"]["base"], CUMULATIVE)
-        self.assertEqual(plan["scope"]["incrementalBase"], INCREMENTAL)
-        self.assertEqual(plan["scope"]["validationReason"], "pr-cumulative")
+        self.assertEqual(plan["scope"]["incremental"]["base"], INCREMENTAL)
+        self.assertEqual(plan["scope"]["cumulative"]["base"], CUMULATIVE)
+        self.assertEqual(plan["scope"]["incremental"]["reason"], "pr-incremental")
+        self.assertEqual(plan["scope"]["cumulative"]["reason"], "pr-cumulative")
         outputs = output_map(plan)
         self.assertEqual(outputs["event_name"], "pull_request")
         self.assertEqual(outputs["event_ref"], "refs/pull/392/merge")
-        self.assertEqual(outputs["scope_base"], CUMULATIVE)
+        self.assertEqual(outputs["head"], HEAD)
+        self.assertEqual(outputs["incremental_base"], INCREMENTAL)
+        self.assertEqual(outputs["cumulative_base"], CUMULATIVE)
         affected_queries = [
-            command for command in runner.commands if "--affected" in command
+            command
+            for command in runner.commands
+            if "show" in command and "--affected" in command
         ]
-        self.assertTrue(any(f"--base={CUMULATIVE}" in command for command in affected_queries))
+        self.assertTrue(
+            any(f"--base={INCREMENTAL}" in command for command in affected_queries)
+        )
+        self.assertTrue(
+            any(f"--base={CUMULATIVE}" in command for command in affected_queries)
+        )
 
     def test_incomplete_resolved_scope_falls_back_to_full_mode(self):
         runner = FakePlanNx(
@@ -571,11 +876,34 @@ class CandidatePlanTests(unittest.TestCase):
             runner=runner,
             resolved_scope={"mode": "", "reason": "", "head": HEAD},
         )
-        self.assertEqual(plan["scope"]["mode"], "full")
-        self.assertEqual(plan["scope"]["validationMode"], "full")
+        self.assertEqual(plan["scope"]["incremental"]["mode"], "full")
+        self.assertEqual(plan["scope"]["cumulative"]["mode"], "full")
         self.assertEqual(plan["planStatus"], "full")
-        self.assertTrue(plan["e2e"]["web"]["applicable"])
-        self.assertTrue(plan["e2e"]["bff"]["applicable"])
+        self.assertTrue(plan["incremental"]["e2e"]["web"]["applicable"])
+        self.assertTrue(plan["incremental"]["e2e"]["bff"]["applicable"])
+
+    def test_shallow_history_fallback_uses_full_scope_for_both(self):
+        lines = [
+            "mode=full",
+            "reason=shallow-history",
+            "base=",
+            f"head={HEAD}",
+            "incremental_base=",
+            "cumulative_base=",
+        ]
+        runner = FakePlanNx(
+            projects=["web-dashboard"],
+            incremental_validation_tasks=[("web-dashboard", "build")],
+            cumulative_validation_tasks=[("web-dashboard", "test:coverage")],
+        )
+        plan = build_plan(runner, scope_lines=lines)
+        self.assertEqual(plan["planStatus"], "full")
+        self.assertEqual(plan["scope"]["incremental"]["mode"], "full")
+        self.assertEqual(plan["scope"]["cumulative"]["mode"], "full")
+        self.assertEqual(plan["scope"]["incremental"]["reason"], "shallow-history")
+        self.assertEqual(plan["scope"]["cumulative"]["reason"], "shallow-history")
+        self.assertEqual(plan["scope"]["incremental"]["base"], "")
+        self.assertEqual(plan["scope"]["cumulative"]["base"], "")
 
     def test_cli_writes_plan_and_emits_github_outputs(self):
         runner = FakePlanNx(affected_projects=["ci-cli"])
@@ -601,6 +929,8 @@ class CandidatePlanTests(unittest.TestCase):
             outputs = dict(line.split("=", 1) for line in lines if "=" in line)
             self.assertEqual(outputs["plan_status"], "planned")
             self.assertEqual(outputs["plan_file"], str(plan_path))
+            self.assertIn("incremental_affected_projects", outputs)
+            self.assertIn("cumulative_affected_projects", outputs)
             self.assertTrue(plan_path.is_file())
 
     def test_cli_requires_event_name(self):
@@ -620,7 +950,7 @@ class CandidatePlanTests(unittest.TestCase):
             ("pull_request", "refs/heads/main", False),
             ("merge_group", "refs/heads/main", False),
             ("push", "", False),
-      ]:
+        ]:
             with self.subTest(event=event, ref=ref):
                 self.assertIs(candidate_plan.is_main_ci_policy(event, ref), expected)
 

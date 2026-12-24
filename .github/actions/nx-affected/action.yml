@@ -129,7 +129,7 @@ runs:
         PLATFORM: ${{ inputs.platform }}
         CONFIGURATION: ${{ inputs.configuration }}
         SCOPE_MODE: ${{ steps.scope.outputs.mode }}
-        SCOPE_BASE: ${{ steps.scope.outputs.base }}
+        SCOPE_BASE: ${{ steps.scope.outputs.incremental_base || steps.scope.outputs.base }}
         SCOPE_HEAD: ${{ steps.scope.outputs.head }}
         FRESH_VALIDATION: ${{ inputs.fresh }}
       run: |

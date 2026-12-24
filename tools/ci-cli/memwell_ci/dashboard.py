@@ -487,12 +487,46 @@ def _render_context(report: dict[str, Any]) -> list[str]:
     ]
     plan = _dict(_dict(report.get("evidence")).get("plan"))
     if plan:
-        e2e = _dict(plan.get("e2e"))
+        incremental = _dict(plan.get("incremental"))
+        cumulative = _dict(plan.get("cumulative"))
+        plan_scope = _dict(plan.get("scope"))
+        incremental_scope = _dict(plan_scope.get("incremental"))
+        cumulative_scope = _dict(plan_scope.get("cumulative"))
+        incremental_validation = _dict(incremental.get("validation"))
+        cumulative_validation = _dict(cumulative.get("validation"))
+        e2e = _dict(incremental.get("e2e"))
         web = _dict(e2e.get("web"))
         bff = _dict(e2e.get("bff"))
         lines.append(
-            f"- **Candidate plan:** {_md(plan.get('status'))} · affected projects {_fmt_int(plan.get('affectedProjectCount'))} · Web E2E {_md(web.get('status'))} · BFF E2E {_md(bff.get('status'))}"
+            f"- **Candidate plan:** {_md(plan.get('status'))} · incremental projects {_fmt_int(incremental.get('affectedProjectCount'))} · cumulative projects {_fmt_int(cumulative.get('affectedProjectCount'))} · Web E2E {_md(web.get('status'))} · BFF E2E {_md(bff.get('status'))}"
         )
+        inc_targets = incremental_validation.get("targets") or incremental.get("targets") or []
+        cum_targets = cumulative_validation.get("targets") or cumulative.get("targets") or []
+        lines.append(
+            "- **Incremental scope:** "
+            f"{_md(incremental_scope.get('mode'))} ({_md(incremental_scope.get('reason'))}) · "
+            f"base {_code(incremental_scope.get('base'))} → head {_code(plan_scope.get('head'))} · "
+            f"plan {_md(incremental_scope.get('status'))} · "
+            f"targets {_md(', '.join(str(item) for item in inc_targets) or 'none')} · "
+            f"tasks {_fmt_int(incremental_validation.get('taskCount'))}"
+        )
+        lines.append(
+            "- **Cumulative scope:** "
+            f"{_md(cumulative_scope.get('mode'))} ({_md(cumulative_scope.get('reason'))}) · "
+            f"base {_code(cumulative_scope.get('base'))} → head {_code(plan_scope.get('head'))} · "
+            f"plan {_md(cumulative_scope.get('status'))} · "
+            f"targets {_md(', '.join(str(item) for item in cum_targets) or 'none')} · "
+            f"tasks {_fmt_int(cumulative_validation.get('taskCount'))} · "
+            f".NET coverage tasks {_bool_text(cumulative.get('hasDotnetTasks'))}"
+        )
+        comparison = _dict(plan.get("comparison"))
+        if comparison.get("available"):
+            lines.append(
+                "- **Scope overlap:** "
+                f"shared {_fmt_int(comparison.get('overlapProjectCount'))} · "
+                f"cumulative-only {_fmt_int(comparison.get('cumulativeOnlyProjectCount'))} "
+                f"(not selected incrementally: {_md(', '.join(str(item) for item in _list(comparison.get('cumulativeOnlyProjects'))) or 'none')})"
+            )
     timings = _dict(report.get("timings"))
     if timings.get("status") == "available":
         elapsed = _fmt_duration(timings.get("elapsedSeconds"))

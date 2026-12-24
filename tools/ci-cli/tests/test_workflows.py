@@ -384,7 +384,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("tag:platform", ci_text)
         self.assertIn("test:coverage", ci_text)
         self.assertIn("./tools/shims/ci nx-validate", ci_text)
-        self.assertIn("--targets lint,build,format:check,test:coverage", ci_text)
+        self.assertIn("--targets lint,build,format:check", ci_text)
+        self.assertIn("--targets test:coverage", ci_text)
+        self.assertIn("id: nx-validation-incremental", ci_text)
+        self.assertIn("id: nx-validation-cumulative", ci_text)
         self.assertNotIn("bicep-build-cache", ci_text)
         self.assertNotIn("id: bicep-build", ci_text)
         self.assertNotIn("id: bicep-format", ci_text)
@@ -1011,12 +1014,23 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("Record explicit unaffected BFF E2E no-op", ci_text)
         self.assertNotIn("E2E_NOT_APPLICABLE_REASON:", ci_text)
         self.assertIn("NX_DOTNET_DISABLE: 'true'", ci_text)
-        self.assertIn("scope-mode: ${{ needs.preflight.outputs.scope_mode }}", ci_text)
+        self.assertIn(
+            "scope-mode: ${{ needs.preflight.outputs.incremental_mode }}", ci_text
+        )
+        self.assertIn(
+            "scope-base: ${{ needs.preflight.outputs.incremental_base }}", ci_text
+        )
+        self.assertIn(
+            "scope-head: ${{ needs.preflight.outputs.head }}", ci_text
+        )
         nx_action = NX_ACTION.read_text(encoding="utf-8")
         self.assertIn("INPUT_SCOPE_MODE", nx_action)
         self.assertIn("./tools/shims/ci_resolve-scope", nx_action)
         self.assertIn("has_bicep_tasks != 'false'", ci_text)
-        self.assertIn("--targets lint,build,format:check,test:coverage", ci_text)
+        self.assertIn("--targets lint,build,format:check", ci_text)
+        self.assertIn("--targets test:coverage", ci_text)
+        self.assertIn("INCREMENTAL_BASE", ci_text)
+        self.assertIn("CUMULATIVE_BASE", ci_text)
         self.assertNotIn("bicep-build-cache", ci_text)
         self.assertNotIn("Build every bicep file", ci_text)
 
@@ -1072,32 +1086,58 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-24.04", preflight)
         self.assertIn("    outputs:\n", preflight)
         for output in [
-            "scope_mode",
-            "scope_reason",
-            "scope_base",
-            "scope_head",
-            "scope_incremental_base",
-            "scope_cumulative_base",
-            "validation_mode",
-            "validation_reason",
+            "plan_schema_version",
             "event_name",
             "event_ref",
             "plan_status",
             "plan_file",
-            "affected_projects_known",
-            "affected_projects_truncated",
-            "affected_projects",
-            "affected_project_count",
+            "e2e_policy",
+            "head",
+            "incremental_base",
+            "incremental_mode",
+            "incremental_reason",
+            "incremental_status",
+            "incremental_affected_projects",
+            "incremental_affected_projects_known",
+            "incremental_affected_projects_truncated",
+            "incremental_affected_project_count",
+            "incremental_validation_plan_status",
+            "incremental_validation_plan_reason",
+            "incremental_validation_conservative",
+            "incremental_validation_has_tasks",
+            "incremental_validation_task_count",
+            "incremental_validation_targets",
+            "incremental_has_dotnet_tasks",
+            "incremental_has_bicep_tasks",
+            "incremental_needs_python_coverage",
+            "cumulative_base",
+            "cumulative_mode",
+            "cumulative_reason",
+            "cumulative_status",
+            "cumulative_affected_projects",
+            "cumulative_affected_projects_known",
+            "cumulative_affected_projects_truncated",
+            "cumulative_affected_project_count",
+            "cumulative_validation_plan_status",
+            "cumulative_validation_plan_reason",
+            "cumulative_validation_conservative",
+            "cumulative_validation_has_tasks",
+            "cumulative_validation_task_count",
+            "cumulative_validation_targets",
+            "cumulative_has_dotnet_tasks",
+            "cumulative_has_bicep_tasks",
+            "cumulative_needs_python_coverage",
             "has_dotnet_tasks",
             "has_bicep_tasks",
             "needs_python_coverage",
             "has_web_e2e",
             "web_e2e_status",
             "web_e2e_reason",
+            "web_e2e_task_count",
             "has_bff_e2e",
             "bff_e2e_status",
             "bff_e2e_reason",
-            "e2e_policy",
+            "bff_e2e_task_count",
         ]:
             self.assertIn(
                 f"      {output}: ${{{{ steps.plan.outputs.{output} }}}}",
@@ -1122,15 +1162,16 @@ class WorkflowContractTests(unittest.TestCase):
         for flag in [
             "--scope-mode",
             "--scope-reason",
-            "--scope-base",
             "--scope-head",
             "--scope-incremental-base",
             "--scope-cumulative-base",
-            "--validation-mode",
-            "--validation-reason",
+            "--incremental-reason",
+            "--cumulative-reason",
             "--plan-file",
         ]:
             self.assertIn(flag, preflight)
+        self.assertNotIn("--scope-base", preflight)
+        self.assertNotIn("--validation-mode", preflight)
         self.assertIn("--plan-file \"$CI_REPORT_DIR/ci-plan.json\"", preflight)
         self.assertIn("name: ci-plan", preflight)
         self.assertIn("name: ci-report-preflight", preflight)
@@ -1175,8 +1216,14 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("PREFLIGHT_RESULT: ${{ needs.preflight.result }}", required)
         for key in [
             "PREFLIGHT_PLAN_STATUS",
-            "PREFLIGHT_SCOPE_HEAD",
-            "PREFLIGHT_AFFECTED_PROJECTS_KNOWN",
+            "PREFLIGHT_HEAD",
+            "PREFLIGHT_INCREMENTAL_MODE",
+            "PREFLIGHT_INCREMENTAL_STATUS",
+            "PREFLIGHT_INCREMENTAL_AFFECTED_PROJECTS_KNOWN",
+            "PREFLIGHT_INCREMENTAL_VALIDATION_CONSERVATIVE",
+            "PREFLIGHT_CUMULATIVE_MODE",
+            "PREFLIGHT_CUMULATIVE_STATUS",
+            "PREFLIGHT_CUMULATIVE_AFFECTED_PROJECTS_KNOWN",
             "PREFLIGHT_HAS_WEB_E2E",
             "PREFLIGHT_WEB_E2E_STATUS",
             "PREFLIGHT_WEB_E2E_REASON",
@@ -1189,6 +1236,56 @@ class WorkflowContractTests(unittest.TestCase):
         ]:
             self.assertEqual(required.count(f"{key}:"), 2, key)
         self.assertIn("if: ${{ !cancelled() }}", required.split("steps:", 1)[0])
+
+    def test_dual_scope_routing_in_ci_workflow(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        validate = ci_text.split("\n  validate:\n", 1)[1].split(
+            "\n  web-e2e:\n", 1
+        )[0]
+        self.assertIn("name: Run incremental Nx validation", validate)
+        self.assertIn("name: Run cumulative Nx coverage validation", validate)
+        self.assertIn("id: nx-validation-incremental", validate)
+        self.assertIn("id: nx-validation-cumulative", validate)
+        incremental = validate.split("id: nx-validation-incremental", 1)[1].split(
+            "id: nx-validation-cumulative", 1
+        )[0]
+        cumulative = validate.split("id: nx-validation-cumulative", 1)[1].split(
+            "- name: Verify mandatory coverage outputs", 1
+        )[0]
+        self.assertIn("INCREMENTAL_MODE", incremental)
+        self.assertIn("INCREMENTAL_BASE", incremental)
+        self.assertIn("--targets lint,build,format:check", incremental)
+        self.assertIn("--report-dir \"$CI_REPORT_DIR/incremental\"", incremental)
+        self.assertIn("CUMULATIVE_MODE", cumulative)
+        self.assertIn("CUMULATIVE_BASE", cumulative)
+        self.assertIn("--targets test:coverage", cumulative)
+        self.assertIn("--report-dir \"$CI_REPORT_DIR/cumulative\"", cumulative)
+        self.assertIn("NX_INCREMENTAL_OUTCOME", validate)
+        self.assertIn("NX_CUMULATIVE_OUTCOME", validate)
+        verify = validate.split("id: verify-coverage", 1)[1].split(
+            "- name: Summarize .NET coverage", 1
+        )[0]
+        self.assertIn("CUMULATIVE_MODE", verify)
+        self.assertIn("CUMULATIVE_BASE", verify)
+        self.assertIn("HEAD", verify)
+        self.assertNotIn("INCREMENTAL_BASE", verify)
+        format_nx = validate.split("id: format-nx", 1)[1].split(
+            "id: format-dotnet", 1
+        )[0]
+        self.assertIn("INCREMENTAL_MODE", format_nx)
+        self.assertIn("INCREMENTAL_BASE", format_nx)
+        web = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
+        bff = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
+        for block in (web, bff):
+            self.assertIn("needs.preflight.outputs.incremental_mode", block)
+            self.assertIn("needs.preflight.outputs.incremental_base", block)
+            self.assertIn("needs.preflight.outputs.head", block)
+            self.assertNotIn("needs.preflight.outputs.scope_mode", block)
+            self.assertNotIn("needs.preflight.outputs.validation_mode", block)
+        sonar = ci_text.split("\n  sonar:\n", 1)[1].split("\n  required:\n", 1)[0]
+        self.assertIn("CUMULATIVE_MODE", sonar)
+        self.assertIn("CUMULATIVE_BASE", sonar)
+        self.assertIn("HEAD", sonar)
 
     def test_sonar_scanner_mode_planning_and_full_fallback_contract(self):
         ci_text = CI.read_text(encoding="utf-8")

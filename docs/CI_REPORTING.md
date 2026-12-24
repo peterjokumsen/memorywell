@@ -31,8 +31,9 @@ Contract version: `schemaVersion: 1`.
 Every report records `generatedAt`, run identity (`repository`, `workflow`,
 `runId`, `runAttempt`, `event`, `url`), candidate identity (`sha`, `ref`,
 `baseRef`, `baseSha`, `pullRequest`) and scope (`mode`, `reason`,
-`validationMode`, `validationReason`, bases and head). Producer reports also
-record:
+`validationMode`, `validationReason`, bases and head, plus explicit nested
+`incremental`/`cumulative` mode/base/head/reason/status fields where supplied).
+Producer reports also record:
 
 - `status`: `success`, `failure`, `cancelled`, `skipped`, `not-run`,
   `not-applicable`, `blocked`, `unavailable` or `unknown`.
@@ -43,15 +44,20 @@ record:
   outcomes are reported through the `nx-validation` check rather than legacy
   standalone Bicep entries.
 - Owned `evidence` sections:
-  - `preflight`: `plan` (plan status, exact-candidate scope, policy,
-    affected-project certainty/count, validation toolchain flags and per-suite
-    Angular/.NET E2E applicability/status/reason; `unavailable` when the
-    detailed plan artifact is missing or malformed).
-  - `validate`: `nx` (execution mode/reason, Cloud state, invocations/tasks,
+  - `preflight`: `plan` (schema-v2 status, exact-candidate head, explicit
+    incremental/cumulative scope mode/base/reason/status, per-scope
+    affected-project certainty/count, targets, validation task plans/toolchain
+    flags including cumulative `.NET` applicability, incremental per-suite
+    Angular/.NET E2E applicability/status/reason and scope overlap;
+    `unavailable` when the detailed plan artifact is missing, malformed or
+    for another candidate).
+  - `validate`: `nx` (execution mode/reason, Cloud state, incremental and
+    cumulative invocations/tasks, per-phase scope/targets/execution evidence,
     aggregate cache metrics, resource usage and credits), `coverage`
-    (verification result and per-platform groups) and `tests` (a bounded
-    workspace test record parsed from existing JUnit reports when available,
-    otherwise explicit `not-collected` with null counts and a reason).
+    (cumulative verification result and per-platform groups) and `tests` (a
+    bounded workspace test record parsed from existing JUnit reports when
+    available, otherwise explicit `not-collected` with null counts and a
+    reason).
   - `web-e2e`: `tests` (JUnit XML counts) and `visual` (capture, baseline,
     provenance and comparison evidence).
   - `bff-e2e`: `tests`.
@@ -372,9 +378,10 @@ overrides the authoritative `Required` gate:
 - **Run context:** candidate/base SHAs and refs, PR/run/attempt links, scope and
   validation reason, exact scope base/head, incremental base and cumulative
   base (or explicit full-validation fallback), true/unknown/unavailable
-  no-affected status, candidate plan status/affected count and Angular/.NET
-  E2E applicability statuses, and measured elapsed time when available
-  (explicitly unavailable otherwise).
+  no-affected status, candidate plan status, explicit incremental/cumulative
+  scope ranges/modes/reasons/targets/task counts/project counts/overlap and
+  Angular/.NET E2E applicability statuses, and measured elapsed time when
+  available (explicitly unavailable otherwise).
 - **Check matrix:** required checks, including expected not-applicable and
   no-op outcomes, with status, duration when collected, and direct job links;
   the authoritative gate decision remains the `Required` check result.

@@ -12,10 +12,13 @@ commands are listed in the repository's `AGENTS.md`.
 (`main`, `feat/**`, `fix/**`, `chore/*`), pushes to `main`, `merge_group` when
 enabled, and manual dispatch:
 
-- one consolidated `validate` job resolves the cumulative scope once and runs
-  the unified Nx graph (`lint build format:check test:coverage` across .NET,
-  Angular, agnostic TS, Go, Python and Bicep projects), with mandatory
-  coverage-output verification and a single `coverage` artifact plus summaries
+- the first read-only `preflight` job resolves the exact candidate and both
+  incremental/cumulative scopes once, then plans both Nx project/task graphs;
+  the consolidated `validate` job runs an incremental Nx phase
+  (`lint build format:check` across the affected projects) and a cumulative
+  coverage phase (`test:coverage` including stacked parent changes) with
+  mandatory cumulative coverage-output verification and a single `coverage`
+  artifact plus summaries
 - pre-commit hooks across all files, Nx/.NET/Go formatting, shell syntax,
   ShellCheck, logging self-check, conformance, documentation duplication, and
   mandatory formatting checks run in the same consolidated setup without
@@ -38,9 +41,13 @@ enabled, and manual dispatch:
   Workflow concurrency namespaces, the `#403` incident evidence and the
   cross-workflow group audit live in [`CI_CONCURRENCY.md`](CI_CONCURRENCY.md).
 
-PR jobs check out the actual head commit and validate the cumulative affected
-scope against current `main` (covering stacked parent + child changes), with a
-full fallback when git ancestry/base resolution is unavailable or ambiguous.
+PR jobs check out the actual head commit and route ordinary lint/build/format
+and Web/BFF E2E through the incremental immediate-parent range, while
+`test:coverage`, coverage verification and Sonar use the cumulative range
+against current `main` (covering stacked parent + child changes). Both ranges
+fall back to full validation when git ancestry/base resolution is unavailable
+or ambiguous, and unchanged parent non-cacheable E2E work is not repeated for a
+web-only/leaf child when Nx proves it incrementally inapplicable.
 Deterministic Nx targets use the cache with audited inputs/outputs. CI
 defaults to no-cloud (`NX_NO_CLOUD=true`) unless explicitly opted in with
 `NX_CLOUD_ENABLED` or `enable-nx-cloud`; trusted main may hold write credentials
