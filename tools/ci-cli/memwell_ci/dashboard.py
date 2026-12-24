@@ -1191,6 +1191,23 @@ def _sonar_condition_rows(conditions: list[Any]) -> list[list[str]]:
     return rows
 
 
+def _sonar_scanner_lines(scanner: dict[str, Any]) -> list[str]:
+    build_required = "yes" if scanner.get("buildRequired") is True else "no"
+    eligible = "yes" if scanner.get("buildFreeEligible") is True else "no"
+    lines = [
+        f"  - Scanner mode: {_md(scanner.get('mode'))} · classification {_md(scanner.get('classification'))} · .NET build required {build_required} · build-free eligible {eligible} · fallback {_md(scanner.get('fallbackReason'))}"
+    ]
+    proof = _dict(scanner.get("proof"))
+    changed = _dict(proof.get("changedFiles"))
+    matched = ", ".join(_code(item) for item in _list(changed.get("matchedInputs"))[:5])
+    count = changed.get("count")
+    if changed.get("status"):
+        lines.append(
+            f"    - Changed files: {_md(changed.get('status'))} ({_fmt_int(count)} cumulative) · matched .NET/shared inputs: {matched or 'none'}"
+        )
+    return lines
+
+
 def _sonar_section_lines(report: dict[str, Any], evidence: dict[str, Any]) -> list[str]:
     sonar = _dict(evidence.get("sonar"))
     if not sonar:
@@ -1202,6 +1219,9 @@ def _sonar_section_lines(report: dict[str, Any], evidence: dict[str, Any]) -> li
     ]
     if sonar.get("reason"):
         lines.append(f"  - Reason: {_md(sonar.get('reason'))}")
+    scanner = _dict(sonar.get("scanner"))
+    if scanner:
+        lines.extend(_sonar_scanner_lines(scanner))
     conditions = [item for item in _list(sonar.get("conditions")) if isinstance(item, dict)]
     if conditions:
         rows = _sonar_condition_rows(conditions)

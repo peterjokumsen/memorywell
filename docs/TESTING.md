@@ -56,7 +56,9 @@ job-summary panels. Coverage is collected for affected
 projects only and does not enforce minimum thresholds; missing mandatory
 coverage outputs fail the validation job. `tools/ci-cli` (`memwell_ci` CLI,
 exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, Nx
-task-graph preflight planner, coverage verifier, Sonar gate verifier, release
+task-graph preflight planner, conservative Sonar scanner-mode planner
+(consuming cumulative candidate plans without changing the full `.NET`
+scanner/build path), coverage verifier, Sonar gate verifier, release
 orchestrator, agent-driven PR validation tooling (`pr-watch`, `pr-diagnose`,
 persisted `attempts` budget) and versioned structured CI reporting
 (`ci report collect|validate|aggregate`, contract and reference-run fixtures in

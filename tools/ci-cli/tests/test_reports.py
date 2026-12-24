@@ -641,12 +641,76 @@ class ProducerBuilderTests(unittest.TestCase):
                 "SONAR_BUILD_OUTCOME": "success",
                 "SONAR_END_OUTCOME": "success",
                 "SONAR_VERIFY_OUTCOME": "success",
+                "SONAR_SCANNER_MODE": "full-dotnet-scanner-build",
+                "SONAR_SCANNER_CLASSIFICATION": "no-dotnet-impact",
+                "SONAR_SCANNER_REASON": "no-dotnet-impact-verified",
+                "SONAR_SCANNER_FALLBACK_REASON": "build-free-equivalent-not-proven",
+                "SONAR_SCANNER_BUILD_REQUIRED": "true",
+                "SONAR_SCANNER_BUILD_FREE_ELIGIBLE": "true",
+                "SONAR_SCANNER_PROOF": json.dumps(
+                    {
+                        "candidatePlan": {
+                            "status": "planned",
+                            "scopeMode": "affected",
+                            "validationMode": "affected",
+                            "validationStatus": "planned",
+                            "validationConservative": False,
+                            "hasDotnetTasks": False,
+                            "affectedProjectsKnown": True,
+                            "cumulativeBase": BASE,
+                            "head": SHA,
+                        },
+                        "changedFiles": {
+                            "status": "available",
+                            "count": 1,
+                            "matchedInputs": [],
+                            "matchedInputsTruncated": False,
+                            "categories": [],
+                            "reason": None,
+                        },
+                        "vendorConstraints": {
+                            "generalCliSupportsDotnet": False,
+                            "dotnetScannerRequiresBuild": True,
+                            "buildFreeEquivalentProven": False,
+                            "supportedIncrementalCacheDefault": True,
+                        },
+                    }
+                ),
             }
             sonar = reports.build_sonar_report(sonar_env)
             self.assertEqual(reports.validate_producer_report(sonar), [])
             self.assertEqual(sonar["evidence"]["sonar"]["status"], "success")
             self.assertEqual(sonar["evidence"]["sonar"]["analysisId"], "A1")
+            scanner = sonar["evidence"]["sonar"]["scanner"]
+            self.assertEqual(scanner["mode"], "full-dotnet-scanner-build")
+            self.assertEqual(scanner["classification"], "no-dotnet-impact")
+            self.assertTrue(scanner["buildRequired"])
+            self.assertTrue(scanner["buildFreeEligible"])
+            self.assertEqual(
+                scanner["proof"]["vendorConstraints"]["buildFreeEquivalentProven"],
+                False,
+            )
             self.assertIn("sonarcloud.io", sonar["links"][1]["url"])
+
+            unknown_scanner = reports.build_sonar_report(
+                {
+                    key: value
+                    for key, value in sonar_env.items()
+                    if not key.startswith("SONAR_SCANNER_")
+                }
+            )
+            self.assertTrue(unknown_scanner["evidence"]["sonar"]["scanner"]["buildRequired"])
+            self.assertFalse(
+                unknown_scanner["evidence"]["sonar"]["scanner"]["buildFreeEligible"]
+            )
+            self.assertEqual(
+                unknown_scanner["evidence"]["sonar"]["scanner"]["mode"], "unknown"
+            )
+            self.assertEqual(reports.validate_producer_report(unknown_scanner), [])
+            invalid_scanner = json.loads(json.dumps(sonar))
+            invalid_scanner["evidence"]["sonar"]["scanner"]["mode"] = "general-cli"
+            errors = reports.validate_producer_report(invalid_scanner)
+            self.assertTrue(any("scanner.mode" in item for item in errors))
 
             failed_sonar = reports.build_sonar_report(
                 {

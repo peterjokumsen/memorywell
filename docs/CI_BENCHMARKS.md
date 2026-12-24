@@ -119,6 +119,38 @@ Runner-minute billing and Nx Cloud credit figures were not available and are
 not estimated; no paid services, increased quota or default worker
 distribution were introduced.
 
+## SonarCloud .NET scanner/build baseline (#395)
+
+Issue #395 evaluated whether eligible no-.NET-impact PRs could avoid the
+SonarCloud `.NET` restore/build/analyzer steps. Supported-vendor review and
+implementation added the conservative cumulative-impact classifier
+`ci sonar-plan`, but the full `dotnet-sonarscanner` begin → `dotnet build
+MemoryWell.slnx --no-restore` → end path remains unconditional because no
+supported, provably equivalent build-free path exists for this single bound
+project (see [`SONAR.md`](SONAR.md)). No build-free savings are claimed.
+
+Measured baseline from successful main push run `51524501412` on candidate
+`e9ac7a9` (`ubuntu-24.04`, 2026-12-24):
+
+| Sonar job signal                      | Measured value |
+| ------------------------------------- | -------------- |
+| Total job wall time                   | 173 s          |
+| Set up native SonarCloud toolchain    | 28 s           |
+| Begin SonarCloud analysis             | 7 s            |
+| Build .NET solution                   | 35 s           |
+| End SonarCloud analysis               | 79 s           |
+| Verify SonarCloud quality gate        | 1 s            |
+| Collect/upload structured report      | 2 s            |
+| SonarQube package cache + scanner pin | 4 s + 3 s      |
+
+Local planning overhead on a real cumulative range (`e9ac7a9..6fc0b5e`) was
+0.31–0.34 s per `ci sonar-plan` invocation (run twice with the repository
+pinned local Python 3.11; includes Python startup, read-only `git diff` and the
+decision artifact write). The classifier does not invoke Nx, restore, build or
+scan; it only consumes the existing #392 plan artifact and cumulative git
+range. Reported PR measurements are recorded on issue #395 and the PR; none are
+extrapolated to billing or credit claims.
+
 ## Mandatory preflight, centralized planning and PR publication (#392)
 
 Local measurements used the repository workspace with Node 22.23.4 / pnpm

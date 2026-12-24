@@ -16,6 +16,7 @@ from . import (
     scope,
     screenshot_publish,
     sonar,
+    sonar_plan,
     validation,
 )
 
@@ -28,6 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     scope.configure_parser(subparsers)
     coverage.configure_parser(subparsers)
     sonar.configure_parser(subparsers)
+    sonar_plan.configure_parser(subparsers)
     release.configure_parser(subparsers)
     validation.configure_parser(subparsers)
     preflight.configure_parser(subparsers)
