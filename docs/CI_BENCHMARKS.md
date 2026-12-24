@@ -437,3 +437,62 @@ mandatory contract gate. Parity tests compare evaluator vs reference CLI
 projects, tasks, prerequisite/continuous edges, deleted/renamed/root/empty/
 identical ranges, real incremental/cumulative plans, deliberate broken
 contracts, order isolation and incompatible-API/version fail-closed paths.
+
+## Sonar optimization measurements and rejected experiments (#420)
+
+Same-scope PR measurements on `ubuntu-24.04` with warm dependency/Sonar caches
+(Go, NuGet and `~/.sonar/cache` restored from cache), using the structured
+`evidence.sonar.phaseTimings` totals from the workflow (preparation start
+through gate verification; excludes checkout/collect/upload/post steps) and
+GitHub job/step timestamps. PR runs analyze the cumulative PR diff, not the
+full main workspace; values are not comparable to full-main runs. Runner
+performance varied across samples, so exact wall times are reported rather
+than smoothing away variance.
+
+| Candidate / run                      | Scope / cache       | Prepare  | Scanner install | Begin   | Build    | End      | Verify  | Measured total | Sonar job |
+| ------------------------------------ | ------------------- | -------- | --------------- | ------- | -------- | -------- | ------- | -------------- | --------- |
+| PR #422 `2055d0ad` run `51638249326` | cumulative PR, warm | 22.565 s | 2.313 s         | 4.197 s | 29.364 s | 52.683 s | 0.978 s | 115.653 s      | 124 s     |
+| PR #425 `a0ce0150` run `51638247784` | cumulative PR, warm | 24.852 s | 0.433 s         | 6.639 s | 29.080 s | 47.684 s | 1.573 s | 117.541 s      | 127 s     |
+| PR #425 `bc6272d9` run `51640291960` | cumulative PR, warm | 20.956 s | 2.415 s         | 6.331 s | 23.274 s | 35.721 s | 0.602 s | 93.284 s       | 102 s     |
+
+- The paired baseline/Node-candidate runs (`2055d0ad` vs `a0ce0150`, launched
+  together) showed the scanner `end` phase falling 52.683 s → 47.684 s
+  (-5.0 s), with embedded Node runtime deployment eliminated (baseline log
+  deployment 17:56:50.006→17:56:52.232, ~2.23 s; candidate used preinstalled
+  Node 22.23.5 with no deployment) and JS/TS sensor time 7.12 s → 5.25 s.
+  Both retained identical indexed-file counts (720), 18 tsconfig files and
+  equal language/coverage sensor behavior.
+- The final candidate (`bc6272d9`) removed the rejected candidates below and
+  skipped the Sonar-job Go module download (the Go toolchain remained for
+  coverage import; Go source sensor still analyzed 24 folders/59 files and
+  reported no new warnings/errors). Its measured phases were 93.284 s / 102 s
+  job, with required `Required` and `SonarCloud Code Analysis` checks passing;
+  the lower build/end times also show runner-performance variance versus the
+  earlier baseline samples (baseline job samples ranged 124–140 s).
+- Both PR candidates preserved the full `dotnet-sonarscanner` begin/build/end
+  path, all analyzers/languages, coverage verification and exact gate
+  attribution. Deliberate failure detection was observed on candidate commits:
+  PR #422 initially failed the gate on two new Python cognitive-complexity
+  findings (`S3776`), and PR #425 failed on a GitHub Actions nesting finding
+  (`S1066`); both were fixed and subsequent candidates passed. This confirms
+  the gate remains blocking rather than a partial/weakened scan.
+
+### Rejected or neutral experiments
+
+| Experiment                                                                                                 | Observed result                                                                                                                                                                                                                                                                                                                            | Decision                        |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| Cache `~/.dotnet/tools` for the pinned scanner                                                             | Cache restore step added 2.0 s plus 1.0 s install versus 2.0 s uncached install (net ~+1 s); real restore overhead exceeded the 4.6 MB install                                                                                                                                                                                             | Removed                         |
+| `DOTNET_CLI_TELEMETRY_OPTOUT=1`, `DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1`, `DOTNET_NOLOGO=1` in Sonar job env | Setup detect ranged 2.9–9.5 s in baseline and 3.2–4.6 s with env; paired prepare 22.565 s baseline vs 24.852 s candidate; no consistent median gain                                                                                                                                                                                        | Removed as unproven             |
+| MSBuild parallelism tuning (`dotnet build -m:4` etc.)                                                      | Local clean four-CPU builds: default ~26.5–27.7 s, `-m:4` ~27.0–27.4 s after build-server shutdown; existing default already parallel                                                                                                                                                                                                      | No change                       |
+| Skip Azure Functions generated `WorkerExtensions` build in Sonar path                                      | Local clean four-CPU build improved 26.5 s → 20.6 s using private `_FunctionsBuildEnabled=false`, but this is an undocumented internal SDK property and alters packaging outputs; no supported public skip hook exists (upstream Azure Functions Worker SDK issue #3388)                                                                   | Rejected; documented blocker    |
+| JVM/Node heap tuning                                                                                       | Scanner logs show Node default heap 4288 MB (4144 MB with preinstalled Node) and peak Java sensor memory ~2.2 GB; no OOM/GC bottleneck observed                                                                                                                                                                                            | No speculative tuning           |
+| Consolidate `sonar.qualitygate.wait=true` with `ci_verify-sonar-gate`                                      | Scanner end gate wait measured 0.4–5.5 s and verifier 0.56–0.66 s (CE task wait 0.22–0.45 s); removing scanner wait shifts the same CE/gate wait into polling and can add a poll interval without removing wait time                                                                                                                       | Retained current dual guard     |
+| Overlap Sonar preparation with Nx validation                                                               | PR #422 timings: preflight 33–48 s, Validate 147–191 s, Sonar setup+begin+build ~43–50 s + end/verify ~36–53 s. Starting Sonar after preflight and waiting in-job for the coverage artifact would add roughly 95–140 s of runner-consuming wait per run (increasing runner minutes) and cross-runner scanner-state transfer is unsupported | Retained sequencing; no overlap |
+
+Cold-cache Sonar runs were not forced on shared GitHub Actions caches because
+that would invalidate shared repository caches and require non-equivalent
+candidate/key changes. The existing native cold-cache setup evidence from #379
+(~52 s cold vs ~39 s warm validation setup) remains the documented cold
+baseline; all same-candidate Sonar runs above are explicitly warm-cache runs.
+No paid runner/service, new secret, permission or ruleset changes were added,
+and #395's build-free deferral remains unchanged.
