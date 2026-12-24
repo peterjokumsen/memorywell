@@ -147,13 +147,6 @@ jobs:
       bff_e2e_status: ${{ steps.plan.outputs.bff_e2e_status }}
       bff_e2e_reason: ${{ steps.plan.outputs.bff_e2e_reason }}
       bff_e2e_task_count: ${{ steps.plan.outputs.bff_e2e_task_count }}
-      sonar_scanner_mode: ${{ steps.sonar-plan.outputs.scanner_mode }}
-      sonar_classification: ${{ steps.sonar-plan.outputs.classification }}
-      sonar_reason: ${{ steps.sonar-plan.outputs.reason }}
-      sonar_fallback_reason: ${{ steps.sonar-plan.outputs.fallback_reason }}
-      sonar_build_required: ${{ steps.sonar-plan.outputs.build_required }}
-      sonar_build_free_eligible: ${{ steps.sonar-plan.outputs.build_free_eligible }}
-      sonar_proof: ${{ steps.sonar-plan.outputs.proof }}
     env:
       NX_NO_CLOUD: 'true'
       CI_REPORT_DIR: ci-reports
@@ -220,28 +213,6 @@ jobs:
           name: ci-plan
           if-no-files-found: error
           path: ci-reports/ci-plan.json
-
-      - name: Plan conservative SonarCloud scanner mode
-        id: sonar-plan
-        if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_REF: ${{ github.ref }}
-        run: |
-          set -euo pipefail
-          ./tools/shims/ci sonar-plan \
-            --plan-file "$CI_REPORT_DIR/ci-plan.json" \
-            --event-name "$EVENT_NAME" \
-            --ref "$EVENT_REF" \
-            --output "$CI_REPORT_DIR/sonar-plan.json" >> "$GITHUB_OUTPUT"
-
-      - name: Upload Sonar scanner mode plan artifact
-        if: ${{ !cancelled() && steps.sonar-plan.outcome == 'success' }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: ci-sonar-plan
-          if-no-files-found: error
-          path: ci-reports/sonar-plan.json
 
       - name: Collect structured preflight report
         if: ${{ !cancelled() }}
@@ -1222,9 +1193,9 @@ jobs:
           echo "Running: ${BEGIN_ARGS[*]}"
           "${BEGIN_ARGS[@]}"
 
-      # Full scanner + build path is retained until an equivalent build-free
-      # arrangement is proven; see docs/SONAR.md. Never replace this with an
-      # uninstrumented cached build or partial scanner run.
+      # Full scanner + build path is mandatory; scanner-family interchangeability
+      # is unproven (#395/#420/#436). Never replace this with an uninstrumented
+      # cached build, partial scan or path-based scanner substitution.
       - name: Build .NET solution
         id: sonar-build
         run: |
@@ -1283,13 +1254,15 @@ jobs:
           CUMULATIVE_REASON: ${{ needs.preflight.outputs.cumulative_reason }}
           CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           SONAR_REPORT_PATH: .sonarqube/sonar-verify.json
-          SONAR_SCANNER_MODE: ${{ needs.preflight.outputs.sonar_scanner_mode }}
-          SONAR_SCANNER_CLASSIFICATION: ${{ needs.preflight.outputs.sonar_classification }}
-          SONAR_SCANNER_REASON: ${{ needs.preflight.outputs.sonar_reason }}
-          SONAR_SCANNER_FALLBACK_REASON: ${{ needs.preflight.outputs.sonar_fallback_reason }}
-          SONAR_SCANNER_BUILD_REQUIRED: ${{ needs.preflight.outputs.sonar_build_required }}
-          SONAR_SCANNER_BUILD_FREE_ELIGIBLE: ${{ needs.preflight.outputs.sonar_build_free_eligible }}
-          SONAR_SCANNER_PROOF: ${{ needs.preflight.outputs.sonar_proof }}
+          # Scanner-family replacement remains unproven (#395/#420/#436);
+          # keep the complete supported .NET scanner/build path on every PR.
+          SONAR_SCANNER_MODE: full-dotnet-scanner-build
+          SONAR_SCANNER_CLASSIFICATION: full-scope
+          SONAR_SCANNER_REASON: pr-full-dotnet-scanner-retained
+          SONAR_SCANNER_FALLBACK_REASON: scanner-cli-equivalence-unproven
+          SONAR_SCANNER_BUILD_REQUIRED: 'true'
+          SONAR_SCANNER_BUILD_FREE_ELIGIBLE: 'false'
+          SONAR_SCANNER_PROOF: '{"event":{"name":"pull-request-or-merge-group","ref":"cumulative-main"},"candidatePlan":{"status":"full","scopeMode":"cumulative","validationMode":"cumulative","validationStatus":"verified","affectedProjectsKnown":true,"hasDotnetTasks":true},"changedFiles":{"status":"not-applicable","reason":"full-scanner-policy-retained","matchedInputs":[],"categories":[],"count":0}}'
           SONAR_BEGIN_OUTCOME: ${{ steps.sonar-begin.outcome }}
           SONAR_BUILD_OUTCOME: ${{ steps.sonar-build.outcome }}
           SONAR_END_OUTCOME: ${{ steps.sonar-end.outcome }}

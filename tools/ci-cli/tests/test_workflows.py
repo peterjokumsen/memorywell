@@ -1381,7 +1381,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('--base "$CUMULATIVE_BASE"', validate)
         self.assertIn("TEST_ONLY_OUTCOME: ${{ steps.test-only-validation.outcome }}", validate)
 
-    def test_sonar_scanner_mode_planning_and_full_fallback_contract(self):
+    def test_pr_sonar_retains_full_scanner_without_speculative_planning(self):
         ci_text = CI.read_text(encoding="utf-8")
         preflight = ci_text.split("\n  preflight:\n", 1)[1].split(
             "\n  validate:\n", 1
@@ -1389,13 +1389,12 @@ class WorkflowContractTests(unittest.TestCase):
         sonar = ci_text.split("\n  sonar:\n", 1)[1].split(
             "\n  required:\n", 1
         )[0]
-        self.assertIn("name: Plan conservative SonarCloud scanner mode", preflight)
-        self.assertIn("id: sonar-plan", preflight)
-        self.assertIn("./tools/shims/ci sonar-plan", preflight)
-        self.assertIn('--plan-file "$CI_REPORT_DIR/ci-plan.json"', preflight)
-        self.assertIn('--output "$CI_REPORT_DIR/sonar-plan.json"', preflight)
-        self.assertIn("name: ci-sonar-plan", preflight)
-        for output in [
+        for removed in [
+            "Plan conservative SonarCloud scanner mode",
+            "id: sonar-plan",
+            "./tools/shims/ci sonar-plan",
+            "ci-sonar-plan",
+            "sonar-plan.json",
             "sonar_scanner_mode",
             "sonar_classification",
             "sonar_reason",
@@ -1404,20 +1403,17 @@ class WorkflowContractTests(unittest.TestCase):
             "sonar_build_free_eligible",
             "sonar_proof",
         ]:
-            self.assertIn(
-                f"      {output}: ${{{{ steps.sonar-plan.outputs.", preflight, output
-            )
-        for env_key in [
-            "SONAR_SCANNER_MODE",
-            "SONAR_SCANNER_CLASSIFICATION",
-            "SONAR_SCANNER_REASON",
-            "SONAR_SCANNER_FALLBACK_REASON",
-            "SONAR_SCANNER_BUILD_REQUIRED",
-            "SONAR_SCANNER_BUILD_FREE_ELIGIBLE",
-            "SONAR_SCANNER_PROOF",
-        ]:
-            self.assertIn(f"{env_key}: ${{{{ needs.preflight.outputs.", sonar, env_key)
-        self.assertLess(preflight.index("id: plan"), preflight.index("id: sonar-plan"))
+            self.assertNotIn(removed, preflight)
+            self.assertNotIn(removed, ci_text)
+        self.assertIn("SONAR_SCANNER_MODE: full-dotnet-scanner-build", sonar)
+        self.assertIn("SONAR_SCANNER_CLASSIFICATION: full-scope", sonar)
+        self.assertIn("SONAR_SCANNER_REASON: pr-full-dotnet-scanner-retained", sonar)
+        self.assertIn(
+            "SONAR_SCANNER_FALLBACK_REASON: scanner-cli-equivalence-unproven", sonar
+        )
+        self.assertIn("SONAR_SCANNER_BUILD_REQUIRED: 'true'", sonar)
+        self.assertIn("SONAR_SCANNER_BUILD_FREE_ELIGIBLE: 'false'", sonar)
+        self.assertNotIn("needs.preflight.outputs.sonar_", sonar)
         build_block = sonar.split("- name: Build .NET solution", 1)[1].split(
             "\n      - name:", 1
         )[0]
@@ -1777,23 +1773,18 @@ class WorkflowContractTests(unittest.TestCase):
             scan.index("id: sonar-begin"),
         )
 
-    def test_ci_sonar_planning_is_pr_merge_group_only(self):
+    def test_ci_sonar_job_is_pr_merge_group_only_without_preflight_planning(self):
         ci_text = CI.read_text(encoding="utf-8")
         preflight = ci_text.split("\n  preflight:\n", 1)[1].split(
             "\n  validate:\n", 1
         )[0]
-        sonar_plan = preflight.split("id: sonar-plan", 1)[1].split(
-            "          EVENT_NAME:", 1
-        )[0]
-        self.assertIn(
-            "if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}",
-            sonar_plan,
-        )
+        self.assertNotIn("sonar-plan", preflight)
+        self.assertNotIn("ci-sonar-plan", ci_text)
         sonar = ci_text.split("\n  sonar:\n", 1)[1].split("\n  required:\n", 1)[0]
         self.assertNotIn("github.event_name == 'push'", sonar)
         self.assertIn("github.event_name == 'merge_group'", sonar)
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", sonar)
-        self.assertNotIn("needs: [preflight, validate, web-e2e, bff-e2e, sonar]", sonar)
+        self.assertIn("needs: [preflight, validate]", sonar)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [

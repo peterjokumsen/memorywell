@@ -163,31 +163,24 @@ candidate-plan` consumes the resolved scope outputs and batches all
    (`ci-reports/ci-plan.json`, uploaded as `ci-plan`) with bounded evaluator
    provenance/metrics. Synthetic contract results and candidate evidence remain
    separate; graph state is never cached across candidates/worktrees.
-4. **Conservative Sonar scanner mode** — `./tools/shims/ci sonar-plan` reads
-   `ci-plan.json` and the cumulative git range to classify `.NET` impact and
-   records the full-scanner fallback decision/artifact (`ci-sonar-plan`).
-   `sonar` consumes those outputs only for report/dashboard evidence; the
-   `.NET` scanner begin/build/end path remains unconditional and fail-closed
-   (see [`SONAR.md`](SONAR.md)).
-
-`validate`, `web-e2e` and `bff-e2e` have job-level `needs: [preflight]` and no
-longer re-resolve scope or re-plan tasks; they consume `needs.preflight.outputs`.
-`validate` first compares incremental and cumulative scopes: when modes and
-bases match it runs one unified `ci nx-validate`
-(`lint,build,format:check,test:coverage` reporting into `ci-reports`), while
-stacked PRs with distinct parent/cumulative bases keep incremental and
-cumulative phases reporting into `ci-reports/incremental` and
-`ci-reports/cumulative`. A bounded `ci test-only-validate` pass uses Nx
-`show projects --with-target` to run `test` only for projects without
-`test:coverage`, and both paths feed structured validation evidence. Formatting
-checks use incremental scope; mandatory coverage verification uses cumulative
-scope. E2E jobs consume incremental scope and each consolidate their runtime
-setup into one toolchain action. SonarCloud analysis depends on both
-`preflight` and `validate` on PR/merge-group runs; the cancellation-aware
-`Required` job runs after and needs all five jobs, evaluates the preflight
-result explicitly and fails closed. A preflight failure blocks downstream jobs
-without starting their runners/toolchains; Required reports the single root
-preflight failure rather than a wall of missing downstream artifacts.
+   `validate`, `web-e2e` and `bff-e2e` have job-level `needs: [preflight]` and no
+   longer re-resolve scope or re-plan tasks; they consume `needs.preflight.outputs`.
+   `validate` first compares incremental and cumulative scopes: when modes and
+   bases match it runs one unified `ci nx-validate`
+   (`lint,build,format:check,test:coverage` reporting into `ci-reports`), while
+   stacked PRs with distinct parent/cumulative bases keep incremental and
+   cumulative phases reporting into `ci-reports/incremental` and
+   `ci-reports/cumulative`. A bounded `ci test-only-validate` pass uses Nx
+   `show projects --with-target` to run `test` only for projects without
+   `test:coverage`, and both paths feed structured validation evidence. Formatting
+   checks use incremental scope; mandatory coverage verification uses cumulative
+   scope. E2E jobs consume incremental scope and each consolidate their runtime
+   setup into one toolchain action. SonarCloud analysis depends on both
+   `preflight` and `validate` on PR/merge-group runs; the cancellation-aware
+   `Required` job runs after and needs all five jobs, evaluates the preflight
+   result explicitly and fails closed. A preflight failure blocks downstream jobs
+   without starting their runners/toolchains; Required reports the single root
+   preflight failure rather than a wall of missing downstream artifacts.
 
 E2E applicability is derived from `nx affected/run-many -t e2e` graphs for
 `tag:platform:angular` and `tag:platform:dotnet`, never from project-name

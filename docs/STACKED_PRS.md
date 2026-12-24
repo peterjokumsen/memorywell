@@ -389,14 +389,15 @@ Owner-managed repository settings (never committed to the repository):
   parameters (`sonar.pullrequest.key/branch/base`, GitHub provider/repository,
   and `sonar.scm.revision`) and read metrics from the cumulative test
   coverage artifacts.
-- `sonar`: exact analysis metadata, quality-gate outcome and conservative
-  scanner mode/classification/build-required/fallback evidence (see
-  [`SONAR.md`](SONAR.md)). `mode=full-dotnet-scanner-build` remains the only
-  executable path; no build-free scanner substitution is enabled. On ordinary
-  main CI the `sonar` job is skipped and `Required` records verified
-  `not-applicable` under the explicit `main-external-sonar` policy; main full
-  coverage and analysis run in standalone `.github/workflows/sonar.yml` with
-  exact-candidate provenance.
+- `sonar`: exact analysis metadata, quality-gate outcome and explicit retained
+  full-scanner policy evidence (see [`SONAR.md`](SONAR.md)).
+  `mode=full-dotnet-scanner-build` is the only executable path; no build-free
+  scanner substitution is enabled and speculative preflight scanner planning
+  was removed after equivalence remained unproven. On ordinary main CI the
+  `sonar` job is skipped and `Required` records verified `not-applicable` under
+  the explicit `main-external-sonar` policy; main full coverage and analysis
+  run in standalone `.github/workflows/sonar.yml` with exact-candidate
+  provenance.
 - Main-targeted PRs use `sonar.pullrequest.base=main`. For PRs targeting other
   supported base branches (`feat/**`, `fix/**`, `chore/*`), SonarCloud pull
   request analysis targeting a short-lived branch is unreliable, so CI uses
