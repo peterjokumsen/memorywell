@@ -219,8 +219,7 @@ public sealed class BffCrudService
                 context.HouseholdId,
                 context.OperationId,
                 cancellationToken);
-            if (cancellationToken.IsCancellationRequested)
-                throw new OperationCanceledException(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (householdWrite.Status == SetupWriteStatus.NotWritten)
             {
                 return await RollbackFailureResultAsync(
@@ -247,8 +246,7 @@ public sealed class BffCrudService
                 context.HouseholdId,
                 context.OperationId,
                 cancellationToken);
-            if (cancellationToken.IsCancellationRequested)
-                throw new OperationCanceledException(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (contributorWrite.Status == SetupWriteStatus.NotWritten)
             {
                 return await RollbackFailureResultAsync(

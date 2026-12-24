@@ -244,7 +244,7 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
             var replaced = await store.ReplaceIfVersionAsync(
                 InstanceEntity,
                 updated,
-                start.OwnerVersion!,
+                start.OwnerVersion,
                 cancellationToken);
             if (replaced is not null)
                 return OwnerInitializationStatus.Completed;
@@ -316,7 +316,7 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
             var replaced = await store.ReplaceIfVersionAsync(
                 InstanceEntity,
                 updated,
-                start.OwnerVersion!,
+                start.OwnerVersion,
                 cancellationToken);
             if (replaced is not null)
                 return OwnerInitializationStatus.RolledBack;
