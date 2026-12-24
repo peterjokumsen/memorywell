@@ -49,6 +49,27 @@ project/path checks rather than broad namespace globs.
 Package manager and Nx target defaults are configured in the root
 `package.json`, `pnpm-workspace.yaml`, and `nx.json`.
 
+## Local .NET formatting (CSharpier)
+
+CSharpier is pinned as a repository-local .NET tool in
+`.config/dotnet-tools.json`; do not install it globally or use a floating
+version. After checking out the repository, restore the pinned tool once:
+
+```sh
+dotnet tool restore
+```
+
+Root `.csharpierrc.json` owns the formatting policy (100-column width, spaces,
+LF line endings, strict XML whitespace, C# 4-space/XML 2-space defaults), and
+`.csharpierignore` excludes generated/build/dependency output. CSharpier owns
+checked-in C# and .NET project/solution/shared XML (`*.cs`, `*.csx`, `*.csproj`,
+`*.props`, `*.targets`, `MemoryWell.slnx`). Editor integration is available via
+the official CSharpier extension for VS Code, Visual Studio, Rider and other
+LSP-capable editors; select CSharpier as the C# formatter and keep
+`dotnet tool restore` in your checkout setup so the editor uses the pinned
+1.4.3 tool. The Nx-managed project-scoped check/format commands are documented
+below once their targets are enabled.
+
 ## Bicep project discovery (`@memorywell/nx-bicep`)
 
 Bicep files are **not** turned into Nx projects automatically. A directory
