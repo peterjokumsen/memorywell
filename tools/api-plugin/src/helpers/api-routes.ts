@@ -45,7 +45,7 @@ function checkBffRoutes(root: string): string[] {
   }
   for (const file of readdirSync(functionsDir)
     .filter((name) => name.endsWith('.cs'))
-    .sort()) {
+    .sort((left, right) => left.localeCompare(right))) {
     const relative = `backends/bff/Functions/${file}`;
     const content = readFileSync(join(functionsDir, file), 'utf8');
     const routeRegex = /Route\s*=\s*"([^"]+)"/g;
