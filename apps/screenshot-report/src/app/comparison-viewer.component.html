@@ -148,7 +148,8 @@
 
     <div
       class="viewer-stage"
-      [class.viewer-stage--zoomed]="zoom() > 1 || actualSize()"
+      [class.viewer-stage--zoomed]="zoom() > 1"
+      [class.viewer-stage--actual]="actualSize()"
       (pointerdown)="startPan($event)"
       (pointermove)="movePan($event)"
       (pointerup)="endPan($event)"

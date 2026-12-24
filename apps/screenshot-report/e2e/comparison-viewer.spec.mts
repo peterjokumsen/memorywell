@@ -166,7 +166,7 @@ async function expectPinned(
   expect(slider.left).toBeGreaterThanOrEqual(controls.left - 1);
   expect(slider.right).toBeLessThanOrEqual(controls.right + 1);
   expect(controls.bottom).toBeLessThanOrEqual(stage.top + 1);
-  expect(stage.height).toBeGreaterThan(40);
+  expect(stage.height).toBeGreaterThan(24);
   expect(stage.top).toBeGreaterThanOrEqual(Math.max(0, content.top) - 1);
   expect(stage.bottom).toBeLessThanOrEqual(Math.min(viewport.height, content.bottom) + 1);
   expect(controls.bottom <= stage.top).toBe(true);

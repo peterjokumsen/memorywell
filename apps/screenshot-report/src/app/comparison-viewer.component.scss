@@ -135,7 +135,7 @@
   flex: 1 1 auto;
   justify-content: center;
   align-items: flex-start;
-  min-height: min(12rem, 30vh);
+  min-height: min(8rem, 20vh);
   max-height: 68vh;
   padding: var(--report-space-2);
   overflow: auto;
@@ -148,6 +148,11 @@
 .viewer-stage--zoomed {
   cursor: grab;
   touch-action: none;
+}
+
+.viewer-stage--actual {
+  justify-content: flex-start;
+  touch-action: pan-x pan-y;
 }
 
 .viewer-compare-grid {
@@ -237,6 +242,7 @@
 }
 
 .overlay-stage--actual {
+  flex: 0 0 auto;
   width: max-content;
   min-width: 100%;
 }
@@ -304,7 +310,7 @@
   }
 }
 
-@media (max-height: 600px) {
+@media (max-height: 640px) {
   .lightbox {
     padding: var(--report-space-1);
   }
@@ -328,7 +334,11 @@
     font-size: 0.75rem;
   }
 
+  .viewer-downloads {
+    gap: var(--report-space-2);
+  }
+
   .viewer-stage {
-    min-height: 2.5rem;
+    min-height: 2rem;
   }
 }
