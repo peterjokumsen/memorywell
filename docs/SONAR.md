@@ -68,7 +68,7 @@ must resolve the SonarCloud configuration. Existing debt remains tracked by
 
 Secretless authentication requires `id-token: write`, which GitHub does not grant to
 workflows triggered by pull requests from forks. The `sonar` job is skipped for
-those runs, preserving fork safety; the always-evaluated `Required` job
+those runs, preserving fork safety; the cancellation-aware `Required` job
 explicitly reports Sonar as unavailable for fork PRs and fails closed so the
 candidate cannot become merge-ready until the owner approves verification of
 the exact candidate. Never use `pull_request_target` to execute fork code.

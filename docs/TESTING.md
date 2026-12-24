@@ -26,9 +26,15 @@ enabled, and manual dispatch:
   consumers
 - `sonar` verifies the exact current analysis quality gate with OIDC; fork PRs
   skip Sonar and fail the aggregate with an explicit unavailable message
-- the always-evaluated `Required` job aggregates every mandatory job with
-  `if: always()`, failing closed on any missing/failed/cancelled/skipped
-  dependency and writing a decision summary
+- the cancellation-aware `Required` job aggregates every mandatory job with
+  `if: ${{ !cancelled() }}`, failing closed on any missing/failed/skipped or
+  indeterminate dependency on active runs and producing a native `cancelled`
+  conclusion (never `skipped`) for workflow cancellation or a superseding push.
+  Reporting, coverage and test-publication steps use `if: ${{ !cancelled() }}`
+  so best-effort evidence still runs after failures but is skipped during
+  cancellation; the Nx Cloud worker cleanup step keeps `if: always()`. Shell
+  exit codes cannot request GitHub's `cancelled` conclusion, so
+  `ci required-gate` exits nonzero fail-closed for any non-success result.
 
 PR jobs check out the actual head commit and validate the cumulative affected
 scope against current `main` (covering stacked parent + child changes), with a
@@ -73,8 +79,9 @@ are documented in [`REMEDIATION.md`](REMEDIATION.md).
 In CI the Playwright configs add `github` and `junit` reporters to the Nx
 preset's HTML (and CI blob) reporters. Reports and traces stay under
 `dist/.playwright/apps/<project>/` and `dist/.playwright/backends/bff/`; the
-`web-e2e` and `bff-e2e` jobs upload them as artifacts with `if: always()` and
-publish the JUnit XML as a native GitHub check run (summary minimized to
+`web-e2e` and `bff-e2e` jobs upload them as artifacts with
+`if: ${{ !cancelled() }}` (best effort after failures, skipped on cancellation)
+and publish the JUnit XML as a native GitHub check run (summary minimized to
 failed files plus bounded failed-test annotations; no duplicate step-summary
 write). Test, coverage and visual evidence feeds the single consolidated
 `Required` dashboard. This applies to both affected-PR runs and full

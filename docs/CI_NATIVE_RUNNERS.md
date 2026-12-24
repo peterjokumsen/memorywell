@@ -133,7 +133,9 @@ a preflight error.
   `build`/`lint`/`format:check` run through the unified Nx graph), and skips
   Python coverage installation when `ci-cli:test:coverage` is not planned.
   Pre-commit, formatting, conformance, shell/logging, mandatory coverage
-  verification, Sonar and the full `Required` gate always run.
+  verification, Sonar and the full `Required` gate run on every active
+  (non-cancelled) run; workflow cancellation yields the native `cancelled`
+  conclusion instead of running reporting/cleanup work except Nx worker cleanup.
 - `web-e2e` disables the .NET graph analyzer (`NX_DOTNET_DISABLE=true`, which
   is an explicit supported option of `@nx/dotnet`) and skips Playwright
   browser/dependency setup and E2E execution when no `platform:angular` `e2e`

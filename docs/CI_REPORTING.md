@@ -1,7 +1,7 @@
 # CI structured reports
 
 CI jobs write small, versioned JSON producer reports alongside the existing
-native checks, job logs and artifacts. The always-evaluated `Required` job
+native checks, job logs and artifacts. The cancellation-aware `Required` job
 validates them, writes one aggregated workflow report artifact and renders the
 failure-first consolidated Markdown dashboard as the single CI job-summary
 panel. Existing per-job logs, native checks, coverage/E2E/Playwright/Pages
@@ -245,6 +245,9 @@ continues. `required` failures are never hidden by reporting errors.
 
 ## Commands and fixtures
 
+- `./tools/shims/ci required-gate` (fail-closed Required dependency decision;
+  exits nonzero for any non-success, including cancellation, skipped, missing or
+  fork-Sonar cases)
 - `./tools/shims/ci report collect <producer> --report-dir ci-reports --output <file>`
 - `./tools/shims/ci report validate --report <file>`
 - `./tools/shims/ci report aggregate ...`
@@ -370,3 +373,25 @@ a nonzero exit status to the summary/output and never implies success. A
 cancelled workflow or runner setup failure may prevent the final job from
 running at all; existing logs and native checks remain authoritative in that
 case. Reporting failures never make a failing or missing required check green.
+
+## Cancellation semantics and limitations
+
+- The `Required` job uses `if: ${{ !cancelled() }}` (not `always()`), so GitHub's
+  workflow cancellation re-evaluation records the native `cancelled` conclusion
+  with zero steps for manual cancellation and superseding pushes. A shell exit
+  code or CLI command cannot request `cancelled`; `ci required-gate` exits 1 for
+  every non-success result so an active run remains fail-closed. Never change
+  the job to skip on cancellation: GitHub treats `skipped` required checks as
+  passing, while `cancelled` remains blocking.
+- Coverage summaries, coverage upload/marker, Playwright/test-result
+  publication, structured report collection and Required aggregation/rendering
+  use `if: ${{ !cancelled() }}`. They still run best-effort after genuine test
+  or validation failures, but skip during cancellation to avoid misleading
+  missing-artifact/coverage errors and reporting overhead. The validate job's
+  `Ensure Nx Cloud workers are stopped` cleanup deliberately keeps
+  `if: always()`.
+- Required report builders/aggregation classify a dependency set whose
+  non-success results are all `cancelled` as `cancelled` (warnings, not error
+  diagnostics), while any genuine failure/skip/missing/unknown outcome stays
+  `failure`. The consolidated dashboard renders `CANCELLED` separately from
+  `FAIL` and `UNKNOWN`; mixed failure/cancellation remains a blocking failure.
