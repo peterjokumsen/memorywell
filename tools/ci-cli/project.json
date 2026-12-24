@@ -32,7 +32,7 @@
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "python3 -c \"import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8')) for p in pathlib.Path('tools/ci-cli').rglob('*.py')]\""
+        "command": "python3 -c \"import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8')) for p in pathlib.Path('tools/ci-cli').rglob('*.py')]\" && pnpm exec tsc -p tools/ci-cli/tsconfig.graph-evaluator.json"
       },
       "inputs": ["default", "pythonShared"]
     },

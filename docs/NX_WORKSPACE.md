@@ -213,19 +213,39 @@ never cached.
 
 `tools/ci-cli/memwell_ci/affected_contracts.py` owns a declarative suite of real
 Nx selection contracts in
-`tools/ci-cli/tests/fixtures/affected-contracts.json`. Each case simulates a
-tracked file change through `pnpm exec nx show projects --affected
---files=<path> --json` and, for selected cases, checks graph-only task planning
-with `pnpm exec nx affected -t <targets> --files=<path> --graph=<file>
---skipSync`. Nx remains the only authority for affected matching; the runner
-never reimplements path ownership or regenerates expectations from observed
-output.
+`tools/ci-cli/tests/fixtures/affected-contracts.json`. The normal path invokes
+the project-owned single-process TypeScript/Node evaluator
+`tools/ci-cli/memwell_ci/affected_graph_evaluator.ts`: it initializes one Nx
+project graph with `createProjectGraphAsync()` and reuses the project graph,
+file map, workspace configuration and Nx adapter context across every case. It
+uses Nx 24's own affected/task-planning implementation behind a version-checked
+adapter (`filterAffected`, `calculateFileChanges`, `selectTasksForProjects`,
+and legacy-affected selection checks); it does not spawn a Nx CLI process per
+case, reimplement path matching/dependency traversal/task planning, mutate the
+working tree, or execute tasks. Missing/renamed adapter symbols or a different
+Nx major fail closed with `incompatible-nx-api`/`unsupported-nx-major` and
+require adapter/parity review.
 
-Run it locally (offline from Nx Cloud, with remote cache disabled for the Nx
-queries and without being part of the affected/default validation task set):
+The original per-case CLI implementation remains available as the explicit
+reference/diagnostic harness (`--engine reference-cli` or `--reference-cli`)
+for parity checks and troubleshooting; normal preflight never runs the full
+expensive reference suite. `--json` emits machine-readable outcome and
+provenance metrics (engine, graph initialization count, Nx subprocess count,
+per-case and graph timings).
+
+Each case simulates the same tracked file changes as the reference CLI and
+asserts inclusion/exclusion and task selection/prerequisite closure from Nx's
+real graph. Nx remains the only authority for affected matching; expected
+assertions are independent and never regenerated from observed output.
+
+Run it locally (offline from Nx Cloud, with remote cache disabled and without
+being part of the affected/default validation task set):
 
 ```sh
 NX_NO_CLOUD=true ./tools/shims/ci test-affected
+NX_NO_CLOUD=true ./tools/shims/ci test-affected --json
+# explicit diagnostic reference implementation:
+NX_NO_CLOUD=true ./tools/shims/ci test-affected --engine reference-cli
 # or the uncached workspace target:
 pnpm exec nx run ci-cli:test-affected
 ```
@@ -240,12 +260,17 @@ actual selected projects/tasks, duration and a reproducible local command.
 Pure docs behavior requires the explicit `expectNoProjects` flag.
 
 The task-selection checks distinguish affected projects from prerequisite
-tasks: for example, an `infra` Bicep change selects only the `infra` project
-while its graph includes the `memwell-cli:build` prerequisite, and an Angular
-dashboard change selects only `web-dashboard` while its E2E graph includes
-prerequisite builds. Existing local plugin tests keep the synthetic
-two-manifest Bicep cross-project dependency coverage; do not add artificial
-production projects for that contract.
+tasks and preserve prerequisite edges: for example, an `infra` Bicep change
+selects only the `infra` project while its graph includes the
+`memwell-cli:build` prerequisite, and an Angular dashboard change selects only
+`web-dashboard` while its E2E graph includes prerequisite builds. Existing
+local plugin tests keep the synthetic two-manifest Bicep cross-project
+dependency coverage; do not add artificial production projects for that
+contract. Parity tests compare evaluator and reference CLI actual project sets,
+task identities and prerequisite edges for every fixture case, deleted/renamed
+file paths, root-config changes, identical/empty ranges, real
+incremental/cumulative candidate plans, deliberate broken expectations,
+case-order isolation, and Nx API/version failure paths.
 
 Add or update cases only when an architectural graph/dependency contract
 changes or a new representative boundary is needed, not for every new project
@@ -260,12 +285,17 @@ controlled failing expectation.
 `.github/workflows/ci.yml` runs the contract suite unconditionally in the first
 read-only `preflight` job on every supported event before any heavy runner,
 toolchain or Nx validation work. After contracts pass, that job resolves the
-exact candidate head and both scope bases once and runs `ci candidate-plan` to
-publish separate incremental/cumulative affected-project and task plans,
-including incremental Angular/.NET E2E applicability and cumulative `.NET`
-coverage applicability. Downstream validation runs incremental
-`lint/build/format:check` and cumulative `test:coverage` phases; E2E consumes
-incremental scope, while coverage verification/Sonar consume cumulative scope.
+exact candidate head and both scope bases once and runs `ci candidate-plan`,
+which invokes the same single-graph evaluator with all incremental/cumulative
+candidate project/task/E2E queries in one evaluator batch (one graph
+initialization for both scopes, no Nx subprocesses) and publishes separate
+incremental/cumulative affected-project and task plans, including incremental
+Angular/.NET E2E applicability and cumulative `.NET` coverage applicability.
+Synthetic contract state and candidate evidence remain separate, and graph
+state is never reused across changed candidates/worktrees or cached for the
+mandatory gate. Downstream validation runs incremental `lint/build/format:check`
+and cumulative `test:coverage` phases; E2E consumes incremental scope, while
+coverage verification/Sonar consume cumulative scope.
 Normal main CI explicitly skips both complete E2E jobs
 (`main-ci-e2e-excluded`), PR/stacked runs execute only verified incrementally
 applicable affected E2E suites, and nightly `nightly-e2e.yml` owns full Web and

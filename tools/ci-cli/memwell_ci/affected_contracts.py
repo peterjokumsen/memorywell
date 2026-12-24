@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import preflight
+from . import graph_evaluator, preflight
 from .command_runner import CommandResult, nx_env, run_process
 from .validation import sanitize_text
 
@@ -86,6 +86,10 @@ class SuiteOutcome:
     results: tuple[CaseResult, ...]
     errors: tuple[str, ...]
     duration_seconds: float
+    engine: str = ""
+    graph_initializations: int = 0
+    nx_subprocesses: int = 0
+    graph_initialization_seconds: float = 0.0
 
     @property
     def passed(self) -> bool:
@@ -605,6 +609,269 @@ def evaluate_case(
     )
 
 
+def _reference_case_command(case: ContractCase) -> str:
+    files_arg = ",".join(case.files)
+    if not case.required_tasks:
+        command = [
+            "pnpm",
+            "exec",
+            "nx",
+            "show",
+            "projects",
+            "--affected",
+            f"--files={files_arg}",
+            "--json",
+        ]
+        return _display_command(command)
+    targets = sorted({task.target for task in case.required_tasks})
+    command = [
+        "pnpm",
+        "exec",
+        "nx",
+        "affected",
+        "-t",
+        *targets,
+        f"--files={files_arg}",
+        "--graph=<tmp>/graph.json",
+        "--skipSync",
+    ]
+    return _display_command(command)
+
+
+def _evaluator_case_result(
+    case: ContractCase, raw: dict[str, Any]
+) -> CaseResult:
+    duration_ms = raw.get("durationMs")
+    duration = (
+        float(duration_ms) / 1000.0
+        if isinstance(duration_ms, (int, float)) and not isinstance(duration_ms, bool)
+        else 0.0
+    )
+    command = _reference_case_command(case)
+    error = raw.get("error")
+    if error:
+        return _result(
+            case,
+            passed=False,
+            reason="evaluation-failed",
+            duration=duration,
+            command=command,
+            detail=sanitize_text(str(error), MAX_OUTPUT_CHARS),
+        )
+    projects_raw = raw.get("projects")
+    if not isinstance(projects_raw, list) or not all(
+        isinstance(item, str) for item in projects_raw
+    ):
+        return _result(
+            case,
+            passed=False,
+            reason="malformed-evaluator-response",
+            duration=duration,
+            command=command,
+            detail="Nx graph evaluator returned an invalid affected project list.",
+        )
+    actual = tuple(sorted(set(projects_raw)))
+    reason, missing, unexpected = _project_failure_reason(case, actual)
+    if reason:
+        return _result(
+            case,
+            passed=False,
+            reason=reason,
+            duration=duration,
+            command=command,
+            missing_projects=missing,
+            unexpected_projects=unexpected,
+            actual_projects=actual,
+        )
+    if not case.required_tasks:
+        return _result(
+            case,
+            passed=True,
+            reason="passed",
+            duration=duration,
+            command=command,
+            actual_projects=actual,
+        )
+    task_graph = raw.get("taskGraph")
+    tasks = task_graph.get("tasks") if isinstance(task_graph, dict) else None
+    if not isinstance(tasks, list):
+        return _result(
+            case,
+            passed=False,
+            reason="malformed-graph",
+            duration=duration,
+            command=command,
+            actual_projects=actual,
+            detail="Nx graph evaluator returned no readable task graph.",
+        )
+    pairs: set[tuple[str, str]] = set()
+    for task in tasks:
+        if not isinstance(task, dict):
+            return _result(
+                case,
+                passed=False,
+                reason="malformed-graph",
+                duration=duration,
+                command=command,
+                actual_projects=actual,
+                detail="Nx graph evaluator returned a malformed task entry.",
+            )
+        project = task.get("project")
+        target = task.get("target")
+        if not isinstance(project, str) or not isinstance(target, str) or not project or not target:
+            return _result(
+                case,
+                passed=False,
+                reason="malformed-graph",
+                duration=duration,
+                command=command,
+                actual_projects=actual,
+                detail="Nx graph evaluator task lacked project/target identity.",
+            )
+        pairs.add((project, target))
+    return _evaluate_tasks(
+        case,
+        pairs,
+        command,
+        duration,
+        actual_projects=actual,
+    )
+
+
+def _validate_evaluator_workspace(
+    payload: dict[str, Any],
+) -> tuple[set[str] | None, dict[str, set[str]] | None, str]:
+    workspace = payload.get("workspace")
+    if not isinstance(workspace, dict):
+        return None, None, "Nx graph evaluator response is missing workspace metadata."
+    projects_raw = workspace.get("projects")
+    targets_raw = workspace.get("targetsByProject")
+    if (
+        not isinstance(projects_raw, list)
+        or not all(isinstance(item, str) for item in projects_raw)
+        or not isinstance(targets_raw, dict)
+    ):
+        return None, None, "Nx graph evaluator workspace metadata is malformed."
+    targets_by_project: dict[str, set[str]] = {}
+    for project, targets in targets_raw.items():
+        if not isinstance(project, str) or not isinstance(targets, list) or not all(
+            isinstance(item, str) for item in targets
+        ):
+            return None, None, "Nx graph evaluator workspace targets are malformed."
+        targets_by_project[project] = set(targets)
+    return set(projects_raw), targets_by_project, ""
+
+
+def _evaluate_cases_with_evaluator(
+    cases: tuple[ContractCase, ...],
+    workspace: Path,
+    *,
+    timeout: int,
+    env: dict[str, str],
+    evaluator: graph_evaluator.Evaluator,
+) -> SuiteOutcome:
+    started = time.monotonic()
+    request_cases = [
+        {
+            "id": case.id,
+            "files": list(case.files),
+            "targets": sorted({task.target for task in case.required_tasks}),
+        }
+        for case in cases
+    ]
+    response = evaluator(
+        [{"kind": "contracts", "cases": request_cases}],
+        root=workspace,
+        timeout=timeout,
+        env=env,
+    )
+    if not response.ok or not isinstance(response.payload, dict):
+        return SuiteOutcome(
+            fixture_path=str(DEFAULT_FIXTURE),
+            results=(),
+            errors=(f"Nx graph evaluator failed: {response.error or 'unknown error'}",),
+            duration_seconds=time.monotonic() - started,
+            engine="evaluator",
+            graph_initializations=response.graph_initialization_count,
+            nx_subprocesses=response.nx_subprocess_count,
+        )
+    projects, targets_by_project, workspace_error = _validate_evaluator_workspace(
+        response.payload
+    )
+    if workspace_error or projects is None or targets_by_project is None:
+        return SuiteOutcome(
+            fixture_path=str(DEFAULT_FIXTURE),
+            results=(),
+            errors=(workspace_error or "Nx graph evaluator workspace metadata unavailable.",),
+            duration_seconds=time.monotonic() - started,
+            engine="evaluator",
+            graph_initializations=response.graph_initialization_count,
+            nx_subprocesses=response.nx_subprocess_count,
+        )
+    name_errors = _validate_expected_names(cases, projects, targets_by_project)
+    if name_errors:
+        return SuiteOutcome(
+            fixture_path=str(DEFAULT_FIXTURE),
+            results=(),
+            errors=name_errors,
+            duration_seconds=time.monotonic() - started,
+            engine="evaluator",
+            graph_initializations=response.graph_initialization_count,
+            nx_subprocesses=response.nx_subprocess_count,
+        )
+    raw_results = response.operation_results("contracts")
+    by_id: dict[str, dict[str, Any]] = {}
+    malformed = ""
+    for item in raw_results:
+        case_id = item.get("id")
+        if not isinstance(case_id, str) or case_id in by_id:
+            malformed = "Nx graph evaluator returned duplicate or unidentified case results."
+            break
+        by_id[case_id] = item
+    if malformed:
+        return SuiteOutcome(
+            fixture_path=str(DEFAULT_FIXTURE),
+            results=(),
+            errors=(malformed,),
+            duration_seconds=time.monotonic() - started,
+            engine="evaluator",
+            graph_initializations=response.graph_initialization_count,
+            nx_subprocesses=response.nx_subprocess_count,
+        )
+    results: list[CaseResult] = []
+    for case in cases:
+        raw = by_id.get(case.id)
+        if raw is None:
+            results.append(
+                _result(
+                    case,
+                    passed=False,
+                    reason="malformed-evaluator-response",
+                    duration=0.0,
+                    command=_reference_case_command(case),
+                    detail="Nx graph evaluator omitted this contract result.",
+                )
+            )
+            continue
+        results.append(_evaluator_case_result(case, raw))
+    graph_ms = response.payload.get("metrics", {}).get("graphInitializationMs")
+    graph_seconds = (
+        float(graph_ms) / 1000.0
+        if isinstance(graph_ms, (int, float)) and not isinstance(graph_ms, bool)
+        else 0.0
+    )
+    return SuiteOutcome(
+        fixture_path=str(DEFAULT_FIXTURE),
+        results=tuple(results),
+        errors=(),
+        duration_seconds=time.monotonic() - started,
+        engine="evaluator",
+        graph_initializations=response.graph_initialization_count,
+        nx_subprocesses=response.nx_subprocess_count,
+        graph_initialization_seconds=graph_seconds,
+    )
+
+
 def load_fixture_payload(path: Path) -> tuple[Any | None, tuple[str, ...]]:
     try:
         text = path.read_text(encoding="utf-8")
@@ -625,9 +892,24 @@ def run_contracts(
     runner: Runner = run_process,
     tracked_files: set[str] | None = None,
     env: dict[str, str] | None = None,
+    engine: str | None = None,
+    evaluator: graph_evaluator.Evaluator | None = None,
 ) -> SuiteOutcome:
     started = time.monotonic()
     workspace = (root or Path.cwd()).resolve()
+    if engine is None:
+        engine = (
+            "evaluator"
+            if evaluator is not None or runner is run_process
+            else "reference-cli"
+        )
+    if engine not in {"evaluator", "reference-cli"}:
+        return SuiteOutcome(
+            fixture_path=str(fixture_path),
+            results=(),
+            errors=(f"unsupported affected contract engine: {engine}",),
+            duration_seconds=time.monotonic() - started,
+        )
     payload, load_errors = load_fixture_payload(fixture_path)
     if payload is None:
         return SuiteOutcome(
@@ -635,6 +917,7 @@ def run_contracts(
             results=(),
             errors=load_errors,
             duration_seconds=time.monotonic() - started,
+            engine=engine,
         )
     tracked = tracked_files
     if tracked is None:
@@ -645,6 +928,7 @@ def run_contracts(
                 results=(),
                 errors=(tracked_error,),
                 duration_seconds=time.monotonic() - started,
+                engine=engine,
             )
     cases, schema_errors = validate_fixture_payload(payload, tracked)
     if schema_errors:
@@ -653,18 +937,41 @@ def run_contracts(
             results=(),
             errors=schema_errors,
             duration_seconds=time.monotonic() - started,
+            engine=engine,
         )
     command_env = nx_env(env)
-    projects, project_error = _query_workspace_projects(workspace, command_env, timeout, runner)
+    if engine == "evaluator":
+        outcome = _evaluate_cases_with_evaluator(
+            cases,
+            workspace,
+            timeout=timeout,
+            env=command_env,
+            evaluator=evaluator or graph_evaluator.run_operations,
+        )
+        return dataclasses.replace(outcome, fixture_path=str(fixture_path))
+    calls = 0
+
+    def counting_runner(
+        command: list[str], command_env: dict[str, str], timeout: int, cwd: Path
+    ) -> CommandResult:
+        nonlocal calls
+        calls += 1
+        return runner(command, command_env, timeout, cwd)
+
+    projects, project_error = _query_workspace_projects(
+        workspace, command_env, timeout, counting_runner
+    )
     if project_error:
         return SuiteOutcome(
             fixture_path=str(fixture_path),
             results=(),
             errors=(project_error,),
             duration_seconds=time.monotonic() - started,
+            engine="reference-cli",
+            nx_subprocesses=calls,
         )
     targets_by_project, graph_error = _query_project_targets(
-        workspace, command_env, timeout, runner
+        workspace, command_env, timeout, counting_runner
     )
     if graph_error or targets_by_project is None:
         return SuiteOutcome(
@@ -672,6 +979,8 @@ def run_contracts(
             results=(),
             errors=(graph_error or "workspace graph query failed",),
             duration_seconds=time.monotonic() - started,
+            engine="reference-cli",
+            nx_subprocesses=calls,
         )
     name_errors = _validate_expected_names(cases, projects, targets_by_project)
     if name_errors:
@@ -680,6 +989,8 @@ def run_contracts(
             results=(),
             errors=name_errors,
             duration_seconds=time.monotonic() - started,
+            engine="reference-cli",
+            nx_subprocesses=calls,
         )
     results: list[CaseResult] = []
     with tempfile.TemporaryDirectory(prefix="affected-contracts-") as tmp:
@@ -691,7 +1002,7 @@ def run_contracts(
                     root=workspace,
                     env=command_env,
                     timeout=timeout,
-                    runner=runner,
+                    runner=counting_runner,
                     temp_dir=temp_dir,
                 )
             )
@@ -700,6 +1011,8 @@ def run_contracts(
         results=tuple(results),
         errors=(),
         duration_seconds=time.monotonic() - started,
+        engine="reference-cli",
+        nx_subprocesses=calls,
     )
 
 
@@ -738,6 +1051,13 @@ def render_outcome(outcome: SuiteOutcome) -> str:
         f"({passed_count}/{total} cases, {outcome.duration_seconds:.2f}s)",
         f"  fixture: {outcome.fixture_path}",
     ]
+    if outcome.engine:
+        lines.append(
+            "  engine: "
+            f"{outcome.engine} (graph initializations {outcome.graph_initializations}, "
+            f"Nx subprocesses {outcome.nx_subprocesses}, "
+            f"graph init {outcome.graph_initialization_seconds:.2f}s)"
+        )
     for error in outcome.errors:
         lines.append(f"ERROR {sanitize_text(error, MAX_OUTPUT_CHARS)}")
     for result in outcome.results:
@@ -751,14 +1071,53 @@ def render_outcome(outcome: SuiteOutcome) -> str:
     return "\n".join(lines)
 
 
+def outcome_json(outcome: SuiteOutcome) -> str:
+    return json.dumps(
+        {
+            "passed": outcome.passed,
+            "fixture": outcome.fixture_path,
+            "engine": outcome.engine,
+            "durationSeconds": round(outcome.duration_seconds, 3),
+            "graphInitializations": outcome.graph_initializations,
+            "nxSubprocesses": outcome.nx_subprocesses,
+            "graphInitializationSeconds": round(
+                outcome.graph_initialization_seconds, 3
+            ),
+            "errors": list(outcome.errors),
+            "results": [
+                {
+                    "id": result.case_id,
+                    "passed": result.passed,
+                    "reason": result.reason,
+                    "durationSeconds": round(result.duration_seconds, 3),
+                    "files": list(result.files),
+                    "missingProjects": list(result.missing_projects),
+                    "unexpectedProjects": list(result.unexpected_projects),
+                    "missingTasks": list(result.missing_tasks),
+                    "actualProjects": list(result.actual_projects),
+                    "actualTasks": list(result.actual_tasks),
+                    "detail": result.detail,
+                }
+                for result in outcome.results
+            ],
+        },
+        indent=2,
+    )
+
+
 def _cmd_test_affected(args: argparse.Namespace) -> int:
     fixture = Path(args.fixture).expanduser() if args.fixture else DEFAULT_FIXTURE
+    engine = "reference-cli" if getattr(args, "reference_cli", False) else args.engine
     outcome = run_contracts(
         fixture,
         root=Path(args.root).expanduser() if args.root else None,
         timeout=args.timeout,
+        engine=engine,
     )
-    print(render_outcome(outcome), flush=True)
+    if getattr(args, "json", False):
+        print(outcome_json(outcome), flush=True)
+    else:
+        print(render_outcome(outcome), flush=True)
     return 0 if outcome.passed else 1
 
 
@@ -777,6 +1136,22 @@ def configure_parser(subparsers: Any) -> None:
         "--timeout",
         type=int,
         default=DEFAULT_TIMEOUT,
-        help="Per-Nx-command timeout in seconds",
+        help="Contract command timeout in seconds",
+    )
+    parser.add_argument(
+        "--engine",
+        choices=("evaluator", "reference-cli"),
+        default="evaluator",
+        help="Use the single-graph evaluator or the authoritative Nx CLI reference harness",
+    )
+    parser.add_argument(
+        "--reference-cli",
+        action="store_true",
+        help="Shortcut for --engine reference-cli (diagnostic reference suite)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print machine-readable outcome/metrics JSON instead of the text report",
     )
     parser.set_defaults(func=_cmd_test_affected)

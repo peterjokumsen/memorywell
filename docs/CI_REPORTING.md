@@ -50,7 +50,9 @@ Producer reports also record:
     flags including cumulative `.NET` applicability, incremental per-suite
     Angular/.NET E2E applicability/status/reason and scope overlap;
     `unavailable` when the detailed plan artifact is missing, malformed or
-    for another candidate).
+    for another candidate; the producer artifact includes bounded planning
+    engine provenance/metrics such as graph initialization count, Nx
+    subprocess count, Nx version and evaluator duration where available).
   - `validate`: `nx` (execution mode/reason, Cloud state, incremental and
     cumulative invocations/tasks, per-phase scope/targets/execution evidence,
     aggregate cache metrics, resource usage and credits), `coverage`

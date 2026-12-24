@@ -69,14 +69,18 @@ job-summary panels. Coverage is collected for affected
 projects only and does not enforce minimum thresholds; missing mandatory
 coverage outputs fail the validation job. `tools/ci-cli` (`memwell_ci` CLI,
 exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, Nx
-task-graph preflight planner, conservative Sonar scanner-mode planner
-(consuming cumulative candidate plans without changing the full `.NET`
-scanner/build path), coverage verifier, Sonar gate verifier, release
-orchestrator, agent-driven PR validation tooling (`pr-watch`, `pr-diagnose`,
-persisted `attempts` budget) and versioned structured CI reporting
-(`ci report collect|validate|aggregate`, contract and reference-run fixtures in
-`tools/ci-cli/tests/fixtures/reports/`) with unit/fixture tests
-(`pnpm exec nx run ci-cli:test` / `test:coverage`). CI producers write
+task-graph preflight planner, single-graph TypeScript/Node affected-contract
+and candidate-plan evaluator with explicit reference CLI parity harness,
+conservative Sonar scanner-mode planner (consuming cumulative candidate plans
+without changing the full `.NET` scanner/build path), coverage verifier, Sonar
+gate verifier, release orchestrator, agent-driven PR validation tooling
+(`pr-watch`, `pr-diagnose`, persisted `attempts` budget) and versioned
+structured CI reporting (`ci report collect|validate|aggregate`, contract and
+reference-run fixtures in `tools/ci-cli/tests/fixtures/reports/`) with
+unit/fixture tests (`pnpm exec nx run ci-cli:test` / `test:coverage`,
+including evaluator/CLI parity for contract sets, edges, deleted/renamed/root
+cases and incremental/cumulative plans plus order-isolation and fail-closed
+upgrade/timeout coverage). CI producers write
 `ci-report-*` JSON artifacts and `required` aggregates them into
 `ci-report-workflow` without changing existing summaries, artifacts or gate
 semantics; `validate` also runs the bounded Nx Cloud Workers wrapper with safe

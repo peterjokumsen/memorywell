@@ -301,3 +301,55 @@ Main-branch upstream completions are excluded at trigger level via
 protected Pages environment and heavy setup, and no write tokens, new GitHub
 Apps, secrets or `pull_request_target` are introduced to suppress GitHub-created
 rows.
+
+## Single-graph affected evaluator benchmark (#392 §1a)
+
+The single-process TypeScript/Node evaluator
+(`tools/ci-cli/memwell_ci/affected_graph_evaluator.ts`) replaces 22 per-case
+Nx CLI invocations with one `createProjectGraphAsync()` and in-memory reuse of
+Nx's pinned 24.1.1 affected/task-planning adapter. Measurements below used the
+same workspace, fixture, exact incremental/cumulative git range and pinned
+Node 22.23.4 / pnpm 12.21.0 / Nx 24.1.1, with `NX_NO_CLOUD=true` and
+`NX_DAEMON=false` for both engines (single-process parity; no daemon process).
+Warm runs reuse the Nx workspace-data graph cache; cold runs use a fresh
+`NX_WORKSPACE_DATA_DIRECTORY`/`NX_CACHE_DIRECTORY` per run. Values are local
+measurements, not GitHub-hosted billing figures.
+
+| Engine / suite                              | Temperature | Runs | Median wall | Reported suite | Graph inits | Nx subprocesses |
+| ------------------------------------------- | ----------- | ---- | ----------- | -------------- | ----------- | --------------- |
+| Affected contracts — single-graph evaluator | warm        | 5    | 1.92 s      | 1.75 s         | 1           | 0               |
+| Affected contracts — single-graph evaluator | cold        | 3    | 3.28 s      | 3.09 s         | 1           | 0               |
+| Affected contracts — reference CLI          | warm        | 3    | 43.08 s     | 42.91 s        | 0 tracked   | 22              |
+| Affected contracts — reference CLI          | cold        | 3    | 67.00 s     | 66.83 s        | 0 tracked   | 22              |
+
+The pinned 12-case suite (one graph init, 0 Nx subprocesses, per-case
+selection/task checks only ~0.00–0.04 s after graph initialization) remains
+well below the aspirational 10 s warm target. Graph initialization accounts
+for ~1.2 s warm and ~2.5 s cold of evaluator wall time. The issue's earlier
+observed 26.16 s baseline was on GitHub-hosted tooling; local reference CLI
+runs with the default daemon enabled were ~20.4–20.9 s wall, still roughly an
+order of magnitude slower than the evaluator. Three warm evaluator runs pinned
+to four CPUs (`taskset -c 0-3`) had a 2.46 s median wall (2.29 s reported).
+
+Candidate planning on the same real incremental/cumulative range
+(`40a07ad`, incremental base `de1b76a`, cumulative base `cde724c`; 6 batched
+queries, incremental/cumulative projects 1/1, validation tasks 1/2):
+
+| Planner                                       | Runs | Median wall | Notes                                                                  |
+| --------------------------------------------- | ---- | ----------- | ---------------------------------------------------------------------- |
+| Single-graph evaluator (`--engine evaluator`) | 4    | 1.99 s      | 1 graph init, 0 Nx subprocesses, ~1.20 s graph init, 6 batched queries |
+| Nx CLI reference (`--engine nx-cli`)          | 4    | 12.72 s     | prior per-query Nx CLI invocations                                     |
+
+Local preflight work under the same four-CPU pin (contracts + dual-scope
+candidate plan + sonar plan, excluding GitHub runner setup) measured 4.86 s
+total: 2.39 s contracts, 2.30 s candidate plan, 0.16 s sonar plan. In normal
+preflight the contract evaluator and candidate-plan evaluator remain separate
+processes/steps so synthetic contract evidence, fail-closed contract failure
+and candidate outputs stay isolated; each invocation still initializes the
+graph once and computes both candidate scopes from that graph. Reusing one
+graph across both preflight steps is not implemented (process boundary);
+graph state is never cached across candidates/worktrees or cached for the
+mandatory contract gate. Parity tests compare evaluator vs reference CLI
+projects, tasks, prerequisite/continuous edges, deleted/renamed/root/empty/
+identical ranges, real incremental/cumulative plans, deliberate broken
+contracts, order isolation and incompatible-API/version fail-closed paths.

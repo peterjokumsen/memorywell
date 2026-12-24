@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import preflight, scope
+from . import graph_evaluator, preflight, scope
 from .command_runner import CommandResult, Runner, nx_env, run_process
 from .validation import sanitize_text
 
@@ -619,6 +619,7 @@ def _assemble_candidate_plan(
     cumulative_validation: dict[str, Any],
     web: dict[str, Any],
     bff: dict[str, Any],
+    evaluation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     incremental_known = incremental_projects is not None
     cumulative_known = cumulative_projects is not None
@@ -669,7 +670,7 @@ def _assemble_candidate_plan(
         # Explicit cumulative .NET applicability for follow-up #395.
         "hasDotnetTasks": cumulative_validation["hasDotnetTasks"],
     }
-    return {
+    plan: dict[str, Any] = {
         "schemaVersion": PLAN_SCHEMA_VERSION,
         "generatedAt": utc_now(),
         "event": {"name": event_name, "ref": ref},
@@ -682,6 +683,449 @@ def _assemble_candidate_plan(
             incremental_section, cumulative_section
         ),
     }
+    if evaluation is not None:
+        plan["evaluation"] = evaluation
+    return plan
+
+
+def _evaluator_task_entry(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        raise ValueError("malformed-evaluator-response: task entry is not an object.")
+    project = item.get("project")
+    target = item.get("target")
+    if (
+        not isinstance(project, str)
+        or not project
+        or not isinstance(target, str)
+        or not target
+    ):
+        raise ValueError("malformed-evaluator-response: task entry lacks project/target.")
+    task_id = item.get("id")
+    return {
+        "id": task_id if isinstance(task_id, str) else f"{project}:{target}",
+        "target": {"project": project, "target": target},
+    }
+
+
+def _evaluator_task_entries(task_graph: Any) -> list[dict[str, Any]]:
+    if not isinstance(task_graph, dict):
+        raise ValueError("malformed-evaluator-response: missing task graph.")
+    tasks_raw = task_graph.get("tasks")
+    if not isinstance(tasks_raw, list):
+        raise ValueError("malformed-evaluator-response: task graph tasks are invalid.")
+    return [_evaluator_task_entry(item) for item in tasks_raw]
+
+
+def _evaluator_node_tag_entry(project: Any, tags: Any) -> tuple[str, dict[str, Any]]:
+    if (
+        not isinstance(project, str)
+        or not isinstance(tags, list)
+        or not all(isinstance(tag, str) for tag in tags)
+    ):
+        raise ValueError("malformed-evaluator-response: nodeTags are invalid.")
+    return project, {"data": {"tags": list(tags)}}
+
+
+def _evaluator_node_tags(node_tags: Any) -> dict[str, Any]:
+    if node_tags is None:
+        return {}
+    if not isinstance(node_tags, dict):
+        raise ValueError("malformed-evaluator-response: nodeTags must be an object.")
+    return dict(
+        _evaluator_node_tag_entry(project, tags)
+        for project, tags in node_tags.items()
+    )
+
+
+def _evaluator_task_payload(
+    task_graph: Any, node_tags: Any
+) -> dict[str, Any]:
+    return {
+        "graph": {"nodes": _evaluator_node_tags(node_tags)},
+        "tasks": {"tasks": _evaluator_task_entries(task_graph)},
+    }
+
+
+class _EvaluatorQueryBatch:
+    def __init__(self) -> None:
+        self.queries: list[dict[str, Any]] = []
+        self.query_ids: dict[tuple[Any, ...], str] = {}
+        self.e2e_ids: dict[str, str | None] = {"web": None, "bff": None}
+
+    def add(
+        self,
+        query_id: str,
+        *,
+        mode: str,
+        base: str = "",
+        head: str = "",
+        targets: tuple[str, ...] = (),
+        exclude: tuple[str, ...] = (),
+        projects: tuple[str, ...] = (),
+    ) -> str:
+        key = (
+            mode,
+            base if mode == "affected" else "",
+            head if mode == "affected" else "",
+            targets,
+            exclude,
+            projects,
+        )
+        if key in self.query_ids:
+            return self.query_ids[key]
+        query: dict[str, Any] = {"id": query_id, "mode": mode}
+        if mode == "affected":
+            query["base"] = base
+            query["head"] = head
+        for field, value in (
+            ("targets", targets),
+            ("exclude", exclude),
+            ("projects", projects),
+        ):
+            if value:
+                query[field] = list(value)
+        self.queries.append(query)
+        self.query_ids[key] = query_id
+        return query_id
+
+    def add_projects(self, scope_entry: dict[str, Any], name: str) -> str | None:
+        mode = scope_entry["mode"]
+        if mode == "unknown":
+            return None
+        return self.add(
+            f"{name}.projects",
+            mode=mode,
+            base=scope_entry["base"],
+            head=scope_entry["head"],
+        )
+
+    def add_plan(
+        self,
+        scope_entry: dict[str, Any],
+        targets: tuple[str, ...],
+        name: str,
+    ) -> str | None:
+        mode = scope_entry["mode"]
+        if mode == "unknown":
+            return None
+        return self.add(
+            f"{name}.plan",
+            mode=mode,
+            base=scope_entry["base"],
+            head=scope_entry["head"],
+            targets=targets,
+        )
+
+    def _add_e2e(self, suite: str, platform: str, scope_entry: dict[str, Any]) -> None:
+        query_id = f"incremental.e2e.{suite}"
+        if scope_entry["mode"] == "affected":
+            self.e2e_ids[suite] = self.add(
+                query_id,
+                mode="affected",
+                base=scope_entry["base"],
+                head=scope_entry["head"],
+                targets=("e2e",),
+                exclude=("*", f"!tag:platform:{platform}"),
+            )
+            return
+        self.e2e_ids[suite] = self.add(
+            query_id,
+            mode="full",
+            targets=("e2e",),
+            projects=(f"tag:platform:{platform}",),
+        )
+
+    def add_e2e(self, incremental_scope: dict[str, Any]) -> None:
+        if incremental_scope["mode"] not in {"affected", "full"}:
+            return
+        self._add_e2e("web", "angular", incremental_scope)
+        self._add_e2e("bff", "dotnet", incremental_scope)
+
+
+def _evaluator_response_for_queries(
+    evaluator: graph_evaluator.Evaluator,
+    queries: list[dict[str, Any]],
+    *,
+    workspace: Path,
+    timeout: int,
+    command_env: dict[str, str],
+) -> graph_evaluator.EvaluationResponse:
+    if not queries:
+        return graph_evaluator.EvaluationResponse(
+            payload=None,
+            duration_seconds=0.0,
+            error="no-incremental-or-cumulative-scope-queries",
+        )
+    return evaluator(
+        [{"kind": "queries", "queries": queries}],
+        root=workspace,
+        timeout=timeout,
+        env=command_env,
+    )
+
+
+class _EvaluatorResultIndex:
+    def __init__(self, response: graph_evaluator.EvaluationResponse) -> None:
+        self.response = response
+        self.results: dict[str, dict[str, Any]] = {}
+        self.error = ""
+        if not response.ok:
+            self.error = response.error or "Nx graph evaluator failed."
+            return
+        self._index_results()
+
+    def _index_results(self) -> None:
+        for item in self.response.operation_results("queries"):
+            query_id = item.get("id")
+            if not isinstance(query_id, str) or not query_id or query_id in self.results:
+                self.results = {}
+                self.error = "malformed-evaluator-response: duplicate or unidentified query result."
+                return
+            self.results[query_id] = item
+
+    def _query_result(
+        self,
+        query_id: str,
+        scope_name: str,
+        label: str,
+    ) -> tuple[dict[str, Any] | None, str]:
+        if not self.response.ok:
+            return None, self.error
+        result = self.results.get(query_id)
+        if not isinstance(result, dict):
+            return None, f"Nx graph evaluator omitted the {scope_name} {label}."
+        if result.get("error"):
+            return None, sanitize_text(str(result["error"]), MAX_OUTPUT_CHARS)
+        return result, ""
+
+    def projects(
+        self,
+        query_id: str | None,
+        scope_name: str,
+        mode: str,
+    ) -> tuple[tuple[str, ...] | None, str]:
+        if query_id is None:
+            return None, _scope_query_diagnostic(mode, scope_name)
+        result, error = self._query_result(query_id, scope_name, "project query")
+        if result is None:
+            return None, error
+        raw_projects = result.get("projects")
+        if not isinstance(raw_projects, list) or not all(
+            isinstance(item, str) for item in raw_projects
+        ):
+            return None, (
+                f"malformed-evaluator-response: invalid {scope_name} affected project list."
+            )
+        return tuple(sorted(set(raw_projects))), ""
+
+    def outcome(
+        self,
+        query_id: str | None,
+        scope_name: str,
+        mode: str,
+        *,
+        platform: str = "",
+    ) -> tuple[preflight.PlanOutcome | None, str]:
+        if query_id is None or mode == "unknown":
+            return None, _scope_query_diagnostic(mode, scope_name)
+        result, error = self._query_result(query_id, scope_name, "task plan")
+        if result is None:
+            return None, error
+        try:
+            payload = _evaluator_task_payload(
+                result.get("taskGraph"), result.get("nodeTags")
+            )
+        except ValueError as error:
+            return None, str(error)
+        return preflight.summarize_task_graph(payload, mode=mode, platform=platform), ""
+
+
+def _evaluator_validation_section(
+    results: _EvaluatorResultIndex,
+    query_id: str | None,
+    scope_name: str,
+    scope_entry: dict[str, Any],
+    *,
+    projects_known: bool,
+    project_error: str,
+) -> dict[str, Any]:
+    if not projects_known:
+        return _conservative_validation_section(project_error)
+    outcome, error = results.outcome(query_id, scope_name, scope_entry["mode"])
+    if outcome is None:
+        return _conservative_validation_section(error)
+    return _validation_section(outcome, scope_entry["mode"])
+
+
+def _evaluator_e2e_section(
+    results: _EvaluatorResultIndex,
+    query_id: str | None,
+    scope_name: str,
+    mode: str,
+) -> dict[str, Any]:
+    outcome, error = results.outcome(query_id, scope_name, mode)
+    if outcome is None:
+        return _conservative_e2e_section(error)
+    return _e2e_section(outcome)
+
+
+def _evaluator_e2e_sections(
+    results: _EvaluatorResultIndex,
+    batch: _EvaluatorQueryBatch,
+    incremental_scope: dict[str, Any],
+    *,
+    policy_excluded: bool,
+    incremental_validation: dict[str, Any],
+    incremental_projects: tuple[str, ...] | None,
+    incremental_error: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if policy_excluded:
+        return _policy_e2e_section(), _policy_e2e_section()
+    if incremental_validation["conservative"]:
+        diagnostic = (
+            incremental_validation.get("diagnostic")
+            or "Incremental validation planning was conservative."
+        )
+        return _conservative_e2e_section(diagnostic), _conservative_e2e_section(diagnostic)
+    if incremental_projects is None:
+        return (
+            _conservative_e2e_section(incremental_error),
+            _conservative_e2e_section(incremental_error),
+        )
+    mode = incremental_scope["mode"]
+    return (
+        _evaluator_e2e_section(
+            results,
+            batch.e2e_ids["web"],
+            "incremental angular E2E",
+            mode,
+        ),
+        _evaluator_e2e_section(
+            results,
+            batch.e2e_ids["bff"],
+            "incremental .NET E2E",
+            mode,
+        ),
+    )
+
+
+def _evaluator_metadata(
+    response: graph_evaluator.EvaluationResponse,
+    query_count: int,
+) -> dict[str, Any]:
+    payload = response.payload if isinstance(response.payload, dict) else {}
+    metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+    graph_init_ms = metrics.get("graphInitializationMs")
+    evaluation: dict[str, Any] = {
+        "engine": "evaluator",
+        "graphInitializationCount": response.graph_initialization_count,
+        "nxSubprocessCount": response.nx_subprocess_count,
+        "nxVersion": response.nx_version,
+        "durationSeconds": round(response.duration_seconds, 3),
+        "queryCount": query_count,
+        "error": sanitize_text(response.error, MAX_OUTPUT_CHARS),
+    }
+    if isinstance(graph_init_ms, (int, float)) and not isinstance(graph_init_ms, bool):
+        evaluation["graphInitializationMs"] = round(float(graph_init_ms), 3)
+    return evaluation
+
+
+def _build_candidate_plan_evaluator(
+    *,
+    event_name: str,
+    base_sha: str,
+    head_sha: str,
+    ref: str,
+    main_ref: str,
+    non_pr_reason: str,
+    parsed_incremental_targets: tuple[str, ...],
+    parsed_cumulative_targets: tuple[str, ...],
+    timeout: int,
+    workspace: Path,
+    command_env: dict[str, str],
+    resolved_scope: dict[str, str] | None,
+    evaluator: graph_evaluator.Evaluator,
+) -> dict[str, Any]:
+    scope_info = resolve_candidate_scope(
+        event_name,
+        base_sha,
+        head_sha,
+        main_ref=main_ref,
+        non_pr_reason=non_pr_reason,
+        resolved_scope=resolved_scope,
+    )
+    scope_model = _scope_model(scope_info)
+    policy_excluded = is_main_ci_policy(event_name, ref)
+    incremental_scope = scope_model["incremental"]
+    cumulative_scope = scope_model["cumulative"]
+    batch = _EvaluatorQueryBatch()
+    incremental_projects_id = batch.add_projects(incremental_scope, "incremental")
+    cumulative_projects_id = batch.add_projects(cumulative_scope, "cumulative")
+    incremental_validation_id = batch.add_plan(
+        incremental_scope, parsed_incremental_targets, "incremental"
+    )
+    cumulative_validation_id = batch.add_plan(
+        cumulative_scope, parsed_cumulative_targets, "cumulative"
+    )
+    if not policy_excluded:
+        batch.add_e2e(incremental_scope)
+    response = _evaluator_response_for_queries(
+        evaluator,
+        batch.queries,
+        workspace=workspace,
+        timeout=timeout,
+        command_env=command_env,
+    )
+    results = _EvaluatorResultIndex(response)
+    incremental_projects, incremental_error = results.projects(
+        incremental_projects_id, "incremental", incremental_scope["mode"]
+    )
+    incremental_validation = _evaluator_validation_section(
+        results,
+        incremental_validation_id,
+        "incremental",
+        incremental_scope,
+        projects_known=incremental_projects is not None,
+        project_error=incremental_error,
+    )
+    web, bff = _evaluator_e2e_sections(
+        results,
+        batch,
+        incremental_scope,
+        policy_excluded=policy_excluded,
+        incremental_validation=incremental_validation,
+        incremental_projects=incremental_projects,
+        incremental_error=incremental_error,
+    )
+    cumulative_projects, cumulative_error = results.projects(
+        cumulative_projects_id, "cumulative", cumulative_scope["mode"]
+    )
+    cumulative_validation = _evaluator_validation_section(
+        results,
+        cumulative_validation_id,
+        "cumulative",
+        cumulative_scope,
+        projects_known=cumulative_projects is not None,
+        project_error=cumulative_error,
+    )
+    evaluation = _evaluator_metadata(response, len(batch.queries))
+    if results.error and not evaluation["error"]:
+        evaluation["error"] = sanitize_text(results.error, MAX_OUTPUT_CHARS)
+    return _assemble_candidate_plan(
+        event_name=event_name,
+        ref=ref,
+        scope_model=scope_model,
+        incremental_targets=parsed_incremental_targets,
+        cumulative_targets=parsed_cumulative_targets,
+        policy_excluded=policy_excluded,
+        incremental_projects=incremental_projects,
+        cumulative_projects=cumulative_projects,
+        incremental_validation=incremental_validation,
+        cumulative_validation=cumulative_validation,
+        web=web,
+        bff=bff,
+        evaluation=evaluation,
+    )
 
 
 def build_candidate_plan(
@@ -699,9 +1143,38 @@ def build_candidate_plan(
     env: dict[str, str] | None = None,
     runner: Runner = run_process,
     resolved_scope: dict[str, str] | None = None,
+    engine: str = "auto",
+    evaluator: graph_evaluator.Evaluator | None = None,
 ) -> dict[str, Any]:
     workspace = (root or Path.cwd()).resolve()
     command_env = nx_env(env)
+    parsed_incremental_targets = preflight.split_targets(incremental_targets)
+    parsed_cumulative_targets = preflight.split_targets(cumulative_targets)
+    effective_engine = engine
+    if effective_engine == "auto":
+        effective_engine = (
+            "evaluator"
+            if evaluator is not None or runner is run_process
+            else "nx-cli"
+        )
+    if effective_engine not in {"evaluator", "nx-cli"}:
+        raise ValueError(f"Unsupported candidate planning engine: {effective_engine}")
+    if effective_engine == "evaluator":
+        return _build_candidate_plan_evaluator(
+            event_name=event_name,
+            base_sha=base_sha,
+            head_sha=head_sha,
+            ref=ref,
+            main_ref=main_ref,
+            non_pr_reason=non_pr_reason,
+            parsed_incremental_targets=parsed_incremental_targets,
+            parsed_cumulative_targets=parsed_cumulative_targets,
+            timeout=timeout,
+            workspace=workspace,
+            command_env=command_env,
+            resolved_scope=resolved_scope,
+            evaluator=evaluator or graph_evaluator.run_operations,
+        )
     scope_info = resolve_candidate_scope(
         event_name,
         base_sha,
@@ -712,8 +1185,6 @@ def build_candidate_plan(
     )
     scope_model = _scope_model(scope_info)
     policy_excluded = is_main_ci_policy(event_name, ref)
-    parsed_incremental_targets = preflight.split_targets(incremental_targets)
-    parsed_cumulative_targets = preflight.split_targets(cumulative_targets)
     session = _CliPlanSession(workspace, command_env, timeout, runner)
     incremental_projects, incremental_error = session.projects_for(
         scope_model["incremental"], "incremental"
@@ -915,6 +1386,7 @@ def _cmd_candidate_plan(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         root=root,
         resolved_scope=resolved_scope,
+        engine=args.engine,
     )
     if args.plan_file:
         write_plan_file(Path(args.plan_file), plan)
@@ -955,6 +1427,12 @@ def configure_parser(subparsers: Any) -> None:
     parser.add_argument("--non-pr-reason", default=DEFAULT_NON_PR_REASON)
     parser.add_argument("--incremental-targets", default=INCREMENTAL_TARGETS)
     parser.add_argument("--cumulative-targets", default=CUMULATIVE_TARGETS)
+    parser.add_argument(
+        "--engine",
+        choices=("evaluator", "nx-cli"),
+        default="evaluator",
+        help="Use the single-graph evaluator or the Nx CLI reference planner",
+    )
     parser.add_argument("--plan-file", default="", help="Detailed JSON plan artifact path")
     parser.add_argument("--root", default="", help="Workspace root (default: cwd)")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)

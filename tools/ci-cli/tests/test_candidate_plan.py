@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from memwell_ci import candidate_plan, cli
+from memwell_ci import candidate_plan, cli, graph_evaluator
 
 BASE = "1" * 40
 HEAD = "2" * 40
@@ -267,6 +267,125 @@ def output_map(plan: dict, **kwargs: object) -> dict[str, str]:
         line.split("=", 1)
         for line in candidate_plan.job_output_lines(plan, **kwargs)  # type: ignore[arg-type]
     )
+
+
+class FakeEvaluator:
+    def __init__(
+        self,
+        *,
+        error: str = "",
+        malformed_task_for: str = "",
+    ) -> None:
+        self.error = error
+        self.malformed_task_for = malformed_task_for
+        self.operations: list[list[dict]] = []
+        self.kwargs: list[dict] = []
+
+    def __call__(self, operations, **kwargs):
+        self.operations.append(operations)
+        self.kwargs.append(kwargs)
+        if self.error:
+            return graph_evaluator.EvaluationResponse(
+                payload=None,
+                duration_seconds=0.1,
+                error=self.error,
+                graph_initialization_count=1,
+                nx_subprocess_count=0,
+            )
+        results = []
+        for query in operations[0]["queries"]:
+            query_id = query["id"]
+            if self.malformed_task_for == query_id:
+                results.append(
+                    {
+                        "id": query_id,
+                        "projects": ["web-dashboard"],
+                        "taskGraph": {"tasks": "bad"},
+                        "nodeTags": {},
+                        "error": None,
+                        "durationMs": 1.0,
+                    }
+                )
+                continue
+            targets = query.get("targets", [])
+            if not targets:
+                projects = ["web-dashboard"]
+                if query["mode"] == "full":
+                    projects = ["ci-cli", "web-dashboard"]
+                results.append(
+                    {
+                        "id": query_id,
+                        "projects": projects,
+                        "taskGraph": None,
+                        "nodeTags": {},
+                        "error": None,
+                        "durationMs": 1.0,
+                    }
+                )
+                continue
+            if "e2e" in targets:
+                if query_id.endswith(".web"):
+                    tasks = [
+                        {"id": "web-dashboard:e2e", "project": "web-dashboard", "target": "e2e"}
+                    ]
+                    tags = {"web-dashboard": ["platform:angular"]}
+                else:
+                    tasks = []
+                    tags = {}
+            elif "test:coverage" in targets:
+                tasks = [
+                    {
+                        "id": "backends-bff-tests:test:coverage",
+                        "project": "backends-bff-tests",
+                        "target": "test:coverage",
+                    },
+                    {
+                        "id": "web-dashboard:test:coverage",
+                        "project": "web-dashboard",
+                        "target": "test:coverage",
+                    },
+                ]
+                tags = {
+                    "backends-bff-tests": ["platform:dotnet"],
+                    "web-dashboard": ["platform:angular"],
+                }
+            else:
+                tasks = [
+                    {"id": "web-dashboard:build", "project": "web-dashboard", "target": "build"},
+                    {"id": "web-dashboard:lint", "project": "web-dashboard", "target": "lint"},
+                    {
+                        "id": "web-dashboard:format:check",
+                        "project": "web-dashboard",
+                        "target": "format:check",
+                    },
+                ]
+                tags = {"web-dashboard": ["platform:angular"]}
+            results.append(
+                {
+                    "id": query_id,
+                    "projects": ["web-dashboard"],
+                    "taskGraph": {"tasks": tasks, "dependencies": [], "continuousDependencies": []},
+                    "nodeTags": tags,
+                    "error": None,
+                    "durationMs": 1.0,
+                }
+            )
+        return graph_evaluator.EvaluationResponse(
+            payload={
+                "schemaVersion": 1,
+                "evaluator": {"name": "fake", "version": 1, "nxVersion": "24.1.1"},
+                "metrics": {
+                    "graphInitializationCount": 1,
+                    "nxSubprocessCount": 0,
+                    "graphInitializationMs": 25.0,
+                },
+                "operations": [{"kind": "queries", "results": results}],
+            },
+            duration_seconds=0.5,
+            graph_initialization_count=1,
+            nx_subprocess_count=0,
+            nx_version="24.1.1",
+        )
 
 
 class CandidatePlanTests(unittest.TestCase):
@@ -904,6 +1023,113 @@ class CandidatePlanTests(unittest.TestCase):
         self.assertEqual(plan["scope"]["cumulative"]["reason"], "shallow-history")
         self.assertEqual(plan["scope"]["incremental"]["base"], "")
         self.assertEqual(plan["scope"]["cumulative"]["base"], "")
+
+    def test_evaluator_engine_batches_dual_scope_queries_with_one_graph(self):
+        evaluator = FakeEvaluator()
+        resolved = {
+            "mode": "affected",
+            "reason": "pr-cumulative",
+            "base": BASE,
+            "head": HEAD,
+            "incremental_base": BASE,
+            "cumulative_base": BASE,
+            "incremental_reason": "pr-incremental",
+            "cumulative_reason": "pr-cumulative",
+            "validation_mode": "affected",
+            "validation_reason": "pr-cumulative",
+        }
+        plan = candidate_plan.build_candidate_plan(
+            event_name="pull_request",
+            base_sha=BASE,
+            head_sha=HEAD,
+            ref="refs/pull/413/merge",
+            timeout=30,
+            root=Path("/tmp"),
+            resolved_scope=resolved,
+            engine="evaluator",
+            evaluator=evaluator,
+        )
+        self.assertEqual(len(evaluator.operations), 1)
+        queries = evaluator.operations[0][0]["queries"]
+        project_queries = [query for query in queries if "targets" not in query]
+        self.assertEqual(len(project_queries), 1)
+        self.assertEqual(plan["planStatus"], "planned")
+        self.assertEqual(plan["incremental"]["affectedProjects"], ["web-dashboard"])
+        self.assertEqual(plan["cumulative"]["affectedProjects"], ["web-dashboard"])
+        self.assertTrue(plan["cumulative"]["hasDotnetTasks"])
+        self.assertEqual(plan["incremental"]["e2e"]["web"]["status"], "applicable")
+        self.assertEqual(
+            plan["incremental"]["e2e"]["bff"]["status"], "not-applicable-no-tasks"
+        )
+        self.assertEqual(plan["evaluation"]["engine"], "evaluator")
+        self.assertEqual(plan["evaluation"]["graphInitializationCount"], 1)
+        self.assertEqual(plan["evaluation"]["nxSubprocessCount"], 0)
+        self.assertEqual(plan["evaluation"]["queryCount"], 5)
+        self.assertEqual(evaluator.kwargs[0]["root"], Path("/tmp"))
+
+    def test_evaluator_failure_falls_back_conservatively_not_unaffected(self):
+        evaluator = FakeEvaluator(error="incompatible-nx-api: missing filterAffected")
+        plan = candidate_plan.build_candidate_plan(
+            event_name="pull_request",
+            base_sha=BASE,
+            head_sha=HEAD,
+            ref="refs/pull/413/merge",
+            timeout=30,
+            root=Path("/tmp"),
+            resolved_scope={
+                "mode": "affected",
+                "reason": "pr-cumulative",
+                "head": HEAD,
+                "incremental_base": INCREMENTAL,
+                "cumulative_base": CUMULATIVE,
+                "incremental_reason": "pr-incremental",
+                "cumulative_reason": "pr-cumulative",
+            },
+            engine="evaluator",
+            evaluator=evaluator,
+        )
+        self.assertEqual(plan["planStatus"], "conservative")
+        self.assertFalse(plan["incremental"]["affectedProjectsKnown"])
+        self.assertFalse(plan["cumulative"]["affectedProjectsKnown"])
+        self.assertTrue(plan["incremental"]["validation"]["conservative"])
+        self.assertTrue(plan["cumulative"]["validation"]["conservative"])
+        self.assertTrue(plan["incremental"]["e2e"]["web"]["applicable"])
+        self.assertTrue(plan["incremental"]["e2e"]["bff"]["applicable"])
+        self.assertTrue(plan["cumulative"]["hasDotnetTasks"])
+        self.assertIn("incompatible-nx-api", plan["evaluation"]["error"])
+        outputs = output_map(plan)
+        self.assertEqual(outputs["plan_status"], "conservative")
+        self.assertEqual(outputs["incremental_affected_projects_known"], "false")
+        self.assertEqual(outputs["cumulative_affected_projects_known"], "false")
+        self.assertEqual(outputs["has_web_e2e"], "true")
+        self.assertEqual(outputs["has_bff_e2e"], "true")
+
+    def test_evaluator_malformed_query_result_fails_closed_per_scope(self):
+        evaluator = FakeEvaluator(malformed_task_for="cumulative.plan")
+        plan = candidate_plan.build_candidate_plan(
+            event_name="pull_request",
+            base_sha=BASE,
+            head_sha=HEAD,
+            ref="refs/pull/413/merge",
+            timeout=30,
+            root=Path("/tmp"),
+            resolved_scope={
+                "mode": "affected",
+                "reason": "pr-cumulative",
+                "head": HEAD,
+                "incremental_base": INCREMENTAL,
+                "cumulative_base": CUMULATIVE,
+                "incremental_reason": "pr-incremental",
+                "cumulative_reason": "pr-cumulative",
+            },
+            engine="evaluator",
+            evaluator=evaluator,
+        )
+        self.assertEqual(plan["planStatus"], "conservative")
+        self.assertEqual(plan["incremental"]["status"], "planned")
+        self.assertEqual(plan["cumulative"]["status"], "conservative")
+        self.assertEqual(plan["cumulative"]["validation"]["status"], "conservative")
+        self.assertIn("malformed-evaluator-response", plan["cumulative"]["validation"]["diagnostic"])
 
     def test_cli_writes_plan_and_emits_github_outputs(self):
         runner = FakePlanNx(affected_projects=["ci-cli"])
