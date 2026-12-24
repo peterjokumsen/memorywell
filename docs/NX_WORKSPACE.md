@@ -187,6 +187,13 @@ default 4 selected from the calibrated local cold-run series (see `CI_BENCHMARKS
 `ci nx-validate` and `.github/actions/nx-affected` after positive-integer
 validation. Local benchmark harness:
 `./tools/shims/ci benchmark-parallel` (see [`CI_BENCHMARKS.md`](CI_BENCHMARKS.md)).
+The real-Nx fresh-runner regression test
+(`tools/ci-cli/tests/test_nx_cache.py`) strips inherited
+`NX_SKIP_NX_CACHE`/`NX_DISABLE_NX_CACHE` before nested Nx invocations because
+an outer fresh-validation run exports `NX_SKIP_NX_CACHE=true` to child tasks;
+it asserts cold and outputs-only misses, deterministic
+`ci-nx-cache-v6.db*` naming, the `cache_outputs` index row and an indexed
+`local-cache-hit` with the same task hash.
 The legacy standalone Bicep compile/format steps and the `actions/cache`
 `build/bicep` cache were removed after equivalent validation and cache behavior
 was verified; `bicep-format` stays skipped in the CI pre-commit step because
