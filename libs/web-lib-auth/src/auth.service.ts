@@ -53,48 +53,79 @@ function parseString(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
+function parseSessionStatus(value: unknown): SessionStatus | null {
+  if (value === 'ready' || value === 'setup_required' || value === 'unassigned') {
+    return value;
+  }
+  return null;
+}
+
+function parseDisplayName(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && value.trim().length > 0) return value;
+  return fallback;
+}
+
+function parseSessionUser(value: unknown): SessionUser | null {
+  if (!isRecord(value)) return null;
+  const userId = parseString(value['userId']);
+  const identityProvider = parseString(value['identityProvider']);
+  if (!userId || !identityProvider) return null;
+  return {
+    userId,
+    displayName: parseDisplayName(value['displayName'], userId),
+    identityProvider,
+  };
+}
+
+function parseMembership(value: unknown): SessionMembership | null {
+  if (!isRecord(value)) return null;
+  const householdId = parseString(value['householdId']);
+  const contributorId = parseString(value['contributorId']);
+  const role = parseSessionRole(value['role']);
+  if (!householdId || !contributorId || !role) return null;
+  return { householdId, contributorId, role };
+}
+
+function parseMemberships(value: unknown): SessionMembership[] | null {
+  if (!Array.isArray(value)) return null;
+  const memberships: SessionMembership[] = [];
+  for (const candidate of value) {
+    const membership = parseMembership(candidate);
+    if (!membership) return null;
+    memberships.push(membership);
+  }
+  return memberships;
+}
+
+function isConsistentSession(
+  status: SessionStatus,
+  memberships: SessionMembership[],
+  canInitializeHousehold: boolean,
+): boolean {
+  const hasMemberships = memberships.length > 0;
+  if (status === 'ready') return hasMemberships && !canInitializeHousehold;
+  if (status === 'setup_required') return !hasMemberships && canInitializeHousehold;
+  return !hasMemberships && !canInitializeHousehold;
+}
+
 /**
  * Validates the BFF GET /api/session payload. Malformed or inconsistent
  * responses fail closed so the UI never infers authorization from partial data.
  */
 export function parseSessionResponse(raw: unknown): SessionResponse | null {
   if (!isRecord(raw)) return null;
-  const status = raw['status'];
-  if (status !== 'ready' && status !== 'setup_required' && status !== 'unassigned') {
-    return null;
-  }
-  const user = raw['user'];
-  if (!isRecord(user)) return null;
-  const userId = parseString(user['userId']);
-  const identityProvider = parseString(user['identityProvider']);
-  if (!userId || !identityProvider) return null;
-  const displayName =
-    typeof user['displayName'] === 'string' && user['displayName'].trim().length > 0
-      ? user['displayName']
-      : userId;
+  const status = parseSessionStatus(raw['status']);
+  if (!status) return null;
+  const user = parseSessionUser(raw['user']);
+  if (!user) return null;
   const canInitializeHousehold = raw['canInitializeHousehold'];
   if (typeof canInitializeHousehold !== 'boolean') return null;
-  const rawMemberships = raw['memberships'];
-  if (!Array.isArray(rawMemberships)) return null;
-
-  const memberships: SessionMembership[] = [];
-  for (const candidate of rawMemberships) {
-    if (!isRecord(candidate)) return null;
-    const householdId = parseString(candidate['householdId']);
-    const contributorId = parseString(candidate['contributorId']);
-    const role = parseSessionRole(candidate['role']);
-    if (!householdId || !contributorId || !role) return null;
-    memberships.push({ householdId, contributorId, role });
-  }
-
-  if (status === 'ready' && memberships.length === 0) return null;
-  if (status !== 'ready' && memberships.length > 0) return null;
-  if (canInitializeHousehold !== (status === 'setup_required')) return null;
-  if (status === 'setup_required' && memberships.length > 0) return null;
-
+  const memberships = parseMemberships(raw['memberships']);
+  if (!memberships) return null;
+  if (!isConsistentSession(status, memberships, canInitializeHousehold)) return null;
   return {
     status,
-    user: { userId, displayName, identityProvider },
+    user,
     memberships,
     canInitializeHousehold,
   };
@@ -177,7 +208,6 @@ export class AuthService {
 
   signOut(): void {
     this.applySignedOut();
-    this._state.set('signed_out');
   }
 
   private applySignedOut(): void {

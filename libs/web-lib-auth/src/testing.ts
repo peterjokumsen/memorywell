@@ -13,29 +13,33 @@ export interface TestSessionOptions {
   canInitializeHousehold?: boolean;
 }
 
+function resolveSessionStatus(options: TestSessionOptions): SessionStatus {
+  if (options.status) return options.status;
+  if (options.role === null) return 'unassigned';
+  if (options.memberships && options.memberships.length > 0) return 'ready';
+  if (options.role) return 'ready';
+  return 'unassigned';
+}
+
+function resolveMemberships(
+  options: TestSessionOptions,
+  status: SessionStatus,
+): SessionMembership[] {
+  if (options.memberships) return options.memberships;
+  if (status !== 'ready') return [];
+  return [
+    {
+      householdId: options.householdId ?? 'h1',
+      contributorId: options.contributorId ?? 'contributor-1',
+      role: options.role ?? 'Owner',
+    },
+  ];
+}
+
 /** Builds a validated BFF /api/session payload for unit tests. */
 export function createSessionResponse(options: TestSessionOptions = {}): SessionResponse {
   const userId = options.userId ?? 'test-user-1';
-  const status: SessionStatus =
-    options.status ??
-    (options.role === null
-      ? 'unassigned'
-      : options.memberships && options.memberships.length > 0
-        ? 'ready'
-        : options.role
-          ? 'ready'
-          : 'unassigned');
-  const memberships =
-    options.memberships ??
-    (status === 'ready'
-      ? [
-          {
-            householdId: options.householdId ?? 'h1',
-            contributorId: options.contributorId ?? 'contributor-1',
-            role: options.role ?? 'Owner',
-          },
-        ]
-      : []);
+  const status = resolveSessionStatus(options);
   return {
     status,
     user: {
@@ -43,7 +47,7 @@ export function createSessionResponse(options: TestSessionOptions = {}): Session
       displayName: options.displayName ?? userId,
       identityProvider: options.identityProvider ?? 'aad',
     },
-    memberships,
+    memberships: resolveMemberships(options, status),
     canInitializeHousehold: options.canInitializeHousehold ?? status === 'setup_required',
   };
 }
