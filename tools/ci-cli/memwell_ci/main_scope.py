@@ -58,7 +58,7 @@ def _get_json(url: str, token: str, timeout: int) -> dict[str, Any]:
         raise MainValidationEvidenceError(
             f"GitHub Actions runs API returned HTTP {error.code}."
         ) from error
-    except (urllib.error.URLError, OSError, json.JSONDecodeError) as error:
+    except (OSError, json.JSONDecodeError) as error:
         raise MainValidationEvidenceError(
             f"GitHub Actions runs API was unavailable: {error}"
         ) from error
