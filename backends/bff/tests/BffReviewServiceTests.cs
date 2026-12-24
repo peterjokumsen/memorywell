@@ -11,19 +11,30 @@ public sealed class BffReviewServiceTests
     private const string ContributorId = "contrib-1";
     private const string ChronicleId = "c1";
 
-    private static AuthenticatedPrincipal Owner(string? householdId = HouseholdId) =>
-        new(
-            "owner-1",
-            "Nana",
-            new HashSet<MemoryWellRole> { MemoryWellRole.Owner },
-            householdId is null ? new HashSet<string>() : new HashSet<string> { householdId },
-            new HashSet<string>());
+    private static AuthenticatedPrincipal Owner(string userId = "owner-1") =>
+        BffTestHelpers.Principal(userId);
 
     private static async Task SeedAsync(
         InMemoryBffCosmosStore store,
         JObject? contributor = null,
         JObject? flag = null)
     {
+        await BffTestHelpers.SeedMembershipAsync(
+            store,
+            HouseholdId,
+            "owner-1",
+            "Owner",
+            "owner-membership-1");
+        await BffTestHelpers.SeedMembershipAsync(
+            store,
+            HouseholdId,
+            "user-2",
+            "Full Contributor",
+            "user-2-membership");
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject { ["id"] = ChronicleId, ["householdId"] = HouseholdId, ["name"] = "Mila" },
+            CancellationToken.None);
         await store.UpsertAsync(
             "contributors",
             contributor ?? new JObject
@@ -133,13 +144,8 @@ public sealed class BffReviewServiceTests
     {
         var store = new InMemoryBffCosmosStore();
         await SeedAsync(store);
-        var contributor = new AuthenticatedPrincipal(
-            "user-2",
-            "Contributor",
-            new HashSet<MemoryWellRole> { MemoryWellRole.FullContributor },
-            new HashSet<string>(),
-            new HashSet<string>());
-        var otherOwner = Owner("h2");
+        var contributor = BffTestHelpers.Principal("user-2", "Contributor");
+        var otherOwner = Owner("other-owner");
 
         var nonOwner = await Service(store).ApplyAliasAsync(contributor, FlagId, CancellationToken.None);
         var wrongHousehold = await Service(store).ApplyAliasAsync(otherOwner, FlagId, CancellationToken.None);
@@ -221,7 +227,7 @@ public sealed class BffReviewServiceTests
             },
             CancellationToken.None);
         var missingHousehold = await service.ApplyAliasAsync(
-            Owner(null),
+            Owner(),
             "missing-household",
             CancellationToken.None);
 
@@ -237,7 +243,7 @@ public sealed class BffReviewServiceTests
             },
             CancellationToken.None);
         var missingHouseholdAndChronicle = await service.ApplyAliasAsync(
-            Owner(null),
+            Owner(),
             "missing-household-and-chronicle",
             CancellationToken.None);
 
@@ -247,8 +253,8 @@ public sealed class BffReviewServiceTests
         Assert.Equal(400, malformed.StatusCode);
         Assert.Equal(400, missingChronicle.StatusCode);
         Assert.Equal(400, missingRequested.StatusCode);
-        Assert.Equal(400, missingHousehold.StatusCode);
-        Assert.Equal(400, missingHouseholdAndChronicle.StatusCode);
+        Assert.Equal(403, missingHousehold.StatusCode);
+        Assert.Equal(403, missingHouseholdAndChronicle.StatusCode);
     }
 
     [Fact]

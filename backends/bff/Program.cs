@@ -24,6 +24,8 @@ var host = new HostBuilder()
                 "Development",
                 StringComparison.OrdinalIgnoreCase)));
         services.AddSingleton<BffAuthorizationService>();
+        services.AddSingleton<BffInstanceOwnerService>();
+        services.AddSingleton<BffSessionService>();
         services.AddSingleton<BffReviewService>();
         services.AddMemoryWellCore(
             context.Configuration,

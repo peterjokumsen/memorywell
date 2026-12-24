@@ -83,12 +83,7 @@ public sealed class InviteClaimServiceTests
     }
 
     private static AuthenticatedPrincipal Claimer() =>
-        new(
-            "user-invitee",
-            "invitee@example.com",
-            new HashSet<MemoryWellRole>(),
-            new HashSet<string>(),
-            new HashSet<string>());
+        new("user-invitee", "invitee@example.com", "aad");
 
     private static JObject Invite(
         string token = Token,

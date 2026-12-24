@@ -426,6 +426,7 @@ public sealed class InviteClaimService(
             : (JObject)existing.DeepClone();
 
         contributor["userId"] = context.Principal.UserId;
+        contributor["identityProvider"] = context.Principal.IdentityProvider;
         if (string.IsNullOrWhiteSpace(ReadString(contributor, "name")))
             contributor["name"] = string.IsNullOrWhiteSpace(context.Principal.UserDetails)
                 ? context.Principal.UserId
@@ -725,17 +726,15 @@ public sealed class InviteClaimService(
 
     private static bool MatchesPrincipal(AuthenticatedPrincipal principal, JObject contributor)
     {
-        var values = new[]
+        var userId = contributor["userId"]?.Value<string>();
+        if (string.IsNullOrWhiteSpace(userId)
+            || !userId.Equals(principal.UserId, StringComparison.Ordinal))
         {
-            contributor["userId"]?.Value<string>(),
-            contributor["contact"]?.Value<string>(),
-            contributor["email"]?.Value<string>(),
-            contributor[IdField]?.Value<string>(),
-        };
-        return values.Any(value =>
-            !string.IsNullOrWhiteSpace(value)
-            && (value.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
-                || value.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase)));
+            return false;
+        }
+        var provider = contributor["identityProvider"]?.Value<string>();
+        return string.IsNullOrWhiteSpace(provider)
+            || provider.Equals(principal.IdentityProvider, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsDeleted(JObject document) =>

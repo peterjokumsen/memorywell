@@ -12,6 +12,7 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["households"] = "/id",
+            ["instance"] = "/id",
             ["chronicles"] = "/householdId",
             ["contributors"] = "/householdId",
             ["invites"] = "/householdId",
@@ -116,12 +117,52 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         CancellationToken cancellationToken)
     {
         var container = await GetContainerAsync(entity, cancellationToken);
-        var keyField = BffEntities.Get(entity).PartitionKeyField;
+        var keyField = PartitionKeyPaths.TryGetValue(entity, out var partitionPath)
+            ? partitionPath.TrimStart('/')
+            : BffEntities.Get(entity).PartitionKeyField;
         var keyValue = keyField == "id" ? document["id"]?.Value<string>() : document[keyField]?.Value<string>();
         await container.UpsertItemAsync(
             document,
             new PartitionKey(keyValue),
             cancellationToken: cancellationToken);
+    }
+
+    public async Task<bool> TryReplaceIfFieldEqualsAsync(
+        string entity,
+        JObject document,
+        string field,
+        string expectedValue,
+        string? partitionKey,
+        CancellationToken cancellationToken)
+    {
+        var container = await GetContainerAsync(entity, cancellationToken);
+        var id = document["id"]?.Value<string>();
+        if (string.IsNullOrWhiteSpace(id))
+            throw new ArgumentException("Document id is required.", nameof(document));
+        var key = new PartitionKey(partitionKey ?? id);
+        try
+        {
+            var current = await container.ReadItemAsync<JObject>(
+                id,
+                key,
+                cancellationToken: cancellationToken);
+            if (!string.Equals(current.Resource[field]?.Value<string>(), expectedValue, StringComparison.Ordinal))
+                return false;
+            await container.ReplaceItemAsync(
+                document,
+                id,
+                key,
+                new ItemRequestOptions { IfMatchEtag = current.ETag },
+                cancellationToken);
+            return true;
+        }
+        catch (CosmosException exception) when (
+            exception.StatusCode is System.Net.HttpStatusCode.NotFound
+                or System.Net.HttpStatusCode.PreconditionFailed
+                or System.Net.HttpStatusCode.Conflict)
+        {
+            return false;
+        }
     }
 
     public async Task DeleteAsync(

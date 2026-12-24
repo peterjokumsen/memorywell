@@ -6,21 +6,19 @@ namespace MemoryWell.Core.Tests;
 
 public sealed class PrincipalParserTests
 {
-    private static readonly string[] AuthenticatedOwnerRoles = ["authenticated", "Owner"];
-    private static readonly string[] OwnerRole = ["Owner"];
-    private static readonly string[] HouseholdScopeIds = ["h1", "h2"];
-    private static readonly string[] ChronicleScopeIds = ["c1", "c2"];
-    private static readonly object[] MixedRoleValues = ["authenticated", "Observer", 42];
+    private static readonly string[] LegacyRoles = ["authenticated", "Owner"];
+    private static readonly string[] HouseholdScopes = ["h1", "h2"];
+    private static readonly string[] ChronicleScopes = ["c1", "c2"];
 
     [Fact]
-    public void ParsesStaticWebAppClientPrincipal()
+    public void ParsesStaticWebAppIdentityAndIgnoresLegacyRoles()
     {
         var encoded = Encode(new
         {
             identityProvider = "aad",
             userId = "user-1",
             userDetails = "alice@example.com",
-            userRoles = AuthenticatedOwnerRoles,
+            userRoles = LegacyRoles,
         });
 
         var principal = PrincipalParser.ParseEncoded(encoded);
@@ -28,11 +26,12 @@ public sealed class PrincipalParserTests
         Assert.NotNull(principal);
         Assert.Equal("user-1", principal!.UserId);
         Assert.Equal("alice@example.com", principal.UserDetails);
-        Assert.Equal(MemoryWellRole.Owner, principal.PrimaryRole);
+        Assert.Equal("aad", principal.IdentityProvider);
+        Assert.DoesNotContain("Owner", principal.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void ParsesEasyAuthClaimsAndScopeClaims()
+    public void ParsesEasyAuthIdentityClaimsAndIgnoresRoleAndScopeClaims()
     {
         var encoded = Encode(new
         {
@@ -41,7 +40,7 @@ public sealed class PrincipalParserTests
             {
                 new { typ = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier", val = "user-2" },
                 new { typ = "name", val = "Bob" },
-                new { typ = "roles", val = "Full Contributor" },
+                new { typ = "roles", val = "Owner" },
                 new { typ = "householdId", val = "h1,h2" },
                 new { typ = "chronicleId", val = "[\"c1\"]" },
             },
@@ -51,24 +50,23 @@ public sealed class PrincipalParserTests
 
         Assert.NotNull(principal);
         Assert.Equal("user-2", principal!.UserId);
-        Assert.True(principal.HasRole(MemoryWellRole.FullContributor));
-        Assert.Contains("h1", principal.HouseholdIds);
-        Assert.Contains("h2", principal.HouseholdIds);
-        Assert.Contains("c1", principal.ChronicleIds);
-        Assert.True(principal.CanContribute);
-        Assert.False(principal.IsOwner);
+        Assert.Equal("Bob", principal.UserDetails);
+        Assert.Equal("aad", principal.IdentityProvider);
+        Assert.Equal(
+            ["IdentityProvider", "RawPrincipalHeader", "UserDetails", "UserId"],
+            typeof(AuthenticatedPrincipal).GetProperties().Select(property => property.Name).Order());
     }
 
     [Fact]
-    public void ParsesFlatScopeArraysAndHeaderDictionary()
+    public void ParsesFlatScopesAreIgnoredAndHeaderDictionaryWorks()
     {
         var encoded = Encode(new
         {
             userId = "user-4",
             userDetails = "Dana",
-            userRoles = MixedRoleValues,
-            households = HouseholdScopeIds,
-            chronicleIds = ChronicleScopeIds,
+            userRoles = LegacyRoles,
+            households = HouseholdScopes,
+            chronicleIds = ChronicleScopes,
         });
 
         var principal = PrincipalParser.ParseFromHeaderDictionary(
@@ -76,12 +74,12 @@ public sealed class PrincipalParserTests
 
         Assert.NotNull(principal);
         Assert.Equal("user-4", principal!.UserId);
-        Assert.Equal(new HashSet<string> { "h1", "h2" }, principal.HouseholdIds);
-        Assert.Equal(new HashSet<string> { "c1", "c2" }, principal.ChronicleIds);
+        Assert.Equal("Dana", principal.UserDetails);
+        Assert.Equal("aad", principal.IdentityProvider);
     }
 
     [Fact]
-    public void ParsesNameClaimsMalformedScopeJsonAndFlatStringScopes()
+    public void ParsesNameClaimsWithoutTrustingLegacyScopeJson()
     {
         var encoded = Encode(new
         {
@@ -101,10 +99,6 @@ public sealed class PrincipalParserTests
         Assert.NotNull(principal);
         Assert.Equal("user-5", principal!.UserId);
         Assert.Equal("Erin", principal.UserDetails);
-        Assert.Contains("c1", principal.ChronicleIds);
-        Assert.Contains("c2", principal.ChronicleIds);
-        Assert.Empty(principal.HouseholdIds);
-        Assert.True(principal.IsOwner);
     }
 
     [Fact]
@@ -119,28 +113,26 @@ public sealed class PrincipalParserTests
         {
             userId = "user\nforged",
             userDetails = "Alice",
-            userRoles = OwnerRole,
+            userRoles = LegacyRoles,
         })));
     }
 
     [Fact]
-    public void SerializesRoundTrippablePrincipalHeader()
+    public void SerializesRoundTrippableIdentityOnlyHeader()
     {
-        var principal = new AuthenticatedPrincipal(
-            "user-3",
-            "Carol",
-            new HashSet<MemoryWellRole> { MemoryWellRole.FullContributor },
-            new HashSet<string> { "h1" },
-            new HashSet<string> { "c1" });
+        var principal = new AuthenticatedPrincipal("user-3", "Carol", "github");
 
-        var parsed = PrincipalParser.ParseEncoded(PrincipalParser.Serialize(principal));
+        var serialized = PrincipalParser.Serialize(principal);
+        var parsed = PrincipalParser.ParseEncoded(serialized);
 
         Assert.NotNull(parsed);
         Assert.Equal(principal.UserId, parsed!.UserId);
         Assert.Equal(principal.UserDetails, parsed.UserDetails);
-        Assert.Equal(principal.Roles, parsed.Roles);
-        Assert.Equal(principal.HouseholdIds, parsed.HouseholdIds);
-        Assert.Equal(principal.ChronicleIds, parsed.ChronicleIds);
+        Assert.Equal(principal.IdentityProvider, parsed.IdentityProvider);
+        var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(serialized));
+        Assert.DoesNotContain("role", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("household", decoded, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("chronicle", decoded, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

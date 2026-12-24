@@ -17,14 +17,22 @@ public sealed record BffAccessDecision(
 }
 
 /// <summary>
-/// Server-side authorization for BFF CRUD. Roles come from the verified
-/// principal claims and, when present, the household contributor membership
-/// document, so a client cannot grant itself owner access by changing a query
-/// parameter or payload field.
+/// Server-side authorization for BFF CRUD. Domain roles come exclusively from
+/// active Cosmos contributor memberships matched to the verified principal
+/// userId (and recorded identity provider); role or scope claims from the edge
+/// principal are never consulted. The backend resolves the target household
+/// from the query or document and fails closed when scope or membership is
+/// missing or ambiguous.
 /// </summary>
 public sealed class BffAuthorizationService(IBffCosmosStore store)
 {
+    private const string ContributorsEntity = "contributors";
     private const string ChroniclesEntity = "chronicles";
+    private const string HouseholdsEntity = "households";
+    private const string HouseholdIdField = "householdId";
+    private const string ChronicleIdField = "chronicleId";
+    private const string UserIdField = "userId";
+    private const string IdentityProviderField = "identityProvider";
 
     public async Task<BffAccessDecision> AuthorizeAsync(
         AuthenticatedPrincipal? principal,
@@ -38,37 +46,27 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         if (principal is null)
             return BffAccessDecision.Unauthorized();
 
-        var read = method == "GET";
-        var targetHouseholdId = await ResolveHouseholdIdAsync(entity, householdId, document, cancellationToken);
-        if (principal.HouseholdIds.Count > 0
-            && (targetHouseholdId is null || !principal.HouseholdIds.Contains(targetHouseholdId)))
-        {
+        var (targetHouseholdId, validScope) = await ResolveTargetHouseholdAsync(
+            entity,
+            householdId,
+            document,
+            chronicleId,
+            cancellationToken);
+        if (!validScope || string.IsNullOrWhiteSpace(targetHouseholdId))
             return BffAccessDecision.Forbidden();
-        }
-        if (!IsChronicleScopeAllowed(principal, entity, document, chronicleId))
-            return BffAccessDecision.Forbidden();
+
         var membership = await FindMembershipAsync(principal, targetHouseholdId, cancellationToken);
-
-        MemoryWellRole? role;
-        if (membership is not null)
-        {
-            role = MemoryWellRoleExtensions.Parse(membership["role"]?.Value<string>());
-        }
-        else
-        {
-            role = principal.PrimaryRole;
-        }
-
-        if (role is null)
+        if (membership is null)
             return BffAccessDecision.Forbidden();
 
-        if (!IsOperationAllowed(entity, read, role.Value))
+        var role = membership.Role;
+        var read = method == "GET";
+        if (!IsOperationAllowed(entity, read, role))
             return BffAccessDecision.Forbidden();
 
         if (entity == "memories"
             && !await IsMemoryOperationAllowedAsync(
-                principal,
-                role.Value,
+                role,
                 read,
                 targetHouseholdId,
                 membership,
@@ -81,40 +79,134 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         return BffAccessDecision.Allow(role);
     }
 
-    private static readonly HashSet<string> ChronicleScopedEntities = new(StringComparer.Ordinal)
-    {
-        ChroniclesEntity,
-        "prompts",
-        "memories",
-        "transcripts",
-        "flags",
-        "aliasHistory",
-    };
-
-    private static bool IsChronicleScopeAllowed(
-        AuthenticatedPrincipal principal,
+    public async Task<bool> CanReadDocumentAsync(
+        AuthenticatedPrincipal? principal,
         string entity,
-        JObject? document,
-        string? scopedChronicleId)
+        JObject document,
+        CancellationToken cancellationToken)
     {
-        if (principal.ChronicleIds.Count == 0)
-            return true;
-        var chronicleId = scopedChronicleId;
+        var decision = await AuthorizeAsync(principal, entity, "GET", null, document, cancellationToken);
+        return decision.Allowed;
+    }
+
+    public async Task<IReadOnlyList<BffMembership>> ResolveMembershipsAsync(
+        AuthenticatedPrincipal principal,
+        CancellationToken cancellationToken)
+    {
+        var contributors = await store.ListAsync(
+            ContributorsEntity,
+            new Dictionary<string, string> { [UserIdField] = principal.UserId },
+            cancellationToken);
+        var matches = contributors
+            .Where(contributor => IsActiveContributor(principal, contributor))
+            .Select(contributor => TryBuildMembership(contributor))
+            .Where(membership => membership is not null)
+            .Select(membership => membership!)
+            .GroupBy(membership => membership.HouseholdId, StringComparer.Ordinal);
+        var resolved = new List<BffMembership>();
+        foreach (var group in matches)
+        {
+            var unique = group.DistinctBy(membership => membership.ContributorId).ToArray();
+            if (unique.Length == 1)
+                resolved.Add(unique[0]);
+        }
+        return resolved.OrderBy(membership => membership.HouseholdId, StringComparer.Ordinal).ToArray();
+    }
+
+    public async Task<BffMembership?> FindMembershipAsync(
+        AuthenticatedPrincipal principal,
+        string? householdId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(householdId))
+            return null;
+
+        var contributors = await store.ListAsync(
+            ContributorsEntity,
+            new Dictionary<string, string> { [HouseholdIdField] = householdId },
+            cancellationToken);
+        var matches = contributors
+            .Where(contributor => IsActiveContributor(principal, contributor))
+            .Select(TryBuildMembership)
+            .Where(membership => membership is not null)
+            .Select(membership => membership!)
+            .DistinctBy(membership => membership.ContributorId)
+            .ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
+    public async Task<string?> ResolveHouseholdIdForQueryAsync(
+        string? householdId,
+        string? chronicleId,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(householdId))
+            return householdId;
         if (string.IsNullOrWhiteSpace(chronicleId))
-            chronicleId = document?["chronicleId"]?.Value<string>();
-        if (entity == ChroniclesEntity && string.IsNullOrWhiteSpace(chronicleId))
-            chronicleId = document?["id"]?.Value<string>();
-        if (string.IsNullOrWhiteSpace(chronicleId))
-            return !ChronicleScopedEntities.Contains(entity);
-        return principal.ChronicleIds.Contains(chronicleId);
+            return null;
+        var chronicle = await store.FindAsync(ChroniclesEntity, chronicleId, null, cancellationToken);
+        return chronicle?[HouseholdIdField]?.Value<string>();
+    }
+
+    private async Task<(string? HouseholdId, bool Valid)> ResolveTargetHouseholdAsync(
+        string entity,
+        string? householdId,
+        JObject? document,
+        string? chronicleId,
+        CancellationToken cancellationToken)
+    {
+        var resolvedChronicleId = !string.IsNullOrWhiteSpace(chronicleId)
+            ? chronicleId
+            : document?[ChronicleIdField]?.Value<string>();
+        var resolvedHouseholdId = !string.IsNullOrWhiteSpace(householdId)
+            ? householdId
+            : document?[HouseholdIdField]?.Value<string>();
+        if (entity == HouseholdsEntity && string.IsNullOrWhiteSpace(resolvedHouseholdId))
+            resolvedHouseholdId = document?["id"]?.Value<string>();
+
+        if (string.IsNullOrWhiteSpace(resolvedChronicleId))
+            return (resolvedHouseholdId, true);
+
+        var chronicle = await store.FindAsync(
+            ChroniclesEntity,
+            resolvedChronicleId,
+            null,
+            cancellationToken);
+        if (chronicle is null || IsDeleted(chronicle))
+            return (null, false);
+        var chronicleHouseholdId = chronicle[HouseholdIdField]?.Value<string>();
+        if (string.IsNullOrWhiteSpace(chronicleHouseholdId))
+            return (null, false);
+        if (string.IsNullOrWhiteSpace(resolvedHouseholdId))
+            return (chronicleHouseholdId, true);
+        return string.Equals(resolvedHouseholdId, chronicleHouseholdId, StringComparison.Ordinal)
+            ? (resolvedHouseholdId, true)
+            : (null, false);
+    }
+
+    private static bool IsOperationAllowed(string entity, bool read, MemoryWellRole role)
+    {
+        if (entity == "flags")
+            return role == MemoryWellRole.Owner;
+
+        if (read)
+            return role is MemoryWellRole.Owner or MemoryWellRole.FullContributor or MemoryWellRole.Observer;
+
+        return entity switch
+        {
+            HouseholdsEntity or ChroniclesEntity or ContributorsEntity or "invites" =>
+                role == MemoryWellRole.Owner,
+            "memories" or "transcripts" or "prompts" or "aliasHistory" or "uploads" =>
+                role is MemoryWellRole.Owner or MemoryWellRole.FullContributor,
+            _ => false,
+        };
     }
 
     private async Task<bool> IsMemoryOperationAllowedAsync(
-        AuthenticatedPrincipal principal,
         MemoryWellRole role,
         bool read,
         string? targetHouseholdId,
-        JObject? membership,
+        BffMembership membership,
         JObject? document,
         CancellationToken cancellationToken)
     {
@@ -122,7 +214,7 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
             return true;
 
         var contributorId = document["contributorId"]?.Value<string>();
-        var isAuthor = IsPrincipalContributor(principal, contributorId, membership);
+        var isAuthor = IsPrincipalContributor(contributorId, membership);
         if (!read)
             return role != MemoryWellRole.FullContributor || isAuthor;
 
@@ -151,115 +243,62 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         return MemoryWellRoleExtensions.Parse(author["role"]?.Value<string>()) == MemoryWellRole.Owner;
     }
 
-    public async Task<bool> CanReadDocumentAsync(
-        AuthenticatedPrincipal? principal,
-        string entity,
-        JObject document,
-        CancellationToken cancellationToken)
-    {
-        var decision = await AuthorizeAsync(principal, entity, "GET", null, document, cancellationToken);
-        return decision.Allowed;
-    }
-
-    public async Task<JObject?> FindMembershipAsync(
-        AuthenticatedPrincipal principal,
-        string? householdId,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(householdId))
-            return null;
-
-        var contributors = await store.ListAsync(
-            "contributors",
-            new Dictionary<string, string> { ["householdId"] = householdId },
-            cancellationToken);
-        return contributors.FirstOrDefault(contributor => MatchesPrincipal(principal, contributor));
-    }
-
-    private async Task<string?> ResolveHouseholdIdAsync(
-        string entity,
-        string? householdId,
-        JObject? document,
-        CancellationToken cancellationToken)
-    {
-        if (!string.IsNullOrWhiteSpace(householdId))
-            return householdId;
-        if (document is null)
-            return null;
-
-        if (entity == "households")
-            return document["id"]?.Value<string>() ?? document["householdId"]?.Value<string>();
-
-        var docHousehold = document["householdId"]?.Value<string>();
-        if (!string.IsNullOrWhiteSpace(docHousehold))
-            return docHousehold;
-
-        var chronicleId = document["chronicleId"]?.Value<string>();
-        if (string.IsNullOrWhiteSpace(chronicleId))
-            return null;
-
-        var chronicle = await store.FindAsync(ChroniclesEntity, chronicleId, null, cancellationToken);
-        return chronicle?["householdId"]?.Value<string>();
-    }
-
-    private static bool IsOperationAllowed(string entity, bool read, MemoryWellRole role)
-    {
-        if (entity == "flags")
-            return role == MemoryWellRole.Owner;
-
-        if (read)
-            return role is MemoryWellRole.Owner or MemoryWellRole.FullContributor or MemoryWellRole.Observer;
-
-        return entity switch
-        {
-            "households" or ChroniclesEntity or "contributors" or "invites" => role == MemoryWellRole.Owner,
-            "memories" or "transcripts" or "prompts" or "aliasHistory" =>
-                role is MemoryWellRole.Owner or MemoryWellRole.FullContributor,
-            _ => false,
-        };
-    }
-
     private async Task<JObject?> FindContributorAsync(
         string householdId,
         string contributorId,
         CancellationToken cancellationToken)
     {
         var contributors = await store.ListAsync(
-            "contributors",
-            new Dictionary<string, string> { ["householdId"] = householdId },
+            ContributorsEntity,
+            new Dictionary<string, string> { [HouseholdIdField] = householdId },
             cancellationToken);
         return contributors.FirstOrDefault(candidate =>
-            contributorId.Equals(candidate["id"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
-            || contributorId.Equals(candidate["userId"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
-            || contributorId.Equals(candidate["contact"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
-            || contributorId.Equals(candidate["email"]?.Value<string>(), StringComparison.OrdinalIgnoreCase));
+            IsDeleted(candidate)
+                ? false
+                : contributorId.Equals(candidate["id"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
+                    || contributorId.Equals(candidate[UserIdField]?.Value<string>(), StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool MatchesPrincipal(AuthenticatedPrincipal principal, JObject contributor)
-    {
-        var values = new[]
-        {
-            contributor["userId"]?.Value<string>(),
-            contributor["contact"]?.Value<string>(),
-            contributor["email"]?.Value<string>(),
-            contributor["id"]?.Value<string>(),
-        };
-        return values.Any(value =>
-            !string.IsNullOrWhiteSpace(value)
-            && (value.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
-                || value.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase)));
-    }
-
-    private static bool IsPrincipalContributor(
-        AuthenticatedPrincipal principal,
-        string? contributorId,
-        JObject? membership)
+    private static bool IsPrincipalContributor(string? contributorId, BffMembership membership)
     {
         if (string.IsNullOrWhiteSpace(contributorId))
             return false;
-        return contributorId.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
-            || contributorId.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase)
-            || (membership?["id"]?.Value<string>()?.Equals(contributorId, StringComparison.OrdinalIgnoreCase) ?? false)
-            || (membership?["userId"]?.Value<string>()?.Equals(contributorId, StringComparison.OrdinalIgnoreCase) ?? false);
+        return contributorId.Equals(membership.ContributorId, StringComparison.OrdinalIgnoreCase)
+            || contributorId.Equals(membership.UserId, StringComparison.Ordinal);
     }
+
+    private static bool IsActiveContributor(AuthenticatedPrincipal principal, JObject contributor)
+    {
+        if (IsDeleted(contributor))
+            return false;
+        var userId = contributor[UserIdField]?.Value<string>();
+        if (string.IsNullOrWhiteSpace(userId)
+            || !userId.Equals(principal.UserId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var provider = contributor[IdentityProviderField]?.Value<string>();
+        return string.IsNullOrWhiteSpace(provider)
+            || provider.Equals(principal.IdentityProvider, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static BffMembership? TryBuildMembership(JObject contributor)
+    {
+        var householdId = contributor[HouseholdIdField]?.Value<string>();
+        var contributorId = contributor["id"]?.Value<string>();
+        var userId = contributor[UserIdField]?.Value<string>();
+        var role = MemoryWellRoleExtensions.Parse(contributor["role"]?.Value<string>());
+        if (string.IsNullOrWhiteSpace(householdId)
+            || string.IsNullOrWhiteSpace(contributorId)
+            || string.IsNullOrWhiteSpace(userId)
+            || role is null)
+        {
+            return null;
+        }
+        return new BffMembership(householdId, contributorId, userId, role.Value);
+    }
+
+    private static bool IsDeleted(JObject document) =>
+        document["isDeleted"]?.Value<bool>() == true
+        || !string.IsNullOrWhiteSpace(document["deletedAt"]?.Value<string>());
 }

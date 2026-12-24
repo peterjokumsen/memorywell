@@ -27,7 +27,6 @@ public static class MemoryVisibility
     {
         if (string.IsNullOrWhiteSpace(contributorId))
             return false;
-        return contributorId.Equals(principal.UserId, StringComparison.OrdinalIgnoreCase)
-            || contributorId.Equals(principal.UserDetails, StringComparison.OrdinalIgnoreCase);
+        return contributorId.Equals(principal.UserId, StringComparison.Ordinal);
     }
 }

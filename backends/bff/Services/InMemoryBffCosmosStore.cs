@@ -59,6 +59,33 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
         }
     }
 
+    public Task<bool> TryReplaceIfFieldEqualsAsync(
+        string entity,
+        JObject document,
+        string field,
+        string expectedValue,
+        string? partitionKey,
+        CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_items.TryGetValue(entity, out var items))
+                return Task.FromResult(false);
+            var id = document["id"]?.Value<string>();
+            var index = items.FindIndex(item => item["id"]?.Value<string>() == id);
+            if (index < 0
+                || !string.Equals(
+                    items[index][field]?.Value<string>(),
+                    expectedValue,
+                    StringComparison.Ordinal))
+            {
+                return Task.FromResult(false);
+            }
+            items[index] = (JObject)document.DeepClone();
+            return Task.FromResult(true);
+        }
+    }
+
     public Task DeleteAsync(
         string entity,
         string id,

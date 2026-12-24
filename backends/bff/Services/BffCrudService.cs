@@ -34,17 +34,20 @@ public sealed class BffCrudService
     private readonly IBffCosmosStore store;
     private readonly BffAuthorizationService authorization;
     private readonly IMemoryWriter? memoryWriter;
+    private readonly BffInstanceOwnerService owners;
 
     internal IBffCosmosStore Store => store;
 
     public BffCrudService(
         IBffCosmosStore store,
         BffAuthorizationService? authorization = null,
-        IMemoryWriter? memoryWriter = null)
+        IMemoryWriter? memoryWriter = null,
+        BffInstanceOwnerService? owners = null)
     {
         this.store = store;
         this.authorization = authorization ?? new BffAuthorizationService(store);
         this.memoryWriter = memoryWriter;
+        this.owners = owners ?? new BffInstanceOwnerService(store);
     }
 
     public async Task<BffResult> CollectionAsync(
@@ -63,16 +66,16 @@ public sealed class BffCrudService
             return BffResult.Text(401, "Unauthorized");
 
         var entity = BffEntities.Get(entityName);
-        var (authorizationHousehold, forbidden) = await ResolveCollectionHouseholdAsync(
-            principal,
-            query,
-            cancellationToken);
-        if (forbidden)
-            return BffResult.Text(403, "Forbidden");
-
         if (method == "GET")
-            return await GetCollectionAsync(principal, entity, query, authorizationHousehold, cancellationToken);
+            return await GetCollectionAsync(principal, entity, query, cancellationToken);
+        if (entityName == "households" && method == "POST")
+            return await CreateInitialHouseholdAsync(principal, body, cancellationToken);
 
+        var validation = ValidateRequiredFields(entity, body);
+        if (validation is not null)
+            return validation;
+
+        var authorizationHousehold = await ResolveCollectionHouseholdAsync(query, cancellationToken);
         var decision = await authorization.AuthorizeAsync(
             principal,
             entityName,
@@ -90,10 +93,6 @@ public sealed class BffCrudService
             return await CreateMemoryAsync(principal, body, decision.Role, memoryWriter, cancellationToken);
         }
 
-        var validation = ValidateRequiredFields(entity, body);
-        if (validation is not null)
-            return validation;
-
         if (entityName == InvitesEntity && method == "POST")
             return await CreateInviteAsync(principal, body, cancellationToken);
 
@@ -102,19 +101,131 @@ public sealed class BffCrudService
         return BffResult.Json(201, created.ToString());
     }
 
-    private async Task<(string? HouseholdId, bool Forbidden)> ResolveCollectionHouseholdAsync(
+    private async Task<BffResult> CreateInitialHouseholdAsync(
         AuthenticatedPrincipal principal,
+        JObject? body,
+        CancellationToken cancellationToken)
+    {
+        var householdEntity = BffEntities.Get("households");
+        var validation = ValidateRequiredFields(householdEntity, body);
+        if (validation is not null)
+            return validation;
+
+        var start = await owners.TryStartInitializationAsync(principal, cancellationToken);
+        if (!start.Started)
+            return BffResult.Text(start.StatusCode, start.Message);
+
+        var created = BuildCreatedDocument(householdEntity, body);
+        var householdId = created["id"]!.Value<string>()!;
+        var contributorId = Uuid5.Create($"contributor|{householdId}|{principal.UserId}").ToString();
+        var now = UtcNowString();
+        var contributor = new JObject
+        {
+            ["id"] = contributorId,
+            [HouseholdIdField] = householdId,
+            ["userId"] = principal.UserId,
+            ["identityProvider"] = principal.IdentityProvider,
+            ["name"] = string.IsNullOrWhiteSpace(principal.UserDetails)
+                ? principal.UserId
+                : principal.UserDetails,
+            ["role"] = MemoryWellRole.Owner.ToDisplayName(),
+            ["status"] = "active",
+            [CreatedAtField] = now,
+            ["updatedAt"] = now,
+        };
+
+        var householdWritten = false;
+        var contributorWritten = false;
+        try
+        {
+            await store.UpsertAsync("households", created, cancellationToken);
+            householdWritten = true;
+            await store.UpsertAsync("contributors", contributor, cancellationToken);
+            contributorWritten = true;
+            if (!await owners.CompleteInitializationAsync(householdId, contributorId, cancellationToken))
+                throw new InvalidOperationException("Owner initialization could not be completed");
+            return BffResult.Json(201, created.ToString());
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await RollbackInitialHouseholdAsync(householdId, householdWritten, contributorId, contributorWritten);
+            throw;
+        }
+        catch (Exception)
+        {
+            var rolledBack = await RollbackInitialHouseholdAsync(
+                householdId,
+                householdWritten,
+                contributorId,
+                contributorWritten);
+            return BffResult.Text(
+                500,
+                rolledBack
+                    ? "We could not create the initial household. No changes were kept."
+                    : "We could not create the initial household. Some changes may need operator repair.");
+        }
+    }
+
+    private async Task<bool> RollbackInitialHouseholdAsync(
+        string householdId,
+        bool householdWritten,
+        string contributorId,
+        bool contributorWritten)
+    {
+        var allRemoved = true;
+        if (contributorWritten)
+        {
+            allRemoved &= await RetryDeleteAsync(
+                "contributors",
+                contributorId,
+                householdId);
+        }
+        if (householdWritten)
+        {
+            allRemoved &= await RetryDeleteAsync(
+                "households",
+                householdId,
+                householdId);
+        }
+        if (allRemoved)
+            allRemoved = await owners.RollbackInitializationAsync(CancellationToken.None);
+        return allRemoved;
+    }
+
+    private async Task<bool> RetryDeleteAsync(
+        string entity,
+        string id,
+        string partitionKey)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                await store.DeleteAsync(entity, id, partitionKey, CancellationToken.None);
+                return true;
+            }
+            catch (Exception) when (attempt < 2)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(25 * (attempt + 1)));
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private async Task<string?> ResolveCollectionHouseholdAsync(
         IReadOnlyDictionary<string, string> query,
         CancellationToken cancellationToken)
     {
         query.TryGetValue(HouseholdIdField, out var householdId);
         query.TryGetValue(ChronicleIdField, out var chronicleId);
-        if (chronicleId is not null && !principal.CanAccessChronicle(chronicleId))
-            return (null, true);
-        if (!string.IsNullOrWhiteSpace(householdId) || string.IsNullOrWhiteSpace(chronicleId))
-            return (householdId, false);
-        var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
-        return (chronicle?[HouseholdIdField]?.Value<string>(), false);
+        return await authorization.ResolveHouseholdIdForQueryAsync(
+            householdId,
+            chronicleId,
+            cancellationToken);
     }
 
     private async Task<BffResult> CreateInviteAsync(
@@ -248,21 +359,28 @@ public sealed class BffCrudService
         AuthenticatedPrincipal principal,
         EntityDefinition entity,
         IReadOnlyDictionary<string, string> query,
-        string? householdId,
         CancellationToken cancellationToken)
     {
+        query.TryGetValue(HouseholdIdField, out var requestedHouseholdId);
         query.TryGetValue(ChronicleIdField, out var scopedChronicleId);
+        if (entity.Name == "households")
+            return await GetHouseholdsAsync(principal, query, requestedHouseholdId, cancellationToken);
+
         var decision = await authorization.AuthorizeAsync(
             principal,
             entity.Name,
             "GET",
-            householdId,
+            requestedHouseholdId,
             null,
             cancellationToken,
             scopedChronicleId);
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
+        var householdId = await authorization.ResolveHouseholdIdForQueryAsync(
+            requestedHouseholdId,
+            scopedChronicleId,
+            cancellationToken);
         var filters = FilterFields
             .Where(field => query.TryGetValue(field, out var value) && !string.IsNullOrEmpty(value))
             .ToDictionary(field => field, field => query[field]);
@@ -278,7 +396,7 @@ public sealed class BffCrudService
         if (!query.TryGetValue("includeDeleted", out var includeDeleted) || includeDeleted != "true")
             documents = documents.Where(document => !IsDeleted(document)).ToArray();
 
-        documents = await FilterVisibleAsync(principal, entity, documents, decision.Role, cancellationToken);
+        documents = await FilterVisibleAsync(principal, entity, documents, cancellationToken);
         if (entity.Name == MemoriesEntity)
         {
             var paged = ApplyMemoryPaging(documents, query);
@@ -289,6 +407,37 @@ public sealed class BffCrudService
         if (entity.Name == InvitesEntity)
             documents = documents.Select(SanitizeInviteDocument).ToArray();
         return BffResult.Json(200, JsonConvert.SerializeObject(documents));
+    }
+
+    private async Task<BffResult> GetHouseholdsAsync(
+        AuthenticatedPrincipal principal,
+        IReadOnlyDictionary<string, string> query,
+        string? requestedHouseholdId,
+        CancellationToken cancellationToken)
+    {
+        var memberships = await authorization.ResolveMembershipsAsync(principal, cancellationToken);
+        var permitted = memberships
+            .Select(membership => membership.HouseholdId)
+            .ToHashSet(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(requestedHouseholdId) && !permitted.Contains(requestedHouseholdId))
+            return BffResult.Text(403, "Forbidden");
+
+        var includeDeleted = query.TryGetValue("includeDeleted", out var includeDeletedValue)
+            && includeDeletedValue == "true";
+        var households = await store.ListAsync(
+            "households",
+            new Dictionary<string, string>(),
+            cancellationToken);
+        var visible = households
+            .Where(household =>
+            {
+                var id = household["id"]?.Value<string>() ?? "";
+                return permitted.Contains(id)
+                    && (string.IsNullOrWhiteSpace(requestedHouseholdId) || id == requestedHouseholdId)
+                    && (includeDeleted || !IsDeleted(household));
+            })
+            .ToArray();
+        return BffResult.Json(200, JsonConvert.SerializeObject(visible));
     }
 
     private async Task<IReadOnlyList<JObject>> ListHouseholdMemoriesAsync(
@@ -331,6 +480,14 @@ public sealed class BffCrudService
             cancellationToken);
         foreach (var item in direct)
         {
+            if (requestedChronicle is not null
+                && !string.Equals(
+                    item[ChronicleIdField]?.Value<string>(),
+                    requestedChronicle,
+                    StringComparison.Ordinal))
+            {
+                continue;
+            }
             var id = item["id"]?.Value<string>();
             if (!string.IsNullOrWhiteSpace(id))
                 documents[id] = item;
@@ -411,12 +568,8 @@ public sealed class BffCrudService
         AuthenticatedPrincipal principal,
         EntityDefinition entity,
         IReadOnlyList<JObject> documents,
-        MemoryWellRole? role,
         CancellationToken cancellationToken)
     {
-        if (entity.Name != MemoriesEntity && HasGlobalRead(principal, role))
-            return documents;
-
         var visible = new List<JObject>();
         foreach (var document in documents)
         {
@@ -426,11 +579,6 @@ public sealed class BffCrudService
 
         return visible;
     }
-
-    private static bool HasGlobalRead(AuthenticatedPrincipal principal, MemoryWellRole? role) =>
-        role == MemoryWellRole.Owner
-        && principal.HouseholdIds.Count == 0
-        && principal.ChronicleIds.Count == 0;
 
     private static BffResult? ValidateRequiredFields(EntityDefinition entity, JObject? body)
     {
@@ -593,13 +741,18 @@ public sealed class BffCrudService
         CancellationToken cancellationToken)
     {
         var document = await store.FindAsync(entityName, id, partitionKey, cancellationToken);
+        query.TryGetValue(HouseholdIdField, out var householdId);
+        query.TryGetValue(ChronicleIdField, out var chronicleId);
+        if (string.IsNullOrWhiteSpace(householdId) && entityName == "households")
+            householdId = id;
         var decision = await authorization.AuthorizeAsync(
             principal,
             entityName,
             "GET",
-            null,
+            householdId,
             document,
-            cancellationToken);
+            cancellationToken,
+            chronicleId);
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
         if (document is null || (IsDeleted(document) && !IncludeDeleted(query)))
