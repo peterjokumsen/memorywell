@@ -22,6 +22,8 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       BFF_USE_IN_MEMORY_STORE: '1',
+      BFF_E2E_INITIAL_OWNER_PROVIDER: 'aad',
+      BFF_E2E_INITIAL_OWNER_USER_ID: 'e2e-owner-1',
       CORS_ALLOWED_ORIGINS: 'https://family.example',
     },
   },

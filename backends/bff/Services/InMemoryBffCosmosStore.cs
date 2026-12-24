@@ -10,6 +10,11 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
     private readonly Lock _gate = new();
     private readonly Dictionary<string, List<JObject>> _items = new(StringComparer.Ordinal);
 
+    public InMemoryBffCosmosStore()
+    {
+        SeedOwnerFromEnvironment();
+    }
+
     public bool IsConfigured => true;
 
     public Task<IReadOnlyList<JObject>> ListAsync(
@@ -98,5 +103,24 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
                 items.RemoveAll(item => item["id"]?.Value<string>() == id);
             return Task.CompletedTask;
         }
+    }
+
+    private void SeedOwnerFromEnvironment()
+    {
+        var provider = Environment.GetEnvironmentVariable("BFF_E2E_INITIAL_OWNER_PROVIDER");
+        var userId = Environment.GetEnvironmentVariable("BFF_E2E_INITIAL_OWNER_USER_ID");
+        if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(userId))
+            return;
+        _items["instance"] =
+        [
+            new JObject
+            {
+                ["id"] = "owner",
+                ["identityProvider"] = provider.Trim().ToLowerInvariant(),
+                ["userId"] = userId.Trim(),
+                ["status"] = "pending",
+                ["schemaVersion"] = 1,
+            },
+        ];
     }
 }
