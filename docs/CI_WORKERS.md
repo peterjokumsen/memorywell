@@ -34,6 +34,12 @@ remain on GitHub Actions.
   `nx-cloud-read` token environment; protected `main` keeps the existing
   write token environment. No new credentials or plan upgrades are added.
 
+The mandatory `preflight` gate always runs with `NX_NO_CLOUD=true` and no
+Nx Cloud credentials, so contract validation and candidate planning never
+depend on Cloud availability or workers. E2E jobs skipped by verified
+not-applicable applicability or main CI event policy never allocate runners or
+start workers; nightly full E2E remains separate from worker distribution.
+
 ## Enabling, benchmarking and rollback
 
 Distribution is **off by default**. Enable only for controlled `workflow_dispatch`

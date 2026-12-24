@@ -23,6 +23,10 @@ DETAILS_CLOSE = "</details>"
 NEEDS_ATTENTION = "### Needs attention"
 
 JOB_NAME_PATTERNS = {
+    "preflight": (
+        "Validate Nx affected dependencies",
+        "Validate affected dependencies",
+    ),
     "validate": ("Validate workspace", "Validate Nx workspace"),
     "web-e2e": ("E2E (web)",),
     "bff-e2e": ("E2E (BFF)",),
@@ -31,6 +35,7 @@ JOB_NAME_PATTERNS = {
     "required": ("Required",),
 }
 JOB_LABELS = {
+    "preflight": "Validate Nx affected dependencies",
     "validate": "Validate Nx workspace",
     "web-e2e": "E2E (web)",
     "bff-e2e": "E2E (BFF)",
@@ -266,6 +271,7 @@ def _gate_attention(report: dict[str, Any], results: list[dict[str, Any]]) -> li
         str(item.get("job"))
         for item in results
         if item.get("result") != "success"
+        and item.get("status") not in {"not-applicable", "blocked"}
     ]
     if failed:
         shown = failed[:MAX_SUMMARY_DETAIL_ITEMS]
@@ -288,7 +294,10 @@ def _result_attention(
     items: list[str] = []
     omitted = 0
     for result in results:
-        if result.get("result") == "success":
+        if result.get("result") == "success" or result.get("status") in {
+            "not-applicable",
+            "blocked",
+        }:
             continue
         if len(items) >= MAX_ATTENTION_ITEMS:
             omitted += 1
@@ -476,6 +485,14 @@ def _render_context(report: dict[str, Any]) -> list[str]:
         f"- **No affected tasks:** {_bool_text(report.get('noAffected'))}",
         f"- **Workflow run:** {_link(f'{run_id} (attempt {attempt})', run_url)} · event {_code(run.get('event'))}",
     ]
+    plan = _dict(_dict(report.get("evidence")).get("plan"))
+    if plan:
+        e2e = _dict(plan.get("e2e"))
+        web = _dict(e2e.get("web"))
+        bff = _dict(e2e.get("bff"))
+        lines.append(
+            f"- **Candidate plan:** {_md(plan.get('status'))} · affected projects {_fmt_int(plan.get('affectedProjectCount'))} · Web E2E {_md(web.get('status'))} · BFF E2E {_md(bff.get('status'))}"
+        )
     timings = _dict(report.get("timings"))
     if timings.get("status") == "available":
         elapsed = _fmt_duration(timings.get("elapsedSeconds"))

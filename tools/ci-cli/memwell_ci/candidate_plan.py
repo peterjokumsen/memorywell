@@ -57,6 +57,31 @@ def _parse_scope_lines(lines: list[str]) -> dict[str, str]:
     return parsed
 
 
+SCOPE_KEYS = (
+    "mode",
+    "reason",
+    "base",
+    "head",
+    "incremental_base",
+    "cumulative_base",
+    "validation_mode",
+    "validation_reason",
+)
+
+
+def _normalize_resolved_scope(values: dict[str, str]) -> dict[str, str]:
+    resolved = {key: str(values.get(key, "") or "") for key in SCOPE_KEYS}
+    if not resolved["mode"]:
+        resolved["mode"] = "full"
+    if not resolved["validation_mode"]:
+        resolved["validation_mode"] = resolved["mode"]
+    if not resolved["reason"]:
+        resolved["reason"] = "unknown"
+    if not resolved["validation_reason"]:
+        resolved["validation_reason"] = resolved["reason"]
+    return resolved
+
+
 def resolve_candidate_scope(
     event_name: str,
     base_sha: str,
@@ -64,7 +89,10 @@ def resolve_candidate_scope(
     *,
     main_ref: str = scope.DEFAULT_MAIN_REF,
     non_pr_reason: str = DEFAULT_NON_PR_REASON,
+    resolved_scope: dict[str, str] | None = None,
 ) -> dict[str, str]:
+    if resolved_scope is not None:
+        return _normalize_resolved_scope(resolved_scope)
     resolved = _parse_scope_lines(
         scope.resolve_scope(event_name, base_sha, head_sha, main_ref)
     )
@@ -377,6 +405,7 @@ def build_candidate_plan(
     root: Path | None = None,
     env: dict[str, str] | None = None,
     runner: Runner = run_process,
+    resolved_scope: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     workspace = (root or Path.cwd()).resolve()
     command_env = nx_env(env)
@@ -386,6 +415,7 @@ def build_candidate_plan(
         head_sha,
         main_ref=main_ref,
         non_pr_reason=non_pr_reason,
+        resolved_scope=resolved_scope,
     )
     mode = scope_info["validation_mode"]
     base = scope_info["base"]
@@ -494,6 +524,8 @@ def job_output_lines(
         "scope_cumulative_base": scope_info["cumulativeBase"],
         "validation_mode": scope_info["validationMode"],
         "validation_reason": scope_info["validationReason"],
+        "event_name": plan["event"]["name"],
+        "event_ref": plan["event"]["ref"],
         "plan_status": plan["planStatus"],
         "plan_file": plan_file,
         "affected_projects_known": _bool(known),
@@ -526,6 +558,22 @@ def write_plan_file(path: Path, plan: dict[str, Any]) -> None:
     path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def _resolved_scope_from_args(args: argparse.Namespace) -> dict[str, str] | None:
+    values = {
+        "mode": args.scope_mode,
+        "reason": args.scope_reason,
+        "base": args.scope_base,
+        "head": args.scope_head,
+        "incremental_base": args.scope_incremental_base,
+        "cumulative_base": args.scope_cumulative_base,
+        "validation_mode": args.validation_mode,
+        "validation_reason": args.validation_reason,
+    }
+    if not any(values.values()):
+        return None
+    return values
+
+
 def _cmd_candidate_plan(args: argparse.Namespace) -> int:
     event_name = args.event_name or os.environ.get("GITHUB_EVENT_NAME", "")
     if not event_name:
@@ -533,6 +581,7 @@ def _cmd_candidate_plan(args: argparse.Namespace) -> int:
         return 2
     ref = args.ref or os.environ.get("GITHUB_REF", "")
     root = Path(args.root).expanduser() if args.root else None
+    resolved_scope = _resolved_scope_from_args(args)
     plan = build_candidate_plan(
         event_name=event_name,
         base_sha=args.base,
@@ -543,6 +592,7 @@ def _cmd_candidate_plan(args: argparse.Namespace) -> int:
         targets=args.targets,
         timeout=args.timeout,
         root=root,
+        resolved_scope=resolved_scope,
     )
     if args.plan_file:
         write_plan_file(Path(args.plan_file), plan)
@@ -569,6 +619,14 @@ def configure_parser(subparsers: Any) -> None:
     parser.add_argument("--base", default="", help="Candidate base SHA")
     parser.add_argument("--head", default="", help="Candidate head SHA")
     parser.add_argument("--ref", default="", help="GitHub ref for E2E event policy")
+    parser.add_argument("--scope-mode", default="", help="Pre-resolved scope mode")
+    parser.add_argument("--scope-reason", default="", help="Pre-resolved scope reason")
+    parser.add_argument("--scope-base", default="", help="Pre-resolved scope base SHA")
+    parser.add_argument("--scope-head", default="", help="Pre-resolved scope head SHA")
+    parser.add_argument("--scope-incremental-base", default="")
+    parser.add_argument("--scope-cumulative-base", default="")
+    parser.add_argument("--validation-mode", default="")
+    parser.add_argument("--validation-reason", default="")
     parser.add_argument("--main-ref", default=scope.DEFAULT_MAIN_REF)
     parser.add_argument("--non-pr-reason", default=DEFAULT_NON_PR_REASON)
     parser.add_argument("--targets", default=DEFAULT_TARGETS)

@@ -118,3 +118,35 @@ the same heads succeeded in 74 s (#380), 82 s (#381) and 41 s (#382).
 Runner-minute billing and Nx Cloud credit figures were not available and are
 not estimated; no paid services, increased quota or default worker
 distribution were introduced.
+
+## Mandatory preflight, centralized planning and PR publication (#392)
+
+Local measurements used the repository workspace with Node 22.23.4 / pnpm
+12.21.0 and the installed Nx 24.1.1, pinned to four CPUs (`taskset -c 0-3`) to
+approximate a standard runner; commands ran sequentially with `NX_NO_CLOUD=true`
+and warm local Nx/caches after initial graph initialization. They are local
+measurements, not same-candidate GitHub-hosted billing figures:
+
+| Local step                                    | Warm wall time | Notes                                                                        |
+| --------------------------------------------- | -------------- | ---------------------------------------------------------------------------- |
+| `./tools/shims/ci test-affected`              | 21.96 s        | 12 real Nx contract cases (project + graph checks)                           |
+| `./tools/shims/ci candidate-plan` (full mode) | 4.19 s         | one scope/planning orchestration across validation + Angular/.NET E2E graphs |
+
+The mandatory CI `preflight` job composes these steps after checkout and
+pinned graph-only toolchain setup, with read-only permissions and no
+environment/secrets/Nx Cloud. Its measured GitHub-hosted setup/step wall times
+and the end-to-end workflow timing/savings (including complete skipped E2E job
+runner allocations on PR/main/no-op cases) are recorded on issue #392 alongside
+the live Required/Sonar evidence; no billing or credit figures are fabricated.
+
+Residual workflow-list noise is intentionally bounded rather than hidden:
+`workflow_run` cannot inspect artifact presence before creating a run, so
+same-repo PR completions without screenshots (and explicitly non-eligible
+events such as non-main-targeted stacks, forks excluded at job level or
+cancelled runs) can still produce a lightweight precheck/skipped entry, and
+concurrent publications serialize on the shared Pages concurrency group.
+Main-branch upstream completions are excluded at trigger level via
+`branches-ignore: [main]`, ineligible forks/non-main/cancelled runs avoid the
+protected Pages environment and heavy setup, and no write tokens, new GitHub
+Apps, secrets or `pull_request_target` are introduced to suppress GitHub-created
+rows.

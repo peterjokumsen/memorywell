@@ -518,6 +518,65 @@ class CandidatePlanTests(unittest.TestCase):
         self.assertIn("diagnostic", loaded["validation"])
         self.assertIn("web", loaded["e2e"])
 
+    def test_pre_resolved_scope_outputs_are_used_without_duplicate_git_resolution(self):
+        runner = FakePlanNx(affected_projects=["ci-cli"])
+        resolved = {
+            "mode": "affected",
+            "reason": "pr-cumulative",
+            "base": CUMULATIVE,
+            "head": HEAD,
+            "incremental_base": INCREMENTAL,
+            "cumulative_base": CUMULATIVE,
+            "validation_mode": "affected",
+            "validation_reason": "pr-cumulative",
+        }
+        with mock.patch.object(
+            candidate_plan.scope,
+            "resolve_scope",
+            side_effect=AssertionError("scope resolver should not run twice"),
+        ):
+            plan = candidate_plan.build_candidate_plan(
+                event_name="pull_request",
+                base_sha=BASE,
+                head_sha=HEAD,
+                ref="refs/pull/392/merge",
+                timeout=30,
+                root=Path("/tmp"),
+                runner=runner,
+                resolved_scope=resolved,
+            )
+        self.assertEqual(plan["scope"]["base"], CUMULATIVE)
+        self.assertEqual(plan["scope"]["incrementalBase"], INCREMENTAL)
+        self.assertEqual(plan["scope"]["validationReason"], "pr-cumulative")
+        outputs = output_map(plan)
+        self.assertEqual(outputs["event_name"], "pull_request")
+        self.assertEqual(outputs["event_ref"], "refs/pull/392/merge")
+        self.assertEqual(outputs["scope_base"], CUMULATIVE)
+        affected_queries = [
+            command for command in runner.commands if "--affected" in command
+        ]
+        self.assertTrue(any(f"--base={CUMULATIVE}" in command for command in affected_queries))
+
+    def test_incomplete_resolved_scope_falls_back_to_full_mode(self):
+        runner = FakePlanNx(
+            projects=["web-dashboard", "backends-bff", "ci-cli"],
+            angular_tasks=DEFAULT_ANGULAR_TASKS,
+            dotnet_tasks=DEFAULT_DOTNET_TASKS,
+        )
+        plan = candidate_plan.build_candidate_plan(
+            event_name="workflow_dispatch",
+            ref="refs/heads/feat/x",
+            timeout=30,
+            root=Path("/tmp"),
+            runner=runner,
+            resolved_scope={"mode": "", "reason": "", "head": HEAD},
+        )
+        self.assertEqual(plan["scope"]["mode"], "full")
+        self.assertEqual(plan["scope"]["validationMode"], "full")
+        self.assertEqual(plan["planStatus"], "full")
+        self.assertTrue(plan["e2e"]["web"]["applicable"])
+        self.assertTrue(plan["e2e"]["bff"]["applicable"])
+
     def test_cli_writes_plan_and_emits_github_outputs(self):
         runner = FakePlanNx(affected_projects=["ci-cli"])
         plan = build_plan(runner)

@@ -1,15 +1,15 @@
-name: nightly-web-screenshots
+name: Nightly E2E
 
-# Nightly (and manually dispatched) web E2E + responsive screenshot capture.
-# Intentionally runs only web setup/E2E work plus the screenshot-diff CLI,
-# without running .NET, Go test/lint, or Bicep jobs.
+# Nightly (and manually dispatched) full Web and BFF E2E ownership.
+# Runs all web apps with screenshot capture/comparison/publication and the
+# complete BFF/.NET E2E suite in parallel, regardless of affected scope.
 on:
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
 
 concurrency:
-  group: nightly-web-screenshots
+  group: nightly-e2e
   cancel-in-progress: false
 
 env:
@@ -184,6 +184,102 @@ jobs:
               --gallery-url "$GALLERY_URL" \
               --summary-file "$GITHUB_STEP_SUMMARY"
           fi
+
+  bff-e2e:
+    name: E2E (BFF, full)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    environment: ${{ github.ref == 'refs/heads/main' && 'nx-cloud-main' || 'nx-cloud-read' }}
+    env:
+      NX_CLOUD_ACCESS_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
+      NX_NO_CLOUD: ${{ vars.NX_NO_CLOUD == 'true' && 'true' || '' }}
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up native BFF toolchain
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          node: 'true'
+          install-node-deps: 'true'
+          dotnet: 'true'
+          restore-dotnet: 'true'
+          go: 'true'
+          functions: 'true'
+
+      - name: Set up Nx Cloud
+        uses: ./.github/actions/nx-cloud-setup
+
+      - name: Run all BFF e2e tests
+        id: bff-e2e
+        run: |
+          set -euo pipefail
+          pnpm exec nx run-many -t e2e --projects=tag:platform:dotnet --parallel=1
+
+      - name: Upload BFF Playwright report artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-report-bff
+          if-no-files-found: ignore
+          path: |
+            dist/.playwright/backends/*/playwright-report
+            dist/.playwright/backends/*/junit.xml
+            dist/.playwright/backends/*/blob-report
+
+      - name: Upload BFF Playwright test output artifacts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-test-output-bff
+          if-no-files-found: ignore
+          path: dist/.playwright/backends/*/test-output
+
+      - name: Publish BFF E2E test results
+        id: bff-e2e-results
+        if: always()
+        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
+        with:
+          name: BFF E2E tests
+          path: dist/.playwright/backends/*/junit.xml
+          reporter: java-junit
+          fail-on-error: 'true'
+          fail-on-empty: 'false'
+          only-summary: 'true'
+          list-files: 'failed'
+          max-annotations: '10'
+          use-actions-summary: 'false'
+
+      - name: Summarize BFF E2E results
+        if: always()
+        env:
+          BFF_E2E_OUTCOME: ${{ steps.bff-e2e-results.outcome }}
+          BFF_E2E_CONCLUSION: ${{ steps.bff-e2e-results.outputs.conclusion }}
+          BFF_E2E_PASSED: ${{ steps.bff-e2e-results.outputs.passed }}
+          BFF_E2E_FAILED: ${{ steps.bff-e2e-results.outputs.failed }}
+          BFF_E2E_SKIPPED: ${{ steps.bff-e2e-results.outputs.skipped }}
+          BFF_E2E_URL: ${{ steps.bff-e2e-results.outputs.url_html }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### BFF E2E tests"
+            if [[ -n "${BFF_E2E_CONCLUSION:-}" ]]; then
+              echo "- Result: **${BFF_E2E_CONCLUSION}**"
+              echo "- Passed: ${BFF_E2E_PASSED:-0}"
+              echo "- Failed: ${BFF_E2E_FAILED:-0}"
+              echo "- Skipped: ${BFF_E2E_SKIPPED:-0}"
+              if [[ -n "${BFF_E2E_URL:-}" ]]; then
+                echo "- [Test report](${BFF_E2E_URL})"
+              fi
+            else
+              echo "- Result: no published test results (${BFF_E2E_OUTCOME:-unavailable})"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   screenshot-report:
     name: Publish screenshot report

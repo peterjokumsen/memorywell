@@ -14,6 +14,7 @@ from . import (
     release,
     reports,
     scope,
+    screenshot_publish,
     sonar,
     validation,
 )
@@ -31,6 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     validation.configure_parser(subparsers)
     preflight.configure_parser(subparsers)
     reports.configure_parser(subparsers)
+    screenshot_publish.configure_parser(subparsers)
     distributed.configure_parser(subparsers)
     return parser
 

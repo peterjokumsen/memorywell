@@ -15,9 +15,11 @@ reports and artifacts.
 
 Contract version: `schemaVersion: 1`.
 
-- **Producer report** (`kind: "ci-producer-report"`): written by `validate`,
-  `web-e2e`, `bff-e2e`, `sonar` and `required` as artifact
-  `ci-report-<producer>` (file `<producer>.json`). Historical `ci-image`
+- **Producer report** (`kind: "ci-producer-report"`): written by `preflight`,
+  `validate`, `web-e2e`, `bff-e2e`, `sonar` and `required` as artifact
+  `ci-report-<producer>` (file `<producer>.json`). The `preflight` job also
+  publishes the separate detailed candidate plan artifact `ci-plan`; its
+  producer report carries a bounded `plan` summary. Historical `ci-image`
   reports remain readable for archived runs/fixtures; current CI neither
   produces nor requires them.
 - **Workflow report** (`kind: "ci-workflow-report"`): written by the `required`
@@ -40,6 +42,10 @@ record:
   outcomes are reported through the `nx-validation` check rather than legacy
   standalone Bicep entries.
 - Owned `evidence` sections:
+  - `preflight`: `plan` (plan status, exact-candidate scope, policy,
+    affected-project certainty/count, validation toolchain flags and per-suite
+    Angular/.NET E2E applicability/status/reason; `unavailable` when the
+    detailed plan artifact is missing or malformed).
   - `validate`: `nx` (execution mode/reason, Cloud state, invocations/tasks,
     aggregate cache metrics, resource usage and credits), `coverage`
     (verification result and per-platform groups) and `tests` (a bounded
@@ -53,7 +59,9 @@ record:
   - `ci-image` (legacy read-only compatibility): applicability decision,
     matched inputs, build/smoke outcome, candidate reference and image ID when
     available.
-  - `required`: authoritative dependency gate results.
+  - `required`: authoritative dependency gate results, including verified
+    `not-applicable` E2E results (with applicability/reason evidence) and
+    `blocked` downstream results caused by a preflight failure.
 - `links`: only `http(s)` links with `run`, `job`, `artifact`, `cloud`,
   `report`, `docs`, `check` or `pages` kinds.
 - `diagnostics`: bounded, sanitized `error`/`warning`/`info` entries.
@@ -202,10 +210,19 @@ or other live settings from CI/repository code.
   not fail the build. Current-run, baseline-run and comparison provenance are
   preserved; PR #225's verification is unchanged.
 
-Unaffected E2E preflight no-ops are reported through
-`E2E_NOT_APPLICABLE_REASON`: the required E2E check is `not-applicable`, the
-test record is `not-run` with that reason (never fabricated zero counts), and
-web visual evidence is `not-applicable` with no comparison counts.
+Verified unaffected E2E suites skip the entire job before runner allocation,
+so they have no producer artifact. `Required` accepts a skipped `web-e2e` or
+`bff-e2e` result only when `preflight` succeeded, the exact candidate/run
+outputs match and the explicit preflight applicability is verified
+`not-applicable` (`not-applicable-no-tasks`/`no-tasks` or
+`not-applicable-main-policy`/`main-ci-e2e-excluded`; no-task skips cannot come
+from a conservative plan). Aggregation then synthesizes a minimal
+`not-applicable` producer record from the preflight plan/required evidence:
+the required E2E check is `not-applicable`, the test record is `not-run` with
+the explicit reason (never fabricated zero counts), and web visual evidence is
+`not-applicable` with no comparison counts. Unexpected skips with missing,
+unknown, conservative or mismatched applicability remain blocking failures and
+are never synthesized as passing.
 
 ## Aggregation, reruns and missing data
 
@@ -232,10 +249,14 @@ web visual evidence is `not-applicable` with no comparison counts.
 The aggregator checks repository, run ID, run attempt and candidate SHA.
 Malformed, duplicate, stale or mismatched producer reports are rejected into
 `invalidProducers` with `diagnostics`; missing reports are listed in
-`missingProducers`. `reportingStatus` is `complete`, `partial` or `invalid`.
-The aggregated `status` mirrors the authoritative `Required` gate; missing
-evidence never fabricates success. On partial GitHub reruns, only reports
-matching the current run attempt/candidate are accepted.
+`missingProducers`. Current runs require the `preflight` producer (historical
+reference fixtures without an expected preflight gate remain readable without
+retroactively requiring it), while a preflight failure marks downstream jobs
+`blocked` so only the root preflight failure is reported rather than a wall of
+missing downstream artifacts. `reportingStatus` is `complete`, `partial` or
+`invalid`. The aggregated `status` mirrors the authoritative `Required` gate;
+missing evidence never fabricates success. On partial GitHub reruns, only
+reports matching the current run attempt/candidate are accepted.
 
 When requested, `--fetch-run-timings` uses the existing read-only GitHub token
 with `actions: read` to capture job URLs/durations and elapsed time through
@@ -293,14 +314,16 @@ overrides the authoritative `Required` gate:
 - **Failure-first:** overall gate result and diagnostics appear before success
   information; failed, missing, cancelled or unexpected mandatory checks list
   their reason and job link, upstream-blocked checks (for example Sonar after a
-  failed validate) are explained, and failed Nx tasks are called out. Required
-  diagnostic commands point to `gh run view --log-failed` and the #286
+  failed validate, or downstream jobs blocked by a preflight failure) are
+  distinguished from missing artifacts, and failed Nx tasks are called out.
+  Required diagnostic commands point to `gh run view --log-failed` and the #286
   `ci_pr-watch` / `ci_pr-diagnose` helpers.
 - **Run context:** candidate/base SHAs and refs, PR/run/attempt links, scope and
   validation reason, exact scope base/head, incremental base and cumulative
   base (or explicit full-validation fallback), true/unknown/unavailable
-  no-affected status, and measured elapsed time when available (explicitly
-  unavailable otherwise).
+  no-affected status, candidate plan status/affected count and Angular/.NET
+  E2E applicability statuses, and measured elapsed time when available
+  (explicitly unavailable otherwise).
 - **Check matrix:** required checks, including expected not-applicable and
   no-op outcomes, with status, duration when collected, and direct job links;
   the authoritative gate decision remains the `Required` check result.
@@ -342,8 +365,8 @@ overrides the authoritative `Required` gate:
   `$GITHUB_STEP_SUMMARY`. Scope, coverage, E2E result, visual-diff, Sonar gate
   and candidate steps keep structured JSON, native checks, logs
   and artifacts but do not write competing panels. Standalone workflows
-  (`nightly-web-screenshots`, `publish-pr-screenshot-report`, `teardown`,
-  `release`) keep their own summaries because
+  (`nightly-e2e`, `publish-pr-screenshot-report`, `teardown`, `release`) keep
+  their own summaries because
   they have no aggregated dashboard.
 - `dorny/test-reporter` (`v3.3.1`, pinned) runs with
   `use-actions-summary: 'false'` (no step-summary duplication),
@@ -380,9 +403,12 @@ case. Reporting failures never make a failing or missing required check green.
   workflow cancellation re-evaluation records the native `cancelled` conclusion
   with zero steps for manual cancellation and superseding pushes. A shell exit
   code or CLI command cannot request `cancelled`; `ci required-gate` exits 1 for
-  every non-success result so an active run remains fail-closed. Never change
-  the job to skip on cancellation: GitHub treats `skipped` required checks as
-  passing, while `cancelled` remains blocking.
+  every non-success result (including failed/cancelled/missing preflight and
+  unverified E2E skips) so an active run remains fail-closed. Never change the
+  job to skip on cancellation: GitHub treats `skipped` required checks as
+  passing, while `cancelled` remains blocking; if preflight is cancelled,
+  downstream blocked jobs stay classified cancelled and Required remains
+  cancelled/non-passing.
 - Coverage summaries, coverage upload/marker, Playwright/test-result
   publication, structured report collection and Required aggregation/rendering
   use `if: ${{ !cancelled() }}`. They still run best-effort after genuine test

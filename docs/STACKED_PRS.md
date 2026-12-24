@@ -183,10 +183,11 @@ without additional workflows, secrets or GitHub Apps.
 
 `.github/workflows/ci.yml` checks out the actual pull request head commit
 (`github.event.pull_request.head.sha`), not the synthetic merge commit. The
-consolidated `validate` job resolves its range once through
-`./tools/shims/ci_resolve-scope`; the web and BFF E2E jobs use the same
-resolver via `.github/actions/nx-affected`; the independent reusable CI image
-validation workflow resolves its own scope in parallel with Nx validation:
+mandatory read-only `preflight` job runs the affected dependency contracts
+first, then resolves the range once through `.github/actions/resolve-ci-scope`
+and runs `./tools/shims/ci candidate-plan` once for actual candidate validation
+and Angular/.NET E2E applicability. Validate, Web E2E, BFF E2E, Sonar and
+Required consume those outputs and do not re-resolve scope or re-plan tasks:
 
 - **Incremental range:** merge-base of the immediate PR base (`base.sha`) and
   the candidate head.
@@ -198,12 +199,17 @@ validation workflow resolves its own scope in parallel with Nx validation:
   unavailable, history is shallow, a merge-base fails, a direct base is not an
   ancestor, or the cumulative base is not an ancestor of the immediate base
   merge-base, jobs run every project with `run-many` instead of skipping work.
-  Pushes to `main` and manual dispatches also run the full Nx test/coverage
-  suite and relevant full E2E suites regardless of the changed-file range.
-  After early scope resolution, `./tools/shims/ci plan` asks the Nx project
-  graph (never a separate file matcher) whether platform targets are affected;
-  planning errors fall back conservatively and explicit no-op reports keep the
-  jobs green only when genuinely unaffected.
+  Pushes to `main` and manual dispatches run the full Nx test/coverage suite
+  and full validation regardless of the changed-file range. Normal `main`
+  CI (`push` or `workflow_dispatch` on `refs/heads/main`) explicitly skips both
+  complete E2E jobs by event policy; full Web and BFF E2E execution is owned
+  by scheduled/manual `nightly-e2e.yml`. PR/stacked PR E2E runs only affected
+  applicable suites, while merge-group/unresolved PR scope stays conservative.
+  The candidate plan's Nx project/task graph (never a separate file matcher)
+  is authoritative; planning errors conservatively run validation/E2E and are
+  never interpreted as no tasks. A verified not-applicable E2E skip is accepted
+  by Required only with successful preflight, exact candidate/run metadata and
+  explicit applicability evidence; arbitrary skips remain blocking.
 
 The consolidated validation job runs the unified Nx graph
 `lint build format:check test:coverage` across all platforms (with cumulative
@@ -370,8 +376,12 @@ Checked on 2026-12-22 via the GitHub API before the #344 migration:
   candidate before merging stacked PRs (agents never merge).
 - The `ci` workflow's `Required` job is the complete merge-gate aggregate. It
   uses explicit `needs`, `if: ${{ !cancelled() }}` and a fail-closed result
-  check over `validate`, `web-e2e`, `bff-e2e` and `sonar`; no missing,
-  failed, cancelled, skipped or indeterminate dependency produces green. On
+  check over `preflight`, `validate`, `web-e2e`, `bff-e2e` and `sonar`; no
+  missing, failed, cancelled, unexpected skipped or indeterminate dependency
+  produces green. Only preflight-verified not-applicable E2E skips (explicit
+  no-task graph result or main CI event policy with exact candidate/event
+  evidence) are accepted, and Required synthesizes their minimal evidence
+  without relying on artifacts from jobs that never started. On
   workflow cancellation or a superseding push the native GitHub Actions
   conclusion is `cancelled` (zero steps, never `skipped`); on an active run the
   gate exits nonzero for every non-success dependency, including mixed

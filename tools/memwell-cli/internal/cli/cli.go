@@ -861,7 +861,7 @@ func screenshotReportBuildCommand(rc *RunContext, args []string) int {
 func screenshotReportBaselineCommand(rc *RunContext, args []string) int {
 	fs := flag.NewFlagSet("screenshot-report baseline", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
-	workflows := fs.String("workflows", "nightly-web-screenshots.yml,ci.yml", "comma-separated workflows to inspect")
+	workflows := fs.String("workflows", "nightly-e2e.yml,nightly-web-screenshots.yml,ci.yml", "comma-separated workflows to inspect")
 	branch := fs.String("branch", "main", "baseline branch")
 	artifact := fs.String("artifact", "web-screenshots", "artifact name containing screenshots")
 	destination := fs.String("destination", "dist/.playwright/baseline-screenshots", "baseline destination directory")

@@ -32,11 +32,27 @@ SCHEMA_VERSION = 1
 PRODUCER_KIND = "ci-producer-report"
 WORKFLOW_KIND = "ci-workflow-report"
 
-PRODUCERS = ("validate", "web-e2e", "bff-e2e", "sonar", "ci-image", "required")
+PRODUCERS = (
+    "preflight",
+    "validate",
+    "web-e2e",
+    "bff-e2e",
+    "sonar",
+    "ci-image",
+    "required",
+)
 # ci-image is retained only to read historical report artifacts; live CI no
 # longer produces or requires it.
-CURRENT_PRODUCERS = ("validate", "web-e2e", "bff-e2e", "sonar", "required")
+CURRENT_PRODUCERS = (
+    "preflight",
+    "validate",
+    "web-e2e",
+    "bff-e2e",
+    "sonar",
+    "required",
+)
 PRODUCER_LABELS = {
+    "preflight": "Validate Nx affected dependencies",
     "validate": "Validate Nx workspace",
     "web-e2e": "E2E (web)",
     "bff-e2e": "E2E (BFF)",
@@ -2244,12 +2260,249 @@ def build_ci_image_report(env: dict[str, str]) -> dict[str, Any]:
     }
 
 
+PREFLIGHT_CHECK_SPECS = (
+    (
+        "affected-contracts",
+        "Affected dependency contracts",
+        "CONTRACTS_OUTCOME",
+        "preflight-contracts-failed",
+        "Affected dependency contract suite failed; Validate, E2E and Sonar were not started.",
+    ),
+    (
+        "candidate-scope",
+        "Resolve candidate scope",
+        "SCOPE_OUTCOME",
+        "preflight-scope-failed",
+        "Candidate scope resolution failed; Validate, E2E and Sonar were not started.",
+    ),
+    (
+        "candidate-plan",
+        "Plan candidate Nx tasks",
+        "PLAN_OUTCOME",
+        "preflight-plan-failed",
+        "Central candidate planning failed; Validate, E2E and Sonar were not started.",
+    ),
+)
+
+
+def _unavailable_e2e_summary(reason: str) -> dict[str, Any]:
+    return {
+        "applicable": True,
+        "status": "unknown",
+        "reason": _s(reason, 500),
+        "conservative": True,
+        "taskCount": 0,
+    }
+
+
+def _unavailable_plan_evidence(reason: str) -> dict[str, Any]:
+    return {
+        "status": "unavailable",
+        "reason": _s(reason, 500),
+        "affectedProjects": [],
+        "affectedProjectCount": 0,
+        "affectedProjectsKnown": False,
+        "policy": "unknown",
+        "eventName": "",
+        "eventRef": "",
+        "e2e": {
+            "web": _unavailable_e2e_summary(reason),
+            "bff": _unavailable_e2e_summary(reason),
+        },
+    }
+
+
+def _plan_e2e_summary(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return _unavailable_e2e_summary("Plan artifact omitted an E2E applicability entry.")
+    status = str(raw.get("status") or "unknown")
+    if status not in PLAN_E2E_STATUSES:
+        status = "unknown"
+    applicable = raw.get("applicable")
+    if not isinstance(applicable, bool):
+        applicable = True
+    conservative = raw.get("conservative")
+    if not isinstance(conservative, bool):
+        conservative = status in {"conservative-applicable", "unknown"}
+    task_count = raw.get("taskCount")
+    if not isinstance(task_count, int) or isinstance(task_count, bool) or task_count < 0:
+        task_count = 0
+    return {
+        "applicable": applicable,
+        "status": status,
+        "reason": _s(raw.get("reason") or "", 500),
+        "conservative": conservative,
+        "taskCount": task_count,
+    }
+
+
+def _plan_projects(payload: dict[str, Any]) -> tuple[list[str], int, bool] | None:
+    projects = payload.get("affectedProjects")
+    if not isinstance(projects, list) or not all(isinstance(item, str) for item in projects):
+        return None
+    count = payload.get("affectedProjectCount")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        count = len(projects)
+    known = payload.get("affectedProjectsKnown")
+    if not isinstance(known, bool):
+        return None
+    return projects, count, known
+
+
+def _plan_policy(payload: dict[str, Any]) -> str:
+    policy_raw = payload.get("policy")
+    if isinstance(policy_raw, dict) and policy_raw.get("mainCiE2eExcluded") is True:
+        return "main-ci-e2e-excluded"
+    return "default"
+
+
+def _plan_validation_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    raw = payload.get("validation") if isinstance(payload.get("validation"), dict) else {}
+    return {
+        "status": _s(raw.get("status") or "unknown", 100),
+        "reason": _s(raw.get("reason") or "", 200),
+        "conservative": raw.get("conservative") is True,
+        "taskCount": max(0, _parse_int(raw.get("taskCount"), 0)),
+        "hasDotnetTasks": raw.get("hasDotnetTasks") is True,
+        "hasBicepTasks": raw.get("hasBicepTasks") is True,
+        "needsPythonCoverage": raw.get("needsPythonCoverage") is True,
+    }
+
+
+def _plan_evidence_from_payload(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return _unavailable_plan_evidence("Plan artifact root was not a JSON object.")
+    status = payload.get("planStatus")
+    if status not in PLAN_STATUSES - {"unavailable"}:
+        return _unavailable_plan_evidence(
+            f"Plan artifact had unexpected plan status {status!r}."
+        )
+    project_info = _plan_projects(payload)
+    if project_info is None:
+        return _unavailable_plan_evidence(
+            "Plan artifact had an invalid affected project list or certainty."
+        )
+    projects, count, known = project_info
+    event = payload.get("event") if isinstance(payload.get("event"), dict) else {}
+    e2e = payload.get("e2e") if isinstance(payload.get("e2e"), dict) else {}
+    return {
+        "status": status,
+        "reason": "",
+        "affectedProjects": [_s(item, 200) for item in projects[:MAX_TESTS]],
+        "affectedProjectCount": count,
+        "affectedProjectsKnown": known,
+        "policy": _plan_policy(payload),
+        "eventName": _s(event.get("name") or "", 100),
+        "eventRef": _s(event.get("ref") or "", 300),
+        "validation": _plan_validation_summary(payload),
+        "e2e": {
+            "web": _plan_e2e_summary(e2e.get("web")),
+            "bff": _plan_e2e_summary(e2e.get("bff")),
+        },
+    }
+
+
+def _load_plan_evidence(report_dir: Path, env: dict[str, str]) -> dict[str, Any]:
+    raw_path = _env(env, "PLAN_FILE")
+    candidates = []
+    if raw_path:
+        candidates.append(Path(raw_path))
+        if not Path(raw_path).is_absolute():
+            candidates.append(report_dir / Path(raw_path).name)
+    candidates.append(report_dir / "ci-plan.json")
+    path = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if path is None:
+        return _unavailable_plan_evidence(
+            "Detailed plan artifact was not available for preflight reporting."
+        )
+    payload, error = _load_json_object(path)
+    if error or payload is None:
+        return _unavailable_plan_evidence(f"Plan artifact could not be read ({error}).")
+    return _plan_evidence_from_payload(payload)
+
+
+def _preflight_checks(env: dict[str, str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    checks: list[dict[str, Any]] = []
+    diagnostics: list[dict[str, Any]] = []
+    root_reported = False
+    for check_id, label, env_name, code, message in PREFLIGHT_CHECK_SPECS:
+        outcome = _env(env, env_name) or "unknown"
+        item = _check(check_id, label, True, outcome)
+        if outcome == "skipped":
+            item["reason"] = "Not run because an earlier mandatory preflight step did not succeed."
+        elif outcome == "failure":
+            item["reason"] = message
+            if not root_reported:
+                diagnostics.append(_diagnostic("error", code, message, check_id=check_id))
+                root_reported = True
+        elif outcome not in {"success"}:
+            item["reason"] = "Preflight step outcome was missing or unknown."
+            if not root_reported:
+                diagnostics.append(_diagnostic("error", code, item["reason"], check_id=check_id))
+                root_reported = True
+        checks.append(item)
+    return checks, diagnostics
+
+
+def build_preflight_report(report_dir: Path, env: dict[str, str]) -> dict[str, Any]:
+    now = utc_now()
+    run = _run_context(env)
+    scope = _scope_from_env(env)
+    checks, diagnostics = _preflight_checks(env)
+    plan_evidence = _load_plan_evidence(report_dir, env)
+    if (
+        _env(env, "PLAN_OUTCOME") == "success"
+        and plan_evidence["status"] == "unavailable"
+    ):
+        diagnostics.append(
+            _diagnostic(
+                "warning",
+                "plan-artifact-unavailable",
+                str(plan_evidence.get("reason") or "Detailed plan artifact was unavailable."),
+                check_id="candidate-plan",
+            )
+        )
+    if plan_evidence["status"] == "conservative":
+        diagnostics.append(
+            _diagnostic(
+                "warning",
+                "candidate-plan-conservative",
+                "Candidate planning used conservative fallback; dependent jobs must not treat unknown scope as no tasks.",
+                check_id="candidate-plan",
+            )
+        )
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": PRODUCER_KIND,
+        "producer": "preflight",
+        "generatedAt": now,
+        "run": run,
+        "scope": scope,
+        "status": _producer_status(env, checks),
+        "checks": checks[:MAX_CHECKS],
+        "evidence": {"plan": plan_evidence},
+        "links": _safe_links([_link(WORKFLOW_RUN_LABEL, run["url"], "run")]),
+        "diagnostics": _dedupe_diagnostics(diagnostics),
+        "provenance": {
+            "producer": "preflight",
+            "job": "preflight",
+            "collectedBy": COLLECTED_BY,
+            "fixture": False,
+        },
+    }
+
+
 REQUIRED_DEPENDENCIES = (
+    ("preflight", "PREFLIGHT_RESULT"),
     ("validate", "VALIDATE_RESULT"),
     ("web-e2e", "WEB_E2E_RESULT"),
     ("bff-e2e", "BFF_E2E_RESULT"),
     ("sonar", "SONAR_RESULT"),
 )
+E2E_APPLICABILITY_ENV = {
+    "web-e2e": ("WEB_E2E", "Angular"),
+    "bff-e2e": ("BFF_E2E", ".NET"),
+}
 
 
 def _required_dependency_result(
@@ -2259,6 +2512,11 @@ def _required_dependency_result(
     reason = None
     if status == "cancelled":
         reason = "Dependency was cancelled before completion; cancellation is non-passing."
+    elif job == "preflight" and raw != "success":
+        if raw == "missing":
+            reason = "Preflight dependency result was missing; validation cannot be trusted."
+        elif status != "success":
+            reason = f"Preflight dependency did not succeed (result: {raw})."
     elif job == "sonar" and raw == "skipped" and fork_pr:
         reason = (
             "SonarCloud is unavailable for fork pull requests (OIDC is not granted); "
@@ -2282,26 +2540,125 @@ def _required_dependency_result(
     return result, check
 
 
+def _blocked_dependency_result(
+    job: str, raw: str, preflight_raw: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    cancelled = _result_status(preflight_raw) == "cancelled"
+    status = "cancelled" if cancelled else "blocked"
+    reason = (
+        "Blocked by preflight cancellation; job was not started."
+        if cancelled
+        else "Blocked by preflight failure; job was not started."
+    )
+    result = {
+        "job": job,
+        "result": _s(raw, 50),
+        "required": True,
+        "status": status,
+        "reason": reason,
+        "blockedBy": "preflight",
+    }
+    check = {
+        "id": f"gate-{job}",
+        "label": PRODUCER_LABELS[job],
+        "required": True,
+        "status": status,
+        "durationSeconds": None,
+        "reason": reason,
+    }
+    return result, check
+
+
+def _not_applicable_dependency_result(
+    job: str, raw: str, reason: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    result = {
+        "job": job,
+        "result": _s(raw, 50),
+        "required": True,
+        "status": "not-applicable",
+        "reason": reason,
+        "applicability": "verified-not-applicable",
+    }
+    check = {
+        "id": f"gate-{job}",
+        "label": PRODUCER_LABELS[job],
+        "required": True,
+        "status": "not-applicable",
+        "durationSeconds": None,
+        "reason": reason,
+    }
+    return result, check
+
+
+def _preflight_verification_context(env: dict[str, str]) -> bool:
+    if _env(env, "PREFLIGHT_RESULT").lower() != "success":
+        return False
+    candidate = _env(env, "CANDIDATE_SHA").lower()
+    scope_head = _env(env, "PREFLIGHT_SCOPE_HEAD").lower()
+    if not candidate or not scope_head or candidate != scope_head:
+        return False
+    if _env(env, "PREFLIGHT_AFFECTED_PROJECTS_KNOWN").lower() != "true":
+        return False
+    return _env(env, "PREFLIGHT_PLAN_STATUS") in {
+        "planned",
+        "empty",
+        "full",
+        "conservative",
+    }
+
+
+def _main_policy_verified(env: dict[str, str], reason: str) -> bool:
+    return (
+        reason == "main-ci-e2e-excluded"
+        and _env(env, "PREFLIGHT_E2E_POLICY") == "main-ci-e2e-excluded"
+        and _env(env, "PREFLIGHT_EVENT_NAME") in {"push", "workflow_dispatch"}
+        and _env(env, "PREFLIGHT_EVENT_REF") in {"refs/heads/main", "main"}
+    )
+
+
+def _verified_e2e_not_applicable(env: dict[str, str], job: str) -> str | None:
+    if not _preflight_verification_context(env):
+        return None
+    prefix, platform = E2E_APPLICABILITY_ENV[job]
+    if _env(env, f"PREFLIGHT_HAS_{prefix}").lower() != "false":
+        return None
+    status = _env(env, f"PREFLIGHT_{prefix}_STATUS")
+    reason = _env(env, f"PREFLIGHT_{prefix}_REASON")
+    if status == "not-applicable-no-tasks":
+        if reason != "no-tasks" or _env(env, "PREFLIGHT_PLAN_STATUS") == "conservative":
+            return None
+        return f"Verified not applicable: no affected {platform} E2E tasks (preflight no-tasks)."
+    if status == "not-applicable-main-policy" and _main_policy_verified(env, reason):
+        return "Verified not applicable by main CI E2E policy (main-ci-e2e-excluded)."
+    return None
+
+
 def _required_dependency_diagnostics(
     results: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
     for item in results:
-        if item["result"] == "success":
+        if item["status"] in {"success", "not-applicable", "blocked"}:
             continue
         check_id = f"gate-{item['job']}"
         if item["status"] == "cancelled":
+            message = (
+                f"Required job '{item['job']}' was cancelled "
+                f"(result: {item['result']})."
+            )
+            if item.get("blockedBy"):
+                message += f" {item.get('reason') or 'Blocked by upstream cancellation.'}"
             diagnostics.append(
                 _diagnostic(
                     "warning",
                     "required-job-cancelled",
-                    f"Required job '{item['job']}' was cancelled "
-                    f"(result: {item['result']}).",
+                    message,
                     check_id=check_id,
                 )
             )
             continue
-        message = item["reason"]
+        message = item.get("reason")
         if not message:
             message = (
                 f"Required job '{item['job']}' did not succeed "
@@ -2319,7 +2676,11 @@ def _required_dependency_diagnostics(
 
 
 def _required_gate_status(results: list[dict[str, Any]]) -> str:
-    non_success = [item for item in results if item["result"] != "success"]
+    non_success = [
+        item
+        for item in results
+        if item["status"] not in {"success", "not-applicable"}
+    ]
     if not non_success:
         return "success"
     if all(item["status"] == "cancelled" for item in non_success):
@@ -2327,17 +2688,41 @@ def _required_gate_status(results: list[dict[str, Any]]) -> str:
     return "failure"
 
 
+def _result_blocks_gate(item: dict[str, Any]) -> bool:
+    return item["status"] not in {"success", "not-applicable", "blocked"}
+
+
 def evaluate_required_gate(env: dict[str, str]) -> dict[str, Any]:
     fork_pr = _env(env, "FORK_PR").lower() == "true"
+    preflight_raw = _env(env, "PREFLIGHT_RESULT") or "missing"
+    preflight_failed = preflight_raw != "success"
     results: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
     failed_jobs: list[str] = []
     for job, env_name in REQUIRED_DEPENDENCIES:
         raw = _env(env, env_name) or "missing"
-        result, check = _required_dependency_result(job, raw, fork_pr)
+        if job != "preflight" and preflight_failed and raw in {
+            "skipped",
+            "missing",
+            "not-run",
+        }:
+            result, check = _blocked_dependency_result(job, raw, preflight_raw)
+        elif job in E2E_APPLICABILITY_ENV and raw == "skipped":
+            verified_reason = _verified_e2e_not_applicable(env, job)
+            if verified_reason:
+                result, check = _not_applicable_dependency_result(
+                    job, raw, verified_reason
+                )
+            else:
+                result, check = _required_dependency_result(job, raw, fork_pr)
+                reason = "E2E job was skipped without verified preflight not-applicable evidence."
+                result["reason"] = reason
+                check["reason"] = reason
+        else:
+            result, check = _required_dependency_result(job, raw, fork_pr)
         results.append(result)
         checks.append(check)
-        if raw != "success":
+        if _result_blocks_gate(result):
             failed_jobs.append(job)
     status = _required_gate_status(results)
     return {
@@ -2411,6 +2796,8 @@ def build_required_report(env: dict[str, str]) -> dict[str, Any]:
 
 
 def collect_report(producer: str, report_dir: Path, env: dict[str, str]) -> dict[str, Any]:
+    if producer == "preflight":
+        return build_preflight_report(report_dir, env)
     if producer == "validate":
         return build_validate_report(report_dir, env)
     if producer in {"web-e2e", "bff-e2e"}:
@@ -2755,6 +3142,64 @@ def _validate_gate(gate: Any, errors: list[str]) -> None:
         _validate_gate_result(item, index, errors)
 
 
+PLAN_STATUSES = {"planned", "empty", "full", "conservative", "unavailable"}
+PLAN_E2E_STATUSES = {
+    "applicable",
+    "not-applicable-no-tasks",
+    "not-applicable-main-policy",
+    "conservative-applicable",
+    "unknown",
+}
+
+
+def _validate_plan_e2e_suite(suite: Any, prefix: str, errors: list[str]) -> None:
+    if not isinstance(suite, dict):
+        errors.append(f"{prefix} must be an object")
+        return
+    if not isinstance(suite.get("applicable"), bool):
+        errors.append(f"{prefix}.applicable must be boolean")
+    if suite.get("status") not in PLAN_E2E_STATUSES:
+        errors.append(f"{prefix}.status is invalid")
+    if not isinstance(suite.get("reason", ""), str):
+        errors.append(f"{prefix}.reason must be a string")
+    if not isinstance(suite.get("conservative"), bool):
+        errors.append(f"{prefix}.conservative must be boolean")
+    task_count = suite.get("taskCount", 0)
+    if not isinstance(task_count, int) or isinstance(task_count, bool) or task_count < 0:
+        errors.append(f"{prefix}.taskCount must be a non-negative integer")
+
+
+def _validate_plan(plan: Any, errors: list[str]) -> None:
+    if not isinstance(plan, dict):
+        errors.append("evidence.plan must be an object")
+        return
+    if plan.get("status") not in PLAN_STATUSES:
+        errors.append("evidence.plan.status is invalid")
+    if not isinstance(plan.get("reason", ""), str):
+        errors.append("evidence.plan.reason must be a string")
+    projects = plan.get("affectedProjects", [])
+    if not isinstance(projects, list) or len(projects) > MAX_TESTS:
+        errors.append("evidence.plan.affectedProjects must be a bounded list")
+    elif not all(isinstance(item, str) for item in projects):
+        errors.append("evidence.plan.affectedProjects entries must be strings")
+    count = plan.get("affectedProjectCount", 0)
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        errors.append("evidence.plan.affectedProjectCount must be a non-negative integer")
+    if not isinstance(plan.get("affectedProjectsKnown"), bool):
+        errors.append("evidence.plan.affectedProjectsKnown must be boolean")
+    if plan.get("policy") not in {"default", "main-ci-e2e-excluded", "unknown"}:
+        errors.append("evidence.plan.policy is invalid")
+    for key in ("eventName", "eventRef"):
+        if not isinstance(plan.get(key, ""), str):
+            errors.append(f"evidence.plan.{key} must be a string")
+    e2e = plan.get("e2e")
+    if not isinstance(e2e, dict):
+        errors.append("evidence.plan.e2e must be an object")
+        return
+    for suite in ("web", "bff"):
+        _validate_plan_e2e_suite(e2e.get(suite), f"evidence.plan.e2e.{suite}", errors)
+
+
 EVIDENCE_VALIDATORS = {
     "nx": _validate_nx,
     "coverage": _validate_coverage,
@@ -2763,8 +3208,10 @@ EVIDENCE_VALIDATORS = {
     "sonar": _validate_sonar,
     "image": _validate_image,
     "gate": _validate_gate,
+    "plan": _validate_plan,
 }
 PERMITTED_EVIDENCE = {
+    "preflight": {"plan"},
     "validate": {"nx", "coverage", "tests"},
     "web-e2e": {"tests", "visual"},
     "bff-e2e": {"tests"},
@@ -3269,12 +3716,50 @@ def _accept_matching_reports(
     return accepted, invalid_reports, diagnostics
 
 
+def _gate_result_map(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]]
+) -> dict[str, dict[str, Any]]:
+    entry = accepted.get("required")
+    if entry is None:
+        return {}
+    evidence_value = entry[2].get("evidence")
+    gate = evidence_value.get("gate") if isinstance(evidence_value, dict) else None
+    results = gate.get("results") if isinstance(gate, dict) else None
+    if not isinstance(results, list):
+        return {}
+    return {
+        str(item.get("job")): item for item in results if isinstance(item, dict)
+    }
+
+
+def _expected_current_producers(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]]
+) -> tuple[str, ...]:
+    gate_results = _gate_result_map(accepted)
+    expected = list(CURRENT_PRODUCERS)
+    if "preflight" not in gate_results and "preflight" not in accepted:
+        expected = [producer for producer in expected if producer != "preflight"]
+    filtered: list[str] = []
+    for producer in expected:
+        if producer in accepted or producer in {"preflight", "required"}:
+            filtered.append(producer)
+            continue
+        result = gate_results.get(producer)
+        if (
+            isinstance(result, dict)
+            and result.get("blockedBy") == "preflight"
+            and result.get("result") != "success"
+        ):
+            continue
+        filtered.append(producer)
+    return tuple(filtered)
+
+
 def _missing_producer_diagnostics(
+    expected: tuple[str, ...],
     accepted: dict[str, tuple[str, Path, dict[str, Any]]],
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    missing = [
-        producer for producer in CURRENT_PRODUCERS if producer not in accepted
-    ]
+    missing = [producer for producer in expected if producer not in accepted]
     diagnostics = [
         _diagnostic(
             "error",
@@ -3284,6 +3769,196 @@ def _missing_producer_diagnostics(
         for producer in missing
     ]
     return missing, diagnostics
+
+
+def _verified_skip_gate_result(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]], producer: str
+) -> dict[str, Any] | None:
+    result = _gate_result_map(accepted).get(producer)
+    if not isinstance(result, dict):
+        return None
+    if (
+        result.get("result") != "skipped"
+        or result.get("status") != "not-applicable"
+        or result.get("applicability") != "verified-not-applicable"
+    ):
+        return None
+    return result
+
+
+def _preflight_plan(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]]
+) -> dict[str, Any] | None:
+    entry = accepted.get("preflight")
+    if entry is None or entry[2].get("status") != "success":
+        return None
+    evidence_value = entry[2].get("evidence")
+    plan = evidence_value.get("plan") if isinstance(evidence_value, dict) else None
+    if not isinstance(plan, dict):
+        return None
+    if plan.get("status") not in {"planned", "empty", "full", "conservative"}:
+        return None
+    if plan.get("affectedProjectsKnown") is not True:
+        return None
+    return plan
+
+
+def _plan_main_policy_verified(plan: dict[str, Any], reason: str) -> bool:
+    return (
+        reason == "main-ci-e2e-excluded"
+        and plan.get("policy") == "main-ci-e2e-excluded"
+        and plan.get("eventName") in {"push", "workflow_dispatch"}
+        and plan.get("eventRef") in {"refs/heads/main", "main"}
+    )
+
+
+def _verified_plan_not_applicable(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]],
+    producer: str,
+) -> tuple[str, str] | None:
+    if _verified_skip_gate_result(accepted, producer) is None:
+        return None
+    plan = _preflight_plan(accepted)
+    if plan is None:
+        return None
+    e2e = plan.get("e2e") if isinstance(plan.get("e2e"), dict) else {}
+    key = "web" if producer == "web-e2e" else "bff"
+    suite = e2e.get(key) if isinstance(e2e.get(key), dict) else None
+    if suite is None or suite.get("applicable") is not False:
+        return None
+    status = suite.get("status")
+    reason = str(suite.get("reason") or "")
+    if status == "not-applicable-no-tasks":
+        if reason != "no-tasks" or plan.get("status") == "conservative":
+            return None
+        return status, reason
+    if status == "not-applicable-main-policy" and _plan_main_policy_verified(plan, reason):
+        return status, reason
+    return None
+
+
+def _synthesized_visual(
+    scope: dict[str, Any] | None, reason: str
+) -> dict[str, Any]:
+    scope_mode = scope.get("mode") if isinstance(scope, dict) else None
+    visual_scope = "affected" if scope_mode == "affected" else "full"
+    return {
+        "status": "not-applicable",
+        "scope": visual_scope,
+        "baseline": {
+            "status": "unavailable",
+            "reason": reason,
+            "label": "not applicable",
+            "provenance": None,
+        },
+        "comparison": {
+            "status": "not-run",
+            "complete": False,
+            "comparable": False,
+            "reason": reason,
+            "counts": None,
+        },
+        "capture": {"status": "not-run", "scope": visual_scope},
+        "counts": None,
+        "provenance": {
+            "current": None,
+            "capture": {"status": "not-run", "scope": visual_scope},
+            "comparison": {
+                "status": "not-run",
+                "complete": False,
+                "comparable": False,
+                "reason": reason,
+            },
+        },
+    }
+
+
+def _synthesized_e2e_payload(
+    producer: str,
+    preflight: dict[str, Any],
+    required: dict[str, Any],
+    reason_text: str,
+) -> dict[str, Any]:
+    run = required.get("run") if isinstance(required.get("run"), dict) else preflight.get("run")
+    scope = preflight.get("scope") if isinstance(preflight.get("scope"), dict) else required.get("scope")
+    platform = "angular" if producer == "web-e2e" else "dotnet"
+    label = "Web E2E tests" if producer == "web-e2e" else "BFF E2E tests"
+    test_record = {
+        "id": producer,
+        "label": label,
+        "platform": platform,
+        "status": "not-run",
+        "total": None,
+        "passed": None,
+        "failed": None,
+        "skipped": None,
+        "durationSeconds": None,
+        "suites": None,
+        "source": "preflight-applicability",
+        "reason": reason_text,
+    }
+    checks = [
+        {
+            "id": "e2e-tests",
+            "label": "Playwright E2E tests",
+            "required": True,
+            "status": "not-applicable",
+            "durationSeconds": None,
+            "reason": reason_text,
+        }
+    ]
+    evidence_sections: dict[str, Any] = {"tests": [test_record]}
+    if producer == "web-e2e":
+        evidence_sections["visual"] = _synthesized_visual(scope, reason_text)
+    run_url = run.get("url") if isinstance(run, dict) else ""
+    links = _safe_links([_link(WORKFLOW_RUN_LABEL, str(run_url or ""), "run")])
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": PRODUCER_KIND,
+        "producer": producer,
+        "generatedAt": utc_now(),
+        "run": run,
+        "scope": scope,
+        "status": "not-applicable",
+        "checks": checks,
+        "evidence": evidence_sections,
+        "links": links,
+        "diagnostics": [],
+        "provenance": {
+            "producer": producer,
+            "job": producer,
+            "collectedBy": COLLECTED_BY,
+            "fixture": False,
+            "synthesized": True,
+            "source": "preflight-applicability",
+        },
+    }
+
+
+def _synthesize_not_applicable_producers(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]]
+) -> None:
+    gate_results = _gate_result_map(accepted)
+    for producer in ("web-e2e", "bff-e2e"):
+        if producer in accepted:
+            continue
+        verified = _verified_plan_not_applicable(accepted, producer)
+        if verified is None:
+            continue
+        preflight_entry = accepted.get("preflight")
+        required_entry = accepted.get("required")
+        if preflight_entry is None or required_entry is None:
+            continue
+        gate_result = gate_results.get(producer) if isinstance(gate_results.get(producer), dict) else {}
+        reason = str(gate_result.get("reason") or verified[1])
+        payload = _synthesized_e2e_payload(
+            producer, preflight_entry[2], required_entry[2], reason
+        )
+        accepted[producer] = (
+            f"synthesized-{producer}",
+            Path(f"synthesized-{producer}.json"),
+            payload,
+        )
 
 
 def _aggregate_reporting_status(
@@ -3350,7 +4025,14 @@ def _select_run_source(
 def _select_scope(
     accepted: dict[str, tuple[str, Path, dict[str, Any]]]
 ) -> dict[str, Any] | None:
-    for producer in ("validate", "web-e2e", "bff-e2e", "sonar", "ci-image"):
+    for producer in (
+        "preflight",
+        "validate",
+        "web-e2e",
+        "bff-e2e",
+        "sonar",
+        "ci-image",
+    ):
         entry = accepted.get(producer)
         if entry is not None and isinstance(entry[2].get("scope"), dict):
             return entry[2]["scope"]
@@ -3358,6 +4040,7 @@ def _select_scope(
 
 
 EVIDENCE_SECTION_OWNERS = (
+    ("plan", "preflight"),
     ("nx", "validate"),
     ("coverage", "validate"),
     ("visual", "web-e2e"),
@@ -3612,7 +4295,11 @@ def aggregate_reports(
     )
     invalid_reports.extend(identity_invalid)
     diagnostics.extend(identity_diagnostics)
-    missing, missing_diagnostics = _missing_producer_diagnostics(accepted)
+    _synthesize_not_applicable_producers(accepted)
+    expected_producers = _expected_current_producers(accepted)
+    missing, missing_diagnostics = _missing_producer_diagnostics(
+        expected_producers, accepted
+    )
     diagnostics.extend(missing_diagnostics)
     present_valid = [producer for producer in PRODUCERS if producer in accepted]
     reporting_status = _aggregate_reporting_status(missing, invalid_reports, present_valid)
@@ -3804,21 +4491,18 @@ def _required_result_env_override(
 
 
 def _cmd_required_gate(args: argparse.Namespace) -> int:
-    env = {
-        "VALIDATE_RESULT": _required_result_env_override(
-            args.validate_result, "VALIDATE_RESULT"
-        ),
-        "WEB_E2E_RESULT": _required_result_env_override(
-            args.web_e2e_result, "WEB_E2E_RESULT"
-        ),
-        "BFF_E2E_RESULT": _required_result_env_override(
-            args.bff_e2e_result, "BFF_E2E_RESULT"
-        ),
-        "SONAR_RESULT": _required_result_env_override(
-            args.sonar_result, "SONAR_RESULT"
-        ),
-        "FORK_PR": _required_result_env_override(args.fork_pr, "FORK_PR"),
-    }
+    env = dict(os.environ)
+    overrides = (
+        ("PREFLIGHT_RESULT", getattr(args, "preflight_result", None)),
+        ("VALIDATE_RESULT", args.validate_result),
+        ("WEB_E2E_RESULT", args.web_e2e_result),
+        ("BFF_E2E_RESULT", args.bff_e2e_result),
+        ("SONAR_RESULT", args.sonar_result),
+        ("FORK_PR", args.fork_pr),
+    )
+    for env_name, value in overrides:
+        if value is not None:
+            env[env_name] = value
     decision = evaluate_required_gate(env)
     for item in decision["diagnostics"]:
         level = "warning" if item["severity"] == "warning" else "error"
@@ -3845,6 +4529,7 @@ def configure_parser(subparsers: Any) -> None:
         "required-gate",
         help="Evaluate mandatory Required dependency results fail-closed",
     )
+    gate.add_argument("--preflight-result", default=None)
     gate.add_argument("--validate-result", default=None)
     gate.add_argument("--web-e2e-result", default=None)
     gate.add_argument("--bff-e2e-result", default=None)

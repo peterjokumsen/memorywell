@@ -695,6 +695,7 @@ class ProducerBuilderTests(unittest.TestCase):
             required = reports.build_required_report(
                 {
                     **BASE_ENV,
+                    "PREFLIGHT_RESULT": "success",
                     "VALIDATE_RESULT": "success",
                     "WEB_E2E_RESULT": "success",
                     "BFF_E2E_RESULT": "success",
@@ -710,6 +711,7 @@ class ProducerBuilderTests(unittest.TestCase):
             fork_required = reports.build_required_report(
                 {
                     **BASE_ENV,
+                    "PREFLIGHT_RESULT": "success",
                     "VALIDATE_RESULT": "success",
                     "WEB_E2E_RESULT": "success",
                     "BFF_E2E_RESULT": "success",
@@ -731,6 +733,7 @@ class RequiredGateTests(unittest.TestCase):
     def _env(self, **overrides: str) -> dict[str, str]:
         env = {
             **BASE_ENV,
+            "PREFLIGHT_RESULT": "success",
             "VALIDATE_RESULT": "success",
             "WEB_E2E_RESULT": "success",
             "BFF_E2E_RESULT": "success",
@@ -743,6 +746,7 @@ class RequiredGateTests(unittest.TestCase):
     def _cli_gate(self, **overrides: str) -> tuple[int, str]:
         args = ["required-gate"]
         for key, flag in [
+            ("PREFLIGHT_RESULT", "--preflight-result"),
             ("VALIDATE_RESULT", "--validate-result"),
             ("WEB_E2E_RESULT", "--web-e2e-result"),
             ("BFF_E2E_RESULT", "--bff-e2e-result"),
@@ -780,6 +784,7 @@ class RequiredGateTests(unittest.TestCase):
 
     def test_all_cancelled_is_cancelled_not_failure_and_fails_closed_in_gate_cli(self):
         env = self._env(
+            PREFLIGHT_RESULT="cancelled",
             VALIDATE_RESULT="cancelled",
             WEB_E2E_RESULT="cancelled",
             BFF_E2E_RESULT="cancelled",
@@ -788,7 +793,8 @@ class RequiredGateTests(unittest.TestCase):
         decision = reports.evaluate_required_gate(env)
         self.assertEqual(decision["status"], "cancelled")
         self.assertEqual(
-            decision["failedJobs"], ["validate", "web-e2e", "bff-e2e", "sonar"]
+            decision["failedJobs"],
+            ["preflight", "validate", "web-e2e", "bff-e2e", "sonar"],
         )
         self.assertTrue(
             all(item["severity"] == "warning" for item in decision["diagnostics"])
@@ -811,6 +817,7 @@ class RequiredGateTests(unittest.TestCase):
             all(item["severity"] == "warning" for item in report["diagnostics"])
         )
         code, output = self._cli_gate(
+            PREFLIGHT_RESULT="cancelled",
             VALIDATE_RESULT="cancelled",
             WEB_E2E_RESULT="cancelled",
             BFF_E2E_RESULT="cancelled",
@@ -893,6 +900,7 @@ class RequiredGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env = self._env(
+                PREFLIGHT_RESULT="cancelled",
                 VALIDATE_RESULT="cancelled",
                 WEB_E2E_RESULT="cancelled",
                 BFF_E2E_RESULT="cancelled",
@@ -1402,6 +1410,475 @@ class ReportingCliTests(unittest.TestCase):
             self.assertEqual(aggregate["status"], "success")
             self.assertEqual(aggregate["reportingStatus"], "complete")
             self.assertEqual(aggregate["timings"]["status"], "unavailable")
+
+
+
+class PreflightReportTests(unittest.TestCase):
+    def _plan(self, **overrides: object) -> dict:
+        plan = {
+            "planStatus": "planned",
+            "affectedProjects": ["web-dashboard"],
+            "affectedProjectCount": 1,
+            "affectedProjectsKnown": True,
+            "policy": {"mainCiE2eExcluded": False},
+            "event": {"name": "pull_request", "ref": "refs/pull/392/merge"},
+            "e2e": {
+                "web": {
+                    "applicable": False,
+                    "status": "not-applicable-no-tasks",
+                    "reason": "no-tasks",
+                    "conservative": False,
+                    "taskCount": 0,
+                },
+                "bff": {
+                    "applicable": True,
+                    "status": "applicable",
+                    "reason": "planned",
+                    "conservative": False,
+                    "taskCount": 2,
+                },
+            },
+        }
+        for key, value in overrides.items():
+            if key in {"web", "bff"}:
+                plan["e2e"][key] = value
+            else:
+                plan[key] = value
+        return plan
+
+    def _env(self, plan_path: Path, **overrides: str) -> dict[str, str]:
+        env = {
+            **BASE_ENV,
+            "CONTRACTS_OUTCOME": "success",
+            "SCOPE_OUTCOME": "success",
+            "PLAN_OUTCOME": "success",
+            "PLAN_FILE": str(plan_path),
+            "JOB_STATUS": "success",
+        }
+        env.update(overrides)
+        return env
+
+    def test_preflight_report_collects_contract_scope_and_plan_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan_path = write_json(root / "ci-plan.json", self._plan())
+            report = reports.build_preflight_report(root, self._env(plan_path))
+        self.assertEqual(reports.validate_producer_report(report), [])
+        self.assertEqual(report["status"], "success")
+        self.assertEqual([check["status"] for check in report["checks"]], ["success", "success", "success"])
+        plan = report["evidence"]["plan"]
+        self.assertEqual(plan["status"], "planned")
+        self.assertEqual(plan["affectedProjects"], ["web-dashboard"])
+        self.assertTrue(plan["affectedProjectsKnown"])
+        self.assertEqual(plan["policy"], "default")
+        self.assertEqual(plan["e2e"]["web"]["status"], "not-applicable-no-tasks")
+        self.assertFalse(plan["e2e"]["web"]["applicable"])
+        self.assertEqual(plan["e2e"]["bff"]["status"], "applicable")
+        self.assertEqual(report["diagnostics"], [])
+
+    def test_contract_failure_reports_single_root_cause_not_missing_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = self._env(
+                root / "missing-plan.json",
+                CONTRACTS_OUTCOME="failure",
+                SCOPE_OUTCOME="skipped",
+                PLAN_OUTCOME="skipped",
+                PLAN_FILE="",
+                JOB_STATUS="failure",
+            )
+            report = reports.build_preflight_report(root, env)
+        self.assertEqual(reports.validate_producer_report(report), [])
+        self.assertEqual(report["status"], "failure")
+        self.assertEqual(
+            [check["status"] for check in report["checks"]],
+            ["failure", "skipped", "skipped"],
+        )
+        self.assertEqual(len([item for item in report["diagnostics"] if item["severity"] == "error"]), 1)
+        self.assertEqual(report["diagnostics"][0]["code"], "preflight-contracts-failed")
+        self.assertEqual(report["evidence"]["plan"]["status"], "unavailable")
+        self.assertFalse(report["evidence"]["plan"]["affectedProjectsKnown"])
+
+    def test_conservative_plan_is_warning_not_silent_success_claim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = self._plan(
+                planStatus="conservative",
+                web={
+                    "applicable": True,
+                    "status": "conservative-applicable",
+                    "reason": "plan-failed",
+                    "conservative": True,
+                    "taskCount": 0,
+                },
+                bff={
+                    "applicable": True,
+                    "status": "conservative-applicable",
+                    "reason": "plan-failed",
+                    "conservative": True,
+                    "taskCount": 0,
+                },
+            )
+            plan_path = write_json(root / "ci-plan.json", plan)
+            report = reports.build_preflight_report(root, self._env(plan_path))
+        self.assertEqual(reports.validate_producer_report(report), [])
+        self.assertEqual(report["status"], "success")
+        codes = [item["code"] for item in report["diagnostics"]]
+        self.assertIn("candidate-plan-conservative", codes)
+        self.assertTrue(all(item["severity"] == "warning" for item in report["diagnostics"]))
+        self.assertTrue(report["evidence"]["plan"]["e2e"]["web"]["applicable"])
+
+    def test_unavailable_plan_artifact_is_explicit_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "ci-plan.json"
+            bad.write_text("{not-json", encoding="utf-8")
+            report = reports.build_preflight_report(root, self._env(bad))
+        self.assertEqual(reports.validate_producer_report(report), [])
+        self.assertEqual(report["evidence"]["plan"]["status"], "unavailable")
+        self.assertIn(
+            "plan-artifact-unavailable",
+            [item["code"] for item in report["diagnostics"]],
+        )
+
+
+class VerifiedE2ESkipTests(unittest.TestCase):
+    def _env(self, **overrides: str) -> dict[str, str]:
+        env = {
+            **BASE_ENV,
+            "PREFLIGHT_RESULT": "success",
+            "PREFLIGHT_PLAN_STATUS": "planned",
+            "PREFLIGHT_SCOPE_HEAD": SHA,
+            "PREFLIGHT_AFFECTED_PROJECTS_KNOWN": "true",
+            "PREFLIGHT_HAS_WEB_E2E": "false",
+            "PREFLIGHT_WEB_E2E_STATUS": "not-applicable-no-tasks",
+            "PREFLIGHT_WEB_E2E_REASON": "no-tasks",
+            "PREFLIGHT_HAS_BFF_E2E": "true",
+            "PREFLIGHT_BFF_E2E_STATUS": "applicable",
+            "PREFLIGHT_BFF_E2E_REASON": "planned",
+            "PREFLIGHT_E2E_POLICY": "default",
+            "PREFLIGHT_EVENT_NAME": "pull_request",
+            "PREFLIGHT_EVENT_REF": "refs/pull/392/merge",
+            "VALIDATE_RESULT": "success",
+            "WEB_E2E_RESULT": "skipped",
+            "BFF_E2E_RESULT": "success",
+            "SONAR_RESULT": "success",
+            "FORK_PR": "false",
+        }
+        env.update(overrides)
+        return env
+
+    def test_verified_no_task_e2e_skip_is_accepted(self):
+        decision = reports.evaluate_required_gate(self._env())
+        self.assertEqual(decision["status"], "success")
+        self.assertEqual(decision["failedJobs"], [])
+        web = next(item for item in decision["results"] if item["job"] == "web-e2e")
+        self.assertEqual(web["result"], "skipped")
+        self.assertEqual(web["status"], "not-applicable")
+        self.assertEqual(web["applicability"], "verified-not-applicable")
+        web_check = next(item for item in decision["checks"] if item["id"] == "gate-web-e2e")
+        self.assertEqual(web_check["status"], "not-applicable")
+        self.assertEqual(decision["diagnostics"], [])
+
+    def test_verified_main_policy_e2e_skip_is_accepted(self):
+        env = self._env(
+            VALIDATE_RESULT="success",
+            WEB_E2E_RESULT="success",
+            BFF_E2E_RESULT="skipped",
+            PREFLIGHT_PLAN_STATUS="full",
+            PREFLIGHT_HAS_BFF_E2E="false",
+            PREFLIGHT_BFF_E2E_STATUS="not-applicable-main-policy",
+            PREFLIGHT_BFF_E2E_REASON="main-ci-e2e-excluded",
+            PREFLIGHT_E2E_POLICY="main-ci-e2e-excluded",
+            PREFLIGHT_EVENT_NAME="push",
+            PREFLIGHT_EVENT_REF="refs/heads/main",
+        )
+        decision = reports.evaluate_required_gate(env)
+        self.assertEqual(decision["status"], "success")
+        bff = next(item for item in decision["results"] if item["job"] == "bff-e2e")
+        self.assertEqual(bff["status"], "not-applicable")
+        self.assertIn("main CI E2E policy", bff["reason"])
+        env["PREFLIGHT_PLAN_STATUS"] = "conservative"
+        decision = reports.evaluate_required_gate(env)
+        self.assertEqual(decision["status"], "success")
+
+    def test_unverified_or_mismatched_skips_fail_closed(self):
+        cases = [
+            {
+                "PREFLIGHT_HAS_WEB_E2E": "true",
+                "PREFLIGHT_WEB_E2E_STATUS": "applicable",
+                "PREFLIGHT_WEB_E2E_REASON": "planned",
+            },
+            {
+                "PREFLIGHT_PLAN_STATUS": "conservative",
+                "PREFLIGHT_WEB_E2E_STATUS": "not-applicable-no-tasks",
+            },
+            {"PREFLIGHT_SCOPE_HEAD": "b" * 40},
+            {"PREFLIGHT_AFFECTED_PROJECTS_KNOWN": "false"},
+            {"PREFLIGHT_AFFECTED_PROJECTS_KNOWN": ""},
+            {"PREFLIGHT_WEB_E2E_REASON": "different"},
+            {"PREFLIGHT_WEB_E2E_STATUS": "unknown"},
+        ]
+        for overrides in cases:
+            with self.subTest(overrides=overrides):
+                decision = reports.evaluate_required_gate(self._env(**overrides))
+                self.assertEqual(decision["status"], "failure")
+                self.assertEqual(decision["failedJobs"], ["web-e2e"])
+                web = next(item for item in decision["results"] if item["job"] == "web-e2e")
+                self.assertEqual(web["status"], "skipped")
+                self.assertIn("without verified", web["reason"])
+                self.assertTrue(any(item["severity"] == "error" for item in decision["diagnostics"]))
+
+        env = self._env(
+            WEB_E2E_RESULT="success",
+            BFF_E2E_RESULT="skipped",
+            PREFLIGHT_PLAN_STATUS="full",
+            PREFLIGHT_HAS_BFF_E2E="false",
+            PREFLIGHT_BFF_E2E_STATUS="not-applicable-main-policy",
+            PREFLIGHT_BFF_E2E_REASON="main-ci-e2e-excluded",
+            PREFLIGHT_E2E_POLICY="main-ci-e2e-excluded",
+            PREFLIGHT_EVENT_NAME="pull_request",
+            PREFLIGHT_EVENT_REF="refs/heads/feat/stack",
+        )
+        decision = reports.evaluate_required_gate(env)
+        self.assertEqual(decision["status"], "failure")
+        self.assertEqual(decision["failedJobs"], ["bff-e2e"])
+
+    def test_preflight_failure_reports_root_only_and_blocks_downstream(self):
+        env = self._env(
+            PREFLIGHT_RESULT="failure",
+            VALIDATE_RESULT="skipped",
+            WEB_E2E_RESULT="skipped",
+            BFF_E2E_RESULT="skipped",
+            SONAR_RESULT="skipped",
+        )
+        decision = reports.evaluate_required_gate(env)
+        self.assertEqual(decision["status"], "failure")
+        self.assertEqual(decision["failedJobs"], ["preflight"])
+        errors = [item for item in decision["diagnostics"] if item["severity"] == "error"]
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]["checkId"], "gate-preflight")
+        for job in ("validate", "web-e2e", "bff-e2e", "sonar"):
+            result = next(item for item in decision["results"] if item["job"] == job)
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["blockedBy"], "preflight")
+
+    def test_preflight_cancellation_keeps_required_cancelled(self):
+        env = self._env(
+            PREFLIGHT_RESULT="cancelled",
+            VALIDATE_RESULT="skipped",
+            WEB_E2E_RESULT="skipped",
+            BFF_E2E_RESULT="skipped",
+            SONAR_RESULT="skipped",
+        )
+        decision = reports.evaluate_required_gate(env)
+        self.assertEqual(decision["status"], "cancelled")
+        self.assertEqual(
+            decision["failedJobs"],
+            ["preflight", "validate", "web-e2e", "bff-e2e", "sonar"],
+        )
+        self.assertTrue(all(item["severity"] == "warning" for item in decision["diagnostics"]))
+
+
+class PreflightAggregationTests(unittest.TestCase):
+    def _plan(self, **overrides: object) -> dict:
+        plan = {
+            "planStatus": "planned",
+            "affectedProjects": ["web-dashboard"],
+            "affectedProjectCount": 1,
+            "affectedProjectsKnown": True,
+            "policy": {"mainCiE2eExcluded": False},
+            "event": {"name": "pull_request", "ref": "refs/pull/392/merge"},
+            "e2e": {
+                "web": {
+                    "applicable": False,
+                    "status": "not-applicable-no-tasks",
+                    "reason": "no-tasks",
+                    "conservative": False,
+                    "taskCount": 0,
+                },
+                "bff": {
+                    "applicable": True,
+                    "status": "applicable",
+                    "reason": "planned",
+                    "conservative": False,
+                    "taskCount": 2,
+                },
+            },
+        }
+        for key, value in overrides.items():
+            if key in {"web", "bff"}:
+                plan["e2e"][key] = value
+            else:
+                plan[key] = value
+        return plan
+
+    def _preflight_env(self, plan_path: Path, **overrides: str) -> dict[str, str]:
+        env = {
+            **BASE_ENV,
+            "CONTRACTS_OUTCOME": "success",
+            "SCOPE_OUTCOME": "success",
+            "PLAN_OUTCOME": "success",
+            "PLAN_FILE": str(plan_path),
+            "JOB_STATUS": "success",
+        }
+        env.update(overrides)
+        return env
+
+    def _required_env(self, **overrides: str) -> dict[str, str]:
+        env = {
+            **BASE_ENV,
+            "PREFLIGHT_RESULT": "success",
+            "PREFLIGHT_PLAN_STATUS": "planned",
+            "PREFLIGHT_SCOPE_HEAD": SHA,
+            "PREFLIGHT_AFFECTED_PROJECTS_KNOWN": "true",
+            "PREFLIGHT_HAS_WEB_E2E": "false",
+            "PREFLIGHT_WEB_E2E_STATUS": "not-applicable-no-tasks",
+            "PREFLIGHT_WEB_E2E_REASON": "no-tasks",
+            "PREFLIGHT_HAS_BFF_E2E": "true",
+            "PREFLIGHT_BFF_E2E_STATUS": "applicable",
+            "PREFLIGHT_BFF_E2E_REASON": "planned",
+            "PREFLIGHT_E2E_POLICY": "default",
+            "PREFLIGHT_EVENT_NAME": "pull_request",
+            "PREFLIGHT_EVENT_REF": "refs/pull/392/merge",
+            "VALIDATE_RESULT": "success",
+            "WEB_E2E_RESULT": "skipped",
+            "BFF_E2E_RESULT": "success",
+            "SONAR_RESULT": "success",
+            "FORK_PR": "false",
+        }
+        env.update(overrides)
+        return env
+
+    def _aggregate(self, reports_root: Path, preflight_path: Path, required_path: Path, include_bff: bool = True) -> dict:
+        paths = [
+            ("preflight", preflight_path),
+            ("validate", REFERENCE / "validate.json"),
+            ("sonar", REFERENCE / "sonar.json"),
+            ("required", required_path),
+        ]
+        if include_bff:
+            paths.insert(2, ("bff-e2e", REFERENCE / "bff-e2e.json"))
+        return reports.aggregate_reports(
+            paths,
+            expected_repository="peterjokumsen/memorywell",
+            expected_run_id=51279026798,
+            expected_run_attempt=1,
+            expected_candidate_sha=SHA,
+        )
+
+    def test_verified_not_applicable_e2e_is_synthesized_without_skipped_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan_path = write_json(root / "ci-plan.json", self._plan())
+            preflight = reports.build_preflight_report(
+                root, self._preflight_env(plan_path)
+            )
+            preflight_path = write_json(root / "preflight.json", preflight)
+            required = reports.build_required_report(self._required_env())
+            required_path = write_json(root / "required.json", required)
+            aggregate = self._aggregate(root, preflight_path, required_path)
+        self.assertEqual(reports.validate_workflow_report(aggregate), [])
+        self.assertEqual(aggregate["status"], "success")
+        self.assertEqual(aggregate["reportingStatus"], "complete")
+        self.assertEqual(aggregate["missingProducers"], [])
+        tests = [item for item in aggregate["evidence"]["tests"] if item.get("producer") == "web-e2e"]
+        self.assertEqual(len(tests), 1)
+        self.assertEqual(tests[0]["status"], "not-run")
+        self.assertEqual(tests[0]["source"], "preflight-applicability")
+        self.assertEqual(aggregate["evidence"]["visual"]["status"], "not-applicable")
+        web_gate = next(
+            item
+            for item in aggregate["gate"]["results"]
+            if item.get("job") == "web-e2e"
+        )
+        self.assertEqual(web_gate["status"], "not-applicable")
+        self.assertIn("web-e2e", [item["producer"] for item in aggregate["producers"]])
+        rendered = dashboard.render_workflow_report(aggregate)
+        self.assertIn("not-applicable", rendered)
+        self.assertNotIn("Required gate failed for: web-e2e", rendered)
+        self.assertIn("Candidate plan", rendered)
+
+    def test_unverified_skip_is_not_synthesized_and_reports_missing_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan_path = write_json(root / "ci-plan.json", self._plan())
+            preflight = reports.build_preflight_report(
+                root,
+                self._preflight_env(
+                    plan_path,
+                    CONTRACTS_OUTCOME="success",
+                    SCOPE_OUTCOME="success",
+                    PLAN_OUTCOME="success",
+                ),
+            )
+            preflight_path = write_json(root / "preflight.json", preflight)
+            required = reports.build_required_report(
+                self._required_env(
+                    PREFLIGHT_HAS_WEB_E2E="true",
+                    PREFLIGHT_WEB_E2E_STATUS="applicable",
+                    PREFLIGHT_WEB_E2E_REASON="planned",
+                )
+            )
+            required_path = write_json(root / "required.json", required)
+            aggregate = self._aggregate(root, preflight_path, required_path)
+        self.assertEqual(aggregate["status"], "failure")
+        self.assertIn("web-e2e", aggregate["missingProducers"])
+        self.assertNotIn(
+            "web-e2e", [item["producer"] for item in aggregate["producers"]]
+        )
+        self.assertIn("web-e2e", aggregate["gate"]["failedJobs"])
+        self.assertNotEqual(aggregate["reportingStatus"], "complete")
+
+    def test_preflight_failure_aggregates_root_failure_without_missing_artifact_wall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            preflight = reports.build_preflight_report(
+                root,
+                self._preflight_env(
+                    root / "missing-plan.json",
+                    CONTRACTS_OUTCOME="failure",
+                    SCOPE_OUTCOME="skipped",
+                    PLAN_OUTCOME="skipped",
+                    PLAN_FILE="",
+                    JOB_STATUS="failure",
+                ),
+            )
+            preflight_path = write_json(root / "preflight.json", preflight)
+            required = reports.build_required_report(
+                self._required_env(
+                    PREFLIGHT_RESULT="failure",
+                    VALIDATE_RESULT="skipped",
+                    WEB_E2E_RESULT="skipped",
+                    BFF_E2E_RESULT="skipped",
+                    SONAR_RESULT="skipped",
+                    JOB_STATUS="failure",
+                )
+            )
+            required_path = write_json(root / "required.json", required)
+            aggregate = reports.aggregate_reports(
+                [
+                    ("preflight", preflight_path),
+                    ("required", required_path),
+                ],
+                expected_repository="peterjokumsen/memorywell",
+                expected_run_id=51279026798,
+                expected_run_attempt=1,
+                expected_candidate_sha=SHA,
+            )
+        self.assertEqual(reports.validate_workflow_report(aggregate), [])
+        self.assertEqual(aggregate["status"], "failure")
+        self.assertEqual(aggregate["reportingStatus"], "complete")
+        self.assertEqual(aggregate["missingProducers"], [])
+        self.assertEqual(aggregate["gate"]["failedJobs"], ["preflight"])
+        diagnostics = aggregate["diagnostics"]
+        self.assertIn("preflight-contracts-failed", [item["code"] for item in diagnostics])
+        self.assertNotIn("missing-report", [item["code"] for item in diagnostics])
+        rendered = dashboard.render_workflow_report(aggregate)
+        self.assertIn("**Required gate failed** for: preflight", rendered)
+        for blocked in ("validate", "web-e2e", "bff-e2e", "sonar"):
+            self.assertNotIn(f"Required gate failed for: {blocked}", rendered)
+
 
 
 if __name__ == "__main__":

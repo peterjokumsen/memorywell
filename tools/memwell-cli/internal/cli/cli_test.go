@@ -755,7 +755,7 @@ esac
 	rc, stdout, _ := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{
 		"screenshot-report", "baseline",
-		"--workflows", "nightly-web-screenshots.yml",
+		"--workflows", "nightly-e2e.yml",
 		"--branch", "main",
 		"--artifact", "web-screenshots",
 		"--destination", destination,
@@ -765,14 +765,14 @@ esac
 	}); code != 0 {
 		t.Fatalf("baseline code = %d", code)
 	}
-	if !strings.Contains(stdout.String(), "nightly-web-screenshots.yml run #10") {
+	if !strings.Contains(stdout.String(), "nightly-e2e.yml run #10") {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 	raw, err := os.ReadFile(outputJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"status": "available"`, `"runId": 10`, `"label": "nightly-web-screenshots.yml run #10"`} {
+	for _, want := range []string{`"status": "available"`, `"runId": 10`, `"label": "nightly-e2e.yml run #10"`} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("baseline JSON missing %q: %s", want, raw)
 		}
@@ -784,7 +784,7 @@ esac
 	rc, _, stderr := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{
 		"screenshot-report", "baseline",
-		"--workflows", "nightly-web-screenshots.yml",
+		"--workflows", "nightly-e2e.yml",
 		"--destination", filepath.Join(root, "bad-baseline"),
 		"--repository", "",
 	}); code != 1 {

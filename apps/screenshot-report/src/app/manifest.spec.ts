@@ -227,7 +227,7 @@ describe('validateManifest', () => {
     const valid = validateManifest({
       ...shared,
       baseline: {
-        label: 'nightly-web-screenshots.yml run #100',
+        label: 'nightly-e2e.yml run #100',
         run: {
           runId: 100,
           runUrl: 'https://github.com/org/repo/actions/runs/100',

@@ -60,10 +60,162 @@ defaults:
     shell: bash
 
 jobs:
+  preflight:
+    name: Validate Nx affected dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      scope_mode: ${{ steps.plan.outputs.scope_mode }}
+      scope_reason: ${{ steps.plan.outputs.scope_reason }}
+      scope_base: ${{ steps.plan.outputs.scope_base }}
+      scope_head: ${{ steps.plan.outputs.scope_head }}
+      scope_incremental_base: ${{ steps.plan.outputs.scope_incremental_base }}
+      scope_cumulative_base: ${{ steps.plan.outputs.scope_cumulative_base }}
+      validation_mode: ${{ steps.plan.outputs.validation_mode }}
+      validation_reason: ${{ steps.plan.outputs.validation_reason }}
+      event_name: ${{ steps.plan.outputs.event_name }}
+      event_ref: ${{ steps.plan.outputs.event_ref }}
+      plan_status: ${{ steps.plan.outputs.plan_status }}
+      plan_file: ${{ steps.plan.outputs.plan_file }}
+      affected_projects_known: ${{ steps.plan.outputs.affected_projects_known }}
+      affected_projects_truncated: ${{ steps.plan.outputs.affected_projects_truncated }}
+      affected_projects: ${{ steps.plan.outputs.affected_projects }}
+      affected_project_count: ${{ steps.plan.outputs.affected_project_count }}
+      validation_plan_status: ${{ steps.plan.outputs.validation_plan_status }}
+      validation_plan_reason: ${{ steps.plan.outputs.validation_plan_reason }}
+      validation_conservative: ${{ steps.plan.outputs.validation_conservative }}
+      validation_has_tasks: ${{ steps.plan.outputs.validation_has_tasks }}
+      validation_task_count: ${{ steps.plan.outputs.validation_task_count }}
+      has_dotnet_tasks: ${{ steps.plan.outputs.has_dotnet_tasks }}
+      has_bicep_tasks: ${{ steps.plan.outputs.has_bicep_tasks }}
+      needs_python_coverage: ${{ steps.plan.outputs.needs_python_coverage }}
+      has_web_e2e: ${{ steps.plan.outputs.has_web_e2e }}
+      web_e2e_status: ${{ steps.plan.outputs.web_e2e_status }}
+      web_e2e_reason: ${{ steps.plan.outputs.web_e2e_reason }}
+      web_e2e_task_count: ${{ steps.plan.outputs.web_e2e_task_count }}
+      has_bff_e2e: ${{ steps.plan.outputs.has_bff_e2e }}
+      bff_e2e_status: ${{ steps.plan.outputs.bff_e2e_status }}
+      bff_e2e_reason: ${{ steps.plan.outputs.bff_e2e_reason }}
+      bff_e2e_task_count: ${{ steps.plan.outputs.bff_e2e_task_count }}
+      e2e_policy: ${{ steps.plan.outputs.e2e_policy }}
+    env:
+      NX_NO_CLOUD: 'true'
+      CI_REPORT_DIR: ci-reports
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Set up native preflight toolchain
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          node: 'true'
+          install-node-deps: 'true'
+          dotnet: 'true'
+          go: 'true'
+          python: 'true'
+
+      - name: Run affected dependency contracts
+        id: contracts
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci test-affected
+
+      - name: Resolve CI scope once
+        id: scope
+        uses: ./.github/actions/resolve-ci-scope
+        with:
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          head-sha: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+
+      - name: Plan actual candidate Nx tasks and E2E applicability
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
+          SCOPE_REASON: ${{ steps.scope.outputs.reason }}
+          SCOPE_BASE: ${{ steps.scope.outputs.base }}
+          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+          SCOPE_INCREMENTAL_BASE: ${{ steps.scope.outputs.incremental_base }}
+          SCOPE_CUMULATIVE_BASE: ${{ steps.scope.outputs.cumulative_base }}
+          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
+          VALIDATION_REASON: ${{ steps.scope.outputs.validation_reason }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci candidate-plan \
+            --event-name "$EVENT_NAME" \
+            --ref "$EVENT_REF" \
+            --scope-mode "$SCOPE_MODE" \
+            --scope-reason "$SCOPE_REASON" \
+            --scope-base "$SCOPE_BASE" \
+            --scope-head "$SCOPE_HEAD" \
+            --scope-incremental-base "$SCOPE_INCREMENTAL_BASE" \
+            --scope-cumulative-base "$SCOPE_CUMULATIVE_BASE" \
+            --validation-mode "$VALIDATION_MODE" \
+            --validation-reason "$VALIDATION_REASON" \
+            --plan-file "$CI_REPORT_DIR/ci-plan.json" >> "$GITHUB_OUTPUT"
+
+      - name: Upload detailed candidate plan artifact
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ci-plan
+          if-no-files-found: error
+          path: ci-reports/ci-plan.json
+
+      - name: Collect structured preflight report
+        if: ${{ !cancelled() }}
+        env:
+          CI_REPORT_DIR: ci-reports
+          RUN_REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_EVENT: ${{ github.event_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          CANDIDATE_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
+          SCOPE_REASON: ${{ steps.scope.outputs.reason }}
+          SCOPE_BASE: ${{ steps.scope.outputs.base }}
+          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+          SCOPE_INCREMENTAL_BASE: ${{ steps.scope.outputs.incremental_base }}
+          SCOPE_CUMULATIVE_BASE: ${{ steps.scope.outputs.cumulative_base }}
+          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
+          VALIDATION_REASON: ${{ steps.scope.outputs.validation_reason }}
+          CONTRACTS_OUTCOME: ${{ steps.contracts.outcome }}
+          SCOPE_OUTCOME: ${{ steps.scope.outcome }}
+          PLAN_OUTCOME: ${{ steps.plan.outcome }}
+          PLAN_FILE: ${{ steps.plan.outputs.plan_file }}
+          PLAN_STATUS: ${{ steps.plan.outputs.plan_status }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_REPORT_DIR"
+          ./tools/shims/ci report collect preflight \
+            --report-dir "$CI_REPORT_DIR" \
+            --output "$CI_REPORT_DIR/preflight.json"
+
+      - name: Upload structured preflight report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ci-report-preflight
+          if-no-files-found: error
+          path: ci-reports/preflight.json
+
   validate:
     name: Validate Nx workspace
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    needs: preflight
     environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
     permissions:
       contents: read
@@ -84,44 +236,18 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Resolve CI scope once
-        id: scope
-        uses: ./.github/actions/resolve-ci-scope
-        with:
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          head-sha: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-
-      - name: Set up native preflight toolchain
+      - name: Set up native validation, restore and hygiene toolchain
         uses: ./.github/actions/setup-native-toolchain
         with:
           node: 'true'
           install-node-deps: 'true'
           dotnet: 'true'
+          restore-dotnet: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}
           go: 'true'
-
-      - name: Plan Nx tasks from the dependency graph
-        id: plan
-        env:
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
-        run: |
-          set -euo pipefail
-          ./tools/shims/ci plan \
-            --mode "$VALIDATION_MODE" \
-            --base "$SCOPE_BASE" \
-            --head "$SCOPE_HEAD" \
-            --targets lint,build,format:check,test:coverage >> "$GITHUB_OUTPUT"
-
-      - name: Set up native validation, restore and hygiene toolchain
-        uses: ./.github/actions/setup-native-toolchain
-        with:
-          dotnet: 'true'
-          restore-dotnet: ${{ steps.plan.outputs.has_dotnet_tasks != 'false' }}
           python: 'true'
-          install-coverage: ${{ steps.plan.outputs.needs_python_coverage != 'false' }}
+          install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}
           install-pre-commit: 'true'
-          bicep: ${{ steps.plan.outputs.has_bicep_tasks != 'false' }}
+          bicep: ${{ needs.preflight.outputs.has_bicep_tasks != 'false' }}
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
@@ -141,9 +267,9 @@ jobs:
       - name: Check formatting (nx)
         id: format-nx
         env:
-          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
+          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
+          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
         run: |
           set -euo pipefail
           if [[ "$SCOPE_MODE" == "affected" ]]; then
@@ -156,9 +282,9 @@ jobs:
       - name: Check .NET formatting
         id: format-dotnet
         env:
-          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
+          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
+          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
         run: |
           set -euo pipefail
           if [[ "$SCOPE_MODE" != "affected" ]]; then
@@ -219,9 +345,9 @@ jobs:
       - name: Run unified Nx validation
         id: nx-validation
         env:
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
+          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
+          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
         run: |
           set -euo pipefail
           mkdir -p "$CI_REPORT_DIR"
@@ -240,9 +366,9 @@ jobs:
       - name: Verify mandatory coverage outputs
         id: verify-coverage
         env:
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
+          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
+          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
+          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
         run: |
           set -euo pipefail
           mkdir -p "$CI_REPORT_DIR"
@@ -325,14 +451,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
-          SCOPE_REASON: ${{ steps.scope.outputs.reason }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
-          SCOPE_INCREMENTAL_BASE: ${{ steps.scope.outputs.incremental_base }}
-          SCOPE_CUMULATIVE_BASE: ${{ steps.scope.outputs.cumulative_base }}
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          VALIDATION_REASON: ${{ steps.scope.outputs.validation_reason }}
+          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
+          SCOPE_REASON: ${{ needs.preflight.outputs.scope_reason }}
+          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
+          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
+          SCOPE_INCREMENTAL_BASE: ${{ needs.preflight.outputs.scope_incremental_base }}
+          SCOPE_CUMULATIVE_BASE: ${{ needs.preflight.outputs.scope_cumulative_base }}
+          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
+          VALIDATION_REASON: ${{ needs.preflight.outputs.validation_reason }}
           PRE_COMMIT_OUTCOME: ${{ steps.pre-commit.outcome }}
           FORMAT_NX_OUTCOME: ${{ steps.format-nx.outcome }}
           FORMAT_DOTNET_OUTCOME: ${{ steps.format-dotnet.outcome }}
@@ -376,6 +502,8 @@ jobs:
     name: E2E (web)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    needs: [preflight]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.has_web_e2e != 'false' }}
     permissions:
       contents: read
       actions: read
@@ -398,48 +526,22 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Resolve CI scope once
-        id: scope
-        uses: ./.github/actions/resolve-ci-scope
-        with:
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          head-sha: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          non-pr-reason: non-pr-full
-
-      - name: Set up native web preflight toolchain
+      - name: Set up native web toolchain
         uses: ./.github/actions/setup-native-toolchain
         with:
           node: 'true'
           install-node-deps: 'true'
           go: 'true'
 
-      - name: Plan web E2E tasks from the Nx graph
-        id: plan
-        env:
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
-        run: |
-          set -euo pipefail
-          ./tools/shims/ci plan \
-            --mode "$VALIDATION_MODE" \
-            --base "$SCOPE_BASE" \
-            --head "$SCOPE_HEAD" \
-            --targets e2e \
-            --platform angular >> "$GITHUB_OUTPUT"
-
       - name: Set up Nx Cloud
-        if: steps.plan.outputs.has_tasks != 'false'
         uses: ./.github/actions/nx-cloud-setup
 
-      - name: Set up Playwright Chromium runtime for affected E2E
-        if: steps.plan.outputs.has_tasks != 'false'
+      - name: Set up Playwright Chromium runtime for applicable E2E
         uses: ./.github/actions/setup-native-toolchain
         with:
           playwright: 'true'
 
       - name: Build MemoryWell CLI
-        if: steps.plan.outputs.has_tasks != 'false' || github.event_name == 'pull_request'
         run: |
           set -euo pipefail
           args=(pnpm exec nx build memwell-cli)
@@ -450,7 +552,6 @@ jobs:
 
       - name: Run web e2e tests
         id: web-e2e-pr
-        if: steps.plan.outputs.has_tasks != 'false'
         uses: ./.github/actions/nx-affected
         env:
           WEB_E2E_SCREENSHOTS: ${{ github.event_name == 'pull_request' && '1' || '' }}
@@ -459,17 +560,12 @@ jobs:
           platform: angular
           base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           fresh: ${{ env.FRESH_VALIDATION }}
-          scope-mode: ${{ steps.scope.outputs.mode }}
-          scope-reason: ${{ steps.scope.outputs.reason }}
-          scope-base: ${{ steps.scope.outputs.base }}
-          scope-head: ${{ steps.scope.outputs.head }}
-          scope-incremental-base: ${{ steps.scope.outputs.incremental_base }}
-          scope-cumulative-base: ${{ steps.scope.outputs.cumulative_base }}
-
-      - name: Record explicit unaffected web E2E no-op
-        if: steps.plan.outputs.has_tasks == 'false'
-        run: |
-          echo "No affected platform:angular e2e tasks in the verified Nx graph; browser setup and E2E execution skipped (explicit successful no-op)."
+          scope-mode: ${{ needs.preflight.outputs.scope_mode }}
+          scope-reason: ${{ needs.preflight.outputs.scope_reason }}
+          scope-base: ${{ needs.preflight.outputs.scope_base }}
+          scope-head: ${{ needs.preflight.outputs.scope_head }}
+          scope-incremental-base: ${{ needs.preflight.outputs.scope_incremental_base }}
+          scope-cumulative-base: ${{ needs.preflight.outputs.scope_cumulative_base }}
 
       - name: Upload web Playwright report artifacts
         id: upload-web-playwright-report
@@ -503,12 +599,12 @@ jobs:
 
       - name: Download screenshot baseline
         id: screenshot-baseline
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: ./.github/actions/download-screenshot-baseline
 
       - name: Compare web screenshots with baseline
         id: visual-diff-compare
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           BASELINE_LABEL: ${{ steps.screenshot-baseline.outputs.source }}
         run: |
@@ -522,7 +618,7 @@ jobs:
 
       - name: Write screenshot report provenance
         id: visual-provenance
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: ./.github/actions/write-screenshot-provenance
         with:
           capture-outcome: ${{ steps.web-e2e-pr.outcome }}
@@ -572,16 +668,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
-          SCOPE_REASON: ${{ steps.scope.outputs.reason }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
-          SCOPE_INCREMENTAL_BASE: ${{ steps.scope.outputs.incremental_base }}
-          SCOPE_CUMULATIVE_BASE: ${{ steps.scope.outputs.cumulative_base }}
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          VALIDATION_REASON: ${{ steps.scope.outputs.validation_reason }}
-          CAPTURE_OUTCOME: ${{ steps.plan.outputs.has_tasks == 'false' && 'skipped' || steps.web-e2e-pr.outcome }}
-          E2E_NOT_APPLICABLE_REASON: ${{ steps.plan.outputs.has_tasks == 'false' && format('No affected platform:angular e2e tasks in the verified Nx graph (plan {0}, task count {1}).', steps.plan.outputs.reason, steps.plan.outputs.task_count) || '' }}
+          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
+          SCOPE_REASON: ${{ needs.preflight.outputs.scope_reason }}
+          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
+          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
+          SCOPE_INCREMENTAL_BASE: ${{ needs.preflight.outputs.scope_incremental_base }}
+          SCOPE_CUMULATIVE_BASE: ${{ needs.preflight.outputs.scope_cumulative_base }}
+          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
+          VALIDATION_REASON: ${{ needs.preflight.outputs.validation_reason }}
+          CAPTURE_OUTCOME: ${{ steps.web-e2e-pr.outcome }}
           BASELINE_OUTCOME: ${{ steps.screenshot-baseline.outcome }}
           BASELINE_STATUS: ${{ steps.screenshot-baseline.outputs.status }}
           BASELINE_REASON: ${{ steps.screenshot-baseline.outputs.reason }}
@@ -600,8 +695,8 @@ jobs:
           SCREENSHOTS_ARTIFACT_URL: ${{ steps.upload-web-screenshots.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-web-screenshots.outputs.artifact-id) || '' }}
           PLAYWRIGHT_REPORT_URL: ${{ steps.upload-web-playwright-report.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-web-playwright-report.outputs.artifact-id) || '' }}
           GALLERY_URL: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && format('https://{0}.github.io/{1}/pr/{2}/', github.repository_owner, github.event.repository.name, github.event.pull_request.number) || '' }}
-          VISUAL_APPLICABLE: ${{ github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false' && 'true' || 'false' }}
-          VISUAL_SCOPE: ${{ github.event_name == 'pull_request' && steps.plan.outputs.has_tasks != 'false' && 'affected' || 'full' }}
+          VISUAL_APPLICABLE: ${{ github.event_name == 'pull_request' && 'true' || 'false' }}
+          VISUAL_SCOPE: ${{ github.event_name == 'pull_request' && 'affected' || 'full' }}
           JOB_STATUS: ${{ job.status }}
         run: |
           set -euo pipefail
@@ -622,6 +717,8 @@ jobs:
     name: E2E (BFF)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    needs: [preflight]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.has_bff_e2e != 'false' }}
     permissions:
       contents: read
       actions: read
@@ -642,15 +739,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Resolve CI scope once
-        id: scope
-        uses: ./.github/actions/resolve-ci-scope
-        with:
-          base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          head-sha: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-          non-pr-reason: non-pr-full
-
-      - name: Set up native BFF preflight toolchain
+      - name: Set up native BFF toolchain
         uses: ./.github/actions/setup-native-toolchain
         with:
           node: 'true'
@@ -659,51 +748,28 @@ jobs:
           go: 'true'
           functions: 'true'
 
-      - name: Plan BFF E2E tasks from the Nx graph
-        id: plan
-        env:
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
-        run: |
-          set -euo pipefail
-          ./tools/shims/ci plan \
-            --mode "$VALIDATION_MODE" \
-            --base "$SCOPE_BASE" \
-            --head "$SCOPE_HEAD" \
-            --targets e2e \
-            --platform dotnet >> "$GITHUB_OUTPUT"
-
       - name: Set up Nx Cloud
-        if: steps.plan.outputs.has_tasks != 'false'
         uses: ./.github/actions/nx-cloud-setup
 
-      - name: Restore .NET solution for affected BFF E2E
-        if: steps.plan.outputs.has_tasks != 'false'
+      - name: Restore .NET solution for applicable BFF E2E
         uses: ./.github/actions/setup-native-toolchain
         with:
           restore-dotnet: 'true'
 
       - name: Run BFF e2e tests
         id: bff-e2e-pr
-        if: steps.plan.outputs.has_tasks != 'false'
         uses: ./.github/actions/nx-affected
         with:
           target: e2e
           platform: dotnet
           base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           fresh: ${{ env.FRESH_VALIDATION }}
-          scope-mode: ${{ steps.scope.outputs.mode }}
-          scope-reason: ${{ steps.scope.outputs.reason }}
-          scope-base: ${{ steps.scope.outputs.base }}
-          scope-head: ${{ steps.scope.outputs.head }}
-          scope-incremental-base: ${{ steps.scope.outputs.incremental_base }}
-          scope-cumulative-base: ${{ steps.scope.outputs.cumulative_base }}
-
-      - name: Record explicit unaffected BFF E2E no-op
-        if: steps.plan.outputs.has_tasks == 'false'
-        run: |
-          echo "No affected platform:dotnet e2e tasks in the verified Nx graph; restore and E2E execution skipped (explicit successful no-op)."
+          scope-mode: ${{ needs.preflight.outputs.scope_mode }}
+          scope-reason: ${{ needs.preflight.outputs.scope_reason }}
+          scope-base: ${{ needs.preflight.outputs.scope_base }}
+          scope-head: ${{ needs.preflight.outputs.scope_head }}
+          scope-incremental-base: ${{ needs.preflight.outputs.scope_incremental_base }}
+          scope-cumulative-base: ${{ needs.preflight.outputs.scope_cumulative_base }}
 
       - name: Upload BFF Playwright report artifacts
         id: upload-bff-playwright-report
@@ -754,16 +820,15 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          SCOPE_MODE: ${{ steps.scope.outputs.mode }}
-          SCOPE_REASON: ${{ steps.scope.outputs.reason }}
-          SCOPE_BASE: ${{ steps.scope.outputs.base }}
-          SCOPE_HEAD: ${{ steps.scope.outputs.head }}
-          SCOPE_INCREMENTAL_BASE: ${{ steps.scope.outputs.incremental_base }}
-          SCOPE_CUMULATIVE_BASE: ${{ steps.scope.outputs.cumulative_base }}
-          VALIDATION_MODE: ${{ steps.scope.outputs.validation_mode }}
-          VALIDATION_REASON: ${{ steps.scope.outputs.validation_reason }}
-          E2E_OUTCOME: ${{ steps.plan.outputs.has_tasks == 'false' && 'skipped' || steps.bff-e2e-pr.outcome }}
-          E2E_NOT_APPLICABLE_REASON: ${{ steps.plan.outputs.has_tasks == 'false' && format('No affected platform:dotnet e2e tasks in the verified Nx graph (plan {0}, task count {1}).', steps.plan.outputs.reason, steps.plan.outputs.task_count) || '' }}
+          SCOPE_MODE: ${{ needs.preflight.outputs.scope_mode }}
+          SCOPE_REASON: ${{ needs.preflight.outputs.scope_reason }}
+          SCOPE_BASE: ${{ needs.preflight.outputs.scope_base }}
+          SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
+          SCOPE_INCREMENTAL_BASE: ${{ needs.preflight.outputs.scope_incremental_base }}
+          SCOPE_CUMULATIVE_BASE: ${{ needs.preflight.outputs.scope_cumulative_base }}
+          VALIDATION_MODE: ${{ needs.preflight.outputs.validation_mode }}
+          VALIDATION_REASON: ${{ needs.preflight.outputs.validation_reason }}
+          E2E_OUTCOME: ${{ steps.bff-e2e-pr.outcome }}
           TEST_PUBLISH_OUTCOME: ${{ steps.bff-e2e-results.outcome }}
           TEST_REPORT_URL: ${{ steps.bff-e2e-results.outputs.url_html }}
           PLAYWRIGHT_REPORT_URL: ${{ steps.upload-bff-playwright-report.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-bff-playwright-report.outputs.artifact-id) || '' }}
@@ -788,7 +853,7 @@ jobs:
     name: SonarCloud analysis
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: [validate]
+    needs: [preflight, validate]
     if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       id-token: write
@@ -1008,7 +1073,7 @@ jobs:
     name: Required
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [validate, web-e2e, bff-e2e, sonar]
+    needs: [preflight, validate, web-e2e, bff-e2e, sonar]
     # Never skip: skipped required checks count as passing. Workflow cancellation
     # evaluates this false and records the native `cancelled` conclusion.
     if: ${{ !cancelled() }}
@@ -1045,6 +1110,20 @@ jobs:
       - name: Enforce complete required CI gate
         id: gate
         env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          PREFLIGHT_PLAN_STATUS: ${{ needs.preflight.outputs.plan_status }}
+          PREFLIGHT_SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
+          PREFLIGHT_AFFECTED_PROJECTS_KNOWN: ${{ needs.preflight.outputs.affected_projects_known }}
+          PREFLIGHT_HAS_WEB_E2E: ${{ needs.preflight.outputs.has_web_e2e }}
+          PREFLIGHT_WEB_E2E_STATUS: ${{ needs.preflight.outputs.web_e2e_status }}
+          PREFLIGHT_WEB_E2E_REASON: ${{ needs.preflight.outputs.web_e2e_reason }}
+          PREFLIGHT_HAS_BFF_E2E: ${{ needs.preflight.outputs.has_bff_e2e }}
+          PREFLIGHT_BFF_E2E_STATUS: ${{ needs.preflight.outputs.bff_e2e_status }}
+          PREFLIGHT_BFF_E2E_REASON: ${{ needs.preflight.outputs.bff_e2e_reason }}
+          PREFLIGHT_E2E_POLICY: ${{ needs.preflight.outputs.e2e_policy }}
+          PREFLIGHT_EVENT_NAME: ${{ needs.preflight.outputs.event_name }}
+          PREFLIGHT_EVENT_REF: ${{ needs.preflight.outputs.event_ref }}
           VALIDATE_RESULT: ${{ needs.validate.result }}
           WEB_E2E_RESULT: ${{ needs['web-e2e'].result }}
           BFF_E2E_RESULT: ${{ needs['bff-e2e'].result }}
@@ -1076,6 +1155,19 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          PREFLIGHT_PLAN_STATUS: ${{ needs.preflight.outputs.plan_status }}
+          PREFLIGHT_SCOPE_HEAD: ${{ needs.preflight.outputs.scope_head }}
+          PREFLIGHT_AFFECTED_PROJECTS_KNOWN: ${{ needs.preflight.outputs.affected_projects_known }}
+          PREFLIGHT_HAS_WEB_E2E: ${{ needs.preflight.outputs.has_web_e2e }}
+          PREFLIGHT_WEB_E2E_STATUS: ${{ needs.preflight.outputs.web_e2e_status }}
+          PREFLIGHT_WEB_E2E_REASON: ${{ needs.preflight.outputs.web_e2e_reason }}
+          PREFLIGHT_HAS_BFF_E2E: ${{ needs.preflight.outputs.has_bff_e2e }}
+          PREFLIGHT_BFF_E2E_STATUS: ${{ needs.preflight.outputs.bff_e2e_status }}
+          PREFLIGHT_BFF_E2E_REASON: ${{ needs.preflight.outputs.bff_e2e_reason }}
+          PREFLIGHT_E2E_POLICY: ${{ needs.preflight.outputs.e2e_policy }}
+          PREFLIGHT_EVENT_NAME: ${{ needs.preflight.outputs.event_name }}
+          PREFLIGHT_EVENT_REF: ${{ needs.preflight.outputs.event_ref }}
           VALIDATE_RESULT: ${{ needs.validate.result }}
           WEB_E2E_RESULT: ${{ needs['web-e2e'].result }}
           BFF_E2E_RESULT: ${{ needs['bff-e2e'].result }}

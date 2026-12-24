@@ -146,9 +146,11 @@ review. Screenshots are attached to the Playwright HTML report and uploaded as
 the `web-screenshots` artifact.
 
 Screenshot capture runs on affected PR web E2E runs (`WEB_E2E_SCREENSHOTS=1`)
-and on `.github/workflows/nightly-web-screenshots.yml` (nightly schedule and
-`workflow_dispatch`, all web apps). Full `main` push and `workflow_dispatch` CI
-runs keep their desktop behavior suite and do not upload screenshot artifacts.
+and on `.github/workflows/nightly-e2e.yml` (nightly schedule and
+`workflow_dispatch`, all web apps plus full BFF/.NET E2E). Normal `main` push
+and `workflow_dispatch` CI explicitly skips both complete E2E jobs by policy
+and does not upload screenshot artifacts; PR/stacked PR runs capture affected
+valid E2E screenshots only when their Nx graph requests them.
 
 ### Local screenshot and visual diff workflow
 
@@ -174,9 +176,10 @@ local run with another screenshot directory:
 shim builds the CLI on first use when Go is installed.
 
 Comparison runs after PR screenshot capture and during nightly publication
-against the latest successful main-branch `web-screenshots` artifact from
-`nightly-web-screenshots.yml` (or any successful `main` run that carries the
-artifact). Baseline selection is implemented
+against the latest successful main-branch `web-screenshots` artifact, looking
+in order at `nightly-e2e.yml`, legacy `nightly-web-screenshots.yml` (preserved
+during the rename until the first successful new nightly capture) and historical
+successful `main` `ci.yml` runs that still carry the artifact. Baseline selection is implemented
 by `memwell screenshot-report baseline` and:
 
 - inspects successful completed runs on `main`, excluding the current run, in
@@ -227,7 +230,7 @@ app at load time) is:
 {
   "schemaVersion": 1,
   "generatedAt": "2026-12-21T12:00:00Z",
-  "baseline": { "label": "nightly-web-screenshots.yml run #123" },
+  "baseline": { "label": "nightly-e2e.yml run #123" },
   "summary": { "changed": 1, "new": 0, "removed": 0, "unchanged": 2, "total": 3 },
   "entries": [
     {
@@ -364,13 +367,25 @@ CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
 - `/nightly/` holds the latest nightly report, `/pr/<number>/` holds the latest
   report for each PR, and the root index links the latest nightly and the last
   five PR reports. Older PR directories are pruned on publish.
-- Screenshot report Pages publishing is limited to same-repo PRs targeting
-  `main` (plus `nightly-web-screenshots`); fork PRs and stacked
+- Screenshot report Pages publishing is limited to same-repo PRs currently
+  targeting `main` (plus nightly `nightly-e2e.yml`); fork PRs and stacked
   `feat/**`/`fix/**`/`chore/*` PRs skip Pages and keep the `web-screenshot-diff`
   artifact-only behavior. PR reports deploy from
-  `publish-pr-screenshot-report.yml` via `workflow_run` on `main`, so the
-  `github-pages` environment can stay restricted to `main`. Report publishing
-  and visual differences never fail the build.
+  `publish-pr-screenshot-report.yml` via `workflow_run` on `ci` with
+  trigger-level `branches-ignore: [main]`; a lightweight read-only `precheck`
+  job without Pages environment/concurrency verifies the current open PR/head,
+  non-expired `web-screenshots` artifact and downloaded PNGs before the
+  protected publisher job starts. The publisher re-downloads/revalidates the
+  artifacts and rechecks PR currentness before setup and again before
+  deploy/comment, so the `github-pages` environment stays restricted to `main`
+  and stale runs cannot overwrite newer gallery/provenance. Genuine
+  API/download/metadata errors produce explicit diagnostics and skip
+  publication; cancelled, fork and non-main-targeted runs do not publish.
+  GitHub still creates lightweight workflow-run/skipped entries for eligible
+  workflow_run completions without screenshots because artifact presence
+  cannot be evaluated before `workflow_run` triggers; these are expected and
+  documented in `docs/CI_BENCHMARKS.md`. Report publishing and visual
+  differences never fail the build.
 - The published screenshot report summary, consolidated CI dashboard and
   structured links point to the gallery, and same-repo PRs get one sticky PR
   comment (marker `<!-- memorywell-screenshot-report -->`) updated with the
