@@ -3440,6 +3440,18 @@ def _main_policy_verified(env: dict[str, str], reason: str) -> bool:
     )
 
 
+def _verified_main_external_sonar(env: dict[str, str]) -> str | None:
+    if not _preflight_verification_context(env):
+        return None
+    if not _main_policy_verified(env, "main-ci-e2e-excluded"):
+        return None
+    return (
+        "SonarCloud analysis runs in the standalone main sonar workflow "
+        f"(main-external-sonar policy: {_env(env, 'PREFLIGHT_EVENT_NAME')} on "
+        f"{_env(env, 'PREFLIGHT_EVENT_REF')}); not applicable to ordinary main CI."
+    )
+
+
 def _verified_e2e_not_applicable(env: dict[str, str], job: str) -> str | None:
     if not _preflight_verification_context(env):
         return None
@@ -3522,34 +3534,74 @@ def _result_blocks_gate(item: dict[str, Any]) -> bool:
     return item["status"] not in {"success", "not-applicable", "blocked"}
 
 
+def _skipped_e2e_result(
+    env: dict[str, str], job: str, raw: str, fork_pr: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    verified_reason = _verified_e2e_not_applicable(env, job)
+    if verified_reason:
+        return _not_applicable_dependency_result(job, raw, verified_reason)
+    result, check = _required_dependency_result(job, raw, fork_pr)
+    reason = "E2E job was skipped without verified preflight not-applicable evidence."
+    result["reason"] = reason
+    check["reason"] = reason
+    return result, check
+
+
+def _skipped_sonar_result(
+    env: dict[str, str], raw: str, fork_pr: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    verified_reason = _verified_main_external_sonar(env)
+    if verified_reason:
+        result, check = _not_applicable_dependency_result(
+            "sonar", raw, verified_reason
+        )
+        result["policy"] = "main-external-sonar"
+        check["policy"] = "main-external-sonar"
+        return result, check
+    result, check = _required_dependency_result("sonar", raw, fork_pr)
+    if not fork_pr:
+        reason = (
+            "SonarCloud analysis was skipped without verified standalone "
+            "main-sonar policy; skipped, missing or failed PR/merge-group "
+            "Sonar is never a pass."
+        )
+        result["reason"] = reason
+        check["reason"] = reason
+    return result, check
+
+
+def _required_dependency_outcome(
+    env: dict[str, str],
+    job: str,
+    raw: str,
+    preflight_raw: str,
+    fork_pr: bool,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    blocked = (
+        job != "preflight"
+        and preflight_raw != "success"
+        and raw in {"skipped", "missing", "not-run"}
+    )
+    if blocked:
+        return _blocked_dependency_result(job, raw, preflight_raw)
+    if job in E2E_APPLICABILITY_ENV and raw == "skipped":
+        return _skipped_e2e_result(env, job, raw, fork_pr)
+    if job == "sonar" and raw == "skipped":
+        return _skipped_sonar_result(env, raw, fork_pr)
+    return _required_dependency_result(job, raw, fork_pr)
+
+
 def evaluate_required_gate(env: dict[str, str]) -> dict[str, Any]:
     fork_pr = _env(env, "FORK_PR").lower() == "true"
     preflight_raw = _env(env, "PREFLIGHT_RESULT") or "missing"
-    preflight_failed = preflight_raw != "success"
     results: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
     failed_jobs: list[str] = []
     for job, env_name in REQUIRED_DEPENDENCIES:
         raw = _env(env, env_name) or "missing"
-        if job != "preflight" and preflight_failed and raw in {
-            "skipped",
-            "missing",
-            "not-run",
-        }:
-            result, check = _blocked_dependency_result(job, raw, preflight_raw)
-        elif job in E2E_APPLICABILITY_ENV and raw == "skipped":
-            verified_reason = _verified_e2e_not_applicable(env, job)
-            if verified_reason:
-                result, check = _not_applicable_dependency_result(
-                    job, raw, verified_reason
-                )
-            else:
-                result, check = _required_dependency_result(job, raw, fork_pr)
-                reason = "E2E job was skipped without verified preflight not-applicable evidence."
-                result["reason"] = reason
-                check["reason"] = reason
-        else:
-            result, check = _required_dependency_result(job, raw, fork_pr)
+        result, check = _required_dependency_outcome(
+            env, job, raw, preflight_raw, fork_pr
+        )
         results.append(result)
         checks.append(check)
         if _result_blocks_gate(result):
@@ -5159,6 +5211,88 @@ def _synthesized_e2e_payload(
     }
 
 
+def _synthesized_sonar_payload(
+    preflight: dict[str, Any],
+    required: dict[str, Any],
+    reason_text: str,
+) -> dict[str, Any]:
+    run = (
+        required.get("run")
+        if isinstance(required.get("run"), dict)
+        else preflight.get("run")
+    )
+    scope = (
+        preflight.get("scope")
+        if isinstance(preflight.get("scope"), dict)
+        else required.get("scope")
+    )
+    checks = [
+        {
+            "id": "sonar-gate",
+            "label": "Exact SonarCloud quality gate verification",
+            "required": True,
+            "status": "not-applicable",
+            "durationSeconds": None,
+            "reason": reason_text,
+        }
+    ]
+    evidence = {
+        "sonar": {
+            "status": "not-applicable",
+            "reason": reason_text,
+            "projectKey": None,
+            "ceTaskId": None,
+            "analysisId": None,
+            "gateStatus": "not-applicable",
+            "conditions": [],
+            "verifierTimings": None,
+        }
+    }
+    run_url = run.get("url") if isinstance(run, dict) else ""
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": PRODUCER_KIND,
+        "producer": "sonar",
+        "generatedAt": utc_now(),
+        "run": run,
+        "scope": scope,
+        "status": "not-applicable",
+        "checks": checks,
+        "evidence": evidence,
+        "links": _safe_links([_link(WORKFLOW_RUN_LABEL, str(run_url or ""), "run")]),
+        "diagnostics": [],
+        "provenance": {
+            "producer": "sonar",
+            "job": "sonar",
+            "collectedBy": COLLECTED_BY,
+            "fixture": False,
+            "synthesized": True,
+            "source": "main-external-sonar",
+        },
+    }
+
+
+def _verified_external_sonar_skip_gate_result(
+    accepted: dict[str, tuple[str, Path, dict[str, Any]]],
+) -> dict[str, Any] | None:
+    result = _gate_result_map(accepted).get("sonar")
+    if not isinstance(result, dict):
+        return None
+    if (
+        result.get("result") != "skipped"
+        or result.get("status") != "not-applicable"
+        or result.get("applicability") != "verified-not-applicable"
+        or result.get("policy") != "main-external-sonar"
+    ):
+        return None
+    plan = _preflight_plan(accepted)
+    if plan is None or not _plan_main_policy_verified(
+        plan, "main-ci-e2e-excluded"
+    ):
+        return None
+    return result
+
+
 def _synthesize_not_applicable_producers(
     accepted: dict[str, tuple[str, Path, dict[str, Any]]]
 ) -> None:
@@ -5183,6 +5317,21 @@ def _synthesize_not_applicable_producers(
             Path(f"synthesized-{producer}.json"),
             payload,
         )
+    if "sonar" in accepted:
+        return
+    sonar_result = _verified_external_sonar_skip_gate_result(accepted)
+    preflight_entry = accepted.get("preflight")
+    required_entry = accepted.get("required")
+    if sonar_result is None or preflight_entry is None or required_entry is None:
+        return
+    reason = str(
+        sonar_result.get("reason")
+        or "SonarCloud analysis is owned by the standalone main sonar workflow."
+    )
+    payload = _synthesized_sonar_payload(
+        preflight_entry[2], required_entry[2], reason
+    )
+    accepted["sonar"] = ("synthesized-sonar", Path("synthesized-sonar.json"), payload)
 
 
 def _aggregate_reporting_status(

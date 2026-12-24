@@ -1,0 +1,49 @@
+name: Verify authorized main Sonar candidate
+description: Fail closed unless this standalone workflow runs for the current main commit.
+
+inputs:
+  expected-sha:
+    description: Immutable candidate commit SHA checked out by the job
+    required: true
+  event-name:
+    description: GitHub event name
+    required: true
+  event-ref:
+    description: GitHub event ref
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Verify main-only workflow and current candidate
+      shell: bash
+      env:
+        EXPECTED_SHA: ${{ inputs.expected-sha }}
+        EVENT_NAME: ${{ inputs.event-name }}
+        EVENT_REF: ${{ inputs.event-ref }}
+      run: |
+        set -euo pipefail
+        if [[ "$EVENT_NAME" != "push" && "$EVENT_NAME" != "workflow_dispatch" ]]; then
+          echo "::error::sonar.yml only accepts main pushes and authorized main-only manual dispatch (event: ${EVENT_NAME})."
+          exit 1
+        fi
+        if [[ "$EVENT_REF" != "refs/heads/main" ]]; then
+          echo "::error::sonar.yml only accepts authorized runs on refs/heads/main (ref: ${EVENT_REF})."
+          exit 1
+        fi
+        if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Candidate SHA is not a 40-character lowercase commit SHA: ${EXPECTED_SHA}"
+          exit 1
+        fi
+        head_sha="$(git rev-parse HEAD)"
+        if [[ "$head_sha" != "$EXPECTED_SHA" ]]; then
+          echo "::error::Checked-out HEAD ${head_sha} does not match immutable candidate ${EXPECTED_SHA}."
+          exit 1
+        fi
+        git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+        main_sha="$(git rev-parse refs/remotes/origin/main)"
+        if [[ "$main_sha" != "$EXPECTED_SHA" ]]; then
+          echo "::error::Candidate ${EXPECTED_SHA} is stale; origin/main is now ${main_sha}."
+          exit 1
+        fi
+        echo "Verified main-only Sonar candidate ${EXPECTED_SHA} is current origin/main."

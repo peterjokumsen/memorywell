@@ -2177,6 +2177,81 @@ class VerifiedE2ESkipTests(unittest.TestCase):
         decision = reports.evaluate_required_gate(env)
         self.assertEqual(decision["status"], "success")
 
+    def test_verified_main_external_sonar_skip_is_accepted(self):
+        env = self._env(
+            VALIDATE_RESULT="success",
+            WEB_E2E_RESULT="skipped",
+            BFF_E2E_RESULT="skipped",
+            SONAR_RESULT="skipped",
+            PREFLIGHT_PLAN_STATUS="full",
+            PREFLIGHT_HAS_WEB_E2E="false",
+            PREFLIGHT_WEB_E2E_STATUS="not-applicable-main-policy",
+            PREFLIGHT_WEB_E2E_REASON="main-ci-e2e-excluded",
+            PREFLIGHT_HAS_BFF_E2E="false",
+            PREFLIGHT_BFF_E2E_STATUS="not-applicable-main-policy",
+            PREFLIGHT_BFF_E2E_REASON="main-ci-e2e-excluded",
+            PREFLIGHT_E2E_POLICY="main-ci-e2e-excluded",
+            PREFLIGHT_EVENT_NAME="push",
+            PREFLIGHT_EVENT_REF="refs/heads/main",
+        )
+        decision = reports.evaluate_required_gate(env)
+        self.assertEqual(decision["status"], "success")
+        self.assertEqual(decision["failedJobs"], [])
+        sonar = next(item for item in decision["results"] if item["job"] == "sonar")
+        self.assertEqual(sonar["result"], "skipped")
+        self.assertEqual(sonar["status"], "not-applicable")
+        self.assertEqual(sonar["applicability"], "verified-not-applicable")
+        self.assertEqual(sonar["policy"], "main-external-sonar")
+        self.assertIn("standalone main sonar workflow", sonar["reason"])
+        sonar_check = next(item for item in decision["checks"] if item["id"] == "gate-sonar")
+        self.assertEqual(sonar_check["status"], "not-applicable")
+        self.assertEqual(decision["diagnostics"], [])
+
+    def test_unverified_pr_merge_or_non_main_sonar_skip_fails_closed(self):
+        base = self._env(
+            WEB_E2E_RESULT="skipped",
+            BFF_E2E_RESULT="skipped",
+            SONAR_RESULT="skipped",
+            PREFLIGHT_PLAN_STATUS="full",
+            PREFLIGHT_HAS_WEB_E2E="false",
+            PREFLIGHT_WEB_E2E_STATUS="not-applicable-main-policy",
+            PREFLIGHT_WEB_E2E_REASON="main-ci-e2e-excluded",
+            PREFLIGHT_HAS_BFF_E2E="false",
+            PREFLIGHT_BFF_E2E_STATUS="not-applicable-main-policy",
+            PREFLIGHT_BFF_E2E_REASON="main-ci-e2e-excluded",
+            PREFLIGHT_E2E_POLICY="main-ci-e2e-excluded",
+            PREFLIGHT_EVENT_NAME="push",
+            PREFLIGHT_EVENT_REF="refs/heads/main",
+        )
+        for overrides in (
+            {"PREFLIGHT_EVENT_NAME": "pull_request", "PREFLIGHT_EVENT_REF": "refs/pull/1/merge"},
+            {"PREFLIGHT_EVENT_NAME": "merge_group", "PREFLIGHT_EVENT_REF": "refs/heads/gh-readonly-queue/main/pr-1"},
+            {"PREFLIGHT_EVENT_REF": "refs/heads/feature"},
+            {"PREFLIGHT_E2E_POLICY": "default"},
+            {"SONAR_RESULT": "failure"},
+            {"SONAR_RESULT": "missing"},
+            {"FORK_PR": "true", "PREFLIGHT_EVENT_NAME": "pull_request", "PREFLIGHT_EVENT_REF": "refs/pull/1/merge"},
+        ):
+            with self.subTest(overrides=overrides):
+                decision = reports.evaluate_required_gate({**base, **overrides})
+                self.assertEqual(decision["status"], "failure")
+                self.assertIn("sonar", decision["failedJobs"])
+                self.assertTrue(
+                    any(item["severity"] == "error" for item in decision["diagnostics"])
+                )
+        fork = reports.evaluate_required_gate(
+            {
+                **base,
+                **{
+                    "FORK_PR": "true",
+                    "PREFLIGHT_EVENT_NAME": "pull_request",
+                    "PREFLIGHT_EVENT_REF": "refs/pull/1/merge",
+                },
+            }
+        )
+        sonar_check = next(item for item in fork["checks"] if item["id"] == "gate-sonar")
+        self.assertIn("fork pull requests", sonar_check["reason"])
+
     def test_unverified_or_mismatched_skips_fail_closed(self):
         cases = [
             {
@@ -2348,6 +2423,78 @@ class PreflightAggregationTests(unittest.TestCase):
         self.assertIn("not-applicable", rendered)
         self.assertNotIn("Required gate failed for: web-e2e", rendered)
         self.assertIn("Candidate plan", rendered)
+
+    def test_verified_main_external_sonar_skip_is_synthesized_not_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy_entry = {
+                "applicable": False,
+                "status": "not-applicable-main-policy",
+                "reason": "main-ci-e2e-excluded",
+                "conservative": False,
+                "taskCount": 0,
+            }
+            plan_path = write_json(
+                root / "ci-plan.json",
+                self._plan(
+                    policy=True,
+                    eventName="push",
+                    eventRef="refs/heads/main",
+                    web=policy_entry,
+                    bff=policy_entry,
+                ),
+            )
+            preflight = reports.build_preflight_report(
+                root, self._preflight_env(plan_path)
+            )
+            preflight_path = write_json(root / "preflight.json", preflight)
+            required = reports.build_required_report(
+                self._required_env(
+                    PREFLIGHT_PLAN_STATUS="full",
+                    PREFLIGHT_HAS_WEB_E2E="false",
+                    PREFLIGHT_WEB_E2E_STATUS="not-applicable-main-policy",
+                    PREFLIGHT_WEB_E2E_REASON="main-ci-e2e-excluded",
+                    PREFLIGHT_HAS_BFF_E2E="false",
+                    PREFLIGHT_BFF_E2E_STATUS="not-applicable-main-policy",
+                    PREFLIGHT_BFF_E2E_REASON="main-ci-e2e-excluded",
+                    PREFLIGHT_E2E_POLICY="main-ci-e2e-excluded",
+                    PREFLIGHT_EVENT_NAME="push",
+                    PREFLIGHT_EVENT_REF="refs/heads/main",
+                    WEB_E2E_RESULT="skipped",
+                    BFF_E2E_RESULT="skipped",
+                    SONAR_RESULT="skipped",
+                )
+            )
+            required_path = write_json(root / "required.json", required)
+            aggregate = reports.aggregate_reports(
+                [
+                    ("preflight", preflight_path),
+                    ("validate", REFERENCE / "validate.json"),
+                    ("required", required_path),
+                ],
+                expected_repository="peterjokumsen/memorywell",
+                expected_run_id=51279026798,
+                expected_run_attempt=1,
+                expected_candidate_sha=SHA,
+            )
+        self.assertEqual(reports.validate_workflow_report(aggregate), [])
+        self.assertEqual(aggregate["status"], "success")
+        self.assertEqual(aggregate["missingProducers"], [])
+        self.assertEqual(aggregate["reportingStatus"], "complete")
+        sonar_producer = next(
+            item for item in aggregate["producers"] if item.get("producer") == "sonar"
+        )
+        self.assertEqual(sonar_producer["status"], "not-applicable")
+        self.assertEqual(aggregate["evidence"]["sonar"]["status"], "not-applicable")
+        sonar_gate = next(
+            item for item in aggregate["gate"]["results"] if item.get("job") == "sonar"
+        )
+        self.assertEqual(sonar_gate["status"], "not-applicable")
+        self.assertEqual(sonar_gate["policy"], "main-external-sonar")
+        rendered = dashboard.render_workflow_report(aggregate)
+        self.assertIn("SonarCloud", rendered)
+        self.assertIn("not-applicable", rendered)
+        self.assertNotIn("Required gate failed for: sonar", rendered)
 
     def test_unverified_skip_is_not_synthesized_and_reports_missing_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -212,20 +212,22 @@ explicit `incremental_*` / `cumulative_*` outputs plus the detailed schema-v2
   unavailable, history is shallow, a merge-base fails, a direct base is not an
   ancestor, or the cumulative base is not an ancestor of the immediate base
   merge-base, both scopes use full (`run-many`) plans. Pushes to `main` and
-  manual dispatches run full validation/coverage/Sonar regardless of the
-  changed-file range. Normal `main` CI (`push` or `workflow_dispatch` on
-  `refs/heads/main`) explicitly skips both complete E2E jobs by event policy;
-  full Web and BFF E2E execution is owned by scheduled/manual
-  `nightly-e2e.yml`. Merge-group/non-main dispatch keeps conservative full
-  behavior. The candidate plan's Nx project/task graph (never a separate file
-  matcher) is authoritative; planning errors conservatively run
-  validation/E2E and are never interpreted as no tasks.
+  main-only manual dispatches run full validation in `ci.yml` while Sonar is
+  owned by the standalone `.github/workflows/sonar.yml`; ordinary main CI skips
+  Sonar and both complete E2E jobs by event policy. Full Web and BFF E2E
+  execution is owned by scheduled/manual `nightly-e2e.yml`. Merge-group/
+  non-main dispatch keeps conservative full validation and PR Sonar behavior.
+  The candidate plan's Nx project/task graph (never a separate file matcher) is
+  authoritative; planning errors conservatively run validation/E2E and are
+  never interpreted as no tasks.
 - **Fail-closed proof and Required:** missing, malformed, oversized, unknown or
   stale plan evidence is never treated as an empty scope. Required accepts an
   E2E job-level skip only from verified incremental no-task proof or the
   explicit main-event policy, with successful preflight and exact
-  candidate/run metadata, and still requires cumulative coverage verification
-  and exact SonarCloud analysis; arbitrary skips remain blocking.
+  candidate/run metadata. It accepts a skipped CI Sonar job only for the
+  verified main push/main-dispatch policy (`main-external-sonar`), never for
+  PR/merge-group/fork or unknown events; PR candidates still require exact
+  SonarCloud analysis. Arbitrary skips remain blocking.
 
 `validate` runs two Nx phases: incremental validation (`lint`, `build`,
 `format:check` using incremental base/head) and cumulative coverage validation
@@ -370,7 +372,11 @@ Owner-managed repository settings (never committed to the repository):
 - `sonar`: exact analysis metadata, quality-gate outcome and conservative
   scanner mode/classification/build-required/fallback evidence (see
   [`SONAR.md`](SONAR.md)). `mode=full-dotnet-scanner-build` remains the only
-  executable path; no build-free scanner substitution is enabled.
+  executable path; no build-free scanner substitution is enabled. On ordinary
+  main CI the `sonar` job is skipped and `Required` records verified
+  `not-applicable` under the explicit `main-external-sonar` policy; main full
+  coverage and analysis run in standalone `.github/workflows/sonar.yml` with
+  exact-candidate provenance.
 - Main-targeted PRs use `sonar.pullrequest.base=main`. For PRs targeting other
   supported base branches (`feat/**`, `fix/**`, `chore/*`), SonarCloud pull
   request analysis targeting a short-lived branch is unreliable, so CI uses
@@ -435,8 +441,9 @@ Checked on 2026-12-22 via the GitHub API before the #344 migration:
   missing, failed, cancelled, unexpected skipped or indeterminate dependency
   produces green. Only preflight-verified not-applicable E2E skips (explicit
   no-task graph result or main CI event policy with exact candidate/event
-  evidence) are accepted, and Required synthesizes their minimal evidence
-  without relying on artifacts from jobs that never started. On
+  evidence) and the main-only verified `main-external-sonar` skip are accepted;
+  Required synthesizes their minimal evidence without relying on artifacts from
+  jobs that never started. On
   workflow cancellation or a superseding push the native GitHub Actions
   conclusion is `cancelled` (zero steps, never `skipped`); on an active run the
   gate exits nonzero for every non-success dependency, including mixed

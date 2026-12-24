@@ -7,7 +7,9 @@ Automatic analysis is disabled for the bound project.
 
 - A SonarCloud organization with secretless analysis enabled for GitHub Actions.
 - The GitHub repository bound to a SonarCloud project.
-- The `sonar` job in `.github/workflows/ci.yml` has `id-token: write`.
+- The `sonar` job in `.github/workflows/ci.yml` (pull requests and merge
+  groups) and the `sonar` job in `.github/workflows/sonar.yml` (main pushes and
+  authorized main-only manual dispatch) have `id-token: write`.
 
 ## Coverage reports
 
@@ -25,8 +27,19 @@ All reports are uploaded in the single `coverage` artifact (preserving the
 coverage directory layout, including an explicit marker when the verified
 scope produced none) and extracted under `coverage/` in the Sonar job. The
 validation job fails when a mandatory coverage output is missing for an
-affected or full run; Sonar additionally verifies all expected main reports
-before scanning.
+affected or full run; Sonar additionally verifies all expected reports before
+scanning.
+
+On ordinary PR/merge-group CI, `coverage` contains cumulative affected
+coverage and both `Required` and `SonarCloud Code Analysis` are mandatory. On
+main pushes and authorized main-only manual dispatch, ordinary `ci.yml` skips
+Sonar and E2E; `.github/workflows/sonar.yml` runs the complete workspace
+`test:coverage` selection (no affected filter), verifies every configured
+report pattern and writes a candidate-scoped `coverage/sonar-provenance.json`
+(commit, run, attempt, event/ref and SHA-256 report digests). The scan job
+re-verifies that provenance and every report before running the scanner.
+Missing, empty, partial, stale or tampered reports fail closed before
+analysis; partial affected CI coverage is never reused for main analysis.
 
 The live-Azure Go adapters (`internal/seed/readers.go`,
 `internal/seed/stores.go`) are excluded from coverage with
@@ -155,6 +168,33 @@ scanner analysis or quality-gate decisions:
   check status or the authoritative Required gate. Legacy reports without
   timings remain valid, and the consolidated dashboard renders available phase
   and verifier timings.
+
+## Main-branch standalone analysis
+
+`.github/workflows/sonar.yml` owns comprehensive main analysis:
+
+- Triggers only on `push` to `main` and `workflow_dispatch`; a fail-closed
+  guard rejects non-main refs/events and stale candidates whose checked-out SHA
+  differs from current `origin/main`. It checks out the immutable candidate SHA
+  in every job and rechecks main before scanning. Its isolated `sonar-*`
+  concurrency group cancels superseded main runs so an older candidate cannot
+  overwrite the current branch analysis.
+- Job `coverage` runs the full workspace `test:coverage` Nx graph, verifies all
+  mandatory outputs, writes candidate provenance and uploads the complete
+  `coverage` artifact. It restores only trusted main Nx cache entries whose
+  task hashes Nx validates, and defaults to `NX_NO_CLOUD=true`.
+- Job `sonar` downloads the same-run coverage artifact, verifies provenance and
+  reports, then runs the complete supported path: pinned
+  `dotnet-sonarscanner` begin → `dotnet build MemoryWell.slnx --no-restore` →
+  end → exact quality-gate verification. It keeps OIDC auth, the SonarQube
+  package cache, phase timing telemetry and `ci-report-sonar`, and publishes a
+  concise main-job summary with candidate, coverage and gate evidence.
+- Ordinary `ci.yml` performs no Sonar planning/scanner setup/coverage artifact
+  download on main. Main `Required` explicitly treats the skipped CI Sonar job
+  as `not-applicable` under the verified `main-external-sonar` policy while
+  still requiring preflight and validation; PR, merge-group and fork skipped
+  Sonar semantics remain fail-closed. `SonarCloud Code Analysis` remains the
+  owner-managed required check from the SonarCloud app.
 
 ## Explicit quality gate verification
 
