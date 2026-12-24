@@ -7,13 +7,16 @@ namespace MemoryWell.Bff.Services;
 public sealed record OwnerInitializationStart(
     bool Started,
     int StatusCode = 200,
-    string Message = "");
+    string Message = "",
+    string? ClaimToken = null,
+    string? OwnerVersion = null);
 
 /// <summary>
 /// Resolves the operator-provisioned initial-owner bootstrap record stored in
 /// the dedicated Cosmos <c>instance</c> container. The bootstrap grants only a
-/// one-time setup capability for the first household and is consumed
-/// atomically before any write occurs.
+/// one-time setup capability for the first household and is consumed using
+/// version- and claim-token-fenced conditional replacements so stale or
+/// concurrent operations cannot overwrite a changed identity or record.
 /// </summary>
 public sealed class BffInstanceOwnerService(IBffCosmosStore store)
 {
@@ -25,6 +28,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
     private const string StatusField = "status";
     private const string IdentityProviderField = "identityProvider";
     private const string UserIdField = "userId";
+    private const string ClaimTokenField = "claimToken";
+    private const string ClaimStartedAtField = "claimStartedAt";
     private const string HouseholdIdField = "householdId";
     private const string ContributorIdField = "contributorId";
     private const string UpdatedAtField = "updatedAt";
@@ -56,9 +61,14 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         AuthenticatedPrincipal principal,
         CancellationToken cancellationToken)
     {
-        var owner = await FindAsync(cancellationToken);
-        if (owner is null || !MatchesIdentity(owner, principal))
+        var versioned = await store.FindVersionedAsync(
+            InstanceEntity,
+            OwnerDocumentId,
+            OwnerDocumentId,
+            cancellationToken);
+        if (versioned is null || !MatchesIdentity(versioned.Document, principal))
             return new OwnerInitializationStart(false, 403, "Forbidden");
+        var owner = versioned.Document;
 
         var status = ReadString(owner, StatusField);
         if (!string.Equals(status, PendingStatus, StringComparison.Ordinal))
@@ -73,67 +83,110 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         if (await HasAnyHouseholdAsync(cancellationToken))
             return new OwnerInitializationStart(false, 409, "Household already initialized");
 
-        var updated = ClonePendingInitialization(owner);
-        var swapped = await store.TryReplaceIfFieldEqualsAsync(
+        var claimToken = Guid.NewGuid().ToString("N");
+        var now = UtcNowString();
+        var updated = (JObject)owner.DeepClone();
+        updated[StatusField] = InitializingStatus;
+        updated[ClaimTokenField] = claimToken;
+        updated[ClaimStartedAtField] = now;
+        updated[UpdatedAtField] = now;
+        updated.Remove(HouseholdIdField);
+        updated.Remove(ContributorIdField);
+        updated.Remove("claimedAt");
+
+        var replaced = await store.ReplaceIfVersionAsync(
             InstanceEntity,
             updated,
-            StatusField,
-            PendingStatus,
-            OwnerDocumentId,
+            versioned.Version,
             cancellationToken);
-        return swapped
-            ? new OwnerInitializationStart(true)
-            : new OwnerInitializationStart(false, 409, "Owner initialization is already in progress");
+        if (replaced is null)
+        {
+            return new OwnerInitializationStart(
+                false,
+                409,
+                "Owner initialization is already in progress or the owner record changed");
+        }
+        return new OwnerInitializationStart(
+            true,
+            ClaimToken: claimToken,
+            OwnerVersion: replaced.Version);
     }
 
     public async Task<bool> CompleteInitializationAsync(
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start,
         string householdId,
         string contributorId,
         CancellationToken cancellationToken)
     {
-        var owner = await FindAsync(cancellationToken);
-        if (owner is null
-            || !string.Equals(ReadString(owner, StatusField), InitializingStatus, StringComparison.Ordinal))
-        {
+        var current = await FindFencedInitializationAsync(principal, start, cancellationToken);
+        if (current is null)
             return false;
-        }
-        var updated = (JObject)owner.DeepClone();
+        var updated = (JObject)current.Document.DeepClone();
         var now = UtcNowString();
         updated[StatusField] = ClaimedStatus;
         updated[HouseholdIdField] = householdId;
         updated[ContributorIdField] = contributorId;
         updated["claimedAt"] = now;
         updated[UpdatedAtField] = now;
-        return await store.TryReplaceIfFieldEqualsAsync(
+        updated.Remove(ClaimTokenField);
+        updated.Remove(ClaimStartedAtField);
+        var replaced = await store.ReplaceIfVersionAsync(
             InstanceEntity,
             updated,
-            StatusField,
-            InitializingStatus,
-            OwnerDocumentId,
+            start.OwnerVersion!,
             cancellationToken);
+        return replaced is not null;
     }
 
-    public async Task<bool> RollbackInitializationAsync(CancellationToken cancellationToken)
+    public async Task<bool> RollbackInitializationAsync(
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start,
+        CancellationToken cancellationToken)
     {
-        var owner = await FindAsync(cancellationToken);
-        if (owner is null
-            || !string.Equals(ReadString(owner, StatusField), InitializingStatus, StringComparison.Ordinal))
-        {
+        var current = await FindFencedInitializationAsync(principal, start, cancellationToken);
+        if (current is null)
             return false;
-        }
-        var updated = (JObject)owner.DeepClone();
+        var updated = (JObject)current.Document.DeepClone();
         updated[StatusField] = PendingStatus;
         updated[UpdatedAtField] = UtcNowString();
+        updated.Remove(ClaimTokenField);
+        updated.Remove(ClaimStartedAtField);
         updated.Remove(HouseholdIdField);
         updated.Remove(ContributorIdField);
         updated.Remove("claimedAt");
-        return await store.TryReplaceIfFieldEqualsAsync(
+        var replaced = await store.ReplaceIfVersionAsync(
             InstanceEntity,
             updated,
-            StatusField,
-            InitializingStatus,
+            start.OwnerVersion!,
+            cancellationToken);
+        return replaced is not null;
+    }
+
+    private async Task<BffVersionedDocument?> FindFencedInitializationAsync(
+        AuthenticatedPrincipal principal,
+        OwnerInitializationStart start,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(start.ClaimToken)
+            || string.IsNullOrWhiteSpace(start.OwnerVersion))
+        {
+            return null;
+        }
+        var current = await store.FindVersionedAsync(
+            InstanceEntity,
+            OwnerDocumentId,
             OwnerDocumentId,
             cancellationToken);
+        if (current is null
+            || !string.Equals(current.Version, start.OwnerVersion, StringComparison.Ordinal)
+            || !string.Equals(ReadString(current.Document, StatusField), InitializingStatus, StringComparison.Ordinal)
+            || !string.Equals(ReadString(current.Document, ClaimTokenField), start.ClaimToken, StringComparison.Ordinal)
+            || !MatchesIdentity(current.Document, principal))
+        {
+            return null;
+        }
+        return current;
     }
 
     public static bool MatchesIdentity(JObject owner, AuthenticatedPrincipal principal)
@@ -144,17 +197,6 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
             && !string.IsNullOrWhiteSpace(provider)
             && userId.Equals(principal.UserId, StringComparison.Ordinal)
             && provider.Equals(principal.IdentityProvider, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static JObject ClonePendingInitialization(JObject owner)
-    {
-        var updated = (JObject)owner.DeepClone();
-        updated[StatusField] = InitializingStatus;
-        updated[UpdatedAtField] = UtcNowString();
-        updated.Remove(HouseholdIdField);
-        updated.Remove(ContributorIdField);
-        updated.Remove("claimedAt");
-        return updated;
     }
 
     private static string? ReadString(JObject document, string property) =>

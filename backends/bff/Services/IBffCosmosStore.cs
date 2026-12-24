@@ -2,6 +2,8 @@ using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Bff.Services;
 
+public sealed record BffVersionedDocument(JObject Document, string Version);
+
 public interface IBffCosmosStore
 {
     bool IsConfigured { get; }
@@ -25,26 +27,22 @@ public interface IBffCosmosStore
         JObject document,
         CancellationToken cancellationToken);
 
-    async Task<bool> TryReplaceIfFieldEqualsAsync(
+    async Task<BffVersionedDocument?> FindVersionedAsync(
         string entity,
-        JObject document,
-        string field,
-        string expectedValue,
+        string id,
         string? partitionKey,
         CancellationToken cancellationToken)
     {
-        var id = document["id"]?.Value<string>();
-        if (string.IsNullOrWhiteSpace(id))
-            return false;
-        var existing = await FindAsync(entity, id, partitionKey, cancellationToken);
-        if (existing is null
-            || !string.Equals(existing[field]?.Value<string>(), expectedValue, StringComparison.Ordinal))
-        {
-            return false;
-        }
-        await UpsertAsync(entity, document, cancellationToken);
-        return true;
+        var document = await FindAsync(entity, id, partitionKey, cancellationToken);
+        return document is null ? null : new BffVersionedDocument(document, string.Empty);
     }
+
+    Task<BffVersionedDocument?> ReplaceIfVersionAsync(
+        string entity,
+        JObject document,
+        string expectedVersion,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<BffVersionedDocument?>(null);
 
     async Task DeleteAsync(
         string entity,

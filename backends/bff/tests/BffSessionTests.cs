@@ -265,20 +265,19 @@ public sealed class BffSessionTests
             return inner.UpsertAsync(entity, document, cancellationToken);
         }
 
-        public Task<bool> TryReplaceIfFieldEqualsAsync(
+        public Task<BffVersionedDocument?> FindVersionedAsync(
             string entity,
-            JObject document,
-            string field,
-            string expectedValue,
+            string id,
             string? partitionKey,
             CancellationToken cancellationToken) =>
-            inner.TryReplaceIfFieldEqualsAsync(
-                entity,
-                document,
-                field,
-                expectedValue,
-                partitionKey,
-                cancellationToken);
+            inner.FindVersionedAsync(entity, id, partitionKey, cancellationToken);
+
+        public Task<BffVersionedDocument?> ReplaceIfVersionAsync(
+            string entity,
+            JObject document,
+            string expectedVersion,
+            CancellationToken cancellationToken) =>
+            inner.ReplaceIfVersionAsync(entity, document, expectedVersion, cancellationToken);
 
         public Task DeleteAsync(
             string entity,
