@@ -113,6 +113,26 @@ cumulative range added 0.31–0.34 s. Because the build remains unconditional,
 this work claims no runner-minute savings; the measurements establish the
 baseline and the cost of the conservative decision only.
 
+## Runtime and setup optimizations (#420)
+
+- **Preinstalled Node runtime:** the Sonar `begin` step passes
+  `sonar.nodejs.executable` when the runner provides a compatible Node.js
+  (v22.12+ or v24); otherwise it falls back to the scanner's embedded runtime.
+  This is the supported Node selection mechanism and keeps the same JS/TS/CSS
+  analyzer, quality profile and files. Verified on PR #425: 18 tsconfig files,
+  20 analyzed JS/TS files, equal indexed-file count (720) and passing required
+  checks versus baseline. It removes the scanner's embedded Node runtime
+  deployment (~2.0–2.5 s per run).
+- **Sonar job Go setup:** the Sonar job keeps the pinned Go toolchain for Go
+  coverage import but no longer downloads Go modules; Sonar Go source analysis
+  reads `go.mod` and indexed the same 24 folders (59 files) with unchanged Go
+  coverage sensor behavior.
+- **Retained gate/build constraints:** no scanner/build-free substitution,
+  analyzer disabling, quality-profile changes, gate weakening, overlap polling
+  or intermediate scanner-state transfer was introduced. See
+  [`CI_BENCHMARKS.md`](CI_BENCHMARKS.md) for measured runs, rejected
+  experiments and residual cold-cache limitations.
+
 ## Bounded phase timing telemetry
 
 The `sonar` job records bounded, wall-clock phase durations without changing

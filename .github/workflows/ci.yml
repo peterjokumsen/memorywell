@@ -1000,8 +1000,6 @@ jobs:
     env:
       # Optional timing file written before toolchain setup; the report
       # collector turns bounded phase markers into structured evidence.
-      # Optional timing file written before toolchain setup; the report
-      # collector turns bounded phase markers into structured evidence.
       SONAR_TIMING_START_FILE: .sonarqube-timing-start
 
     steps:
@@ -1023,7 +1021,6 @@ jobs:
           dotnet: 'true'
           restore-dotnet: 'true'
           go: 'true'
-          download-go-modules: 'true'
           python: 'true'
           java: 'true'
 
@@ -1127,6 +1124,19 @@ jobs:
             /d:sonar.qualitygate.wait=true
             /d:sonar.qualitygate.timeout=300
           )
+          # Prefer the compatible preinstalled Node.js runtime so the scanner
+          # does not deploy its embedded runtime; fall back to embedded Node.
+          node_bin="$(command -v node || true)"
+          node_version="$("${node_bin:-false}" --version 2>/dev/null || true)"
+          node_version="${node_version#v}"
+          node_major="${node_version%%.*}"
+          node_minor="${node_version#*.}"
+          node_minor="${node_minor%%.*}"
+          if [[ "$node_major" =~ ^[0-9]+$ && "$node_minor" =~ ^[0-9]+$ ]] &&
+            (( node_major == 24 || (node_major == 22 && node_minor >= 12) )); then
+            BEGIN_ARGS+=(/d:sonar.nodejs.executable="$node_bin")
+            echo "Using preinstalled Node.js ${node_version} for Sonar JavaScript/TypeScript/CSS analysis."
+          fi
           while IFS='=' read -r key value; do
             [ -z "$key" ] && continue
             case "$key" in
