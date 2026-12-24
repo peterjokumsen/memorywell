@@ -8,7 +8,7 @@
     "test": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "python3 -m unittest discover -s tools/ci-cli/tests -t tools/ci-cli -p 'test_*.py'"
+        "command": "python3 -m unittest discover -s tools/ci-cli/tests -t tools/ci-cli -p 'test_*.py' && pnpm exec vitest run --config tools/ci-cli/vitest.config.mts"
       },
       "inputs": ["default", "pythonShared"]
     },
@@ -18,7 +18,7 @@
       "dependsOn": ["ensure-coverage-dir"],
       "outputs": ["{workspaceRoot}/coverage/tools/ci-cli"],
       "options": {
-        "command": "PYTHONPATH=tools/ci-cli COVERAGE_FILE=coverage/tools/ci-cli/.coverage python3 -m coverage run --source=memwell_ci -m unittest discover -s tools/ci-cli/tests -t tools/ci-cli -p 'test_*.py' && COVERAGE_FILE=coverage/tools/ci-cli/.coverage python3 -m coverage xml -o coverage/tools/ci-cli/coverage.xml"
+        "command": "pnpm exec vitest run --config tools/ci-cli/vitest.config.mts --coverage && PYTHONPATH=tools/ci-cli COVERAGE_FILE=coverage/tools/ci-cli/.coverage python3 -m coverage run --source=memwell_ci -m unittest discover -s tools/ci-cli/tests -t tools/ci-cli -p 'test_*.py' && COVERAGE_FILE=coverage/tools/ci-cli/.coverage python3 -m coverage xml -o coverage/tools/ci-cli/coverage.xml"
       },
       "inputs": ["default", "pythonShared"]
     },
@@ -32,7 +32,7 @@
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "python3 -c \"import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8')) for p in pathlib.Path('tools/ci-cli').rglob('*.py')]\""
+        "command": "python3 -c \"import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8')) for p in pathlib.Path('tools/ci-cli').rglob('*.py')]\" && pnpm exec tsc -p tools/ci-cli/tsconfig.graph-evaluator.json"
       },
       "inputs": ["default", "pythonShared"]
     },

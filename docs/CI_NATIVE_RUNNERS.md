@@ -125,21 +125,28 @@ Its steps run in order:
 
 1. **Affected dependency contracts** — `./tools/shims/ci test-affected` runs the
    real Nx contract suite directly and unconditionally (the uncached
-   `ci-cli:test-affected` target is local convenience only). Contract failure
-   fails closed and prevents downstream jobs from starting.
+   `ci-cli:test-affected` target is local convenience only). The normal path
+   invokes one single-process TypeScript/Node evaluator that initializes one Nx
+   project graph and reuses it for all contract cases; the per-case Nx CLI
+   implementation remains an explicit `--engine reference-cli` diagnostic
+   parity harness and is not run in normal preflight. Contract failure,
+   graph-initialization/API/malformed/timeout errors fail closed and prevent
+   downstream jobs from starting.
 2. **Resolve CI scope once** — `.github/actions/resolve-ci-scope` resolves the
    exact candidate head and both stack-aware bases
    (`incremental_base=merge-base(immediate PR target, head)`,
    `cumulative_base=merge-base(origin/main, head)`), preserving conservative
    full fallbacks for shallow/ambiguous history, non-PR and manual runs.
 3. **Centralized dual-scope candidate planning** — `./tools/shims/ci
-candidate-plan` consumes the resolved scope outputs and plans the
-   incremental validation/E2E scope (`lint,build,format:check` plus incremental
-   E2E applicability) and cumulative coverage scope (`test:coverage`) once from
-   Nx's real task graphs (see below). It writes bounded explicit
-   `incremental_*` / `cumulative_*` `GITHUB_OUTPUT` values plus the detailed
-   schema-v2 `ci-plan` JSON artifact (`ci-reports/ci-plan.json`, uploaded as
-   `ci-plan`).
+candidate-plan` consumes the resolved scope outputs and batches all
+   incremental validation/E2E and cumulative coverage queries into one
+   single-graph evaluator invocation (one graph initialization for both
+   scopes, no Nx subprocesses) from Nx's real task graphs (see below). It
+   writes bounded explicit `incremental_*` / `cumulative_*` `GITHUB_OUTPUT`
+   values plus the detailed schema-v2 `ci-plan` JSON artifact
+   (`ci-reports/ci-plan.json`, uploaded as `ci-plan`) with bounded evaluator
+   provenance/metrics. Synthetic contract results and candidate evidence remain
+   separate; graph state is never cached across candidates/worktrees.
 4. **Conservative Sonar scanner mode** — `./tools/shims/ci sonar-plan` reads
    `ci-plan.json` and the cumulative git range to classify `.NET` impact and
    records the full-scanner fallback decision/artifact (`ci-sonar-plan`).
@@ -195,13 +202,18 @@ prefixes, changed-path matching or arbitrary web project presence:
 `./tools/shims/ci candidate-plan` resolves the stack-aware candidate scope
 (when invoked locally) or consumes the pre-resolved scope outputs from the
 separate scope step, then computes distinct incremental and cumulative Nx
-project/task plans from the real graphs. Root PR/full scopes that coincide
-reuse the equivalent project query; synthetic contract scenarios never
-participate in candidate scheduling. The command emits bounded `key=value`
-GitHub Actions outputs and, with `--plan-file`, writes the detailed schema-v2
-JSON plan artifact with explicit `scope.incremental`/`scope.cumulative`
-mode/base/head/reason/status, per-scope `affectedProjects`/certainty/targets/
-validation task plans/counts and scope comparison overlap.
+project/task plans from the real graphs. It invokes the same version-checked
+single-process TypeScript/Node graph evaluator as the contract runner
+(`--engine evaluator`, default), batching both scopes' project, validation,
+and E2E queries into one evaluator process with one `createProjectGraphAsync()`
+and zero Nx subprocesses; `--engine nx-cli` keeps the prior CLI planner as a
+reference/parity harness. Root PR/full scopes that coincide reuse equivalent
+queries; synthetic contract scenarios never participate in candidate
+scheduling. The command emits bounded `key=value` GitHub Actions outputs and,
+with `--plan-file`, writes the detailed schema-v2 JSON plan artifact with
+explicit `scope.incremental`/`scope.cumulative` mode/base/head/reason/status,
+per-scope `affectedProjects`/certainty/targets/validation task plans/counts,
+scope comparison overlap and bounded evaluator provenance/metrics.
 
 Outputs cover explicit `incremental_base`, `cumulative_base`, `head`,
 `incremental_*` and `cumulative_*` project lists (each sorted JSON, omitted
