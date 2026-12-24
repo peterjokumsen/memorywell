@@ -274,7 +274,7 @@ def _base_proof(
     return {
         "event": {
             "name": _bounded_reason(event_name, "unknown"),
-            "ref": _bounded_reason(ref, 200),
+            "ref": _bounded_reason(ref, ""),
         },
         "candidatePlan": {
             "status": _bounded_reason(info.get("planStatus"), "unknown"),
