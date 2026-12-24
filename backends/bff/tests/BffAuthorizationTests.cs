@@ -6,6 +6,8 @@ namespace MemoryWell.Bff.Tests;
 
 public sealed class BffAuthorizationTests
 {
+    private static readonly string[] LegacyRoles = ["Owner"];
+
     private static AuthenticatedPrincipal Principal(string userId = "user-1") =>
         BffTestHelpers.Principal(userId);
 
@@ -270,7 +272,7 @@ public sealed class BffAuthorizationTests
             identityProvider = "aad",
             userId = "user-1",
             userDetails = "Nana",
-            userRoles = new[] { "Owner" },
+            userRoles = LegacyRoles,
             claims = new[]
             {
                 new { typ = "roles", val = "Owner" },

@@ -13,6 +13,7 @@ public sealed class BffCrudService
     private const string HouseholdIdField = "householdId";
     private const string ChronicleIdField = "chronicleId";
     private const string ContributorIdField = "contributorId";
+    private const string HouseholdsEntity = "households";
     private const string MemoriesEntity = "memories";
     private const string InvitesEntity = "invites";
     private const string IsPrivateField = "isPrivate";
@@ -68,7 +69,7 @@ public sealed class BffCrudService
         var entity = BffEntities.Get(entityName);
         if (method == "GET")
             return await GetCollectionAsync(principal, entity, query, cancellationToken);
-        if (entityName == "households" && method == "POST")
+        if (entityName == HouseholdsEntity && method == "POST")
             return await CreateInitialHouseholdAsync(principal, body, cancellationToken);
 
         var validation = ValidateRequiredFields(entity, body);
@@ -106,7 +107,7 @@ public sealed class BffCrudService
         JObject? body,
         CancellationToken cancellationToken)
     {
-        var householdEntity = BffEntities.Get("households");
+        var householdEntity = BffEntities.Get(HouseholdsEntity);
         var validation = ValidateRequiredFields(householdEntity, body);
         if (validation is not null)
             return validation;
@@ -138,7 +139,7 @@ public sealed class BffCrudService
         var contributorWritten = false;
         try
         {
-            await store.UpsertAsync("households", created, cancellationToken);
+            await store.UpsertAsync(HouseholdsEntity, created, cancellationToken);
             householdWritten = true;
             await store.UpsertAsync("contributors", contributor, cancellationToken);
             contributorWritten = true;
@@ -183,7 +184,7 @@ public sealed class BffCrudService
         if (householdWritten)
         {
             allRemoved &= await RetryDeleteAsync(
-                "households",
+                HouseholdsEntity,
                 householdId,
                 householdId);
         }
@@ -363,7 +364,7 @@ public sealed class BffCrudService
     {
         query.TryGetValue(HouseholdIdField, out var requestedHouseholdId);
         query.TryGetValue(ChronicleIdField, out var scopedChronicleId);
-        if (entity.Name == "households")
+        if (entity.Name == HouseholdsEntity)
             return await GetHouseholdsAsync(principal, query, requestedHouseholdId, cancellationToken);
 
         var decision = await authorization.AuthorizeAsync(
@@ -425,7 +426,7 @@ public sealed class BffCrudService
         var includeDeleted = query.TryGetValue("includeDeleted", out var includeDeletedValue)
             && includeDeletedValue == "true";
         var households = await store.ListAsync(
-            "households",
+            HouseholdsEntity,
             new Dictionary<string, string>(),
             cancellationToken);
         var visible = households
@@ -445,62 +446,100 @@ public sealed class BffCrudService
         IReadOnlyDictionary<string, string> query,
         CancellationToken cancellationToken)
     {
-        var chronicles = await store.ListAsync(
-            "chronicles",
-            new Dictionary<string, string> { [HouseholdIdField] = householdId },
-            cancellationToken);
         var requestedChronicle = query.TryGetValue(ChronicleIdField, out var chronicleFilter)
             && !string.IsNullOrWhiteSpace(chronicleFilter)
             ? chronicleFilter
             : null;
-        var chronicleIds = chronicles
+        var chronicleIds = await LoadHouseholdChronicleIdsAsync(
+            householdId,
+            requestedChronicle,
+            cancellationToken);
+        var documents = new Dictionary<string, JObject>(StringComparer.Ordinal);
+        await AddChronicleMemoriesAsync(chronicleIds, documents, cancellationToken);
+        await AddDirectHouseholdMemoriesAsync(
+            householdId,
+            requestedChronicle,
+            documents,
+            cancellationToken);
+        return FilterMemoriesByContributor(query, documents.Values);
+    }
+
+    private async Task<IReadOnlyList<string>> LoadHouseholdChronicleIdsAsync(
+        string householdId,
+        string? requestedChronicle,
+        CancellationToken cancellationToken)
+    {
+        var chronicles = await store.ListAsync(
+            "chronicles",
+            new Dictionary<string, string> { [HouseholdIdField] = householdId },
+            cancellationToken);
+        return chronicles
             .Select(chronicle => chronicle["id"]?.Value<string>())
             .Where(id => !string.IsNullOrWhiteSpace(id))
             .Where(id => requestedChronicle is null || id == requestedChronicle)
+            .Select(id => id!)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var documents = new Dictionary<string, JObject>(StringComparer.Ordinal);
+    }
+
+    private async Task AddChronicleMemoriesAsync(
+        IReadOnlyList<string> chronicleIds,
+        Dictionary<string, JObject> documents,
+        CancellationToken cancellationToken)
+    {
         foreach (var chronicleId in chronicleIds)
         {
             var items = await store.ListAsync(
                 MemoriesEntity,
-                new Dictionary<string, string> { [ChronicleIdField] = chronicleId! },
+                new Dictionary<string, string> { [ChronicleIdField] = chronicleId },
                 cancellationToken);
-            foreach (var item in items)
-            {
-                var id = item["id"]?.Value<string>();
-                if (!string.IsNullOrWhiteSpace(id))
-                    documents[id] = item;
-            }
+            AddMemoriesById(items, documents);
         }
+    }
 
+    private async Task AddDirectHouseholdMemoriesAsync(
+        string householdId,
+        string? requestedChronicle,
+        Dictionary<string, JObject> documents,
+        CancellationToken cancellationToken)
+    {
         var direct = await store.ListAsync(
             MemoriesEntity,
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
             cancellationToken);
-        foreach (var item in direct)
+        var matching = direct.Where(item =>
+            requestedChronicle is null
+            || string.Equals(
+                item[ChronicleIdField]?.Value<string>(),
+                requestedChronicle,
+                StringComparison.Ordinal));
+        AddMemoriesById(matching, documents);
+    }
+
+    private static void AddMemoriesById(
+        IEnumerable<JObject> items,
+        Dictionary<string, JObject> documents)
+    {
+        foreach (var item in items)
         {
-            if (requestedChronicle is not null
-                && !string.Equals(
-                    item[ChronicleIdField]?.Value<string>(),
-                    requestedChronicle,
-                    StringComparison.Ordinal))
-            {
-                continue;
-            }
             var id = item["id"]?.Value<string>();
             if (!string.IsNullOrWhiteSpace(id))
                 documents[id] = item;
         }
+    }
 
+    private static IReadOnlyList<JObject> FilterMemoriesByContributor(
+        IReadOnlyDictionary<string, string> query,
+        IEnumerable<JObject> documents)
+    {
         if (query.TryGetValue(ContributorIdField, out var contributorId)
             && !string.IsNullOrWhiteSpace(contributorId))
         {
-            return documents.Values
+            return documents
                 .Where(item => item[ContributorIdField]?.Value<string>() == contributorId)
                 .ToArray();
         }
-        return documents.Values.ToArray();
+        return documents.ToArray();
     }
 
     private static (IReadOnlyList<JObject> Documents, string? Error) ApplyMemoryPaging(
@@ -743,7 +782,7 @@ public sealed class BffCrudService
         var document = await store.FindAsync(entityName, id, partitionKey, cancellationToken);
         query.TryGetValue(HouseholdIdField, out var householdId);
         query.TryGetValue(ChronicleIdField, out var chronicleId);
-        if (string.IsNullOrWhiteSpace(householdId) && entityName == "households")
+        if (string.IsNullOrWhiteSpace(householdId) && entityName == HouseholdsEntity)
             householdId = id;
         var decision = await authorization.AuthorizeAsync(
             principal,

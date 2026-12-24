@@ -253,10 +253,9 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
             cancellationToken);
         return contributors.FirstOrDefault(candidate =>
-            IsDeleted(candidate)
-                ? false
-                : contributorId.Equals(candidate["id"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
-                    || contributorId.Equals(candidate[UserIdField]?.Value<string>(), StringComparison.OrdinalIgnoreCase));
+            !IsDeleted(candidate)
+            && (contributorId.Equals(candidate["id"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
+                || contributorId.Equals(candidate[UserIdField]?.Value<string>(), StringComparison.OrdinalIgnoreCase)));
     }
 
     private static bool IsPrincipalContributor(string? contributorId, BffMembership membership)

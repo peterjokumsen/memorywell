@@ -18,13 +18,15 @@ public sealed class BffFunctions(
     InviteClaimService? inviteClaimService = null,
     BffSessionService? sessionService = null)
 {
+    private const string OptionsMethod = "OPTIONS";
+
     [Function("session")]
     public async Task<HttpResponseData> Session(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", "options", Route = "session")] HttpRequestData request,
         CancellationToken cancellationToken)
     {
         BffResult result;
-        if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(request.Method, OptionsMethod, StringComparison.OrdinalIgnoreCase))
         {
             result = new BffResult(204);
         }
@@ -86,7 +88,7 @@ public sealed class BffFunctions(
         CancellationToken cancellationToken)
     {
         BffResult result;
-        if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(request.Method, OptionsMethod, StringComparison.OrdinalIgnoreCase))
         {
             result = new BffResult(204);
         }
@@ -177,7 +179,7 @@ public sealed class BffFunctions(
         CancellationToken cancellationToken)
     {
         BffResult result;
-        if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(request.Method, OptionsMethod, StringComparison.OrdinalIgnoreCase))
         {
             result = new BffResult(204);
         }
@@ -284,7 +286,7 @@ public sealed class BffFunctions(
         HttpRequestData request,
         CancellationToken cancellationToken)
     {
-        if (request.Method is "GET" or "DELETE" or "OPTIONS")
+        if (request.Method is "GET" or "DELETE" or OptionsMethod)
             return (null, null);
 
         using var reader = new StreamReader(request.Body, leaveOpen: true);

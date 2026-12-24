@@ -14,6 +14,8 @@ namespace MemoryWell.Bff.Tests;
 
 public sealed class BffAgentFunctionsTests
 {
+    private static readonly string[] LegacyRoles = ["Owner"];
+
     private sealed class StubRetriever : IMemoryRetriever
     {
         public Task<IReadOnlyList<string>> RetrieveAsync(
@@ -168,7 +170,7 @@ public sealed class BffAgentFunctionsTests
             identityProvider = "aad",
             userId = "claimed-owner",
             userDetails = "Claimed",
-            userRoles = new[] { "Owner" },
+            userRoles = LegacyRoles,
             claims = new[]
             {
                 new { typ = "roles", val = "Owner" },

@@ -32,11 +32,7 @@ public sealed class BffSessionService(
         var memberships = await authorization.ResolveMembershipsAsync(principal, cancellationToken);
         var canInitialize = memberships.Count == 0
             && await owners.CanInitializeHouseholdAsync(principal, cancellationToken);
-        var status = memberships.Count > 0
-            ? "ready"
-            : canInitialize
-                ? "setup_required"
-                : "unassigned";
+        var status = ResolveStatus(memberships.Count > 0, canInitialize);
         var membershipArray = new JArray(memberships.Select(membership => new JObject
         {
             ["householdId"] = membership.HouseholdId,
@@ -56,6 +52,13 @@ public sealed class BffSessionService(
             ["canInitializeHousehold"] = canInitialize,
         };
         return BffResult.Json(200, response.ToString());
+    }
+
+    private static string ResolveStatus(bool hasMemberships, bool canInitialize)
+    {
+        if (hasMemberships)
+            return "ready";
+        return canInitialize ? "setup_required" : "unassigned";
     }
 
     private static BffResult Error(int status, string detail) =>
