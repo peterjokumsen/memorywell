@@ -24,7 +24,7 @@ test.describe('dashboard', () => {
     await expect(page.getByRole('heading', { name: 'Recent moments' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Capture Memory' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Pending reviews (1)' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'New household' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'New household' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New chronicle' })).toBeVisible();
 
     const moment = page.locator('mw-memory-card').first();
@@ -92,11 +92,11 @@ test.describe('dashboard', () => {
     await expect(page.getByText('Danced in the kitchen')).toBeVisible();
   });
 
-  test('empty households shows the onboarding state and creates a household inline', async ({
+  test('empty households shows the strict single-household state without create action', async ({
     page,
   }) => {
     await stubSession(page);
-    const { requests } = await mockBff(page, {
+    await mockBff(page, {
       households: [],
       chronicles: [],
       contributors: [],
@@ -107,18 +107,8 @@ test.describe('dashboard', () => {
     await openAppFromShell(page, 'Dashboard');
 
     await expect(page.getByText('No households yet')).toBeVisible();
-    await page.getByRole('button', { name: 'Create household' }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Household name').fill('The New Family');
-    await dialog.getByRole('button', { name: 'Create household' }).click();
-
-    await expect(page.getByText('Created household "The New Family".')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
-    await expect(page.locator('.mw-page-subtitle')).toHaveText('The New Family');
-    const createRequest = requests.find(
-      (request) => request.method === 'POST' && request.path === '/api/households',
-    );
-    expect(createRequest?.body).toMatchObject({ name: 'The New Family' });
+    await expect(page.getByRole('button', { name: 'Create household' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'New household' })).toHaveCount(0);
   });
 
   test('empty chronicles state creates a chronicle for the selected household', async ({

@@ -112,7 +112,7 @@ test.describe('dashboard screenshots', () => {
     await stubSession(page, {
       userId: 'e2e-long-owner',
       userDetails: 'Alexandria Montgomery Family Archivist',
-      userRoles: ['authenticated', 'Owner'],
+      role: 'Owner',
     });
     await mockBff(page, {
       households: [

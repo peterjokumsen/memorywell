@@ -1,8 +1,19 @@
 import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { ApiError, friendlyMessageForStatus } from '@memorywell/ts-lib-api-client';
-import type { ChildChronicle, Household, Memory, ReviewFlag } from '@memorywell/ts-lib-domain';
-import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
+import type {
+  ChildChronicle,
+  Household,
+  Memory,
+  ReviewFlag,
+  Role,
+} from '@memorywell/ts-lib-domain';
+import {
+  AuthService,
+  SessionContextService,
+  createSessionResponse,
+  sessionFetch,
+} from '@memorywell/web-lib-auth';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
 import { DashboardApiService } from './dashboard-api.service';
@@ -56,6 +67,12 @@ describe('DashboardStore', () => {
     dialog.open.mockReturnValue({ afterClosed: () => of(result) });
   }
 
+  async function setRole(role: Role): Promise<void> {
+    await auth.loadSession(
+      sessionFetch(createSessionResponse({ role, householdId: 'h1', contributorId: 'c1' })),
+    );
+  }
+
   beforeEach(async () => {
     api = {
       listHouseholds: vi.fn().mockResolvedValue([household]),
@@ -85,11 +102,11 @@ describe('DashboardStore', () => {
     store = TestBed.inject(DashboardStore);
     session = TestBed.inject(SessionContextService);
     auth = TestBed.inject(AuthService);
+    await setRole('Owner');
     session.setHouseholds([]);
     session.setChronicles([]);
     session.selectHousehold(null);
     session.selectChronicle(null);
-    auth.setCurrentRole('Owner');
   });
 
   afterEach(() => {
@@ -109,7 +126,7 @@ describe('DashboardStore', () => {
   });
 
   it('loads household overview as non-owner when current role is not Owner', async () => {
-    auth.setCurrentRole('Observer');
+    await setRole('Observer');
 
     await store.init();
 
@@ -304,7 +321,7 @@ describe('DashboardStore', () => {
   });
 
   it('filters memories according to the signed-in role', async () => {
-    auth.setCurrentRole('Observer');
+    await setRole('Observer');
     overview.load.mockResolvedValue({
       chronicles: [chronicle],
       pendingReviews: 0,
@@ -357,7 +374,7 @@ describe('DashboardStore', () => {
   });
 
   it('blocks household and chronicle creation for non-owner roles', async () => {
-    auth.setCurrentRole('Full Contributor');
+    await setRole('Full Contributor');
 
     await store.createHousehold();
     await store.createChronicle();

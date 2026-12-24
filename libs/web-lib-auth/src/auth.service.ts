@@ -1,152 +1,266 @@
-import { Injectable, computed, isDevMode, signal } from '@angular/core';
+import { Injectable, computed, signal } from '@angular/core';
 import { isOwnerRole, type Role } from '@memorywell/ts-lib-domain';
+import { SessionContextService } from './session-context.service';
 
-export interface AuthClaim {
-  typ?: string;
-  type?: string;
-  val?: string;
-  value?: string;
+export type SessionStatus = 'ready' | 'setup_required' | 'unassigned';
+export type SessionLoadState =
+  'loading' | 'signed_out' | 'ready' | 'setup_required' | 'unassigned' | 'error';
+
+export interface SessionUser {
+  userId: string;
+  displayName: string;
+  identityProvider: string;
+}
+
+export interface SessionMembership {
+  householdId: string;
+  contributorId: string;
+  role: Role;
+}
+
+export interface SessionResponse {
+  status: SessionStatus;
+  user: SessionUser;
+  memberships: SessionMembership[];
+  canInitializeHousehold: boolean;
 }
 
 export interface AuthPrincipal {
   userId: string;
   userDetails: string;
-  roles?: string[];
-  claims?: AuthClaim[];
+  identityProvider: string;
 }
 
-const ROLE_CLAIM_TYPES = new Set([
-  'roles',
-  'role',
-  'http://schemas.microsoft.com/ws/2008/06/identity/claims/role',
-  'http://schemas.microsoft.com/ws/2008/06/identity/claims/roles',
-]);
-
-const ROLE_PRIORITY: Record<Role, number> = {
-  Owner: 4,
-  'Full Contributor': 3,
-  Recipient: 2,
-  Observer: 1,
+const ROLE_BY_NAME: Record<string, Role> = {
+  owner: 'Owner',
+  'full contributor': 'Full Contributor',
+  'full-contributor': 'Full Contributor',
+  observer: 'Observer',
+  recipient: 'Recipient',
 };
 
-function parseRole(value: string | undefined): Role | null {
-  if (!value) return null;
+export function parseSessionRole(value: unknown): Role | null {
+  if (typeof value !== 'string') return null;
   const normalized = value.trim().toLowerCase();
-  switch (normalized) {
-    case 'owner':
-    case 'admin':
-    case 'administrator':
-      return 'Owner';
-    case 'full contributor':
-    case 'full-contributor':
-    case 'full_contributor':
-    case 'contributor':
-      return 'Full Contributor';
-    case 'observer':
-    case 'guest':
-    case 'viewer':
-      return 'Observer';
-    case 'recipient':
-      return 'Recipient';
-    default:
-      return null;
-  }
+  return ROLE_BY_NAME[normalized] ?? null;
 }
 
-/** Maps Easy Auth / Static Web App role claims to a single domain role. */
-export function deriveRole(roles: readonly string[] | undefined): Role | undefined {
-  const parsed = (roles ?? [])
-    .map((role) => parseRole(role))
-    .filter((role): role is Role => role !== null);
-  if (parsed.length === 0) return undefined;
-  const sorted = [...parsed].sort((left, right) => ROLE_PRIORITY[right] - ROLE_PRIORITY[left]);
-  return sorted[0];
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function rolesFromPrincipal(principal: AuthPrincipal | null): string[] {
-  if (!principal) return [];
-  const roles = [...(principal.roles ?? [])];
-  for (const claim of principal.claims ?? []) {
-    const type = claim.typ ?? claim.type;
-    if (type && ROLE_CLAIM_TYPES.has(type)) {
-      roles.push(claim.val ?? claim.value ?? '');
-    }
+function parseString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+function parseSessionStatus(value: unknown): SessionStatus | null {
+  if (value === 'ready' || value === 'setup_required' || value === 'unassigned') {
+    return value;
   }
-  return roles;
+  return null;
+}
+
+function parseDisplayName(value: unknown, fallback: string): string {
+  if (typeof value === 'string' && value.trim().length > 0) return value;
+  return fallback;
+}
+
+function parseSessionUser(value: unknown): SessionUser | null {
+  if (!isRecord(value)) return null;
+  const userId = parseString(value['userId']);
+  const identityProvider = parseString(value['identityProvider']);
+  if (!userId || !identityProvider) return null;
+  return {
+    userId,
+    displayName: parseDisplayName(value['displayName'], userId),
+    identityProvider,
+  };
+}
+
+function parseMembership(value: unknown): SessionMembership | null {
+  if (!isRecord(value)) return null;
+  const householdId = parseString(value['householdId']);
+  const contributorId = parseString(value['contributorId']);
+  const role = parseSessionRole(value['role']);
+  if (!householdId || !contributorId || !role) return null;
+  return { householdId, contributorId, role };
+}
+
+function parseMemberships(value: unknown): SessionMembership[] | null {
+  if (!Array.isArray(value)) return null;
+  const memberships: SessionMembership[] = [];
+  for (const candidate of value) {
+    const membership = parseMembership(candidate);
+    if (!membership) return null;
+    memberships.push(membership);
+  }
+  return memberships;
+}
+
+function isConsistentSession(
+  status: SessionStatus,
+  memberships: SessionMembership[],
+  canInitializeHousehold: boolean,
+): boolean {
+  const hasMemberships = memberships.length > 0;
+  if (status === 'ready') return hasMemberships && !canInitializeHousehold;
+  if (status === 'setup_required') return !hasMemberships && canInitializeHousehold;
+  return !hasMemberships && !canInitializeHousehold;
+}
+
+/**
+ * Validates the BFF GET /api/session payload. Malformed or inconsistent
+ * responses fail closed so the UI never infers authorization from partial data.
+ */
+export function parseSessionResponse(raw: unknown): SessionResponse | null {
+  if (!isRecord(raw)) return null;
+  const status = parseSessionStatus(raw['status']);
+  if (!status) return null;
+  const user = parseSessionUser(raw['user']);
+  if (!user) return null;
+  const canInitializeHousehold = raw['canInitializeHousehold'];
+  if (typeof canInitializeHousehold !== 'boolean') return null;
+  const memberships = parseMemberships(raw['memberships']);
+  if (!memberships) return null;
+  if (!isConsistentSession(status, memberships, canInitializeHousehold)) return null;
+  return {
+    status,
+    user,
+    memberships,
+    canInitializeHousehold,
+  };
 }
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly _principal = signal<AuthPrincipal | null>(null);
-  private readonly _loading = signal<boolean>(true);
-  private readonly _devRole = signal<Role | null>(null);
+  private readonly _memberships = signal<SessionMembership[]>([]);
+  private readonly _state = signal<SessionLoadState>('loading');
+  private readonly _canInitializeHousehold = signal(false);
+  private readonly _errorMessage = signal<string | null>(null);
+  private loadSequence = 0;
 
   readonly principal = this._principal.asReadonly();
-  readonly loading = this._loading.asReadonly();
-  readonly isAuthenticated = computed(() => this._principal() !== null);
-  readonly currentRole = computed<Role | undefined>(() => {
-    const override = this._devRole();
-    if (override) return override;
-    return deriveRole(rolesFromPrincipal(this._principal()));
+  readonly memberships = this._memberships.asReadonly();
+  readonly state = this._state.asReadonly();
+  readonly loading = computed(() => this._state() === 'loading');
+  readonly isAuthenticated = computed(
+    () =>
+      this._state() === 'ready' ||
+      this._state() === 'setup_required' ||
+      this._state() === 'unassigned',
+  );
+  readonly signedOut = computed(() => this._state() === 'signed_out');
+  readonly sessionError = computed(() => this._state() === 'error');
+  readonly errorMessage = computed(
+    () => this._errorMessage() ?? 'We could not load your session. Please try again.',
+  );
+  readonly unassigned = computed(() => this._state() === 'unassigned');
+  readonly setupRequired = computed(() => this._state() === 'setup_required');
+  readonly canInitializeHousehold = computed(
+    () => this._state() === 'setup_required' && this._canInitializeHousehold(),
+  );
+  readonly activeMembership = computed(() => {
+    if (this._state() !== 'ready') return undefined;
+    const memberships = this._memberships();
+    const activeHouseholdId = this.sessionContext.activeHouseholdId();
+    if (activeHouseholdId) {
+      const selected = memberships.find(
+        (membership) => membership.householdId === activeHouseholdId,
+      );
+      if (selected) return selected;
+    }
+    return memberships.length === 1 ? memberships[0] : undefined;
   });
+  readonly currentRole = computed<Role | undefined>(() => this.activeMembership()?.role);
   readonly isOwner = computed(() => isOwnerRole(this.currentRole()));
 
+  constructor(private readonly sessionContext: SessionContextService) {}
+
   async loadSession(fetchImpl: typeof fetch = fetch): Promise<void> {
-    this._loading.set(true);
+    const sequence = ++this.loadSequence;
+    this.beginLoading();
     try {
-      const response = await fetchImpl('/.auth/me', { credentials: 'include' });
-      if (!response.ok) {
-        this._principal.set(null);
-        this._devRole.set(null);
+      const response = await fetchImpl('/api/session', {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      if (!this.isCurrentLoad(sequence)) return;
+      if (response.status === 401) {
+        this.applySignedOut();
         return;
       }
-      const data = (await response.json()) as {
-        clientPrincipal?: {
-          userId: string;
-          userDetails?: string;
-          userRoles?: string[];
-          claims?: AuthClaim[];
-        };
-      } | null;
-      if (data?.clientPrincipal) {
-        this._principal.set({
-          userId: data.clientPrincipal.userId,
-          userDetails: data.clientPrincipal.userDetails ?? data.clientPrincipal.userId,
-          roles: data.clientPrincipal.userRoles,
-          claims: data.clientPrincipal.claims,
-        });
-        this._devRole.set(null);
-      } else {
-        this._principal.set(null);
-        this._devRole.set(null);
+      if (!response.ok) {
+        this.applyError();
+        return;
       }
+      const data = parseSessionResponse(await response.json());
+      if (!this.isCurrentLoad(sequence)) return;
+      if (!data) {
+        this.applyError();
+        return;
+      }
+      this.applySession(data);
     } catch {
-      this._principal.set(null);
-      this._devRole.set(null);
-    } finally {
-      this._loading.set(false);
+      if (this.isCurrentLoad(sequence)) {
+        this.applyError();
+      }
     }
   }
 
-  /**
-   * Development-only identity switch. Production builds ignore the override and
-   * always derive the role from the authenticated principal.
-   */
-  setDevIdentity(userId: string, userDetails: string, role: Role = 'Observer'): void {
-    if (!isDevMode()) return;
-    this._principal.set({ userId, userDetails, roles: [role] });
-    this._devRole.set(role);
-    this._loading.set(false);
-  }
-
-  /** Test/dev helper for switching roles; ignored in production builds. */
-  setCurrentRole(role: Role): void {
-    if (!isDevMode()) return;
-    this._devRole.set(role);
+  async refreshSession(fetchImpl: typeof fetch = fetch): Promise<void> {
+    await this.loadSession(fetchImpl);
   }
 
   signOut(): void {
+    this.loadSequence++;
+    this.applySignedOut();
+  }
+
+  private beginLoading(): void {
+    this._state.set('loading');
     this._principal.set(null);
-    this._devRole.set(null);
+    this._memberships.set([]);
+    this._canInitializeHousehold.set(false);
+    this._errorMessage.set(null);
+    this.sessionContext.clear();
+  }
+
+  private isCurrentLoad(sequence: number): boolean {
+    return sequence === this.loadSequence;
+  }
+
+  private applySignedOut(): void {
+    this._principal.set(null);
+    this._memberships.set([]);
+    this._canInitializeHousehold.set(false);
+    this._errorMessage.set(null);
+    this._state.set('signed_out');
+    this.sessionContext.clear();
+  }
+
+  private applyError(): void {
+    this._principal.set(null);
+    this._memberships.set([]);
+    this._canInitializeHousehold.set(false);
+    this._errorMessage.set('We could not load your session. Please try again.');
+    this._state.set('error');
+    this.sessionContext.clear();
+  }
+
+  private applySession(session: SessionResponse): void {
+    this._principal.set({
+      userId: session.user.userId,
+      userDetails: session.user.displayName,
+      identityProvider: session.user.identityProvider,
+    });
+    this._memberships.set(session.memberships);
+    this._canInitializeHousehold.set(session.canInitializeHousehold);
+    this._errorMessage.set(null);
+    this.sessionContext.clear();
+    if (session.status === 'ready') {
+      this.sessionContext.selectHousehold(session.memberships[0].householdId);
+    }
+    this._state.set(session.status);
   }
 }

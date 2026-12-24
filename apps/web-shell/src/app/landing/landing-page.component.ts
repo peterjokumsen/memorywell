@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, isDevMode } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { RouterLink } from '@angular/router';
@@ -29,7 +29,7 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
           </p>
         </mat-card-content>
         <mat-card-actions>
-          @if (auth.isAuthenticated()) {
+          @if (auth.state() === 'ready') {
             @if (isRecipientRole(auth.currentRole())) {
               <a mat-flat-button color="primary" routerLink="/locked">View chronicle status</a>
             } @else {
@@ -38,7 +38,7 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
                 <a mat-stroked-button routerLink="/capture">Capture a Memory</a>
               }
             }
-          } @else {
+          } @else if (auth.signedOut()) {
             <a
               mat-flat-button
               color="primary"
@@ -46,11 +46,6 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
             >
               Sign in with Microsoft
             </a>
-            @if (showDevIdentity) {
-              <button mat-stroked-button type="button" (click)="useDevIdentity()">
-                Continue as Dev Owner
-              </button>
-            }
           }
         </mat-card-actions>
       </mat-card>
@@ -77,11 +72,6 @@ import { PageHeaderComponent } from '@memorywell/web-lib-ui';
 })
 export class LandingPageComponent {
   readonly auth = inject(AuthService);
-  readonly showDevIdentity = isDevMode();
   readonly canContribute = canContribute;
   readonly isRecipientRole = isRecipientRole;
-
-  useDevIdentity(): void {
-    this.auth.setDevIdentity('dev-owner-1', 'Dev Parent', 'Owner');
-  }
 }

@@ -18,7 +18,6 @@ class HouseholdsCardStubComponent {
   readonly households = input.required<Household[]>();
   readonly activeHouseholdId = input<string | null>(null);
   readonly busy = input(false);
-  readonly create = output<void>();
   readonly selectHousehold = output<string>();
   readonly edit = output<Household>();
 }
@@ -261,7 +260,6 @@ describe('AdminComponent', () => {
   });
 
   it('wires card outputs to store actions', () => {
-    const createHousehold = vi.spyOn(component.store, 'createHousehold').mockResolvedValue();
     const editHousehold = vi.spyOn(component.store, 'editHousehold').mockResolvedValue();
     const selectHousehold = vi.spyOn(component.store, 'selectHousehold').mockResolvedValue();
     const createChronicle = vi.spyOn(component.store, 'createChronicle').mockResolvedValue();
@@ -274,7 +272,6 @@ describe('AdminComponent', () => {
     render();
 
     const householdsCard = cardStub(HouseholdsCardStubComponent);
-    householdsCard.create.emit();
     householdsCard.selectHousehold.emit('h2');
     householdsCard.edit.emit(household);
 
@@ -290,7 +287,6 @@ describe('AdminComponent', () => {
     invitationsCard.create.emit();
     invitationsCard.revoke.emit(invite);
 
-    expect(createHousehold).toHaveBeenCalled();
     expect(selectHousehold).toHaveBeenCalledWith('h2');
     expect(editHousehold).toHaveBeenCalledWith(household);
     expect(createChronicle).toHaveBeenCalled();

@@ -69,11 +69,15 @@ export class SessionContextService {
     this._households.set(households);
     const activeId = this._activeHouseholdId();
     if (!activeId || !households.some((household) => household.id === activeId)) {
-      this._activeHouseholdId.set(households[0]?.id ?? null);
+      this.selectHousehold(households[0]?.id ?? null);
     }
   }
 
   selectHousehold(householdId: string | null): void {
+    if (this._activeHouseholdId() !== householdId) {
+      this._chronicles.set([]);
+      this._activeChronicleId.set(null);
+    }
     this._activeHouseholdId.set(householdId);
   }
 
@@ -89,8 +93,15 @@ export class SessionContextService {
     this._activeChronicleId.set(chronicleId);
   }
 
+  clear(): void {
+    this._households.set([]);
+    this._activeHouseholdId.set(null);
+    this._chronicles.set([]);
+    this._activeChronicleId.set(null);
+  }
+
   toggleTheme(): void {
-    const next: ThemeMode = this._theme() === 'light' ? 'dark' : 'light';
+    const next = this._theme() === 'dark' ? 'light' : 'dark';
     this.persistTheme(next);
     this.updateTheme(next);
   }

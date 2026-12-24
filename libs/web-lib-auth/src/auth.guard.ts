@@ -3,52 +3,69 @@ import { CanActivateFn, Router } from '@angular/router';
 import { canContribute, isOwnerRole, isRecipientRole } from '@memorywell/ts-lib-domain';
 import { AuthService } from './auth.service';
 
-function redirectForUnauthenticatedOrRecipient(auth: AuthService, router: Router) {
-  if (!auth.isAuthenticated()) {
-    return router.createUrlTree(['/']);
-  }
-  if (isRecipientRole(auth.currentRole())) {
-    return router.createUrlTree(['/locked']);
-  }
+export type ProtectedRouteKind = 'auth' | 'contributor' | 'owner' | 'locked';
+
+type AccessState = Pick<AuthService, 'isAuthenticated' | 'currentRole'>;
+
+function redirectForUnauthenticatedOrRecipient(auth: AccessState): string | null {
+  if (!auth.isAuthenticated()) return '/';
+  if (isRecipientRole(auth.currentRole())) return '/locked';
   return null;
 }
 
-export const authGuard: CanActivateFn = () => {
-  const auth = inject(AuthService);
-  const router = inject(Router);
-  return redirectForUnauthenticatedOrRecipient(auth, router) ?? true;
-};
+/**
+ * Returns the owning route path segment for protected application routes, or
+ * null for public routes such as landing and invite claim.
+ */
+export function routeGuardKindForPath(url: string): ProtectedRouteKind | null {
+  const path = url.split(/[?#]/, 1)[0] ?? '';
+  const segment = path.split('/').find((part) => part.length > 0);
+  switch (segment) {
+    case 'locked':
+      return 'locked';
+    case 'dashboard':
+    case 'timeline':
+      return 'auth';
+    case 'capture':
+    case 'chat':
+      return 'contributor';
+    case 'review':
+    case 'admin':
+      return 'owner';
+    default:
+      return null;
+  }
+}
 
-export const contributorGuard: CanActivateFn = () => {
-  const auth = inject(AuthService);
-  const router = inject(Router);
-  const redirect = redirectForUnauthenticatedOrRecipient(auth, router);
-  if (redirect) return redirect;
-  if (canContribute(auth.currentRole())) {
-    return true;
+/**
+ * Pure route-access decision shared by route guards and shell revalidation so
+ * already-mounted routes react to session/role changes.
+ */
+export function redirectForRouteGuard(auth: AccessState, kind: ProtectedRouteKind): string | null {
+  if (kind === 'locked') {
+    if (!auth.isAuthenticated()) return '/';
+    return isRecipientRole(auth.currentRole()) ? null : '/dashboard';
   }
-  return router.createUrlTree(['/dashboard']);
-};
+  const base = redirectForUnauthenticatedOrRecipient(auth);
+  if (base) return base;
+  if (kind === 'auth') return null;
+  if (kind === 'contributor') {
+    return canContribute(auth.currentRole()) ? null : '/dashboard';
+  }
+  return isOwnerRole(auth.currentRole()) ? null : '/dashboard';
+}
 
-export const ownerGuard: CanActivateFn = () => {
+function runGuard(kind: ProtectedRouteKind): boolean | ReturnType<Router['createUrlTree']> {
   const auth = inject(AuthService);
   const router = inject(Router);
-  const redirect = redirectForUnauthenticatedOrRecipient(auth, router);
-  if (redirect) return redirect;
-  if (isOwnerRole(auth.currentRole())) {
-    return true;
-  }
-  return router.createUrlTree(['/dashboard']);
-};
+  const redirect = redirectForRouteGuard(auth, kind);
+  return redirect ? router.createUrlTree([redirect]) : true;
+}
 
-export const lockedRecipientGuard: CanActivateFn = () => {
-  const auth = inject(AuthService);
-  const router = inject(Router);
-  if (!auth.isAuthenticated()) {
-    return router.createUrlTree(['/']);
-  }
-  if (isRecipientRole(auth.currentRole())) {
-    return true;
-  }
-  return router.createUrlTree(['/dashboard']);
-};
+export const authGuard: CanActivateFn = () => runGuard('auth');
+
+export const contributorGuard: CanActivateFn = () => runGuard('contributor');
+
+export const ownerGuard: CanActivateFn = () => runGuard('owner');
+
+export const lockedRecipientGuard: CanActivateFn = () => runGuard('locked');

@@ -68,7 +68,6 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
           [households]="store.households()"
           [activeHouseholdId]="store.activeHouseholdId()"
           [busy]="store.busy()"
-          (create)="store.createHousehold()"
           (selectHousehold)="store.selectHousehold($event)"
           (edit)="store.editHousehold($event)"
         />
