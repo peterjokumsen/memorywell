@@ -147,13 +147,21 @@ them in a SQLite `cache_outputs` DB under the workspace-data directory
 runner leaves an empty index, so Nx re-runs every task. The same-run local
 warm benchmark passed because it reused the same workspace-data DB.
 
-Fix (branch `fix/407-nx-cache-index-db`): pin
+Fix (PR #419, `fix/407-nx-cache-index-db`): pin
 `NX_WORKSPACE_DATA_DIRECTORY=.nx/workspace-data`, persist/restore only
 `.nx/cache` plus `.nx/workspace-data/*.db*` (cache index DB/journal files),
 and add a fresh-runner regression test that proves outputs-only restore
-misses while outputs-plus-DB restore returns `local-cache-hit`. Live warm
-cache-hit re-verification and measured savings remain pending until this fix
-merges to main; do not claim warm-cache improvement from prior runs.
+misses while outputs-plus-DB restore returns `local-cache-hit`.
+
+Post-merge verification then found Nx names the default DB from the host
+`/etc/machine-id`; each GitHub-hosted runner has a different id, so the next
+run opened a new empty DB while logs reported `Unrecognized Cache Artifacts`
+and restored files from two different DB filenames. Follow-up
+`fix/407-nx-cache-db-name` pins `NX_DB_NAME=ci-nx-cache` on all Nx workflows
+and asserts the deterministic `ci-nx-cache-v6.db*` filename in the regression
+test. Live warm cache-hit re-verification and measured savings remain pending
+until that follow-up merges to main; do not claim warm-cache improvement from
+prior runs.
 
 ## Native implementation measurements
 

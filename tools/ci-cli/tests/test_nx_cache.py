@@ -39,6 +39,7 @@ class NxCacheIndexRegressionTests(unittest.TestCase):
                 "NX_DAEMON": "false",
                 "NX_CACHE_DIRECTORY": str(cache_dir),
                 "NX_WORKSPACE_DATA_DIRECTORY": str(data_dir),
+                "NX_DB_NAME": "ci-nx-cache",
                 "NX_PARALLEL": "1",
             }
         )
@@ -75,6 +76,12 @@ class NxCacheIndexRegressionTests(unittest.TestCase):
             self.assertEqual(self._run_lint(cold_cache, cold_data), "cache-miss")
             index_files = sorted(cold_data.glob("*.db*"))
             self.assertTrue(index_files, "Nx did not create a workspace-data cache index DB")
+            # Nx must use the workflow-pinned deterministic DB name, not the
+            # host /etc/machine-id hash that differs across GitHub runners.
+            self.assertTrue(
+                all(name.startswith("ci-nx-cache-v6.db") for name in (p.name for p in index_files)),
+                index_files,
+            )
 
             # Restoring only .nx/cache outputs on a fresh runner is not enough.
             outputs_only_cache = root / "outputs-only-cache"
