@@ -156,6 +156,7 @@ class WorkflowContractTests(unittest.TestCase):
             "Summarize .NET coverage",
             "Upload coverage artifacts",
             "Collect structured validation report",
+            "Summarize Nx task timings and cache outcomes",
             "Upload structured validation report",
             "Upload web Playwright report artifacts",
             "Publish web E2E test results",
@@ -272,6 +273,16 @@ class WorkflowContractTests(unittest.TestCase):
         ci_text = CI.read_text(encoding="utf-8")
         nx_action = NX_ACTION.read_text(encoding="utf-8")
         self.assertIn("./tools/shims/ci report collect validate", ci_text)
+        self.assertIn("./tools/shims/ci report summarize", ci_text)
+        self.assertIn("--max-slowest 10", ci_text)
+        self.assertLess(
+            ci_text.index("Collect structured validation report"),
+            ci_text.index("Summarize Nx task timings and cache outcomes"),
+        )
+        self.assertLess(
+            ci_text.index("Summarize Nx task timings and cache outcomes"),
+            ci_text.index("Upload structured validation report"),
+        )
         self.assertIn("./tools/shims/ci report collect web-e2e", ci_text)
         self.assertIn("./tools/shims/ci report collect bff-e2e", ci_text)
         self.assertIn("./tools/shims/ci report collect sonar", ci_text)

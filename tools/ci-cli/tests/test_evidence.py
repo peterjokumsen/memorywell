@@ -165,6 +165,122 @@ class EvidenceTests(unittest.TestCase):
             self.assertFalse(invalid["available"])
             self.assertIn("invalid Nx metadata", invalid["unavailableReason"])
 
+    def test_task_timeline_cli_summary_and_graph_critical_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "nx.json").write_text(
+                json.dumps({"targetDefaults": {"build": {"cache": True}, "lint": {"cache": True}, "test:coverage": {"cache": True}}})
+            )
+            run = {
+                "run": {
+                    "command": "nx affected -t lint build test:coverage",
+                    "startTime": "2026-01-01T00:00:00.000Z",
+                    "endTime": "2026-01-01T00:00:10.000Z",
+                },
+                "tasks": [
+                    {
+                        "taskId": "a:build",
+                        "target": "build",
+                        "projectName": "a",
+                        "hash": "h1",
+                        "startTime": "2026-01-01T00:00:00.000Z",
+                        "endTime": "2026-01-01T00:00:02.000Z",
+                        "cacheStatus": "remote-cache-hit",
+                        "status": 0,
+                    },
+                    {
+                        "taskId": "b:test:coverage",
+                        "target": "test:coverage",
+                        "projectName": "b",
+                        "hash": "h2",
+                        "startTime": "2026-01-01T00:00:01.000Z",
+                        "endTime": "2026-01-01T00:00:04.000Z",
+                        "cacheStatus": "cache-miss",
+                        "status": 0,
+                    },
+                    {
+                        "taskId": "c:lint",
+                        "target": "lint",
+                        "projectName": "c",
+                        "hash": "h3",
+                        "startTime": "2026-01-01T00:00:04.000Z",
+                        "endTime": "2026-01-01T00:00:05.000Z",
+                        "cacheStatus": "cache-miss",
+                        "status": 1,
+                    },
+                ],
+            }
+            (root / "nx-run.json").write_text(json.dumps(run))
+            (root / "nx-output.log").write_text(
+                "\x1b[32m  Run duration:      10.5s\x1b[0m\n"
+                "  Critical path:     4.5s (2 tasks)\n"
+                "  token=ghp_supersecrettokenvalue1234567890\n"
+            )
+            (root / "nx-task-graph.json").write_text(
+                json.dumps(
+                    {
+                        "tasks": {
+                            "tasks": {},
+                            "dependencies": {
+                                "a:build": [],
+                                "b:test:coverage": ["a:build"],
+                                "c:lint": [],
+                            },
+                        }
+                    }
+                )
+            )
+            cacheability = evidence.load_cacheability(root)
+            invocation = evidence.collect_nx_invocation(
+                root,
+                cacheability,
+                command="nx affected",
+                exit_code=1,
+                log_path=root / "nx-output.log",
+                auto_discover=False,
+            )
+            self.assertTrue(invocation["available"])
+            task = invocation["tasks"][0]
+            self.assertEqual(task["startedAt"], "2026-01-01T00:00:00.000Z")
+            self.assertEqual(task["finishedAt"], "2026-01-01T00:00:02.000Z")
+            timeline = invocation["timeline"]
+            self.assertEqual(timeline["status"], "available")
+            self.assertEqual(timeline["spanSeconds"], 5.0)
+            self.assertEqual(timeline["peakConcurrency"], 2)
+            self.assertEqual(timeline["summedTaskSeconds"], 6.0)
+            self.assertEqual(timeline["unaccountedWallSeconds"], 5.0)
+            critical = invocation["criticalPath"]
+            self.assertEqual(critical["status"], "available")
+            self.assertEqual(critical["basis"], "nx-task-graph")
+            self.assertEqual(critical["durationSeconds"], 5.0)
+            self.assertEqual(critical["taskCount"], 2)
+            self.assertEqual(critical["path"], ["a:build", "b:test:coverage"])
+            self.assertEqual(invocation["cliSummary"]["criticalPathSeconds"], 4.5)
+            self.assertEqual(invocation["cliSummary"]["runDurationSeconds"], 10.5)
+            self.assertNotIn("ghp_supersecrettokenvalue1234567890", json.dumps(invocation))
+
+            (root / "nx-task-graph.json").unlink()
+            cli_only = evidence.collect_nx_invocation(
+                root,
+                cacheability,
+                log_path=root / "nx-output.log",
+                auto_discover=False,
+            )
+            self.assertEqual(cli_only["criticalPath"]["basis"], "nx-cli-summary")
+            self.assertEqual(cli_only["criticalPath"]["durationSeconds"], 4.5)
+            self.assertEqual(cli_only["criticalPath"]["taskCount"], 2)
+
+            (root / "nx-output.log").unlink()
+            no_summary = evidence.collect_nx_invocation(
+                root,
+                cacheability,
+                log_path=root / "nx-output.log",
+                auto_discover=False,
+            )
+            self.assertEqual(no_summary["criticalPath"]["status"], "unavailable")
+            self.assertEqual(no_summary["cliSummary"]["status"], "unavailable")
+            self.assertEqual(no_summary["timeline"]["status"], "available")
+
     def test_no_tasks_has_null_hit_rate_not_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -739,11 +739,18 @@ def _nx_slowest_lines(aggregate: dict[str, Any]) -> list[str]:
             _code(_dict(item).get("id")),
             _md(_dict(item).get("project")),
             _md(_dict(item).get("target")),
+            _md(_dict(item).get("cache") or "unknown"),
             _fmt_duration(_dict(item).get("durationSeconds")),
         ]
-        for item in slowest[:5]
+        for item in slowest[:MAX_SUMMARY_DETAIL_ITEMS]
     ]
-    return ["", *_details("Slowest Nx tasks (top 5)", _table(["Task", "Project", "Target", "Duration"], rows))]
+    return [
+        "",
+        *_details(
+            f"Slowest Nx tasks (top {len(rows)})",
+            _table(["Task", "Project", "Target", "Cache", "Duration"], rows),
+        ),
+    ]
 
 
 def _summary_count(value: Any) -> int:
@@ -848,6 +855,54 @@ def _nx_task_lines(nx: dict[str, Any]) -> list[str]:
     return ["", *_details(f"Nx tasks ({task_count})", body)]
 
 
+def _nx_fallback_lines(nx: dict[str, Any]) -> list[str]:
+    fallback = _dict(nx.get("fallback"))
+    if not fallback:
+        return []
+    used = fallback.get("used")
+    classification = fallback.get("classification") or ("used" if used is True else "not-used")
+    reason = fallback.get("reason") or "no fallback reason recorded"
+    return [f"- **Cache fallback:** {_md(classification)} — {_md(reason)}"]
+
+
+def _nx_timeline_lines(nx: dict[str, Any]) -> list[str]:
+    invocations = [item for item in _list(nx.get("invocations")) if isinstance(item, dict)]
+    if not invocations:
+        return []
+    invocation = invocations[0]
+    lines: list[str] = []
+    if "timeline" in invocation:
+        timeline = _dict(invocation.get("timeline"))
+        if timeline.get("status") == "available":
+            lines.append(
+                "- **Task timeline:** "
+                f"span {_fmt_duration(timeline.get('spanSeconds'))} · "
+                f"peak concurrency {_fmt_int(timeline.get('peakConcurrency'))} · "
+                f"summed task time {_fmt_duration(timeline.get('summedTaskSeconds'))} · "
+                f"unaccounted wall {_fmt_duration(timeline.get('unaccountedWallSeconds'))}"
+            )
+        else:
+            lines.append(
+                "- **Task timeline:** unavailable — "
+                f"{_md(timeline.get('reason') or 'no task timestamps')}"
+            )
+    if "criticalPath" in invocation:
+        critical = _dict(invocation.get("criticalPath"))
+        if critical.get("status") == "available":
+            lines.append(
+                "- **Critical path:** "
+                f"{_fmt_duration(critical.get('durationSeconds'))} "
+                f"(basis {_md(critical.get('basis') or 'unknown')}, "
+                f"{_fmt_int(critical.get('taskCount'))} tasks)"
+            )
+        else:
+            lines.append(
+                "- **Critical path:** unavailable — "
+                f"{_md(critical.get('reason') or 'no critical path evidence')}"
+            )
+    return lines
+
+
 def _render_nx(report: dict[str, Any]) -> list[str]:
     lines = ["### Nx execution and cache"]
     nx = _nx(report)
@@ -860,7 +915,9 @@ def _render_nx(report: dict[str, Any]) -> list[str]:
         f"- **Execution mode:** {_md(nx.get('executionMode'))} — {_md(nx.get('executionReason') or 'no reason')}"
     )
     lines.append(_nx_state_line(nx))
+    lines.extend(_nx_fallback_lines(nx))
     lines.extend(_nx_invocation_lines(nx))
+    lines.extend(_nx_timeline_lines(nx))
     aggregate = _dict(nx.get("aggregate"))
     lines.append("")
     lines.extend(_nx_cache_lines(aggregate))

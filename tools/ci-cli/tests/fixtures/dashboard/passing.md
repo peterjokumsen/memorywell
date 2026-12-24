@@ -48,13 +48,13 @@ All recorded checks succeeded or were not applicable; full per-producer check ro
 - **Tasks:** total 69 · passed 69 · failed 0 · skipped 0 · cancelled 0 · unknown 0
 - **Cache breakdown:** remote hits 7 · local hits 0 · misses 60 · non-cacheable 2 · unknown cache 0
 
-<details><summary>Slowest Nx tasks (top 5)</summary>
+<details><summary>Slowest Nx tasks (top 3)</summary>
 
-| Task | Project | Target | Duration |
-| --- | --- | --- | --- |
-| `web-chat:build` | web-chat | build | 15.4s |
-| `web-shell:test:coverage` | web-shell | test:coverage | 14.2s |
-| `screenshot-report:test:coverage` | screenshot-report | test:coverage | 9s |
+| Task | Project | Target | Cache | Duration |
+| --- | --- | --- | --- | --- |
+| `web-chat:build` | web-chat | build | unknown | 15.4s |
+| `web-shell:test:coverage` | web-shell | test:coverage | unknown | 14.2s |
+| `screenshot-report:test:coverage` | screenshot-report | test:coverage | unknown | 9s |
 
 </details>
 

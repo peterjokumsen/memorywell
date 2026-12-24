@@ -232,6 +232,7 @@ def _reset_attempt_artifacts(report_dir: Path) -> None:
     for name in (
         "nx-profile.json",
         "nx-run.json",
+        "nx-task-graph.json",
         "nx-output.log",
         "nx-exit-code.txt",
     ):

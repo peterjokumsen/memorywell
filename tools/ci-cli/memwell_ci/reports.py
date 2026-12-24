@@ -25,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import dashboard, evidence, sonar_plan
+from . import dashboard, diagnostics, evidence, sonar_plan
 from .validation import ValidationError, sanitize_text
 
 SCHEMA_VERSION = 1
@@ -598,25 +598,24 @@ def _record_task_detail(
     duration: float | None,
 ) -> None:
     task_id = str(task.get("id") or "")
+    details = {
+        "id": task_id,
+        "project": project,
+        "target": target,
+        "status": status,
+        "cache": str(task.get("cache") or "unknown"),
+        "durationSeconds": duration,
+    }
+    started = task.get("startedAt")
+    finished = task.get("finishedAt")
+    if isinstance(started, str) and started:
+        details["startedAt"] = started
+    if isinstance(finished, str) and finished:
+        details["finishedAt"] = finished
     if status == "failure":
-        state["failed"].append(
-            {
-                "id": task_id,
-                "project": project,
-                "target": target,
-                "status": status,
-                "durationSeconds": duration,
-            }
-        )
+        state["failed"].append(details)
     if duration is not None:
-        state["slowest"].append(
-            {
-                "id": task_id,
-                "project": project,
-                "target": target,
-                "durationSeconds": duration,
-            }
-        )
+        state["slowest"].append(details)
 
 
 def _record_aggregate_task(state: dict[str, Any], task: Any) -> None:
@@ -2915,6 +2914,47 @@ def _validate_task_entry(
     duration = task.get("durationSeconds")
     if duration is not None and (not _is_number(duration) or duration < 0):
         errors.append(f"{prefix}.durationSeconds is invalid")
+    for field in ("startedAt", "finishedAt"):
+        value = task.get(field)
+        if value is not None and (not isinstance(value, str) or not value or len(value) > 64):
+            errors.append(f"{prefix}.{field} must be a bounded timestamp string")
+
+
+def _validate_nx_timeline(
+    timeline: Any, prefix: str, errors: list[str]
+) -> None:
+    if not isinstance(timeline, dict) or timeline.get("status") not in {"available", "unavailable"}:
+        errors.append(f"{prefix}.timeline must be an object with a status")
+        return
+    if timeline["status"] == "available":
+        for key in ("spanSeconds", "summedTaskSeconds"):
+            value = timeline.get(key)
+            if value is not None and (not _is_number(value) or value < 0):
+                errors.append(f"{prefix}.timeline.{key} is invalid")
+        peak = timeline.get("peakConcurrency")
+        if not isinstance(peak, int) or isinstance(peak, bool) or peak < 0:
+            errors.append(f"{prefix}.timeline.peakConcurrency must be a non-negative integer")
+
+
+def _validate_nx_critical_path(
+    critical: Any, prefix: str, errors: list[str]
+) -> None:
+    if not isinstance(critical, dict) or critical.get("status") not in {"available", "unavailable"}:
+        errors.append(f"{prefix}.criticalPath must be an object with a status")
+        return
+    duration = critical.get("durationSeconds")
+    if duration is not None and (not _is_number(duration) or duration < 0):
+        errors.append(f"{prefix}.criticalPath.durationSeconds is invalid")
+
+
+def _validate_nx_cli_summary(summary: Any, prefix: str, errors: list[str]) -> None:
+    if not isinstance(summary, dict) or summary.get("status") not in {"available", "unavailable"}:
+        errors.append(f"{prefix}.cliSummary must be an object with a status")
+        return
+    for key in ("runDurationSeconds", "criticalPathSeconds"):
+        value = summary.get(key)
+        if value is not None and (not _is_number(value) or value < 0):
+            errors.append(f"{prefix}.cliSummary.{key} is invalid")
 
 
 def _validate_tasks(tasks: Any, errors: list[str], context: str) -> None:
@@ -2945,6 +2985,12 @@ def _validate_nx_invocation(invocation: dict[str, Any], index: int, errors: list
     _validate_tasks(invocation.get("tasks"), errors, prefix)
     if not isinstance(invocation.get("summary"), dict):
         errors.append(f"{prefix}.summary must be an object")
+    if "timeline" in invocation:
+        _validate_nx_timeline(invocation.get("timeline"), prefix, errors)
+    if "criticalPath" in invocation:
+        _validate_nx_critical_path(invocation.get("criticalPath"), prefix, errors)
+    if "cliSummary" in invocation:
+        _validate_nx_cli_summary(invocation.get("cliSummary"), prefix, errors)
 
 
 def _validate_nx_invocations(nx: dict[str, Any], errors: list[str]) -> None:
@@ -4556,6 +4602,32 @@ def _cmd_required_gate(args: argparse.Namespace) -> int:
     return 1
 
 
+def _cmd_summarize(args: argparse.Namespace) -> int:
+    path = Path(args.report)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"::error::Cannot read validate report: {sanitize_text(str(error), 200)}", flush=True)
+        return 1
+    errors = validate_producer_report(payload) if isinstance(payload, dict) else ["report must be an object"]
+    if isinstance(payload, dict) and payload.get("producer") != "validate":
+        errors.append("report must be a validate producer report")
+    if errors:
+        print(f"::error::Invalid validate report: {'; '.join(errors[:5])}", flush=True)
+        return 1
+    max_slowest = max(1, min(int(args.max_slowest), 10))
+    text = diagnostics.render_validate_summary(payload, max_slowest=max_slowest)
+    if args.output:
+        _write_text_output(Path(args.output), text)
+    print(text, end="", flush=True)
+    return 0
+
+
+def _write_text_output(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def configure_parser(subparsers: Any) -> None:
     gate = subparsers.add_parser(
         "required-gate",
@@ -4606,3 +4678,12 @@ def configure_parser(subparsers: Any) -> None:
     render.add_argument("--summary-file", default="")
     render.add_argument("--max-chars", type=int, default=dashboard.DEFAULT_MAX_CHARS)
     render.set_defaults(func=_cmd_render)
+
+    summarize = report_sub.add_parser(
+        "summarize",
+        help="Print concise sanitized Nx task timing/cache/bottleneck diagnostics for CI logs",
+    )
+    summarize.add_argument("--report", required=True)
+    summarize.add_argument("--output", default="")
+    summarize.add_argument("--max-slowest", type=int, default=diagnostics.DEFAULT_MAX_SLOWEST)
+    summarize.set_defaults(func=_cmd_summarize)

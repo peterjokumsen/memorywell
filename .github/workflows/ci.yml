@@ -507,6 +507,14 @@ jobs:
             --report-dir "$CI_REPORT_DIR" \
             --output "$CI_REPORT_DIR/validate.json"
 
+      - name: Summarize Nx task timings and cache outcomes
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci report summarize \
+            --report "$CI_REPORT_DIR/validate.json" \
+            --max-slowest 10
+
       - name: Upload structured validation report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
