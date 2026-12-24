@@ -8,7 +8,13 @@
     "build": {
       "executor": "@memorywell/web-plugin:build",
       "outputs": ["{workspaceRoot}/dist/apps/screenshot-report"],
-      "inputs": ["default", "nodeShared", "webTooling", "^production"]
+      "inputs": [
+        "default",
+        "nodeShared",
+        "webTooling",
+        "^production",
+        "{workspaceRoot}/tools/memwell-cli/internal/screenshotreport/assets/**/*"
+      ]
     },
     "serve": {
       "executor": "@memorywell/web-plugin:serve",
@@ -23,7 +29,8 @@
         "{workspaceRoot}/vitest.apps.config.ts",
         "nodeShared",
         "webTooling",
-        "^production"
+        "^production",
+        "{workspaceRoot}/tools/memwell-cli/internal/screenshotreport/assets/**/*"
       ],
       "outputs": ["{workspaceRoot}/coverage/apps/screenshot-report"],
       "configurations": {
@@ -39,7 +46,8 @@
         "{workspaceRoot}/vitest.apps.config.ts",
         "nodeShared",
         "webTooling",
-        "^production"
+        "^production",
+        "{workspaceRoot}/tools/memwell-cli/internal/screenshotreport/assets/**/*"
       ],
       "outputs": ["{workspaceRoot}/coverage/apps/screenshot-report"],
       "options": {

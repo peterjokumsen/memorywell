@@ -1,0 +1,67 @@
+<header class="report-header">
+  <div class="report-header__intro">
+    <p class="eyebrow">MemoryWell</p>
+    <h1>Screenshot report</h1>
+    @if (baselineLabel(); as baseline) {
+      <p class="baseline">Baseline: {{ baseline }}</p>
+    }
+  </div>
+  <mw-report-theme-selector
+    [preference]="themePreference()"
+    (preferenceChange)="themePreferenceChange.emit($event)"
+  />
+  @if (summary(); as info) {
+    <fieldset class="summary" aria-label="Screenshot summary filters">
+      <button
+        type="button"
+        class="summary-item summary-changed"
+        [class.is-active]="isStatusSelected('changed')"
+        [attr.aria-pressed]="isStatusSelected('changed')"
+        (click)="statusToggle.emit('changed')"
+      >
+        <span class="summary-label">Changed</span>
+        <span class="summary-value">{{ format(info.changed) }}</span>
+      </button>
+      <button
+        type="button"
+        class="summary-item summary-new"
+        [class.is-active]="isStatusSelected('new')"
+        [attr.aria-pressed]="isStatusSelected('new')"
+        (click)="statusToggle.emit('new')"
+      >
+        <span class="summary-label">New</span>
+        <span class="summary-value">{{ format(info.new) }}</span>
+      </button>
+      <button
+        type="button"
+        class="summary-item summary-removed"
+        [class.is-active]="isStatusSelected('removed')"
+        [attr.aria-pressed]="isStatusSelected('removed')"
+        (click)="statusToggle.emit('removed')"
+      >
+        <span class="summary-label">Removed</span>
+        <span class="summary-value">{{ format(info.removed) }}</span>
+      </button>
+      <button
+        type="button"
+        class="summary-item summary-unchanged"
+        [class.is-active]="isStatusSelected('unchanged')"
+        [attr.aria-pressed]="isStatusSelected('unchanged')"
+        (click)="statusToggle.emit('unchanged')"
+      >
+        <span class="summary-label">Unchanged</span>
+        <span class="summary-value">{{ format(info.unchanged) }}</span>
+      </button>
+      <button
+        type="button"
+        class="summary-item"
+        [class.is-active]="isTotalSelected()"
+        [attr.aria-pressed]="isTotalSelected()"
+        (click)="totalSelect.emit()"
+      >
+        <span class="summary-label">Total</span>
+        <span class="summary-value">{{ format(info.total) }}</span>
+      </button>
+    </fieldset>
+  }
+</header>

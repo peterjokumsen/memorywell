@@ -286,17 +286,34 @@ and writes the validated manifest without changing `web-lib-e2e` capture logic.
 
 Gallery behavior:
 
-- The report uses standalone report-local semantic tokens for typography,
-  spacing, borders, neutral light/dark surfaces, focus rings and
+- The report uses shared report-local semantic tokens for typography, spacing,
+  borders, neutral light/dark surfaces, focus rings and
   changed/new/removed/unchanged/missing statuses with WCAG AA contrast in both
-  themes. A System/Light/Dark **Report theme** control honors the OS
-  `prefers-color-scheme` initially, follows OS changes while System is active,
-  and persists explicit selections locally under `mw-screenshot-report-theme`.
-  Report theme styling is applied only to report chrome (`data-report-theme`);
-  it never filters or tints screenshot pixels and never changes the separate
+  themes. Canonical theme tokens and the browser-compatible theme controller
+  live in `tools/memwell-cli/internal/screenshotreport/assets/report-theme.css`
+  and `report-theme.js`; the Angular app consumes the same files through
+  `apps/screenshot-report/src/report-theme.*` and bundles them, while the Go CLI
+  embeds and publishes them as relative root assets. A System/Light/Dark
+  **Report theme** control honors the OS `prefers-color-scheme` initially,
+  follows OS changes while System is active, persists explicit selections
+  locally under `mw-screenshot-report-theme`, synchronizes same-origin tabs via
+  `storage` events and refreshes on `pageshow`/BFCache restore. Report theme
+  styling is applied only to report chrome (`data-report-theme`); it never
+  filters or tints screenshot pixels and never changes the separate
   screenshot-content theme filter. Status badges and matrix cells include both
   text and shape icons in addition to color. Cards are compact, responsive and
   preserve image aspect ratio, with thumbnails lazy-loaded.
+- The screenshot-report Angular app is decomposed into standalone OnPush
+  components: report shell orchestration, header/theme selector, run overview
+  and notices, filter toolbar and reusable multi-select menu, gallery/card and
+  Changes summary (shared by Gallery and Changes), matrix, and comparison
+  viewer. A single report state service owns filters, sort, view, selection,
+  URL/history sync, copy fallback and loaded manifest state; a report theme
+  service wraps the shared runtime. Component tests cover the theme selector,
+  filter menu/toolbar, card/gallery, matrix and comparison viewer; shell
+  integration tests retain URL, navigation, copy, deep-link, loading/error and
+  empty-state behavior, while theme contrast and controller tests cover both
+  explicit and system modes.
 - The report provides Matrix, Gallery and Changes views with a keyboard-accessible
   view switcher that preserves filters, counts and any open selected entry.
   Matrix is the default when manifest `expected` coverage metadata exists;
@@ -385,7 +402,14 @@ CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
 
 - `/nightly/` holds the latest nightly report, `/pr/<number>/` holds the latest
   report for each PR, and the root index links the latest nightly and the last
-  five PR reports. Older PR directories are pruned on publish.
+  five PR reports. Older PR directories are pruned on publish. The generated
+  root landing page offers the same System/Light/Dark **Report theme** control
+  and shared `mw-screenshot-report-theme` preference, publishes relative
+  `./report-theme.css`/`./report-theme.js` assets alongside the index, and keeps
+  a CSS `prefers-color-scheme` fallback when JavaScript or storage is
+  unavailable. Restored cache snapshots receive the current root assets on
+  assemble without modifying retained older report directories, and the landing
+  page never depends on a newly published nightly report directory.
 - Screenshot report Pages publishing is limited to same-repo PRs currently
   targeting `main` (plus nightly `nightly-e2e.yml`); fork PRs and stacked
   `feat/**`/`fix/**`/`chore/*` PRs skip Pages and keep the `web-screenshot-diff`

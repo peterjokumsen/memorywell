@@ -223,6 +223,9 @@ func prunePRReports(siteDir string, maxPRs int) ([]prReport, error) {
 }
 
 func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
+	if err := writeSiteThemeAssets(siteDir); err != nil {
+		return err
+	}
 	nightlyDir := filepath.Join(siteDir, "nightly")
 	hasNightly := false
 	var nightlyMeta ReportMeta
@@ -240,22 +243,114 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>MemoryWell screenshot reports</title>
+    <link rel="stylesheet" href="./` + reportThemeCSSFileName + `" />
+    <script src="./` + reportThemeJSFileName + `"></script>
+    <script>
+      if (window.MemoryWellReportTheme) {
+        window.MemoryWellReportTheme.applyStoredReportTheme();
+      }
+    </script>
     <style>
-      :root { color-scheme: light; font-family: system-ui, sans-serif; }
-      body { margin: 0 auto; max-width: 880px; padding: 2rem; color: #1c201d; background: #f4f3ee; }
-      h1 { margin-top: 0; }
-      section { background: #fff; border: 1px solid #dcd8cd; border-radius: 12px; padding: 1rem 1.25rem; margin: 1rem 0; }
-      h2 { margin-top: 0; font-size: 1.15rem; }
+      :root { font-family: var(--report-font-sans); }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 880px;
+        padding: var(--report-space-6);
+        background: var(--report-bg);
+        color: var(--report-text);
+        line-height: var(--report-line-height);
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: var(--report-space-4);
+        margin-bottom: var(--report-space-4);
+      }
+      h1 {
+        margin: 0;
+        font-size: var(--report-font-size-xl);
+        line-height: 1.15;
+        letter-spacing: -0.02em;
+      }
+      h2 { margin-top: 0; font-size: var(--report-font-size-lg); }
+      section {
+        margin: var(--report-space-4) 0;
+        padding: var(--report-space-4) var(--report-space-5);
+        border: var(--report-border-width) solid var(--report-border);
+        border-radius: var(--report-radius-lg);
+        background: var(--report-surface);
+        box-shadow: var(--report-shadow-sm);
+      }
       ul { margin: 0; padding-left: 1.25rem; }
       li { margin: 0.5rem 0; }
-      a { color: #4a6048; font-weight: 600; }
-      .meta { color: #666e65; font-size: 0.85rem; }
-      .empty { color: #666e65; }
+      a { color: var(--report-primary); font-weight: 600; }
+      .meta { color: var(--report-text-muted); font-size: var(--report-font-size-sm); }
+      .empty { color: var(--report-text-muted); }
+      .theme-picker {
+        display: flex;
+        flex-direction: column;
+        gap: var(--report-space-1);
+        min-width: 0;
+        margin: 0;
+        padding: var(--report-space-2);
+        border: var(--report-border-width) solid var(--report-border);
+        border-radius: var(--report-radius-md);
+        background: var(--report-surface);
+      }
+      .theme-picker legend {
+        padding: 0;
+        color: var(--report-text-muted);
+        font-size: var(--report-font-size-xs);
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .theme-options { display: flex; flex-wrap: wrap; gap: var(--report-space-1); }
+      .theme-option {
+        padding: 0.4rem 0.75rem;
+        border: var(--report-border-width) solid var(--report-border);
+        border-radius: var(--report-radius-sm);
+        background: var(--report-surface-variant);
+        color: var(--report-text);
+        font-size: var(--report-font-size-sm);
+        font-weight: 600;
+        line-height: 1.25;
+        cursor: pointer;
+      }
+      .theme-option.is-active,
+      .theme-option[aria-pressed='true'] {
+        border-color: var(--report-primary);
+        background: var(--report-primary);
+        color: var(--report-primary-contrast);
+      }
+      :where(a, button):focus-visible {
+        outline: var(--report-focus-width) solid var(--report-focus);
+        outline-offset: 2px;
+      }
+      @media (max-width: 600px) {
+        body { padding: var(--report-space-4); }
+        header { flex-direction: column; }
+        .theme-picker { width: 100%; }
+      }
     </style>
   </head>
   <body>
-    <h1>MemoryWell screenshot reports</h1>
+    <header>
+      <h1>MemoryWell screenshot reports</h1>
+      <fieldset class="theme-picker" aria-labelledby="report-theme-label">
+        <legend id="report-theme-label">Report theme</legend>
+        <div class="theme-options">
+          <button type="button" class="theme-option" data-report-theme-option="system" aria-pressed="true">System</button>
+          <button type="button" class="theme-option" data-report-theme-option="light" aria-pressed="false">Light</button>
+          <button type="button" class="theme-option" data-report-theme-option="dark" aria-pressed="false">Dark</button>
+        </div>
+      </fieldset>
+    </header>
 `)
 	builder.WriteString("    <section>\n      <h2>Latest nightly report</h2>\n")
 	if hasNightly {
@@ -277,7 +372,15 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
 		}
 		builder.WriteString("      </ul>\n")
 	}
-	builder.WriteString("    </section>\n  </body>\n</html>\n")
+	builder.WriteString(`    </section>
+    <script>
+      if (window.MemoryWellReportTheme) {
+        window.MemoryWellReportTheme.initReportTheme();
+      }
+    </script>
+  </body>
+</html>
+`)
 	return os.WriteFile(filepath.Join(siteDir, indexFileName), []byte(builder.String()), 0o644)
 }
 

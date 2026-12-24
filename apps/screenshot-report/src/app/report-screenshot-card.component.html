@@ -1,0 +1,91 @@
+@let shot = entry();
+<article class="entry-card" [attr.data-status]="shot.status">
+  <header class="entry-header">
+    <h3>{{ shot.state }}</h3>
+    <span [class]="'status-badge status-' + shot.status">
+      <span class="status-icon" aria-hidden="true">{{ statusIcon(shot.status) }}</span>
+      {{ shot.status }}
+    </span>
+  </header>
+
+  @if (shot.status === 'changed') {
+    <div class="compare-grid">
+      @if (shot.images.previous) {
+        <figure class="compare-figure">
+          <figcaption>Previous</figcaption>
+          <button
+            type="button"
+            class="image-button"
+            [attr.aria-label]="imageCaption(shot, 'Previous') + ' — open comparison viewer'"
+            (click)="open.emit({ entry: shot, mode: 'baseline' })"
+          >
+            <img
+              [src]="shot.images.previous"
+              [alt]="'Previous screenshot of ' + shot.app + ' ' + shot.state"
+              loading="lazy"
+              decoding="async"
+            />
+          </button>
+        </figure>
+      }
+      @if (shot.images.current) {
+        <figure class="compare-figure">
+          <figcaption>Current</figcaption>
+          <button
+            type="button"
+            class="image-button"
+            [attr.aria-label]="imageCaption(shot, 'Current') + ' — open comparison viewer'"
+            (click)="open.emit({ entry: shot, mode: 'current' })"
+          >
+            <img
+              [src]="shot.images.current"
+              [alt]="'Current screenshot of ' + shot.app + ' ' + shot.state"
+              loading="lazy"
+              decoding="async"
+            />
+          </button>
+        </figure>
+      }
+      @if (shot.images.diff) {
+        <figure class="compare-figure">
+          <figcaption>Pixel diff</figcaption>
+          <button
+            type="button"
+            class="image-button"
+            [attr.aria-label]="imageCaption(shot, 'Pixel diff') + ' — open comparison viewer'"
+            (click)="open.emit({ entry: shot, mode: 'diff' })"
+          >
+            <img
+              [src]="shot.images.diff"
+              [alt]="'Pixel diff of ' + shot.app + ' ' + shot.state"
+              loading="lazy"
+              decoding="async"
+            />
+          </button>
+        </figure>
+      }
+    </div>
+    <p class="diff-stats">{{ metricText(shot) }}</p>
+    <button type="button" class="reset-button inspect-button" (click)="open.emit({ entry: shot })">
+      Inspect comparison
+    </button>
+  } @else {
+    @let imageSource = shot.images.current ?? shot.images.previous;
+    @if (imageSource) {
+      <button
+        type="button"
+        class="image-button thumbnail-button"
+        [attr.aria-label]="imageCaption(shot, shot.status) + ' — open viewer'"
+        (click)="open.emit({ entry: shot })"
+      >
+        <img
+          [src]="imageSource"
+          [alt]="shot.status + ' screenshot of ' + shot.app + ' ' + shot.state"
+          loading="lazy"
+          decoding="async"
+        />
+      </button>
+    }
+    <p class="diff-stats">{{ metricText(shot) }}</p>
+  }
+</article>
