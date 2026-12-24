@@ -7,6 +7,12 @@ on:
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
+    inputs:
+      enable-nx-cloud:
+        description: 'Opt in to Nx Cloud remote cache and workers (default no-cloud)'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: nightly-e2e
@@ -15,6 +21,7 @@ concurrency:
 env:
   # Keep the pnpm store at a stable path shared by setup-native-toolchain.
   pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+  NX_CACHE_DIRECTORY: .nx/cache
 
 defaults:
   run:
@@ -31,8 +38,9 @@ jobs:
       checks: write
     environment: ${{ github.ref == 'refs/heads/main' && 'nx-cloud-main' || 'nx-cloud-read' }}
     env:
-      NX_CLOUD_ACCESS_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
-      NX_NO_CLOUD: ${{ vars.NX_NO_CLOUD == 'true' && 'true' || '' }}
+      NX_CLOUD_ENABLED: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'true' || 'false' }}
+      NX_CLOUD_ACCESS_TOKEN: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && (github.ref == 'refs/heads/main' && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
+      NX_NO_CLOUD: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'false' || 'true' }}
       # Nightly screenshots only build/run Angular web projects.
       NX_DOTNET_DISABLE: 'true'
 
@@ -47,6 +55,9 @@ jobs:
           install-node-deps: 'true'
           go: 'true'
           playwright: 'true'
+
+      - name: Restore Nx local cache
+        uses: ./.github/actions/nx-cache-restore
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
@@ -195,8 +206,9 @@ jobs:
       checks: write
     environment: ${{ github.ref == 'refs/heads/main' && 'nx-cloud-main' || 'nx-cloud-read' }}
     env:
-      NX_CLOUD_ACCESS_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
-      NX_NO_CLOUD: ${{ vars.NX_NO_CLOUD == 'true' && 'true' || '' }}
+      NX_CLOUD_ENABLED: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'true' || 'false' }}
+      NX_CLOUD_ACCESS_TOKEN: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && (github.ref == 'refs/heads/main' && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
+      NX_NO_CLOUD: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'false' || 'true' }}
 
     steps:
       - name: Check out repo
@@ -211,6 +223,9 @@ jobs:
           restore-dotnet: 'true'
           go: 'true'
           functions: 'true'
+
+      - name: Restore Nx local cache
+        uses: ./.github/actions/nx-cache-restore
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
@@ -295,6 +310,8 @@ jobs:
       id-token: write
     env:
       NX_DOTNET_DISABLE: 'true'
+      NX_NO_CLOUD: 'true'
+      NX_CLOUD_ENABLED: 'false'
     environment:
       name: github-pages
       url: ${{ format('https://{0}.github.io/{1}/nightly/', github.repository_owner, github.event.repository.name) }}
@@ -312,6 +329,9 @@ jobs:
           node: 'true'
           install-node-deps: 'true'
           go: 'true'
+
+      - name: Restore Nx local cache
+        uses: ./.github/actions/nx-cache-restore
 
       # github-pages environment cannot also load nx-cloud-main; setup skips
       # safely without a token and preserves the existing local Nx cache path.

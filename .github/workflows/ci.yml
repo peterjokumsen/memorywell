@@ -36,8 +36,13 @@ on:
           - benchmark-2
           - benchmark-3
           - benchmark-4
+      enable-nx-cloud:
+        description: 'Opt in to Nx Cloud remote cache and workers for this run (default no-cloud)'
+        required: false
+        type: boolean
+        default: false
       no-cloud:
-        description: 'Run all Nx invocations without Nx Cloud (no remote cache, workers or resource reports)'
+        description: 'Hard off switch: run all Nx invocations without Nx Cloud (overrides enable-nx-cloud)'
         required: false
         type: boolean
         default: false
@@ -54,6 +59,9 @@ env:
   # Keep the pnpm store at a stable path that actions/cache can restore inside
   # the job container, independent of the runner's HOME override.
   pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+  # Keep Nx's local task cache inside the workspace so actions/cache restores
+  # the content-addressed cache directory from trusted main runs.
+  NX_CACHE_DIRECTORY: .nx/cache
 
 defaults:
   run:
@@ -248,10 +256,14 @@ jobs:
     permissions:
       contents: read
     env:
-      # Trusted protected main writes the shared Nx Cloud cache; PR/merge-group
-      # runs only ever receive the read-only token. Forks get no token at all.
-      NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
-      NX_NO_CLOUD: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true') && 'true' || '' }}
+      # Default is no-cloud; opt in explicitly via repository variable
+      # NX_CLOUD_ENABLED=true or workflow_dispatch input enable-nx-cloud.
+      # Forks and the hard no-cloud switch always remain local/no-cloud.
+      # Trusted protected main writes the shared Nx Cloud cache only when
+      # opted in; PR/merge-group runs only ever receive the read-only token.
+      NX_CLOUD_ENABLED: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
+      NX_CLOUD_ACCESS_TOKEN: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
+      NX_NO_CLOUD: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'false' || 'true' }}
       FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
@@ -276,6 +288,11 @@ jobs:
           install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}
           install-pre-commit: 'true'
           bicep: ${{ needs.preflight.outputs.has_bicep_tasks != 'false' }}
+
+      - name: Restore Nx local cache
+        uses: ./.github/actions/nx-cache-restore
+        with:
+          fresh: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
@@ -527,6 +544,13 @@ jobs:
             ci-reports/coverage-web.md
             ci-reports/coverage-ci-cli.md
 
+      - name: Save Nx local cache
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/nx-cache-save
+        with:
+          save: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' }}
+          fresh: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
+
       - name: Ensure Nx Cloud workers are stopped
         # Cleanup must still run when the workflow is cancelled.
         if: always()
@@ -546,8 +570,9 @@ jobs:
       checks: write
     environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
     env:
-      NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
-      NX_NO_CLOUD: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true') && 'true' || '' }}
+      NX_CLOUD_ENABLED: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
+      NX_CLOUD_ACCESS_TOKEN: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
+      NX_NO_CLOUD: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'false' || 'true' }}
       FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
@@ -568,6 +593,11 @@ jobs:
           node: 'true'
           install-node-deps: 'true'
           go: 'true'
+
+      - name: Restore Nx local cache
+        uses: ./.github/actions/nx-cache-restore
+        with:
+          fresh: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
@@ -761,8 +791,9 @@ jobs:
       checks: write
     environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'nx-cloud-main' || 'nx-cloud-read' }}
     env:
-      NX_CLOUD_ACCESS_TOKEN: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN }}
-      NX_NO_CLOUD: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true') && 'true' || '' }}
+      NX_CLOUD_ENABLED: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
+      NX_CLOUD_ACCESS_TOKEN: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
+      NX_NO_CLOUD: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'false' || 'true' }}
       FRESH_VALIDATION: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
@@ -783,6 +814,11 @@ jobs:
           dotnet: 'true'
           go: 'true'
           functions: 'true'
+
+      - name: Restore Nx local cache
+        uses: ./.github/actions/nx-cache-restore
+        with:
+          fresh: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup

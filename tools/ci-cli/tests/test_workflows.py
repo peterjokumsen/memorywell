@@ -338,7 +338,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--fresh \"${FRESH_VALIDATION:-false}\"", ci_text)
         self.assertIn("--no-cloud \"${NX_NO_CLOUD:-false}\"", ci_text)
         self.assertIn("--worker-template \"${NX_WORKER_TEMPLATE:-pilot}\"", ci_text)
-        self.assertIn("inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true'", ci_text)
+        self.assertIn("inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true'", ci_text)
+        self.assertIn("inputs['no-cloud'] != true", ci_text)
         self.assertEqual(ci_text.count("inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true'"), 3)
         # Workers are only launched by the validation orchestrator.
         validate_block = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
@@ -380,9 +381,109 @@ class WorkflowContractTests(unittest.TestCase):
         for forbidden in ["self-healing:", "fix-tasks", "auto-apply", "fix-ci"]:
             self.assertNotIn(forbidden, config_text)
             self.assertNotIn(forbidden, ci_text)
-        # Explicit no-cloud mode applies to every Nx job, including E2E builds.
-        self.assertEqual(ci_text.count("inputs['no-cloud'] == true || vars.NX_NO_CLOUD == 'true'"), 3)
+        # Explicit default no-cloud mode applies to every Nx job, including E2E builds;
+        # opting in requires NX_CLOUD_ENABLED or the dispatch input and never bypasses forks.
+        self.assertIn(
+            "NX_CLOUD_ENABLED: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true')",
+            ci_text,
+        )
+        self.assertIn(
+            "NX_NO_CLOUD: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true')",
+            ci_text,
+        )
+        self.assertIn("inputs['no-cloud'] != true", ci_text)
         self.assertNotIn("WORKSPACE_IMAGE", ci_text)
+
+    def test_default_no_cloud_opt_in_and_github_actions_cache_policy(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        nightly_text = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
+        release_text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        publish_text = (WORKFLOWS / "publish-pr-screenshot-report.yml").read_text(
+            encoding="utf-8"
+        )
+        for name, text in [
+            ("ci.yml", ci_text),
+            ("nightly-e2e.yml", nightly_text),
+            ("release.yml", release_text),
+            ("publish-pr-screenshot-report.yml", publish_text),
+        ]:
+            self.assertIn("NX_CACHE_DIRECTORY: .nx/cache", text, name)
+            self.assertIn("NX_NO_CLOUD:", text, name)
+            self.assertIn("uses: ./.github/actions/nx-cache-restore", text, name)
+        for text in (ci_text, nightly_text, release_text):
+            self.assertIn("enable-nx-cloud:", text)
+            self.assertIn("type: boolean", text)
+            self.assertIn("NX_CLOUD_ENABLED:", text)
+            self.assertIn("vars.NX_CLOUD_ENABLED == 'true'", text)
+            self.assertIn("secrets.NX_CLOUD_ACCESS_TOKEN", text)
+            self.assertIn("secrets.NX_CLOUD_READ_TOKEN", text)
+            self.assertIn("|| '' }}", text)
+        for text in (nightly_text, release_text, publish_text):
+            self.assertNotIn("uses: ./.github/actions/nx-cache-save", text)
+        self.assertIn("NX_NO_CLOUD: 'true'", publish_text)
+        self.assertIn("NX_CLOUD_ENABLED: 'false'", publish_text)
+        self.assertEqual(
+            ci_text.count("uses: ./.github/actions/nx-cache-restore"), 3
+        )
+        self.assertEqual(
+            nightly_text.count("uses: ./.github/actions/nx-cache-restore"), 3
+        )
+        self.assertEqual(
+            release_text.count("uses: ./.github/actions/nx-cache-restore"), 3
+        )
+        self.assertEqual(
+            publish_text.count("uses: ./.github/actions/nx-cache-restore"), 1
+        )
+        self.assertEqual(ci_text.count("uses: ./.github/actions/nx-cache-save"), 1)
+        validate = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
+        self.assertLess(
+            validate.index("uses: ./.github/actions/nx-cache-restore"),
+            validate.index("./tools/shims/ci nx-validate"),
+        )
+        self.assertLess(
+            validate.index("./tools/shims/ci nx-validate"),
+            validate.index("uses: ./.github/actions/nx-cache-save"),
+        )
+        self.assertIn(
+            "save: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+            validate,
+        )
+        self.assertIn("inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true'", validate)
+        self.assertEqual(
+            ci_text.count("fresh: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}"),
+            4,
+        )
+        restore_action = (
+            ROOT / ".github" / "actions" / "nx-cache-restore" / "action.yml"
+        ).read_text(encoding="utf-8")
+        save_action = (
+            ROOT / ".github" / "actions" / "nx-cache-save" / "action.yml"
+        ).read_text(encoding="utf-8")
+        for action in (restore_action, save_action):
+            self.assertIn("path: .nx/cache", action)
+            self.assertIn("actions/cache/", action)
+            self.assertIn("@caa296126883cff596d87d8935842f9db880ef25", action)
+            self.assertIn("nx-cache-${{ runner.os }}-", action)
+            self.assertNotIn("NX_CLOUD_ACCESS_TOKEN", action)
+            self.assertNotIn("NX_CLOUD_READ_TOKEN", action)
+            self.assertNotIn("node_modules", action)
+        self.assertIn("inputs.fresh != 'true'", restore_action)
+        self.assertIn("restore-keys:", restore_action)
+        self.assertIn("inputs.save == 'true'", save_action)
+        self.assertIn("success()", save_action)
+        setup_action = (
+            ROOT / ".github" / "actions" / "nx-cloud-setup" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("NX_CLOUD_ENABLED", setup_action)
+        self.assertIn("default no-cloud mode", setup_action)
+        affected_action = (
+            ROOT / ".github" / "actions" / "nx-affected" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("classify_cloud_error", affected_action)
+        self.assertIn("NX_CLOUD_ENABLED", affected_action)
+        self.assertIn("NX_NO_CLOUD=true", affected_action)
+        self.assertIn("retrying once locally", affected_action)
+        self.assertIn('exit "$code"', affected_action)
 
     def test_nx_cloud_setup_precedes_first_nx_command(self):
         setup_path = ROOT / ".github" / "actions" / "nx-cloud-setup" / "action.yml"

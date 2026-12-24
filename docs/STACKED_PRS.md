@@ -242,22 +242,43 @@ fallback live in [`CI_WORKERS.md`](CI_WORKERS.md).
   scanner begin/build/end and quality-gate verification are never Nx-cached or
   skipped; only the existing SonarQube package download cache remains. Version
   release/publish/deploy targets are never cached.
-- Trusted protected `main` receives the write-capable Nx Cloud token
-  (`NX_CLOUD_ACCESS_TOKEN`). Pull requests and merge groups only receive the
-  read-only `NX_CLOUD_READ_TOKEN`; same-repo PRs may read shared cache, but a
-  write token is never exposed to PR code. Fork PRs get no token and run with
-  `NX_NO_CLOUD=true` locally uncached.
+- **Default no-cloud, explicit opt-in:** Nx-running workflows set
+  `NX_NO_CLOUD=true` by default. Nx Cloud is used only when repository variable
+  `NX_CLOUD_ENABLED=true` or workflow_dispatch input `enable-nx-cloud` is
+  selected (and never for forks, `no-cloud: true` or `vars.NX_NO_CLOUD=true`).
+  Opt-in jobs keep the existing token split: trusted protected `main` may use
+  the write-capable `NX_CLOUD_ACCESS_TOKEN`; PRs/merge groups only receive the
+  read-only `NX_CLOUD_READ_TOKEN`; forks receive neither and token env values
+  are blanked when Cloud is not enabled.
+- **First-failure circuit breaker:** opt-in cloud runs attempt Nx normally
+  once. If Nx Cloud auth/quota/outage failures are classified, the run records
+  the sanitized classification/reason, sets `NX_NO_CLOUD=true` for remaining
+  commands in the job, and retries locally once only when the command failed
+  without recorded task failures or ambiguous task metadata. Task failures and
+  non-cloud failures are preserved and never retried into success.
 - Nx-running workflows call `.github/actions/nx-cloud-setup` before the first
-  Nx command. It runs `nx-cloud start-ci-run --no-distribution` for
-  non-distributed jobs with an available token, skips fork/no-cloud
-  (`NX_NO_CLOUD=true`) jobs, and defers distributed workers to `nx-validate`, so
-  Nx Cloud/Ultracache CI setup exists without changing worker ownership.
+  Nx command. It runs `nx-cloud start-ci-run --no-distribution` only for
+  opted-in non-distributed jobs with an available token, skips default
+  no-cloud/fork jobs (`NX_NO_CLOUD=true` or `NX_CLOUD_ENABLED` not `true`), and
+  defers distributed workers to `nx-validate`.
+- **GitHub Actions-backed Nx task cache (cost-free):** `.nx/cache` is
+  content-addressed by Nx task hashes and restored through
+  `.github/actions/nx-cache-restore` from main-scoped cache prefixes
+  (`nx-cache-<runner.os>-`). Only trusted `main` `ci.yml` validation runs
+  write cache via `.github/actions/nx-cache-save`; PR, fork, merge-group,
+  nightly, release and publication runs are restore-only. CI pins
+  `NX_CACHE_DIRECTORY=.nx/cache`, never caches `.nx/workspace-data`,
+  credentials, `node_modules` or coverage/report artifacts, and Nx still
+  validates task inputs/outputs hashes before restoring outputs. GitHub
+  enforces branch/PR cache scope and evicts entries on its 10 GB repository
+  LRU budget; retention is not guaranteed, and a cache miss executes the task
+  normally. Docs/steps record this trust boundary and size/retention policy.
 - Nx Cloud outages, missing tokens or quota failures fall back to actual local
-  task execution (Nx's default runner warning path); task failures are never
-  swallowed and a missing cache never skips validation.
+  task execution; task failures are never swallowed and a missing cache never
+  skips validation.
 - `workflow_dispatch` input `fresh-validation` or repository variable
-  `FRESH_NX_VALIDATION=true` adds `--skip-nx-cache` for a narrow diagnostic run;
-  it does not disable validation or silently ignore failures.
+  `FRESH_NX_VALIDATION=true` skips GitHub Actions cache restore/save, adds
+  `--skip-nx-cache` and never disables validation or hides failures.
 - The previous blanket `--skip-nx-cache` policy is superseded by the audited
   target inputs/outputs plus mandatory coverage verification and test coverage
   in this document. Unexpected cache behavior must be diagnosed with the fresh

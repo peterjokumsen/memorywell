@@ -149,4 +149,29 @@ runs:
           args+=(--skip-nx-cache)
         fi
         echo "Running: ${args[*]}"
-        "${args[@]}"
+        output_file="$(mktemp "${RUNNER_TEMP:-/tmp}/nx-affected.XXXXXX")"
+        set +e
+        "${args[@]}" 2>&1 | tee "$output_file"
+        code=${PIPESTATUS[0]}
+        set -e
+        if [[ "$code" -ne 0 && "${NX_CLOUD_ENABLED:-false}" == "true" && "${NX_NO_CLOUD:-false}" != "true" ]]; then
+          classification="$(PYTHONPATH=tools/ci-cli python3 - "$output_file" <<'PY'
+        import sys
+        from pathlib import Path
+        from memwell_ci import evidence
+
+        text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+        print(evidence.classify_cloud_error(text) or "", end="")
+        PY
+        )"
+          if [[ -n "$classification" ]]; then
+            echo "::warning::Nx Cloud failure classified as ${classification}; retrying once locally with NX_NO_CLOUD=true."
+            echo "NX_NO_CLOUD=true" >> "$GITHUB_ENV"
+            set +e
+            NX_NO_CLOUD=true "${args[@]}"
+            code=$?
+            set -e
+          fi
+        fi
+        rm -f "$output_file"
+        exit "$code"

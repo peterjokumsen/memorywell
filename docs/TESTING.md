@@ -39,10 +39,14 @@ enabled, and manual dispatch:
 PR jobs check out the actual head commit and validate the cumulative affected
 scope against current `main` (covering stacked parent + child changes), with a
 full fallback when git ancestry/base resolution is unavailable or ambiguous.
-Deterministic Nx targets use the cache with audited inputs/outputs and separate
-trusted-main/read-only-PR Nx Cloud credentials; E2E/Sonar/publish are never
-cached and forks run locally without credentials. `fresh-validation` is the
-narrow diagnostic cache bypass. Stack creation, linking, and restacking use the
+Deterministic Nx targets use the cache with audited inputs/outputs. CI
+defaults to no-cloud (`NX_NO_CLOUD=true`) unless explicitly opted in with
+`NX_CLOUD_ENABLED` or `enable-nx-cloud`; trusted main may hold write credentials
+and PRs may only hold read credentials when opted in, while forks run locally
+without credentials. GitHub Actions restores a read-only content-addressed
+`.nx/cache` from trusted main validation runs (main-only writes). E2E/Sonar/
+publish are never cached. `fresh-validation` is the narrow diagnostic cache
+bypass. Stack creation, linking, and restacking use the
 `gh stack` extension; stack branch rules, scope fallback, cache policy, owner
 ruleset migration and required-check details live in
 [`STACKED_PRS.md`](STACKED_PRS.md). Sonar analysis and gate verification are

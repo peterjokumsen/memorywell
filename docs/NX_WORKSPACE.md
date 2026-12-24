@@ -165,12 +165,21 @@ Bicep, or the network:
 `ci nx-validate` step as the rest of the workspace, with targets
 `lint,build,format:check,test:coverage`. Affected and full/main runs therefore
 schedule `infra:build`, `infra:lint` and `infra:format:check` through Nx, and
-the Nx Cloud read/write token and no-cloud/fork fallback behavior are shared
-with all other projects. The legacy standalone Bicep compile/format steps and
-the `actions/cache` `build/bicep` cache were removed after equivalent validation
-and cache behavior was verified; `bicep-format` stays skipped in the CI
-pre-commit step because `format:check` covers it. `format` is intentionally not
-part of CI and is never cached.
+the shared default no-cloud mode (opt-in via `NX_CLOUD_ENABLED` or
+`enable-nx-cloud`), first-failure circuit breaker and read-only GitHub Actions
+`.nx/cache` restore behavior apply to every project. CI pins
+`NX_CACHE_DIRECTORY=.nx/cache`; only trusted `main` `ci.yml` validation runs
+save the cache, while PRs, forks and other workflows restore from the
+main-scoped `nx-cache-<runner.os>-` prefix. The cache holds only Nx's
+content-addressed task entries (validated against task inputs/outputs hashes),
+never credentials, `.nx/workspace-data`, `node_modules` or coverage/report
+artifacts; GitHub's 10 GB repository cache LRU bounds retention, misses execute
+normally, and `fresh-validation` skips restore/save plus `--skip-nx-cache`.
+The legacy standalone Bicep compile/format steps and the `actions/cache`
+`build/bicep` cache were removed after equivalent validation and cache behavior
+was verified; `bicep-format` stays skipped in the CI pre-commit step because
+`format:check` covers it. `format` is intentionally not part of CI and is
+never cached.
 
 ### Troubleshooting Bicep Nx targets
 

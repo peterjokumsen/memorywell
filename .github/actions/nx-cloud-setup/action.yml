@@ -1,5 +1,5 @@
 name: Set up Nx Cloud CI run
-description: Start an Nx Cloud CI pipeline execution without distribution before the first Nx command.
+description: Start an Nx Cloud CI pipeline execution without distribution before the first Nx command when explicitly enabled.
 
 runs:
   using: composite
@@ -10,6 +10,10 @@ runs:
         set -euo pipefail
         if [[ "${NX_NO_CLOUD:-}" == "true" ]]; then
           echo "Nx Cloud setup skipped: NX_NO_CLOUD=true."
+          exit 0
+        fi
+        if [[ "${NX_CLOUD_ENABLED:-false}" != "true" ]]; then
+          echo "Nx Cloud setup skipped: NX_CLOUD_ENABLED is not true (default no-cloud mode)."
           exit 0
         fi
         if [[ "${NX_DISTRIBUTE_WORKERS:-false}" == "true" ]]; then
