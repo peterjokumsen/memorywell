@@ -351,6 +351,293 @@ public sealed class BffSetupFencingTests
                 CancellationToken.None));
     }
 
+    [Fact]
+    public async Task OwnerServiceReportsUncertainAndLostStatesOnReadFailures()
+    {
+        var (inner, store) = await PendingStoreAsync();
+        var owners = new BffInstanceOwnerService(store);
+        var principal = BffTestHelpers.Principal("owner-1");
+        var invalid = new OwnerInitializationStart(true);
+        Assert.Equal(
+            OwnerInitializationStatus.ClaimLost,
+            await owners.InspectClaimAsync(principal, invalid, null, null, CancellationToken.None));
+        Assert.Equal(
+            OwnerInitializationStatus.ClaimLost,
+            await owners.TryCompleteInitializationAsync(
+                principal,
+                invalid,
+                "h1",
+                "c1",
+                CancellationToken.None));
+        Assert.Equal(
+            OwnerInitializationStatus.ClaimLost,
+            await owners.TryRollbackInitializationAsync(
+                principal,
+                invalid,
+                null,
+                null,
+                CancellationToken.None));
+
+        var start = await owners.TryStartInitializationAsync(principal, CancellationToken.None);
+        Assert.True(start.Started);
+        store.OnFindVersioned = (_, _, _, _) =>
+            Task.FromException<BffVersionedDocument?>(new IOException("owner read unavailable"));
+        Assert.Equal(
+            OwnerInitializationStatus.Uncertain,
+            await owners.InspectClaimAsync(principal, start, null, null, CancellationToken.None));
+        Assert.Equal(
+            OwnerInitializationStatus.Uncertain,
+            await owners.TryCompleteInitializationAsync(
+                principal,
+                start,
+                "h1",
+                "c1",
+                CancellationToken.None));
+        Assert.Equal(
+            OwnerInitializationStatus.Uncertain,
+            await owners.TryRollbackInitializationAsync(
+                principal,
+                start,
+                null,
+                null,
+                CancellationToken.None));
+        store.OnFindVersioned = null;
+
+        var wrong = start with { ClaimToken = "wrong-token" };
+        Assert.Equal(
+            OwnerInitializationStatus.ClaimLost,
+            await owners.InspectClaimAsync(principal, wrong, null, null, CancellationToken.None));
+        Assert.Equal(
+            OwnerInitializationStatus.ClaimLost,
+            await owners.TryCompleteInitializationAsync(
+                principal,
+                wrong,
+                "h1",
+                "c1",
+                CancellationToken.None));
+        Assert.Equal(
+            OwnerInitializationStatus.ClaimLost,
+            await owners.TryRollbackInitializationAsync(
+                principal,
+                wrong,
+                null,
+                null,
+                CancellationToken.None));
+        await inner.DeleteAsync("instance", "owner", "owner", CancellationToken.None);
+        Assert.Equal(
+            OwnerInitializationStatus.ClaimLost,
+            await owners.InspectClaimAsync(principal, start, null, null, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SetupClaimReadFailureAndContributorConflictFailClosedWithoutDeletion()
+    {
+        var (inner, store) = await PendingStoreAsync();
+        var instanceReads = 0;
+        store.OnFindVersioned = (entity, id, partitionKey, cancellationToken) =>
+        {
+            if (entity == "instance" && ++instanceReads == 2)
+                return Task.FromException<BffVersionedDocument?>(new IOException("claim read failed"));
+            return inner.FindVersionedAsync(entity, id, partitionKey, cancellationToken);
+        };
+        var readFailure = await CreateHouseholdAsync(new BffCrudService(store));
+        Assert.Equal(500, readFailure.StatusCode);
+        Assert.Contains("operator repair", readFailure.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(store.DeletedVersions);
+        Assert.Empty(await inner.ListAsync(
+            "households",
+            new Dictionary<string, string>(),
+            CancellationToken.None));
+
+        var (conflictInner, conflictStore) = await PendingStoreAsync();
+        conflictStore.OnUpsert = async (entity, document, cancellationToken) =>
+        {
+            if (entity == "contributors")
+            {
+                var foreign = (JObject)document.DeepClone();
+                foreign["setupOperationId"] = "foreign-operation";
+                await conflictInner.UpsertAsync(entity, foreign, cancellationToken);
+                return;
+            }
+            await conflictInner.UpsertAsync(entity, document, cancellationToken);
+        };
+        var conflict = await CreateHouseholdAsync(new BffCrudService(conflictStore));
+        Assert.Equal(409, conflict.StatusCode);
+        Assert.Empty(conflictStore.DeletedVersions);
+        var owner = await conflictInner.FindAsync("instance", "owner", "owner", CancellationToken.None);
+        Assert.Equal("initializing", owner!["status"]?.Value<string>());
+    }
+
+    [Fact]
+    public async Task CancellationDuringSetupRollsBackOwnedWritesAndRethrows()
+    {
+        var (inner, store) = await PendingStoreAsync();
+        using var cancellation = new CancellationTokenSource();
+        store.OnUpsert = async (entity, document, cancellationToken) =>
+        {
+            await inner.UpsertAsync(entity, document, cancellationToken);
+            if (entity == "contributors")
+                cancellation.Cancel();
+        };
+        var service = new BffCrudService(store);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.CollectionAsync(
+                BffTestHelpers.Principal("owner-1"),
+                "households",
+                "POST",
+                new Dictionary<string, string>(),
+                new JObject { ["name"] = "Family" },
+                cancellation.Token));
+
+        Assert.Contains(store.DeletedVersions, entry => entry.StartsWith("contributors:", StringComparison.Ordinal));
+        Assert.Contains(store.DeletedVersions, entry => entry.StartsWith("households:", StringComparison.Ordinal));
+        var owner = await inner.FindAsync("instance", "owner", "owner", CancellationToken.None);
+        Assert.Equal("pending", owner!["status"]?.Value<string>());
+        Assert.Empty(await inner.ListAsync(
+            "households",
+            new Dictionary<string, string>(),
+            CancellationToken.None));
+        Assert.Empty(await inner.ListAsync(
+            "contributors",
+            new Dictionary<string, string>(),
+            CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SetupVersionLookupFailureStillCompletesAndAmbiguousCompletionPreservesRecoverableState()
+    {
+        var (inner, store) = await PendingStoreAsync();
+        var failHouseholdRead = false;
+        store.OnUpsert = async (entity, document, cancellationToken) =>
+        {
+            await inner.UpsertAsync(entity, document, cancellationToken);
+            if (entity == "households")
+                failHouseholdRead = true;
+        };
+        store.OnFindVersioned = async (entity, id, partitionKey, cancellationToken) =>
+        {
+            if (failHouseholdRead && entity == "households")
+            {
+                failHouseholdRead = false;
+                throw new IOException("household version unavailable");
+            }
+            return await inner.FindVersionedAsync(entity, id, partitionKey, cancellationToken);
+        };
+        var completed = await CreateHouseholdAsync(new BffCrudService(store));
+        Assert.Equal(201, completed.StatusCode);
+
+        var (ambiguousInner, ambiguousStore) = await PendingStoreAsync();
+        var failCompletionRead = false;
+        ambiguousStore.OnReplaceVersion = async (entity, document, expectedVersion, cancellationToken) =>
+        {
+            var replaced = await ambiguousInner.ReplaceIfVersionAsync(
+                entity,
+                document,
+                expectedVersion,
+                cancellationToken);
+            if (entity == "instance" && document["status"]?.Value<string>() == "claimed")
+            {
+                failCompletionRead = true;
+                throw new TimeoutException("completion response lost");
+            }
+            return replaced;
+        };
+        ambiguousStore.OnFindVersioned = async (entity, id, partitionKey, cancellationToken) =>
+        {
+            if (failCompletionRead && entity == "instance")
+            {
+                failCompletionRead = false;
+                throw new IOException("completion read unavailable");
+            }
+            return await ambiguousInner.FindVersionedAsync(entity, id, partitionKey, cancellationToken);
+        };
+        var ambiguous = await CreateHouseholdAsync(new BffCrudService(ambiguousStore));
+        Assert.Equal(500, ambiguous.StatusCode);
+        Assert.Empty(ambiguousStore.DeletedVersions);
+        var ambiguousOwner = await ambiguousInner.FindAsync(
+            "instance",
+            "owner",
+            "owner",
+            CancellationToken.None);
+        Assert.Equal("claimed", ambiguousOwner!["status"]?.Value<string>());
+        Assert.Single(await ambiguousInner.ListAsync(
+            "households",
+            new Dictionary<string, string>(),
+            CancellationToken.None));
+        Assert.Single(await ambiguousInner.ListAsync(
+            "contributors",
+            new Dictionary<string, string>(),
+            CancellationToken.None));
+
+        var (lostInner, lostStore) = await PendingStoreAsync();
+        lostStore.OnReplaceVersion = async (entity, document, expectedVersion, cancellationToken) =>
+        {
+            if (entity == "instance" && document["status"]?.Value<string>() == "claimed")
+            {
+                var current = await lostInner.FindVersionedAsync(
+                    "instance",
+                    "owner",
+                    "owner",
+                    cancellationToken);
+                Assert.NotNull(current);
+                var changed = (JObject)current!.Document.DeepClone();
+                changed["status"] = "pending";
+                changed["userId"] = "other-owner";
+                changed.Remove("claimToken");
+                Assert.NotNull(await lostInner.ReplaceIfVersionAsync(
+                    "instance",
+                    changed,
+                    expectedVersion,
+                    cancellationToken));
+                return null;
+            }
+            return await lostInner.ReplaceIfVersionAsync(
+                entity,
+                document,
+                expectedVersion,
+                cancellationToken);
+        };
+        var lost = await CreateHouseholdAsync(new BffCrudService(lostStore));
+        Assert.Equal(409, lost.StatusCode);
+        Assert.Empty(lostStore.DeletedVersions);
+        var lostOwner = await lostInner.FindAsync("instance", "owner", "owner", CancellationToken.None);
+        Assert.Equal("other-owner", lostOwner!["userId"]?.Value<string>());
+    }
+
+    [Fact]
+    public async Task RollbackWithUnverifiedHouseholdVersionPreservesDataForRepair()
+    {
+        var (inner, store) = await PendingStoreAsync();
+        var skipHouseholdVersion = false;
+        store.OnUpsert = async (entity, document, cancellationToken) =>
+        {
+            if (entity == "contributors")
+                throw new TimeoutException("contributor write rejected");
+            await inner.UpsertAsync(entity, document, cancellationToken);
+            if (entity == "households")
+                skipHouseholdVersion = true;
+        };
+        store.OnFindVersioned = async (entity, id, partitionKey, cancellationToken) =>
+        {
+            if (skipHouseholdVersion && entity == "households")
+            {
+                skipHouseholdVersion = false;
+                return null;
+            }
+            return await inner.FindVersionedAsync(entity, id, partitionKey, cancellationToken);
+        };
+        var result = await CreateHouseholdAsync(new BffCrudService(store));
+        Assert.Equal(500, result.StatusCode);
+        Assert.Contains("operator repair", result.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(store.DeletedVersions);
+        var owner = await inner.FindAsync("instance", "owner", "owner", CancellationToken.None);
+        Assert.Equal("pending", owner!["status"]?.Value<string>());
+        Assert.Single(await inner.ListAsync(
+            "households",
+            new Dictionary<string, string>(),
+            CancellationToken.None));
+    }
+
     private static async Task<string> HouseholdIdAsync(InMemoryBffCosmosStore store)
     {
         var households = await store.ListAsync(
