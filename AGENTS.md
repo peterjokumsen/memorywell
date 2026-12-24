@@ -68,14 +68,21 @@ including work that produces no code or PR.
     per [`docs/REMEDIATION.md`](docs/REMEDIATION.md).
   - **Outstanding work, blockers, risks, and next steps:** actionable
     continuation details and any owner approval or verification needed.
+- **Issue status and checklists:** When actively working on an issue, move it
+  to `In progress` if it is not already (including out of `Backlog`), and to
+  `In review` when waiting for review. Move it to `Closed` only after changes
+  are merged and acceptance criteria are met; if changes are merged but
+  criteria or choices remain unresolved, keep it open and highlight the
+  outstanding choices for the owner. Agents may update checklist(s) in the
+  implementation issue and related issues (including delivery epics) as
+  verified work lands; mark items complete only with verified evidence, not
+  solely because code is local or a PR is open/green.
 - **Completion:** Review acceptance criteria and record implementation and
-  validation evidence, linked PRs, and outstanding follow-ups. Do not mark
-  implementation issues or epic checklist items complete solely because
-  code is written locally or a PR is open/green. Verify required reviews,
-  merges into the default branch, and applicable deployment or operational
-  evidence; record owner-approved deferrals explicitly. Keep delivery epic
-  checklists aligned with verified completed/closed issues. Human review,
-  merge, and owner-approval boundaries remain unchanged.
+  validation evidence, linked PRs, and outstanding follow-ups. Verify required
+  reviews, merges into the default branch, and applicable deployment or
+  operational evidence; record owner-approved deferrals explicitly. Keep
+  delivery epic checklists aligned with verified completed/closed issues. Human
+  review, merge, and owner-approval boundaries remain unchanged.
 - **Communication and access:** Use milestone-based updates, not per-command
   logs or duplicate status posts. Preserve existing requirements and decisions;
   redact secrets, credentials, personal data, and sensitive diagnostics. If
