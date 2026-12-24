@@ -147,6 +147,37 @@ a preflight error.
   The jobs still succeed and register in `Required`; visual comparison is
   `not-applicable` when no web E2E tasks run.
 
+## Centralized candidate planning
+
+`./tools/shims/ci candidate-plan` resolves the stack-aware candidate scope and
+plans actual candidate validation/E2E applicability once from Nx's real task
+graphs. It preserves the immediate/cumulative bases, exact head, scope and
+validation mode/reason, and does not use synthetic contract scenarios for
+scheduling. The command emits bounded `key=value` GitHub Actions outputs and,
+with `--plan-file`, writes the detailed schema-v1 JSON plan artifact.
+
+Outputs cover resolved scope/validation fields, `plan_status`
+(`planned`, `empty`, `full` or `conservative`), `affected_projects` as a sorted
+JSON array (omitted with `affected_projects_truncated=true` when over the
+inline size limit, with `affected_projects_known=false` when the project query
+is unavailable), project/task counts, validation toolchain flags
+(`has_dotnet_tasks`, `has_bicep_tasks`, `needs_python_coverage`), and per-suite
+E2E applicability (`has_web_e2e`/`has_bff_e2e`, statuses
+`applicable`, `not-applicable-no-tasks`, `not-applicable-main-policy` and
+`conservative-applicable`, and reasons).
+
+E2E applicability comes from `nx affected/run-many -t e2e` graph planning for
+`tag:platform:angular` and `tag:platform:dotnet` rather than project-name or
+changed-path matching. Normal CI on `main` (`push` or `workflow_dispatch` with
+`refs/heads/main`) explicitly excludes both E2E suites with
+`not-applicable-main-policy`/`main-ci-e2e-excluded`; PRs and stacked PRs use
+their cumulative affected scope, and merge-group/non-main dispatch keep full
+conservative E2E planning. Any planning failure, malformed/missing graph or
+unknown affected-project list returns `plan_status=conservative` with all
+relevant validation/E2E flags conservative (`has_web_e2e`/`has_bff_e2e=true`
+unless main policy excludes E2E), so unknown output is never interpreted as no
+tasks.
+
 ## Narrow Nx cache inputs
 
 `nx.json` no longer has a broad `sharedGlobals` input. Its `default` input is

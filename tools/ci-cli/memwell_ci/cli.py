@@ -7,6 +7,7 @@ import sys
 
 from . import (
     affected_contracts,
+    candidate_plan,
     coverage,
     distributed,
     preflight,
@@ -22,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="memwell-ci", description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     affected_contracts.configure_parser(subparsers)
+    candidate_plan.configure_parser(subparsers)
     scope.configure_parser(subparsers)
     coverage.configure_parser(subparsers)
     sonar.configure_parser(subparsers)
