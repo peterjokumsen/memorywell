@@ -594,3 +594,128 @@ fresh baseline's partial step timings; task scopes differ by the seven new
 formatter tasks. The fresh post-migration candidate predates the one-line Sonar
 fix and benchmark documentation commit. Local repeatability used one host and a
 single cold Nx sample per scope; no unmeasured speedup is claimed.
+
+## Web E2E sharding evaluation (#436)
+
+Local benchmark environment (one host, no concurrent benchmark jobs): Linux
+x86_64, 16 logical CPUs, Node 22.23.4, pnpm 12.21.0, Nx 24.1.1, Playwright
+1.66.1, workspace code at `c79c3346` (same tree as the #436 stack PR 3; PR 4 is
+documentation-only). Commands used the same `WEB_E2E_SCREENSHOTS=1 CI=1` scope
+as nightly/PR web E2E:
+
+```sh
+rm -rf dist/.playwright
+/usr/bin/time -f 'UNSHARDED_WALL=%e RSS=%M' env WEB_E2E_SCREENSHOTS=1 CI=1 \
+  pnpm exec nx run-many -t e2e --projects=tag:platform:angular \
+  --parallel=1 --skip-nx-cache --output-style=stream
+
+# Two isolated project-level shards, measured sequentially to avoid the
+# shared shell port 4200 collision noted below.
+rm -rf dist/.playwright
+env WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec nx run-many -t e2e \
+  --projects=web-dashboard,web-shell,web-chat,screenshot-report \
+  --parallel=1 --skip-nx-cache --output-style=stream
+rm -rf dist/.playwright
+env WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec nx run-many -t e2e \
+  --projects=web-timeline,web-capture,web-review,web-admin,web-admin-invite-claim \
+  --parallel=1 --skip-nx-cache --output-style=stream
+
+# Native Playwright sharding of the slowest app.
+cd apps/web-dashboard
+WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec playwright test \
+  --config playwright.config.mts --shard=1/2
+WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec playwright test \
+  --config playwright.config.mts --shard=2/2
+
+# Nx Atomizer (inferred per-spec e2e-ci tasks).
+WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec nx run web-capture:e2e-ci \
+  --skip-nx-cache --output-style=stream
+```
+
+### Measured local results
+
+Unsharded full web scope (`tag:platform:angular`, 9 projects including
+`screenshot-report`):
+
+| Run                              | Wall time           | Nx duration | Tests (passed/skipped) | Screenshots | Peak RSS |
+| -------------------------------- | ------------------- | ----------- | ---------------------- | ----------- | -------- |
+| Unsharded 1 runner               | 695.32 s (11m35)    | 11m32       | 212 (208/4)            | 134         | ~855 MiB |
+| Project shard A (4 projects)     | 226.85 s (3m47)     | 3m44        | 108 (104/4)            | 59          | ~811 MiB |
+| Project shard B (5 projects)     | 282.44 s (4m41)     | 4m41        | 104 (104/0)            | 75          | ~834 MiB |
+| Shard sum / two-runner ideal max | 509.29 s / 282.44 s | —           | 212 total              | 134 total   | —        |
+
+Parity checks: shard A+B test records exactly matched the unsharded JUnit
+multiset (212 test entries, no missing or extra tests), shard screenshot sets
+were disjoint and their union exactly matched all 134 unsharded PNGs (no
+missing/duplicate screenshots), and the four skipped tests were the same
+`web-shell` skips in both the unsharded and shard-A JUnit records. The
+unsharded run was executed first
+and shard runs later; per-app Playwright durations were ~30% lower in the
+warmer later runs (for example `web-dashboard` 1.9m → 1.3m), so the raw local
+wall difference is **not** used as a speedup claim.
+
+Live GitHub-hosted unsharded baseline from successful `nightly-e2e` runs:
+run `51613471471` Web E2E job 362 s (6m02; run step 271 s, toolchain setup
+34 s, CLI build 21 s) and run `51654881577` Web E2E job 326 s (5m26; run step
+233 s, toolchain setup 56 s, CLI build 2 s). Both ran all Web suites with
+`--parallel=1`; the publish/report job added ~1–3m after Web E2E.
+
+Native Playwright `--shard=i/2` on `web-dashboard` (same warmed candidate):
+
+| Run                     | Wall time         | Tests    | Screenshots |
+| ----------------------- | ----------------- | -------- | ----------- |
+| Unsharded warmed        | 91.52 s           | 42       | 30          |
+| Playwright shard 1 of 2 | 36.54 s           | 21       | 10          |
+| Playwright shard 2 of 2 | 46.59 s           | 21       | 20          |
+| Sum / two-runner max    | 83.13 s / 46.59 s | 42 total | 30 total    |
+
+The native shards' test multiset matched all 42 unsharded tests and their
+screenshot sets were disjoint, unioning to the exact 30-file unsharded tree.
+Each shard independently starts the shell/remote web servers; on a shared host
+the two shard processes collide on shell port 4200 unless isolated
+(`http://localhost:4200 is already used` was observed when attempted
+concurrently). A live second runner would also duplicate the measured ~34–56 s
+checkout/toolchain setup and add artifact-transfer overhead.
+
+Nx Atomizer assessment: the inferred graph currently has 18 per-spec `e2e-ci--*`
+tasks across 9 Playwright projects (plus 9 aggregate `e2e-ci` no-op groups and
+9 `e2e-ci--merge-reports` targets). Each per-spec task launches a separate
+Playwright process/server chain, all remain non-cacheable, and the shared shell
+port serializes/conflates concurrent attempts. `web-capture:e2e-ci` took
+48.14 s wall for its 2 spec tasks (19 tests, 15 screenshots) versus 41.9 s for
+the same warmed `web-capture:e2e` test suite, with separate per-spec JUnit/blob
+outputs requiring an explicit merge-reports target. The executor's
+`expectedSuites` check only **warns** when blob report counts mismatch; it
+does not fail closed on missing suites.
+
+### Decision: keep single-runner unsharded E2E
+
+Sharding is **not enabled** in this stack. Rationale:
+
+- PR validation is affected-only; most PRs run zero or one Web suite, where a
+  second runner duplicates ~34–56 s of live checkout/toolchain setup and
+  artifact overhead while Web E2E is normally not the Required/Sonar critical
+  path. No end-to-end Required wall-time improvement is proven.
+- The nightly full suite shows local wall reduction, but the local series has
+  a warm-order confound; enabling it would add project partitioning, per-shard
+  artifact names, expected-shard completeness, blob/report merging, screenshot
+  tree assembly/provenance and a new fan-in path feeding the existing Pages/PR
+  publisher trust boundary. That is substantial new failure surface for a
+  non-blocking nightly and increases billed runner minutes/artifacts.
+- Nx Atomizer adds per-spec server overhead and its merge check warns rather
+  than fails closed on missing suites; native Playwright sharding requires
+  custom completeness/report/screenshot merging and does not preserve
+  baseline/provenance semantics by itself.
+- The existing single-runner path remains the simple rollback/fallback: it
+  preserves current public artifact names, single writer/publisher, merged
+  JUnit/HTML reports, screenshot baseline provenance and expected-vs-actual
+  coverage, failure propagation and cancellation. Existing regression suites
+  (`test_nightly_gate.py`, `test_screenshot_publish.py`, `test_reports_noop.py`,
+  `test_workflows.py`) pass. BFF E2E stays single-runner; no Nx Cloud Workers,
+  per-spec caching, paid services, unit-test sharding or workflow changes were
+  introduced.
+
+Limitations: shard runs were measured sequentially on one host (project-level
+shards to avoid shared port collision); no concurrent two-runner local wall
+measurement or live sharded GitHub run was performed because rollout was not
+justified. No savings claim is made beyond the measured table above.
