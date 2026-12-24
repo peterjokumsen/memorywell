@@ -986,8 +986,9 @@ class WorkflowContractTests(unittest.TestCase):
         for expected in ["node: 'true'", "install-node-deps: 'true'", "dotnet: 'true'", "restore-dotnet: 'true'", "go: 'true'", "functions: 'true'"]:
             self.assertIn(expected, bff)
         self.assertNotIn("playwright:", bff)
-        for expected in ["dotnet: 'true'", "restore-dotnet: 'true'", "go: 'true'", "download-go-modules: 'true'", "python: 'true'", "java: 'true'"]:
+        for expected in ["dotnet: 'true'", "restore-dotnet: 'true'", "go: 'true'", "python: 'true'", "java: 'true'"]:
             self.assertIn(expected, sonar)
+        self.assertNotIn("download-go-modules", sonar)
         self.assertNotIn("node:", sonar)
         self.assertNotIn("bicep:", sonar)
 
@@ -1409,6 +1410,26 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotIn(forbidden, sonar)
         self.assertIn("phase_end_ms", sonar)
         self.assertIn('>> "$GITHUB_ENV"', sonar)
+
+    def test_sonar_preinstalled_node_and_module_setup(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        sonar = ci_text.split("\n  sonar:\n", 1)[1].split(
+            "\n  required:\n", 1
+        )[0]
+        for expected in [
+            "node_bin=\"$(command -v node || true)\"",
+            "node_version=\"$(\"${node_bin:-false}\" --version 2>/dev/null || true)\"",
+            "node_major == 24 || (node_major == 22 && node_minor >= 12)",
+            "/d:sonar.nodejs.executable=\"$node_bin\"",
+            "Using preinstalled Node.js",
+        ]:
+            self.assertIn(expected, sonar)
+        self.assertNotIn("download-go-modules", sonar)
+        self.assertIn("go: 'true'", sonar)
+        self.assertIn("sonar.qualitygate.wait=true", sonar)
+        self.assertIn("dotnet build MemoryWell.slnx --no-restore", sonar)
+        self.assertIn("dotnet sonarscanner end", sonar)
+        self.assertIn("./tools/shims/ci_verify-sonar-gate", sonar)
 
     def test_nightly_full_e2e_rename_and_baseline_migration(self):
         self.assertFalse((WORKFLOWS / "nightly-web-screenshots.yml").exists())
