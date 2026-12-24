@@ -93,8 +93,8 @@ installed Nx version, not from rendered Markdown:
 
 Each invocation records task `id`, `project`, `target`, `status`, `cache`
 (`local-hit`, `remote-hit`, `miss`, `non-cacheable`, `none` or `unknown`),
-`cacheable`, duration (when available) and hash. Invocation summaries and the
-workflow aggregate count:
+`cacheable`, duration (when available), start/finish timestamps (when Nx
+provides them), hash and invocation summaries plus the workflow aggregate count:
 
 - `total`, `passed`, `failed`, `skipped`, `cancelled`, `unknown`
 - `localCacheHits`, `remoteCacheHits`, `cacheMisses`, `nonCacheable`,
@@ -121,6 +121,32 @@ Genuine no-affected reports require a successful gate, affected scope, complete
 trustworthy task metadata (no unavailable/incomplete/conflicting invocations),
 and a recorded empty task graph. Missing or malformed Nx metadata yields
 `noAffected: null` (unknown) rather than claiming no work.
+
+Each invocation also records an explicit `timeline`, `criticalPath` and
+bounded `cliSummary`:
+
+- `timeline` is `available` only when measured task start/finish timestamps
+  exist, with `spanSeconds` (first task start to last task finish),
+  `peakConcurrency`, `summedTaskSeconds`, `overlapRatio`, invocation wall time
+  and `unaccountedWallSeconds`; otherwise `unavailable` with a reason.
+- `criticalPath` is `available` only from a real `nx-task-graph.json` artifact
+  (`basis: nx-task-graph`, longest dependency chain of measured task durations)
+  or, when that artifact is absent, from Nx's numeric CLI performance summary
+  (`basis: nx-cli-summary`, bounded numeric parsing only); otherwise
+  `unavailable` with a reason. Missing evidence is never fabricated as a zero.
+- `cliSummary` records only parsed numeric `Run duration`/`Critical path`
+  values and task count; raw CLI output is never stored in the report.
+- The aggregate `slowestTasks` and `failedTasks` entries include `cache`,
+  `status` and timestamps when available (bounded arrays).
+
+A concise, sanitized static summary is printed to the Validate job log via
+`ci report summarize --report ci-reports/validate.json --max-slowest 10`:
+execution mode/reason, Nx Cloud state/reason, cache fallback classification and
+reason when present, invocation wall/exit, task counts, cache hit/miss/
+non-cacheable counts, task timeline, critical path, top 10 slowest tasks and
+failed tasks. The same fields are rendered in the consolidated dashboard
+(`timeline`/`criticalPath`/fallback lines) and remain in the structured
+validate and workflow report artifacts.
 
 Nx Cloud state is explicit: `enabled`, `disabled` (`NX_NO_CLOUD=true`),
 `bypassed` (`--skip-nx-cache`), `auth-failed`, `quota-exhausted`,

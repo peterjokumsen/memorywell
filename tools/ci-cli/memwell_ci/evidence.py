@@ -23,6 +23,10 @@ MAX_RESOURCE_SAMPLES = 20000
 MAX_JUNIT_FILES = 100
 MAX_METRICS_FILES = 16
 MAX_ERROR_LINES = 10
+MAX_CLI_SUMMARY_CHARS = 200000
+MAX_GRAPH_NODES = 500
+UTC_OFFSET = "+00:00"
+DURATION_MULTIPLIERS = (("ms", 0.001), ("h", 3600.0), ("m", 60.0), ("s", 1.0))
 
 SHALLOW_SKIP_DIRS = {
     ".git",
@@ -97,6 +101,8 @@ class ParsedTask:
     cacheable: bool | None
     duration_seconds: float | None
     hash: str = ""
+    started_at: str | None = None
+    finished_at: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         record: dict[str, Any] = {
@@ -108,6 +114,10 @@ class ParsedTask:
             "cacheable": self.cacheable,
             "durationSeconds": self.duration_seconds,
         }
+        if self.started_at:
+            record["startedAt"] = self.started_at
+        if self.finished_at:
+            record["finishedAt"] = self.finished_at
         if self.hash:
             record["hash"] = self.hash
         return record
@@ -116,7 +126,7 @@ class ParsedTask:
 def _parse_iso(value: Any) -> dt.datetime | None:
     if not isinstance(value, str) or not value:
         return None
-    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    text = value[:-1] + UTC_OFFSET if value.endswith("Z") else value
     try:
         parsed = dt.datetime.fromisoformat(text)
     except ValueError:
@@ -124,6 +134,15 @@ def _parse_iso(value: Any) -> dt.datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
     return parsed.astimezone(dt.timezone.utc)
+
+
+def _iso_text(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    if not stripped or _parse_iso(stripped) is None:
+        return None
+    return stripped
 
 
 def _duration_seconds(start: Any, end: Any) -> float | None:
@@ -357,6 +376,8 @@ def _task_from_run(
         cacheable=cacheable,
         duration_seconds=duration,
         hash=str(raw.get("hash") or ""),
+        started_at=_iso_text(raw.get("startTime")),
+        finished_at=_iso_text(raw.get("endTime")),
     )
 
 
@@ -393,6 +414,267 @@ def build_invocation_tasks(
         if task_id not in tasks:
             tasks[task_id] = _task_from_profile(task_id, item, cacheability)
     return list(tasks.values())[:MAX_TASKS_PER_INVOCATION]
+
+
+def compute_task_timeline(tasks: list[ParsedTask]) -> dict[str, Any]:
+    """Measure observed task span/concurrency from real task timestamps."""
+    intervals: list[tuple[dt.datetime, dt.datetime, float]] = []
+    for task in tasks:
+        start = _parse_iso(task.started_at)
+        end = _parse_iso(task.finished_at)
+        if start is None or end is None or end < start:
+            continue
+        duration = task.duration_seconds
+        if duration is None:
+            duration = round((end - start).total_seconds(), 3)
+        intervals.append((start, end, float(duration)))
+    if not intervals:
+        return {
+            "status": "unavailable",
+            "basis": None,
+            "firstTaskStartedAt": None,
+            "lastTaskFinishedAt": None,
+            "spanSeconds": None,
+            "peakConcurrency": None,
+            "summedTaskSeconds": None,
+            "overlapRatio": None,
+            "reason": "No task start/end timestamps were available.",
+        }
+    events: list[tuple[dt.datetime, int]] = []
+    for start, end, _ in intervals:
+        events.append((start, 1))
+        events.append((end, -1))
+    events.sort(key=lambda item: (item[0], item[1]))
+    active = 0
+    peak = 0
+    for _, delta in events:
+        active += delta
+        peak = max(peak, active)
+    first_start = min(item[0] for item in intervals)
+    last_end = max(item[1] for item in intervals)
+    span = round((last_end - first_start).total_seconds(), 3)
+    summed = round(sum(item[2] for item in intervals), 3)
+    ratio = round(summed / span, 2) if span > 0 else None
+    return {
+        "status": "available",
+        "basis": "task-timestamps",
+        "firstTaskStartedAt": first_start.isoformat().replace(UTC_OFFSET, "Z"),
+        "lastTaskFinishedAt": last_end.isoformat().replace(UTC_OFFSET, "Z"),
+        "spanSeconds": span,
+        "peakConcurrency": peak,
+        "summedTaskSeconds": summed,
+        "overlapRatio": ratio,
+        "reason": None,
+    }
+
+
+def _parse_duration_token(token: str) -> float | None:
+    text = token.strip()
+    if not text:
+        return None
+    below_one = text.startswith("<")
+    if below_one:
+        text = text[1:]
+    for unit, multiplier in DURATION_MULTIPLIERS:
+        if not text.endswith(unit):
+            continue
+        number = text[: -len(unit)]
+        if not number:
+            return None
+        try:
+            value = 0.0 if below_one else float(number)
+        except ValueError:
+            return None
+        return value * multiplier
+    return None
+
+
+def _parse_duration_text(value: str) -> float | None:
+    total = 0.0
+    parsed = False
+    for token in (value or "").split():
+        seconds = _parse_duration_token(token)
+        if seconds is None:
+            return None
+        total += seconds
+        parsed = True
+    return round(total, 3) if parsed else None
+
+
+def _summary_line_value(lines: list[str], label: str) -> str | None:
+    prefix = f"{label}:"
+    found: str | None = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith(prefix):
+            found = stripped[len(prefix) :].strip()
+    return found
+
+
+def _parse_critical_summary(value: str) -> tuple[float | None, int | None]:
+    text = value.strip()
+    task_count: int | None = None
+    if text.endswith(")"):
+        start = text.rfind("(")
+        inside = text[start + 1 : -1].strip().split() if start >= 0 else []
+        if len(inside) == 2 and inside[0].isdigit() and inside[1] in {"task", "tasks"}:
+            task_count = int(inside[0])
+            text = text[:start].strip()
+    return _parse_duration_text(text), task_count
+
+
+def parse_nx_cli_summary(text: str) -> dict[str, Any]:
+    """Parse only numeric summaries from Nx's bounded terminal performance report."""
+    cleaned = sanitize_text((text or "")[-MAX_CLI_SUMMARY_CHARS:], MAX_CLI_SUMMARY_CHARS)
+    lines = cleaned.splitlines()
+    run_value = _summary_line_value(lines, "Run duration")
+    critical_value = _summary_line_value(lines, "Critical path")
+    run_duration = _parse_duration_text(run_value) if run_value else None
+    critical_path = None
+    critical_tasks = None
+    if critical_value:
+        critical_path, critical_tasks = _parse_critical_summary(critical_value)
+    available = critical_path is not None or run_duration is not None
+    return {
+        "status": "available" if available else "unavailable",
+        "source": "nx-cli-summary",
+        "runDurationSeconds": run_duration,
+        "criticalPathSeconds": critical_path,
+        "criticalPathTaskCount": critical_tasks,
+        "reason": None if available else "Nx CLI performance summary was not present.",
+    }
+
+
+def _critical_path_unavailable(reason: str) -> dict[str, Any]:
+    return {
+        "status": "unavailable",
+        "basis": "nx-task-graph",
+        "durationSeconds": None,
+        "taskCount": None,
+        "path": None,
+        "reason": reason,
+    }
+
+
+def _load_task_dependencies(graph_path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    if not graph_path.is_file():
+        return None, "Nx task graph artifact was not present."
+    payload, error = load_json_file(graph_path)
+    if error or not isinstance(payload, dict):
+        return None, f"Nx task graph artifact was {error or 'invalid'}."
+    tasks_root = payload.get("tasks")
+    dependencies = tasks_root.get("dependencies") if isinstance(tasks_root, dict) else None
+    if not isinstance(dependencies, dict):
+        return None, "Nx task graph artifact contained no task dependencies."
+    return dependencies, None
+
+
+def _task_dependency_map(
+    dependencies: dict[str, Any], durations: dict[str, float]
+) -> dict[str, list[str]]:
+    limited = {
+        str(key): value
+        for key, value in list(dependencies.items())[:MAX_GRAPH_NODES]
+    }
+    deps_map: dict[str, list[str]] = {}
+    for node, raw_deps in limited.items():
+        if node not in durations:
+            continue
+        if not isinstance(raw_deps, list):
+            deps_map[node] = []
+            continue
+        deps_map[node] = [
+            str(dep)
+            for dep in raw_deps
+            if str(dep) in durations and str(dep) in limited
+        ]
+    return deps_map
+
+
+def _longest_dependency_path(
+    deps_map: dict[str, list[str]], durations: dict[str, float]
+) -> tuple[float, tuple[str, ...]]:
+    memo: dict[str, tuple[float, tuple[str, ...]]] = {}
+
+    def best_path(node: str, visiting: frozenset[str]) -> tuple[float, tuple[str, ...]]:
+        if node in memo:
+            return memo[node]
+        if node in visiting:
+            return 0.0, ()
+        best_dep = (0.0, ())
+        for dep in deps_map.get(node, []):
+            candidate = best_path(dep, visiting | {node})
+            if candidate[0] > best_dep[0]:
+                best_dep = candidate
+        result = (round(durations[node] + best_dep[0], 3), (*best_dep[1], node))
+        memo[node] = result
+        return result
+
+    return max(
+        (best_path(node, frozenset()) for node in sorted(deps_map)),
+        key=lambda item: (item[0], len(item[1])),
+    )
+
+
+def compute_graph_critical_path(
+    graph_path: Path, tasks: list[ParsedTask]
+) -> dict[str, Any]:
+    """Compute the longest dependency chain from a real Nx task graph artifact."""
+    dependencies, reason = _load_task_dependencies(graph_path)
+    if reason is not None or dependencies is None:
+        return _critical_path_unavailable(reason or "Nx task graph was invalid.")
+    durations = {
+        task.task_id: float(task.duration_seconds)
+        for task in tasks
+        if task.duration_seconds is not None
+    }
+    deps_map = _task_dependency_map(dependencies, durations)
+    if not deps_map:
+        return _critical_path_unavailable("No measured tasks matched the Nx task graph.")
+    best_duration, best_tasks = _longest_dependency_path(deps_map, durations)
+    return {
+        "status": "available",
+        "basis": "nx-task-graph",
+        "durationSeconds": best_duration,
+        "taskCount": len(best_tasks),
+        "path": list(best_tasks[:50]),
+        "reason": None,
+    }
+
+
+def _critical_path_evidence(
+    report_dir: Path, tasks: list[ParsedTask], cli_summary: dict[str, Any]
+) -> dict[str, Any]:
+    graph = compute_graph_critical_path(report_dir / "nx-task-graph.json", tasks)
+    if graph["status"] == "available":
+        return graph
+    critical = cli_summary.get("criticalPathSeconds")
+    if isinstance(critical, (int, float)) and not isinstance(critical, bool):
+        return {
+            "status": "available",
+            "basis": "nx-cli-summary",
+            "durationSeconds": round(float(critical), 3),
+            "taskCount": cli_summary.get("criticalPathTaskCount"),
+            "path": None,
+            "reason": None,
+        }
+    return {
+        "status": "unavailable",
+        "basis": None,
+        "durationSeconds": None,
+        "taskCount": None,
+        "path": None,
+        "reason": graph.get("reason") or "No Nx critical path evidence was available.",
+    }
+
+
+def _read_summary_text(path: Path | None) -> str:
+    if path is None or not path.is_file():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[-MAX_CLI_SUMMARY_CHARS:]
+    except OSError:
+        return ""
 
 
 TASK_SUMMARY_KEYS = (
@@ -540,6 +822,16 @@ def collect_nx_invocation(
     summary = summarize_tasks(tasks)
     if len(tasks) >= MAX_TASKS_PER_INVOCATION:
         summary["tasksTruncated"] = True
+    timeline = compute_task_timeline(tasks)
+    if timeline["status"] == "available" and duration is not None:
+        span = timeline.get("spanSeconds")
+        timeline["invocationWallSeconds"] = duration
+        timeline["unaccountedWallSeconds"] = (
+            round(max(0.0, duration - float(span)), 3)
+            if isinstance(span, (int, float)) and not isinstance(span, bool)
+            else None
+        )
+    cli_summary = parse_nx_cli_summary(_read_summary_text(log_path))
     invocation: dict[str, Any] = {
         "id": invocation_id,
         "command": sanitize_text(command_value, 500),
@@ -552,6 +844,9 @@ def collect_nx_invocation(
         "durationSeconds": duration,
         "exitCode": exit_code,
         "tasks": [task.as_dict() for task in tasks],
+        "timeline": timeline,
+        "criticalPath": _critical_path_evidence(report_dir, tasks, cli_summary),
+        "cliSummary": cli_summary,
         "summary": summary,
     }
     if not available:

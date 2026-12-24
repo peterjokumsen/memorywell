@@ -534,6 +534,42 @@ class DashboardGoldenTests(unittest.TestCase):
         rendered = dashboard.render_workflow_report(report)
         self._assert_snapshot("passing.md", rendered)
 
+    def test_nx_diagnostics_render_timeline_critical_path_and_fallback(self):
+        report = build_passing()
+        nx = report["evidence"]["nx"]
+        nx["invocations"][0]["timeline"] = {
+            "status": "available",
+            "basis": "task-timestamps",
+            "spanSeconds": 50.6,
+            "peakConcurrency": 3,
+            "summedTaskSeconds": 130.2,
+            "unaccountedWallSeconds": 4.4,
+        }
+        nx["invocations"][0]["criticalPath"] = {
+            "status": "available",
+            "basis": "nx-cli-summary",
+            "durationSeconds": 50.6,
+            "taskCount": 12,
+            "path": None,
+        }
+        nx["fallback"] = {
+            "used": True,
+            "classification": "cloud-outage",
+            "reason": "Nx Cloud 503 outage; local fallback ran.",
+        }
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn("- **Cache fallback:** cloud-outage — Nx Cloud 503 outage", rendered)
+        self.assertIn(
+            "- **Task timeline:** span 50.6s · peak concurrency 3 · summed task time 2m 10s · unaccounted wall 4.4s",
+            rendered,
+        )
+        self.assertIn(
+            "- **Critical path:** 50.6s (basis nx-cli-summary, 12 tasks)", rendered
+        )
+        self.assertIn("Slowest Nx tasks (top", rendered)
+        self.assertIn("| Cache |", rendered)
+
     def test_passing_dashboard_reports_authoritative_evidence_first(self):
         rendered = dashboard.render_workflow_report(build_passing())
         self.assertTrue(rendered.startswith("## CI workflow dashboard — **PASS**"))

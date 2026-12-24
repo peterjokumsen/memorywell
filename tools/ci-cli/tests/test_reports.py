@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memwell_ci import cli, dashboard, reports
+from memwell_ci import cli, dashboard, diagnostics, reports
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "reports"
@@ -302,6 +302,104 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(
                 startup["evidence"]["nx"]["resourceUsage"]["status"], "unavailable"
             )
+
+    def test_validate_summary_exposes_timings_cache_bottlenecks_and_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report_dir = root / "ci-reports"
+            report_dir.mkdir()
+            write_json(
+                report_dir / "nx-run.json",
+                {
+                    "run": {
+                        "command": "nx affected -t lint build test:coverage",
+                        "startTime": "2026-01-01T00:00:00Z",
+                        "endTime": "2026-01-01T00:00:20Z",
+                    },
+                    "tasks": [
+                        {
+                            "taskId": f"proj{i}:build",
+                            "target": "build",
+                            "projectName": f"proj{i}",
+                            "hash": f"h{i}",
+                            "startTime": f"2026-01-01T00:00:{i:02d}Z",
+                            "endTime": f"2026-01-01T00:00:{i + 2:02d}Z",
+                            "cacheStatus": "cache-miss" if i else "remote-cache-hit",
+                            "status": 1 if i == 3 else 0,
+                        }
+                        for i in range(1, 13)
+                    ],
+                },
+            )
+            (report_dir / "nx-output.log").write_text(
+                "  Run duration:      20.0s\n"
+                "  Critical path:     12.0s (4 tasks)\n"
+                "  authorization: bearer ghp_supersecrettokenvalue1234567890\n"
+            )
+            (report_dir / "nx-exit-code.txt").write_text("1\n")
+            env = validation_env(NX_OUTCOME="failure")
+            report = reports.build_validate_report(
+                report_dir, env, auto_discover_nx=False
+            )
+            report["evidence"]["nx"]["executionMode"] = "local-fallback"
+            report["evidence"]["nx"]["executionReason"] = (
+                "Nx Cloud outage; ran local fallback."
+            )
+            report["evidence"]["nx"]["fallback"] = {
+                "used": True,
+                "classification": "cloud-outage",
+                "reason": "Nx Cloud 503 service unavailable; local fallback used.",
+            }
+            self.assertEqual(reports.validate_producer_report(report), [])
+            text = diagnostics.render_validate_summary(report)
+            self.assertIn("Nx validation diagnostics", text)
+            self.assertIn("Execution: local-fallback", text)
+            self.assertIn("Cache fallback: cloud-outage", text)
+            self.assertIn("Task timeline: span 13.000s", text)
+            self.assertIn("peak concurrency", text)
+            self.assertIn("Critical path: 12.000s (basis nx-cli-summary, 4 tasks)", text)
+            self.assertIn("Slowest tasks (top 10", text)
+            self.assertIn("proj3:build", text)
+            self.assertIn("Failed tasks (1 of 1):", text)
+            self.assertNotIn("ghp_supersecrettokenvalue1234567890", text)
+            path = write_json(root / "validate.json", report)
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = cli.main(["report", "summarize", "--report", str(path)])
+            self.assertEqual(code, 0)
+            self.assertIn("Nx validation diagnostics", stdout.getvalue())
+            bad = write_json(root / "bad.json", {"producer": "validate"})
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code_bad = cli.main(["report", "summarize", "--report", str(bad)])
+            self.assertEqual(code_bad, 1)
+            self.assertIn("Invalid validate report", output.getvalue())
+
+    def test_task_aggregate_slowest_and_failed_entries_include_cache_and_status(self):
+        invocation = {
+            "id": "nx-validation",
+            "available": True,
+            "summary": {"tasksTruncated": False},
+            "tasks": [
+                {
+                    "id": "a:build",
+                    "project": "a",
+                    "target": "build",
+                    "status": "failure",
+                    "cache": "local-hit",
+                    "durationSeconds": 2.5,
+                    "startedAt": "2026-01-01T00:00:00Z",
+                    "finishedAt": "2026-01-01T00:00:02.5Z",
+                }
+            ],
+        }
+        aggregate = reports.aggregate_nx_invocations([invocation])
+        self.assertEqual(aggregate["slowestTasks"][0]["cache"], "local-hit")
+        self.assertEqual(
+            aggregate["slowestTasks"][0]["startedAt"], "2026-01-01T00:00:00Z"
+        )
+        self.assertEqual(aggregate["failedTasks"][0]["cache"], "local-hit")
+        self.assertEqual(aggregate["failedTasks"][0]["status"], "failure")
 
     def test_workspace_test_evidence_collects_existing_junit_or_not_collected(self):
         with tempfile.TemporaryDirectory() as tmp:
