@@ -15,8 +15,33 @@ public sealed class BffFunctions(
     BffCrudService crudService,
     BffReviewService reviewService,
     BffCorsPolicy corsPolicy,
-    InviteClaimService? inviteClaimService = null)
+    InviteClaimService? inviteClaimService = null,
+    BffSessionService? sessionService = null)
 {
+    private const string OptionsMethod = "OPTIONS";
+
+    [Function("session")]
+    public async Task<HttpResponseData> Session(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", "options", Route = "session")] HttpRequestData request,
+        CancellationToken cancellationToken)
+    {
+        BffResult result;
+        if (string.Equals(request.Method, OptionsMethod, StringComparison.OrdinalIgnoreCase))
+        {
+            result = new BffResult(204);
+        }
+        else
+        {
+            var service = sessionService
+                ?? new BffSessionService(
+                    new BffAuthorizationService(crudService.Store),
+                    new BffInstanceOwnerService(crudService.Store),
+                    crudService.Store);
+            result = await service.GetAsync(ParsePrincipal(request), cancellationToken);
+        }
+        return await WriteResultAsync(request, result, cancellationToken);
+    }
+
     [Function("households_collection")]
     public Task<HttpResponseData> HouseholdsCollection(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", "post", "options", Route = "households")] HttpRequestData request,
@@ -63,7 +88,7 @@ public sealed class BffFunctions(
         CancellationToken cancellationToken)
     {
         BffResult result;
-        if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(request.Method, OptionsMethod, StringComparison.OrdinalIgnoreCase))
         {
             result = new BffResult(204);
         }
@@ -154,7 +179,7 @@ public sealed class BffFunctions(
         CancellationToken cancellationToken)
     {
         BffResult result;
-        if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(request.Method, OptionsMethod, StringComparison.OrdinalIgnoreCase))
         {
             result = new BffResult(204);
         }
@@ -261,7 +286,7 @@ public sealed class BffFunctions(
         HttpRequestData request,
         CancellationToken cancellationToken)
     {
-        if (request.Method is "GET" or "DELETE" or "OPTIONS")
+        if (request.Method is "GET" or "DELETE" or OptionsMethod)
             return (null, null);
 
         using var reader = new StreamReader(request.Body, leaveOpen: true);

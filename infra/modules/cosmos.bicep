@@ -32,6 +32,7 @@ type containerDefinition = {
 
 var containers containerDefinition[] = [
   { name: 'households', pk: '/id' }
+  { name: 'instance', pk: '/id' }
   { name: 'chronicles', pk: '/householdId' }
   { name: 'contributors', pk: '/householdId' }
   { name: 'invites', pk: '/householdId' }

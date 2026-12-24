@@ -203,13 +203,99 @@ public static class OpenApiContract
 
         AddAgentOperations(paths);
 
+        AddSessionOperations(paths);
+
         return JsonSerializer.Serialize(new
         {
             openapi = "3.0.0",
             info = new { title = "Memorywell BFF", version = "1.0.0" },
             paths,
-            components = new { schemas },
+            components = new { schemas = AddSessionSchema(schemas) },
         });
+    }
+
+    private static void AddSessionOperations(Dictionary<string, object> paths)
+    {
+        paths["/api/session"] = new Dictionary<string, object>
+        {
+            ["get"] = new
+            {
+                responses = new Dictionary<string, object>
+                {
+                    ["200"] = new
+                    {
+                        description = "OK",
+                        content = new Dictionary<string, object>
+                        {
+                            [ApplicationJsonMediaType] = new
+                            {
+                                schema = new Dictionary<string, string>
+                                {
+                                    ["$ref"] = "#/components/schemas/Session",
+                                },
+                            },
+                        },
+                    },
+                    ["401"] = new { description = UnauthorizedDescription },
+                    ["503"] = new { description = "Service Unavailable" },
+                },
+            },
+            [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
+        };
+    }
+
+    private static Dictionary<string, object> AddSessionSchema(Dictionary<string, object> schemas)
+    {
+        schemas["Session"] = new
+        {
+            type = ObjectType,
+            properties = new Dictionary<string, object>
+            {
+                ["status"] = new
+                {
+                    type = StringType,
+                    @enum = new[] { "ready", "setup_required", "unassigned" },
+                },
+                ["user"] = new
+                {
+                    type = ObjectType,
+                    properties = new Dictionary<string, object>
+                    {
+                        ["userId"] = new { type = StringType },
+                        ["displayName"] = new { type = StringType },
+                        ["identityProvider"] = new { type = StringType },
+                    },
+                    required = new[] { "userId", "displayName", "identityProvider" },
+                    additionalProperties = false,
+                },
+                ["memberships"] = new
+                {
+                    type = "array",
+                    items = new
+                    {
+                        type = ObjectType,
+                        properties = new Dictionary<string, object>
+                        {
+                            ["householdId"] = new { type = StringType },
+                            ["contributorId"] = new { type = StringType },
+                            ["role"] = new { type = StringType },
+                        },
+                        required = new[] { "householdId", "contributorId", "role" },
+                        additionalProperties = false,
+                    },
+                },
+                ["canInitializeHousehold"] = new { type = "boolean" },
+            },
+            required = new[]
+            {
+                "status",
+                "user",
+                "memberships",
+                "canInitializeHousehold",
+            },
+            additionalProperties = false,
+        };
+        return schemas;
     }
 
 

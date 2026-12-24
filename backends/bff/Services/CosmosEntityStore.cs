@@ -12,6 +12,7 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["households"] = "/id",
+            ["instance"] = "/id",
             ["chronicles"] = "/householdId",
             ["contributors"] = "/householdId",
             ["invites"] = "/householdId",
@@ -91,9 +92,10 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
                     cancellationToken: cancellationToken);
                 return response.Resource;
             }
-            catch (CosmosException)
+            catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                // Match the Python BFF's cross-partition lookup fallback.
+                // A supplied partition key is authoritative; never fall back to reading the id from another partition.
+                return null;
             }
         }
 
@@ -116,12 +118,93 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         CancellationToken cancellationToken)
     {
         var container = await GetContainerAsync(entity, cancellationToken);
-        var keyField = BffEntities.Get(entity).PartitionKeyField;
+        var keyField = PartitionKeyPaths.TryGetValue(entity, out var partitionPath)
+            ? partitionPath.TrimStart('/')
+            : BffEntities.Get(entity).PartitionKeyField;
         var keyValue = keyField == "id" ? document["id"]?.Value<string>() : document[keyField]?.Value<string>();
         await container.UpsertItemAsync(
             document,
             new PartitionKey(keyValue),
             cancellationToken: cancellationToken);
+    }
+
+    public async Task<BffVersionedDocument?> FindVersionedAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        CancellationToken cancellationToken)
+    {
+        var container = await GetContainerAsync(entity, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(partitionKey))
+        {
+            try
+            {
+                var response = await container.ReadItemAsync<JObject>(
+                    id,
+                    new PartitionKey(partitionKey),
+                    cancellationToken: cancellationToken);
+                return new BffVersionedDocument(
+                    (JObject)response.Resource.DeepClone(),
+                    response.ETag);
+            }
+            catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                // A supplied partition key is authoritative; never resolve a version from another partition.
+                return null;
+            }
+        }
+
+        var query = new QueryDefinition("SELECT * FROM c WHERE c.id = @id").WithParameter("@id", id);
+        using var iterator = container.GetItemQueryIterator<JObject>(query);
+        while (iterator.HasMoreResults)
+        {
+            var page = await iterator.ReadNextAsync(cancellationToken);
+            var first = page.FirstOrDefault();
+            if (first is not null)
+            {
+                var version = first["_etag"]?.Value<string>() ?? string.Empty;
+                return new BffVersionedDocument((JObject)first.DeepClone(), version);
+            }
+        }
+
+        return null;
+    }
+
+    public async Task<BffVersionedDocument?> ReplaceIfVersionAsync(
+        string entity,
+        JObject document,
+        string expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(expectedVersion))
+            return null;
+        var container = await GetContainerAsync(entity, cancellationToken);
+        var id = document["id"]?.Value<string>();
+        if (string.IsNullOrWhiteSpace(id))
+            throw new ArgumentException("Document id is required.", nameof(document));
+        var keyField = PartitionKeyPaths.TryGetValue(entity, out var partitionPath)
+            ? partitionPath.TrimStart('/')
+            : BffEntities.Get(entity).PartitionKeyField;
+        var keyValue = keyField == "id" ? id : document[keyField]?.Value<string>();
+        try
+        {
+            var response = await container.ReplaceItemAsync(
+                document,
+                id,
+                new PartitionKey(keyValue),
+                new ItemRequestOptions { IfMatchEtag = expectedVersion },
+                cancellationToken);
+            return new BffVersionedDocument(
+                (JObject)document.DeepClone(),
+                response.ETag);
+        }
+        catch (CosmosException exception) when (
+            exception.StatusCode is System.Net.HttpStatusCode.NotFound
+                or System.Net.HttpStatusCode.PreconditionFailed
+                or System.Net.HttpStatusCode.Conflict)
+        {
+            return null;
+        }
     }
 
     public async Task DeleteAsync(
@@ -143,6 +226,36 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
             // Deleting an absent document is already the desired end state.
+        }
+    }
+
+    public async Task<bool> DeleteIfVersionAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        string expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(expectedVersion))
+            return false;
+        var container = await GetContainerAsync(entity, cancellationToken);
+        if (string.IsNullOrWhiteSpace(partitionKey))
+            throw new ArgumentException("Partition key is required for delete.", nameof(partitionKey));
+        try
+        {
+            await container.DeleteItemAsync<JObject>(
+                id,
+                new PartitionKey(partitionKey),
+                new ItemRequestOptions { IfMatchEtag = expectedVersion },
+                cancellationToken);
+            return true;
+        }
+        catch (CosmosException exception) when (
+            exception.StatusCode is System.Net.HttpStatusCode.NotFound
+                or System.Net.HttpStatusCode.PreconditionFailed
+                or System.Net.HttpStatusCode.Conflict)
+        {
+            return false;
         }
     }
 

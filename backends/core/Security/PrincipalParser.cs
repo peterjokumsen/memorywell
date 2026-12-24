@@ -4,11 +4,11 @@ namespace MemoryWell.Core.Security;
 
 /// <summary>
 /// Parses the headers written by Azure Static Web Apps / App Service Easy Auth
-/// into a domain principal. Both the SWA client-principal shape
-/// (<c>{userId,userDetails,userRoles}</c>) and the Easy Auth claim shape
-/// (<c>{claims:[{typ,val}]}</c>) are accepted. The header is unsigned and is
-/// only trusted when edge authentication (SWA/Easy Auth/Container Apps)
-/// overwrites client-supplied values.
+/// into a domain principal. Only verified identity fields are retained; role,
+/// household and chronicle claims are deliberately ignored and resolved from
+/// Cosmos membership documents instead. The header is unsigned and is only
+/// trusted when edge authentication (SWA/Easy Auth/Container Apps) overwrites
+/// client-supplied values.
 /// </summary>
 public static class PrincipalParser
 {
@@ -18,50 +18,11 @@ public static class PrincipalParser
     public const string ClientPrincipalIdpHeader = "x-ms-client-principal-idp";
 
 #pragma warning disable S5332 // Claim type identifiers use the standard http:// XML namespace URIs.
-    private static readonly string[] RoleClaimTypes =
-    [
-        "roles",
-        "role",
-        "userRoles",
-        "http://schemas.microsoft.com/ws/2008/06/identity/claims/role",
-        "http://schemas.microsoft.com/ws/2008/06/identity/claims/roles",
-    ];
-
-    private static readonly string[] HouseholdClaimTypes =
-    [
-        "householdId",
-        "householdIds",
-        "households",
-        "household_id",
-        "household_ids",
-        "http://memorywell/households",
-    ];
-
-    private static readonly string[] ChronicleClaimTypes =
-    [
-        "chronicleId",
-        "chronicleIds",
-        "chronicles",
-        "chronicle_id",
-        "chronicle_ids",
-        "http://memorywell/chronicles",
-    ];
-
     private const string NameIdentifierClaimType =
         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier";
     private const string NameClaimType =
         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name";
 #pragma warning restore S5332
-
-    private sealed class PrincipalAccumulator
-    {
-        public string? UserId { get; set; }
-        public string? UserDetails { get; set; }
-        public string IdentityProvider { get; set; } = "aad";
-        public HashSet<MemoryWellRole> Roles { get; } = [];
-        public HashSet<string> Households { get; } = new(StringComparer.Ordinal);
-        public HashSet<string> Chronicles { get; } = new(StringComparer.Ordinal);
-    }
 
     /// <summary>
     /// Parses a principal from arbitrary request headers. <paramref name="getHeader"/>
@@ -116,54 +77,32 @@ public static class PrincipalParser
         if (root.ValueKind != JsonValueKind.Object)
             return null;
 
-        var accumulator = new PrincipalAccumulator
-        {
-            UserId = ReadString(root, "userId") ?? ReadString(root, "sub"),
-            UserDetails = ReadString(root, "userDetails") ?? ReadString(root, "name"),
-            IdentityProvider = ReadString(root, "identityProvider")
-                ?? ReadString(root, "auth_typ")
-                ?? "aad",
-        };
-        ApplyUserRoles(root, accumulator);
-        ApplyClaims(root, accumulator);
-        ApplyFlatScopes(root, accumulator);
+        var userId = ReadString(root, "userId") ?? ReadString(root, "sub");
+        var userDetails = ReadString(root, "userDetails") ?? ReadString(root, "name");
+        var identityProvider = ReadString(root, "identityProvider")
+            ?? ReadString(root, "auth_typ")
+            ?? "aad";
+        ApplyIdentityClaims(root, ref userId, ref userDetails);
 
-        if (string.IsNullOrWhiteSpace(accumulator.UserId)
-            || HasHeaderInjection(accumulator.UserId)
-            || HasHeaderInjection(accumulator.UserDetails)
-            || HasHeaderInjection(accumulator.IdentityProvider))
+        if (string.IsNullOrWhiteSpace(userId)
+            || HasHeaderInjection(userId)
+            || HasHeaderInjection(userDetails)
+            || HasHeaderInjection(identityProvider))
         {
             return null;
         }
 
         return new AuthenticatedPrincipal(
-            accumulator.UserId.Trim(),
-            string.IsNullOrWhiteSpace(accumulator.UserDetails)
-                ? accumulator.UserId.Trim()
-                : accumulator.UserDetails.Trim(),
-            accumulator.Roles,
-            accumulator.Households,
-            accumulator.Chronicles,
-            accumulator.IdentityProvider,
+            userId.Trim(),
+            string.IsNullOrWhiteSpace(userDetails) ? userId.Trim() : userDetails.Trim(),
+            identityProvider.Trim(),
             rawHeader);
     }
 
-    private static void ApplyUserRoles(JsonElement root, PrincipalAccumulator accumulator)
-    {
-        if (!root.TryGetProperty("userRoles", out var userRoles)
-            || userRoles.ValueKind != JsonValueKind.Array)
-        {
-            return;
-        }
-
-        foreach (var item in userRoles.EnumerateArray())
-        {
-            if (item.ValueKind == JsonValueKind.String)
-                AddRole(accumulator.Roles, item.GetString());
-        }
-    }
-
-    private static void ApplyClaims(JsonElement root, PrincipalAccumulator accumulator)
+    private static void ApplyIdentityClaims(
+        JsonElement root,
+        ref string? userId,
+        ref string? userDetails)
     {
         if (!root.TryGetProperty("claims", out var claims)
             || claims.ValueKind != JsonValueKind.Array)
@@ -179,49 +118,24 @@ public static class PrincipalParser
             var value = ReadString(claim, "val") ?? ReadString(claim, "value");
             if (type is null || value is null)
                 continue;
-            ApplyClaim(accumulator, type, value);
+            if (type.Equals(NameIdentifierClaimType, StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrWhiteSpace(userId))
+            {
+                userId = value;
+            }
+            else if ((type.Equals(NameClaimType, StringComparison.OrdinalIgnoreCase)
+                    || type.Equals("name", StringComparison.OrdinalIgnoreCase))
+                && string.IsNullOrWhiteSpace(userDetails))
+            {
+                userDetails = value;
+            }
         }
-    }
-
-    private static void ApplyClaim(PrincipalAccumulator accumulator, string type, string value)
-    {
-        if (RoleClaimTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
-        {
-            AddRole(accumulator.Roles, value);
-        }
-        else if (HouseholdClaimTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
-        {
-            AddIds(accumulator.Households, value);
-        }
-        else if (ChronicleClaimTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
-        {
-            AddIds(accumulator.Chronicles, value);
-        }
-        else if (type.Equals(NameIdentifierClaimType, StringComparison.OrdinalIgnoreCase)
-            && string.IsNullOrWhiteSpace(accumulator.UserId))
-        {
-            accumulator.UserId = value;
-        }
-        else if (type.Equals(NameClaimType, StringComparison.OrdinalIgnoreCase)
-            && string.IsNullOrWhiteSpace(accumulator.UserDetails))
-        {
-            accumulator.UserDetails = value;
-        }
-    }
-
-    private static void ApplyFlatScopes(JsonElement root, PrincipalAccumulator accumulator)
-    {
-        ReadIds(root, "householdId", accumulator.Households);
-        ReadIds(root, "householdIds", accumulator.Households);
-        ReadIds(root, "households", accumulator.Households);
-        ReadIds(root, "chronicleId", accumulator.Chronicles);
-        ReadIds(root, "chronicleIds", accumulator.Chronicles);
-        ReadIds(root, "chronicles", accumulator.Chronicles);
     }
 
     /// <summary>
     /// Serializes a principal into the SWA-compatible base64 header shape so
     /// the API can propagate the authenticated identity to the BFF/functions.
+    /// No role or scope claims are serialized.
     /// </summary>
     public static string Serialize(AuthenticatedPrincipal principal)
     {
@@ -231,17 +145,7 @@ public static class PrincipalParser
             ["identityProvider"] = principal.IdentityProvider,
             ["userId"] = principal.UserId,
             ["userDetails"] = principal.UserDetails,
-            ["userRoles"] = principal.Roles.Select(role => role.ToDisplayName()).ToArray(),
         };
-        var claims = new List<Dictionary<string, string>>();
-        foreach (var role in principal.Roles)
-            claims.Add(new Dictionary<string, string> { ["typ"] = "roles", ["val"] = role.ToDisplayName() });
-        foreach (var household in principal.HouseholdIds)
-            claims.Add(new Dictionary<string, string> { ["typ"] = "householdId", ["val"] = household });
-        foreach (var chronicle in principal.ChronicleIds)
-            claims.Add(new Dictionary<string, string> { ["typ"] = "chronicleId", ["val"] = chronicle });
-        payload["claims"] = claims;
-
         var json = JsonSerializer.SerializeToUtf8Bytes(payload);
         return Convert.ToBase64String(json);
     }
@@ -253,59 +157,4 @@ public static class PrincipalParser
         element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
-
-    private static void AddRole(HashSet<MemoryWellRole> roles, string? value)
-    {
-        if (MemoryWellRoleExtensions.Parse(value) is { } role)
-            roles.Add(role);
-    }
-
-    private static void ReadIds(JsonElement source, string property, HashSet<string> target)
-    {
-        if (!source.TryGetProperty(property, out var value))
-            return;
-        switch (value.ValueKind)
-        {
-            case JsonValueKind.String:
-                AddIds(target, value.GetString());
-                break;
-            case JsonValueKind.Array:
-                foreach (var item in value.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String)
-                        AddIds(target, item.GetString());
-                }
-                break;
-        }
-    }
-
-    private static void AddIds(HashSet<string> target, string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return;
-        var trimmed = value.Trim();
-        if (trimmed.StartsWith('['))
-        {
-            try
-            {
-                using var document = JsonDocument.Parse(trimmed);
-                if (document.RootElement.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var item in document.RootElement.EnumerateArray())
-                    {
-                        if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
-                            target.Add(item.GetString()!.Trim());
-                    }
-                    return;
-                }
-            }
-            catch (JsonException)
-            {
-                return;
-            }
-        }
-
-        foreach (var part in trimmed.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            target.Add(part);
-    }
 }

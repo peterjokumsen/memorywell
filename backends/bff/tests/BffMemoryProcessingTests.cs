@@ -34,17 +34,13 @@ public sealed class BffMemoryProcessingTests
     }
 
     private static AuthenticatedPrincipal Owner() =>
-        new(
-            "user-1",
-            "Nana",
-            new HashSet<MemoryWellRole> { MemoryWellRole.Owner },
-            new HashSet<string>(),
-            new HashSet<string>());
+        BffTestHelpers.Principal();
 
     [Fact]
     public async Task WebMemoryCreateRoutesThroughProcessingAndIsReadableThroughTheBffStore()
     {
         var store = new InMemoryBffCosmosStore();
+        await BffTestHelpers.SeedMembershipAsync(store, "h1", "user-1", "Owner");
         await store.UpsertAsync(
             "chronicles",
             new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
@@ -102,6 +98,7 @@ public sealed class BffMemoryProcessingTests
     public async Task WebMemoryCreateRequiresChronicleId()
     {
         var store = new InMemoryBffCosmosStore();
+        await BffTestHelpers.SeedMembershipAsync(store, "h1", "user-1", "Owner");
         var documents = new BffDocumentStore(store);
         var events = new RecordingEventPublisher();
         var repository = new MemoryRepository(

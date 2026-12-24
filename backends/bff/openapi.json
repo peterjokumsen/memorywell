@@ -1752,6 +1752,35 @@
         }
       }
     },
+    "/api/session": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      },
+      "options": {
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "responses": {
@@ -2243,6 +2272,55 @@
         },
         "required": ["chronicleId"],
         "additionalProperties": true
+      },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ready", "setup_required", "unassigned"]
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "userId": {
+                "type": "string"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "identityProvider": {
+                "type": "string"
+              }
+            },
+            "required": ["userId", "displayName", "identityProvider"],
+            "additionalProperties": false
+          },
+          "memberships": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "householdId": {
+                  "type": "string"
+                },
+                "contributorId": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                }
+              },
+              "required": ["householdId", "contributorId", "role"],
+              "additionalProperties": false
+            }
+          },
+          "canInitializeHousehold": {
+            "type": "boolean"
+          }
+        },
+        "required": ["status", "user", "memberships", "canInitializeHousehold"],
+        "additionalProperties": false
       }
     }
   }

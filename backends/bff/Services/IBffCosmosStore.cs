@@ -2,6 +2,8 @@ using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Bff.Services;
 
+public sealed record BffVersionedDocument(JObject Document, string Version);
+
 public interface IBffCosmosStore
 {
     bool IsConfigured { get; }
@@ -25,6 +27,23 @@ public interface IBffCosmosStore
         JObject document,
         CancellationToken cancellationToken);
 
+    async Task<BffVersionedDocument?> FindVersionedAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        CancellationToken cancellationToken)
+    {
+        var document = await FindAsync(entity, id, partitionKey, cancellationToken);
+        return document is null ? null : new BffVersionedDocument(document, string.Empty);
+    }
+
+    Task<BffVersionedDocument?> ReplaceIfVersionAsync(
+        string entity,
+        JObject document,
+        string expectedVersion,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<BffVersionedDocument?>(null);
+
     async Task DeleteAsync(
         string entity,
         string id,
@@ -37,5 +56,24 @@ public interface IBffCosmosStore
         existing["isDeleted"] = true;
         existing["deletedAt"] = DateTimeOffset.UtcNow.ToString("O");
         await UpsertAsync(entity, existing, cancellationToken);
+    }
+
+    async Task<bool> DeleteIfVersionAsync(
+        string entity,
+        string id,
+        string? partitionKey,
+        string expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(expectedVersion))
+            return false;
+        var current = await FindVersionedAsync(entity, id, partitionKey, cancellationToken);
+        if (current is null
+            || !string.Equals(current.Version, expectedVersion, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        await DeleteAsync(entity, id, partitionKey, cancellationToken);
+        return true;
     }
 }

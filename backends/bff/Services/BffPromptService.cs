@@ -7,7 +7,8 @@ namespace MemoryWell.Bff.Services;
 
 public sealed class BffPromptService(
     PromptContextService promptContextService,
-    IChatCompletionClient completionClient)
+    IChatCompletionClient completionClient,
+    BffAuthorizationService authorization)
 {
     private static readonly string[] RequiredStringFields =
     [
@@ -23,8 +24,6 @@ public sealed class BffPromptService(
     {
         if (principal is null)
             return JsonError(401, "Unauthorized");
-        if (principal.PrimaryRole is null || !principal.CanContribute)
-            return JsonError(403, "Forbidden");
 
         JObject? body;
         try
@@ -54,11 +53,18 @@ public sealed class BffPromptService(
         var contributorId = body["contributor_id"]!.Value<string>()!;
         var alias = body["alias"]!.Value<string>()!;
         var householdId = ReadOptionalString(body, "household_id");
-        if (!principal.CanAccessChronicle(chronicleId)
-            || !principal.CanAccessHousehold(householdId))
-        {
-            return JsonError(403, "Forbidden");
-        }
+        var scopeDocument = new JObject { ["chronicleId"] = chronicleId };
+        if (!string.IsNullOrWhiteSpace(householdId))
+            scopeDocument["householdId"] = householdId;
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            "prompts",
+            "POST",
+            householdId,
+            scopeDocument,
+            cancellationToken);
+        if (!decision.Allowed)
+            return JsonError(decision.StatusCode, decision.Message);
 
         var context = new PromptContext(
             chronicleId,

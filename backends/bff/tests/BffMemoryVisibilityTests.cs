@@ -6,13 +6,8 @@ namespace MemoryWell.Bff.Tests;
 
 public sealed class BffMemoryVisibilityTests
 {
-    private static AuthenticatedPrincipal Principal(string userId, params string[] roles) =>
-        new(
-            userId,
-            userId,
-            roles.Select(role => MemoryWellRoleExtensions.Parse(role)!.Value).ToHashSet(),
-            new HashSet<string> { "h1" },
-            new HashSet<string>());
+    private static AuthenticatedPrincipal Principal(string userId) =>
+        BffTestHelpers.Principal(userId, userId);
 
     private static async Task<InMemoryBffCosmosStore> SeedAsync()
     {
@@ -21,18 +16,10 @@ public sealed class BffMemoryVisibilityTests
             "chronicles",
             new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
             CancellationToken.None);
-        await store.UpsertAsync(
-            "contributors",
-            new JObject { ["id"] = "contrib-owner-1", ["householdId"] = "h1", ["userId"] = "owner-1", ["role"] = "Owner" },
-            CancellationToken.None);
-        await store.UpsertAsync(
-            "contributors",
-            new JObject { ["id"] = "contrib-owner-2", ["householdId"] = "h1", ["userId"] = "owner-2", ["role"] = "Owner" },
-            CancellationToken.None);
-        await store.UpsertAsync(
-            "contributors",
-            new JObject { ["id"] = "contrib-user-2", ["householdId"] = "h1", ["userId"] = "user-2", ["role"] = "Full Contributor" },
-            CancellationToken.None);
+        await BffTestHelpers.SeedMembershipAsync(store, "h1", "owner-1", "Owner", "contrib-owner-1");
+        await BffTestHelpers.SeedMembershipAsync(store, "h1", "owner-2", "Owner", "contrib-owner-2");
+        await BffTestHelpers.SeedMembershipAsync(store, "h1", "user-2", "Full Contributor", "contrib-user-2");
+        await BffTestHelpers.SeedMembershipAsync(store, "h1", "observer-1", "Observer", "contrib-observer-1");
         await store.UpsertAsync(
             "memories",
             new JObject { ["id"] = "public-other-owner", ["householdId"] = "h1", ["chronicleId"] = "c1", ["contributorId"] = "owner-2", ["text"] = "Public" },
@@ -79,7 +66,7 @@ public sealed class BffMemoryVisibilityTests
     public async Task OwnerSeesAllExceptAnotherOwnersPrivateMemory()
     {
         var store = await SeedAsync();
-        var visible = await VisibleIdsAsync(Principal("owner-1", "Owner"), store);
+        var visible = await VisibleIdsAsync(Principal("owner-1"), store);
 
         Assert.Equal(
             ["private-contributor", "private-self", "public-contributor", "public-other-owner"],
@@ -91,8 +78,8 @@ public sealed class BffMemoryVisibilityTests
     {
         var store = await SeedAsync();
 
-        var contributor = await VisibleIdsAsync(Principal("user-2", "Full Contributor"), store);
-        var observer = await VisibleIdsAsync(Principal("observer-1", "Observer"), store);
+        var contributor = await VisibleIdsAsync(Principal("user-2"), store);
+        var observer = await VisibleIdsAsync(Principal("observer-1"), store);
 
         Assert.Equal(["private-contributor", "public-contributor"], contributor);
         Assert.Equal(["public-contributor", "public-other-owner"], observer);
@@ -105,7 +92,7 @@ public sealed class BffMemoryVisibilityTests
         var service = new BffCrudService(store);
 
         var denied = await service.ItemAsync(
-            Principal("user-2", "Full Contributor"),
+            Principal("user-2"),
             "memories",
             "public-contributor",
             "PATCH",
@@ -113,7 +100,7 @@ public sealed class BffMemoryVisibilityTests
             new JObject { ["isPrivate"] = true },
             CancellationToken.None);
         var allowed = await service.ItemAsync(
-            Principal("owner-1", "Owner"),
+            Principal("owner-1"),
             "memories",
             "public-contributor",
             "PATCH",
@@ -133,7 +120,7 @@ public sealed class BffMemoryVisibilityTests
         var service = new BffCrudService(store);
 
         var allowed = await service.ItemAsync(
-            Principal("owner-1", "Owner"),
+            Principal("owner-1"),
             "memories",
             "public-contributor",
             "PATCH",
@@ -141,7 +128,7 @@ public sealed class BffMemoryVisibilityTests
             new JObject { ["is_private"] = true, ["householdId"] = "h1" },
             CancellationToken.None);
         var denied = await service.ItemAsync(
-            Principal("user-2", "Full Contributor"),
+            Principal("user-2"),
             "memories",
             "public-contributor",
             "PATCH",
@@ -197,7 +184,7 @@ public sealed class BffMemoryVisibilityTests
         var service = new BffCrudService(store);
 
         var results = await service.CollectionAsync(
-            Principal("owner-1", "Owner"),
+            Principal("owner-1"),
             "memories",
             "GET",
             new Dictionary<string, string>
@@ -210,7 +197,7 @@ public sealed class BffMemoryVisibilityTests
             null,
             CancellationToken.None);
         var invalid = await service.CollectionAsync(
-            Principal("owner-1", "Owner"),
+            Principal("owner-1"),
             "memories",
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h1", ["limit"] = "0" },

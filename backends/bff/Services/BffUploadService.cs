@@ -160,7 +160,9 @@ public static class BffMultipartParser
     }
 }
 
-public sealed class BffUploadService(IEventPublisher eventPublisher)
+public sealed class BffUploadService(
+    IEventPublisher eventPublisher,
+    BffAuthorizationService authorization)
 {
     private const string MissingFileDetail = "file is required";
 
@@ -172,8 +174,6 @@ public sealed class BffUploadService(IEventPublisher eventPublisher)
     {
         if (principal is null)
             return JsonError(401, "Unauthorized");
-        if (!principal.CanContribute)
-            return JsonError(403, "Forbidden");
 
         var parsed = await BffMultipartParser.ParseAsync(contentType, body, cancellationToken);
         if (parsed.TooLarge)
@@ -183,11 +183,20 @@ public sealed class BffUploadService(IEventPublisher eventPublisher)
             return JsonError(422, MissingFileDetail);
         var chronicleId = form.Fields.GetValueOrDefault("chronicle_id");
         var householdId = form.Fields.GetValueOrDefault("household_id");
-        if (!principal.CanAccessChronicle(chronicleId)
-            || !principal.CanAccessHousehold(householdId))
-        {
-            return JsonError(403, "Forbidden");
-        }
+        var scopeDocument = new JObject();
+        if (!string.IsNullOrWhiteSpace(householdId))
+            scopeDocument["householdId"] = householdId;
+        if (!string.IsNullOrWhiteSpace(chronicleId))
+            scopeDocument["chronicleId"] = chronicleId;
+        var decision = await authorization.AuthorizeAsync(
+            principal,
+            "uploads",
+            "POST",
+            householdId,
+            scopeDocument,
+            cancellationToken);
+        if (!decision.Allowed)
+            return JsonError(decision.StatusCode, decision.Message);
         if (form.File is null)
             return JsonError(422, MissingFileDetail);
 

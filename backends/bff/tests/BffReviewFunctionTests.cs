@@ -19,6 +19,16 @@ public sealed class BffReviewFunctionTests
     private static async Task<InMemoryBffCosmosStore> SeedAsync()
     {
         var store = new InMemoryBffCosmosStore();
+        await BffTestHelpers.SeedMembershipAsync(
+            store,
+            HouseholdId,
+            "owner-1",
+            "Owner",
+            "owner-membership-route");
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject { ["id"] = ChronicleId, ["householdId"] = HouseholdId, ["name"] = "Mila" },
+            CancellationToken.None);
         await store.UpsertAsync(
             "contributors",
             new JObject
@@ -51,12 +61,7 @@ public sealed class BffReviewFunctionTests
             new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")));
 
     private static AuthenticatedPrincipal Owner() =>
-        new(
-            "owner-1",
-            "Nana",
-            new HashSet<MemoryWellRole> { MemoryWellRole.Owner },
-            new HashSet<string> { HouseholdId },
-            new HashSet<string>());
+        BffTestHelpers.Principal("owner-1");
 
     private static FakeRequest Request(
         string method,

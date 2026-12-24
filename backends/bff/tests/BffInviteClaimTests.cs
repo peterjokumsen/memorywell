@@ -16,19 +16,15 @@ public sealed class BffInviteClaimTests
 {
     private const string HouseholdId = "h1";
 
-    private static AuthenticatedPrincipal Principal(
-        string userId,
-        params string[] roles) =>
-        new(
-            userId,
-            userId,
-            roles.Select(role => MemoryWellRoleExtensions.Parse(role)!.Value).ToHashSet(),
-            new HashSet<string>(),
-            new HashSet<string>());
+    private static AuthenticatedPrincipal Principal(string userId) =>
+        BffTestHelpers.Principal(userId, userId);
 
     private static (BffCrudService Crud, BffFunctions Functions, InMemoryBffCosmosStore Store) Create()
     {
         var store = new InMemoryBffCosmosStore();
+        BffTestHelpers.SeedMembershipAsync(store, HouseholdId, "owner-1", "Owner")
+            .GetAwaiter()
+            .GetResult();
         var crud = new BffCrudService(store);
         var claim = new InviteClaimService(new BffDocumentStore(store), new RecordingEventPublisher());
         var functions = new BffFunctions(
@@ -70,10 +66,30 @@ public sealed class BffInviteClaimTests
     }
 
     [Fact]
+    public async Task SessionRouteReturnsServerAuthoritativeMembershipState()
+    {
+        var (_, functions, _) = Create();
+        var unassigned = await functions.Session(
+            Request("GET", "/api/session", Principal("new-user")),
+            CancellationToken.None);
+        var ready = await functions.Session(
+            Request("GET", "/api/session", Principal("owner-1")),
+            CancellationToken.None);
+
+        Assert.Equal(HttpStatusCode.OK, unassigned.StatusCode);
+        var unassignedBody = await ReadJsonAsync(unassigned);
+        Assert.Equal("unassigned", unassignedBody["status"]?.Value<string>());
+        Assert.False(unassignedBody["canInitializeHousehold"]?.Value<bool>());
+        var readyBody = await ReadJsonAsync(ready);
+        Assert.Equal("ready", readyBody["status"]?.Value<string>());
+        Assert.Equal("Owner", Assert.Single((JArray)readyBody["memberships"]!)["role"]?.Value<string>());
+    }
+
+    [Fact]
     public async Task CreatingInviteIssuesOneTimeTokenAndClaimRouteUsesItOnce()
     {
         var (crud, functions, store) = Create();
-        var owner = Principal("owner-1", "Owner");
+        var owner = Principal("owner-1");
 
         var created = await crud.CollectionAsync(
             owner,
@@ -119,7 +135,7 @@ public sealed class BffInviteClaimTests
             "contributors",
             new Dictionary<string, string> { ["householdId"] = HouseholdId },
             CancellationToken.None);
-        var contributor = Assert.Single(contributors);
+        var contributor = Assert.Single(contributors, candidate => candidate["userId"]?.Value<string>() == "invitee-1");
         Assert.Equal("invitee-1", contributor["userId"]?.Value<string>());
         Assert.Equal("Nana", contributor["displayAlias"]?["*"]?.Value<string>());
 
@@ -139,7 +155,7 @@ public sealed class BffInviteClaimTests
     public async Task ClaimRouteAcceptsQueryTokenWithBodyAlias()
     {
         var (crud, functions, _) = Create();
-        var owner = Principal("owner-1", "Owner");
+        var owner = Principal("owner-1");
         var created = await crud.CollectionAsync(
             owner,
             "invites",
@@ -168,7 +184,7 @@ public sealed class BffInviteClaimTests
     public async Task InviteListAndItemResponsesDoNotExposeTokenMaterial()
     {
         var (crud, _, store) = Create();
-        var owner = Principal("owner-1", "Owner");
+        var owner = Principal("owner-1");
         var created = await crud.CollectionAsync(
             owner,
             "invites",
@@ -246,7 +262,7 @@ public sealed class BffInviteClaimTests
     public async Task CrudRouteRejectsMalformedJsonWithBadRequest()
     {
         var (crud, functions, _) = Create();
-        var owner = Principal("owner-1", "Owner");
+        var owner = Principal("owner-1");
         var collection = new BffRequest(
             "POST",
             "/api/households",
@@ -275,7 +291,7 @@ public sealed class BffInviteClaimTests
     public async Task ClaimRouteSupportsCorsPreflightAndRetryAfterOnRateLimit()
     {
         var (crud, functions, _) = Create();
-        var owner = Principal("owner-1", "Owner");
+        var owner = Principal("owner-1");
         var created = await crud.CollectionAsync(
             owner,
             "invites",

@@ -68,42 +68,12 @@ public static class MemoryWellRoleExtensions
 
 /// <summary>
 /// Verified principal identity extracted from an Easy Auth / Static Web Apps
-/// principal envelope. Claims are intentionally immutable once parsed so the
-/// downstream authorization checks cannot be mutated by request handlers.
+/// principal envelope. Only identity fields are carried here; domain roles and
+/// household/chronicle scopes are resolved server-side from Cosmos membership
+/// documents so client or claim modifications cannot grant access.
 /// </summary>
 public sealed record AuthenticatedPrincipal(
     string UserId,
     string UserDetails,
-    IReadOnlySet<MemoryWellRole> Roles,
-    IReadOnlySet<string> HouseholdIds,
-    IReadOnlySet<string> ChronicleIds,
     string IdentityProvider = "aad",
-    string? RawPrincipalHeader = null)
-{
-    public MemoryWellRole? PrimaryRole =>
-        Roles.Count == 0 ? null : Roles.OrderByDescending(role => ((MemoryWellRole?)role).Privilege()).First();
-
-    public bool HasRole(MemoryWellRole role) => Roles.Contains(role);
-
-    public bool IsOwner => HasRole(MemoryWellRole.Owner);
-
-    public bool CanContribute =>
-        HasRole(MemoryWellRole.Owner) || HasRole(MemoryWellRole.FullContributor);
-}
-
-public static class PrincipalScope
-{
-    public static bool CanAccessChronicle(
-        this AuthenticatedPrincipal? principal,
-        string? chronicleId) =>
-        principal is not null
-        && (principal.ChronicleIds.Count == 0
-            || (chronicleId is not null && principal.ChronicleIds.Contains(chronicleId)));
-
-    public static bool CanAccessHousehold(
-        this AuthenticatedPrincipal? principal,
-        string? householdId) =>
-        principal is not null
-        && (principal.HouseholdIds.Count == 0
-            || (householdId is not null && principal.HouseholdIds.Contains(householdId)));
-}
+    string? RawPrincipalHeader = null);
