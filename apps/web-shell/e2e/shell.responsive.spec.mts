@@ -262,7 +262,7 @@ test.describe('responsive shell navigation', () => {
     await stubSession(page, {
       userId: 'e2e-long-names',
       userDetails: 'Alexandria Montgomery Family Archivist',
-      userRoles: ['authenticated', 'Owner'],
+      role: 'Owner',
     });
     await mockBff(page, {
       chronicles: [

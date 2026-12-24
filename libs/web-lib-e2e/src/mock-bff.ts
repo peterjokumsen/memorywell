@@ -238,6 +238,9 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;
+    if (path === '/api/session') {
+      return route.fallback();
+    }
     const method = request.method();
     const body =
       method === 'POST' || method === 'PUT' || method === 'PATCH'

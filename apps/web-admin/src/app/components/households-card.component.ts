@@ -16,17 +16,6 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
         <mat-card-title>Households ({{ households().length }})</mat-card-title>
       </mat-card-header>
       <mat-card-content>
-        <div class="card-toolbar">
-          <button
-            mat-flat-button
-            color="primary"
-            type="button"
-            [disabled]="busy()"
-            (click)="create.emit()"
-          >
-            New household
-          </button>
-        </div>
         @if (households().length === 0) {
           <mw-empty-state
             [compact]="true"
@@ -80,7 +69,6 @@ export class HouseholdsCardComponent {
   readonly households = input.required<Household[]>();
   readonly activeHouseholdId = input<string | null>(null);
   readonly busy = input(false);
-  readonly create = output<void>();
   readonly selectHousehold = output<string>();
   readonly edit = output<Household>();
 }

@@ -1,7 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { ChildChronicle, Household, Memory } from '@memorywell/ts-lib-domain';
-import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
+import type { ChildChronicle, Household, Memory, Role } from '@memorywell/ts-lib-domain';
+import {
+  AuthService,
+  SessionContextService,
+  createSessionResponse,
+  sessionFetch,
+} from '@memorywell/web-lib-auth';
 import { vi } from 'vitest';
 import { DashboardApiService } from './dashboard-api.service';
 import { DashboardComponent } from './dashboard.component';
@@ -48,6 +53,12 @@ describe('DashboardComponent', () => {
     fixture.detectChanges();
   }
 
+  async function setRole(role: Role): Promise<void> {
+    await auth.loadSession(
+      sessionFetch(createSessionResponse({ role, householdId: 'h1', contributorId: 'c1' })),
+    );
+  }
+
   beforeEach(async () => {
     overview = {
       load: vi.fn().mockResolvedValue({
@@ -72,7 +83,7 @@ describe('DashboardComponent', () => {
     session.setChronicles([]);
     session.selectHousehold(null);
     session.selectChronicle(null);
-    auth.setCurrentRole('Owner');
+    await setRole('Owner');
     vi.spyOn(component.store, 'init').mockResolvedValue();
   });
 
@@ -120,7 +131,7 @@ describe('DashboardComponent', () => {
   });
 
   it('hides the pending reviews link for non-owners', async () => {
-    auth.setCurrentRole('Observer');
+    await setRole('Observer');
     overview.load.mockResolvedValue({
       chronicles: [chronicle],
       pendingReviews: 1,
@@ -135,10 +146,9 @@ describe('DashboardComponent', () => {
   });
 
   it('respects role permissions for dashboard actions', async () => {
+    await setRole('Observer');
     session.setHouseholds([household]);
     session.setChronicles([chronicle]);
-
-    auth.setCurrentRole('Observer');
     render();
     let text = fixture.nativeElement.textContent as string;
     expect(text).not.toContain('Capture Memory');
@@ -146,7 +156,9 @@ describe('DashboardComponent', () => {
     expect(text).not.toContain('New chronicle');
     expect(fixture.nativeElement.textContent).not.toContain('Ask Prompter');
 
-    auth.setCurrentRole('Full Contributor');
+    await setRole('Full Contributor');
+    session.setHouseholds([household]);
+    session.setChronicles([chronicle]);
     fixture.detectChanges();
     text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Capture Memory');
@@ -178,12 +190,13 @@ describe('DashboardComponent', () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it('renders the no-households empty state with inline create action', () => {
+  it('renders the no-households empty state without inline create action', () => {
     render();
 
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('No households yet');
-    expect(text).toContain('Create household');
+    expect(text).not.toContain('Create household');
+    expect(text).not.toContain('New household');
   });
 
   it('renders the no-chronicles empty state with inline create action', () => {
@@ -198,6 +211,7 @@ describe('DashboardComponent', () => {
   });
 
   it('offers an empty-memory capture action only to contributors', async () => {
+    await setRole('Observer');
     session.setHouseholds([household]);
     overview.load.mockResolvedValue({
       chronicles: [chronicle],
@@ -205,13 +219,14 @@ describe('DashboardComponent', () => {
       memories: [],
     });
 
-    auth.setCurrentRole('Observer');
     await component.store.loadHousehold('h1');
     render();
     const activity = fixture.nativeElement.querySelector('mw-recent-activity-feed') as HTMLElement;
     expect(activity.querySelector('.mw-empty-actions a')).toBeNull();
 
-    auth.setCurrentRole('Full Contributor');
+    await setRole('Full Contributor');
+    session.setHouseholds([household]);
+    await component.store.loadHousehold('h1');
     fixture.detectChanges();
     expect(activity.querySelector('.mw-empty-actions a')).not.toBeNull();
   });
@@ -222,7 +237,7 @@ describe('DashboardComponent', () => {
     render();
 
     const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('New household');
+    expect(text).not.toContain('New household');
     expect(text).toContain('New chronicle');
   });
 

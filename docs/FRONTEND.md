@@ -33,7 +33,7 @@ esbuild application builder and runtime `federation.manifest.json`.
   - `libs/ts-lib-domain` (`@memorywell/ts-lib-domain`) — Domain models, permissions, cadence/alias helpers.
   - `libs/ts-lib-api-client` (`@memorywell/ts-lib-api-client`) — Typed `fetch`-based BFF client.
 - **Angular-only:**
-  - `libs/web-lib-auth` (`@memorywell/web-lib-auth`) — Signals-based singleton auth & session context. Roles are mapped from the Easy Auth / Static Web App principal (`userRoles` or role claims); an unauthenticated session never defaults to Owner and the dev identity button is only available in development builds.
+  - `libs/web-lib-auth` (`@memorywell/web-lib-auth`) — Signals-based singleton auth & session context. `AuthService.loadSession` consumes the BFF `GET /api/session` contract (status, user display identity, per-household memberships, setup capability) and never derives roles from `/.auth/me` claims or client overrides. The active household membership determines `currentRole`; household switches reset chronicle state and stale selections clear on refresh. Signed-out, unassigned, setup-required, locked-recipient and session-error states are distinct. The web-shell `mw-session-gate` renders minimal onboarding for unassigned/setup-required/error sessions; initial-owner setup collects only the household name and refreshes the session. Invite claim refreshes the session, selects the granted household when unambiguous, and continues to the dashboard; a failed refresh never assumes access. E2E/unit fixtures use mocked `/api/session` membership responses.
   - `libs/web-lib-ui` (`@memorywell/web-lib-ui`) — Angular Material + SCSS theme tokens and UI primitives.
 
 ## Family-keepsake design system

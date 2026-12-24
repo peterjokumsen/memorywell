@@ -1,0 +1,95 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { defaultBffClient } from '@memorywell/ts-lib-api-client';
+import { AuthService, createSessionResponse, sessionFetch } from '@memorywell/web-lib-auth';
+import { vi } from 'vitest';
+import { SessionGateComponent } from './session-gate.component';
+
+describe('SessionGateComponent', () => {
+  let fixture: ComponentFixture<SessionGateComponent>;
+  let auth: AuthService;
+  let router: Router;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [SessionGateComponent],
+      providers: [provideRouter([])],
+    }).compileComponents();
+    auth = TestBed.inject(AuthService);
+    router = TestBed.inject(Router);
+    fixture = TestBed.createComponent(SessionGateComponent);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('shows awaiting-invite guidance for unassigned sessions', async () => {
+    await auth.loadSession(
+      sessionFetch(createSessionResponse({ status: 'unassigned', displayName: 'New Member' })),
+    );
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Awaiting a household invitation');
+    expect(text).toContain('New Member');
+    expect(fixture.nativeElement.querySelector('a[href="/invite"]')).not.toBeNull();
+  });
+
+  it('creates the first household for setup_required owners and refreshes session', async () => {
+    await auth.loadSession(
+      sessionFetch(
+        createSessionResponse({ status: 'setup_required', canInitializeHousehold: true }),
+      ),
+    );
+    const create = vi
+      .spyOn(defaultBffClient, 'createHousehold')
+      .mockResolvedValue({ id: 'h1', name: 'Family' });
+    const originalLoad = auth.loadSession.bind(auth);
+    const load = vi
+      .spyOn(auth, 'loadSession')
+      .mockImplementation(() =>
+        originalLoad(sessionFetch(createSessionResponse({ role: 'Owner', householdId: 'h1' }))),
+      );
+    const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    fixture.detectChanges();
+
+    fixture.componentInstance.householdName = 'Family';
+    await fixture.componentInstance.createHousehold();
+
+    expect(create).toHaveBeenCalledWith('Family');
+    expect(load).toHaveBeenCalled();
+    expect(auth.currentRole()).toBe('Owner');
+    expect(navigate).toHaveBeenCalledWith('/dashboard');
+  });
+
+  it('shows an actionable error when household creation fails without leaking technical details', async () => {
+    await auth.loadSession(
+      sessionFetch(
+        createSessionResponse({ status: 'setup_required', canInitializeHousehold: true }),
+      ),
+    );
+    vi.spyOn(defaultBffClient, 'createHousehold').mockRejectedValue(
+      new Error('secret stack trace'),
+    );
+    fixture.detectChanges();
+    fixture.componentInstance.householdName = 'Family';
+    await fixture.componentInstance.createHousehold();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.message()).toBe(
+      'We could not create your household. Please try again.',
+    );
+    expect(fixture.nativeElement.textContent).not.toContain('secret stack trace');
+  });
+
+  it('retries a failed session lookup', async () => {
+    await auth.loadSession(sessionFetch(503));
+    const retry = vi.spyOn(auth, 'loadSession').mockResolvedValue();
+    fixture.detectChanges();
+
+    const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+    expect(button.textContent).toContain('Retry session');
+    await fixture.componentInstance.retrySession();
+    expect(retry).toHaveBeenCalled();
+  });
+});

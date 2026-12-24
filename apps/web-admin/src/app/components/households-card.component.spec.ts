@@ -48,6 +48,7 @@ describe('HouseholdsCardComponent', () => {
     expect(text).toContain('Second Home');
     expect(text).toContain('Active');
     expect(text).toContain('Use');
+    expect(text).not.toContain('New household');
     expect(
       fixture.nativeElement.querySelector('button[aria-label="Edit household Home"]'),
     ).not.toBeNull();
@@ -65,20 +66,17 @@ describe('HouseholdsCardComponent', () => {
     expect(text).toContain('Create a household to start organizing chronicles.');
   });
 
-  it('emits create, selectHousehold, and edit events', () => {
-    const created = vi.fn();
+  it('emits selectHousehold and edit events without household creation', () => {
     const selected = vi.fn();
     const edited = vi.fn();
-    component.create.subscribe(created);
     component.selectHousehold.subscribe(selected);
     component.edit.subscribe(edited);
     render();
 
-    buttonByText('New household').click();
     buttonByText('Use').click();
     fixture.nativeElement.querySelector('button[aria-label="Edit household Home"]').click();
 
-    expect(created).toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).not.toContain('New household');
     expect(selected).toHaveBeenCalledWith('h2');
     expect(edited).toHaveBeenCalledWith(household);
   });
@@ -86,7 +84,6 @@ describe('HouseholdsCardComponent', () => {
   it('disables actions while busy', () => {
     render({ busy: true });
 
-    expect(buttonByText('New household').disabled).toBe(true);
     expect((buttonByText('Use') as HTMLButtonElement).disabled).toBe(true);
     expect(
       (

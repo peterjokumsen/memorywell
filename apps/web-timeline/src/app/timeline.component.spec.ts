@@ -5,7 +5,13 @@ import {
   defaultBffClient,
   friendlyMessageForStatus,
 } from '@memorywell/ts-lib-api-client';
-import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
+import type { Role } from '@memorywell/ts-lib-domain';
+import {
+  AuthService,
+  SessionContextService,
+  createSessionResponse,
+  sessionFetch,
+} from '@memorywell/web-lib-auth';
 import { vi } from 'vitest';
 import { TimelineComponent } from './timeline.component';
 
@@ -20,10 +26,23 @@ describe('TimelineComponent', () => {
     vi.restoreAllMocks();
   });
 
-  it('filters memories by query signal', () => {
+  async function setRole(role: Role): Promise<void> {
+    await TestBed.inject(AuthService).loadSession(
+      sessionFetch(
+        createSessionResponse({
+          role,
+          userId: 'e2e-contributor-1',
+          householdId: 'h1',
+          contributorId: 'c1',
+        }),
+      ),
+    );
+  }
+
+  it('filters memories by query signal', async () => {
     const fixture = TestBed.createComponent(TimelineComponent);
     const comp = fixture.componentInstance;
-    TestBed.inject(AuthService).setCurrentRole('Owner');
+    await setRole('Owner');
     comp.memories.set([
       {
         id: '1',
@@ -49,11 +68,10 @@ describe('TimelineComponent', () => {
     expect(comp.filteredMemories()[0].id).toBe('1');
   });
 
-  it('hides other contributors memories from contributors', () => {
+  it('hides other contributors memories from contributors', async () => {
     const fixture = TestBed.createComponent(TimelineComponent);
     const comp = fixture.componentInstance;
-    const auth = TestBed.inject(AuthService);
-    auth.setCurrentRole('Full Contributor');
+    await setRole('Full Contributor');
     comp.memories.set([
       {
         id: '1',
@@ -76,7 +94,7 @@ describe('TimelineComponent', () => {
         text: 'Own memory',
       },
     ]);
-    auth.setDevIdentity('e2e-contributor-1', 'Contributor', 'Full Contributor');
+    await setRole('Full Contributor');
     expect(comp.filteredMemories().map((memory) => memory.id)).toEqual(['2']);
   });
 
@@ -99,8 +117,7 @@ describe('TimelineComponent', () => {
   it('lets owners toggle memory privacy and reports update failures', async () => {
     const fixture = TestBed.createComponent(TimelineComponent);
     const comp = fixture.componentInstance;
-    const auth = TestBed.inject(AuthService);
-    auth.setCurrentRole('Owner');
+    await setRole('Owner');
     const memory = {
       id: '1',
       chronicleId: 'c1',
@@ -126,7 +143,7 @@ describe('TimelineComponent', () => {
     await comp.toggleMemoryPrivacy(comp.memories()[0]);
     expect(comp.error()).toBe('We could not update this memory. Please try again.');
 
-    auth.setCurrentRole('Full Contributor');
+    await setRole('Full Contributor');
     await comp.toggleMemoryPrivacy(comp.memories()[0]);
     expect(update).toHaveBeenCalledTimes(3);
   });
@@ -174,8 +191,7 @@ describe('TimelineComponent', () => {
   it('renders the empty chronicle state with a permitted capture action and retries errors', async () => {
     vi.spyOn(defaultBffClient, 'listMemories').mockRejectedValueOnce(new Error('boom'));
     const fixture = TestBed.createComponent(TimelineComponent);
-    const auth = TestBed.inject(AuthService);
-    auth.setCurrentRole('Owner');
+    await setRole('Owner');
     TestBed.inject(SessionContextService).selectChronicle('c1');
     fixture.detectChanges();
     await fixture.whenStable();

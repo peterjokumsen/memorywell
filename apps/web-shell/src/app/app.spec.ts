@@ -2,8 +2,13 @@ import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import type { Role } from '@memorywell/ts-lib-domain';
-import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  AuthService,
+  createSessionResponse,
+  SessionContextService,
+  sessionFetch,
+} from '@memorywell/web-lib-auth';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from './app';
 
 @Component({ template: '' })
@@ -21,12 +26,21 @@ describe('App (web-shell)', () => {
     }).compileComponents();
     auth = TestBed.inject(AuthService);
     session = TestBed.inject(SessionContextService);
-    vi.spyOn(auth, 'loadSession').mockResolvedValue();
     fixture = TestBed.createComponent(App);
   });
 
-  function signIn(role: Role): void {
-    auth.setDevIdentity('e2e-user-1', 'E2E Parent', role);
+  async function signIn(role: Role): Promise<void> {
+    await auth.loadSession(
+      sessionFetch(
+        createSessionResponse({
+          role,
+          userId: 'e2e-user-1',
+          displayName: 'E2E Parent',
+          householdId: 'household-1',
+          contributorId: 'contributor-1',
+        }),
+      ),
+    );
     fixture.detectChanges();
   }
 
@@ -50,8 +64,8 @@ describe('App (web-shell)', () => {
     expect(compiled.querySelector('.brand')?.textContent).toContain('MemoryWell');
   });
 
-  it('groups account and appearance controls', () => {
-    signIn('Owner');
+  it('groups account and appearance controls', async () => {
+    await signIn('Owner');
     const group = fixture.nativeElement.querySelector(
       '[role="group"][aria-label="Account and appearance"]',
     ) as HTMLElement;
@@ -60,8 +74,8 @@ describe('App (web-shell)', () => {
     expect(group.querySelector('.user-badge')?.textContent).toContain('E2E Parent');
   });
 
-  it('shows role-aware navigation for each role', () => {
-    signIn('Owner');
+  it('shows role-aware navigation for each role', async () => {
+    await signIn('Owner');
     expect(navLabels()).toEqual([
       'Dashboard',
       'Timeline',
@@ -71,18 +85,18 @@ describe('App (web-shell)', () => {
       'Admin',
     ]);
 
-    signIn('Full Contributor');
+    await signIn('Full Contributor');
     expect(navLabels()).toEqual(['Dashboard', 'Timeline', 'Capture', 'Prompter']);
 
-    signIn('Observer');
+    await signIn('Observer');
     expect(navLabels()).toEqual(['Dashboard', 'Timeline']);
 
-    signIn('Recipient');
+    await signIn('Recipient');
     expect(fixture.nativeElement.querySelector('nav[aria-label="Main navigation"]')).toBeNull();
   });
 
-  it('shows the active chronicle in the header context', () => {
-    signIn('Observer');
+  it('shows the active chronicle in the header context', async () => {
+    await signIn('Observer');
     session.setChronicles([
       {
         id: 'c1',
@@ -99,8 +113,8 @@ describe('App (web-shell)', () => {
     );
   });
 
-  it('opens the mobile overflow menu for keyboard users and closes on Escape', () => {
-    signIn('Owner');
+  it('opens the mobile overflow menu for keyboard users and closes on Escape', async () => {
+    await signIn('Owner');
     const toggle = fixture.nativeElement.querySelector(
       'button.nav-more-toggle',
     ) as HTMLButtonElement;
@@ -121,8 +135,8 @@ describe('App (web-shell)', () => {
     expect(document.activeElement).toBe(toggle);
   });
 
-  it('closes the overflow menu when clicking outside', () => {
-    signIn('Owner');
+  it('closes the overflow menu when clicking outside', async () => {
+    await signIn('Owner');
     const toggle = fixture.nativeElement.querySelector(
       'button.nav-more-toggle',
     ) as HTMLButtonElement;
@@ -135,8 +149,8 @@ describe('App (web-shell)', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('closes the overflow menu when focus leaves the disclosure', () => {
-    signIn('Owner');
+  it('closes the overflow menu when focus leaves the disclosure', async () => {
+    await signIn('Owner');
     const toggle = fixture.nativeElement.querySelector(
       'button.nav-more-toggle',
     ) as HTMLButtonElement;
@@ -150,8 +164,8 @@ describe('App (web-shell)', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('keeps the overflow menu open when focus moves within it', () => {
-    signIn('Owner');
+  it('keeps the overflow menu open when focus moves within it', async () => {
+    await signIn('Owner');
     const toggle = fixture.nativeElement.querySelector(
       'button.nav-more-toggle',
     ) as HTMLButtonElement;
@@ -165,7 +179,7 @@ describe('App (web-shell)', () => {
   });
 
   it('closes the overflow menu when a navigation link is selected', async () => {
-    signIn('Owner');
+    await signIn('Owner');
     const toggle = fixture.nativeElement.querySelector(
       'button.nav-more-toggle',
     ) as HTMLButtonElement;
@@ -189,7 +203,7 @@ describe('App (web-shell)', () => {
   });
 
   it('highlights the More control when the active route is an overflow destination', async () => {
-    signIn('Owner');
+    await signIn('Owner');
     const router = TestBed.inject(Router);
     await router.navigateByUrl('/review');
     await fixture.whenStable();
@@ -198,5 +212,43 @@ describe('App (web-shell)', () => {
       'button.nav-more-toggle',
     ) as HTMLButtonElement;
     expect(toggle.classList.contains('is-active')).toBe(true);
+  });
+
+  it('shows unassigned, setup-required, and session-error states without nav', async () => {
+    await auth.loadSession(
+      sessionFetch(
+        createSessionResponse({
+          status: 'unassigned',
+          userId: 'e2e-user-1',
+          displayName: 'E2E Parent',
+        }),
+      ),
+    );
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Awaiting a household invitation');
+    expect(fixture.nativeElement.querySelector('nav[aria-label="Main navigation"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.user-role')?.textContent).toContain(
+      'Awaiting invite',
+    );
+
+    await auth.loadSession(
+      sessionFetch(
+        createSessionResponse({
+          status: 'setup_required',
+          userId: 'e2e-user-1',
+          displayName: 'E2E Parent',
+        }),
+      ),
+    );
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Set up your household');
+    expect(fixture.nativeElement.querySelector('.user-role')?.textContent).toContain(
+      'Initial setup',
+    );
+
+    await auth.loadSession(sessionFetch(503));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Session unavailable');
+    expect(fixture.nativeElement.querySelector('nav[aria-label="Main navigation"]')).toBeNull();
   });
 });

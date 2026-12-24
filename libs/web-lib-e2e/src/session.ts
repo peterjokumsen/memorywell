@@ -1,3 +1,4 @@
+import type { Role } from '@memorywell/ts-lib-domain';
 import type { Page } from '@playwright/test';
 import { SCREENSHOTS_ENV } from './playwright.ts';
 
@@ -6,32 +7,61 @@ const SCREENSHOT_FIXED_TIME = new Date('2026-12-15T12:00:00.000Z');
 export interface StubPrincipal {
   userId: string;
   userDetails: string;
-  userRoles?: string[];
+  role?: Role | null;
+  status?: 'ready' | 'unassigned' | 'setup_required';
+  householdId?: string;
+  contributorId?: string;
 }
 
 export const OWNER_PRINCIPAL: StubPrincipal = {
   userId: 'e2e-owner-1',
   userDetails: 'E2E Parent',
-  userRoles: ['authenticated', 'Owner'],
+  role: 'Owner',
 };
 
 export const FULL_CONTRIBUTOR_PRINCIPAL: StubPrincipal = {
   userId: 'e2e-contributor-1',
   userDetails: 'E2E Contributor',
-  userRoles: ['authenticated', 'Full Contributor'],
+  role: 'Full Contributor',
 };
 
 export const OBSERVER_PRINCIPAL: StubPrincipal = {
   userId: 'e2e-observer-1',
   userDetails: 'E2E Observer',
-  userRoles: ['authenticated', 'Observer'],
+  role: 'Observer',
 };
 
 export const RECIPIENT_PRINCIPAL: StubPrincipal = {
   userId: 'e2e-recipient-1',
   userDetails: 'E2E Recipient',
-  userRoles: ['authenticated', 'Recipient'],
+  role: 'Recipient',
 };
+
+export const UNASSIGNED_PRINCIPAL: StubPrincipal = {
+  userId: 'e2e-unassigned-1',
+  userDetails: 'E2E Invitee',
+  status: 'unassigned',
+};
+
+export function sessionBody(principal: StubPrincipal = OWNER_PRINCIPAL) {
+  const status = principal.status ?? (principal.role ? 'ready' : 'unassigned');
+  const householdId = principal.householdId ?? 'household-1';
+  const contributorId = principal.contributorId ?? 'contributor-1';
+  const memberships =
+    status === 'ready' && principal.role
+      ? [{ householdId, contributorId, role: principal.role }]
+      : [];
+  return {
+    status,
+    user: {
+      userId: principal.userId,
+      displayName: principal.userDetails,
+      identityProvider: 'aad',
+    },
+    memberships,
+    canInitializeHousehold: status === 'setup_required',
+  };
+}
 
 async function freezeScreenshotClock(page: Page): Promise<void> {
   if (process.env[SCREENSHOTS_ENV] === '1') {
@@ -41,14 +71,23 @@ async function freezeScreenshotClock(page: Page): Promise<void> {
 
 export async function stubSession(page: Page, principal: StubPrincipal = OWNER_PRINCIPAL) {
   await freezeScreenshotClock(page);
-  await page.route('**/.auth/me', (route) =>
-    route.fulfill({ json: { clientPrincipal: principal } }),
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ status: 200, json: sessionBody(principal) }),
+  );
+}
+
+export async function stubSessionError(page: Page, status = 503) {
+  await freezeScreenshotClock(page);
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ status, json: { detail: 'Session unavailable' } }),
   );
 }
 
 export async function stubGuest(page: Page) {
   await freezeScreenshotClock(page);
-  await page.route('**/.auth/me', (route) => route.fulfill({ json: { clientPrincipal: null } }));
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ status: 401, json: { detail: 'Unauthorized' } }),
+  );
 }
 
 async function clickNavLink(page: Page, navLabel: string) {

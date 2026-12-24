@@ -60,16 +60,6 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
           Pending reviews ({{ store.pendingReviews() }})
         </a>
       }
-      @if (store.isOwner()) {
-        <button
-          mat-stroked-button
-          type="button"
-          [disabled]="store.busy()"
-          (click)="store.createHousehold()"
-        >
-          New household
-        </button>
-      }
       @if (store.isOwner() && store.activeHouseholdId()) {
         <button
           mat-stroked-button
@@ -96,25 +86,8 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
     } @else if (store.households().length === 0) {
       <mw-empty-state
         title="No households yet"
-        [description]="
-          store.isOwner()
-            ? 'Create a household to start your first family chronicle.'
-            : 'Ask a household owner to add you to a family household.'
-        "
-      >
-        @if (store.isOwner()) {
-          <button
-            mat-flat-button
-            color="primary"
-            type="button"
-            [disabled]="store.busy()"
-            (click)="store.createHousehold()"
-          >
-            Create household
-          </button>
-          <a mat-stroked-button routerLink="/admin">Open Admin</a>
-        }
-      </mw-empty-state>
+        description="Ask a household owner to add or re-invite this identity, then retry your session."
+      />
     } @else {
       <div class="dashboard-sections">
         <section class="chronicles-section" aria-labelledby="chronicles-heading">

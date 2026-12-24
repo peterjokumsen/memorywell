@@ -2,10 +2,13 @@ import {
   FULL_CONTRIBUTOR_PRINCIPAL,
   OBSERVER_PRINCIPAL,
   RECIPIENT_PRINCIPAL,
+  UNASSIGNED_PRINCIPAL,
   mockBff,
   openAppFromShell,
+  sessionBody,
   stubGuest,
   stubSession,
+  stubSessionError,
 } from '@memorywell/web-lib-e2e';
 import { expect, test } from '@playwright/test';
 
@@ -144,5 +147,81 @@ test.describe('shell', () => {
     await openAppFromShell(page, 'Timeline');
 
     await expect(page.getByText(/temporarily unavailable/i)).toBeVisible();
+  });
+
+  test('unassigned signed-in member sees awaiting invitation without navigation', async ({
+    page,
+  }) => {
+    await stubSession(page, UNASSIGNED_PRINCIPAL);
+    await page.goto('/');
+
+    await expect(
+      page.getByRole('heading', { name: 'Awaiting a household invitation' }),
+    ).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
+    await expect(page.locator('.user-role')).toContainText('Awaiting invite');
+    await expect(page.getByRole('link', { name: 'Sign out' })).toBeVisible();
+  });
+
+  test('session lookup failure shows a distinguishable retryable state', async ({ page }) => {
+    await stubSessionError(page);
+    await page.goto('/');
+
+    await expect(page.getByRole('heading', { name: 'Session unavailable' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Retry session' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
+    await expect(page.getByText('Guest')).toHaveCount(0);
+  });
+
+  test('designated initial owner creates the first household and enters the dashboard', async ({
+    page,
+  }) => {
+    let created = false;
+    await mockBff(page, {
+      households: [],
+      chronicles: [],
+      contributors: [],
+      invites: [],
+      memories: [],
+      flags: [],
+    });
+    await page.route('**/api/households', async (route) => {
+      if (route.request().method() === 'POST') created = true;
+      await route.fallback();
+    });
+    await page.route('**/api/session', (route) =>
+      route.fulfill({
+        status: 200,
+        json: sessionBody(
+          created
+            ? {
+                userId: 'e2e-setup-1',
+                userDetails: 'E2E Setup Owner',
+                role: 'Owner',
+                status: 'ready',
+                householdId: 'household-created',
+                contributorId: 'contributor-1',
+              }
+            : {
+                userId: 'e2e-setup-1',
+                userDetails: 'E2E Setup Owner',
+                status: 'setup_required',
+              },
+        ),
+      }),
+    );
+    await page.goto('/');
+
+    await expect(page.getByRole('heading', { name: 'Set up your household' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
+    await expect(page.locator('.user-role')).toContainText('Initial setup');
+    await page.locator('input[name="householdName"]').fill('The New Family');
+    await page.getByRole('button', { name: 'Create household' }).click();
+
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.locator('.mw-page-subtitle')).toHaveText('The New Family');
+    await expect(page.locator('.user-role')).toContainText('Owner');
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
   });
 });

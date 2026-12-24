@@ -15,6 +15,7 @@ import { isRecipientRole } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
 import { filter, map, startWith } from 'rxjs';
 import { NAV_ICON_PATHS, navigationForRole, overflowNavItems } from './navigation';
+import { SessionGateComponent } from './session-gate/session-gate.component';
 
 function initialsFor(name: string): string {
   const words = name
@@ -33,7 +34,7 @@ const SUN_ICON =
 @Component({
   selector: 'mw-root',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatButtonModule],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatButtonModule, SessionGateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -72,7 +73,10 @@ const SUN_ICON =
                 <span class="user-role">{{ roleLabel() }}</span>
               </span>
             </div>
-          } @else {
+            @if (auth.isAuthenticated()) {
+              <a mat-button class="sign-out-link" [href]="signOutHref">Sign out</a>
+            }
+          } @else if (auth.signedOut()) {
             <a
               mat-flat-button
               color="primary"
@@ -164,7 +168,11 @@ const SUN_ICON =
       }
 
       <main id="main-content" class="shell-main" tabindex="-1">
-        <router-outlet />
+        @if (showSessionGate()) {
+          <mw-session-gate />
+        } @else {
+          <router-outlet />
+        }
       </main>
     </div>
   `,
@@ -178,18 +186,32 @@ export class App {
   readonly overflowOpen = signal(false);
   readonly moreIcon = NAV_ICON_PATHS.more;
 
+  readonly signOutHref = '/.auth/logout?post_logout_redirect_uri=/';
   readonly isLockedRecipient = computed(
-    () => this.auth.isAuthenticated() && isRecipientRole(this.auth.currentRole()),
+    () => this.auth.state() === 'ready' && isRecipientRole(this.auth.currentRole()),
   );
   readonly showNavigation = computed(
-    () => this.auth.isAuthenticated() && !this.isLockedRecipient(),
+    () => this.auth.state() === 'ready' && !this.isLockedRecipient(),
   );
   readonly navItems = computed(() =>
     this.showNavigation() ? navigationForRole(this.auth.currentRole()) : [],
   );
   readonly overflowItems = computed(() => overflowNavItems(this.navItems()));
   readonly hasOverflow = computed(() => this.overflowItems().length > 0);
-  readonly roleLabel = computed(() => this.auth.currentRole() ?? 'Guest');
+  readonly roleLabel = computed(() => {
+    switch (this.auth.state()) {
+      case 'ready':
+        return this.auth.currentRole() ?? 'No household role';
+      case 'setup_required':
+        return 'Initial setup';
+      case 'unassigned':
+        return 'Awaiting invite';
+      case 'error':
+        return 'Session unavailable';
+      default:
+        return 'Guest';
+    }
+  });
   readonly chronicleName = computed(() => this.session.activeChronicle()?.name ?? 'Not selected');
   readonly userInitials = computed(() => initialsFor(this.auth.principal()?.userDetails ?? ''));
   readonly themeToggleLabel = computed(() =>
@@ -210,6 +232,13 @@ export class App {
   readonly moreActive = computed(() =>
     this.overflowItems().some((item) => this.currentUrl().startsWith(item.path)),
   );
+
+  readonly showSessionGate = computed(() => {
+    const state = this.auth.state();
+    if (state === 'error' || state === 'setup_required') return true;
+    if (state === 'unassigned') return !this.currentUrl().startsWith('/invite');
+    return false;
+  });
 
   toggleOverflow(): void {
     this.overflowOpen.update((open) => !open);
