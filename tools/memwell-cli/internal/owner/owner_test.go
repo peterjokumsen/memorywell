@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,49 +14,103 @@ import (
 )
 
 type fakeStore struct {
-	owner        *Record
-	households   []Household
-	contributors map[string][]map[string]any
-	writes       []string
+	owner               *Record
+	ownerVersion        int
+	households          []Household
+	contributors        map[string][]map[string]any
+	contributorVersions map[string]int
+	writes              []string
 
 	createOwner func(Record) error
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{contributors: map[string][]map[string]any{}}
+	return &fakeStore{
+		contributors:        map[string][]map[string]any{},
+		contributorVersions: map[string]int{},
+	}
 }
 
-func (f *fakeStore) GetOwner(context.Context) (*Record, error) {
+func versionKey(parts ...string) string { return strings.Join(parts, "|") }
+
+func fakeCurrentVersion(versions map[string]int, key string) string {
+	value := versions[key]
+	if value <= 0 {
+		value = 1
+	}
+	return fmt.Sprintf("%d", value)
+}
+
+func fakeTouchVersion(versions map[string]int, key string) string {
+	value := versions[key]
+	if value <= 0 {
+		value = 1
+	}
+	value++
+	versions[key] = value
+	return fmt.Sprintf("%d", value)
+}
+
+func (f *fakeStore) GetOwnerVersioned(context.Context) (*OwnerVersion, error) {
 	if f.owner == nil {
 		return nil, nil
 	}
-	clone := f.owner.clone()
-	return &clone, nil
+	version := f.ownerVersion
+	if version <= 0 {
+		version = 1
+	}
+	return &OwnerVersion{Record: f.owner.clone(), Version: fmt.Sprintf("%d", version)}, nil
 }
 
-func (f *fakeStore) CreateOwner(_ context.Context, record Record) error {
+func (f *fakeStore) CreateOwner(_ context.Context, record Record) (string, error) {
 	if f.createOwner != nil {
 		if err := f.createOwner(record); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if f.owner != nil {
-		return ErrConflict
+		return "", ErrConflict
 	}
 	f.writes = append(f.writes, "create-owner")
 	clone := record.clone()
 	f.owner = &clone
-	return nil
+	f.ownerVersion = 1
+	return "1", nil
 }
 
-func (f *fakeStore) ReplaceOwner(_ context.Context, record Record, expectedStatus string) error {
-	if f.owner == nil || f.owner.Status != expectedStatus {
-		return ErrConflict
+func (f *fakeStore) ReplaceOwner(_ context.Context, record Record, expectedVersion string) (string, error) {
+	if f.owner == nil {
+		return "", ErrConflict
+	}
+	current := f.ownerVersion
+	if current <= 0 {
+		current = 1
+	}
+	if fmt.Sprintf("%d", current) != expectedVersion {
+		return "", ErrConflict
 	}
 	f.writes = append(f.writes, "replace-owner")
 	clone := record.clone()
 	f.owner = &clone
-	return nil
+	f.ownerVersion = current + 1
+	return fmt.Sprintf("%d", f.ownerVersion), nil
+}
+
+func (f *fakeStore) DeleteOwner(_ context.Context, expectedVersion string) (bool, error) {
+	if f.owner == nil {
+		return false, nil
+	}
+	current := f.ownerVersion
+	if current <= 0 {
+		current = 1
+	}
+	if fmt.Sprintf("%d", current) != expectedVersion {
+		return false, nil
+	}
+	f.writes = append(f.writes, "delete-owner")
+	f.owner = nil
+	f.ownerVersion = 0
+	return true, nil
 }
 
 func (f *fakeStore) ListHouseholds(context.Context) ([]Household, error) {
@@ -71,19 +126,84 @@ func (f *fakeStore) ListContributors(_ context.Context, householdID string) ([]m
 	return result, nil
 }
 
-func (f *fakeStore) UpsertContributor(_ context.Context, householdID string, document map[string]any) error {
-	f.writes = append(f.writes, "upsert-contributor")
-	id, _ := document["id"].(string)
+func (f *fakeStore) contributorIndex(householdID, contributorID string) int {
 	docs := f.contributors[householdID]
-	for index, existing := range docs {
-		if existing["id"] == id {
-			docs[index] = cloneMap(document)
-			f.contributors[householdID] = docs
-			return nil
+	for index, doc := range docs {
+		if stringField(doc, "id") == contributorID {
+			return index
 		}
 	}
-	f.contributors[householdID] = append(docs, cloneMap(document))
-	return nil
+	return -1
+}
+
+func (f *fakeStore) GetContributorVersioned(
+	_ context.Context,
+	householdID string,
+	contributorID string,
+) (*StoredDocument, error) {
+	index := f.contributorIndex(householdID, contributorID)
+	if index < 0 {
+		return nil, nil
+	}
+	doc := cloneMap(f.contributors[householdID][index])
+	version := fakeCurrentVersion(f.contributorVersions, versionKey(householdID, contributorID))
+	return &StoredDocument{Document: doc, Version: version}, nil
+}
+
+func (f *fakeStore) CreateContributor(
+	_ context.Context,
+	householdID string,
+	document map[string]any,
+) (string, error) {
+	id := stringField(document, "id")
+	if f.contributorIndex(householdID, id) >= 0 {
+		return "", ErrConflict
+	}
+	f.writes = append(f.writes, "create-contributor")
+	f.contributors[householdID] = append(f.contributors[householdID], cloneMap(document))
+	key := versionKey(householdID, id)
+	f.contributorVersions[key] = 1
+	return "1", nil
+}
+
+func (f *fakeStore) ReplaceContributor(
+	_ context.Context,
+	householdID string,
+	document map[string]any,
+	expectedVersion string,
+) (string, error) {
+	id := stringField(document, "id")
+	index := f.contributorIndex(householdID, id)
+	if index < 0 {
+		return "", ErrConflict
+	}
+	key := versionKey(householdID, id)
+	if fakeCurrentVersion(f.contributorVersions, key) != expectedVersion {
+		return "", ErrConflict
+	}
+	f.writes = append(f.writes, "replace-contributor")
+	f.contributors[householdID][index] = cloneMap(document)
+	return fakeTouchVersion(f.contributorVersions, key), nil
+}
+
+func (f *fakeStore) DeleteContributor(
+	_ context.Context,
+	householdID string,
+	contributorID string,
+	expectedVersion string,
+) (bool, error) {
+	index := f.contributorIndex(householdID, contributorID)
+	if index < 0 {
+		return false, nil
+	}
+	key := versionKey(householdID, contributorID)
+	if fakeCurrentVersion(f.contributorVersions, key) != expectedVersion {
+		return false, nil
+	}
+	f.writes = append(f.writes, "delete-contributor")
+	docs := f.contributors[householdID]
+	f.contributors[householdID] = append(docs[:index], docs[index+1:]...)
+	return true, nil
 }
 
 func runOwner(t *testing.T, store Store, opts Options) (int, string, string) {
@@ -501,13 +621,421 @@ func TestRepairResetsClaimedRecordWithoutHouseholds(t *testing.T) {
 	}
 }
 
-func TestRepairRefusesStuckInitializing(t *testing.T) {
-	store := newFakeStore()
-	store.owner = &Record{ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1", Status: StatusInitializing}
-	code, _, logs := runOwner(t, store, Options{
-		Command: "repair", IdentityProvider: "aad", UserID: "owner-1", Yes: true,
+func TestRepairRejectsActiveUnknownAndReconcilesStaleInitialization(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) }
+	t.Run("active initialization is refused", func(t *testing.T) {
+		store := newFakeStore()
+		store.owner = &Record{
+			ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1",
+			Status: StatusInitializing, ClaimStartedAt: "2026-12-24T11:59:30Z",
+			ClaimMode: claimModeSetup,
+		}
+		code, _, logs := runOwner(t, store, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", Yes: true,
+		})
+		if code == 0 || len(store.writes) != 0 || !strings.Contains(logs, "appears active") {
+			t.Fatalf("code=%d writes=%v logs=%s", code, store.writes, logs)
+		}
 	})
-	if code == 0 || len(store.writes) != 0 || !strings.Contains(logs, "unsupported state") {
-		t.Fatalf("code=%d writes=%v logs=%s", code, store.writes, logs)
+
+	t.Run("unknown timestamp requires explicit replace", func(t *testing.T) {
+		store := newFakeStore()
+		store.owner = &Record{
+			ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1",
+			Status: StatusInitializing,
+		}
+		code, _, logs := runOwner(t, store, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", Yes: true,
+		})
+		if code == 0 || len(store.writes) != 0 || !strings.Contains(logs, "--replace") {
+			t.Fatalf("code=%d writes=%v logs=%s", code, store.writes, logs)
+		}
+		code, _, logs = runOwner(t, store, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", Yes: true, Replace: true,
+		})
+		if code != 0 || store.owner == nil || store.owner.Status != StatusPending {
+			t.Fatalf("code=%d writes=%v logs=%s owner=%+v", code, store.writes, logs, store.owner)
+		}
+	})
+
+	t.Run("stale setup before household resets pending", func(t *testing.T) {
+		store := newFakeStore()
+		store.owner = &Record{
+			ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1",
+			Status: StatusInitializing, ClaimMode: claimModeSetup,
+			ClaimStartedAt: "2026-12-24T11:50:00Z", UpdatedAt: "2026-12-24T11:50:00Z",
+		}
+		code, _, logs := runOwner(t, store, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", Yes: true, Now: now,
+		})
+		if code != 0 || store.owner == nil || store.owner.Status != StatusPending || store.owner.ClaimToken != "" {
+			t.Fatalf("code=%d writes=%v logs=%s owner=%+v", code, store.writes, logs, store.owner)
+		}
+		if strings.Contains(strings.Join(store.writes, ","), "create-contributor") {
+			t.Fatalf("unexpected contributor write: %v", store.writes)
+		}
+	})
+
+	t.Run("stale setup with founder membership finalizes claimed", func(t *testing.T) {
+		store := newFakeStore()
+		store.owner = &Record{
+			ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1",
+			Status: StatusInitializing, ClaimMode: claimModeSetup,
+			ClaimStartedAt: "2026-12-24T11:50:00Z", UpdatedAt: "2026-12-24T11:50:00Z",
+		}
+		store.households = []Household{{ID: "h1", Name: "Family"}}
+		store.contributors["h1"] = []map[string]any{{
+			"id": "c1", "householdId": "h1", "userId": "owner-1", "identityProvider": "aad", "role": "Owner",
+		}}
+		code, _, logs := runOwner(t, store, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", Yes: true, Now: now,
+		})
+		if code != 0 || store.owner == nil || store.owner.Status != StatusClaimed || store.owner.HouseholdID != "h1" || store.owner.ContributorID != "c1" {
+			t.Fatalf("code=%d writes=%v logs=%s owner=%+v", code, store.writes, logs, store.owner)
+		}
+		for _, write := range store.writes {
+			if write == "create-contributor" || write == "replace-contributor" {
+				t.Fatalf("unexpected contributor write: %v", store.writes)
+			}
+		}
+	})
+
+	t.Run("stale setup with household but missing contributor restores founder", func(t *testing.T) {
+		store := newFakeStore()
+		store.owner = &Record{
+			ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1",
+			Status: StatusInitializing, ClaimMode: claimModeSetup,
+			ClaimStartedAt: "2026-12-24T11:50:00Z", UpdatedAt: "2026-12-24T11:50:00Z",
+		}
+		store.households = []Household{{ID: "h1", Name: "Family"}}
+		code, out, logs := runOwner(t, store, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", Yes: true, Now: now,
+		})
+		if code != 0 {
+			t.Fatalf("code=%d out=%s logs=%s", code, out, logs)
+		}
+		if store.owner == nil || store.owner.Status != StatusClaimed || store.owner.HouseholdID != "h1" {
+			t.Fatalf("owner = %+v", store.owner)
+		}
+		docs := store.contributors["h1"]
+		if len(docs) != 1 || docs[0]["role"] != RoleOwner || docs[0]["userId"] != "owner-1" {
+			t.Fatalf("contributors = %+v", docs)
+		}
+	})
+
+	t.Run("dry-run interrupted recovery performs no writes", func(t *testing.T) {
+		store := newFakeStore()
+		store.owner = &Record{
+			ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1",
+			Status: StatusInitializing, ClaimMode: claimModeSetup,
+			ClaimStartedAt: "2026-12-24T11:50:00Z", UpdatedAt: "2026-12-24T11:50:00Z",
+		}
+		store.households = []Household{{ID: "h1", Name: "Family"}}
+		var out bytes.Buffer
+		logger := log.New(log.Options{Out: &bytes.Buffer{}, Data: &out, Format: log.FormatLocal})
+		logger.SetDryRun(true)
+		code := Run(context.Background(), Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1",
+			Store: store, Log: logger, Out: &out, Now: now,
+		})
+		if code != 0 || len(store.writes) != 0 || !strings.Contains(out.String(), "[dry-run]") {
+			t.Fatalf("code=%d writes=%v out=%s", code, store.writes, out.String())
+		}
+	})
+
+	t.Run("stale repair reservation resumes or finalizes", func(t *testing.T) {
+		store := newFakeStore()
+		store.owner = &Record{
+			ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1",
+			Status: StatusInitializing, ClaimMode: claimModeRepair,
+			HouseholdID: "h1", ClaimStartedAt: "2026-12-24T11:50:00Z", UpdatedAt: "2026-12-24T11:50:00Z",
+		}
+		store.households = []Household{{ID: "h1", Name: "Family"}}
+		store.contributors["h1"] = []map[string]any{}
+		code, out, logs := runOwner(t, store, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", HouseholdID: "h1", Yes: true, Now: now,
+		})
+		if code != 0 {
+			t.Fatalf("code=%d out=%s logs=%s", code, out, logs)
+		}
+		if store.owner == nil || store.owner.Status != StatusClaimed || len(store.contributors["h1"]) != 1 {
+			t.Fatalf("owner=%+v contributors=%+v", store.owner, store.contributors["h1"])
+		}
+		writesAfter := len(store.writes)
+		code, _, _ = runOwner(t, store, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", HouseholdID: "h1", Yes: true, Now: now,
+		})
+		if code != 0 || len(store.writes) != writesAfter {
+			t.Fatalf("repeat repair: code=%d writes=%v", code, store.writes)
+		}
+	})
+
+	t.Run("stale setup with conflicting active owner is refused", func(t *testing.T) {
+		store := newFakeStore()
+		store.owner = &Record{
+			ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1",
+			Status: StatusInitializing, ClaimMode: claimModeSetup,
+			ClaimStartedAt: "2026-12-24T11:50:00Z", UpdatedAt: "2026-12-24T11:50:00Z",
+		}
+		store.households = []Household{{ID: "h1", Name: "Family"}}
+		store.contributors["h1"] = []map[string]any{{
+			"id": "other", "householdId": "h1", "userId": "owner-2", "identityProvider": "aad", "role": "Owner",
+		}}
+		code, _, logs := runOwner(t, store, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", Yes: true, Now: now,
+		})
+		if code == 0 || len(store.writes) != 0 || !strings.Contains(logs, "different identity") {
+			t.Fatalf("code=%d writes=%v logs=%s", code, store.writes, logs)
+		}
+	})
+}
+
+type hookStore struct {
+	*fakeStore
+	beforeCreateOwner      func()
+	afterCreateOwner       func()
+	beforeReplaceOwner     func()
+	afterCreateContributor func()
+	beforeGetContributor   func()
+	failReplaceOwnerCall   int
+	replaceOwnerCallCount  int
+}
+
+func (h *hookStore) CreateOwner(ctx context.Context, record Record) (string, error) {
+	if h.beforeCreateOwner != nil {
+		hook := h.beforeCreateOwner
+		h.beforeCreateOwner = nil
+		hook()
+	}
+	version, err := h.fakeStore.CreateOwner(ctx, record)
+	if err == nil && h.afterCreateOwner != nil {
+		hook := h.afterCreateOwner
+		h.afterCreateOwner = nil
+		hook()
+	}
+	return version, err
+}
+
+func (h *hookStore) ReplaceOwner(ctx context.Context, record Record, expectedVersion string) (string, error) {
+	h.replaceOwnerCallCount++
+	if h.beforeReplaceOwner != nil {
+		hook := h.beforeReplaceOwner
+		h.beforeReplaceOwner = nil
+		hook()
+	}
+	if h.failReplaceOwnerCall > 0 && h.replaceOwnerCallCount == h.failReplaceOwnerCall {
+		return "", ErrConflict
+	}
+	return h.fakeStore.ReplaceOwner(ctx, record, expectedVersion)
+}
+
+func (h *hookStore) CreateContributor(
+	ctx context.Context,
+	householdID string,
+	document map[string]any,
+) (string, error) {
+	version, err := h.fakeStore.CreateContributor(ctx, householdID, document)
+	if err == nil && h.afterCreateContributor != nil {
+		hook := h.afterCreateContributor
+		h.afterCreateContributor = nil
+		hook()
+	}
+	return version, err
+}
+
+func (h *hookStore) GetContributorVersioned(ctx context.Context, householdID, contributorID string) (*StoredDocument, error) {
+	result, err := h.fakeStore.GetContributorVersioned(ctx, householdID, contributorID)
+	if h.beforeGetContributor != nil {
+		hook := h.beforeGetContributor
+		h.beforeGetContributor = nil
+		hook()
+	}
+	return result, err
+}
+
+func TestConcurrentDifferentIdentityRepairsGrantOnlyWinner(t *testing.T) {
+	store := newFakeStore()
+	store.households = []Household{{ID: "h1", Name: "Family"}}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	hooked := &hookStore{
+		fakeStore: store,
+		beforeCreateOwner: func() {
+			close(entered)
+			<-release
+		},
+	}
+	type outcome struct {
+		code int
+		logs string
+	}
+	winner := make(chan outcome, 1)
+	go func() {
+		code, _, logs := runOwner(t, hooked, Options{
+			Command: "repair", IdentityProvider: "aad", UserID: "owner-1", HouseholdID: "h1", Yes: true,
+		})
+		winner <- outcome{code: code, logs: logs}
+	}()
+	<-entered
+
+	code, _, logs := runOwner(t, store, Options{
+		Command: "repair", IdentityProvider: "aad", UserID: "owner-2", HouseholdID: "h1", Yes: true,
+	})
+	if code != 0 {
+		t.Fatalf("winner failed: code=%d logs=%s", code, logs)
+	}
+	close(release)
+	losing := <-winner
+	if losing.code == 0 || !strings.Contains(losing.logs, "concurrently") {
+		t.Fatalf("loser should conflict: code=%d logs=%s", losing.code, losing.logs)
+	}
+	if store.owner == nil || store.owner.UserID != "owner-2" || store.owner.Status != StatusClaimed {
+		t.Fatalf("owner = %+v", store.owner)
+	}
+	contributors := store.contributors["h1"]
+	if len(contributors) != 1 || contributors[0]["userId"] != "owner-2" || contributors[0]["role"] != RoleOwner {
+		t.Fatalf("contributors = %+v", contributors)
+	}
+}
+
+func TestPendingIdentityReplacementRacingRepairReservationFailsClosed(t *testing.T) {
+	store := newFakeStore()
+	store.owner = &Record{
+		ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1", Status: StatusPending,
+	}
+	store.households = []Household{{ID: "h1", Name: "Family"}}
+	hooked := &hookStore{
+		fakeStore: store,
+		beforeReplaceOwner: func() {
+			current, _ := store.GetOwnerVersioned(context.Background())
+			changed := current.Record.clone()
+			changed.UserID = "replacement-owner"
+			_, _ = store.ReplaceOwner(context.Background(), changed, current.Version)
+		},
+	}
+	code, _, logs := runOwner(t, hooked, Options{
+		Command: "repair", IdentityProvider: "aad", UserID: "owner-1", HouseholdID: "h1", Yes: true,
+	})
+	if code == 0 || !strings.Contains(logs, "concurrently") {
+		t.Fatalf("code=%d logs=%s", code, logs)
+	}
+	if store.owner == nil || store.owner.UserID != "replacement-owner" || store.owner.Status != StatusPending {
+		t.Fatalf("owner = %+v", store.owner)
+	}
+	if len(store.contributors["h1"]) != 0 {
+		t.Fatalf("losing repair wrote contributors: %+v", store.contributors["h1"])
+	}
+}
+
+func TestContributorConcurrentEditConflictsAndCancelsReservation(t *testing.T) {
+	store := newFakeStore()
+	store.owner = &Record{
+		ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1", Status: StatusPending,
+	}
+	store.households = []Household{{ID: "h1", Name: "Family"}}
+	store.contributors["h1"] = []map[string]any{{
+		"id": "c1", "householdId": "h1", "userId": "owner-1", "identityProvider": "aad",
+		"name": "Owner", "role": "Full Contributor", "displayAlias": map[string]any{"c1": "Old"},
+	}}
+	store.contributorVersions[versionKey("h1", "c1")] = 1
+	hooked := &hookStore{
+		fakeStore: store,
+		beforeGetContributor: func() {
+			current, _ := store.GetContributorVersioned(context.Background(), "h1", "c1")
+			changed := cloneMap(current.Document)
+			changed["displayAlias"] = map[string]any{"c1": "Concurrent"}
+			_, _ = store.ReplaceContributor(context.Background(), "h1", changed, current.Version)
+		},
+	}
+	code, _, logs := runOwner(t, hooked, Options{
+		Command: "repair", IdentityProvider: "aad", UserID: "owner-1", HouseholdID: "h1", Yes: true,
+	})
+	if code == 0 || !strings.Contains(logs, "concurrently") {
+		t.Fatalf("code=%d logs=%s", code, logs)
+	}
+	if store.owner == nil || store.owner.Status != StatusPending {
+		t.Fatalf("reservation was not restored: %+v", store.owner)
+	}
+	docs := store.contributors["h1"]
+	if len(docs) != 1 || docs[0]["role"] != "Full Contributor" {
+		t.Fatalf("contributors = %+v", docs)
+	}
+	if docs[0]["displayAlias"].(map[string]any)["c1"] != "Concurrent" {
+		t.Fatalf("concurrent edit was overwritten: %+v", docs[0])
+	}
+}
+
+func TestConcurrentOwnerMembershipAfterWriteCompensatesLosingRepair(t *testing.T) {
+	store := newFakeStore()
+	store.households = []Household{{ID: "h1", Name: "Family"}}
+	hooked := &hookStore{
+		fakeStore: store,
+		afterCreateContributor: func() {
+			_, _ = store.CreateContributor(context.Background(), "h1", map[string]any{
+				"id": "concurrent-owner", "householdId": "h1", "userId": "owner-2",
+				"identityProvider": "aad", "role": "Owner", "status": "active",
+			})
+		},
+	}
+	code, _, logs := runOwner(t, hooked, Options{
+		Command: "repair", IdentityProvider: "aad", UserID: "owner-1", HouseholdID: "h1", Yes: true,
+	})
+	if code == 0 || !strings.Contains(logs, "changed concurrently") {
+		t.Fatalf("code=%d logs=%s", code, logs)
+	}
+	if store.owner != nil {
+		t.Fatalf("reservation was not removed: %+v", store.owner)
+	}
+	docs := store.contributors["h1"]
+	if len(docs) != 1 || docs[0]["userId"] != "owner-2" {
+		t.Fatalf("losing Owner membership was not compensated: %+v", docs)
+	}
+}
+
+func TestFinalizeConflictCompensatesCreatedContributorAndReservation(t *testing.T) {
+	store := newFakeStore()
+	store.households = []Household{{ID: "h1", Name: "Family"}}
+	hooked := &hookStore{fakeStore: store, failReplaceOwnerCall: 1}
+	code, _, logs := runOwner(t, hooked, Options{
+		Command: "repair", IdentityProvider: "aad", UserID: "owner-1", HouseholdID: "h1", Yes: true,
+	})
+	if code == 0 || !strings.Contains(logs, "no membership changes were kept") {
+		t.Fatalf("code=%d logs=%s", code, logs)
+	}
+	if store.owner != nil {
+		t.Fatalf("owner reservation was not removed: %+v", store.owner)
+	}
+	if len(store.contributors["h1"]) != 0 {
+		t.Fatalf("contributor was not compensated: %+v", store.contributors["h1"])
+	}
+}
+
+func TestFinalizeConflictRestoresUpdatedContributorAndPreviousRecord(t *testing.T) {
+	store := newFakeStore()
+	store.owner = &Record{
+		ID: OwnerDocumentID, IdentityProvider: "aad", UserID: "owner-1", Status: StatusPending,
+	}
+	store.households = []Household{{ID: "h1", Name: "Family"}}
+	store.contributors["h1"] = []map[string]any{{
+		"id": "c1", "householdId": "h1", "userId": "owner-1", "identityProvider": "aad",
+		"name": "Owner", "role": "Full Contributor", "displayAlias": map[string]any{"c1": "Nana"},
+	}}
+	store.contributorVersions[versionKey("h1", "c1")] = 1
+	hooked := &hookStore{fakeStore: store, failReplaceOwnerCall: 2}
+	code, _, logs := runOwner(t, hooked, Options{
+		Command: "repair", IdentityProvider: "aad", UserID: "owner-1", HouseholdID: "h1", Yes: true,
+	})
+	if code == 0 || !strings.Contains(logs, "no membership changes were kept") {
+		t.Fatalf("code=%d logs=%s", code, logs)
+	}
+	if store.owner == nil || store.owner.Status != StatusPending {
+		t.Fatalf("previous owner record was not restored: %+v", store.owner)
+	}
+	docs := store.contributors["h1"]
+	if len(docs) != 1 || docs[0]["role"] != "Full Contributor" {
+		t.Fatalf("contributor role was not restored: %+v", docs)
+	}
+	if docs[0]["displayAlias"].(map[string]any)["c1"] != "Nana" {
+		t.Fatalf("contributor fields were not preserved: %+v", docs[0])
 	}
 }

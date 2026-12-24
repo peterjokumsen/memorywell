@@ -61,9 +61,27 @@ initial-owner bootstrap.
     fields, or creating a deterministic UUIDv5 contributor).
   - It never overwrites another active Owner, never moves a claimed owner to a
     different household, and leaves unrelated memberships/data untouched.
+  - Mutations use versioned Cosmos CAS reservations (`claimToken` /
+    `claimStartedAt` / ETag), conditional contributor writes and compensating
+    rollback. Concurrent repair attempts, pending-identity replacement and
+    membership edits fail closed: the losing/cancelled path restores or removes
+    its contributor write and never leaves an extra Owner membership.
   - Replacing a pending identity or reconciling a claimed record that has no
-    household requires `--replace` plus `--yes`; stuck `initializing` records
-    are refused and require explicit inspection/manual recovery.
+    household requires `--replace` plus `--yes`.
+  - Interrupted or stale `initializing` records are reconciled with the
+    guarded repair path: `--stale-after <duration>` controls the minimum age
+    (default `2m`) before an initialization may be treated as interrupted.
+    Recent/active initialization is refused; a record with no valid timestamp
+    requires explicit `--replace --yes`. Reconciliation is dry-run capable,
+    confirms with `--yes`, fences the record with a fresh operation token,
+    inspects actual households/contributors, and either finalizes a matching
+    owner, restores a missing founder/membership for the recorded identity,
+    resets setup back to `pending` when no household was created, or refuses
+    conflicting active Owners without touching their data. Conflicting writes
+    are compensated; retries are idempotent.
+  - `owner status` reports initialization mode, start time and active/stale
+    state so operators can distinguish an active operation from a recoverable
+    interruption before running repair.
 - Owner commands use the same derived Cosmos endpoint/database as `seed`
   (`COSMOS_*` configuration and `DefaultAzureCredential`). They never print
   tokens or secret material.
@@ -80,7 +98,14 @@ Safe existing-instance recovery:
    `owner repair ... --household <id> --dry-run`, then apply with `--yes`.
 4. Pending bootstrap with the wrong identity and no households: preview then
    apply `owner repair --identity-provider ... --user-id ... --replace --yes`.
-5. Sign in as the configured identity, check `GET /api/session` reports
+5. Interrupted initialization (`status` shows `initializing`): confirm the
+   original provisioner is no longer running and wait past `--stale-after`
+   (default 2m), then preview and run `owner repair --identity-provider ...
+--user-id ... [--household <id>] --yes`. If the timestamp is missing or
+   invalid, pass `--replace --yes` after confirming interruption. A conflict
+   error restores/removes this attempt's writes; re-run `owner status` and
+   retry.
+6. Sign in as the configured identity, check `GET /api/session` reports
    `ready` with the expected household role, and verify actual household
    administration with owner-approved live verification.
 

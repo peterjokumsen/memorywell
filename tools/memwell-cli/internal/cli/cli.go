@@ -566,6 +566,7 @@ func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.BoolVar(yes, nonInteractiveFlag, false, skipConfirmationUsage)
 	var provider, userID, householdID *string
 	var replace, jsonOut *bool
+	var staleAfter *time.Duration
 	switch subcommand {
 	case "bootstrap":
 		provider = fs.String("identity-provider", "", "identity provider (e.g. aad, github)")
@@ -577,6 +578,7 @@ func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
 		userID = fs.String("user-id", "", "verified SWA userId")
 		householdID = fs.String("household", "", "explicit household id for membership repair")
 		replace = fs.Bool("replace", false, "explicitly replace an unconsumed/claimed identity configuration")
+		staleAfter = fs.Duration("stale-after", 0, "minimum age before an interrupted initialization may be reconciled (default 2m)")
 	default:
 		rc.Logger.Error("Unknown owner command: " + subcommand + " (expected bootstrap, status or repair)")
 		return 2
@@ -631,6 +633,9 @@ func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
 	}
 	if jsonOut != nil {
 		opts.JSON = *jsonOut
+	}
+	if staleAfter != nil {
+		opts.StaleAfter = *staleAfter
 	}
 	return owner.Run(ctx, opts)
 }
