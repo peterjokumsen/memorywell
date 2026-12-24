@@ -22,13 +22,34 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "backends-core", "target": "build" },
-        { "project": "backends-core", "target": "lint" },
-        { "project": "backends-core-tests", "target": "test:coverage" },
-        { "project": "backends-bff", "target": "build" },
-        { "project": "backends-bff-tests", "target": "test:coverage" },
-        { "project": "backends-workers", "target": "build" },
-        { "project": "backends-workers-tests", "target": "test:coverage" }
+        {
+          "project": "backends-core",
+          "target": "build"
+        },
+        {
+          "project": "backends-core",
+          "target": "lint"
+        },
+        {
+          "project": "backends-core-tests",
+          "target": "test:coverage"
+        },
+        {
+          "project": "backends-bff",
+          "target": "build"
+        },
+        {
+          "project": "backends-bff-tests",
+          "target": "test:coverage"
+        },
+        {
+          "project": "backends-workers",
+          "target": "build"
+        },
+        {
+          "project": "backends-workers-tests",
+          "target": "test:coverage"
+        }
       ]
     },
     {
@@ -89,9 +110,9 @@
     },
     {
       "id": "web-dashboard-leaf-change",
-      "description": "A dashboard source change selects only the dashboard project; E2E and build prerequisite tasks are distinct from affected projects.",
+      "description": "Disposable #392 failure probe: dashboard leaf must not require web-shell.",
       "files": ["apps/web-dashboard/src/main.ts"],
-      "requiredProjects": ["web-dashboard"],
+      "requiredProjects": ["web-dashboard", "web-shell"],
       "forbiddenProjects": [
         "backends-bff",
         "backends-workers",
@@ -101,9 +122,18 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "web-dashboard", "target": "build" },
-        { "project": "web-dashboard", "target": "test:coverage" },
-        { "project": "web-dashboard", "target": "e2e" }
+        {
+          "project": "web-dashboard",
+          "target": "build"
+        },
+        {
+          "project": "web-dashboard",
+          "target": "test:coverage"
+        },
+        {
+          "project": "web-dashboard",
+          "target": "e2e"
+        }
       ]
     },
     {
@@ -121,10 +151,22 @@
         "memwell-cli"
       ],
       "requiredTasks": [
-        { "project": "infra", "target": "build" },
-        { "project": "infra", "target": "lint" },
-        { "project": "infra", "target": "format:check" },
-        { "project": "memwell-cli", "target": "build" }
+        {
+          "project": "infra",
+          "target": "build"
+        },
+        {
+          "project": "infra",
+          "target": "lint"
+        },
+        {
+          "project": "infra",
+          "target": "format:check"
+        },
+        {
+          "project": "memwell-cli",
+          "target": "build"
+        }
       ]
     },
     {
@@ -141,9 +183,18 @@
         "ci-cli"
       ],
       "requiredTasks": [
-        { "project": "memwell-cli", "target": "build" },
-        { "project": "memwell-cli", "target": "test:coverage" },
-        { "project": "infra", "target": "build" }
+        {
+          "project": "memwell-cli",
+          "target": "build"
+        },
+        {
+          "project": "memwell-cli",
+          "target": "test:coverage"
+        },
+        {
+          "project": "infra",
+          "target": "build"
+        }
       ]
     },
     {
@@ -168,9 +219,18 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "@memorywell/web-plugin", "target": "test:coverage" },
-        { "project": "web-dashboard", "target": "build" },
-        { "project": "web-dashboard", "target": "test:coverage" }
+        {
+          "project": "@memorywell/web-plugin",
+          "target": "test:coverage"
+        },
+        {
+          "project": "web-dashboard",
+          "target": "build"
+        },
+        {
+          "project": "web-dashboard",
+          "target": "test:coverage"
+        }
       ]
     },
     {
@@ -188,10 +248,22 @@
         "ci-cli"
       ],
       "requiredTasks": [
-        { "project": "@memorywell/nx-bicep", "target": "test:coverage" },
-        { "project": "infra", "target": "build" },
-        { "project": "infra", "target": "lint" },
-        { "project": "infra", "target": "format:check" }
+        {
+          "project": "@memorywell/nx-bicep",
+          "target": "test:coverage"
+        },
+        {
+          "project": "infra",
+          "target": "build"
+        },
+        {
+          "project": "infra",
+          "target": "lint"
+        },
+        {
+          "project": "infra",
+          "target": "format:check"
+        }
       ]
     },
     {
@@ -216,9 +288,18 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "web-dashboard", "target": "build" },
-        { "project": "ts-lib-api-client", "target": "test:coverage" },
-        { "project": "@memorywell/web-plugin", "target": "test:coverage" }
+        {
+          "project": "web-dashboard",
+          "target": "build"
+        },
+        {
+          "project": "ts-lib-api-client",
+          "target": "test:coverage"
+        },
+        {
+          "project": "@memorywell/web-plugin",
+          "target": "test:coverage"
+        }
       ]
     },
     {
@@ -235,9 +316,18 @@
       ],
       "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "ci-cli", "infra"],
       "requiredTasks": [
-        { "project": "backends-core", "target": "build" },
-        { "project": "backends-bff-tests", "target": "test:coverage" },
-        { "project": "backends-workers-tests", "target": "test:coverage" }
+        {
+          "project": "backends-core",
+          "target": "build"
+        },
+        {
+          "project": "backends-bff-tests",
+          "target": "test:coverage"
+        },
+        {
+          "project": "backends-workers-tests",
+          "target": "test:coverage"
+        }
       ]
     },
     {
