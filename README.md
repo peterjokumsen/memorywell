@@ -39,11 +39,6 @@ latest nightly visual regression report and recent pull request reports.
 the web build and lint, Bicep validation/formatting, shell checks, and
 documentation duplication checks.
 
-`.github/workflows/nightly-e2e.yml` runs the full Web and BFF E2E suites with
-screenshot capture, comparison and report publication. It runs on its nightly
-schedule and manual dispatch, and on main pushes only when Nx reports the
-screenshot-report project as affected.
-
 `.github/workflows/release.yml` automates semantic versioning and GitHub releases
 with Nx Release on push to `main` (and via manual dispatch); see
 [`docs/RELEASE.md`](docs/RELEASE.md).
