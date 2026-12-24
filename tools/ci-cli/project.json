@@ -35,6 +35,14 @@
         "command": "python3 -c \"import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8')) for p in pathlib.Path('tools/ci-cli').rglob('*.py')]\""
       },
       "inputs": ["default", "pythonShared"]
+    },
+    "test-affected": {
+      "cache": false,
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "./tools/shims/ci test-affected"
+      },
+      "inputs": ["default", "pythonShared"]
     }
   }
 }

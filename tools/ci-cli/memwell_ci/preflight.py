@@ -90,7 +90,7 @@ def _node_tags(node: dict[str, Any]) -> set[str]:
     return {str(tag) for tag in tags} if isinstance(tags, list) else set()
 
 
-def _task_entries(tasks_root: Any) -> list[dict[str, Any]]:
+def task_entries(tasks_root: Any) -> list[dict[str, Any]]:
     if not isinstance(tasks_root, dict):
         return []
     tasks = tasks_root.get("tasks")
@@ -101,7 +101,7 @@ def _task_entries(tasks_root: Any) -> list[dict[str, Any]]:
     return []
 
 
-def _task_target(task: dict[str, Any]) -> tuple[str, str]:
+def task_identity(task: dict[str, Any]) -> tuple[str, str]:
     target = task.get("target") if isinstance(task.get("target"), dict) else {}
     project = str(target.get("project") or "")
     target_name = str(target.get("target") or "")
@@ -133,7 +133,7 @@ class _TaskSummary:
             self.needs_python_coverage = True
 
 
-def _extract_graph(
+def extract_graph(
     payload: Any,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
     if not isinstance(payload, dict):
@@ -143,7 +143,7 @@ def _extract_graph(
     nodes = graph.get("nodes") if isinstance(graph, dict) else None
     if not isinstance(tasks_root, dict) or not isinstance(nodes, dict):
         return None
-    return _task_entries(tasks_root), nodes
+    return task_entries(tasks_root), nodes
 
 
 def _summarize_tasks(
@@ -153,7 +153,7 @@ def _summarize_tasks(
 ) -> _TaskSummary | None:
     summary = _TaskSummary()
     for task in tasks:
-        project, target_name = _task_target(task)
+        project, target_name = task_identity(task)
         if not project or not target_name:
             return None
         tags = node_tags.setdefault(project, set())
@@ -169,7 +169,7 @@ def summarize_task_graph(
     mode: str,
     platform: str = "",
 ) -> PlanOutcome:
-    extracted = _extract_graph(payload)
+    extracted = extract_graph(payload)
     if extracted is None:
         return _conservative_outcome(
             mode, "invalid-graph", "Nx graph payload is missing tasks or graph nodes."
