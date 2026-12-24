@@ -81,6 +81,17 @@
       "{workspaceRoot}/.github/toolchains/coverage-version",
       "{workspaceRoot}/.github/toolchains/pre-commit-version"
     ],
+    "screenshotReport": [
+      "{workspaceRoot}/tools/memwell-cli/internal/screenshotreport/**/*",
+      "{workspaceRoot}/tools/memwell-cli/internal/visualdiff/*.go",
+      "{workspaceRoot}/tools/memwell-cli/internal/cli/cli.go",
+      "{workspaceRoot}/tools/memwell-cli/cmd/memwell/main.go",
+      "{workspaceRoot}/tools/memwell-cli/go.mod",
+      "{workspaceRoot}/tools/memwell-cli/go.sum",
+      "{workspaceRoot}/.github/actions/publish-screenshot-report/action.yml",
+      "{workspaceRoot}/.github/actions/write-screenshot-provenance/action.yml",
+      "{workspaceRoot}/.github/actions/download-screenshot-baseline/action.yml"
+    ],
     "default": [
       "{projectRoot}/**/*",
       "!{projectRoot}/**/bin/**/*",

@@ -1,9 +1,13 @@
-name: Nightly E2E
+name: nightly-e2e
 
-# Nightly (and manually dispatched) full Web and BFF E2E ownership.
-# Runs all web apps with screenshot capture/comparison/publication and the
-# complete BFF/.NET E2E suite in parallel, regardless of affected scope.
+# Nightly, manually dispatched and gated main-push full Web and BFF E2E
+# ownership. Scheduled and manual runs always execute the full flow; main
+# pushes run it only when Nx verifies screenshot-report is affected over the
+# exact pushed commit range. Web screenshots are captured, compared and
+# published while the complete BFF/.NET E2E suite runs in parallel.
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
@@ -38,9 +42,53 @@ defaults:
     shell: bash
 
 jobs:
+  gate:
+    name: Check screenshot-report affected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      eligible: ${{ steps.gate.outputs.eligible }}
+      reason: ${{ steps.gate.outputs.reason }}
+    env:
+      NX_NO_CLOUD: 'true'
+      NX_CLOUD_ENABLED: 'false'
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
+
+      - name: Set up native gate toolchain
+        if: ${{ github.event_name == 'push' }}
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          node: 'true'
+          install-node-deps: 'true'
+
+      - name: Resolve nightly E2E eligibility
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+          AFTER_SHA: ${{ github.event.after || github.sha }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci nightly-gate \
+            --event-name "$EVENT_NAME" \
+            --ref "$EVENT_REF" \
+            --base-sha "$BEFORE_SHA" \
+            --head-sha "$AFTER_SHA" \
+            --github-output "$GITHUB_OUTPUT" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
   web-screenshots:
     name: Web E2E and screenshots
     runs-on: ubuntu-24.04
+    needs: gate
+    if: ${{ needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -210,6 +258,8 @@ jobs:
   bff-e2e:
     name: E2E (BFF, full)
     runs-on: ubuntu-24.04
+    needs: gate
+    if: ${{ needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' }}
     timeout-minutes: 25
     permissions:
       contents: read
@@ -312,8 +362,8 @@ jobs:
     name: Publish screenshot report
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: web-screenshots
-    if: ${{ !cancelled() }}
+    needs: [gate, web-screenshots]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' }}
     continue-on-error: true
     permissions:
       contents: read

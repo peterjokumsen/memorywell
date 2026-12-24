@@ -98,6 +98,7 @@
         "backends-core",
         "web-shell",
         "web-timeline",
+        "screenshot-report",
         "infra"
       ],
       "requiredTasks": [
@@ -105,6 +106,88 @@
         { "project": "web-dashboard", "target": "test:coverage" },
         { "project": "web-dashboard", "target": "e2e" }
       ]
+    },
+    {
+      "id": "screenshot-report-source-selects-report-only",
+      "description": "A report app source change selects screenshot-report with its build and coverage tasks without selecting unrelated hosts or tooling.",
+      "files": ["apps/screenshot-report/src/app/comparison-viewer.component.html"],
+      "requiredProjects": ["screenshot-report"],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-core",
+        "backends-workers",
+        "web-shell",
+        "web-dashboard",
+        "memwell-cli",
+        "ci-cli",
+        "infra"
+      ],
+      "requiredTasks": [
+        { "project": "screenshot-report", "target": "build" },
+        { "project": "screenshot-report", "target": "test:coverage" }
+      ]
+    },
+    {
+      "id": "shared-screenshot-theme-selects-report",
+      "description": "A shared theme asset change selects the screenshot report and its owner tooling without selecting unrelated apps.",
+      "files": ["tools/memwell-cli/internal/screenshotreport/assets/report-theme.css"],
+      "requiredProjects": ["memwell-cli", "screenshot-report"],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-core",
+        "backends-workers",
+        "web-shell",
+        "web-dashboard",
+        "ci-cli"
+      ],
+      "requiredTasks": [
+        { "project": "memwell-cli", "target": "build" },
+        { "project": "screenshot-report", "target": "build" }
+      ]
+    },
+    {
+      "id": "screenshot-report-generator-selects-report",
+      "description": "A screenshot report generator change selects the report and CLI tooling for rebuild verification.",
+      "files": ["tools/memwell-cli/internal/screenshotreport/report.go"],
+      "requiredProjects": ["memwell-cli", "screenshot-report"],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-core",
+        "backends-workers",
+        "web-shell",
+        "web-dashboard",
+        "ci-cli"
+      ],
+      "requiredTasks": [
+        { "project": "memwell-cli", "target": "build" },
+        { "project": "screenshot-report", "target": "build" }
+      ]
+    },
+    {
+      "id": "screenshot-report-publication-action-selects-report",
+      "description": "A report-specific publication action change selects screenshot-report without selecting unrelated projects.",
+      "files": [".github/actions/publish-screenshot-report/action.yml"],
+      "requiredProjects": ["screenshot-report"],
+      "forbiddenProjects": [
+        "backends-bff",
+        "backends-core",
+        "backends-workers",
+        "web-shell",
+        "web-dashboard",
+        "memwell-cli",
+        "ci-cli",
+        "infra"
+      ],
+      "requiredTasks": [
+        { "project": "screenshot-report", "target": "build" },
+        { "project": "screenshot-report", "target": "test:coverage" }
+      ]
+    },
+    {
+      "id": "unrelated-readme-change-selects-no-projects",
+      "description": "A README-only change must not select screenshot-report or any other heavy project.",
+      "files": ["README.md"],
+      "expectNoProjects": true
     },
     {
       "id": "bicep-module-selects-inferred-infra",

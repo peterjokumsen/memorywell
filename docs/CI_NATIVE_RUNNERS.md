@@ -180,7 +180,18 @@ prefixes, changed-path matching or arbitrary web project presence:
 - PRs and stacked PRs compute E2E applicability/execution from the incremental
   scope and run only applicable affected suites; cumulative scope still drives
   coverage and Sonar. Merge-group and non-main dispatch keep conservative
-  planning. Full E2E ownership belongs to `nightly-e2e.yml`.
+  planning. Full E2E ownership belongs to `nightly-e2e.yml`. That workflow
+  also triggers on `main` pushes behind a lightweight read-only, no-cloud
+  `gate` job (`ci nightly-gate`, full-history checkout and pinned Node/pnpm
+  setup only for push events). A push qualifies only when Nx selects
+  `screenshot-report` as affected over the exact `before` → `after` range;
+  verified unaffected pushes skip `web-screenshots`, `bff-e2e` and
+  `screenshot-report` (including Pages deployment) before runner setup.
+  Scheduled and authorized manual-dispatch runs bypass scope selection and
+  always run the full suites; invalid ranges, graph failures and malformed
+  output fail closed with summary evidence. Existing workflow/Pages
+  concurrency, baseline ordering and publication/no-capture behavior remain
+  unchanged.
 - An explicitly verified no-task result skips the entire corresponding E2E job
   before checkout, toolchain, browser, Functions or CLI setup. Unknown,
   missing, malformed or conservative planning output fails closed or runs the
