@@ -174,7 +174,12 @@ main-scoped `nx-cache-<runner.os>-` prefix. The cache holds only Nx's
 content-addressed task entries (validated against task inputs/outputs hashes),
 never credentials, `.nx/workspace-data`, `node_modules` or coverage/report
 artifacts; GitHub's 10 GB repository cache LRU bounds retention, misses execute
-normally, and `fresh-validation` skips restore/save plus `--skip-nx-cache`.
+normally, and `fresh-validation` skips restore/save plus `--skip-nx-cache`, and
+`NX_PARALLEL` (workflow_dispatch input `nx-parallel` or `vars.NX_PARALLEL`,
+default 4 selected from the calibrated local cold-run series (see `CI_BENCHMARKS.md`)) overrides Nx parallelism across
+`ci nx-validate` and `.github/actions/nx-affected` after positive-integer
+validation. Local benchmark harness:
+`./tools/shims/ci benchmark-parallel` (see [`CI_BENCHMARKS.md`](CI_BENCHMARKS.md)).
 The legacy standalone Bicep compile/format steps and the `actions/cache`
 `build/bicep` cache were removed after equivalent validation and cache behavior
 was verified; `bicep-format` stays skipped in the CI pre-commit step because

@@ -135,11 +135,16 @@ runs:
       run: |
         set -euo pipefail
         read -r -a target_args <<<"$TARGETS"
+        parallel="${NX_PARALLEL:-4}"
+        if ! [[ "$parallel" =~ ^[1-9][0-9]?$ ]]; then
+          echo "::error::Invalid NX_PARALLEL value '${parallel}'; expected a positive integer." >&2
+          exit 1
+        fi
         args=(pnpm exec nx)
         if [[ "$SCOPE_MODE" == "full" ]]; then
-          args+=(run-many -t "${target_args[@]}" --projects="tag:platform:${PLATFORM}" --parallel=3)
+          args+=(run-many -t "${target_args[@]}" --projects="tag:platform:${PLATFORM}" --parallel="$parallel")
         else
-          args+=(affected -t "${target_args[@]}" --base="$SCOPE_BASE" --head="$SCOPE_HEAD" --exclude="*,!tag:platform:${PLATFORM}" --parallel=3)
+          args+=(affected -t "${target_args[@]}" --base="$SCOPE_BASE" --head="$SCOPE_HEAD" --exclude="*,!tag:platform:${PLATFORM}" --parallel="$parallel")
         fi
         if [[ -n "$CONFIGURATION" ]]; then
           args+=(--configuration="$CONFIGURATION")

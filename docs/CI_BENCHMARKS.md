@@ -29,6 +29,109 @@ setup; better cache reuse potentially 1–4 min; skipping unnecessary setup
 20–60 s on eligible no-op jobs; NuGet cache ~3–8 s/restore. These overlap and
 must not be summed.
 
+### Issue #407 baseline and parallelism benchmarks
+
+Historical baseline: PR #390 run `51550465781` unified validation took 208 s
+wall time with 50 successful tasks, 0/50 Nx cache hits, ~50.6 s Nx critical
+path and parallelism fixed at 3. Nx Cloud reported the organization disabled
+for exceeding the free plan, Ultracache HTTP 401 and remote artifact storage
+failure. This run predates merged #392 preflight/planning work, so later runs
+are not a same-candidate A/B unless explicitly noted.
+
+Reproducible local harness (`tools/ci-cli/memwell_ci/parallel_benchmark.py`,
+not part of affected/default task sets):
+
+```sh
+./tools/shims/ci benchmark-parallel \
+  --mode full \
+  --targets lint,build,format:check,test:coverage \
+  --parallels 3,4,6 \
+  --temperatures cold,warm \
+  --cpus 0-3 \
+  --report-root ci-reports/parallel-benchmark \
+  --output ci-reports/parallel-benchmark.json
+# or focused Nx target (default target definition runs lint):
+pnpm exec nx run ci-cli:benchmark-parallel
+```
+
+The harness records wall time, Nx duration, task/failed counts, local/remote
+cache hits, misses, non-cacheable tasks, hit rate, expected critical path with
+basis, task timeline peak concurrency, CPU affinity/CPU count, total memory and
+observed maximum child RSS. `cold` uses `--skip-nx-cache` and `warm` reuses the
+benchmark cache directory after one excluded warm-up case; missing metadata is
+reported `unavailable`, never fabricated. `NX_PARALLEL` is configurable through
+repository variable `vars.NX_PARALLEL` and workflow_dispatch input
+`nx-parallel` on `ci.yml`, `nightly-e2e.yml` and `release.yml`; `.github/actions/nx-affected`
+validates positive integer values before invoking Nx.
+
+Measured results from local pinned runs and live GitHub-hosted dispatch runs
+are recorded below once verified (see #407 for run IDs, comparable candidates,
+blockers and any unmeasured claims).
+
+### Local pinned benchmark (2026-12-24, pre-live, `lint` full target)
+
+Environment: 16 logical CPUs, 4 CPUs pinned (`0-3` via `sched_setaffinity`),
+30,991 MiB total memory, Nx 24.1.1, Node 22.23.4/pnpm 12.21.0, mode `full`,
+targets `lint` (29 tasks). Peak child RSS from `RUSAGE_CHILDREN` was
+~608–611 MiB across cases; this is an observed maximum child value, not an
+isolated per-case measurement. Cold = `--skip-nx-cache`; warm = reused Nx cache
+after one excluded warm-up case. Runs were sequential (cold 3, 4, 6 then warm
+3, 4, 6), so page-cache/order effects are possible; no claims are isolated to
+parallelism alone from this single series.
+
+| Parallel | Temp | Wall (s) | Nx duration (s) | Tasks | Cache           | Hit rate | Nx CLI critical path | Peak concurrency | Exit |
+| -------- | ---- | -------- | --------------- | ----- | --------------- | -------- | -------------------- | ---------------- | ---- |
+| 3        | cold | 115.570  | 111.164         | 29    | 0 hit / 29 miss | 0.0%     | 44.6s (2 tasks)      | 3                | 0    |
+| 4        | cold | 90.454   | 87.293          | 29    | 0 hit / 29 miss | 0.0%     | 82.0s (2 tasks)      | 4                | 0    |
+| 6        | cold | 102.282  | 98.993          | 29    | 0 hit / 29 miss | 0.0%     | 96.0s (2 tasks)      | 6                | 0    |
+| 3        | warm | 2.794    | 0.026           | 29    | 29 hit / 0 miss | 100.0%   | 0.006s (1 task)      | 28               | 0    |
+| 4        | warm | 2.766    | 0.022           | 29    | 29 hit / 0 miss | 100.0%   | 0.003s (1 task)      | 28               | 0    |
+| 6        | warm | 2.798    | 0.022           | 29    | 29 hit / 0 miss | 100.0%   | 0.003s (1 task)      | 28               | 0    |
+
+Raw evidence: `/tmp/opencode/bench-lint.json` (local only; not committed).
+This subset shows 4 workers fastest among cold runs under the 4-CPU pin, while
+warm cache reuse dominated absolute time regardless of parallelism.
+
+### Live GitHub-hosted evidence and default selection (2026-12-24)
+
+Baseline run `51550465781` (PR #390, 208 s wall, 50 tasks, 0/50 cache hits,
+~50.6 s critical path) predates merged #392 preflight/planning changes and has
+a different candidate/task scope from the current 69-task full validation.
+No performance improvement against that baseline is claimed.
+
+One live `workflow_dispatch` cold validation run was completed on the PR3
+draft branch at candidate `33b43d7305d07767eb82c05370ae25f1e244b5fe` with
+`nx-parallel=4`, `fresh-validation=true`, `no-cloud=true` (run `51569350341`):
+
+| Signal                | Measured value                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Validation invocation | 235.341 s wall, 69 tasks passed (0 failed), peak concurrency 4                                                |
+| Task timeline         | span 235.329 s, summed task time 928.729 s, unaccounted wall 0.012 s                                          |
+| Cache                 | 0 local/remote hits, 66 misses, 2 non-cacheable, 1 unknown (0.0% hit rate)                                    |
+| Nx CLI critical path  | 89.0 s (2 tasks, basis `nx-cli-summary`)                                                                      |
+| Validate job wall     | 394 s (10:52:15Z–10:58:49Z); preflight job 84 s                                                               |
+| Workflow wall / E2E   | ~10 m 47 s; full web E2E 184 s and BFF E2E 93 s finished in parallel inside validate's wall                   |
+| Slowest tasks         | `ci-cli:test:coverage` 88.620 s, `infra:build` 71.185 s, `infra:lint` 68.240 s, `infra:format:check` 31.656 s |
+
+The run's validate job and diagnostic report succeeded; the workflow's
+SonarCloud branch analysis failed on regex/complexity findings in the PR1
+diagnostics code that were subsequently fixed at `1e301d8` (not a benchmark
+gate failure). A separate PR run (`51569339357`) confirmed the restore action
+attempted `nx-cache-Linux-51569339357-1` / `nx-cache-Linux-` and logged
+`Cache not found for input keys` because main-only cache writes cannot be
+seeded by pre-merge PR runs. Consequently live cold/warm comparisons at 3 and
+6 and live warm hits remain blocked pre-merge by runner wall time and the
+main-only cache write policy; local pinned cold/warm 3/4/6 evidence above is
+the supporting warm-cache measurement, with 29/29 hits at ~2.8 s.
+
+Selected default: **4** (`NX_PARALLEL` / `nx-parallel` input overridable),
+based on the local 4-CPU-pinned cold series (90.454 s at 4 vs 115.570 s at 3
+and 102.282 s at 6) plus the live p4 full-validation run; because the local
+series was sequential and the live 3/6 runs were not executed, this is a
+measured-default decision with the noted comparison limits, not a claim of
+isolated speedup over run `51550465781`. Final candidate Required/Sonar
+evidence and any remaining blockers are tracked on #407.
+
 ## Native implementation measurements
 
 ### Local Nx parallelism check
@@ -53,7 +156,9 @@ local failure of `ci-cli:test:coverage` because the host Python lacked the
 coverage module; its wall times were noisy (25.23 s / 11.68 s / 12.52 s for
 2/3/4) and are not used to claim speedup. Across the clean subset, 3 workers
 matched or slightly beat 2 while 4 added contention without throughput gain.
-`validate` and `.github/actions/nx-affected` therefore use `--parallel=3`;
+`validate` and `.github/actions/nx-affected` therefore used `--parallel=3`
+during the #379 migration (the current measured default is 4 and configurable
+via `NX_PARALLEL`; see the #407 section above);
 `screenshot` workflows keep their intentional `--parallel=1` capture ordering.
 
 ### Setup and scope changes verified locally
