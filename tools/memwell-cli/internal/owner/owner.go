@@ -487,6 +487,36 @@ func findMatchingContributor(contributors []map[string]any, id identity) (map[st
 	return nil, nil
 }
 
+func legacyUnboundOwnerDocs(contributors []map[string]any) []map[string]any {
+	legacy := make([]map[string]any, 0)
+	for _, owner := range activeOwnerDocs(contributors) {
+		if strings.TrimSpace(stringField(owner, "userId")) == "" {
+			legacy = append(legacy, owner)
+		}
+	}
+	return legacy
+}
+
+func selectRepairContributor(contributors []map[string]any, id identity) (map[string]any, error) {
+	found, err := findMatchingContributor(contributors, id)
+	if err != nil || found != nil {
+		return found, err
+	}
+	legacy := legacyUnboundOwnerDocs(contributors)
+	if len(legacy) > 1 {
+		return nil, fmt.Errorf("multiple legacy Owner records without userId exist; resolve duplicates manually before repair")
+	}
+	if len(legacy) == 1 {
+		return legacy[0], nil
+	}
+	return nil, nil
+}
+
+func stringField(doc map[string]any, key string) string {
+	value, _ := doc[key].(string)
+	return value
+}
+
 func contributorIDFor(householdID string, id identity) string {
 	return ids.UUID5(ids.NamespaceURL, "contributor|"+householdID+"|"+id.UserID)
 }
@@ -821,13 +851,22 @@ func stateName(record *Record) string {
 func ensureNoConflictingOwner(opts Options, contributors []map[string]any, id identity) error {
 	owners := activeOwnerDocs(contributors)
 	matching := 0
+	legacy := 0
 	for _, owner := range owners {
 		if contributorMatchesIdentity(owner, id.Provider, id.UserID) {
 			matching++
 			continue
 		}
+		if strings.TrimSpace(stringField(owner, "userId")) == "" {
+			legacy++
+			continue
+		}
 		opts.Log.Error("Household already has an active Owner with a different identity; repair never overwrites an active owner.")
 		return errors.New("conflicting active owner")
+	}
+	if legacy > 1 {
+		opts.Log.Error("Household has multiple legacy Owner records without userId; resolve duplicates manually before repair.")
+		return errors.New("ambiguous legacy owners")
 	}
 	if matching > 1 {
 		opts.Log.Error("Household has multiple active Owner memberships for the requested identity; resolve duplicates manually before repair.")
@@ -866,7 +905,7 @@ func repairMembershipAndRecord(
 	if err := ensureNoConflictingOwner(opts, contributors, id); err != nil {
 		return 1
 	}
-	found, err := findMatchingContributor(contributors, id)
+	found, err := selectRepairContributor(contributors, id)
 	if err != nil {
 		opts.Log.Error(err.Error())
 		return 1

@@ -56,8 +56,9 @@ initial-owner bootstrap.
   mutations (use `--dry-run` to preview without writing):
   - When households exist with no active Owner, `--household <id>` is required
     and the command adds or restores an Owner membership for that identity
-    (updating an existing matching contributor document without discarding
-    unrelated fields, or creating a deterministic UUIDv5 contributor).
+    (updating an existing matching contributor document or a single legacy
+    unbound Owner record without a `userId`, without discarding unrelated
+    fields, or creating a deterministic UUIDv5 contributor).
   - It never overwrites another active Owner, never moves a claimed owner to a
     different household, and leaves unrelated memberships/data untouched.
   - Replacing a pending identity or reconciling a claimed record that has no

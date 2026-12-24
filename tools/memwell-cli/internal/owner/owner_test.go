@@ -412,6 +412,53 @@ func TestRepairCreatesDeterministicContributorWhenMissing(t *testing.T) {
 	_ = out
 }
 
+func TestRepairBindsLegacyUnboundOwnerRecord(t *testing.T) {
+	store := newFakeStore()
+	store.households = []Household{{ID: "h1", Name: "Family"}}
+	store.contributors["h1"] = []map[string]any{
+		{
+			"id":           "legacy-owner",
+			"householdId":  "h1",
+			"contact":      "nana@example.com",
+			"email":        "nana@example.com",
+			"role":         "Owner",
+			"displayAlias": map[string]any{"c1": "Nana"},
+		},
+	}
+
+	code, _, logs := runOwner(t, store, Options{
+		Command: "repair", IdentityProvider: "aad", UserID: "owner-1", HouseholdID: "h1", Yes: true,
+	})
+	if code != 0 {
+		t.Fatalf("code = %d, logs = %s", code, logs)
+	}
+	if len(store.contributors["h1"]) != 1 {
+		t.Fatalf("expected legacy record to be rebound, got contributors = %+v", store.contributors["h1"])
+	}
+	bound := store.contributors["h1"][0]
+	if bound["id"] != "legacy-owner" || bound["userId"] != "owner-1" || bound["identityProvider"] != "aad" || bound["role"] != RoleOwner {
+		t.Fatalf("rebound contributor = %+v", bound)
+	}
+	if bound["displayAlias"] == nil || bound["contact"] != "nana@example.com" {
+		t.Fatalf("unrelated fields were lost: %+v", bound)
+	}
+	if store.owner == nil || store.owner.Status != StatusClaimed || store.owner.ContributorID != "legacy-owner" {
+		t.Fatalf("owner record = %+v", store.owner)
+	}
+
+	statusCode, out, statusLogs := runOwner(t, store, Options{Command: "status", JSON: true})
+	if statusCode != 0 {
+		t.Fatalf("status code = %d, logs = %s, out = %s", statusCode, statusLogs, out)
+	}
+	var report StatusReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("status json = %q: %v", out, err)
+	}
+	if report.Status != "initialized" || report.ActiveOwnerMemberships != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
 func TestRepairRefusesToOverwriteActiveOwner(t *testing.T) {
 	store := newFakeStore()
 	store.households = []Household{{ID: "h1", Name: "Family"}}
