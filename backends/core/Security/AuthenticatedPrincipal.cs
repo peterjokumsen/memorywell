@@ -76,4 +76,5 @@ public sealed record AuthenticatedPrincipal(
     string UserId,
     string UserDetails,
     string IdentityProvider = "aad",
-    string? RawPrincipalHeader = null);
+    string? RawPrincipalHeader = null
+);

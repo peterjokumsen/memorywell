@@ -9,26 +9,42 @@ public sealed class BffAuthorizationScopeRegressionTests
     private const string OwnerH2 = "contributor-owner-h2";
     private const string Member = "scope-member";
 
-    private static async Task<(InMemoryBffCosmosStore Store, BffCrudService Service)> SeedMultiHouseholdAsync(
-        params string[] memberRoles)
+    private static async Task<(
+        InMemoryBffCosmosStore Store,
+        BffCrudService Service
+    )> SeedMultiHouseholdAsync(params string[] memberRoles)
     {
         var store = new InMemoryBffCosmosStore();
         await store.UpsertAsync(
             "households",
             new JObject { ["id"] = "h1", ["name"] = "Home One" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "households",
             new JObject { ["id"] = "h2", ["name"] = "Home Two" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c2", ["householdId"] = "h2", ["name"] = "Theo" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c2",
+                ["householdId"] = "h2",
+                ["name"] = "Theo",
+            },
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "contributors",
             new JObject
@@ -40,7 +56,8 @@ public sealed class BffAuthorizationScopeRegressionTests
                 ["name"] = "H1 Owner",
                 ["role"] = memberRoles.Length > 0 ? memberRoles[0] : "Owner",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "contributors",
             new JObject
@@ -52,7 +69,8 @@ public sealed class BffAuthorizationScopeRegressionTests
                 ["name"] = "H2 Owner",
                 ["role"] = "Owner",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "invites",
             new JObject
@@ -63,7 +81,8 @@ public sealed class BffAuthorizationScopeRegressionTests
                 ["status"] = "pending",
                 ["canonicalRelation"] = "Cousin",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "memories",
             new JObject
@@ -74,7 +93,8 @@ public sealed class BffAuthorizationScopeRegressionTests
                 ["contributorId"] = "owner-h2",
                 ["text"] = "Private household memory",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "flags",
             new JObject
@@ -86,12 +106,14 @@ public sealed class BffAuthorizationScopeRegressionTests
                 ["type"] = "memory",
                 ["status"] = "pending",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var service = new BffCrudService(
             store,
             new BffAuthorizationService(store),
             new TestMemoryWriter(store),
-            new BffInstanceOwnerService(store));
+            new BffInstanceOwnerService(store)
+        );
         return (store, service);
     }
 
@@ -134,10 +156,12 @@ public sealed class BffAuthorizationScopeRegressionTests
                 method,
                 query,
                 body,
-                CancellationToken.None);
+                CancellationToken.None
+            );
             Assert.True(
                 result.StatusCode == 403,
-                $"{method} {entity}/{id} expected 403, got {result.StatusCode}: {result.Body}");
+                $"{method} {entity}/{id} expected 403, got {result.StatusCode}: {result.Body}"
+            );
         }
 
         var household = await store.FindAsync("households", "h2", "h2", CancellationToken.None);
@@ -146,7 +170,12 @@ public sealed class BffAuthorizationScopeRegressionTests
         var chronicle = await store.FindAsync("chronicles", "c2", "h2", CancellationToken.None);
         Assert.Equal("Theo", chronicle!["name"]?.Value<string>());
         Assert.Null(chronicle["isDeleted"]);
-        var otherOwner = await store.FindAsync("contributors", OwnerH2, "h2", CancellationToken.None);
+        var otherOwner = await store.FindAsync(
+            "contributors",
+            OwnerH2,
+            "h2",
+            CancellationToken.None
+        );
         Assert.Equal("Owner", otherOwner!["role"]?.Value<string>());
         Assert.Null(otherOwner["isDeleted"]);
         var invite = await store.FindAsync("invites", "invite-h2", "h2", CancellationToken.None);
@@ -164,7 +193,8 @@ public sealed class BffAuthorizationScopeRegressionTests
             "GET",
             Query("chronicleId", "c1"),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(403, chronicleQueryConflict.StatusCode);
     }
 
@@ -179,11 +209,13 @@ public sealed class BffAuthorizationScopeRegressionTests
             (
                 "chronicles",
                 Query("householdId", "h1"),
-                new JObject { ["householdId"] = "h2", ["name"] = "Cross household chronicle" }),
+                new JObject { ["householdId"] = "h2", ["name"] = "Cross household chronicle" }
+            ),
             (
                 "contributors",
                 Query("householdId", "h1"),
-                new JObject { ["householdId"] = "h2", ["name"] = "Cross household contributor" }),
+                new JObject { ["householdId"] = "h2", ["name"] = "Cross household contributor" }
+            ),
             (
                 "invites",
                 Query("householdId", "h1"),
@@ -192,7 +224,8 @@ public sealed class BffAuthorizationScopeRegressionTests
                     ["householdId"] = "h2",
                     ["role"] = "Full Contributor",
                     ["canonicalRelation"] = "Cousin",
-                }),
+                }
+            ),
             (
                 "memories",
                 Query("householdId", "h1"),
@@ -201,20 +234,18 @@ public sealed class BffAuthorizationScopeRegressionTests
                     ["chronicleId"] = "c2",
                     ["contributorId"] = Member,
                     ["text"] = "Cross household memory",
-                }),
+                }
+            ),
             (
                 "memories",
-                new Dictionary<string, string>
-                {
-                    ["householdId"] = "h1",
-                    ["chronicleId"] = "c2",
-                },
+                new Dictionary<string, string> { ["householdId"] = "h1", ["chronicleId"] = "c2" },
                 new JObject
                 {
                     ["chronicleId"] = "c1",
                     ["contributorId"] = Member,
                     ["text"] = "Conflicting chronicle query",
-                }),
+                }
+            ),
         };
 
         foreach (var (entity, query, body) in attempts)
@@ -225,18 +256,44 @@ public sealed class BffAuthorizationScopeRegressionTests
                 "POST",
                 query,
                 body,
-                CancellationToken.None);
-            Assert.True(result.StatusCode == 403, $"{entity} creation expected 403, got {result.StatusCode}");
+                CancellationToken.None
+            );
+            Assert.True(
+                result.StatusCode == 403,
+                $"{entity} creation expected 403, got {result.StatusCode}"
+            );
         }
 
         Assert.DoesNotContain(
-            await store.ListAsync("chronicles", new Dictionary<string, string>(), CancellationToken.None),
-            document => document["name"]?.Value<string>() == "Cross household chronicle");
+            await store.ListAsync(
+                "chronicles",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            ),
+            document => document["name"]?.Value<string>() == "Cross household chronicle"
+        );
         Assert.DoesNotContain(
-            await store.ListAsync("contributors", new Dictionary<string, string>(), CancellationToken.None),
-            document => document["name"]?.Value<string>() == "Cross household contributor");
-        Assert.Single(await store.ListAsync("invites", new Dictionary<string, string>(), CancellationToken.None));
-        Assert.Single(await store.ListAsync("memories", new Dictionary<string, string>(), CancellationToken.None));
+            await store.ListAsync(
+                "contributors",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            ),
+            document => document["name"]?.Value<string>() == "Cross household contributor"
+        );
+        Assert.Single(
+            await store.ListAsync(
+                "invites",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
+        Assert.Single(
+            await store.ListAsync(
+                "memories",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
 
         var allowed = await service.CollectionAsync(
             principal,
@@ -249,7 +306,8 @@ public sealed class BffAuthorizationScopeRegressionTests
                 ["contributorId"] = Member,
                 ["text"] = "Own household memory",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(201, allowed.StatusCode);
     }
 
@@ -264,7 +322,11 @@ public sealed class BffAuthorizationScopeRegressionTests
         {
             ("contributors", OwnerH1, new JObject { ["householdId"] = "h2" }),
             ("chronicles", "c1", new JObject { ["householdId"] = "h2" }),
-            ("memories", "memory-h2", new JObject { ["chronicleId"] = "c1", ["householdId"] = "h1" }),
+            (
+                "memories",
+                "memory-h2",
+                new JObject { ["chronicleId"] = "c1", ["householdId"] = "h1" }
+            ),
             ("invites", "invite-h2", new JObject { ["householdId"] = "h1" }),
             ("households", "h1", new JObject { ["householdId"] = "h2" }),
         };
@@ -277,8 +339,12 @@ public sealed class BffAuthorizationScopeRegressionTests
                 "PATCH",
                 new Dictionary<string, string>(),
                 body,
-                CancellationToken.None);
-            Assert.True(result.StatusCode == 403, $"{entity}/{id} scope change should be forbidden");
+                CancellationToken.None
+            );
+            Assert.True(
+                result.StatusCode == 403,
+                $"{entity}/{id} scope change should be forbidden"
+            );
         }
 
         var ownerH1 = await store.FindAsync("contributors", OwnerH1, "h1", CancellationToken.None);
@@ -297,7 +363,13 @@ public sealed class BffAuthorizationScopeRegressionTests
     public async Task VerifiedMultiHouseholdMembershipKeepsPerHouseholdPermissions()
     {
         var (store, service) = await SeedMultiHouseholdAsync("Owner");
-        await BffTestHelpers.SeedMembershipAsync(store, "h2", Member, "Observer", "scope-observer-h2");
+        await BffTestHelpers.SeedMembershipAsync(
+            store,
+            "h2",
+            Member,
+            "Observer",
+            "scope-observer-h2"
+        );
         var principal = BffTestHelpers.Principal(Member);
 
         var households = await service.CollectionAsync(
@@ -306,14 +378,17 @@ public sealed class BffAuthorizationScopeRegressionTests
             "GET",
             new Dictionary<string, string>(),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(200, households.StatusCode);
         Assert.Equal(
             ["h1", "h2"],
-            JArray.Parse(households.Body)
+            JArray
+                .Parse(households.Body)
                 .Select(document => document["id"]?.Value<string>() ?? "")
                 .OrderBy(id => id, StringComparer.Ordinal)
-                .ToArray());
+                .ToArray()
+        );
 
         var h1Read = await service.CollectionAsync(
             principal,
@@ -321,14 +396,16 @@ public sealed class BffAuthorizationScopeRegressionTests
             "GET",
             Query("householdId", "h1"),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var h2Read = await service.CollectionAsync(
             principal,
             "chronicles",
             "GET",
             Query("householdId", "h2"),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(200, h1Read.StatusCode);
         Assert.Equal(200, h2Read.StatusCode);
 
@@ -338,14 +415,16 @@ public sealed class BffAuthorizationScopeRegressionTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["householdId"] = "h1", ["name"] = "H1 chronicle" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var h2Create = await service.CollectionAsync(
             principal,
             "chronicles",
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["householdId"] = "h2", ["name"] = "H2 chronicle" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(201, h1Create.StatusCode);
         Assert.Equal(403, h2Create.StatusCode);
 
@@ -356,7 +435,8 @@ public sealed class BffAuthorizationScopeRegressionTests
             "GET",
             new Dictionary<string, string>(),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(200, h2Memory.StatusCode);
     }
 
@@ -373,7 +453,8 @@ public sealed class BffAuthorizationScopeRegressionTests
             "PATCH",
             Query("householdId", "h1"),
             new JObject { ["name"] = "Updated" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(404, allowedMissing.StatusCode);
 
         var crossHouseholdMissing = await service.ItemAsync(
@@ -383,7 +464,8 @@ public sealed class BffAuthorizationScopeRegressionTests
             "PATCH",
             new Dictionary<string, string>(),
             new JObject { ["householdId"] = "h2", ["name"] = "Cross" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(403, crossHouseholdMissing.StatusCode);
 
         var conflictingScopeMissing = await service.ItemAsync(
@@ -393,10 +475,17 @@ public sealed class BffAuthorizationScopeRegressionTests
             "PATCH",
             Query("householdId", "h1"),
             new JObject { ["householdId"] = "h2", ["name"] = "Cross" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(403, conflictingScopeMissing.StatusCode);
-        var chronicles = await store.ListAsync("chronicles", new Dictionary<string, string>(), CancellationToken.None);
+        var chronicles = await store.ListAsync(
+            "chronicles",
+            new Dictionary<string, string>(),
+            CancellationToken.None
+        );
         Assert.Equal(2, chronicles.Count);
-        Assert.DoesNotContain(chronicles, document => document["name"]?.Value<string>() is "Updated" or "Cross");
+        Assert.DoesNotContain(chronicles, document =>
+            document["name"]?.Value<string>() is "Updated" or "Cross"
+        );
     }
 }

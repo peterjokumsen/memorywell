@@ -21,7 +21,10 @@ public sealed class BffCorsPolicy(CorsPolicySettings settings)
         response.Headers.Add("Access-Control-Allow-Credentials", "true");
         if (string.Equals(request.Method, "OPTIONS", StringComparison.OrdinalIgnoreCase))
         {
-            response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+            response.Headers.Add(
+                "Access-Control-Allow-Methods",
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            );
             var requestedHeaders = ReadHeader(request.Headers, "Access-Control-Request-Headers");
             var allowedHeaders = string.IsNullOrWhiteSpace(requestedHeaders)
                 ? "Content-Type, Authorization"
@@ -35,7 +38,8 @@ public sealed class BffCorsPolicy(CorsPolicySettings settings)
 
     private static string? ReadHeader(
         IEnumerable<KeyValuePair<string, IEnumerable<string>>> headers,
-        string name) =>
+        string name
+    ) =>
         headers
             .FirstOrDefault(header => header.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
             .Value?.FirstOrDefault();

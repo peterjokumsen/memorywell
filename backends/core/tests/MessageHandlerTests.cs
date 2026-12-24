@@ -9,35 +9,45 @@ public sealed class MessageHandlerTests
 {
     private sealed class FakeChat : IChatCompletionClient
     {
-        public Task<string> CompleteAsync(IReadOnlyList<ChatMessage> m, bool json, CancellationToken ct = default) =>
-            Task.FromResult(m[0].Content.Contains("score", StringComparison.OrdinalIgnoreCase)
-                ? """{"safety":0}"""
-                : """{"topic":"family"}""");
+        public Task<string> CompleteAsync(
+            IReadOnlyList<ChatMessage> m,
+            bool json,
+            CancellationToken ct = default
+        ) =>
+            Task.FromResult(
+                m[0].Content.Contains("score", StringComparison.OrdinalIgnoreCase)
+                    ? """{"safety":0}"""
+                    : """{"topic":"family"}"""
+            );
     }
 
     private sealed class CountingEmbedding : IEmbeddingClient
     {
         public int Calls { get; private set; }
 
-        public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(string text, CancellationToken ct = default)
+        public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
+            string text,
+            CancellationToken ct = default
+        )
         {
             Calls++;
             return Task.FromResult<IReadOnlyList<float>>(new float[EmbeddingDimensions.Size]);
         }
     }
 
-    private static MemoryDocument Memory(string id = "m1") => new()
-    {
-        Id = id,
-        HouseholdId = "h1",
-        ChronicleId = "c1",
-        ContributorId = "contrib-1",
-        AliasAtWriteTime = "Granny",
-        AuthorAlias = "Granny",
-        Text = "Which alias?",
-        Body = "Which alias?",
-        CreatedAt = DateTimeOffset.UtcNow,
-    };
+    private static MemoryDocument Memory(string id = "m1") =>
+        new()
+        {
+            Id = id,
+            HouseholdId = "h1",
+            ChronicleId = "c1",
+            ContributorId = "contrib-1",
+            AliasAtWriteTime = "Granny",
+            AuthorAlias = "Granny",
+            Text = "Which alias?",
+            Body = "Which alias?",
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
 
     private static Task SeedContributorAsync(InMemoryDocumentStore documents) =>
         documents.UpsertAsync(
@@ -47,25 +57,37 @@ public sealed class MessageHandlerTests
                 ["id"] = "contrib-1",
                 ["householdId"] = "h1",
                 ["displayAlias"] = new JObject { ["c1"] = "Granny" },
-            });
+            }
+        );
 
-    private static (MemoryRepository Repository, InMemoryDocumentStore Documents, RecordingEventPublisher Events, GuardianProcessingService Guardian)
-        CreateGuardianHarness()
+    private static (
+        MemoryRepository Repository,
+        InMemoryDocumentStore Documents,
+        RecordingEventPublisher Events,
+        GuardianProcessingService Guardian
+    ) CreateGuardianHarness()
     {
         var repository = new MemoryRepository(
             new InMemoryMemoryStore(),
             new InMemoryMemoryMirror(),
             attempts: 1,
-            retryDelay: TimeSpan.Zero);
+            retryDelay: TimeSpan.Zero
+        );
         var documents = new InMemoryDocumentStore();
         var events = new RecordingEventPublisher();
-        return (repository, documents, events, new GuardianProcessingService(repository, documents, new FakeChat(), events));
+        return (
+            repository,
+            documents,
+            events,
+            new GuardianProcessingService(repository, documents, new FakeChat(), events)
+        );
     }
 
     private static async Task AssertAliasHistoryAsync(
         InMemoryDocumentStore documents,
         string previousAlias,
-        string newAlias)
+        string newAlias
+    )
     {
         var history = await documents.ListAsync("aliasHistory");
         Assert.Single(history);
@@ -80,7 +102,12 @@ public sealed class MessageHandlerTests
     {
         var store = new InMemoryMemoryStore();
         var mirror = new InMemoryMemoryMirror();
-        var repository = new MemoryRepository(store, mirror, attempts: 1, retryDelay: TimeSpan.Zero);
+        var repository = new MemoryRepository(
+            store,
+            mirror,
+            attempts: 1,
+            retryDelay: TimeSpan.Zero
+        );
         await repository.SaveAsync(Memory());
         var embedding = new CountingEmbedding();
         var handler = new MemoryWriterHandler(repository, embedding);
@@ -160,24 +187,35 @@ public sealed class MessageHandlerTests
         var writer = new MemoryWriterHandler(
             repository,
             new CountingEmbedding(),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<MemoryWriterHandler>.Instance);
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<MemoryWriterHandler>.Instance
+        );
         var aliasRequested = new AliasRequestedMessageHandler(
             repository,
             guardian,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<AliasRequestedMessageHandler>.Instance);
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<AliasRequestedMessageHandler>
+                .Instance
+        );
 
         await writer.HandleAsync("""{"memory_id":"missing","chronicle_id":"c1"}""");
         await aliasRequested.HandleAsync("""{"memory_id":"missing","chronicle_id":"c1"}""");
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => new MemoryWriterHandler(repository, new CountingEmbedding()).HandleAsync(""));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new MemoryWriterHandler(repository, new CountingEmbedding()).HandleAsync("")
+        );
 
         await new OwnerReviewMessageHandler(documents).HandleAsync("""{"event_id":"evt-only"}""");
         Assert.NotNull(await documents.GetAsync("flags", "evt-only", null));
 
         await new AliasUpdatedMessageHandler(documents).HandleAsync(
-            """{"contributor_id":"missing-contributor","chronicle_id":"c1","previous_alias":"Granny","display_alias":"Nana"}""");
+            """{"contributor_id":"missing-contributor","chronicle_id":"c1","previous_alias":"Granny","display_alias":"Nana"}"""
+        );
         var history = await documents.ListAsync("aliasHistory");
-        Assert.Contains(history, item => item["contributorId"]?.Value<string>() == "missing-contributor");
+        Assert.Contains(history, item =>
+            item["contributorId"]?.Value<string>() == "missing-contributor"
+        );
     }
 
     [Fact]
@@ -185,13 +223,21 @@ public sealed class MessageHandlerTests
     {
         var (repository, documents, _, guardian) = CreateGuardianHarness();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => new MemoryWriterHandler(repository, new CountingEmbedding()).HandleAsync("""{"chronicle_id":"c1"}"""));
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => new AliasRequestedMessageHandler(repository, guardian).HandleAsync("""{"chronicle_id":"c1"}"""));
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => new AliasUpdatedMessageHandler(documents).HandleAsync("""{"contributor_id":"u1"}"""));
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => new OwnerReviewMessageHandler(documents).HandleAsync(" "));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new MemoryWriterHandler(repository, new CountingEmbedding()).HandleAsync(
+                """{"chronicle_id":"c1"}"""
+            )
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AliasRequestedMessageHandler(repository, guardian).HandleAsync(
+                """{"chronicle_id":"c1"}"""
+            )
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AliasUpdatedMessageHandler(documents).HandleAsync("""{"contributor_id":"u1"}""")
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new OwnerReviewMessageHandler(documents).HandleAsync(" ")
+        );
     }
 }

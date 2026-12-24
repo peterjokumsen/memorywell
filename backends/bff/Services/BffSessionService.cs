@@ -7,7 +7,8 @@ public sealed record BffMembership(
     string HouseholdId,
     string ContributorId,
     string UserId,
-    MemoryWellRole Role);
+    MemoryWellRole Role
+);
 
 /// <summary>
 /// Server-authoritative authenticated session contract. Membership roles are
@@ -18,11 +19,13 @@ public sealed record BffMembership(
 public sealed class BffSessionService(
     BffAuthorizationService authorization,
     BffInstanceOwnerService owners,
-    IBffCosmosStore store)
+    IBffCosmosStore store
+)
 {
     public async Task<BffResult> GetAsync(
         AuthenticatedPrincipal? principal,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (principal is null)
             return Error(401, "Unauthorized");
@@ -30,15 +33,18 @@ public sealed class BffSessionService(
             return Error(503, "Cosmos not configured");
 
         var memberships = await authorization.ResolveMembershipsAsync(principal, cancellationToken);
-        var canInitialize = memberships.Count == 0
+        var canInitialize =
+            memberships.Count == 0
             && await owners.CanInitializeHouseholdAsync(principal, cancellationToken);
         var status = ResolveStatus(memberships.Count > 0, canInitialize);
-        var membershipArray = new JArray(memberships.Select(membership => new JObject
-        {
-            ["householdId"] = membership.HouseholdId,
-            ["contributorId"] = membership.ContributorId,
-            ["role"] = membership.Role.ToDisplayName(),
-        }));
+        var membershipArray = new JArray(
+            memberships.Select(membership => new JObject
+            {
+                ["householdId"] = membership.HouseholdId,
+                ["contributorId"] = membership.ContributorId,
+                ["role"] = membership.Role.ToDisplayName(),
+            })
+        );
         var response = new JObject
         {
             ["status"] = status,

@@ -9,8 +9,8 @@ internal static class BffTestHelpers
     public static AuthenticatedPrincipal Principal(
         string userId = "user-1",
         string displayName = "Nana",
-        string identityProvider = "aad") =>
-        new(userId, displayName, identityProvider);
+        string identityProvider = "aad"
+    ) => new(userId, displayName, identityProvider);
 
     public static async Task<JObject> SeedMembershipAsync(
         IBffCosmosStore store,
@@ -18,7 +18,8 @@ internal static class BffTestHelpers
         string userId,
         string role,
         string? contributorId = null,
-        string? identityProvider = "aad")
+        string? identityProvider = "aad"
+    )
     {
         var document = new JObject
         {
@@ -38,7 +39,8 @@ internal static class BffTestHelpers
         IBffCosmosStore store,
         string userId,
         string identityProvider = "aad",
-        string status = "pending")
+        string status = "pending"
+    )
     {
         await store.UpsertAsync(
             "instance",
@@ -49,6 +51,7 @@ internal static class BffTestHelpers
                 ["userId"] = userId,
                 ["status"] = status,
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
     }
 }

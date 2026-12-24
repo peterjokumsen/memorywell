@@ -10,23 +10,27 @@ public interface IDocumentStore
         string containerName,
         string id,
         string? partitionKey = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 
     Task<IReadOnlyList<JObject>> ListAsync(
         string containerName,
         IReadOnlyDictionary<string, string>? filters = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 
     Task UpsertAsync(
         string containerName,
         JObject document,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 
     Task DeleteAsync(
         string containerName,
         string id,
         string? partitionKey = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }
 
 public interface IConditionalDocumentStore : IDocumentStore
@@ -34,13 +38,15 @@ public interface IConditionalDocumentStore : IDocumentStore
     Task<bool> TryCreateAsync(
         string containerName,
         JObject document,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 
     Task<bool> TryReplaceAsync(
         string containerName,
         JObject document,
         string expectedEtag,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }
 
 public static class DocumentContainers
@@ -48,26 +54,32 @@ public static class DocumentContainers
     public const string ChronicleIdPartitionKey = "/chronicleId";
     public const string ConsumerEventsContainer = "consumerEvents";
 
-    public static readonly IReadOnlyDictionary<string, string> PartitionKeys =
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["households"] = "/id",
-            ["chronicles"] = "/householdId",
-            ["contributors"] = "/householdId",
-            ["invites"] = "/householdId",
-            ["prompts"] = ChronicleIdPartitionKey,
-            ["memories"] = ChronicleIdPartitionKey,
-            ["transcripts"] = ChronicleIdPartitionKey,
-            ["flags"] = ChronicleIdPartitionKey,
-            ["aliasHistory"] = ChronicleIdPartitionKey,
-            ["digests"] = ChronicleIdPartitionKey,
-            ["consumerEvents"] = "/consumer",
-        };
+    public static readonly IReadOnlyDictionary<string, string> PartitionKeys = new Dictionary<
+        string,
+        string
+    >(StringComparer.Ordinal)
+    {
+        ["households"] = "/id",
+        ["chronicles"] = "/householdId",
+        ["contributors"] = "/householdId",
+        ["invites"] = "/householdId",
+        ["prompts"] = ChronicleIdPartitionKey,
+        ["memories"] = ChronicleIdPartitionKey,
+        ["transcripts"] = ChronicleIdPartitionKey,
+        ["flags"] = ChronicleIdPartitionKey,
+        ["aliasHistory"] = ChronicleIdPartitionKey,
+        ["digests"] = ChronicleIdPartitionKey,
+        ["consumerEvents"] = "/consumer",
+    };
 
     public static string PartitionKeyField(string containerName) =>
         PartitionKeys.TryGetValue(containerName, out var path)
             ? path.TrimStart('/')
-            : throw new ArgumentOutOfRangeException(nameof(containerName), containerName, "Unknown container");
+            : throw new ArgumentOutOfRangeException(
+                nameof(containerName),
+                containerName,
+                "Unknown container"
+            );
 }
 
 public sealed class InMemoryDocumentStore : IConditionalDocumentStore
@@ -82,7 +94,8 @@ public sealed class InMemoryDocumentStore : IConditionalDocumentStore
         string containerName,
         string id,
         string? partitionKey = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         lock (_gate)
         {
@@ -96,14 +109,17 @@ public sealed class InMemoryDocumentStore : IConditionalDocumentStore
     public Task<IReadOnlyList<JObject>> ListAsync(
         string containerName,
         IReadOnlyDictionary<string, string>? filters = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         lock (_gate)
         {
             var items = _items.GetValueOrDefault(containerName, []);
             var result = items
-                .Where(item => filters is null
-                    || filters.All(filter => item[filter.Key]?.Value<string>() == filter.Value))
+                .Where(item =>
+                    filters is null
+                    || filters.All(filter => item[filter.Key]?.Value<string>() == filter.Value)
+                )
                 .Select(item => (JObject)item.DeepClone())
                 .ToArray();
             return Task.FromResult<IReadOnlyList<JObject>>(result);
@@ -113,7 +129,8 @@ public sealed class InMemoryDocumentStore : IConditionalDocumentStore
     public Task UpsertAsync(
         string containerName,
         JObject document,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         lock (_gate)
         {
@@ -133,7 +150,8 @@ public sealed class InMemoryDocumentStore : IConditionalDocumentStore
         string containerName,
         string id,
         string? partitionKey = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         lock (_gate)
         {
@@ -146,7 +164,8 @@ public sealed class InMemoryDocumentStore : IConditionalDocumentStore
     public Task<bool> TryCreateAsync(
         string containerName,
         JObject document,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         lock (_gate)
         {
@@ -167,7 +186,8 @@ public sealed class InMemoryDocumentStore : IConditionalDocumentStore
         string containerName,
         JObject document,
         string expectedEtag,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         if (string.IsNullOrWhiteSpace(expectedEtag))
             return Task.FromResult(false);
@@ -179,7 +199,13 @@ public sealed class InMemoryDocumentStore : IConditionalDocumentStore
             var index = items.FindIndex(item => item["id"]?.Value<string>() == id);
             if (index < 0)
                 return Task.FromResult(false);
-            if (!string.Equals(items[index][EtagField]?.Value<string>(), expectedEtag, StringComparison.Ordinal))
+            if (
+                !string.Equals(
+                    items[index][EtagField]?.Value<string>(),
+                    expectedEtag,
+                    StringComparison.Ordinal
+                )
+            )
                 return Task.FromResult(false);
             var copy = (JObject)document.DeepClone();
             copy[EtagField] = Guid.NewGuid().ToString("N");

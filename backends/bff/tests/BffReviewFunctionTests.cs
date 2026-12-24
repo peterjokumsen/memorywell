@@ -1,8 +1,8 @@
 using System.Net;
 using System.Security.Claims;
-using MemoryWell.Core.Security;
 using MemoryWell.Bff.Functions;
 using MemoryWell.Bff.Services;
+using MemoryWell.Core.Security;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Newtonsoft.Json.Linq;
@@ -24,11 +24,18 @@ public sealed class BffReviewFunctionTests
             HouseholdId,
             "owner-1",
             "Owner",
-            "owner-membership-route");
+            "owner-membership-route"
+        );
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = ChronicleId, ["householdId"] = HouseholdId, ["name"] = "Mila" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = ChronicleId,
+                ["householdId"] = HouseholdId,
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "contributors",
             new JObject
@@ -37,7 +44,8 @@ public sealed class BffReviewFunctionTests
                 ["householdId"] = HouseholdId,
                 ["displayAlias"] = new JObject { [ChronicleId] = "Auntie" },
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "flags",
             new JObject
@@ -50,7 +58,8 @@ public sealed class BffReviewFunctionTests
                 ["status"] = "pending",
                 ["requestedAlias"] = "Aunt",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         return store;
     }
 
@@ -58,21 +67,21 @@ public sealed class BffReviewFunctionTests
         new(
             new BffCrudService(store),
             new BffReviewService(store, new BffAuthorizationService(store)),
-            new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")));
+            new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example"))
+        );
 
-    private static AuthenticatedPrincipal Owner() =>
-        BffTestHelpers.Principal("owner-1");
+    private static AuthenticatedPrincipal Owner() => BffTestHelpers.Principal("owner-1");
 
-    private static FakeRequest Request(
-        string method,
-        Dictionary<string, string>? headers = null) =>
+    private static FakeRequest Request(string method, Dictionary<string, string>? headers = null) =>
         new(
             method,
-            headers ?? new Dictionary<string, string>
-            {
-                [PrincipalParser.ClientPrincipalHeader] = PrincipalParser.Serialize(Owner()),
-            },
-            $"https://example.test/api/review/alias/{FlagId}/apply");
+            headers
+                ?? new Dictionary<string, string>
+                {
+                    [PrincipalParser.ClientPrincipalHeader] = PrincipalParser.Serialize(Owner()),
+                },
+            $"https://example.test/api/review/alias/{FlagId}/apply"
+        );
 
     [Fact]
     public async Task PostRouteAppliesAliasThroughSingleEndpoint()
@@ -85,12 +94,16 @@ public sealed class BffReviewFunctionTests
             {
                 [PrincipalParser.ClientPrincipalHeader] = PrincipalParser.Serialize(Owner()),
                 ["Origin"] = "https://family.example",
-            });
+            }
+        );
 
         var response = await functions.ReviewAliasApply(request, CancellationToken.None);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("https://family.example", response.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal(
+            "https://family.example",
+            response.Headers.GetValues("Access-Control-Allow-Origin").Single()
+        );
         response.Body.Position = 0;
         using var reader = new StreamReader(response.Body);
         var body = JObject.Parse(await reader.ReadToEndAsync());
@@ -104,12 +117,16 @@ public sealed class BffReviewFunctionTests
         var functions = CreateFunctions(store);
         var request = Request(
             "OPTIONS",
-            new Dictionary<string, string> { ["Origin"] = "https://family.example" });
+            new Dictionary<string, string> { ["Origin"] = "https://family.example" }
+        );
 
         var response = await functions.ReviewAliasApply(request, CancellationToken.None);
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        Assert.Equal("https://family.example", response.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal(
+            "https://family.example",
+            response.Headers.GetValues("Access-Control-Allow-Origin").Single()
+        );
     }
 
     [Fact]
@@ -133,20 +150,17 @@ public sealed class BffReviewFunctionTests
         public override RetryContext RetryContext => null!;
         public override IServiceProvider InstanceServices { get; set; } = null!;
         public override FunctionDefinition FunctionDefinition => null!;
-        public override IDictionary<object, object> Items { get; set; } = new Dictionary<object, object>();
+        public override IDictionary<object, object> Items { get; set; } =
+            new Dictionary<object, object>();
         public override IInvocationFeatures Features => null!;
         public override CancellationToken CancellationToken => CancellationToken.None;
     }
 
     private sealed class FakeCookies : HttpCookies
     {
-        public override void Append(string name, string value)
-        {
-        }
+        public override void Append(string name, string value) { }
 
-        public override void Append(IHttpCookie cookie)
-        {
-        }
+        public override void Append(IHttpCookie cookie) { }
 
         public override IHttpCookie CreateNew() => null!;
     }
@@ -170,6 +184,7 @@ public sealed class BffReviewFunctionTests
         public override Uri Url { get; }
         public override IEnumerable<ClaimsIdentity> Identities => [];
         public override string Method { get; }
+
         public override HttpResponseData CreateResponse() => new FakeResponse(FunctionContext);
     }
 

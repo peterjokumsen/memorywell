@@ -15,18 +15,27 @@ public static class MemoryWellServiceRegistration
         IConfiguration configuration,
         Func<IServiceProvider, IMemoryStore>? memoryStoreFactory = null,
         Func<IServiceProvider, IDocumentStore>? documentStoreFactory = null,
-        Func<IServiceProvider, IMemoryMirror>? mirrorFactory = null)
+        Func<IServiceProvider, IMemoryMirror>? mirrorFactory = null
+    )
     {
         services.AddSingleton(configuration);
         services.AddSingleton(_ => AiQuotaOptions.FromConfiguration(configuration));
         services.AddSingleton(sp => new AiUsageTracker(
             sp.GetRequiredService<AiQuotaOptions>(),
-            sp.GetService<ILogger<AiUsageTracker>>()));
-        services.AddSingleton<IChatCompletionClient>(sp =>
-            new AzureOpenAiChatCompletionClient(configuration, null, sp.GetRequiredService<AiUsageTracker>()));
+            sp.GetService<ILogger<AiUsageTracker>>()
+        ));
+        services.AddSingleton<IChatCompletionClient>(sp => new AzureOpenAiChatCompletionClient(
+            configuration,
+            null,
+            sp.GetRequiredService<AiUsageTracker>()
+        ));
         services.AddSingleton<IEmbeddingClient>(sp =>
         {
-            var inner = new AzureOpenAiEmbeddingClient(configuration, null, sp.GetRequiredService<AiUsageTracker>());
+            var inner = new AzureOpenAiEmbeddingClient(
+                configuration,
+                null,
+                sp.GetRequiredService<AiUsageTracker>()
+            );
             var modelVersion = configuration["AZURE_OPENAI_EMBEDDING_MODEL_VERSION"]
                 ?? configuration["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"]
                 ?? "text-embedding-3-small";
@@ -37,21 +46,26 @@ public static class MemoryWellServiceRegistration
         services.AddSingleton<IEventPublisher>(sp => new ConfigurableEventPublisher(
             sp.GetRequiredService<EventGridEventPublisher>(),
             new NullEventPublisher(sp.GetService<ILogger<NullEventPublisher>>()),
-            ConfigurableEventPublisher.AllowUnconfiguredFallback(configuration)));
+            ConfigurableEventPublisher.AllowUnconfiguredFallback(configuration)
+        ));
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<ConsumerEventLedger>(sp => new ConsumerEventLedger(
             sp.GetRequiredService<IDocumentStore>(),
             sp.GetRequiredService<TimeProvider>(),
-            logger: sp.GetService<ILogger<ConsumerEventLedger>>()));
+            logger: sp.GetService<ILogger<ConsumerEventLedger>>()
+        ));
         services.AddSingleton<InviteClaimRateLimiter>();
         services.AddSingleton<InviteClaimService>();
 
         services.AddSingleton<IMemoryStore>(sp =>
-            CreateMemoryStore(sp, configuration, memoryStoreFactory));
+            CreateMemoryStore(sp, configuration, memoryStoreFactory)
+        );
         services.AddSingleton<IDocumentStore>(sp =>
-            CreateDocumentStore(sp, configuration, documentStoreFactory));
+            CreateDocumentStore(sp, configuration, documentStoreFactory)
+        );
         services.AddSingleton<IMemoryMirror>(sp =>
-            CreateMemoryMirror(sp, configuration, mirrorFactory));
+            CreateMemoryMirror(sp, configuration, mirrorFactory)
+        );
 
         services.AddSingleton<IMemoryRepository, MemoryRepository>();
         services.AddSingleton<IMemoryRetriever, RagMemoryRetriever>();
@@ -74,7 +88,8 @@ public static class MemoryWellServiceRegistration
     private static IMemoryStore CreateMemoryStore(
         IServiceProvider services,
         IConfiguration configuration,
-        Func<IServiceProvider, IMemoryStore>? factory)
+        Func<IServiceProvider, IMemoryStore>? factory
+    )
     {
         if (factory is not null)
             return factory(services);
@@ -86,7 +101,8 @@ public static class MemoryWellServiceRegistration
     private static IDocumentStore CreateDocumentStore(
         IServiceProvider services,
         IConfiguration configuration,
-        Func<IServiceProvider, IDocumentStore>? factory)
+        Func<IServiceProvider, IDocumentStore>? factory
+    )
     {
         if (factory is not null)
             return factory(services);
@@ -98,7 +114,8 @@ public static class MemoryWellServiceRegistration
     private static IMemoryMirror CreateMemoryMirror(
         IServiceProvider services,
         IConfiguration configuration,
-        Func<IServiceProvider, IMemoryMirror>? factory)
+        Func<IServiceProvider, IMemoryMirror>? factory
+    )
     {
         if (factory is not null)
             return factory(services);

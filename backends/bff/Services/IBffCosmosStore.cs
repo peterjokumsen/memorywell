@@ -14,24 +14,24 @@ public interface IBffCosmosStore
     Task<IReadOnlyList<JObject>> ListAsync(
         string entity,
         IReadOnlyDictionary<string, string> filters,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken
+    );
 
     Task<JObject?> FindAsync(
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken
+    );
 
-    Task UpsertAsync(
-        string entity,
-        JObject document,
-        CancellationToken cancellationToken);
+    Task UpsertAsync(string entity, JObject document, CancellationToken cancellationToken);
 
     async Task<BffVersionedDocument?> FindVersionedAsync(
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var document = await FindAsync(entity, id, partitionKey, cancellationToken);
         return document is null ? null : new BffVersionedDocument(document, string.Empty);
@@ -41,14 +41,15 @@ public interface IBffCosmosStore
         string entity,
         JObject document,
         string expectedVersion,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<BffVersionedDocument?>(null);
+        CancellationToken cancellationToken
+    ) => Task.FromResult<BffVersionedDocument?>(null);
 
     async Task DeleteAsync(
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var existing = await FindAsync(entity, id, partitionKey, cancellationToken);
         if (existing is null)
@@ -63,13 +64,16 @@ public interface IBffCosmosStore
         string id,
         string? partitionKey,
         string expectedVersion,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (string.IsNullOrWhiteSpace(expectedVersion))
             return false;
         var current = await FindVersionedAsync(entity, id, partitionKey, cancellationToken);
-        if (current is null
-            || !string.Equals(current.Version, expectedVersion, StringComparison.Ordinal))
+        if (
+            current is null
+            || !string.Equals(current.Version, expectedVersion, StringComparison.Ordinal)
+        )
         {
             return false;
         }

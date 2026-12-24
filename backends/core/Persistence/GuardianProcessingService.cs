@@ -8,7 +8,8 @@ public sealed record AliasProcessingResult(
     bool Applied,
     string? Reason,
     string? FlagId,
-    JObject? History);
+    JObject? History
+);
 
 /// <summary>
 /// Scores memories, persists idempotent review flags, validates alias change
@@ -18,13 +19,15 @@ public sealed class GuardianProcessingService(
     IMemoryRepository repository,
     IDocumentStore documents,
     IChatCompletionClient chatClient,
-    IEventPublisher events)
+    IEventPublisher events
+)
 {
     private const string HouseholdIdField = "householdId";
 
     public async Task<MemoryDocument> ProcessAsync(
         MemoryDocument memory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(memory);
         var content = memory.Content;
@@ -65,8 +68,10 @@ public sealed class GuardianProcessingService(
                     flagId,
                     memory.HouseholdId,
                     memory.ChronicleId,
-                    memory.ContributorId),
-                cancellationToken);
+                    memory.ContributorId
+                ),
+                cancellationToken
+            );
         }
 
         if (memory.AliasChangeRequested && !string.IsNullOrWhiteSpace(memory.RequestedAlias))
@@ -116,7 +121,8 @@ public sealed class GuardianProcessingService(
 
     public async Task<MemoryDocument> DeferForQuotaAsync(
         MemoryDocument memory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(memory);
         memory.GuardianStatus = "quota-deferred";
@@ -130,15 +136,18 @@ public sealed class GuardianProcessingService(
                 Uuid5.Create($"flag|memory|{saved.Id}").ToString(),
                 saved.HouseholdId,
                 saved.ChronicleId,
-                saved.ContributorId),
-            cancellationToken);
+                saved.ContributorId
+            ),
+            cancellationToken
+        );
         return saved;
     }
 
     private async Task<AliasProcessingResult> ProcessAliasAsync(
         MemoryDocument memory,
         GuardianScore score,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var requestedAlias = memory.RequestedAlias!.Trim();
         await events.PublishAsync(
@@ -154,8 +163,10 @@ public sealed class GuardianProcessingService(
                     ["requested_alias"] = requestedAlias,
                     ["alias_at_write_time"] = memory.AliasAtWriteTime,
                 },
-                Id: Uuid5.Create($"alias.requested|{memory.Id}|{requestedAlias}").ToString()),
-            cancellationToken);
+                Id: Uuid5.Create($"alias.requested|{memory.Id}|{requestedAlias}").ToString()
+            ),
+            cancellationToken
+        );
 
         IReadOnlyList<JObject> contributors;
         if (string.IsNullOrWhiteSpace(memory.HouseholdId))
@@ -167,15 +178,18 @@ public sealed class GuardianProcessingService(
             contributors = await documents.ListAsync(
                 "contributors",
                 new Dictionary<string, string> { [HouseholdIdField] = memory.HouseholdId },
-                cancellationToken);
+                cancellationToken
+            );
         }
 
         var existingAliases = new HashSet<string>(StringComparer.Ordinal);
         JObject? contributor = null;
         foreach (var candidate in contributors)
         {
-            if (candidate["id"]?.Value<string>() == memory.ContributorId
-                || candidate["userId"]?.Value<string>() == memory.ContributorId)
+            if (
+                candidate["id"]?.Value<string>() == memory.ContributorId
+                || candidate["userId"]?.Value<string>() == memory.ContributorId
+            )
             {
                 contributor = candidate;
             }
@@ -211,15 +225,18 @@ public sealed class GuardianProcessingService(
             return new AliasProcessingResult(false, validation.Reason, flagId, null);
         }
 
-        var historyId = Uuid5.Create(
-            $"alias-history|{memory.ContributorId}|{memory.ChronicleId}|{requestedAlias}").ToString();
+        var historyId = Uuid5
+            .Create($"alias-history|{memory.ContributorId}|{memory.ChronicleId}|{requestedAlias}")
+            .ToString();
         var existingHistory = await documents.GetAsync(
             "aliasHistory",
             historyId,
             memory.ChronicleId,
-            cancellationToken);
-        var aliasUpdatedId = Uuid5.Create(
-            $"alias.updated|{memory.ContributorId}|{memory.ChronicleId}|{requestedAlias}").ToString();
+            cancellationToken
+        );
+        var aliasUpdatedId = Uuid5
+            .Create($"alias.updated|{memory.ContributorId}|{memory.ChronicleId}|{requestedAlias}")
+            .ToString();
         if (existingHistory is not null)
         {
             await events.PublishAsync(
@@ -229,9 +246,13 @@ public sealed class GuardianProcessingService(
                     memory.ChronicleId,
                     existingHistory["previousAlias"]?.Value<string>() ?? ownCurrent,
                     memory.HouseholdId,
-                    memory.Id) with
-                { Id = aliasUpdatedId },
-                cancellationToken);
+                    memory.Id
+                ) with
+                {
+                    Id = aliasUpdatedId,
+                },
+                cancellationToken
+            );
             return new AliasProcessingResult(true, "ok", null, existingHistory);
         }
 
@@ -262,9 +283,13 @@ public sealed class GuardianProcessingService(
                 memory.ChronicleId,
                 ownCurrent,
                 memory.HouseholdId,
-                memory.Id) with
-            { Id = aliasUpdatedId },
-            cancellationToken);
+                memory.Id
+            ) with
+            {
+                Id = aliasUpdatedId,
+            },
+            cancellationToken
+        );
         return new AliasProcessingResult(true, "ok", null, history);
     }
 
@@ -299,8 +324,6 @@ public sealed class GuardianProcessingService(
                 .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
         }
 
-        return displayAlias?.Type == JTokenType.String
-            ? displayAlias.Value<string>()
-            : null;
+        return displayAlias?.Type == JTokenType.String ? displayAlias.Value<string>() : null;
     }
 }

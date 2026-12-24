@@ -1,11 +1,11 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text;
+using MemoryWell.Bff.Functions;
+using MemoryWell.Bff.Services;
 using MemoryWell.Core.Events;
 using MemoryWell.Core.Invites;
 using MemoryWell.Core.Security;
-using MemoryWell.Bff.Functions;
-using MemoryWell.Bff.Services;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Newtonsoft.Json.Linq;
@@ -19,19 +19,28 @@ public sealed class BffInviteClaimTests
     private static AuthenticatedPrincipal Principal(string userId) =>
         BffTestHelpers.Principal(userId, userId);
 
-    private static (BffCrudService Crud, BffFunctions Functions, InMemoryBffCosmosStore Store) Create()
+    private static (
+        BffCrudService Crud,
+        BffFunctions Functions,
+        InMemoryBffCosmosStore Store
+    ) Create()
     {
         var store = new InMemoryBffCosmosStore();
-        BffTestHelpers.SeedMembershipAsync(store, HouseholdId, "owner-1", "Owner")
+        BffTestHelpers
+            .SeedMembershipAsync(store, HouseholdId, "owner-1", "Owner")
             .GetAwaiter()
             .GetResult();
         var crud = new BffCrudService(store);
-        var claim = new InviteClaimService(new BffDocumentStore(store), new RecordingEventPublisher());
+        var claim = new InviteClaimService(
+            new BffDocumentStore(store),
+            new RecordingEventPublisher()
+        );
         var functions = new BffFunctions(
             crud,
             new BffReviewService(store, new BffAuthorizationService(store)),
             new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")),
-            claim);
+            claim
+        );
         return (crud, functions, store);
     }
 
@@ -39,7 +48,8 @@ public sealed class BffInviteClaimTests
         string method,
         string path,
         AuthenticatedPrincipal? principal,
-        object? body = null) =>
+        object? body = null
+    ) =>
         new(
             method,
             path,
@@ -49,7 +59,8 @@ public sealed class BffInviteClaimTests
                 {
                     [PrincipalParser.ClientPrincipalHeader] = PrincipalParser.Serialize(principal),
                 },
-            body is null ? null : JObject.FromObject(body).ToString());
+            body is null ? null : JObject.FromObject(body).ToString()
+        );
 
     private static async Task<JObject> ReadJsonAsync(HttpResponseData response)
     {
@@ -71,10 +82,12 @@ public sealed class BffInviteClaimTests
         var (_, functions, _) = Create();
         var unassigned = await functions.Session(
             Request("GET", "/api/session", Principal("new-user")),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var ready = await functions.Session(
             Request("GET", "/api/session", Principal("owner-1")),
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(HttpStatusCode.OK, unassigned.StatusCode);
         var unassignedBody = await ReadJsonAsync(unassigned);
@@ -82,7 +95,10 @@ public sealed class BffInviteClaimTests
         Assert.False(unassignedBody["canInitializeHousehold"]?.Value<bool>());
         var readyBody = await ReadJsonAsync(ready);
         Assert.Equal("ready", readyBody["status"]?.Value<string>());
-        Assert.Equal("Owner", Assert.Single((JArray)readyBody["memberships"]!)["role"]?.Value<string>());
+        Assert.Equal(
+            "Owner",
+            Assert.Single((JArray)readyBody["memberships"]!)["role"]?.Value<string>()
+        );
     }
 
     [Fact]
@@ -103,7 +119,8 @@ public sealed class BffInviteClaimTests
                 ["canonicalRelation"] = "Cousin",
                 ["displayAlias"] = "Cousin Bea",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(201, created.StatusCode);
         var createdInvite = JObject.Parse(created.Body);
         var token = createdInvite["token"]?.Value<string>();
@@ -111,7 +128,12 @@ public sealed class BffInviteClaimTests
         Assert.Null(createdInvite[InviteToken.TokenHashField]);
         Assert.False(string.IsNullOrWhiteSpace(createdInvite["expiresAt"]?.Value<string>()));
 
-        var stored = await store.FindAsync("invites", createdInvite["id"]!.Value<string>()!, null, CancellationToken.None);
+        var stored = await store.FindAsync(
+            "invites",
+            createdInvite["id"]!.Value<string>()!,
+            null,
+            CancellationToken.None
+        );
         Assert.Null(stored!["token"]);
         Assert.Null(stored["code"]);
         Assert.Equal(InviteToken.Hash(token!), stored[InviteToken.TokenHashField]?.Value<string>());
@@ -121,8 +143,10 @@ public sealed class BffInviteClaimTests
                 "POST",
                 "/api/invites/claim",
                 Principal("invitee-1"),
-                new { token, displayAlias = "Nana" }),
-            CancellationToken.None);
+                new { token, displayAlias = "Nana" }
+            ),
+            CancellationToken.None
+        );
         Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
         var claimed = await ReadJsonAsync(claim);
         Assert.Equal("claimed", claimed["status"]?.Value<string>());
@@ -134,8 +158,11 @@ public sealed class BffInviteClaimTests
         var contributors = await store.ListAsync(
             "contributors",
             new Dictionary<string, string> { ["householdId"] = HouseholdId },
-            CancellationToken.None);
-        var contributor = Assert.Single(contributors, candidate => candidate["userId"]?.Value<string>() == "invitee-1");
+            CancellationToken.None
+        );
+        var contributor = Assert.Single(contributors, candidate =>
+            candidate["userId"]?.Value<string>() == "invitee-1"
+        );
         Assert.Equal("invitee-1", contributor["userId"]?.Value<string>());
         Assert.Equal("Nana", contributor["displayAlias"]?["*"]?.Value<string>());
 
@@ -144,8 +171,10 @@ public sealed class BffInviteClaimTests
                 "POST",
                 "/api/invites/claim",
                 Principal("invitee-1"),
-                new { token, displayAlias = "Nana" }),
-            CancellationToken.None);
+                new { token, displayAlias = "Nana" }
+            ),
+            CancellationToken.None
+        );
         Assert.Equal(HttpStatusCode.Conflict, reused.StatusCode);
         var error = await ReadTextAsync(reused);
         Assert.DoesNotContain(token!, error);
@@ -162,7 +191,8 @@ public sealed class BffInviteClaimTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["householdId"] = HouseholdId, ["role"] = "Full Contributor" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var token = JObject.Parse(created.Body)["token"]!.Value<string>()!;
 
         var claim = await functions.InvitesClaim(
@@ -170,8 +200,10 @@ public sealed class BffInviteClaimTests
                 "POST",
                 $"/api/invites/claim?token={Uri.EscapeDataString(token)}",
                 Principal("invitee-2"),
-                new { displayAlias = "Nana" }),
-            CancellationToken.None);
+                new { displayAlias = "Nana" }
+            ),
+            CancellationToken.None
+        );
 
         Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
         var claimed = await ReadJsonAsync(claim);
@@ -191,7 +223,8 @@ public sealed class BffInviteClaimTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["householdId"] = HouseholdId, ["role"] = "Full Contributor" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var id = JObject.Parse(created.Body)["id"]!.Value<string>()!;
         var token = JObject.Parse(created.Body)["token"]!.Value<string>()!;
 
@@ -201,7 +234,8 @@ public sealed class BffInviteClaimTests
             "GET",
             new Dictionary<string, string> { ["householdId"] = HouseholdId },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var item = await crud.ItemAsync(
             owner,
             "invites",
@@ -209,7 +243,8 @@ public sealed class BffInviteClaimTests
             "GET",
             new Dictionary<string, string>(),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var patched = await crud.ItemAsync(
             owner,
             "invites",
@@ -217,7 +252,8 @@ public sealed class BffInviteClaimTests
             "PATCH",
             new Dictionary<string, string>(),
             new JObject { ["status"] = "revoked", ["tokenHash"] = "caller" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         foreach (var body in new[] { listed.Body, item.Body, patched.Body })
         {
@@ -237,21 +273,31 @@ public sealed class BffInviteClaimTests
 
         var unauthenticated = await functions.InvitesClaim(
             Request("POST", "/api/invites/claim", null, new { token = "x", displayAlias = "Nana" }),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var missingToken = await functions.InvitesClaim(
-            Request("POST", "/api/invites/claim", Principal("invitee-1"), new { displayAlias = "Nana" }),
-            CancellationToken.None);
+            Request(
+                "POST",
+                "/api/invites/claim",
+                Principal("invitee-1"),
+                new { displayAlias = "Nana" }
+            ),
+            CancellationToken.None
+        );
         var malformed = await functions.InvitesClaim(
             new BffRequest(
                 "POST",
                 "/api/invites/claim",
                 new Dictionary<string, string>
                 {
-                    [PrincipalParser.ClientPrincipalHeader] =
-                        PrincipalParser.Serialize(Principal("invitee-1")),
+                    [PrincipalParser.ClientPrincipalHeader] = PrincipalParser.Serialize(
+                        Principal("invitee-1")
+                    ),
                 },
-                "{not-json"),
-            CancellationToken.None);
+                "{not-json"
+            ),
+            CancellationToken.None
+        );
 
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, missingToken.StatusCode);
@@ -270,7 +316,8 @@ public sealed class BffInviteClaimTests
             {
                 [PrincipalParser.ClientPrincipalHeader] = PrincipalParser.Serialize(owner),
             },
-            "{not-json");
+            "{not-json"
+        );
         var item = new BffRequest(
             "PATCH",
             "/api/households/h1",
@@ -278,9 +325,13 @@ public sealed class BffInviteClaimTests
             {
                 [PrincipalParser.ClientPrincipalHeader] = PrincipalParser.Serialize(owner),
             },
-            "{not-json");
+            "{not-json"
+        );
 
-        var collectionResponse = await functions.HouseholdsCollection(collection, CancellationToken.None);
+        var collectionResponse = await functions.HouseholdsCollection(
+            collection,
+            CancellationToken.None
+        );
         var itemResponse = await functions.HouseholdsItem(item, CancellationToken.None);
 
         Assert.Equal(HttpStatusCode.BadRequest, collectionResponse.StatusCode);
@@ -298,13 +349,15 @@ public sealed class BffInviteClaimTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["householdId"] = HouseholdId, ["role"] = "Full Contributor" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var invite = JObject.Parse(created.Body);
         var token = invite["token"]!.Value<string>()!;
 
         var options = await functions.InvitesClaim(
             Request("OPTIONS", "/api/invites/claim", null),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(HttpStatusCode.NoContent, options.StatusCode);
 
         var expired = (JObject)invite.DeepClone();
@@ -316,14 +369,17 @@ public sealed class BffInviteClaimTests
             "PUT",
             new Dictionary<string, string>(),
             expired,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var rejected = await functions.InvitesClaim(
             Request(
                 "POST",
                 "/api/invites/claim",
                 Principal("invitee-1"),
-                new { token, displayAlias = "Nana" }),
-            CancellationToken.None);
+                new { token, displayAlias = "Nana" }
+            ),
+            CancellationToken.None
+        );
         Assert.Equal(HttpStatusCode.Gone, rejected.StatusCode);
     }
 
@@ -336,20 +392,17 @@ public sealed class BffInviteClaimTests
         public override RetryContext RetryContext => null!;
         public override IServiceProvider InstanceServices { get; set; } = null!;
         public override FunctionDefinition FunctionDefinition => null!;
-        public override IDictionary<object, object> Items { get; set; } = new Dictionary<object, object>();
+        public override IDictionary<object, object> Items { get; set; } =
+            new Dictionary<object, object>();
         public override IInvocationFeatures Features => null!;
         public override CancellationToken CancellationToken => CancellationToken.None;
     }
 
     private sealed class FakeCookies : HttpCookies
     {
-        public override void Append(string name, string value)
-        {
-        }
+        public override void Append(string name, string value) { }
 
-        public override void Append(IHttpCookie cookie)
-        {
-        }
+        public override void Append(IHttpCookie cookie) { }
 
         public override IHttpCookie CreateNew() => null!;
     }
@@ -363,7 +416,8 @@ public sealed class BffInviteClaimTests
             string method,
             string path,
             Dictionary<string, string> headers,
-            string? body)
+            string? body
+        )
             : base(new FakeFunctionContext())
         {
             Method = method;
@@ -384,6 +438,7 @@ public sealed class BffInviteClaimTests
         public override Uri Url { get; }
         public override IEnumerable<ClaimsIdentity> Identities => [];
         public override string Method { get; }
+
         public override HttpResponseData CreateResponse() => new BffResponse(FunctionContext);
     }
 

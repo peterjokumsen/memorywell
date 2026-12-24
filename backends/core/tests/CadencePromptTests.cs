@@ -13,8 +13,8 @@ public sealed class CadencePromptTests
         public Task<string> CompleteAsync(
             IReadOnlyList<ChatMessage> messages,
             bool jsonObject,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult("How are you?");
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult("How are you?");
     }
 
     private sealed class UnconfiguredChat : IChatCompletionClient
@@ -22,30 +22,34 @@ public sealed class CadencePromptTests
         public Task<string> CompleteAsync(
             IReadOnlyList<ChatMessage> messages,
             bool jsonObject,
-            CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("Azure OpenAI not configured");
+            CancellationToken cancellationToken = default
+        ) => throw new InvalidOperationException("Azure OpenAI not configured");
     }
 
     private sealed class FakeEmbedding : IEmbeddingClient
     {
         public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
             string text,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<float>>(new float[EmbeddingDimensions.Size]);
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult<IReadOnlyList<float>>(new float[EmbeddingDimensions.Size]);
     }
 
-    private static (CadencePromptService Service, InMemoryDocumentStore Documents) Create(IChatCompletionClient? chat = null)
+    private static (CadencePromptService Service, InMemoryDocumentStore Documents) Create(
+        IChatCompletionClient? chat = null
+    )
     {
         var documents = new InMemoryDocumentStore();
         var repository = new MemoryRepository(
             new InMemoryMemoryStore(),
             new InMemoryMemoryMirror(),
             attempts: 1,
-            retryDelay: TimeSpan.Zero);
+            retryDelay: TimeSpan.Zero
+        );
         var cadence = new CadencePromptService(
             documents,
             new RagMemoryRetriever(repository, new FakeEmbedding()),
-            chat ?? new FakeChat());
+            chat ?? new FakeChat()
+        );
         return (cadence, documents);
     }
 
@@ -63,9 +67,12 @@ public sealed class CadencePromptTests
                 ["householdId"] = "h1",
                 ["displayAlias"] = new JObject { ["c1"] = "Nana" },
                 ["promptCadence"] = new JObject { ["c1"] = "weekly" },
-            });
+            }
+        );
 
-        var data = Data("""{"chronicle_id":"c1","contributor_id":"contrib-1","household_id":"h1"}""");
+        var data = Data(
+            """{"chronicle_id":"c1","contributor_id":"contrib-1","household_id":"h1"}"""
+        );
         await service.HandleAsync(data);
         await service.HandleAsync(data);
 
@@ -89,9 +96,12 @@ public sealed class CadencePromptTests
                 ["householdId"] = "h1",
                 ["displayAlias"] = new JObject { ["c1"] = "Nana" },
                 ["promptCadence"] = new JObject { ["c1"] = "weekly" },
-            });
+            }
+        );
 
-        await service.HandleAsync(Data("""{"chronicle_id":"c1","contributor_id":"user-1","household_id":"h1"}"""));
+        await service.HandleAsync(
+            Data("""{"chronicle_id":"c1","contributor_id":"user-1","household_id":"h1"}""")
+        );
 
         var prompt = Assert.Single(await documents.ListAsync("prompts"));
         Assert.Equal("Nana", prompt["alias"]?.Value<string>());
@@ -109,7 +119,8 @@ public sealed class CadencePromptTests
                 ["id"] = "contrib-1",
                 ["householdId"] = "h1",
                 ["promptCadence"] = new JObject { ["c1"] = "none" },
-            });
+            }
+        );
 
         await service.HandleAsync(Data("""{"chronicle_id":"c1","contributor_id":"contrib-1"}"""));
 
@@ -122,7 +133,11 @@ public sealed class CadencePromptTests
         var (service, documents) = Create();
 
         await service.HandleAsync(Data("""{"chronicle_id":"c1"}"""));
-        await service.HandleAsync(Data("""{"chronicle_id":"c1","contributor_id":"unknown-contributor","household_id":"h1","cadence":"weekly","alias":"Guest"}"""));
+        await service.HandleAsync(
+            Data(
+                """{"chronicle_id":"c1","contributor_id":"unknown-contributor","household_id":"h1","cadence":"weekly","alias":"Guest"}"""
+            )
+        );
 
         var prompt = Assert.Single(await documents.ListAsync("prompts"));
         Assert.Equal("Guest", prompt["alias"]?.Value<string>());
@@ -136,10 +151,13 @@ public sealed class CadencePromptTests
         var (service, _) = Create(new UnconfiguredChat());
 
         var prompt = await service.HandleAsync(
-            Data("""{"chronicle_id":"c1","contributor_id":"u1","cadence":"weekly"}"""));
+            Data("""{"chronicle_id":"c1","contributor_id":"u1","cadence":"weekly"}""")
+        );
 
         Assert.NotNull(prompt);
-        Assert.True(prompt!["question"]?.Type is JTokenType.Null or JTokenType.String
-            && string.IsNullOrEmpty(prompt["question"]?.Value<string>()));
+        Assert.True(
+            prompt!["question"]?.Type is JTokenType.Null or JTokenType.String
+                && string.IsNullOrEmpty(prompt["question"]?.Value<string>())
+        );
     }
 }

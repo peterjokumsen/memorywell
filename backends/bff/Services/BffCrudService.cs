@@ -23,7 +23,12 @@ public sealed class BffCrudService
     private const string ForbiddenMessage = "Forbidden";
     private const string SetupOperationIdField = "setupOperationId";
     private const string SetupOwnerVersionField = "setupOwnerVersion";
-    private static readonly string[] FilterFields = [HouseholdIdField, ChronicleIdField, ContributorIdField];
+    private static readonly string[] FilterFields =
+    [
+        HouseholdIdField,
+        ChronicleIdField,
+        ContributorIdField,
+    ];
     private static readonly HashSet<string> InviteProfiles = new(StringComparer.Ordinal)
     {
         InviteToken.TokenHashField,
@@ -46,7 +51,8 @@ public sealed class BffCrudService
         IBffCosmosStore store,
         BffAuthorizationService? authorization = null,
         IMemoryWriter? memoryWriter = null,
-        BffInstanceOwnerService? owners = null)
+        BffInstanceOwnerService? owners = null
+    )
     {
         this.store = store;
         this.authorization = authorization ?? new BffAuthorizationService(store);
@@ -60,7 +66,8 @@ public sealed class BffCrudService
         string method,
         IReadOnlyDictionary<string, string> query,
         JObject? body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (method == "OPTIONS")
             return new BffResult(204);
@@ -88,7 +95,8 @@ public sealed class BffCrudService
             requestedHouseholdId,
             body,
             cancellationToken,
-            requestedChronicleId);
+            requestedChronicleId
+        );
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
@@ -96,7 +104,13 @@ public sealed class BffCrudService
         {
             if (memoryWriter is null)
                 return BffResult.Text(503, "Memory writer not configured");
-            return await CreateMemoryAsync(principal, body, decision.Role, memoryWriter, cancellationToken);
+            return await CreateMemoryAsync(
+                principal,
+                body,
+                decision.Role,
+                memoryWriter,
+                cancellationToken
+            );
         }
 
         if (entityName == InvitesEntity && method == "POST")
@@ -134,12 +148,14 @@ public sealed class BffCrudService
         JObject Contributor,
         string HouseholdId,
         string ContributorId,
-        string OperationId);
+        string OperationId
+    );
 
     private async Task<BffResult> CreateInitialHouseholdAsync(
         AuthenticatedPrincipal principal,
         JObject? body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var householdEntity = BffEntities.Get(HouseholdsEntity);
         var validation = ValidateRequiredFields(householdEntity, body);
@@ -152,7 +168,9 @@ public sealed class BffCrudService
 
         var created = BuildCreatedDocument(householdEntity, body);
         var householdId = created["id"]!.Value<string>()!;
-        var contributorId = Uuid5.Create($"contributor|{householdId}|{principal.UserId}").ToString();
+        var contributorId = Uuid5
+            .Create($"contributor|{householdId}|{principal.UserId}")
+            .ToString();
         var contributor = BuildInitialOwnerContributor(principal, householdId, contributorId);
         var operationId = Guid.NewGuid().ToString("N");
         MarkSetupDocument(created, operationId, start);
@@ -169,14 +187,16 @@ public sealed class BffCrudService
             contributor,
             householdId,
             contributorId,
-            operationId);
+            operationId
+        );
         return await ExecuteInitialSetupAsync(context, cancellationToken);
     }
 
     private static JObject BuildInitialOwnerContributor(
         AuthenticatedPrincipal principal,
         string householdId,
-        string contributorId)
+        string contributorId
+    )
     {
         var now = UtcNowString();
         return new JObject
@@ -197,7 +217,8 @@ public sealed class BffCrudService
 
     private async Task<BffResult> ExecuteInitialSetupAsync(
         InitialSetupContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         SetupWriteResult? householdWrite = null;
         SetupWriteResult? contributorWrite = null;
@@ -208,7 +229,8 @@ public sealed class BffCrudService
                 context.Start,
                 null,
                 null,
-                cancellationToken);
+                cancellationToken
+            );
             if (claim != OwnerInitializationStatus.Active)
                 return NonActiveClaimResult(claim);
 
@@ -218,14 +240,12 @@ public sealed class BffCrudService
                 context.HouseholdId,
                 context.HouseholdId,
                 context.OperationId,
-                cancellationToken);
+                cancellationToken
+            );
             cancellationToken.ThrowIfCancellationRequested();
             if (householdWrite.Status == SetupWriteStatus.NotWritten)
             {
-                return await RollbackFailureResultAsync(
-                    context,
-                    householdWrite,
-                    null);
+                return await RollbackFailureResultAsync(context, householdWrite, null);
             }
             if (householdWrite.Status != SetupWriteStatus.Written)
                 return SetupWriteFailureResult(householdWrite.Status);
@@ -235,7 +255,8 @@ public sealed class BffCrudService
                 context.Start,
                 context.HouseholdId,
                 context.ContributorId,
-                cancellationToken);
+                cancellationToken
+            );
             if (claim != OwnerInitializationStatus.Active)
                 return NonActiveClaimResult(claim);
 
@@ -245,14 +266,12 @@ public sealed class BffCrudService
                 context.ContributorId,
                 context.HouseholdId,
                 context.OperationId,
-                cancellationToken);
+                cancellationToken
+            );
             cancellationToken.ThrowIfCancellationRequested();
             if (contributorWrite.Status == SetupWriteStatus.NotWritten)
             {
-                return await RollbackFailureResultAsync(
-                    context,
-                    householdWrite,
-                    contributorWrite);
+                return await RollbackFailureResultAsync(context, householdWrite, contributorWrite);
             }
             if (contributorWrite.Status != SetupWriteStatus.Written)
                 return SetupWriteFailureResult(contributorWrite.Status);
@@ -262,32 +281,24 @@ public sealed class BffCrudService
                 context.Start,
                 context.HouseholdId,
                 context.ContributorId,
-                cancellationToken);
+                cancellationToken
+            );
             if (completion == OwnerInitializationStatus.Completed)
                 return BffResult.Json(201, context.Response.ToString());
             if (completion == OwnerInitializationStatus.Uncertain)
                 return BffResult.Text(500, SetupRepairMessage);
             if (completion == OwnerInitializationStatus.ClaimLost)
                 return BffResult.Text(409, SetupClaimChangedMessage);
-            return await RollbackFailureResultAsync(
-                context,
-                householdWrite,
-                contributorWrite);
+            return await RollbackFailureResultAsync(context, householdWrite, contributorWrite);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await RollbackInitialHouseholdAsync(
-                context,
-                householdWrite,
-                contributorWrite);
+            await RollbackInitialHouseholdAsync(context, householdWrite, contributorWrite);
             throw;
         }
         catch (Exception)
         {
-            return await RollbackFailureResultAsync(
-                context,
-                householdWrite,
-                contributorWrite);
+            return await RollbackFailureResultAsync(context, householdWrite, contributorWrite);
         }
     }
 
@@ -317,12 +328,14 @@ public sealed class BffCrudService
     private async Task<BffResult> RollbackFailureResultAsync(
         InitialSetupContext context,
         SetupWriteResult? householdWrite,
-        SetupWriteResult? contributorWrite)
+        SetupWriteResult? contributorWrite
+    )
     {
         var rollback = await RollbackInitialHouseholdAsync(
             context,
             householdWrite,
-            contributorWrite);
+            contributorWrite
+        );
         if (rollback == SetupRollbackStatus.Completed)
             return BffResult.Json(201, context.Response.ToString());
         if (rollback == SetupRollbackStatus.RolledBack)
@@ -335,14 +348,16 @@ public sealed class BffCrudService
     private async Task<SetupRollbackStatus> RollbackInitialHouseholdAsync(
         InitialSetupContext context,
         SetupWriteResult? householdWrite,
-        SetupWriteResult? contributorWrite)
+        SetupWriteResult? contributorWrite
+    )
     {
         var ownerRollback = await owners.TryRollbackInitializationAsync(
             context.Principal,
             context.Start,
             context.HouseholdId,
             context.ContributorId,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         if (ownerRollback == OwnerInitializationStatus.Completed)
             return SetupRollbackStatus.Completed;
         if (ownerRollback == OwnerInitializationStatus.Uncertain)
@@ -358,7 +373,8 @@ public sealed class BffCrudService
                 context.ContributorId,
                 context.HouseholdId,
                 context.OperationId,
-                contributorWrite.Version);
+                contributorWrite.Version
+            );
         }
         var householdRemoved = true;
         if (householdWrite is { Status: SetupWriteStatus.Written })
@@ -368,7 +384,8 @@ public sealed class BffCrudService
                 context.HouseholdId,
                 context.HouseholdId,
                 context.OperationId,
-                householdWrite.Version);
+                householdWrite.Version
+            );
         }
         return contributorRemoved && householdRemoved
             ? SetupRollbackStatus.RolledBack
@@ -381,7 +398,8 @@ public sealed class BffCrudService
         string id,
         string partitionKey,
         string operationId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         try
         {
@@ -394,7 +412,8 @@ public sealed class BffCrudService
                 id,
                 partitionKey,
                 operationId,
-                CancellationToken.None);
+                CancellationToken.None
+            );
         }
         try
         {
@@ -402,7 +421,8 @@ public sealed class BffCrudService
                 entity,
                 id,
                 partitionKey,
-                CancellationToken.None);
+                CancellationToken.None
+            );
             if (current is null)
                 return new SetupWriteResult(SetupWriteStatus.Written);
             if (!MatchesSetupOperation(current.Document, operationId))
@@ -420,7 +440,8 @@ public sealed class BffCrudService
         string id,
         string partitionKey,
         string operationId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         BffVersionedDocument? current;
         try
@@ -443,7 +464,8 @@ public sealed class BffCrudService
         string id,
         string partitionKey,
         string operationId,
-        string? expectedVersion)
+        string? expectedVersion
+    )
     {
         if (string.IsNullOrWhiteSpace(expectedVersion))
             return false;
@@ -454,7 +476,8 @@ public sealed class BffCrudService
                 entity,
                 id,
                 partitionKey,
-                CancellationToken.None);
+                CancellationToken.None
+            );
         }
         catch (Exception)
         {
@@ -462,8 +485,10 @@ public sealed class BffCrudService
         }
         if (current is null)
             return true;
-        if (!MatchesSetupOperation(current.Document, operationId)
-            || !string.Equals(current.Version, expectedVersion, StringComparison.Ordinal))
+        if (
+            !MatchesSetupOperation(current.Document, operationId)
+            || !string.Equals(current.Version, expectedVersion, StringComparison.Ordinal)
+        )
         {
             return false;
         }
@@ -474,7 +499,8 @@ public sealed class BffCrudService
                 id,
                 partitionKey,
                 current.Version,
-                CancellationToken.None);
+                CancellationToken.None
+            );
         }
         catch (Exception)
         {
@@ -485,7 +511,8 @@ public sealed class BffCrudService
     private static void MarkSetupDocument(
         JObject document,
         string operationId,
-        OwnerInitializationStart start)
+        OwnerInitializationStart start
+    )
     {
         document[SetupOperationIdField] = operationId;
         document[SetupOwnerVersionField] = start.OwnerVersion;
@@ -495,27 +522,36 @@ public sealed class BffCrudService
         string.Equals(
             document[SetupOperationIdField]?.Value<string>(),
             operationId,
-            StringComparison.Ordinal);
+            StringComparison.Ordinal
+        );
 
     private async Task<BffResult> CreateInviteAsync(
         AuthenticatedPrincipal principal,
         JObject? body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         body ??= new JObject();
-        var roleRaw = body["role"]?.Type == JTokenType.String
-            ? body["role"]!.Value<string>()
-            : null;
+        var roleRaw =
+            body["role"]?.Type == JTokenType.String ? body["role"]!.Value<string>() : null;
         var role = string.IsNullOrWhiteSpace(roleRaw)
             ? MemoryWellRole.FullContributor
             : MemoryWellRoleExtensions.Parse(roleRaw);
         if (role is null)
             return BffResult.Text(400, "Invalid role");
 
-        var expiresRaw = body[ExpiresAtField]?.Type == JTokenType.String
-            ? body[ExpiresAtField]!.Value<string>()
-            : null;
-        if (!InviteToken.TryResolveExpiry(expiresRaw, DateTimeOffset.UtcNow, out _, out var expiresAt))
+        var expiresRaw =
+            body[ExpiresAtField]?.Type == JTokenType.String
+                ? body[ExpiresAtField]!.Value<string>()
+                : null;
+        if (
+            !InviteToken.TryResolveExpiry(
+                expiresRaw,
+                DateTimeOffset.UtcNow,
+                out _,
+                out var expiresAt
+            )
+        )
             return BffResult.Text(400, "Invalid expiresAt");
 
         var created = new JObject
@@ -528,16 +564,29 @@ public sealed class BffCrudService
             [ExpiresAtField] = expiresAt,
             ["createdBy"] = principal.UserId,
         };
-        foreach (var pair in body.Properties().Where(pair =>
-            pair.Name is not ("id" or CreatedAtField or HouseholdIdField or "status" or "role" or ExpiresAtField or "createdBy")
-            && !InviteProfiles.Contains(pair.Name)))
+        foreach (
+            var pair in body.Properties()
+                .Where(pair =>
+                    pair.Name
+                        is not (
+                            "id"
+                            or CreatedAtField
+                            or HouseholdIdField
+                            or "status"
+                            or "role"
+                            or ExpiresAtField
+                            or "createdBy"
+                        )
+                    && !InviteProfiles.Contains(pair.Name)
+                )
+        )
         {
             created[pair.Name] = pair.Value?.DeepClone();
         }
         if (created["canonicalRelation"]?.Type == JTokenType.String)
         {
-            created["canonicalRelation"] =
-                created["canonicalRelation"]!.Value<string>()?.Trim() ?? "";
+            created["canonicalRelation"] = created["canonicalRelation"]!.Value<string>()?.Trim()
+                ?? "";
         }
         if (created[DisplayAliasField]?.Type == JTokenType.String)
         {
@@ -570,10 +619,13 @@ public sealed class BffCrudService
         JObject? body,
         MemoryWellRole? role,
         IMemoryWriter writer,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         body ??= new JObject();
-        var isPrivate = ReadBool(body, IsPrivateField) ?? ReadBool(body, IsPrivateSnakeField) ?? false;
+        var isPrivate = ReadBool(body, IsPrivateField)
+            ?? ReadBool(body, IsPrivateSnakeField)
+            ?? false;
         if (isPrivate && role != MemoryWellRole.Owner)
             return BffResult.Text(403, ForbiddenMessage);
         var chronicleId = ReadString(body, "chronicleId") ?? ReadString(body, "chronicle_id");
@@ -583,7 +635,12 @@ public sealed class BffCrudService
         var householdId = ReadString(body, "householdId") ?? ReadString(body, "household_id");
         if (string.IsNullOrWhiteSpace(householdId))
         {
-            var chronicle = await store.FindAsync("chronicles", chronicleId, null, cancellationToken);
+            var chronicle = await store.FindAsync(
+                "chronicles",
+                chronicleId,
+                null,
+                cancellationToken
+            );
             householdId = chronicle?[HouseholdIdField]?.Value<string>();
         }
 
@@ -613,8 +670,10 @@ public sealed class BffCrudService
                 ParentMemoryId: ReadString(body, "parentMemoryId"),
                 TurnCount: body["turnCount"]?.Value<int>() ?? 0,
                 ConversationId: ReadString(body, "conversationId"),
-                IsPrivate: isPrivate),
-            cancellationToken);
+                IsPrivate: isPrivate
+            ),
+            cancellationToken
+        );
         return BffResult.Json(201, JObject.FromObject(saved).ToString());
     }
 
@@ -628,12 +687,18 @@ public sealed class BffCrudService
         AuthenticatedPrincipal principal,
         EntityDefinition entity,
         IReadOnlyDictionary<string, string> query,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         query.TryGetValue(HouseholdIdField, out var requestedHouseholdId);
         query.TryGetValue(ChronicleIdField, out var scopedChronicleId);
         if (entity.Name == HouseholdsEntity)
-            return await GetHouseholdsAsync(principal, query, requestedHouseholdId, cancellationToken);
+            return await GetHouseholdsAsync(
+                principal,
+                query,
+                requestedHouseholdId,
+                cancellationToken
+            );
 
         var decision = await authorization.AuthorizeAsync(
             principal,
@@ -642,14 +707,16 @@ public sealed class BffCrudService
             requestedHouseholdId,
             null,
             cancellationToken,
-            scopedChronicleId);
+            scopedChronicleId
+        );
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
         var householdId = await authorization.ResolveHouseholdIdForQueryAsync(
             requestedHouseholdId,
             scopedChronicleId,
-            cancellationToken);
+            cancellationToken
+        );
         var filters = FilterFields
             .Where(field => query.TryGetValue(field, out var value) && !string.IsNullOrEmpty(value))
             .ToDictionary(field => field, field => query[field]);
@@ -662,7 +729,10 @@ public sealed class BffCrudService
         {
             documents = await store.ListAsync(entity.Name, filters, cancellationToken);
         }
-        if (!query.TryGetValue("includeDeleted", out var includeDeleted) || includeDeleted != "true")
+        if (
+            !query.TryGetValue("includeDeleted", out var includeDeleted)
+            || includeDeleted != "true"
+        )
             documents = documents.Where(document => !IsDeleted(document)).ToArray();
 
         documents = await FilterVisibleAsync(principal, entity, documents, cancellationToken);
@@ -682,27 +752,36 @@ public sealed class BffCrudService
         AuthenticatedPrincipal principal,
         IReadOnlyDictionary<string, string> query,
         string? requestedHouseholdId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var memberships = await authorization.ResolveMembershipsAsync(principal, cancellationToken);
         var permitted = memberships
             .Select(membership => membership.HouseholdId)
             .ToHashSet(StringComparer.Ordinal);
-        if (!string.IsNullOrWhiteSpace(requestedHouseholdId) && !permitted.Contains(requestedHouseholdId))
+        if (
+            !string.IsNullOrWhiteSpace(requestedHouseholdId)
+            && !permitted.Contains(requestedHouseholdId)
+        )
             return BffResult.Text(403, ForbiddenMessage);
 
-        var includeDeleted = query.TryGetValue("includeDeleted", out var includeDeletedValue)
+        var includeDeleted =
+            query.TryGetValue("includeDeleted", out var includeDeletedValue)
             && includeDeletedValue == "true";
         var households = await store.ListAsync(
             HouseholdsEntity,
             new Dictionary<string, string>(),
-            cancellationToken);
+            cancellationToken
+        );
         var visible = households
             .Where(household =>
             {
                 var id = household["id"]?.Value<string>() ?? "";
                 return permitted.Contains(id)
-                    && (string.IsNullOrWhiteSpace(requestedHouseholdId) || id == requestedHouseholdId)
+                    && (
+                        string.IsNullOrWhiteSpace(requestedHouseholdId)
+                        || id == requestedHouseholdId
+                    )
                     && (includeDeleted || !IsDeleted(household));
             })
             .ToArray();
@@ -712,35 +791,41 @@ public sealed class BffCrudService
     private async Task<IReadOnlyList<JObject>> ListHouseholdMemoriesAsync(
         string householdId,
         IReadOnlyDictionary<string, string> query,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
-        var requestedChronicle = query.TryGetValue(ChronicleIdField, out var chronicleFilter)
+        var requestedChronicle =
+            query.TryGetValue(ChronicleIdField, out var chronicleFilter)
             && !string.IsNullOrWhiteSpace(chronicleFilter)
-            ? chronicleFilter
-            : null;
+                ? chronicleFilter
+                : null;
         var chronicleIds = await LoadHouseholdChronicleIdsAsync(
             householdId,
             requestedChronicle,
-            cancellationToken);
+            cancellationToken
+        );
         var documents = new Dictionary<string, JObject>(StringComparer.Ordinal);
         await AddChronicleMemoriesAsync(chronicleIds, documents, cancellationToken);
         await AddDirectHouseholdMemoriesAsync(
             householdId,
             requestedChronicle,
             documents,
-            cancellationToken);
+            cancellationToken
+        );
         return FilterMemoriesByContributor(query, documents.Values);
     }
 
     private async Task<IReadOnlyList<string>> LoadHouseholdChronicleIdsAsync(
         string householdId,
         string? requestedChronicle,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var chronicles = await store.ListAsync(
             "chronicles",
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
-            cancellationToken);
+            cancellationToken
+        );
         return chronicles
             .Select(chronicle => chronicle["id"]?.Value<string>())
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -753,14 +838,16 @@ public sealed class BffCrudService
     private async Task AddChronicleMemoriesAsync(
         IReadOnlyList<string> chronicleIds,
         Dictionary<string, JObject> documents,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         foreach (var chronicleId in chronicleIds)
         {
             var items = await store.ListAsync(
                 MemoriesEntity,
                 new Dictionary<string, string> { [ChronicleIdField] = chronicleId },
-                cancellationToken);
+                cancellationToken
+            );
             AddMemoriesById(items, documents);
         }
     }
@@ -769,24 +856,29 @@ public sealed class BffCrudService
         string householdId,
         string? requestedChronicle,
         Dictionary<string, JObject> documents,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var direct = await store.ListAsync(
             MemoriesEntity,
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
-            cancellationToken);
+            cancellationToken
+        );
         var matching = direct.Where(item =>
             requestedChronicle is null
             || string.Equals(
                 item[ChronicleIdField]?.Value<string>(),
                 requestedChronicle,
-                StringComparison.Ordinal));
+                StringComparison.Ordinal
+            )
+        );
         AddMemoriesById(matching, documents);
     }
 
     private static void AddMemoriesById(
         IEnumerable<JObject> items,
-        Dictionary<string, JObject> documents)
+        Dictionary<string, JObject> documents
+    )
     {
         foreach (var item in items)
         {
@@ -798,10 +890,13 @@ public sealed class BffCrudService
 
     private static JObject[] FilterMemoriesByContributor(
         IReadOnlyDictionary<string, string> query,
-        IEnumerable<JObject> documents)
+        IEnumerable<JObject> documents
+    )
     {
-        if (query.TryGetValue(ContributorIdField, out var contributorId)
-            && !string.IsNullOrWhiteSpace(contributorId))
+        if (
+            query.TryGetValue(ContributorIdField, out var contributorId)
+            && !string.IsNullOrWhiteSpace(contributorId)
+        )
         {
             return documents
                 .Where(item => item[ContributorIdField]?.Value<string>() == contributorId)
@@ -812,41 +907,71 @@ public sealed class BffCrudService
 
     private static (IReadOnlyList<JObject> Documents, string? Error) ApplyMemoryPaging(
         IReadOnlyList<JObject> documents,
-        IReadOnlyDictionary<string, string> query)
+        IReadOnlyDictionary<string, string> query
+    )
     {
         IEnumerable<JObject> result = documents;
         if (query.TryGetValue("since", out var since) && !string.IsNullOrWhiteSpace(since))
         {
-            if (!DateTimeOffset.TryParse(
-                since,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal,
-                out var sinceTime))
+            if (
+                !DateTimeOffset.TryParse(
+                    since,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal,
+                    out var sinceTime
+                )
+            )
             {
                 if (!DateOnly.TryParse(since, CultureInfo.InvariantCulture, out var sinceDate))
                     return ([], "Invalid since");
-                sinceTime = new DateTimeOffset(sinceDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+                sinceTime = new DateTimeOffset(
+                    sinceDate.ToDateTime(TimeOnly.MinValue),
+                    TimeSpan.Zero
+                );
             }
             result = result.Where(document => MemoryTimestamp(document) >= sinceTime);
         }
 
         var sorted = result
             .OrderByDescending(MemoryTimestamp)
-            .ThenByDescending(document => document["id"]?.Value<string>() ?? "", StringComparer.Ordinal)
+            .ThenByDescending(
+                document => document["id"]?.Value<string>() ?? "",
+                StringComparer.Ordinal
+            )
             .ToArray();
 
         var offset = 0;
-        if (query.TryGetValue("offset", out var offsetValue)
+        if (
+            query.TryGetValue("offset", out var offsetValue)
             && !string.IsNullOrWhiteSpace(offsetValue)
-            && (!int.TryParse(offsetValue, NumberStyles.None, CultureInfo.InvariantCulture, out offset) || offset < 0))
+            && (
+                !int.TryParse(
+                    offsetValue,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out offset
+                )
+                || offset < 0
+            )
+        )
         {
             return ([], "Invalid offset");
         }
 
         var limit = int.MaxValue;
-        if (query.TryGetValue("limit", out var limitValue)
+        if (
+            query.TryGetValue("limit", out var limitValue)
             && !string.IsNullOrWhiteSpace(limitValue)
-            && (!int.TryParse(limitValue, NumberStyles.None, CultureInfo.InvariantCulture, out limit) || limit <= 0))
+            && (
+                !int.TryParse(
+                    limitValue,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out limit
+                )
+                || limit <= 0
+            )
+        )
         {
             return ([], "Invalid limit");
         }
@@ -857,14 +982,28 @@ public sealed class BffCrudService
     private static DateTimeOffset MemoryTimestamp(JObject document)
     {
         var createdAt = document["createdAt"]?.Value<string>();
-        if (!string.IsNullOrWhiteSpace(createdAt)
-            && DateTimeOffset.TryParse(createdAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var created))
+        if (
+            !string.IsNullOrWhiteSpace(createdAt)
+            && DateTimeOffset.TryParse(
+                createdAt,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal,
+                out var created
+            )
+        )
         {
             return created;
         }
         var date = document["date"]?.Value<string>();
-        if (!string.IsNullOrWhiteSpace(date)
-            && DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        if (
+            !string.IsNullOrWhiteSpace(date)
+            && DateTimeOffset.TryParse(
+                date,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal,
+                out var parsed
+            )
+        )
         {
             return parsed;
         }
@@ -875,12 +1014,20 @@ public sealed class BffCrudService
         AuthenticatedPrincipal principal,
         EntityDefinition entity,
         IReadOnlyList<JObject> documents,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var visible = new List<JObject>();
         foreach (var document in documents)
         {
-            if (await authorization.CanReadDocumentAsync(principal, entity.Name, document, cancellationToken))
+            if (
+                await authorization.CanReadDocumentAsync(
+                    principal,
+                    entity.Name,
+                    document,
+                    cancellationToken
+                )
+            )
                 visible.Add(document);
         }
 
@@ -893,9 +1040,13 @@ public sealed class BffCrudService
         foreach (var field in entity.RequiredFields)
         {
             var value = body[field];
-            var missing = value is null
+            var missing =
+                value is null
                 || value.Type == JTokenType.Null
-                || (value.Type == JTokenType.String && string.IsNullOrWhiteSpace(value.Value<string>()));
+                || (
+                    value.Type == JTokenType.String
+                    && string.IsNullOrWhiteSpace(value.Value<string>())
+                );
             if (missing)
                 return BffResult.Text(400, $"Missing {field}");
         }
@@ -912,8 +1063,12 @@ public sealed class BffCrudService
             [CreatedAtField] = UtcNowString(),
         };
         foreach (var pair in entity.Defaults)
-            created[pair.Key] = pair.Value is null ? JValue.CreateNull() : JToken.FromObject(pair.Value);
-        foreach (var pair in body.Properties().Where(pair => pair.Name is not ("id" or CreatedAtField)))
+            created[pair.Key] = pair.Value is null
+                ? JValue.CreateNull()
+                : JToken.FromObject(pair.Value);
+        foreach (
+            var pair in body.Properties().Where(pair => pair.Name is not ("id" or CreatedAtField))
+        )
             created[pair.Name] = pair.Value?.DeepClone();
 
         return created;
@@ -926,7 +1081,8 @@ public sealed class BffCrudService
         string method,
         IReadOnlyDictionary<string, string> query,
         JObject? body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (method == "OPTIONS")
             return new BffResult(204);
@@ -941,11 +1097,25 @@ public sealed class BffCrudService
         var partitionKey = householdId ?? chronicleId;
 
         if (method == "GET")
-            return await GetItemAsync(principal, entityName, id, partitionKey, query, cancellationToken);
+            return await GetItemAsync(
+                principal,
+                entityName,
+                id,
+                partitionKey,
+                query,
+                cancellationToken
+            );
 
         var existing = await store.FindAsync(entityName, id, null, cancellationToken);
         if (existing is null)
-            return await MissingItemAsync(principal, entityName, method, householdId, body, cancellationToken);
+            return await MissingItemAsync(
+                principal,
+                entityName,
+                method,
+                householdId,
+                body,
+                cancellationToken
+            );
 
         var decision = await authorization.AuthorizeAsync(
             principal,
@@ -954,7 +1124,8 @@ public sealed class BffCrudService
             householdId,
             existing,
             cancellationToken,
-            chronicleId);
+            chronicleId
+        );
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
@@ -969,22 +1140,28 @@ public sealed class BffCrudService
             existing,
             body,
             decision.Role,
-            cancellationToken);
+            cancellationToken
+        );
         if (bodyResult is not null)
             return bodyResult;
 
         if (method == "PUT")
             return await PutItemAsync(entityName, id, entity, body, existing, cancellationToken);
 
-        foreach (var pair in body.Properties().Where(pair =>
-            pair.Name is not ("id" or CreatedAtField)
-            && !(entityName == InvitesEntity && InviteProfiles.Contains(pair.Name))))
+        foreach (
+            var pair in body.Properties()
+                .Where(pair =>
+                    pair.Name is not ("id" or CreatedAtField)
+                    && !(entityName == InvitesEntity && InviteProfiles.Contains(pair.Name))
+                )
+        )
             existing[pair.Name] = pair.Value?.DeepClone();
 
         await store.UpsertAsync(entityName, existing, cancellationToken);
         return BffResult.Json(
             200,
-            (entityName == InvitesEntity ? SanitizeInviteDocument(existing) : existing).ToString());
+            (entityName == InvitesEntity ? SanitizeInviteDocument(existing) : existing).ToString()
+        );
     }
 
     private async Task<BffResult> MissingItemAsync(
@@ -993,7 +1170,8 @@ public sealed class BffCrudService
         string method,
         string? householdId,
         JObject? body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var decision = await authorization.AuthorizeAsync(
             principal,
@@ -1001,7 +1179,8 @@ public sealed class BffCrudService
             method,
             householdId,
             body,
-            cancellationToken);
+            cancellationToken
+        );
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
         return BffResult.Text(404, "Not found");
@@ -1014,7 +1193,8 @@ public sealed class BffCrudService
         JObject existing,
         JObject body,
         MemoryWellRole? role,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (HasScopeChange(existing, body))
             return BffResult.Text(403, ForbiddenMessage);
@@ -1023,7 +1203,8 @@ public sealed class BffCrudService
             entityName,
             method,
             body,
-            cancellationToken);
+            cancellationToken
+        );
         if (scopeFailure is not null)
             return scopeFailure;
         return NormalizeMemoryPrivacy(entityName, body, role);
@@ -1034,7 +1215,8 @@ public sealed class BffCrudService
         string entityName,
         string method,
         JObject body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (body[HouseholdIdField] is null && body[ChronicleIdField] is null)
             return null;
@@ -1045,21 +1227,21 @@ public sealed class BffCrudService
             ReadOptionalString(body, HouseholdIdField),
             body,
             cancellationToken,
-            ReadOptionalString(body, ChronicleIdField));
+            ReadOptionalString(body, ChronicleIdField)
+        );
         return bodyDecision.Allowed
             ? null
             : BffResult.Text(bodyDecision.StatusCode, bodyDecision.Message);
     }
 
     private static string? ReadOptionalString(JObject document, string field) =>
-        document[field]?.Type == JTokenType.String
-            ? document[field]!.Value<string>()
-            : null;
+        document[field]?.Type == JTokenType.String ? document[field]!.Value<string>() : null;
 
     private static BffResult? NormalizeMemoryPrivacy(
         string entityName,
         JObject body,
-        MemoryWellRole? role)
+        MemoryWellRole? role
+    )
     {
         if (entityName != MemoriesEntity)
             return null;
@@ -1094,7 +1276,8 @@ public sealed class BffCrudService
         string id,
         string? partitionKey,
         IReadOnlyDictionary<string, string> query,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var document = await store.FindAsync(entityName, id, partitionKey, cancellationToken);
         query.TryGetValue(HouseholdIdField, out var householdId);
@@ -1108,21 +1291,21 @@ public sealed class BffCrudService
             householdId,
             document,
             cancellationToken,
-            chronicleId);
+            chronicleId
+        );
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
         if (document is null || (IsDeleted(document) && !IncludeDeleted(query)))
             return BffResult.Text(404, "Not found");
-        var result = entityName == InvitesEntity
-            ? SanitizeInviteDocument(document)
-            : document;
+        var result = entityName == InvitesEntity ? SanitizeInviteDocument(document) : document;
         return BffResult.Json(200, result.ToString());
     }
 
     private async Task<BffResult> DeleteItemAsync(
         string entityName,
         JObject existing,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         existing["deletedAt"] = UtcNowString();
         existing["isDeleted"] = true;
@@ -1136,28 +1319,35 @@ public sealed class BffCrudService
         EntityDefinition entity,
         JObject body,
         JObject existing,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var replacement = new JObject
         {
             ["id"] = id,
-            [CreatedAtField] = existing[CreatedAtField]?.DeepClone() ?? JValue.CreateString(UtcNowString()),
+            [CreatedAtField] = existing[CreatedAtField]?.DeepClone()
+                ?? JValue.CreateString(UtcNowString()),
         };
-        foreach (var pair in body.Properties().Where(pair =>
-            pair.Name is not ("id" or CreatedAtField)
-            && !(entityName == InvitesEntity && InviteProfiles.Contains(pair.Name))))
+        foreach (
+            var pair in body.Properties()
+                .Where(pair =>
+                    pair.Name is not ("id" or CreatedAtField)
+                    && !(entityName == InvitesEntity && InviteProfiles.Contains(pair.Name))
+                )
+        )
             replacement[pair.Name] = pair.Value?.DeepClone();
 
         if (entityName == InvitesEntity && existing[InviteToken.TokenHashField] is not null)
-            replacement[InviteToken.TokenHashField] = existing[InviteToken.TokenHashField]!.DeepClone();
+            replacement[InviteToken.TokenHashField] = existing[
+                InviteToken.TokenHashField
+            ]!.DeepClone();
 
         if (entity.PartitionKeyField != "id" && replacement[entity.PartitionKeyField] is null)
             replacement[entity.PartitionKeyField] = existing[entity.PartitionKeyField]?.DeepClone();
 
         await store.UpsertAsync(entityName, replacement, cancellationToken);
-        var response = entityName == InvitesEntity
-            ? SanitizeInviteDocument(replacement)
-            : replacement;
+        var response =
+            entityName == InvitesEntity ? SanitizeInviteDocument(replacement) : replacement;
         return BffResult.Json(200, response.ToString());
     }
 

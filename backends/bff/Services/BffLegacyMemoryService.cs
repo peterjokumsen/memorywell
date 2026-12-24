@@ -16,7 +16,8 @@ public sealed class BffLegacyMemoryService(BffCrudService crudService)
     public async Task<BffResult> RecordAsync(
         AuthenticatedPrincipal? principal,
         string rawBody,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         JObject? body;
         try
@@ -28,12 +29,12 @@ public sealed class BffLegacyMemoryService(BffCrudService crudService)
             return BffResult.Json(400, Error("Invalid request body"));
         }
 
-        if (body is null || !RequiredFields.All(field =>
-                body[field]?.Type == JTokenType.String))
+        if (body is null || !RequiredFields.All(field => body[field]?.Type == JTokenType.String))
         {
             return BffResult.Json(
                 422,
-                Error("chronicle_id, contributor_id, alias, and text are required"));
+                Error("chronicle_id, contributor_id, alias, and text are required")
+            );
         }
 
         var normalized = (JObject)body.DeepClone();
@@ -47,7 +48,8 @@ public sealed class BffLegacyMemoryService(BffCrudService crudService)
             "POST",
             new Dictionary<string, string>(),
             normalized,
-            cancellationToken);
+            cancellationToken
+        );
         if (result.StatusCode != 201 || principal is null)
             return result;
         var saved = JObject.Parse(result.Body);
@@ -57,7 +59,8 @@ public sealed class BffLegacyMemoryService(BffCrudService crudService)
     public async Task<BffResult> ListByChronicleAsync(
         AuthenticatedPrincipal? principal,
         string chronicleId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var result = await crudService.CollectionAsync(
             principal,
@@ -65,7 +68,8 @@ public sealed class BffLegacyMemoryService(BffCrudService crudService)
             "GET",
             new Dictionary<string, string> { ["chronicleId"] = chronicleId },
             null,
-            cancellationToken);
+            cancellationToken
+        );
         if (result.StatusCode != 200)
             return result;
         var documents = JArray.Parse(result.Body);
@@ -102,6 +106,5 @@ public sealed class BffLegacyMemoryService(BffCrudService crudService)
     private static string? NullableStringField(JObject document, string name) =>
         document[name]?.Type == JTokenType.String ? document[name]!.Value<string>() : null;
 
-    private static string Error(string detail) =>
-        new JObject { ["detail"] = detail }.ToString();
+    private static string Error(string detail) => new JObject { ["detail"] = detail }.ToString();
 }

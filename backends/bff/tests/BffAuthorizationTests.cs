@@ -1,5 +1,5 @@
-using MemoryWell.Core.Security;
 using MemoryWell.Bff.Services;
+using MemoryWell.Core.Security;
 using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Bff.Tests;
@@ -16,7 +16,8 @@ public sealed class BffAuthorizationTests
         string userId = "user-1",
         string role = "Owner",
         string? contributorId = null,
-        string? identityProvider = "aad")
+        string? identityProvider = "aad"
+    )
     {
         var store = new InMemoryBffCosmosStore();
         await BffTestHelpers.SeedMembershipAsync(
@@ -25,7 +26,8 @@ public sealed class BffAuthorizationTests
             userId,
             role,
             contributorId,
-            identityProvider);
+            identityProvider
+        );
         return store;
     }
 
@@ -40,7 +42,8 @@ public sealed class BffAuthorizationTests
             "GET",
             new Dictionary<string, string>(),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(401, result.StatusCode);
     }
@@ -51,8 +54,14 @@ public sealed class BffAuthorizationTests
         var store = await StoreWithMembershipAsync(role: "Observer");
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
         var service = new BffCrudService(store);
         var observer = Principal();
 
@@ -62,14 +71,16 @@ public sealed class BffAuthorizationTests
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h1" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var write = await service.CollectionAsync(
             observer,
             "chronicles",
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["householdId"] = "h1", ["name"] = "No" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(200, read.StatusCode);
         Assert.Equal(403, write.StatusCode);
@@ -81,9 +92,19 @@ public sealed class BffAuthorizationTests
         var store = await StoreWithMembershipAsync(role: "Full Contributor");
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
-        var service = new BffCrudService(store, new BffAuthorizationService(store), new TestMemoryWriter(store));
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
+        var service = new BffCrudService(
+            store,
+            new BffAuthorizationService(store),
+            new TestMemoryWriter(store)
+        );
         var contributor = Principal();
 
         var memory = await service.CollectionAsync(
@@ -97,21 +118,24 @@ public sealed class BffAuthorizationTests
                 ["contributorId"] = "user-1",
                 ["text"] = "A memory",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var contributorCreate = await service.CollectionAsync(
             contributor,
             "contributors",
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["householdId"] = "h1", ["name"] = "Someone" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var flags = await service.CollectionAsync(
             contributor,
             "flags",
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h1" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(201, memory.StatusCode);
         Assert.Equal(403, contributorCreate.StatusCode);
@@ -124,8 +148,14 @@ public sealed class BffAuthorizationTests
         var store = await StoreWithMembershipAsync("h1", "owner-1", "Owner");
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c2", ["householdId"] = "h2", ["name"] = "Other" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c2",
+                ["householdId"] = "h2",
+                ["name"] = "Other",
+            },
+            CancellationToken.None
+        );
         var service = new BffCrudService(store);
         var ownerOfH1 = Principal("owner-1");
 
@@ -135,14 +165,16 @@ public sealed class BffAuthorizationTests
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h2" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var createOther = await service.CollectionAsync(
             ownerOfH1,
             "chronicles",
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["householdId"] = "h2", ["name"] = "No" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(403, readOther.StatusCode);
         Assert.Equal(403, createOther.StatusCode);
@@ -154,13 +186,29 @@ public sealed class BffAuthorizationTests
         var store = await StoreWithMembershipAsync("h1", "owner-1", "Owner");
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c2", ["householdId"] = "h2", ["name"] = "Other" },
-            CancellationToken.None);
-        var service = new BffCrudService(store, new BffAuthorizationService(store), new TestMemoryWriter(store));
+            new JObject
+            {
+                ["id"] = "c2",
+                ["householdId"] = "h2",
+                ["name"] = "Other",
+            },
+            CancellationToken.None
+        );
+        var service = new BffCrudService(
+            store,
+            new BffAuthorizationService(store),
+            new TestMemoryWriter(store)
+        );
         var ownerOfH1 = Principal("owner-1");
 
         var allowed = await service.CollectionAsync(
@@ -168,22 +216,35 @@ public sealed class BffAuthorizationTests
             "memories",
             "POST",
             new Dictionary<string, string>(),
-            new JObject { ["chronicleId"] = "c1", ["contributorId"] = "owner-1", ["text"] = "Allowed" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["chronicleId"] = "c1",
+                ["contributorId"] = "owner-1",
+                ["text"] = "Allowed",
+            },
+            CancellationToken.None
+        );
         var wrongChronicle = await service.CollectionAsync(
             ownerOfH1,
             "memories",
             "POST",
             new Dictionary<string, string>(),
-            new JObject { ["chronicleId"] = "c2", ["contributorId"] = "owner-1", ["text"] = "Denied" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["chronicleId"] = "c2",
+                ["contributorId"] = "owner-1",
+                ["text"] = "Denied",
+            },
+            CancellationToken.None
+        );
         var wrongChronicleRead = await service.CollectionAsync(
             ownerOfH1,
             "memories",
             "GET",
             new Dictionary<string, string> { ["chronicleId"] = "c2" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(201, allowed.StatusCode);
         Assert.Equal(403, wrongChronicle.StatusCode);
@@ -196,8 +257,14 @@ public sealed class BffAuthorizationTests
         var store = await StoreWithMembershipAsync();
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
         var service = new BffCrudService(store, new BffAuthorizationService(store));
 
         var result = await service.CollectionAsync(
@@ -205,11 +272,23 @@ public sealed class BffAuthorizationTests
             "memories",
             "POST",
             new Dictionary<string, string>(),
-            new JObject { ["chronicleId"] = "c1", ["contributorId"] = "user-1", ["text"] = "No writer" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["chronicleId"] = "c1",
+                ["contributorId"] = "user-1",
+                ["text"] = "No writer",
+            },
+            CancellationToken.None
+        );
 
         Assert.Equal(503, result.StatusCode);
-        Assert.Empty(await store.ListAsync("memories", new Dictionary<string, string>(), CancellationToken.None));
+        Assert.Empty(
+            await store.ListAsync(
+                "memories",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
     }
 
     [Fact]
@@ -224,7 +303,8 @@ public sealed class BffAuthorizationTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["chronicleId"] = "missing-chronicle", ["text"] = "Hi" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(403, result.StatusCode);
     }
@@ -235,9 +315,19 @@ public sealed class BffAuthorizationTests
         var store = await StoreWithMembershipAsync(role: "Full Contributor");
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
-        var service = new BffCrudService(store, new BffAuthorizationService(store), new TestMemoryWriter(store));
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
+        var service = new BffCrudService(
+            store,
+            new BffAuthorizationService(store),
+            new TestMemoryWriter(store)
+        );
         var principal = Principal();
 
         var memory = await service.CollectionAsync(
@@ -245,15 +335,22 @@ public sealed class BffAuthorizationTests
             "memories",
             "POST",
             new Dictionary<string, string>(),
-            new JObject { ["chronicleId"] = "c1", ["contributorId"] = "user-1", ["text"] = "Hi" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["chronicleId"] = "c1",
+                ["contributorId"] = "user-1",
+                ["text"] = "Hi",
+            },
+            CancellationToken.None
+        );
         var householdWrite = await service.CollectionAsync(
             principal,
             "households",
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["name"] = "Not allowed" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(201, memory.StatusCode);
         Assert.Equal(403, householdWrite.StatusCode);
@@ -265,20 +362,30 @@ public sealed class BffAuthorizationTests
         var store = await StoreWithMembershipAsync("h1", "owner-2", "Owner");
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
-        var encoded = Convert.ToBase64String(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            identityProvider = "aad",
-            userId = "user-1",
-            userDetails = "Nana",
-            userRoles = LegacyRoles,
-            claims = new[]
+            new JObject
             {
-                new { typ = "roles", val = "Owner" },
-                new { typ = "householdId", val = "h1" },
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
             },
-        }));
+            CancellationToken.None
+        );
+        var encoded = Convert.ToBase64String(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                new
+                {
+                    identityProvider = "aad",
+                    userId = "user-1",
+                    userDetails = "Nana",
+                    userRoles = LegacyRoles,
+                    claims = new[]
+                    {
+                        new { typ = "roles", val = "Owner" },
+                        new { typ = "householdId", val = "h1" },
+                    },
+                }
+            )
+        );
         var claimedPrincipal = PrincipalParser.ParseEncoded(encoded)!;
         var service = new BffCrudService(store);
 
@@ -288,14 +395,16 @@ public sealed class BffAuthorizationTests
             "GET",
             new Dictionary<string, string>(),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var chronicles = await service.CollectionAsync(
             claimedPrincipal,
             "chronicles",
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h1" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(200, households.StatusCode);
         Assert.Empty(JArray.Parse(households.Body));
@@ -316,18 +425,26 @@ public sealed class BffAuthorizationTests
                 ["contact"] = "nana@example.com",
                 ["role"] = "Owner",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         await BffTestHelpers.SeedMembershipAsync(
             store,
             "h1",
             "user-1",
             "Observer",
             "provider-mismatch",
-            "github");
+            "github"
+        );
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
         var service = new BffCrudService(store);
         var principal = BffTestHelpers.Principal("user-1", "nana@example.com", "aad");
 
@@ -337,19 +454,28 @@ public sealed class BffAuthorizationTests
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h1" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(403, read.StatusCode);
 
         await store.DeleteAsync("contributors", "provider-mismatch", "h1", CancellationToken.None);
-        await BffTestHelpers.SeedMembershipAsync(store, "h1", "user-1", "Observer", "provider-match", "aad");
+        await BffTestHelpers.SeedMembershipAsync(
+            store,
+            "h1",
+            "user-1",
+            "Observer",
+            "provider-match",
+            "aad"
+        );
         var allowed = await service.CollectionAsync(
             principal,
             "chronicles",
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h1" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(200, allowed.StatusCode);
     }
 }

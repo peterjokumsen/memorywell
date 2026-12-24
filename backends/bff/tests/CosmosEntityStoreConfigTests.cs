@@ -1,5 +1,5 @@
-using MemoryWell.Core.Persistence;
 using MemoryWell.Bff.Services;
+using MemoryWell.Core.Persistence;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Configuration;
 
@@ -13,16 +13,16 @@ public sealed class CosmosEntityStoreConfigTests
         var prefix = $"MW_BFF_TEST_{Guid.NewGuid():N}_";
         Environment.SetEnvironmentVariable(
             prefix + "CosmosDBConnection__accountEndpoint",
-            "https://example.documents.azure.com:443/");
+            "https://example.documents.azure.com:443/"
+        );
         Environment.SetEnvironmentVariable(
             prefix + "CosmosDBConnection__clientId",
-            "00000000-0000-0000-0000-000000000001");
+            "00000000-0000-0000-0000-000000000001"
+        );
 
         try
         {
-            var configuration = new ConfigurationBuilder()
-                .AddEnvironmentVariables(prefix)
-                .Build();
+            var configuration = new ConfigurationBuilder().AddEnvironmentVariables(prefix).Build();
 
             using var store = new CosmosEntityStore(configuration);
 
@@ -30,7 +30,10 @@ public sealed class CosmosEntityStoreConfigTests
         }
         finally
         {
-            Environment.SetEnvironmentVariable(prefix + "CosmosDBConnection__accountEndpoint", null);
+            Environment.SetEnvironmentVariable(
+                prefix + "CosmosDBConnection__accountEndpoint",
+                null
+            );
             Environment.SetEnvironmentVariable(prefix + "CosmosDBConnection__clientId", null);
         }
     }
@@ -39,10 +42,9 @@ public sealed class CosmosEntityStoreConfigTests
     public void UsesLocalCosmosEndpointSetting()
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["COSMOS_ENDPOINT"] = "https://localhost:8081",
-            })
+            .AddInMemoryCollection(
+                new Dictionary<string, string?> { ["COSMOS_ENDPOINT"] = "https://localhost:8081" }
+            )
             .Build();
 
         using var store = new CosmosEntityStore(configuration);
@@ -66,10 +68,9 @@ public sealed class CosmosEntityStoreConfigTests
     public void LocalEmulatorUsesGatewayModeWithDefaultCertificateValidation()
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["COSMOS_ENDPOINT"] = "https://localhost:8081",
-            })
+            .AddInMemoryCollection(
+                new Dictionary<string, string?> { ["COSMOS_ENDPOINT"] = "https://localhost:8081" }
+            )
             .Build();
 
         var options = CosmosConfiguration.CreateClientOptions(configuration);
@@ -82,11 +83,13 @@ public sealed class CosmosEntityStoreConfigTests
     public void LegacySslBypassSettingDoesNotInstallAnInsecureHandler()
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["COSMOS_ENDPOINT"] = "https://localhost:8081",
-                ["COSMOS_DISABLE_SSL_VERIFY"] = "1",
-            })
+            .AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["COSMOS_ENDPOINT"] = "https://localhost:8081",
+                    ["COSMOS_DISABLE_SSL_VERIFY"] = "1",
+                }
+            )
             .Build();
 
         var options = CosmosConfiguration.CreateClientOptions(configuration);
@@ -98,10 +101,12 @@ public sealed class CosmosEntityStoreConfigTests
     public void CloudEndpointKeepsDefaultClientAndCertificateHandling()
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["COSMOS_ENDPOINT"] = "https://example.documents.azure.com:443/",
-            })
+            .AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["COSMOS_ENDPOINT"] = "https://example.documents.azure.com:443/",
+                }
+            )
             .Build();
 
         var options = CosmosConfiguration.CreateClientOptions(configuration);

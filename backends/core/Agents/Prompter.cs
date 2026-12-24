@@ -1,4 +1,3 @@
-
 namespace MemoryWell.Core.Agents;
 
 public sealed record PromptContext(
@@ -9,7 +8,8 @@ public sealed record PromptContext(
     IReadOnlyList<string>? Memories = null,
     string Mode = "checkin",
     string? NewMemory = null,
-    string? HouseholdId = null);
+    string? HouseholdId = null
+);
 
 public sealed record ChatMessage(string Role, string Content);
 
@@ -18,8 +18,8 @@ public static class Prompter
     public static Task<string> GenerateQuestionAsync(
         PromptContext context,
         IChatCompletionClient completionClient,
-        CancellationToken cancellationToken = default) =>
-        completionClient.CompleteAsync(BuildPrompt(context), false, cancellationToken);
+        CancellationToken cancellationToken = default
+    ) => completionClient.CompleteAsync(BuildPrompt(context), false, cancellationToken);
 
     public static IReadOnlyList<ChatMessage> BuildPrompt(PromptContext context)
     {
@@ -27,28 +27,37 @@ public static class Prompter
             ? string.Join("\n", context.Memories.Select(memory => $"- {memory}"))
             : "(none)";
 
-        var user = context.Mode == "followup" && context.NewMemory is not null
-            ? $"Contributor alias: {context.Alias}\n"
-                + $"Chronicle: {context.ChronicleId}\n"
-                + $"New memory just shared: {context.NewMemory}\n"
-                + "Ask one short question that digs into a detail or feeling from that memory."
-            : $"Contributor alias: {context.Alias}\n"
-                + $"Chronicle: {context.ChronicleId}\n"
-                + "Relevant memories:\n"
-                + memoriesText
-                + "\nAsk one short question that invites a new memory.";
+        var user =
+            context.Mode == "followup" && context.NewMemory is not null
+                ? $"Contributor alias: {context.Alias}\n"
+                    + $"Chronicle: {context.ChronicleId}\n"
+                    + $"New memory just shared: {context.NewMemory}\n"
+                    + "Ask one short question that digs into a detail or feeling from that memory."
+                : $"Contributor alias: {context.Alias}\n"
+                    + $"Chronicle: {context.ChronicleId}\n"
+                    + "Relevant memories:\n"
+                    + memoriesText
+                    + "\nAsk one short question that invites a new memory.";
 
-        return [new ChatMessage("system", Persona.Get(context.Persona)), new ChatMessage("user", user)];
+        return
+        [
+            new ChatMessage("system", Persona.Get(context.Persona)),
+            new ChatMessage("user", user),
+        ];
     }
 
     public static string SnapshotAlias(string alias) => alias;
 
     public static string GetAlias(object? contributor, string chronicleId)
     {
-        if (contributor is not IReadOnlyDictionary<string, object?> dictionary
-            || !dictionary.TryGetValue("displayAlias", out var aliases))
+        if (
+            contributor is not IReadOnlyDictionary<string, object?> dictionary
+            || !dictionary.TryGetValue("displayAlias", out var aliases)
+        )
         {
-            return contributor is IDictionary<string, object?> ? "Contributor" : contributor?.ToString() ?? "";
+            return contributor is IDictionary<string, object?>
+                ? "Contributor"
+                : contributor?.ToString() ?? "";
         }
 
         if (aliases is IReadOnlyDictionary<string, string> readOnlyAliases)
@@ -67,7 +76,9 @@ public static class Prompter
                 return firstAlias;
         }
 
-        return contributor is IDictionary<string, object?> ? "Contributor" : contributor.ToString()!;
+        return contributor is IDictionary<string, object?>
+            ? "Contributor"
+            : contributor.ToString()!;
     }
 
     public static bool IsDue(string cadence, DateTimeOffset? lastAt, DateTimeOffset? now = null)

@@ -7,7 +7,8 @@ public sealed record BffAccessDecision(
     bool Allowed,
     int StatusCode = 200,
     string Message = "",
-    MemoryWellRole? Role = null)
+    MemoryWellRole? Role = null
+)
 {
     public static BffAccessDecision Allow(MemoryWellRole? role) => new(true, Role: role);
 
@@ -43,7 +44,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string? householdId,
         JObject? document,
         CancellationToken cancellationToken,
-        string? chronicleId = null)
+        string? chronicleId = null
+    )
     {
         if (principal is null)
             return BffAccessDecision.Unauthorized();
@@ -53,7 +55,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
             householdId,
             chronicleId,
             document,
-            cancellationToken);
+            cancellationToken
+        );
         if (!validScope || scope is null)
             return BffAccessDecision.Forbidden();
 
@@ -66,14 +69,17 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         if (!IsOperationAllowed(entity, read, role))
             return BffAccessDecision.Forbidden();
 
-        if (entity == "memories"
+        if (
+            entity == "memories"
             && !await IsMemoryOperationAllowedAsync(
                 role,
                 read,
                 scope.HouseholdId,
                 membership,
                 document,
-                cancellationToken))
+                cancellationToken
+            )
+        )
         {
             return BffAccessDecision.Forbidden();
         }
@@ -85,20 +91,30 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         AuthenticatedPrincipal? principal,
         string entity,
         JObject document,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
-        var decision = await AuthorizeAsync(principal, entity, "GET", null, document, cancellationToken);
+        var decision = await AuthorizeAsync(
+            principal,
+            entity,
+            "GET",
+            null,
+            document,
+            cancellationToken
+        );
         return decision.Allowed;
     }
 
     public async Task<IReadOnlyList<BffMembership>> ResolveMembershipsAsync(
         AuthenticatedPrincipal principal,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var contributors = await store.ListAsync(
             ContributorsEntity,
             new Dictionary<string, string> { [UserIdField] = principal.UserId },
-            cancellationToken);
+            cancellationToken
+        );
         var matches = contributors
             .Where(contributor => IsActiveContributor(principal, contributor))
             .Select(contributor => TryBuildMembership(contributor))
@@ -112,13 +128,16 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
             if (unique.Length == 1)
                 resolved.Add(unique[0]);
         }
-        return resolved.OrderBy(membership => membership.HouseholdId, StringComparer.Ordinal).ToArray();
+        return resolved
+            .OrderBy(membership => membership.HouseholdId, StringComparer.Ordinal)
+            .ToArray();
     }
 
     public async Task<BffMembership?> FindMembershipAsync(
         AuthenticatedPrincipal principal,
         string? householdId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (string.IsNullOrWhiteSpace(householdId))
             return null;
@@ -126,7 +145,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         var contributors = await store.ListAsync(
             ContributorsEntity,
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
-            cancellationToken);
+            cancellationToken
+        );
         var matches = contributors
             .Where(contributor => IsActiveContributor(principal, contributor))
             .Select(TryBuildMembership)
@@ -140,13 +160,19 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
     public async Task<string?> ResolveHouseholdIdForQueryAsync(
         string? householdId,
         string? chronicleId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (!string.IsNullOrWhiteSpace(householdId))
             return householdId;
         if (string.IsNullOrWhiteSpace(chronicleId))
             return null;
-        var chronicle = await store.FindAsync(ChroniclesEntity, chronicleId, null, cancellationToken);
+        var chronicle = await store.FindAsync(
+            ChroniclesEntity,
+            chronicleId,
+            null,
+            cancellationToken
+        );
         return chronicle?[HouseholdIdField]?.Value<string>();
     }
 
@@ -155,7 +181,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string? requestedHouseholdId,
         string? requestedChronicleId,
         JObject? document,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (document is null)
         {
@@ -163,7 +190,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
                 entity,
                 requestedHouseholdId,
                 requestedChronicleId,
-                cancellationToken);
+                cancellationToken
+            );
         }
 
         var documentHouseholdId = ReadString(document, HouseholdIdField);
@@ -179,7 +207,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
                 documentId,
                 requestedHouseholdId,
                 requestedChronicleId,
-                cancellationToken);
+                cancellationToken
+            );
         }
 
         return entity switch
@@ -188,19 +217,22 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
                 documentHouseholdId,
                 documentId,
                 requestedHouseholdId,
-                requestedChronicleId),
+                requestedChronicleId
+            ),
             ChroniclesEntity => ResolveChronicleDocumentScope(
                 documentHouseholdId,
                 documentId,
                 documentChronicleId,
                 requestedHouseholdId,
-                requestedChronicleId),
+                requestedChronicleId
+            ),
             _ => await ResolveChildDocumentScopeAsync(
                 documentHouseholdId,
                 documentChronicleId,
                 requestedHouseholdId,
                 requestedChronicleId,
-                cancellationToken),
+                cancellationToken
+            ),
         };
     }
 
@@ -208,7 +240,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string entity,
         string? documentHouseholdId,
         string? documentChronicleId,
-        string? documentId) =>
+        string? documentId
+    ) =>
         !string.IsNullOrWhiteSpace(documentHouseholdId)
         || !string.IsNullOrWhiteSpace(documentChronicleId)
         || (entity == HouseholdsEntity && !string.IsNullOrWhiteSpace(documentId));
@@ -218,7 +251,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string? documentId,
         string? requestedHouseholdId,
         string? requestedChronicleId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (documentId is not null)
             return (null, false);
@@ -226,19 +260,23 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
             entity,
             requestedHouseholdId,
             requestedChronicleId,
-            cancellationToken);
+            cancellationToken
+        );
     }
 
     private static (AuthorizedScope? Scope, bool Valid) ResolveHouseholdDocumentScope(
         string? documentHouseholdId,
         string? documentId,
         string? requestedHouseholdId,
-        string? requestedChronicleId)
+        string? requestedChronicleId
+    )
     {
         var householdScopeId = documentId ?? documentHouseholdId;
-        if (string.IsNullOrWhiteSpace(householdScopeId)
+        if (
+            string.IsNullOrWhiteSpace(householdScopeId)
             || !ScopeValueMatches(householdScopeId, requestedHouseholdId)
-            || !NonEmptyValueAllowed(requestedChronicleId))
+            || !NonEmptyValueAllowed(requestedChronicleId)
+        )
         {
             return (null, false);
         }
@@ -250,11 +288,14 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string? documentId,
         string? documentChronicleId,
         string? requestedHouseholdId,
-        string? requestedChronicleId)
+        string? requestedChronicleId
+    )
     {
-        if (string.IsNullOrWhiteSpace(documentHouseholdId)
+        if (
+            string.IsNullOrWhiteSpace(documentHouseholdId)
             || !ScopeValueMatches(documentHouseholdId, requestedHouseholdId)
-            || !ScopeValueMatches(documentId ?? documentChronicleId, requestedChronicleId))
+            || !ScopeValueMatches(documentId ?? documentChronicleId, requestedChronicleId)
+        )
         {
             return (null, false);
         }
@@ -266,24 +307,39 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string? documentChronicleId,
         string? requestedHouseholdId,
         string? requestedChronicleId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var chronicleHouseholdId = await ResolveChronicleHouseholdAsync(
             documentChronicleId,
-            cancellationToken);
+            cancellationToken
+        );
         if (documentChronicleId is not null && chronicleHouseholdId is null)
             return (null, false);
         var householdId = !string.IsNullOrWhiteSpace(documentHouseholdId)
             ? documentHouseholdId
             : chronicleHouseholdId;
-        if (string.IsNullOrWhiteSpace(householdId) || HasHouseholdMismatch(documentHouseholdId, chronicleHouseholdId))
+        if (
+            string.IsNullOrWhiteSpace(householdId)
+            || HasHouseholdMismatch(documentHouseholdId, chronicleHouseholdId)
+        )
             return (null, false);
-        if (!MatchesRequestedScope(householdId, documentChronicleId, requestedHouseholdId, requestedChronicleId))
+        if (
+            !MatchesRequestedScope(
+                householdId,
+                documentChronicleId,
+                requestedHouseholdId,
+                requestedChronicleId
+            )
+        )
             return (null, false);
         return (new AuthorizedScope(householdId, documentChronicleId), true);
     }
 
-    private static bool HasHouseholdMismatch(string? documentHouseholdId, string? chronicleHouseholdId) =>
+    private static bool HasHouseholdMismatch(
+        string? documentHouseholdId,
+        string? chronicleHouseholdId
+    ) =>
         !string.IsNullOrWhiteSpace(documentHouseholdId)
         && chronicleHouseholdId is not null
         && !string.Equals(documentHouseholdId, chronicleHouseholdId, StringComparison.Ordinal);
@@ -292,7 +348,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string householdId,
         string? documentChronicleId,
         string? requestedHouseholdId,
-        string? requestedChronicleId) =>
+        string? requestedChronicleId
+    ) =>
         ScopeValueMatches(householdId, requestedHouseholdId)
         && ScopeValueMatches(documentChronicleId, requestedChronicleId);
 
@@ -300,7 +357,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string entity,
         string? requestedHouseholdId,
         string? requestedChronicleId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var householdId = ReadNonEmpty(requestedHouseholdId);
         var chronicleId = ReadNonEmpty(requestedChronicleId);
@@ -315,11 +373,14 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         {
             var chronicleHouseholdId = await ResolveChronicleHouseholdAsync(
                 chronicleId,
-                cancellationToken);
+                cancellationToken
+            );
             if (chronicleHouseholdId is null)
                 return (null, false);
-            if (householdId is not null
-                && !string.Equals(householdId, chronicleHouseholdId, StringComparison.Ordinal))
+            if (
+                householdId is not null
+                && !string.Equals(householdId, chronicleHouseholdId, StringComparison.Ordinal)
+            )
             {
                 return (null, false);
             }
@@ -332,11 +393,17 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
 
     private async Task<string?> ResolveChronicleHouseholdAsync(
         string? chronicleId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (string.IsNullOrWhiteSpace(chronicleId))
             return null;
-        var chronicle = await store.FindAsync(ChroniclesEntity, chronicleId, null, cancellationToken);
+        var chronicle = await store.FindAsync(
+            ChroniclesEntity,
+            chronicleId,
+            null,
+            cancellationToken
+        );
         if (chronicle is null || IsDeleted(chronicle))
             return null;
         return ReadNonEmpty(chronicle[HouseholdIdField]?.Value<string>());
@@ -346,8 +413,10 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
     {
         var normalizedRequested = ReadNonEmpty(requested);
         return normalizedRequested is null
-            || (authoritative is not null
-                && string.Equals(authoritative, normalizedRequested, StringComparison.Ordinal));
+            || (
+                authoritative is not null
+                && string.Equals(authoritative, normalizedRequested, StringComparison.Ordinal)
+            );
     }
 
     private static bool NonEmptyValueAllowed(string? requested) => ReadNonEmpty(requested) is null;
@@ -366,14 +435,18 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
             return role == MemoryWellRole.Owner;
 
         if (read)
-            return role is MemoryWellRole.Owner or MemoryWellRole.FullContributor or MemoryWellRole.Observer;
+            return role
+                is MemoryWellRole.Owner
+                    or MemoryWellRole.FullContributor
+                    or MemoryWellRole.Observer;
 
         return entity switch
         {
-            HouseholdsEntity or ChroniclesEntity or ContributorsEntity or "invites" =>
-                role == MemoryWellRole.Owner,
-            "memories" or "transcripts" or "prompts" or "aliasHistory" or "uploads" =>
-                role is MemoryWellRole.Owner or MemoryWellRole.FullContributor,
+            HouseholdsEntity or ChroniclesEntity or ContributorsEntity or "invites" => role
+                == MemoryWellRole.Owner,
+            "memories" or "transcripts" or "prompts" or "aliasHistory" or "uploads" => role
+                is MemoryWellRole.Owner
+                    or MemoryWellRole.FullContributor,
             _ => false,
         };
     }
@@ -384,7 +457,8 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         string? targetHouseholdId,
         BffMembership membership,
         JObject? document,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (document is null)
             return true;
@@ -394,7 +468,14 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         if (!read)
             return role != MemoryWellRole.FullContributor || isAuthor;
 
-        if (role is not (MemoryWellRole.Owner or MemoryWellRole.FullContributor or MemoryWellRole.Observer))
+        if (
+            role
+            is not (
+                MemoryWellRole.Owner
+                or MemoryWellRole.FullContributor
+                or MemoryWellRole.Observer
+            )
+        )
             return false;
         var authorIsOwner = isAuthor
             ? role == MemoryWellRole.Owner
@@ -406,32 +487,50 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
     private async Task<bool?> IsContributorOwnerAsync(
         string? targetHouseholdId,
         string? contributorId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
-        if (string.IsNullOrWhiteSpace(contributorId)
-            || string.IsNullOrWhiteSpace(targetHouseholdId))
+        if (
+            string.IsNullOrWhiteSpace(contributorId) || string.IsNullOrWhiteSpace(targetHouseholdId)
+        )
         {
             return null;
         }
-        var author = await FindContributorAsync(targetHouseholdId, contributorId, cancellationToken);
+        var author = await FindContributorAsync(
+            targetHouseholdId,
+            contributorId,
+            cancellationToken
+        );
         if (author is null)
             return null;
-        return MemoryWellRoleExtensions.Parse(author["role"]?.Value<string>()) == MemoryWellRole.Owner;
+        return MemoryWellRoleExtensions.Parse(author["role"]?.Value<string>())
+            == MemoryWellRole.Owner;
     }
 
     private async Task<JObject?> FindContributorAsync(
         string householdId,
         string contributorId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var contributors = await store.ListAsync(
             ContributorsEntity,
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
-            cancellationToken);
+            cancellationToken
+        );
         return contributors.FirstOrDefault(candidate =>
             !IsDeleted(candidate)
-            && (contributorId.Equals(candidate["id"]?.Value<string>(), StringComparison.OrdinalIgnoreCase)
-                || contributorId.Equals(candidate[UserIdField]?.Value<string>(), StringComparison.OrdinalIgnoreCase)));
+            && (
+                contributorId.Equals(
+                    candidate["id"]?.Value<string>(),
+                    StringComparison.OrdinalIgnoreCase
+                )
+                || contributorId.Equals(
+                    candidate[UserIdField]?.Value<string>(),
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+        );
     }
 
     private static bool IsPrincipalContributor(string? contributorId, BffMembership membership)
@@ -447,8 +546,10 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         if (IsDeleted(contributor))
             return false;
         var userId = contributor[UserIdField]?.Value<string>();
-        if (string.IsNullOrWhiteSpace(userId)
-            || !userId.Equals(principal.UserId, StringComparison.Ordinal))
+        if (
+            string.IsNullOrWhiteSpace(userId)
+            || !userId.Equals(principal.UserId, StringComparison.Ordinal)
+        )
         {
             return false;
         }
@@ -463,10 +564,12 @@ public sealed class BffAuthorizationService(IBffCosmosStore store)
         var contributorId = contributor["id"]?.Value<string>();
         var userId = contributor[UserIdField]?.Value<string>();
         var role = MemoryWellRoleExtensions.Parse(contributor["role"]?.Value<string>());
-        if (string.IsNullOrWhiteSpace(householdId)
+        if (
+            string.IsNullOrWhiteSpace(householdId)
             || string.IsNullOrWhiteSpace(contributorId)
             || string.IsNullOrWhiteSpace(userId)
-            || role is null)
+            || role is null
+        )
         {
             return null;
         }

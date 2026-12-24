@@ -10,12 +10,14 @@ public interface IMemoryRetriever
         string query,
         int topK = 5,
         string? householdId = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }
 
 public sealed class RagMemoryRetriever(
     IMemoryRepository repository,
-    IEmbeddingClient embeddingClient) : IMemoryRetriever
+    IEmbeddingClient embeddingClient
+) : IMemoryRetriever
 {
     public Task<IReadOnlyList<string>> RetrieveAsync(
         string chronicleId,
@@ -23,21 +25,24 @@ public sealed class RagMemoryRetriever(
         string query,
         int topK = 5,
         string? householdId = null,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default
+    ) =>
         Rag.RetrieveScopedByTextAsync(
             repository,
             embeddingClient,
             new RagScope(chronicleId, contributorId, householdId),
             query,
             topK,
-            cancellationToken);
+            cancellationToken
+        );
 }
 
 public sealed class PromptContextService(IMemoryRetriever retriever)
 {
     public async Task<PromptContext> EnrichAsync(
         PromptContext context,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         if (context.Memories is { Count: > 0 })
             return context;
@@ -52,7 +57,8 @@ public sealed class PromptContextService(IMemoryRetriever retriever)
             query,
             5,
             context.HouseholdId,
-            cancellationToken);
+            cancellationToken
+        );
         return context with { Memories = memories };
     }
 }

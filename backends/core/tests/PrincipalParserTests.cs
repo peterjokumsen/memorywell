@@ -13,13 +13,15 @@ public sealed class PrincipalParserTests
     [Fact]
     public void ParsesStaticWebAppIdentityAndIgnoresLegacyRoles()
     {
-        var encoded = Encode(new
-        {
-            identityProvider = "aad",
-            userId = "user-1",
-            userDetails = "alice@example.com",
-            userRoles = LegacyRoles,
-        });
+        var encoded = Encode(
+            new
+            {
+                identityProvider = "aad",
+                userId = "user-1",
+                userDetails = "alice@example.com",
+                userRoles = LegacyRoles,
+            }
+        );
 
         var principal = PrincipalParser.ParseEncoded(encoded);
 
@@ -33,18 +35,24 @@ public sealed class PrincipalParserTests
     [Fact]
     public void ParsesEasyAuthIdentityClaimsAndIgnoresRoleAndScopeClaims()
     {
-        var encoded = Encode(new
-        {
-            auth_typ = "aad",
-            claims = new[]
+        var encoded = Encode(
+            new
             {
-                new { typ = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier", val = "user-2" },
-                new { typ = "name", val = "Bob" },
-                new { typ = "roles", val = "Owner" },
-                new { typ = "householdId", val = "h1,h2" },
-                new { typ = "chronicleId", val = "[\"c1\"]" },
-            },
-        });
+                auth_typ = "aad",
+                claims = new[]
+                {
+                    new
+                    {
+                        typ = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier",
+                        val = "user-2",
+                    },
+                    new { typ = "name", val = "Bob" },
+                    new { typ = "roles", val = "Owner" },
+                    new { typ = "householdId", val = "h1,h2" },
+                    new { typ = "chronicleId", val = "[\"c1\"]" },
+                },
+            }
+        );
 
         var principal = PrincipalParser.ParseEncoded(encoded);
 
@@ -54,23 +62,27 @@ public sealed class PrincipalParserTests
         Assert.Equal("aad", principal.IdentityProvider);
         Assert.Equal(
             ["IdentityProvider", "RawPrincipalHeader", "UserDetails", "UserId"],
-            typeof(AuthenticatedPrincipal).GetProperties().Select(property => property.Name).Order());
+            typeof(AuthenticatedPrincipal).GetProperties().Select(property => property.Name).Order()
+        );
     }
 
     [Fact]
     public void ParsesFlatScopesAreIgnoredAndHeaderDictionaryWorks()
     {
-        var encoded = Encode(new
-        {
-            userId = "user-4",
-            userDetails = "Dana",
-            userRoles = LegacyRoles,
-            households = HouseholdScopes,
-            chronicleIds = ChronicleScopes,
-        });
+        var encoded = Encode(
+            new
+            {
+                userId = "user-4",
+                userDetails = "Dana",
+                userRoles = LegacyRoles,
+                households = HouseholdScopes,
+                chronicleIds = ChronicleScopes,
+            }
+        );
 
         var principal = PrincipalParser.ParseFromHeaderDictionary(
-            new Dictionary<string, string> { [PrincipalParser.ClientPrincipalHeader] = encoded });
+            new Dictionary<string, string> { [PrincipalParser.ClientPrincipalHeader] = encoded }
+        );
 
         Assert.NotNull(principal);
         Assert.Equal("user-4", principal!.UserId);
@@ -81,18 +93,28 @@ public sealed class PrincipalParserTests
     [Fact]
     public void ParsesNameClaimsWithoutTrustingLegacyScopeJson()
     {
-        var encoded = Encode(new
-        {
-            claims = new[]
+        var encoded = Encode(
+            new
             {
-                new { typ = "nameidentifier", val = "ignored" },
-                new { typ = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier", val = "user-5" },
-                new { typ = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name", val = "Erin" },
-                new { typ = "roles", val = "Owner" },
-                new { typ = "householdId", val = "[not-json" },
-            },
-            chronicles = "c1;c2",
-        });
+                claims = new[]
+                {
+                    new { typ = "nameidentifier", val = "ignored" },
+                    new
+                    {
+                        typ = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier",
+                        val = "user-5",
+                    },
+                    new
+                    {
+                        typ = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+                        val = "Erin",
+                    },
+                    new { typ = "roles", val = "Owner" },
+                    new { typ = "householdId", val = "[not-json" },
+                },
+                chronicles = "c1;c2",
+            }
+        );
 
         var principal = PrincipalParser.ParseEncoded(encoded);
 
@@ -107,14 +129,23 @@ public sealed class PrincipalParserTests
         Assert.Null(PrincipalParser.ParseFromHeaders(_ => null));
         Assert.Null(PrincipalParser.ParseEncoded("not-base64"));
         Assert.Null(PrincipalParser.ParseEncoded(Convert.ToBase64String("not json"u8.ToArray())));
-        Assert.Null(PrincipalParser.ParseFromHeaders(name =>
-            name == PrincipalParser.ClientPrincipalIdHeader ? "user-1" : null));
-        Assert.Null(PrincipalParser.ParseEncoded(Encode(new
-        {
-            userId = "user\nforged",
-            userDetails = "Alice",
-            userRoles = LegacyRoles,
-        })));
+        Assert.Null(
+            PrincipalParser.ParseFromHeaders(name =>
+                name == PrincipalParser.ClientPrincipalIdHeader ? "user-1" : null
+            )
+        );
+        Assert.Null(
+            PrincipalParser.ParseEncoded(
+                Encode(
+                    new
+                    {
+                        userId = "user\nforged",
+                        userDetails = "Alice",
+                        userRoles = LegacyRoles,
+                    }
+                )
+            )
+        );
     }
 
     [Fact]
@@ -145,7 +176,8 @@ public sealed class PrincipalParserTests
 
         Assert.Throws<InvalidOperationException>(() => CorsPolicySettings.FromValue("*"));
         Assert.Throws<InvalidOperationException>(() =>
-            CorsPolicySettings.FromValue("https://*.example.com"));
+            CorsPolicySettings.FromValue("https://*.example.com")
+        );
     }
 
     private static string Encode(object value) =>

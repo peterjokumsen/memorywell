@@ -29,14 +29,17 @@ public sealed class PostgresMemoryMirror : IMemoryMirror, IDisposable
     {
         var connectionString = configuration["POSTGRES_CONNECTION_STRING"];
         if (!string.IsNullOrWhiteSpace(connectionString))
-            _dataSource = NpgsqlDataSource.Create(PostgresConnectionString.Normalize(connectionString));
+            _dataSource = NpgsqlDataSource.Create(
+                PostgresConnectionString.Normalize(connectionString)
+            );
     }
 
     public bool IsConfigured => _dataSource is not null;
 
     public async Task UpsertAsync(
         MemoryDocument memory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         if (_dataSource is null)
             return;
@@ -53,21 +56,23 @@ public sealed class PostgresMemoryMirror : IMemoryMirror, IDisposable
         else
             command.Parameters.AddWithValue(NpgsqlDbType.Text, DBNull.Value);
 
-        var metadata = System.Text.Json.JsonSerializer.Serialize(new
-        {
-            content = memory.Content,
-            text = memory.Content,
-            body = memory.Body,
-            memory_id = memory.Id,
-            chronicle_id = memory.ChronicleId,
-            contributor_id = memory.ContributorId,
-            household_id = memory.HouseholdId,
-            alias_at_write_time = memory.AliasAtWriteTime,
-            date = memory.Date,
-            topic = memory.Topic,
-            milestone = memory.Milestone,
-            is_private = memory.IsPrivate,
-        });
+        var metadata = System.Text.Json.JsonSerializer.Serialize(
+            new
+            {
+                content = memory.Content,
+                text = memory.Content,
+                body = memory.Body,
+                memory_id = memory.Id,
+                chronicle_id = memory.ChronicleId,
+                contributor_id = memory.ContributorId,
+                household_id = memory.HouseholdId,
+                alias_at_write_time = memory.AliasAtWriteTime,
+                date = memory.Date,
+                topic = memory.Topic,
+                milestone = memory.Milestone,
+                is_private = memory.IsPrivate,
+            }
+        );
         command.Parameters.AddWithValue(NpgsqlDbType.Jsonb, metadata);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -99,7 +104,8 @@ public sealed class PostgresMemoryMirror : IMemoryMirror, IDisposable
                     embedding       vector(1536),
                     metadata        jsonb
                 )
-                """);
+                """
+            );
             await command.ExecuteNonQueryAsync(cancellationToken);
             _schemaReady = true;
         }

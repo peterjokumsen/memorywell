@@ -8,7 +8,8 @@ internal sealed class TestMemoryWriter(InMemoryBffCosmosStore store) : IMemoryWr
 {
     public async Task<MemoryDocument> ProcessAsync(
         MemoryWriteRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var document = new MemoryDocument
         {

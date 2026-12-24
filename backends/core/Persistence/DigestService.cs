@@ -2,15 +2,14 @@ using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Core.Persistence;
 
-public sealed class DigestService(
-    IMemoryRepository repository,
-    IDocumentStore documents)
+public sealed class DigestService(IMemoryRepository repository, IDocumentStore documents)
 {
     public async Task<JObject> GenerateAsync(
         string chronicleId,
         string? householdId = null,
         DateTimeOffset? now = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var timestamp = now ?? DateTimeOffset.UtcNow;
         var memories = await repository.ListAsync(chronicleId, cancellationToken);
@@ -25,18 +24,23 @@ public sealed class DigestService(
             ["createdAt"] = timestamp.ToString("O"),
             ["memoryCount"] = ordered.Length,
             ["contributorAliases"] = new JArray(
-                ordered.Select(memory => memory.AliasAtWriteTime)
+                ordered
+                    .Select(memory => memory.AliasAtWriteTime)
                     .Where(alias => !string.IsNullOrWhiteSpace(alias))
                     .Distinct(StringComparer.Ordinal)
-                    .ToArray()),
+                    .ToArray()
+            ),
             ["highlights"] = new JArray(
-                ordered.Take(3).Select(memory => new JObject
-                {
-                    ["memoryId"] = memory.Id,
-                    ["alias"] = memory.AliasAtWriteTime,
-                    ["text"] = memory.Content,
-                    ["createdAt"] = memory.CreatedAt.ToString("O"),
-                })),
+                ordered
+                    .Take(3)
+                    .Select(memory => new JObject
+                    {
+                        ["memoryId"] = memory.Id,
+                        ["alias"] = memory.AliasAtWriteTime,
+                        ["text"] = memory.Content,
+                        ["createdAt"] = memory.CreatedAt.ToString("O"),
+                    })
+            ),
         };
         await documents.UpsertAsync("digests", digest, cancellationToken);
         return digest;

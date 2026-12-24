@@ -7,7 +7,8 @@ public sealed record DomainEvent(
     string Subject,
     IReadOnlyDictionary<string, object?> Data,
     string? Id = null,
-    DateTimeOffset? Time = null)
+    DateTimeOffset? Time = null
+)
 {
     public string ResolveId() => Id ?? Guid.NewGuid().ToString();
 
@@ -28,7 +29,8 @@ public sealed class NullEventPublisher(ILogger<NullEventPublisher>? logger = nul
             logger.LogWarning(
                 "Event Grid publisher is not configured; dropping domain event type={EventType} subject={Subject}",
                 domainEvent.EventType,
-                domainEvent.Subject);
+                domainEvent.Subject
+            );
         }
 
         return Task.CompletedTask;

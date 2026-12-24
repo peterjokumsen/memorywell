@@ -1,6 +1,6 @@
-using MemoryWell.Core.Security;
-using MemoryWell.Bff.Services;
 using MemoryWell.Bff.Functions;
+using MemoryWell.Bff.Services;
+using MemoryWell.Core.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json.Linq;
 
@@ -9,12 +9,19 @@ namespace MemoryWell.Bff.Tests;
 public sealed class BffCrudParityTests
 {
     private static readonly AuthenticatedPrincipal Owner = BffTestHelpers.Principal();
-    private static readonly AuthenticatedPrincipal Observer = BffTestHelpers.Principal("observer-1", "Observer");
-    private static readonly AuthenticatedPrincipal Contributor = BffTestHelpers.Principal("contributor-1", "Contributor");
+    private static readonly AuthenticatedPrincipal Observer = BffTestHelpers.Principal(
+        "observer-1",
+        "Observer"
+    );
+    private static readonly AuthenticatedPrincipal Contributor = BffTestHelpers.Principal(
+        "contributor-1",
+        "Contributor"
+    );
 
     private static async Task<InMemoryBffCosmosStore> StoreWithOwnerAsync(
         string householdId = "h1",
-        string userId = "user-1")
+        string userId = "user-1"
+    )
     {
         var store = new InMemoryBffCosmosStore();
         await BffTestHelpers.SeedMembershipAsync(store, householdId, userId, "Owner");
@@ -34,7 +41,8 @@ public sealed class BffCrudParityTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["name"] = " " },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         Assert.Equal(400, missing.StatusCode);
         Assert.Equal("Missing name", missing.Body);
 
@@ -49,7 +57,8 @@ public sealed class BffCrudParityTests
                 ["createdAt"] = "caller-time",
                 ["name"] = "Family",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(201, created.StatusCode);
         var document = JObject.Parse(created.Body);
@@ -62,9 +71,36 @@ public sealed class BffCrudParityTests
     public async Task ListFiltersDeletedDocumentsAndCanIncludeThem()
     {
         var store = await StoreWithOwnerAsync();
-        await store.UpsertAsync("chronicles", new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" }, CancellationToken.None);
-        await store.UpsertAsync("chronicles", new JObject { ["id"] = "c2", ["householdId"] = "h1", ["name"] = "Theo" }, CancellationToken.None);
-        await store.UpsertAsync("memories", new JObject { ["id"] = "active", ["householdId"] = "h1", ["chronicleId"] = "c1" }, CancellationToken.None);
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
+        await store.UpsertAsync(
+            "chronicles",
+            new JObject
+            {
+                ["id"] = "c2",
+                ["householdId"] = "h1",
+                ["name"] = "Theo",
+            },
+            CancellationToken.None
+        );
+        await store.UpsertAsync(
+            "memories",
+            new JObject
+            {
+                ["id"] = "active",
+                ["householdId"] = "h1",
+                ["chronicleId"] = "c1",
+            },
+            CancellationToken.None
+        );
         await store.UpsertAsync(
             "memories",
             new JObject
@@ -75,8 +111,18 @@ public sealed class BffCrudParityTests
                 ["isDeleted"] = true,
                 ["deletedAt"] = "now",
             },
-            CancellationToken.None);
-        await store.UpsertAsync("memories", new JObject { ["id"] = "other", ["householdId"] = "h1", ["chronicleId"] = "c2" }, CancellationToken.None);
+            CancellationToken.None
+        );
+        await store.UpsertAsync(
+            "memories",
+            new JObject
+            {
+                ["id"] = "other",
+                ["householdId"] = "h1",
+                ["chronicleId"] = "c2",
+            },
+            CancellationToken.None
+        );
         var service = new BffCrudService(store);
 
         var visible = await service.CollectionAsync(
@@ -85,14 +131,16 @@ public sealed class BffCrudParityTests
             "GET",
             new Dictionary<string, string> { ["chronicleId"] = "c1" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var all = await service.CollectionAsync(
             Owner,
             "memories",
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h1", ["includeDeleted"] = "true" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Single(JArray.Parse(visible.Body));
         Assert.Equal(3, JArray.Parse(all.Body).Count);
@@ -104,8 +152,15 @@ public sealed class BffCrudParityTests
         var store = await StoreWithOwnerAsync();
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Before", ["createdAt"] = "then" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Before",
+                ["createdAt"] = "then",
+            },
+            CancellationToken.None
+        );
         var service = new BffCrudService(store);
 
         var patched = await service.ItemAsync(
@@ -115,7 +170,8 @@ public sealed class BffCrudParityTests
             "PATCH",
             new Dictionary<string, string>(),
             new JObject { ["name"] = "After", ["createdAt"] = "overwritten" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var deleted = await service.ItemAsync(
             Owner,
             "chronicles",
@@ -123,7 +179,8 @@ public sealed class BffCrudParityTests
             "DELETE",
             new Dictionary<string, string>(),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var hidden = await service.ItemAsync(
             Owner,
             "chronicles",
@@ -131,7 +188,8 @@ public sealed class BffCrudParityTests
             "GET",
             new Dictionary<string, string>(),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var included = await service.ItemAsync(
             Owner,
             "chronicles",
@@ -139,7 +197,8 @@ public sealed class BffCrudParityTests
             "GET",
             new Dictionary<string, string> { ["includeDeleted"] = "true" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal("then", JObject.Parse(patched.Body)["createdAt"]?.Value<string>());
         Assert.Equal(204, deleted.StatusCode);
@@ -161,7 +220,8 @@ public sealed class BffCrudParityTests
                 ["createdAt"] = "then",
                 ["extra"] = "remove",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var service = new BffCrudService(store);
 
         var result = await service.ItemAsync(
@@ -171,7 +231,8 @@ public sealed class BffCrudParityTests
             "PUT",
             new Dictionary<string, string>(),
             new JObject { ["name"] = "After" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var replacement = JObject.Parse(result.Body);
 
         Assert.Equal(200, result.StatusCode);
@@ -190,18 +251,18 @@ public sealed class BffCrudParityTests
         var other = new ServiceCollection();
         other.AddBffCosmosStore("0");
 
-        Assert.Contains(
-            inMemory,
-            descriptor => descriptor.ServiceType == typeof(IBffCosmosStore)
-                && descriptor.ImplementationType == typeof(InMemoryBffCosmosStore));
-        Assert.Contains(
-            cosmos,
-            descriptor => descriptor.ServiceType == typeof(IBffCosmosStore)
-                && descriptor.ImplementationType == typeof(CosmosEntityStore));
-        Assert.Contains(
-            other,
-            descriptor => descriptor.ServiceType == typeof(IBffCosmosStore)
-                && descriptor.ImplementationType == typeof(CosmosEntityStore));
+        Assert.Contains(inMemory, descriptor =>
+            descriptor.ServiceType == typeof(IBffCosmosStore)
+            && descriptor.ImplementationType == typeof(InMemoryBffCosmosStore)
+        );
+        Assert.Contains(cosmos, descriptor =>
+            descriptor.ServiceType == typeof(IBffCosmosStore)
+            && descriptor.ImplementationType == typeof(CosmosEntityStore)
+        );
+        Assert.Contains(other, descriptor =>
+            descriptor.ServiceType == typeof(IBffCosmosStore)
+            && descriptor.ImplementationType == typeof(CosmosEntityStore)
+        );
     }
 
     [Fact]
@@ -217,21 +278,24 @@ public sealed class BffCrudParityTests
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h1" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var empty = await service.CollectionAsync(
             Owner,
             "chronicles",
             "GET",
             new Dictionary<string, string> { ["householdId"] = "h1" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var otherHousehold = await service.CollectionAsync(
             Owner,
             "chronicles",
             "GET",
             new Dictionary<string, string> { ["householdId"] = "unknown" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(404, missing.StatusCode);
         Assert.Empty(JArray.Parse(empty.Body));
@@ -252,7 +316,8 @@ public sealed class BffCrudParityTests
             "PATCH",
             new Dictionary<string, string> { ["householdId"] = "h1" },
             new JObject { ["name"] = "Updated" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var forbidden = await service.ItemAsync(
             Observer,
             "chronicles",
@@ -260,7 +325,8 @@ public sealed class BffCrudParityTests
             "PATCH",
             new Dictionary<string, string> { ["householdId"] = "h1" },
             new JObject { ["name"] = "Updated" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(404, missing.StatusCode);
         Assert.Equal("Not found", missing.Body);
@@ -280,7 +346,8 @@ public sealed class BffCrudParityTests
             "OPTIONS",
             new Dictionary<string, string>(),
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(204, result.StatusCode);
     }
@@ -298,11 +365,19 @@ public sealed class BffCrudParityTests
         Assert.NotNull(spec["paths"]?["/api/session"]?["get"]);
         Assert.Equal(
             "#/components/schemas/Session",
-            spec["paths"]?["/api/session"]?["get"]?["responses"]?["200"]?["content"]?["application/json"]?["schema"]?["$ref"]?.Value<string>());
+            spec["paths"]
+                ?["/api/session"]?["get"]?["responses"]?["200"]?["content"]?["application/json"]?[
+                    "schema"
+                ]?["$ref"]?.Value<string>()
+        );
         Assert.NotNull(spec["components"]?["schemas"]?["Session"]);
         Assert.Equal(
             "#/components/schemas/Households",
-            spec["paths"]?["/api/households"]?["post"]?["requestBody"]?["content"]?["application/json"]?["schema"]?["$ref"]?.Value<string>());
+            spec["paths"]
+                ?["/api/households"]?["post"]?["requestBody"]?["content"]?["application/json"]?[
+                    "schema"
+                ]?["$ref"]?.Value<string>()
+        );
     }
 }
 
@@ -315,7 +390,8 @@ public sealed class InMemoryCosmosStore : IBffCosmosStore
     public Task<IReadOnlyList<JObject>> ListAsync(
         string entity,
         IReadOnlyDictionary<string, string> filters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var items = Items.GetValueOrDefault(entity, []);
         var result = items
@@ -329,9 +405,12 @@ public sealed class InMemoryCosmosStore : IBffCosmosStore
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
-        var item = Items.GetValueOrDefault(entity, []).FirstOrDefault(candidate => candidate["id"]?.Value<string>() == id);
+        var item = Items
+            .GetValueOrDefault(entity, [])
+            .FirstOrDefault(candidate => candidate["id"]?.Value<string>() == id);
         return Task.FromResult(item is null ? null : (JObject)item.DeepClone());
     }
 
@@ -352,7 +431,8 @@ public sealed class InMemoryCosmosStore : IBffCosmosStore
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (Items.TryGetValue(entity, out var items))
             items.RemoveAll(item => item["id"]?.Value<string>() == id);

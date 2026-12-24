@@ -1,5 +1,5 @@
-using MemoryWell.Core.Persistence;
 using MemoryWell.Bff.Services;
+using MemoryWell.Core.Persistence;
 using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Bff.Tests;
@@ -30,7 +30,8 @@ public sealed class BffCoreAdaptersTests
                 ["chronicleId"] = "c1",
                 ["isDeleted"] = true,
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         var fetched = await adapter.GetAsync("m1", "c1");
         var listed = await adapter.ListAsync("c1");
@@ -58,9 +59,12 @@ public sealed class BffCoreAdaptersTests
         var fetched = await adapter.GetAsync("flags", "flag-1", "c1");
         var listed = await adapter.ListAsync(
             "flags",
-            new Dictionary<string, string> { ["chronicleId"] = "c1" });
+            new Dictionary<string, string> { ["chronicleId"] = "c1" }
+        );
 
-        Assert.False(new BffDocumentStore(new InMemoryCosmosStore { IsConfigured = false }).IsConfigured);
+        Assert.False(
+            new BffDocumentStore(new InMemoryCosmosStore { IsConfigured = false }).IsConfigured
+        );
         Assert.Equal("pending", fetched?["status"]?.Value<string>());
         Assert.Single(listed);
     }

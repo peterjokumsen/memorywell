@@ -19,18 +19,22 @@ public static class TelemetryExtensions
         Assembly? serviceAssembly = null,
         bool addAspNetCoreInstrumentation = false,
         bool addFunctionsInstrumentation = false,
-        Action<IOpenTelemetryBuilder>? configure = null)
+        Action<IOpenTelemetryBuilder>? configure = null
+    )
     {
         var serviceName = TelemetryConventions.ServiceName(
             fallbackServiceName,
-            Setting(configuration, "OTEL_SERVICE_NAME"));
+            Setting(configuration, "OTEL_SERVICE_NAME")
+        );
         var serviceVersion = TelemetryConventions.ServiceVersion(serviceAssembly);
         var environment = TelemetryConventions.EnvironmentName(
             Setting(configuration, "DEPLOYMENT_ENVIRONMENT"),
             Setting(configuration, "ASPNETCORE_ENVIRONMENT"),
-            Setting(configuration, "AZURE_FUNCTIONS_ENVIRONMENT"));
+            Setting(configuration, "AZURE_FUNCTIONS_ENVIRONMENT")
+        );
         var samplingRatio = TelemetryConventions.SamplingRatio(
-            Setting(configuration, "OTEL_TRACES_SAMPLER_ARG"));
+            Setting(configuration, "OTEL_TRACES_SAMPLER_ARG")
+        );
 
         var telemetry = services.AddOpenTelemetry();
         configure?.Invoke(telemetry);
@@ -38,7 +42,14 @@ public static class TelemetryExtensions
             .ConfigureResource(resource =>
                 resource
                     .AddService(serviceName, serviceVersion: serviceVersion)
-                    .AddAttributes(TelemetryConventions.ResourceAttributes(serviceName, serviceVersion, environment)))
+                    .AddAttributes(
+                        TelemetryConventions.ResourceAttributes(
+                            serviceName,
+                            serviceVersion,
+                            environment
+                        )
+                    )
+            )
             .WithTracing(tracing =>
             {
                 tracing
@@ -58,25 +69,34 @@ public static class TelemetryExtensions
                     metrics.AddMeter("Microsoft.Azure.Functions.Worker");
             });
 
-        var appInsightsConnectionString = Setting(configuration, "APPLICATIONINSIGHTS_CONNECTION_STRING");
+        var appInsightsConnectionString = Setting(
+            configuration,
+            "APPLICATIONINSIGHTS_CONNECTION_STRING"
+        );
         var otlpEndpointRaw = Setting(configuration, "OTEL_EXPORTER_OTLP_ENDPOINT");
         if (!string.IsNullOrWhiteSpace(appInsightsConnectionString))
         {
-            telemetry.UseAzureMonitor(options => options.ConnectionString = appInsightsConnectionString);
+            telemetry.UseAzureMonitor(options =>
+                options.ConnectionString = appInsightsConnectionString
+            );
         }
         else if (Uri.TryCreate(otlpEndpointRaw, UriKind.Absolute, out var otlpEndpoint))
         {
             telemetry
-                .WithTracing(tracing => tracing.AddOtlpExporter(options =>
-                {
-                    options.Endpoint = otlpEndpoint;
-                    options.Protocol = OtlpExportProtocol.HttpProtobuf;
-                }))
-                .WithMetrics(metrics => metrics.AddOtlpExporter(options =>
-                {
-                    options.Endpoint = otlpEndpoint;
-                    options.Protocol = OtlpExportProtocol.HttpProtobuf;
-                }));
+                .WithTracing(tracing =>
+                    tracing.AddOtlpExporter(options =>
+                    {
+                        options.Endpoint = otlpEndpoint;
+                        options.Protocol = OtlpExportProtocol.HttpProtobuf;
+                    })
+                )
+                .WithMetrics(metrics =>
+                    metrics.AddOtlpExporter(options =>
+                    {
+                        options.Endpoint = otlpEndpoint;
+                        options.Protocol = OtlpExportProtocol.HttpProtobuf;
+                    })
+                );
         }
         else if (Setting(configuration, "OTEL_CONSOLE_EXPORT") is "1" or "true" or "yes")
         {

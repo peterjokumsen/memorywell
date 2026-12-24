@@ -9,14 +9,16 @@ public interface IChatCompletionClient
     Task<string> CompleteAsync(
         IReadOnlyList<ChatMessage> messages,
         bool jsonObject,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }
 
 public interface IEmbeddingClient
 {
     Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
         string text,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }
 
 public static class EmbeddingDimensions
@@ -34,7 +36,8 @@ public sealed class AzureOpenAiChatCompletionClient : IChatCompletionClient, IDi
     public AzureOpenAiChatCompletionClient(
         IConfiguration configuration,
         HttpClient? httpClient = null,
-        AiUsageTracker? usageTracker = null)
+        AiUsageTracker? usageTracker = null
+    )
     {
         _configuration = configuration;
         _usageTracker = usageTracker;
@@ -52,7 +55,8 @@ public sealed class AzureOpenAiChatCompletionClient : IChatCompletionClient, IDi
     public async Task<string> CompleteAsync(
         IReadOnlyList<ChatMessage> messages,
         bool jsonObject,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var endpoint = _configuration["AZURE_OPENAI_ENDPOINT"];
         var key = _configuration["AZURE_OPENAI_API_KEY"];
@@ -64,26 +68,40 @@ public sealed class AzureOpenAiChatCompletionClient : IChatCompletionClient, IDi
         using var lease = _usageTracker?.BeginCall(
             context?.HouseholdId,
             context?.Agent ?? "chat",
-            AiUsageKind.Chat);
-        var url = $"{endpoint.TrimEnd('/')}/openai/deployments/{deployment}"
+            AiUsageKind.Chat
+        );
+        var url =
+            $"{endpoint.TrimEnd('/')}/openai/deployments/{deployment}"
             + "/chat/completions?api-version=2024-08-01-preview";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
         request.Headers.Add("api-key", key);
         request.Content = JsonContent.Create(
             new
             {
-                messages = messages.Select(message => new { role = message.Role, content = message.Content }),
+                messages = messages.Select(message => new
+                {
+                    role = message.Role,
+                    content = message.Content,
+                }),
                 response_format = jsonObject ? new { type = "json_object" } : null,
             },
             options: new JsonSerializerOptions
             {
-                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
-            });
+                DefaultIgnoreCondition = System
+                    .Text
+                    .Json
+                    .Serialization
+                    .JsonIgnoreCondition
+                    .WhenWritingNull,
+            }
+        );
 
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();
 
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync(cancellationToken)
+        );
         var root = document.RootElement;
         if (lease is not null)
         {
@@ -96,11 +114,11 @@ public sealed class AzureOpenAiChatCompletionClient : IChatCompletionClient, IDi
             }
             lease.Complete(deployment, promptTokens, completionTokens);
         }
-        return root
-            .GetProperty("choices")[0]
+        return root.GetProperty("choices")[0]
             .GetProperty("message")
             .GetProperty("content")
-            .GetString() ?? "";
+            .GetString()
+            ?? "";
     }
 
     public void Dispose()
@@ -120,7 +138,8 @@ public sealed class AzureOpenAiEmbeddingClient : IEmbeddingClient, IDisposable
     public AzureOpenAiEmbeddingClient(
         IConfiguration configuration,
         HttpClient? httpClient = null,
-        AiUsageTracker? usageTracker = null)
+        AiUsageTracker? usageTracker = null
+    )
     {
         _configuration = configuration;
         _usageTracker = usageTracker;
@@ -137,7 +156,8 @@ public sealed class AzureOpenAiEmbeddingClient : IEmbeddingClient, IDisposable
 
     public async Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
         string text,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var endpoint = _configuration["AZURE_OPENAI_ENDPOINT"];
         var key = _configuration["AZURE_OPENAI_API_KEY"];
@@ -150,24 +170,25 @@ public sealed class AzureOpenAiEmbeddingClient : IEmbeddingClient, IDisposable
         using var lease = _usageTracker?.BeginCall(
             context?.HouseholdId,
             context?.Agent ?? "embedding",
-            AiUsageKind.Embedding);
-        var url = $"{endpoint.TrimEnd('/')}/openai/deployments/{deployment}"
+            AiUsageKind.Embedding
+        );
+        var url =
+            $"{endpoint.TrimEnd('/')}/openai/deployments/{deployment}"
             + "/embeddings?api-version=2024-08-01-preview";
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
         request.Headers.Add("api-key", key);
-        request.Content = JsonContent.Create(new
-        {
-            input = text,
-            dimensions = EmbeddingDimensions.Size,
-        });
+        request.Content = JsonContent.Create(
+            new { input = text, dimensions = EmbeddingDimensions.Size }
+        );
 
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         response.EnsureSuccessStatusCode();
 
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync(cancellationToken)
+        );
         var root = document.RootElement;
-        var embedding = root
-            .GetProperty("data")[0]
+        var embedding = root.GetProperty("data")[0]
             .GetProperty("embedding")
             .EnumerateArray()
             .Select(value => value.GetSingle())
@@ -175,7 +196,8 @@ public sealed class AzureOpenAiEmbeddingClient : IEmbeddingClient, IDisposable
         if (embedding.Length != EmbeddingDimensions.Size)
         {
             throw new InvalidOperationException(
-                $"Embedding model returned {embedding.Length} dimensions; expected {EmbeddingDimensions.Size}.");
+                $"Embedding model returned {embedding.Length} dimensions; expected {EmbeddingDimensions.Size}."
+            );
         }
         if (lease is not null)
         {

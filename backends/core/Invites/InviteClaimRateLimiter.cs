@@ -14,17 +14,18 @@ public sealed class InviteClaimRateLimiter
     private readonly TimeSpan _window;
     private readonly TimeProvider _timeProvider;
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, Queue<DateTimeOffset>> _attempts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Queue<DateTimeOffset>> _attempts = new(
+        StringComparer.Ordinal
+    );
 
     public InviteClaimRateLimiter()
-        : this(DefaultMaxAttempts, DefaultWindow, TimeProvider.System)
-    {
-    }
+        : this(DefaultMaxAttempts, DefaultWindow, TimeProvider.System) { }
 
     public InviteClaimRateLimiter(
         int maxAttempts,
         TimeSpan window,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null
+    )
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);

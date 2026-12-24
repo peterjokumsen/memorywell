@@ -12,7 +12,8 @@ public static class MemoryVisibility
         bool isPrivate,
         MemoryWellRole? role,
         bool isAuthor,
-        bool? authorIsOwner = null)
+        bool? authorIsOwner = null
+    )
     {
         return role switch
         {

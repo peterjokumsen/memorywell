@@ -13,7 +13,8 @@ internal static class StorageQueueConsumer
         ConsumerEventLedger ledger,
         ILogger logger,
         Func<EventGridEnvelope, CancellationToken, Task> handle,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var envelopes = EventGridEnvelopeAdapter.AdaptMessage(messageBody, expectedEventType);
         var processed = 0;
@@ -25,7 +26,8 @@ internal static class StorageQueueConsumer
                 envelope.Id,
                 businessKey,
                 token => handle(envelope, token),
-                cancellationToken);
+                cancellationToken
+            );
             if (executed)
                 processed++;
             if (logger.IsEnabled(LogLevel.Information))
@@ -33,7 +35,8 @@ internal static class StorageQueueConsumer
                     "Queue consumer {Consumer} {Outcome} event {EventId}",
                     consumer,
                     executed ? "processed" : "skipped duplicate",
-                    envelope.Id);
+                    envelope.Id
+                );
         }
         return processed;
     }

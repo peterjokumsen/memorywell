@@ -1,8 +1,8 @@
+using MemoryWell.Bff.Services;
 using MemoryWell.Core.Agents;
 using MemoryWell.Core.Events;
 using MemoryWell.Core.Persistence;
 using MemoryWell.Core.Security;
-using MemoryWell.Bff.Services;
 using Newtonsoft.Json.Linq;
 
 namespace MemoryWell.Bff.Tests;
@@ -14,18 +14,23 @@ public sealed class BffMemoryProcessingTests
         public Task<string> CompleteAsync(
             IReadOnlyList<ChatMessage> messages,
             bool jsonObject,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default
+        ) =>
             Task.FromResult(
-                messages.Count > 0 && messages[0].Content.Contains("score a family memory", StringComparison.OrdinalIgnoreCase)
+                messages.Count > 0
+                && messages[0]
+                    .Content.Contains("score a family memory", StringComparison.OrdinalIgnoreCase)
                     ? """{"safety":0,"sensitivity":0,"quality":1,"duplicate":0,"reasons":[]}"""
-                    : """{"topic":"family","milestone":"first","date":"2026-12-21","aliasChangeRequested":false,"requestedAlias":null}""");
+                    : """{"topic":"family","milestone":"first","date":"2026-12-21","aliasChangeRequested":false,"requestedAlias":null}"""
+            );
     }
 
     private sealed class FakeEmbedding : IEmbeddingClient
     {
         public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
             string text,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
             var embedding = new float[EmbeddingDimensions.Size];
             embedding[0] = 1;
@@ -33,8 +38,7 @@ public sealed class BffMemoryProcessingTests
         }
     }
 
-    private static AuthenticatedPrincipal Owner() =>
-        BffTestHelpers.Principal();
+    private static AuthenticatedPrincipal Owner() => BffTestHelpers.Principal();
 
     [Fact]
     public async Task WebMemoryCreateRoutesThroughProcessingAndIsReadableThroughTheBffStore()
@@ -43,18 +47,31 @@ public sealed class BffMemoryProcessingTests
         await BffTestHelpers.SeedMembershipAsync(store, "h1", "user-1", "Owner");
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
         var documents = new BffDocumentStore(store);
         var events = new RecordingEventPublisher();
         var repository = new MemoryRepository(
             new BffMemoryStore(store),
             new InMemoryMemoryMirror(),
             attempts: 1,
-            retryDelay: TimeSpan.Zero);
+            retryDelay: TimeSpan.Zero
+        );
         var chat = new FakeChat();
         var guardian = new GuardianProcessingService(repository, documents, chat, events);
-        var processor = new MemoryProcessingService(repository, chat, new FakeEmbedding(), guardian, events);
+        var processor = new MemoryProcessingService(
+            repository,
+            chat,
+            new FakeEmbedding(),
+            guardian,
+            events
+        );
         var service = new BffCrudService(store, new BffAuthorizationService(store), processor);
 
         var created = await service.CollectionAsync(
@@ -71,14 +88,16 @@ public sealed class BffMemoryProcessingTests
                 ["alias"] = "Nana",
                 ["text"] = "A garden memory",
             },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var listed = await service.CollectionAsync(
             Owner(),
             "memories",
             "GET",
             new Dictionary<string, string> { ["chronicleId"] = "c1" },
             null,
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(201, created.StatusCode);
         var createdDocument = JObject.Parse(created.Body);
@@ -105,14 +124,16 @@ public sealed class BffMemoryProcessingTests
             new BffMemoryStore(store),
             new InMemoryMemoryMirror(),
             attempts: 1,
-            retryDelay: TimeSpan.Zero);
+            retryDelay: TimeSpan.Zero
+        );
         var chat = new FakeChat();
         var processor = new MemoryProcessingService(
             repository,
             chat,
             new FakeEmbedding(),
             new GuardianProcessingService(repository, documents, chat, events),
-            events);
+            events
+        );
         var service = new BffCrudService(store, new BffAuthorizationService(store), processor);
 
         var result = await service.CollectionAsync(
@@ -121,7 +142,8 @@ public sealed class BffMemoryProcessingTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["text"] = "No chronicle" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(400, result.StatusCode);
     }

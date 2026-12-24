@@ -9,7 +9,8 @@ public sealed record OwnerInitializationStart(
     int StatusCode = 200,
     string Message = "",
     string? ClaimToken = null,
-    string? OwnerVersion = null);
+    string? OwnerVersion = null
+);
 
 public enum OwnerInitializationStatus
 {
@@ -50,19 +51,25 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         store.FindAsync(InstanceEntity, OwnerDocumentId, OwnerDocumentId, cancellationToken);
 
     public async Task<bool> HasAnyHouseholdAsync(CancellationToken cancellationToken) =>
-        (await store.ListAsync(
-            "households",
-            new Dictionary<string, string>(),
-            cancellationToken)).Count > 0;
+        (
+            await store.ListAsync("households", new Dictionary<string, string>(), cancellationToken)
+        ).Count > 0;
 
     public async Task<bool> CanInitializeHouseholdAsync(
         AuthenticatedPrincipal principal,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var owner = await FindAsync(cancellationToken);
-        if (owner is null
-            || !string.Equals(ReadString(owner, StatusField), PendingStatus, StringComparison.Ordinal)
-            || !MatchesIdentity(owner, principal))
+        if (
+            owner is null
+            || !string.Equals(
+                ReadString(owner, StatusField),
+                PendingStatus,
+                StringComparison.Ordinal
+            )
+            || !MatchesIdentity(owner, principal)
+        )
         {
             return false;
         }
@@ -71,13 +78,15 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
 
     public async Task<OwnerInitializationStart> TryStartInitializationAsync(
         AuthenticatedPrincipal principal,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var versioned = await store.FindVersionedAsync(
             InstanceEntity,
             OwnerDocumentId,
             OwnerDocumentId,
-            cancellationToken);
+            cancellationToken
+        );
         if (versioned is null || !MatchesIdentity(versioned.Document, principal))
             return new OwnerInitializationStart(false, 403, "Forbidden");
         var owner = versioned.Document;
@@ -90,7 +99,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 409,
                 status == InitializingStatus
                     ? "Owner initialization is already in progress"
-                    : "Owner initialization is not pending");
+                    : "Owner initialization is not pending"
+            );
         }
         if (await HasAnyHouseholdAsync(cancellationToken))
             return new OwnerInitializationStart(false, 409, "Household already initialized");
@@ -115,7 +125,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 InstanceEntity,
                 updated,
                 versioned.Version,
-                cancellationToken);
+                cancellationToken
+            );
         }
         catch (Exception)
         {
@@ -126,17 +137,20 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
             return new OwnerInitializationStart(
                 false,
                 409,
-                "Owner initialization is already in progress or the owner record changed");
+                "Owner initialization is already in progress or the owner record changed"
+            );
         }
         return new OwnerInitializationStart(
             true,
             ClaimToken: claimToken,
-            OwnerVersion: replaced.Version);
+            OwnerVersion: replaced.Version
+        );
     }
 
     private async Task<BffVersionedDocument?> ReconcileStartAsync(
         AuthenticatedPrincipal principal,
-        string claimToken)
+        string claimToken
+    )
     {
         try
         {
@@ -144,17 +158,22 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 InstanceEntity,
                 OwnerDocumentId,
                 OwnerDocumentId,
-                CancellationToken.None);
-            if (current is null
+                CancellationToken.None
+            );
+            if (
+                current is null
                 || !string.Equals(
                     ReadString(current.Document, StatusField),
                     InitializingStatus,
-                    StringComparison.Ordinal)
+                    StringComparison.Ordinal
+                )
                 || !string.Equals(
                     ReadString(current.Document, ClaimTokenField),
                     claimToken,
-                    StringComparison.Ordinal)
-                || !MatchesIdentity(current.Document, principal))
+                    StringComparison.Ordinal
+                )
+                || !MatchesIdentity(current.Document, principal)
+            )
             {
                 return null;
             }
@@ -171,10 +190,13 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         OwnerInitializationStart start,
         string? householdId,
         string? contributorId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
-        if (string.IsNullOrWhiteSpace(start.ClaimToken)
-            || string.IsNullOrWhiteSpace(start.OwnerVersion))
+        if (
+            string.IsNullOrWhiteSpace(start.ClaimToken)
+            || string.IsNullOrWhiteSpace(start.OwnerVersion)
+        )
         {
             return OwnerInitializationStatus.ClaimLost;
         }
@@ -185,7 +207,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 InstanceEntity,
                 OwnerDocumentId,
                 OwnerDocumentId,
-                cancellationToken);
+                cancellationToken
+            );
         }
         catch (Exception)
         {
@@ -205,10 +228,13 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         OwnerInitializationStart start,
         string householdId,
         string contributorId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
-        if (string.IsNullOrWhiteSpace(start.ClaimToken)
-            || string.IsNullOrWhiteSpace(start.OwnerVersion))
+        if (
+            string.IsNullOrWhiteSpace(start.ClaimToken)
+            || string.IsNullOrWhiteSpace(start.OwnerVersion)
+        )
         {
             return OwnerInitializationStatus.ClaimLost;
         }
@@ -219,7 +245,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 InstanceEntity,
                 OwnerDocumentId,
                 OwnerDocumentId,
-                cancellationToken);
+                cancellationToken
+            );
         }
         catch (Exception)
         {
@@ -245,7 +272,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 InstanceEntity,
                 updated,
                 start.OwnerVersion,
-                cancellationToken);
+                cancellationToken
+            );
             if (replaced is not null)
                 return OwnerInitializationStatus.Completed;
         }
@@ -261,23 +289,28 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         OwnerInitializationStart start,
         string householdId,
         string contributorId,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken
+    ) =>
         await TryCompleteInitializationAsync(
             principal,
             start,
             householdId,
             contributorId,
-            cancellationToken) == OwnerInitializationStatus.Completed;
+            cancellationToken
+        ) == OwnerInitializationStatus.Completed;
 
     public async Task<OwnerInitializationStatus> TryRollbackInitializationAsync(
         AuthenticatedPrincipal principal,
         OwnerInitializationStart start,
         string? householdId,
         string? contributorId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
-        if (string.IsNullOrWhiteSpace(start.ClaimToken)
-            || string.IsNullOrWhiteSpace(start.OwnerVersion))
+        if (
+            string.IsNullOrWhiteSpace(start.ClaimToken)
+            || string.IsNullOrWhiteSpace(start.OwnerVersion)
+        )
         {
             return OwnerInitializationStatus.ClaimLost;
         }
@@ -288,7 +321,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 InstanceEntity,
                 OwnerDocumentId,
                 OwnerDocumentId,
-                cancellationToken);
+                cancellationToken
+            );
         }
         catch (Exception)
         {
@@ -317,7 +351,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 InstanceEntity,
                 updated,
                 start.OwnerVersion,
-                cancellationToken);
+                cancellationToken
+            );
             if (replaced is not null)
                 return OwnerInitializationStatus.RolledBack;
         }
@@ -331,19 +366,17 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
     public async Task<bool> RollbackInitializationAsync(
         AuthenticatedPrincipal principal,
         OwnerInitializationStart start,
-        CancellationToken cancellationToken) =>
-        await TryRollbackInitializationAsync(
-            principal,
-            start,
-            null,
-            null,
-            cancellationToken) == OwnerInitializationStatus.RolledBack;
+        CancellationToken cancellationToken
+    ) =>
+        await TryRollbackInitializationAsync(principal, start, null, null, cancellationToken)
+        == OwnerInitializationStatus.RolledBack;
 
     private async Task<OwnerInitializationStatus> ReconcileCompletionAsync(
         AuthenticatedPrincipal principal,
         OwnerInitializationStart start,
         string householdId,
-        string contributorId)
+        string contributorId
+    )
     {
         BffVersionedDocument? current;
         try
@@ -352,7 +385,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 InstanceEntity,
                 OwnerDocumentId,
                 OwnerDocumentId,
-                CancellationToken.None);
+                CancellationToken.None
+            );
         }
         catch (Exception)
         {
@@ -371,7 +405,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         AuthenticatedPrincipal principal,
         OwnerInitializationStart start,
         string? householdId,
-        string? contributorId)
+        string? contributorId
+    )
     {
         BffVersionedDocument? current;
         try
@@ -380,7 +415,8 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
                 InstanceEntity,
                 OwnerDocumentId,
                 OwnerDocumentId,
-                CancellationToken.None);
+                CancellationToken.None
+            );
         }
         catch (Exception)
         {
@@ -392,12 +428,19 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
             return OwnerInitializationStatus.Completed;
         if (MatchesFencedClaim(current, principal, start))
             return OwnerInitializationStatus.Active;
-        if (string.Equals(ReadString(current.Document, StatusField), PendingStatus, StringComparison.Ordinal)
+        if (
+            string.Equals(
+                ReadString(current.Document, StatusField),
+                PendingStatus,
+                StringComparison.Ordinal
+            )
             && string.Equals(
                 ReadString(current.Document, LastOperationTokenField),
                 start.ClaimToken,
-                StringComparison.Ordinal)
-            && MatchesIdentity(current.Document, principal))
+                StringComparison.Ordinal
+            )
+            && MatchesIdentity(current.Document, principal)
+        )
         {
             return OwnerInitializationStatus.RolledBack;
         }
@@ -407,18 +450,21 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
     private static bool MatchesFencedClaim(
         BffVersionedDocument current,
         AuthenticatedPrincipal principal,
-        OwnerInitializationStart start) =>
+        OwnerInitializationStart start
+    ) =>
         !string.IsNullOrWhiteSpace(start.ClaimToken)
         && !string.IsNullOrWhiteSpace(start.OwnerVersion)
         && string.Equals(current.Version, start.OwnerVersion, StringComparison.Ordinal)
         && string.Equals(
             ReadString(current.Document, StatusField),
             InitializingStatus,
-            StringComparison.Ordinal)
+            StringComparison.Ordinal
+        )
         && string.Equals(
             ReadString(current.Document, ClaimTokenField),
             start.ClaimToken,
-            StringComparison.Ordinal)
+            StringComparison.Ordinal
+        )
         && MatchesIdentity(current.Document, principal);
 
     private static bool IsCommittedCompletion(
@@ -426,22 +472,39 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
         AuthenticatedPrincipal principal,
         OwnerInitializationStart start,
         string? householdId,
-        string? contributorId)
+        string? contributorId
+    )
     {
-        if (string.IsNullOrWhiteSpace(start.ClaimToken)
+        if (
+            string.IsNullOrWhiteSpace(start.ClaimToken)
             || string.IsNullOrWhiteSpace(start.OwnerVersion)
-            || !string.Equals(ReadString(document, StatusField), ClaimedStatus, StringComparison.Ordinal)
-            || !MatchesIdentity(document, principal))
+            || !string.Equals(
+                ReadString(document, StatusField),
+                ClaimedStatus,
+                StringComparison.Ordinal
+            )
+            || !MatchesIdentity(document, principal)
+        )
         {
             return false;
         }
-        if (householdId is not null
-            && !string.Equals(ReadString(document, HouseholdIdField), householdId, StringComparison.Ordinal))
+        if (
+            householdId is not null
+            && !string.Equals(
+                ReadString(document, HouseholdIdField),
+                householdId,
+                StringComparison.Ordinal
+            )
+        )
         {
             return false;
         }
         return contributorId is null
-            || string.Equals(ReadString(document, ContributorIdField), contributorId, StringComparison.Ordinal);
+            || string.Equals(
+                ReadString(document, ContributorIdField),
+                contributorId,
+                StringComparison.Ordinal
+            );
     }
 
     public static bool MatchesIdentity(JObject owner, AuthenticatedPrincipal principal)
@@ -455,9 +518,7 @@ public sealed class BffInstanceOwnerService(IBffCosmosStore store)
     }
 
     private static string? ReadString(JObject document, string property) =>
-        document[property]?.Type == JTokenType.String
-            ? document[property]!.Value<string>()
-            : null;
+        document[property]?.Type == JTokenType.String ? document[property]!.Value<string>() : null;
 
     private static string UtcNowString() =>
         DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);

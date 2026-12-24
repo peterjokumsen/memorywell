@@ -10,7 +10,8 @@ public sealed class AgentParityTests
     public void PromptBuilderIncludesAliasMemoriesAndFallback()
     {
         var messages = Prompter.BuildPrompt(
-            new PromptContext("c1", "u1", "Nana", Memories: ["First steps"]));
+            new PromptContext("c1", "u1", "Nana", Memories: ["First steps"])
+        );
 
         Assert.Equal(2, messages.Count);
         Assert.Equal("system", messages[0].Role);
@@ -31,7 +32,9 @@ public sealed class AgentParityTests
                 "Nana",
                 Persona: "curious-learner",
                 Mode: "followup",
-                NewMemory: "We went to the lake."));
+                NewMemory: "We went to the lake."
+            )
+        );
 
         Assert.Contains("We went to the lake.", messages[1].Content);
         Assert.Contains("digs into a detail", messages[1].Content);
@@ -40,13 +43,11 @@ public sealed class AgentParityTests
     [Fact]
     public void PromptAliasFallsBackToStringWhenAliasMapHasUnsupportedShape()
     {
-        var contributor = new Dictionary<string, object?>
-        {
-            ["displayAlias"] = 42,
-        };
+        var contributor = new Dictionary<string, object?> { ["displayAlias"] = 42 };
 
         Assert.Equal("Contributor", Prompter.GetAlias(contributor, "c1"));
     }
+
     [Fact]
     public void PromptHelpersPreserveAliasesAndCadenceRules()
     {
@@ -80,15 +81,17 @@ public sealed class AgentParityTests
         };
 
         await store.UpsertAsync(memory);
-        await store.UpsertAsync(new MemoryDocument
-        {
-            Id = "m1",
-            ChronicleId = "c1",
-            ContributorId = "u1",
-            Text = "updated",
-            Body = "updated",
-            CreatedAt = memory.CreatedAt,
-        });
+        await store.UpsertAsync(
+            new MemoryDocument
+            {
+                Id = "m1",
+                ChronicleId = "c1",
+                ContributorId = "u1",
+                Text = "updated",
+                Body = "updated",
+                CreatedAt = memory.CreatedAt,
+            }
+        );
 
         var listed = await store.ListAsync("c1");
         Assert.Single(listed);
@@ -106,8 +109,14 @@ public sealed class AgentParityTests
         Assert.False(clean.Flagged);
         Assert.Equal((true, "ok"), Guardian.ValidateAlias("Nana", new HashSet<string>()));
         Assert.Equal((false, "empty"), Guardian.ValidateAlias(" ", new HashSet<string>()));
-        Assert.Equal((false, "not-unique"), Guardian.ValidateAlias("Nana", new HashSet<string> { "Nana" }));
-        Assert.Equal((false, "too-long"), Guardian.ValidateAlias(new string('x', 41), new HashSet<string>()));
+        Assert.Equal(
+            (false, "not-unique"),
+            Guardian.ValidateAlias("Nana", new HashSet<string> { "Nana" })
+        );
+        Assert.Equal(
+            (false, "too-long"),
+            Guardian.ValidateAlias(new string('x', 41), new HashSet<string>())
+        );
         Assert.Equal("memory.flagged", Guardian.EmitMemoryFlagged("id", flagged).EventType);
         Assert.Equal("alias.updated", Guardian.ApplyAlias("u1", "Nana").EventType);
     }
@@ -117,7 +126,8 @@ public sealed class AgentParityTests
     {
         Assert.Equal(
             new Dictionary<string, string> { ["chronicle_id"] = "c1", ["contributor_id"] = "u1" },
-            Rag.BuildFilter("c1", "u1"));
+            Rag.BuildFilter("c1", "u1")
+        );
         Assert.Equal("[0.1,0.2]", Rag.ToPgVector([0.1f, 0.2f]));
     }
 
@@ -139,11 +149,14 @@ public sealed class StubChatCompletionClient : MemoryWell.Core.Agents.IChatCompl
     public Task<string> CompleteAsync(
         IReadOnlyList<MemoryWell.Core.Agents.ChatMessage> messages,
         bool jsonObject,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default
+    ) =>
         Task.FromResult(
             jsonObject
-                ? messages.Count > 0 && messages[0].Content.Contains("score", StringComparison.OrdinalIgnoreCase)
+                ? messages.Count > 0
+                && messages[0].Content.Contains("score", StringComparison.OrdinalIgnoreCase)
                     ? """{"safety":0,"sensitivity":0,"quality":1,"duplicate":0,"reasons":[]}"""
                     : """{"topic":"family","milestone":null,"date":null,"aliasChangeRequested":false,"requestedAlias":null}"""
-                : "How are you?");
+                : "How are you?"
+        );
 }
