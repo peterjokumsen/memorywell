@@ -1,6 +1,6 @@
 # Native CI runners and pinned toolchains
 
-All CI workflows (`ci.yml`, `release.yml`, `teardown.yml`,
+All CI workflows (`ci.yml`, `sonar.yml`, `release.yml`, `teardown.yml`,
 `nightly-e2e.yml`, `publish-pr-screenshot-report.yml`) execute
 directly on pinned `ubuntu-24.04` runners. The former universal workspace
 container and image validation/publish workflows were retired after parity
@@ -51,26 +51,34 @@ required them; the action does not install Azure CLI or browsers globally.
 
 ## Job matrix
 
-| Job               | Native tools                                                                                                                                                                                 | Removed container-only work             |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `preflight`       | Node/pnpm + frozen install, .NET SDK, Go, Python for graph construction only; no restore/build/test/browser/Functions/Bicep/coverage/pre-commit/java                                         | Universal toolchain image               |
-| `validate`        | Node/pnpm + frozen install, .NET restore + local tool restore, Go, Python + pre-commit + coverage, Bicep                                                                                     | Universal toolchain image               |
-| `web-e2e`         | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies                                                                                      | Universal toolchain image               |
-| `bff-e2e`         | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start`                                                                                    | Universal toolchain image               |
-| `sonar`           | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                                                                                                       | Node/pnpm not needed                    |
-| `release`         | Node/pnpm + frozen install, .NET SDK for Nx graph, Go, Python where the release CLI runs                                                                                                     | Universal toolchain image               |
-| `release` cleanup | Preinstalled `gh` and a GitHub App token only                                                                                                                                                | All language toolchains                 |
-| `teardown`        | Go for the CLI, preinstalled `az` and standard runner tools                                                                                                                                  | Node/.NET/Python image                  |
-| `nightly`/reports | Parallel full Web E2E (Node/pnpm, Go, Playwright, `NX_DOTNET_DISABLE=true`) and full BFF E2E (Node/pnpm, .NET restore, Go, Functions, checks write); report publisher uses Node/pnpm/Go only | .NET/browser/unused tools in report job |
-| `Required`        | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                                                                                                      | Container init (~83% of job)            |
+| Job                  | Native tools                                                                                                                                                                                 | Removed container-only work             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `preflight`          | Node/pnpm + frozen install, .NET SDK, Go, Python for graph construction only; no restore/build/test/browser/Functions/Bicep/coverage/pre-commit/java                                         | Universal toolchain image               |
+| `validate`           | Node/pnpm + frozen install, .NET restore + local tool restore, Go, Python + pre-commit + coverage, Bicep                                                                                     | Universal toolchain image               |
+| `web-e2e`            | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies                                                                                      | Universal toolchain image               |
+| `bff-e2e`            | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start`                                                                                    | Universal toolchain image               |
+| `sonar`              | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                                                                                                       | Node/pnpm not needed                    |
+| `sonar.yml` coverage | Node/pnpm + frozen install, .NET restore, Go modules, Python + coverage; full workspace `test:coverage`                                                                                      | Sonar scanner/tools not needed          |
+| `sonar.yml` scan     | .NET restore, Go, Python, JDK 21, pinned SonarScanner for .NET; verifies same-candidate coverage provenance before scanning                                                                  | Node/pnpm not needed                    |
+| `release`            | Node/pnpm + frozen install, .NET SDK for Nx graph, Go, Python where the release CLI runs                                                                                                     | Universal toolchain image               |
+| `release` cleanup    | Preinstalled `gh` and a GitHub App token only                                                                                                                                                | All language toolchains                 |
+| `teardown`           | Go for the CLI, preinstalled `az` and standard runner tools                                                                                                                                  | Node/.NET/Python image                  |
+| `nightly`/reports    | Parallel full Web E2E (Node/pnpm, Go, Playwright, `NX_DOTNET_DISABLE=true`) and full BFF E2E (Node/pnpm, .NET restore, Go, Functions, checks write); report publisher uses Node/pnpm/Go only | .NET/browser/unused tools in report job |
+| `Required`           | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                                                                                                      | Container init (~83% of job)            |
 
 Playwright browsers and Playwright versioned cache keys are handled only by
-jobs that run browser tests. `validate` and `sonar` keep their separate
-boundaries: `sonar` still runs the instrumented build, scanner `begin`/`end`
-lifecycle and exact-candidate quality-gate verification. Coverage artifacts,
-structured `ci-report-*` JSON, `Required` aggregation and the exact
-`SonarCloud Code Analysis` gate remain unchanged. The `ci-image` job was
-removed from the gate once no consumer required candidate image validation.
+jobs that run browser tests. `validate` and the PR/merge-group `sonar` job keep
+their separate boundaries; standalone `.github/workflows/sonar.yml` runs full
+workspace coverage then the identical instrumented build, scanner
+`begin`/`end` lifecycle and exact-candidate quality-gate verification on main.
+Ordinary main `ci.yml` runs no Sonar planning, scanner setup, coverage artifact
+download or E2E. Main `Required` reports the external Sonar job as verified
+`not-applicable` under the `main-external-sonar` policy; PR/merge-group
+`Required` still requires same-repo Sonar and fails closed for forks, skips,
+missing and failed checks. Coverage artifacts, structured `ci-report-*` JSON
+and the exact `SonarCloud Code Analysis` gate remain enforced. The `ci-image`
+job was removed from the gate once no consumer required candidate image
+validation.
 
 ## Caches and trust
 

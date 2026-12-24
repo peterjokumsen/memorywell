@@ -30,8 +30,15 @@ enabled, and manual dispatch:
 - separate web and BFF Playwright E2E jobs preserve reports, traces,
   structured results, screenshot baselines/comparison/provenance and artifact
   consumers
-- `sonar` verifies the exact current analysis quality gate with OIDC; fork PRs
-  skip Sonar and fail the aggregate with an explicit unavailable message
+- `sonar` verifies the exact current PR/merge-group analysis quality gate with
+  OIDC; fork PRs skip Sonar and fail the aggregate with an explicit unavailable
+  message. Ordinary main pushes and main-only manual dispatch skip Sonar/E2E
+  in `ci.yml`; standalone `.github/workflows/sonar.yml` runs full workspace
+  `test:coverage` (with candidate-scoped report provenance) followed by the
+  complete `.NET` SonarScanner begin/build/end path and exact quality-gate
+  verification. Main `Required` records the skipped CI Sonar job as verified
+  `not-applicable` (`main-external-sonar`); PR/merge-group skipped/missing/failed
+  Sonar remains blocking.
 - the cancellation-aware `Required` job aggregates every mandatory job with
   `if: ${{ !cancelled() }}`, failing closed on any missing/failed/skipped or
   indeterminate dependency on active runs and producing a native `cancelled`
@@ -50,8 +57,10 @@ and Web/BFF E2E through the incremental immediate-parent range, while
 against current `main` (covering stacked parent + child changes). Both ranges
 fall back to full validation when git ancestry/base resolution is unavailable
 or ambiguous, and unchanged parent non-cacheable E2E work is not repeated for a
-web-only/leaf child when Nx proves it incrementally inapplicable.
-Deterministic Nx targets use the cache with audited inputs/outputs. CI
+web-only/leaf child when Nx proves it incrementally inapplicable. Ordinary main
+pushes and main-only manual dispatch run affected validation only in `ci.yml`
+(no E2E or Sonar; the standalone `sonar.yml` runs full workspace coverage and
+Sonar). Deterministic Nx targets use the cache with audited inputs/outputs. CI
 defaults to no-cloud (`NX_NO_CLOUD=true`) unless explicitly opted in with
 `NX_CLOUD_ENABLED` or `enable-nx-cloud`; trusted main may hold write credentials
 and PRs may only hold read credentials when opted in, while forks run locally
@@ -69,14 +78,15 @@ documented in [`SONAR.md`](SONAR.md), native runner/toolchain setup in
 Coverage runs publish the `coverage` artifact and collect versioned JSON
 summaries in the structured validation report instead of appending separate
 job-summary panels. Coverage is collected for affected
-projects only and does not enforce minimum thresholds; missing mandatory
+projects on PRs and full workspace coverage on main Sonar runs; missing mandatory
 coverage outputs fail the validation job. `tools/ci-cli` (`memwell_ci` CLI,
 exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, Nx
 task-graph preflight planner, single-graph TypeScript/Node affected-contract
 and candidate-plan evaluator with explicit reference CLI parity harness,
 conservative Sonar scanner-mode planner (consuming cumulative candidate plans
 without changing the full `.NET` scanner/build path), coverage verifier, Sonar
-gate verifier, release orchestrator, agent-driven PR validation tooling
+gate verifier, standalone main coverage provenance helper
+(`sonar-coverage write|verify`), release orchestrator, agent-driven PR validation tooling
 (`pr-watch`, `pr-diagnose`, persisted `attempts` budget) and versioned
 structured CI reporting (`ci report collect|validate|aggregate`, contract and
 reference-run fixtures in `tools/ci-cli/tests/fixtures/reports/`) with

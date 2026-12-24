@@ -10,6 +10,7 @@ from . import (
     candidate_plan,
     coverage,
     distributed,
+    main_sonar,
     nightly_gate,
     parallel_benchmark,
     preflight,
@@ -33,6 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     coverage.configure_parser(subparsers)
     sonar.configure_parser(subparsers)
     sonar_plan.configure_parser(subparsers)
+    main_sonar.configure_parser(subparsers)
     release.configure_parser(subparsers)
     validation.configure_parser(subparsers)
     preflight.configure_parser(subparsers)

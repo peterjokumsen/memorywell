@@ -104,7 +104,8 @@ without its conversation history.
   `backends/workers`, `backends/core`, `tools/*`, `infra/`,
   `scripts/` (Cosmos emulator launcher), `bruno/`. See `docs/ARCHITECTURE.md`
   for details, `docs/CI_REPORTING.md` for structured CI reports/report
-  contract/baseline and `docs/CI_WORKERS.md` for the opt-in Nx Cloud worker
+  contract/baseline, `docs/SONAR.md` for PR analysis and the standalone main
+  `sonar.yml` coverage/scan workflow, and `docs/CI_WORKERS.md` for the opt-in Nx Cloud worker
   pilot, no-Cloud switch and safe fallback.
 
 ## Maintainability & Cognitive Complexity
@@ -185,8 +186,10 @@ changed functions during implementation, not only after a Sonar failure.
   Core CI jobs use native pinned toolchains documented in
   [`docs/CI_NATIVE_RUNNERS.md`](docs/CI_NATIVE_RUNNERS.md).
   CI requires the `Required` aggregate and `SonarCloud Code Analysis` checks to
-  register and succeed on the latest candidate (including stack branches); see
-  `docs/STACKED_PRS.md`, `docs/CI_NATIVE_RUNNERS.md` and
+  register and succeed on the latest candidate (including stack branches);
+  PR/merge-group Sonar stays in `ci.yml`, while standalone `.github/workflows/sonar.yml`
+  owns full workspace coverage and comprehensive main analysis. See
+  `docs/STACKED_PRS.md`, `docs/SONAR.md`, `docs/CI_NATIVE_RUNNERS.md` and
   `docs/CI_WORKSPACE_IMAGE.md` for cache, toolchain and owner ruleset rules.
 - **Bicep (`infra`):** `pnpm exec nx run infra:build`, `pnpm exec nx run infra:lint`, `pnpm exec nx run infra:format:check`, `pnpm exec nx run infra:format` (manifest/target/cache/dependency details in `docs/NX_WORKSPACE.md`)
 - **Infra, Shell & Docs:** `./tools/shims/validate bicep` (legacy), `./tools/shims/check logging`,

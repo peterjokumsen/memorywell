@@ -187,6 +187,7 @@ class WorkflowContractTests(unittest.TestCase):
                 "nightly-e2e.yml",
                 "publish-pr-screenshot-report.yml",
                 "release.yml",
+                "sonar.yml",
                 "teardown.yml",
             ],
         )
@@ -308,6 +309,21 @@ class WorkflowContractTests(unittest.TestCase):
                 shared.setdefault(block["group"], []).append((path.name, block))
                 if path.name == "ci.yml":
                     continue
+                if path.name == "sonar.yml":
+                    self.assertEqual(
+                        block["cancel-in-progress"],
+                        "true",
+                        f"{path.name}:{block['line']}",
+                    )
+                    self.assertTrue(
+                        block["group"].startswith("sonar-"),
+                        f"{path.name}:{block['line']} {block['group']}",
+                    )
+                    self.assertFalse(
+                        block["group"].startswith("ci-"),
+                        f"{path.name}:{block['line']} {block['group']}",
+                    )
+                    continue
                 self.assertEqual(
                     block["cancel-in-progress"],
                     "false",
@@ -338,6 +354,7 @@ class WorkflowContractTests(unittest.TestCase):
             "nightly-e2e.yml",
             "publish-pr-screenshot-report.yml",
             "release.yml",
+            "sonar.yml",
             "teardown.yml",
         ]:
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
@@ -1053,6 +1070,7 @@ class WorkflowContractTests(unittest.TestCase):
     def test_remaining_workflows_use_native_pinned_toolchains(self):
         release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
         nightly = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
+        sonar_workflow = (WORKFLOWS / "sonar.yml").read_text(encoding="utf-8")
         pr_report = (WORKFLOWS / "publish-pr-screenshot-report.yml").read_text(encoding="utf-8")
         teardown = (WORKFLOWS / "teardown.yml").read_text(encoding="utf-8")
         setup_ref = "uses: ./.github/actions/setup-native-toolchain"
@@ -1063,7 +1081,13 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn(setup_ref, cleanup)
         self.assertIn("uses: actions/create-github-app-token@", cleanup)
         self.assertEqual(nightly.count(setup_ref), 4)
+        self.assertEqual(sonar_workflow.count(setup_ref), 2)
         self.assertIn("playwright: 'true'", nightly)
+        self.assertIn("dotnet: 'true'", sonar_workflow)
+        self.assertIn("restore-dotnet: 'true'", sonar_workflow)
+        self.assertIn("download-go-modules: 'true'", sonar_workflow)
+        self.assertIn("install-coverage: 'true'", sonar_workflow)
+        self.assertIn("java: 'true'", sonar_workflow)
         self.assertIn("NX_DOTNET_DISABLE: 'true'", nightly)
         self.assertIn("functions: 'true'", nightly)
         self.assertEqual(pr_report.count(setup_ref), 1)
@@ -1351,7 +1375,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("Installed dotnet-sonarscanner", sonar)
         self.assertIn("ci_verify-sonar-gate", sonar)
         self.assertIn(
-            "if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}",
+            "if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.validate.result == 'success' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}",
             sonar,
         )
         for forbidden in [
@@ -1622,6 +1646,100 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("repository: peterjokumsen/memorywell", publish)
         self.assertNotIn("ref: ${{ github.event.repository.default_branch }}", text)
         self.assertIn("persist-credentials: false", publish)
+
+    def test_standalone_main_sonar_workflow_contract(self):
+        sonar = (WORKFLOWS / "sonar.yml").read_text(encoding="utf-8")
+        self.assertTrue(sonar.startswith("name: sonar\n"))
+        self.assertIn("  push:\n    branches: [main]\n", sonar)
+        self.assertIn("  workflow_dispatch:\n", sonar)
+        self.assertIn("group: sonar-${{ github.ref }}", sonar)
+        self.assertIn("cancel-in-progress: true", sonar)
+        self.assertEqual(sonar.count("timeout-minutes:"), 2)
+        self.assertEqual(
+            sonar.count("uses: ./.github/actions/verify-main-sonar-candidate"), 3
+        )
+        self.assertIn("expected-sha: ${{ github.sha }}", sonar)
+        self.assertIn("event-name: ${{ github.event_name }}", sonar)
+        self.assertIn("event-ref: ${{ github.ref }}", sonar)
+        coverage = sonar.split("\n  coverage:\n", 1)[1].split("\n  sonar:\n", 1)[0]
+        scan = sonar.split("\n  sonar:\n", 1)[1]
+        self.assertIn("name: Full workspace test coverage", coverage)
+        self.assertIn("permissions:\n      contents: read", coverage)
+        self.assertIn("--mode full", coverage)
+        self.assertIn("--targets test:coverage", coverage)
+        self.assertNotIn("affected", coverage)
+        self.assertIn("./tools/shims/ci verify-coverage --scope-mode full", coverage)
+        self.assertIn("./tools/shims/ci sonar-coverage write", coverage)
+        self.assertIn("coverage/sonar-provenance.json", coverage)
+        self.assertIn("name: coverage", coverage)
+        self.assertIn("name: coverage", scan)
+        self.assertIn("name: Main SonarCloud analysis", scan)
+        self.assertIn("needs: coverage", scan)
+        self.assertIn("id-token: write", scan)
+        self.assertIn("./tools/shims/ci sonar-coverage verify", scan)
+        self.assertIn(
+            '--expected-candidate-sha "$CANDIDATE_SHA"', scan
+        )
+        self.assertIn('--expected-run-id "$GITHUB_RUN_ID"', scan)
+        self.assertIn('--expected-run-attempt "$GITHUB_RUN_ATTEMPT"', scan)
+        self.assertIn("ref: ${{ github.sha }}", sonar)
+        self.assertNotIn("github.event.pull_request.head.sha", sonar)
+        for source_step in [
+            "Record Sonar preparation start",
+            "Cache SonarQube packages",
+            "Install pinned SonarScanner for .NET",
+            "Authenticate to SonarCloud (secretless)",
+            "Begin SonarCloud analysis",
+            "Build .NET solution",
+            "End SonarCloud analysis",
+            "Verify SonarCloud quality gate",
+            "Collect structured SonarCloud report",
+        ]:
+            self.assertIn(f"- name: {source_step}", scan)
+        for required_command in [
+            "dotnet sonarscanner begin",
+            "dotnet build MemoryWell.slnx --no-restore",
+            "dotnet sonarscanner end",
+            "./tools/shims/ci_verify-sonar-gate",
+            "sonar.qualitygate.wait=true",
+        ]:
+            self.assertIn(required_command, scan)
+        for forbidden in [
+            "RunAnalyzers=false",
+            "SkipFrontendBuild=true",
+            "continue-on-error: true",
+            "--no-incremental",
+            "sonarscanner-cli",
+            "sonar-scanner",
+        ]:
+            self.assertNotIn(forbidden, scan)
+        self.assertIn("GITHUB_STEP_SUMMARY", coverage)
+        self.assertIn("GITHUB_STEP_SUMMARY", scan)
+        self.assertNotIn("pull_request_target", sonar)
+        self.assertNotIn("NX_CLOUD_ACCESS_TOKEN", sonar)
+        # Recheck the current main candidate immediately before scanning.
+        self.assertLess(
+            scan.index("Recheck current main candidate before scanning"),
+            scan.index("id: sonar-begin"),
+        )
+
+    def test_ci_sonar_planning_is_pr_merge_group_only(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        preflight = ci_text.split("\n  preflight:\n", 1)[1].split(
+            "\n  validate:\n", 1
+        )[0]
+        sonar_plan = preflight.split("id: sonar-plan", 1)[1].split(
+            "          EVENT_NAME:", 1
+        )[0]
+        self.assertIn(
+            "if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}",
+            sonar_plan,
+        )
+        sonar = ci_text.split("\n  sonar:\n", 1)[1].split("\n  required:\n", 1)[0]
+        self.assertNotIn("github.event_name == 'push'", sonar)
+        self.assertIn("github.event_name == 'merge_group'", sonar)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", sonar)
+        self.assertNotIn("needs: [preflight, validate, web-e2e, bff-e2e, sonar]", sonar)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [

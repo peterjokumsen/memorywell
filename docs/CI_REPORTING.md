@@ -18,11 +18,16 @@ Contract version: `schemaVersion: 1`.
 - **Producer report** (`kind: "ci-producer-report"`): written by `preflight`,
   `validate`, `web-e2e`, `bff-e2e`, `sonar` and `required` as artifact
   `ci-report-<producer>` (file `<producer>.json`). The `preflight` job also
-  publishes the separate detailed candidate plan artifact `ci-plan` and the
-  conservative scanner decision artifact `ci-sonar-plan`; its producer report
-  carries a bounded `plan` summary. Historical `ci-image` reports remain
-  readable for archived runs/fixtures; current CI neither produces nor requires
-  them.
+  publishes the separate detailed candidate plan artifact `ci-plan` and, on
+  PR/merge-group runs only, the conservative scanner decision artifact
+  `ci-sonar-plan`; its producer report carries a bounded `plan` summary.
+  Historical `ci-image` reports remain readable for archived runs/fixtures;
+  current CI neither produces nor requires them. On main pushes and main-only
+  manual dispatch, `sonar` is not part of `ci.yml`; `Required` records it as
+  verified `not-applicable` under the `main-external-sonar` policy and
+  aggregation synthesizes the same explicit not-applicable `sonar` producer
+  evidence without a scanner artifact. The standalone `.github/workflows/sonar.yml`
+  publishes its own `ci-report-sonar` artifact.
 - **Workflow report** (`kind: "ci-workflow-report"`): written by the `required`
   job as artifact `ci-report-workflow` (`ci-report.json` and rendered
   `ci-report.md`). It validates and aggregates compatible producer reports for
@@ -86,7 +91,10 @@ Producer reports also record:
     matched inputs, build/smoke outcome, candidate reference and image ID when
     available.
   - `required`: authoritative dependency gate results, including verified
-    `not-applicable` E2E results (with applicability/reason evidence) and
+    `not-applicable` E2E results (with applicability/reason evidence),
+    verified `not-applicable` Sonar results for ordinary main CI under the
+    explicit `main-external-sonar` policy (with `policy` evidence; PR,
+    merge-group, missing, failed and fork skips remain blocking), and
     `blocked` downstream results caused by a preflight failure.
 - `links`: only `http(s)` links with `run`, `job`, `artifact`, `cloud`,
   `report`, `docs`, `check` or `pages` kinds.
@@ -341,8 +349,13 @@ continues. `required` failures are never hidden by reporting errors.
   (worker pilot, safe fallback, explicit no-Cloud switch)
 - `./tools/shims/ci sonar-plan --plan-file ci-reports/ci-plan.json --event-name <event> --output ci-reports/sonar-plan.json`
   (conservative cumulative `.NET`-impact classification and full-scanner
-  fallback decision; emits bounded preflight outputs consumed by the `sonar`
-  report)
+  fallback decision; PR/merge-group preflight only, emits bounded outputs
+  consumed by the `sonar` report)
+- `./tools/shims/ci sonar-coverage write --output coverage/sonar-provenance.json`
+  / `./tools/shims/ci sonar-coverage verify --provenance coverage/sonar-provenance.json`
+  (standalone main workflow full-coverage provenance bound to candidate SHA,
+  run ID/attempt, event/ref and SHA-256 report digests; missing, empty, stale,
+  partial or tampered reports fail before scanning)
 - Contract/regression fixtures: `tools/ci-cli/tests/fixtures/reports/`
   (`reference-51279026798` captures the reference run's task/cache list,
   coverage totals, visual provenance/counts, exact Sonar analysis, image

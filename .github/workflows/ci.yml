@@ -221,6 +221,7 @@ jobs:
 
       - name: Plan conservative SonarCloud scanner mode
         id: sonar-plan
+        if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_REF: ${{ github.ref }}
@@ -973,7 +974,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: [preflight, validate]
-    if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.validate.result == 'success' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
     permissions:
       id-token: write
       contents: read
