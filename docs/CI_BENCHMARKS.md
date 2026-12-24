@@ -496,3 +496,73 @@ candidate/key changes. The existing native cold-cache setup evidence from #379
 baseline; all same-candidate Sonar runs above are explicitly warm-cache runs.
 No paid runner/service, new secret, permission or ruleset changes were added,
 and #395's build-free deferral remains unchanged.
+
+## CSharpier formatting migration measurements (#427)
+
+Local environment: Linux x86_64, 16 logical CPUs, 30,990 MiB RAM, Node 22.23.4,
+pnpm 12.21.0, .NET SDK 10.0.404, Nx 24.1.1, CSharpier 1.4.3. Legacy
+measurements ran on a clean `origin/main` tree with a restored solution using
+`dotnet format MemoryWell.slnx --verify-no-changes --no-restore` (and
+`--include backends/core/Persistence/MemoryDocument.cs` for the one-file case).
+CSharpier direct checks ran `dotnet tool run csharpier -- check backends
+Directory.Build.props MemoryWell.slnx` over all 107 owned files. Nx timings used
+the seven .NET formatting scopes (`dotnet-workspace` plus the six projects)
+with isolated cache/workspace-data directories, `NX_NO_CLOUD=true`,
+`NX_DAEMON=false` and `--parallel=4`.
+
+| Formatting check                            | Temperature  | Runs | Measured wall time                       |
+| ------------------------------------------- | ------------ | ---- | ---------------------------------------- |
+| Legacy `dotnet format` full solution        | warm         | 3    | 19.57 / 20.06 / 20.20 s (median 20.06 s) |
+| Legacy `dotnet format` one-file incremental | warm         | 3    | 9.28 / 9.43 / 9.56 s (median 9.43 s)     |
+| CSharpier direct check (107 files)          | cold process | 3    | 1.12 / 1.09 / 1.13 s (median 1.12 s)     |
+| Nx `format:check` (7 scopes)                | cold         | 1    | 5.88 s (7 tasks, 0 cache hits)           |
+| Nx `format:check` (7 scopes)                | warm         | 2    | 1.70 / 1.67 s (7/7 cache hits)           |
+| Nx `backends-core:format:check`             | cold         | 1    | 4.09 s                                   |
+
+Local measurements are wall-clock process timings on one machine, including
+MSBuild/workspace startup for legacy and Node/pnpm/Nx startup for the new path;
+they are not GitHub runner billing figures or promises of cross-machine speedup.
+The warm Nx cases are replayed task cache hits with declared inputs, while
+`format` is uncacheable.
+
+GitHub Actions comparison (native `ubuntu-24.04`, no container):
+
+- Baseline successful main push run
+  [`51654881567`](https://github.com/peterjokumsen/memorywell/actions/runs/51654881567)
+  on `5f9e1a57`: Validate job 287 s; standalone `Check .NET formatting` step
+  25 s; setup 34 s; incremental Nx validation 8 s (warm main cache); cumulative
+  coverage validation 123 s. Structured report: 98 passed tasks, 94 cacheable
+  observed with 87 hits / 7 misses (92.55%). This is warm-cache main full scope,
+  not a cold baseline.
+- Baseline fresh main dispatch
+  [`51655219369`](https://github.com/peterjokumsen/memorywell/actions/runs/51655219369)
+  (`fresh-validation=true`, `no-cloud=true`): Validate job failed after 392 s
+  because the existing `test_nx_cache` regression did not clear inherited
+  `NX_SKIP_NX_CACHE` inside a fresh Nx validation task. Its legacy .NET
+  formatting step took 20 s and incremental Nx validation took 124 s before the
+  cumulative phase hit that pre-existing failure. PR #432 fixes the test
+  isolation so fresh runs exercise the real cache contract.
+- Post-migration fresh dispatch
+  [`51658966796`](https://github.com/peterjokumsen/memorywell/actions/runs/51658966796)
+  on PR #433 candidate `ec0eba62` (`fresh-validation=true`, `no-cloud=true`):
+  **Validate job passed** in 483 s; no standalone `.NET` formatting step;
+  setup 41 s including `dotnet tool restore`; incremental Nx validation 140 s;
+  cumulative coverage validation 206 s; coverage verification 27 s. Structured
+  report: **105/105 passed tasks** (7 more than the 98-task baseline: the seven
+  new `.NET` `format:check` tasks, with the standalone `.NET` step removed),
+  100 cacheable misses / 0 hits under fresh-validation, 4 non-cacheable and 1
+  unknown-cache task. That dispatch's branch Sonar analysis failed only on one
+  new-code `typescript:S2871` finding in the PR1 helper sort; fixed by an
+  explicit `localeCompare` comparator in PR1 before final PR validation.
+- Normal stacked-PR CI run
+  [`51658956336`](https://github.com/peterjokumsen/memorywell/actions/runs/51658956336)
+  on `ec0eba62` passed `Required` and `SonarCloud Code Analysis` (Validate job
+  377 s, PR cumulative/stacked scope). Final-head checks are linked from #427
+  and the PRs.
+
+Limitations: the fresh baseline failed before completion, so the live
+post-migration job result is compared with the successful warm baseline plus the
+fresh baseline's partial step timings; task scopes differ by the seven new
+formatter tasks. The fresh post-migration candidate predates the one-line Sonar
+fix and benchmark documentation commit. Local repeatability used one host and a
+single cold Nx sample per scope; no unmeasured speedup is claimed.
