@@ -3,6 +3,7 @@ package provision
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
@@ -36,7 +37,17 @@ func envSubsteps(opts Options) []envSubstep {
 			requiresPublisher: true,
 			fn:                ProvisionFunctions,
 		},
+		{
+			name:    stepProvisionOwner,
+			action:  "Bootstrap initial owner",
+			applies: opts.DeploymentMode == "all" && opts.Only == "" && ownerRequested(opts),
+			fn:      ProvisionOwner,
+		},
 	}
+}
+
+func ownerRequested(opts Options) bool {
+	return strings.TrimSpace(opts.OwnerProvider) != "" || strings.TrimSpace(opts.OwnerUserID) != ""
 }
 
 func phaseIDForSubstep(name string) string {
@@ -47,6 +58,8 @@ func phaseIDForSubstep(name string) string {
 		return phaseFunctions
 	case stepProvisionEventGrid:
 		return phaseEventGrid
+	case stepProvisionOwner:
+		return phaseOwner
 	default:
 		return name
 	}
@@ -72,6 +85,9 @@ func ProvisionEnv(ctx context.Context, opts Options) int {
 	rc := provisionEnvironmentPhases(ctx, opts)
 	if rc == 0 {
 		rc = validateProvisionedResources(ctx, opts)
+	}
+	if rc == 0 && !ownerRequested(opts) && opts.Action == "create" && !opts.BicepOnly && !opts.Log.DryRun() {
+		opts.Log.Warn("Initial owner is not configured. Run `memwell owner bootstrap --identity-provider <provider> --user-id <swa-user-id>` (or re-run provisioning with --initial-owner-provider and --initial-owner-user-id).")
 	}
 	if rc == 0 {
 		opts.Log.Detail("Provisioning complete. Outputs: " + opts.Config.OutputsPath())
@@ -135,7 +151,65 @@ func validateEnvArgs(opts Options) int {
 		opts.Log.Error("Invalid --only: " + opts.Only + " (expected one of foundation, databases, functions, eventgrid)")
 		return 1
 	}
+	provider := strings.TrimSpace(opts.OwnerProvider)
+	userID := strings.TrimSpace(opts.OwnerUserID)
+	if (provider == "") != (userID == "") {
+		opts.Log.Error("Both --initial-owner-provider and --initial-owner-user-id are required for initial-owner bootstrap.")
+		return 1
+	}
+	if ownerRequested(opts) && (opts.DeploymentMode != "all" || opts.Only != "") {
+		opts.Log.Error("Initial-owner bootstrap requires a full environment deployment (--deployment-mode all and no --only); run `memwell owner bootstrap` separately for partial runs.")
+		return 1
+	}
 	return 0
+}
+
+// ProvisionOwner records the operator-authorized initial-owner bootstrap in
+// Cosmos after the environment has been deployed and published.
+func ProvisionOwner(ctx context.Context, opts Options) int {
+	opts.setDefaults()
+	opts.Log.InitCommandLog("provision-owner")
+	opts.beginPhase(phaseOwner, "")
+	opts.startOperation(phaseOwner, "", opBootstrapOwner, "Bootstrap initial owner")
+	if reason := ownerSkipReason(opts); reason != "" {
+		opts.Log.Info("Skipping initial-owner bootstrap: " + reason)
+		opts.skipOperation(phaseOwner, "", opBootstrapOwner, reason)
+		opts.skipPhase(phaseOwner, reason)
+		return 0
+	}
+	if opts.OwnerRunner == nil {
+		opts.failOperation(phaseOwner, "", opBootstrapOwner, "owner bootstrap runner is not configured")
+		opts.failPhase(phaseOwner, 1, "owner bootstrap runner is not configured")
+		return 1
+	}
+	rc := opts.OwnerRunner(
+		ctx,
+		opts.Config,
+		opts.Log,
+		strings.TrimSpace(opts.OwnerProvider),
+		strings.TrimSpace(opts.OwnerUserID),
+	)
+	if rc != 0 {
+		opts.failOperation(phaseOwner, "", opBootstrapOwner, "owner bootstrap failed")
+		opts.failPhase(phaseOwner, rc, "owner bootstrap failed")
+		return rc
+	}
+	opts.succeedOperation(phaseOwner, "", opBootstrapOwner, "owner bootstrap recorded")
+	opts.completePhase(phaseOwner, "")
+	return 0
+}
+
+func ownerSkipReason(opts Options) string {
+	if opts.Action == actionWhatIf {
+		return "what-if does not mutate owner state"
+	}
+	if opts.BicepOnly {
+		return "bicep-only run does not bootstrap the owner"
+	}
+	if opts.Log != nil && opts.Log.DryRun() {
+		return "dry-run does not write owner state; run `memwell owner bootstrap --dry-run` to inspect"
+	}
+	return ""
 }
 
 func (o *Options) setUnattachedFailure(phase string, rc int, reason string) {

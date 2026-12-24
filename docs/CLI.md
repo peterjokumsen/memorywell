@@ -15,14 +15,84 @@ shared by provisioning and publishing.
 | `memwell validate [bicep\|...]`                                      | Validate templates and probes.                                                                                         |
 | `memwell check <target>`                                             | Inspect deployed state and logging.                                                                                    |
 | `memwell teardown`                                                   | Inventory or tear down environments with existing confirmation safeguards.                                             |
+| `memwell owner bootstrap\|status\|repair`                            | Manage the explicit initial-owner bootstrap record and guarded recovery.                                               |
 | `memwell cost`, `seed`, `verify-seed`, `generate-env`, `clear-cache` | Operational helpers with their existing flags and cache semantics.                                                     |
 
 Common flags include `--dry-run`, `--yes`/`-y`/`--non-interactive`/`--ci`,
 `--verbose`, and `--help`. Provision adds `--action create|what-if`,
 `--deployment-mode`, `--only`, `--bicep-only`, `--ignore-cache` (aliases
 `--no-cache`, `--skip-cache`, `--force`), `--skip-verify`,
-`--skip-preflight`, and `--clear-cache`. Publish adds `--outputs`,
-`--ignore-cache`, and `--clear-cache`.
+`--skip-preflight`, `--initial-owner-provider`, `--initial-owner-user-id`,
+and `--clear-cache`. Publish adds `--outputs`, `--ignore-cache`, and
+`--clear-cache`.
+
+## Initial-owner bootstrap and recovery
+
+The BFF authorization model is membership-only: Easy Auth/SWA supplies the
+verified identity (`identityProvider` + `userId`), while roles and household
+scope come from Cosmos contributor documents. A freshly provisioned instance
+has no household or contributors until the operator records an explicit
+initial-owner bootstrap.
+
+```sh
+./tools/shims/memwell owner bootstrap \
+  --identity-provider aad \
+  --user-id '<verified SWA userId>'
+```
+
+- `owner bootstrap` creates a `pending` singleton record in the Cosmos
+  `instance` container (`id: owner`) only when no owner record and no
+  household documents exist. It is idempotent for the same identity, refuses
+  a different owner identity, and refuses instances that already have
+  households (use guarded repair instead). The provider is normalized to
+  lowercase; `userId` is not an email login guess and must be copied from the
+  verified SWA principal (`/.auth/me` `clientPrincipal.userId`).
+- `owner status [--json]` is read-only and reports `unconfigured`, `pending`,
+  `initialized`, or `needs_repair` from Cosmos state. It exits `0` only for
+  `initialized`. It verifies recorded Cosmos state only — it does not prove
+  live authenticated-owner access; confirm actual owner sign-in and
+  permissions with owner approval before declaring authenticated readiness.
+- `owner repair` requires `--identity-provider`, `--user-id`, and `--yes` for
+  mutations (use `--dry-run` to preview without writing):
+  - When households exist with no active Owner, `--household <id>` is required
+    and the command adds or restores an Owner membership for that identity
+    (updating an existing matching contributor document without discarding
+    unrelated fields, or creating a deterministic UUIDv5 contributor).
+  - It never overwrites another active Owner, never moves a claimed owner to a
+    different household, and leaves unrelated memberships/data untouched.
+  - Replacing a pending identity or reconciling a claimed record that has no
+    household requires `--replace` plus `--yes`; stuck `initializing` records
+    are refused and require explicit inspection/manual recovery.
+- Owner commands use the same derived Cosmos endpoint/database as `seed`
+  (`COSMOS_*` configuration and `DefaultAzureCredential`). They never print
+  tokens or secret material.
+
+Safe existing-instance recovery:
+
+1. Run `./tools/shims/memwell owner status` (optionally `--json`) and confirm
+   the environment configuration/record state. Never delete resources to
+   repair ownership.
+2. Fresh instance (no owner, no households): run `owner bootstrap` above or
+   re-run `./tools/shims/provision env --initial-owner-provider <provider>
+--initial-owner-user-id <userId>`.
+3. Existing household data with no active Owner: preview with
+   `owner repair ... --household <id> --dry-run`, then apply with `--yes`.
+4. Pending bootstrap with the wrong identity and no households: preview then
+   apply `owner repair --identity-provider ... --user-id ... --replace --yes`.
+5. Sign in as the configured identity, check `GET /api/session` reports
+   `ready` with the expected household role, and verify actual household
+   administration with owner-approved live verification.
+
+Provisioning integration: `provision env` (or `provision all`) accepts
+`--initial-owner-provider` and `--initial-owner-user-id` together. They apply
+only to full create deployments (`--deployment-mode all` without `--only`);
+what-if, bicep-only, and dry-run runs skip owner writes with an explicit
+message. The idempotent owner step runs after Functions/BFF/web publish and
+before post-deploy resource validation; a failed owner bootstrap fails the
+provisioning run. When the flags are omitted, provisioning still succeeds but
+emits an actionable warning explaining how to run `memwell owner bootstrap`.
+Existing phase caches are unchanged; owner bootstrap is re-evaluated
+idempotently on each full create run, so existing owners/data are preserved.
 
 ## Provisioning experience
 

@@ -83,6 +83,7 @@ const (
 	stepProvisionDatabases                      = "provision-databases"
 	stepProvisionFunctions                      = "provision-functions"
 	stepProvisionEventGrid                      = "provision-eventgrid"
+	stepProvisionOwner                          = "provision-owner"
 )
 
 type deploymentState struct {
@@ -110,6 +111,9 @@ type Options struct {
 	SkipVerify     bool
 	SkipPreflight  bool
 	ClearCache     bool
+	OwnerProvider  string
+	OwnerUserID    string
+	OwnerRunner    func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int
 
 	Sleep    func(time.Duration)
 	Now      func() time.Time

@@ -23,6 +23,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/generateenv"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/owner"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/provision"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/screenshotreport"
@@ -121,6 +122,8 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return provisionCommand(ctx, rc, rest)
 	case "seed":
 		return seedCommand(ctx, rc)
+	case "owner":
+		return ownerCommand(ctx, rc, rest)
 	case "verify-seed":
 		return verifySeedCommand(ctx, rc)
 	case "summarize-coverage":
@@ -511,6 +514,9 @@ Commands:
   workspace-release publish  Create tags and GitHub Releases after merge
   workspace-release pr-body  Render the release PR description from a commit range
   seed            Seed Cosmos DB and PostgreSQL with sample data
+  owner bootstrap Initialize the explicit initial-owner bootstrap record
+  owner status    Inspect recorded owner bootstrap/membership state (read-only)
+  owner repair    Guarded repair of missing/inconsistent owner state
   verify-seed     Verify the seeded data (read-only)
   summarize-coverage  Render coverage reports as a Markdown table
   visual-diff compare  Compare screenshot directories and render an HTML diff report
@@ -545,6 +551,89 @@ func (v validateAdapter) Resources(ctx context.Context) int {
 	return validate.RunResources(ctx, v.opts)
 }
 
+func ownerCommand(ctx context.Context, rc *RunContext, args []string) int {
+	if len(args) == 0 {
+		rc.Logger.Error("Usage: memwell owner bootstrap|status|repair [options]")
+		return 2
+	}
+	subcommand := args[0]
+	fs := flag.NewFlagSet("owner "+subcommand, flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	dryRun := fs.Bool(dryRunFlag, false, "inspect state without writing")
+	yes := fs.Bool("yes", false, skipConfirmationUsage)
+	fs.BoolVar(yes, "y", false, skipConfirmationUsage)
+	fs.BoolVar(yes, "non-interactive", false, skipConfirmationUsage)
+	var provider, userID, householdID *string
+	var replace, jsonOut *bool
+	switch subcommand {
+	case "bootstrap":
+		provider = fs.String("identity-provider", "", "identity provider (e.g. aad, github)")
+		userID = fs.String("user-id", "", "verified SWA userId")
+	case "status":
+		jsonOut = fs.Bool("json", false, "emit machine-readable JSON status")
+	case "repair":
+		provider = fs.String("identity-provider", "", "identity provider (e.g. aad, github)")
+		userID = fs.String("user-id", "", "verified SWA userId")
+		householdID = fs.String("household", "", "explicit household id for membership repair")
+		replace = fs.Bool("replace", false, "explicitly replace an unconsumed/claimed identity configuration")
+	default:
+		rc.Logger.Error("Unknown owner command: " + subcommand + " (expected bootstrap, status or repair)")
+		return 2
+	}
+	positional, code := parseInterspersed(fs, args[1:])
+	if code >= 0 {
+		return code
+	}
+	if len(positional) > 0 {
+		rc.Logger.Error("Unexpected argument for owner " + subcommand + ": " + positional[0])
+		return 2
+	}
+	if *dryRun {
+		rc.Logger.SetDryRun(true)
+	}
+	if *yes {
+		rc.Yes = true
+	}
+	if subcommand != "status" && (provider == nil || userID == nil ||
+		strings.TrimSpace(*provider) == "" || strings.TrimSpace(*userID) == "") {
+		rc.Logger.Error("--identity-provider and --user-id are required for owner " + subcommand + ".")
+		return 2
+	}
+	if err := rc.Config.ValidateBaseName(); err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	store, err := owner.NewCosmosStore(rc.Config.CosmosEndpoint, rc.Config.CosmosDatabase)
+	if err != nil {
+		rc.Logger.Error(err.Error())
+		return 1
+	}
+	defer store.Close()
+	opts := owner.Options{
+		Command: subcommand,
+		Log:     rc.Logger,
+		Out:     rc.Stdout,
+		Store:   store,
+		Yes:     *yes,
+	}
+	if provider != nil {
+		opts.IdentityProvider = *provider
+	}
+	if userID != nil {
+		opts.UserID = *userID
+	}
+	if householdID != nil {
+		opts.HouseholdID = *householdID
+	}
+	if replace != nil {
+		opts.Replace = *replace
+	}
+	if jsonOut != nil {
+		opts.JSON = *jsonOut
+	}
+	return owner.Run(ctx, opts)
+}
+
 func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if len(args) == 0 && deploy.IsTTY(rc.Stdin) {
 		args = provisionMenu(rc)
@@ -561,6 +650,8 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	fs.BoolVar(ignoreCache, "force", false, ignoreCacheUsage)
 	skipVerify := fs.Bool("skip-verify", false, "skip post-deploy validation")
 	skipPreflight := fs.Bool("skip-preflight", false, "skip prerequisite checks")
+	initialOwnerProvider := fs.String("initial-owner-provider", "", "identity provider for initial-owner bootstrap (e.g. aad)")
+	initialOwnerUserID := fs.String("initial-owner-user-id", "", "verified SWA userId for initial-owner bootstrap")
 	yes := fs.Bool("yes", false, skipConfirmationUsage)
 	fs.BoolVar(yes, "y", false, skipConfirmationUsage)
 	fs.BoolVar(yes, "non-interactive", false, skipConfirmationUsage)
@@ -613,6 +704,25 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 		SkipVerify:     *skipVerify,
 		SkipPreflight:  *skipPreflight,
 		ClearCache:     *clearCache,
+		OwnerProvider:  *initialOwnerProvider,
+		OwnerUserID:    *initialOwnerUserID,
+		OwnerRunner: func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int {
+			store, err := owner.NewCosmosStore(cfg.CosmosEndpoint, cfg.CosmosDatabase)
+			if err != nil {
+				logger.Error(err.Error())
+				return 1
+			}
+			defer store.Close()
+			return owner.Run(ctx, owner.Options{
+				Command:          "bootstrap",
+				Log:              logger,
+				Out:              rc.Stdout,
+				Store:            store,
+				IdentityProvider: provider,
+				UserID:           userID,
+				Yes:              rc.Yes,
+			})
+		},
 	}, target)
 }
 

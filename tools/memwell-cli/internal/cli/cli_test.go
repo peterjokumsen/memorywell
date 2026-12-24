@@ -78,6 +78,30 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestOwnerCommandUsage(t *testing.T) {
+	tests := []struct {
+		args []string
+		want int
+		msg  string
+	}{
+		{[]string{"owner"}, 2, "Usage: memwell owner"},
+		{[]string{"owner", "nope"}, 2, "Unknown owner command"},
+		{[]string{"owner", "bootstrap"}, 2, "--identity-provider and --user-id are required"},
+		{[]string{"owner", "repair", "--identity-provider", "aad"}, 2, "--identity-provider and --user-id are required"},
+		{[]string{"owner", "status", "--bogus"}, 2, ""},
+	}
+	for _, tt := range tests {
+		rc, _, stderr := newRunContext(t)
+		code := Run(context.Background(), rc, tt.args)
+		if code != tt.want {
+			t.Fatalf("args %v: code = %d, want %d, stderr = %s", tt.args, code, tt.want, stderr.String())
+		}
+		if tt.msg != "" && !strings.Contains(stderr.String(), tt.msg) {
+			t.Fatalf("args %v: stderr = %q, want %q", tt.args, stderr.String(), tt.msg)
+		}
+	}
+}
+
 func TestVersion(t *testing.T) {
 	rc, stdout, _ := newRunContext(t)
 	if code := Run(context.Background(), rc, []string{"version"}); code != 0 {

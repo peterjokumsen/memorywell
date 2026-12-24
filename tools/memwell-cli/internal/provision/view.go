@@ -19,6 +19,7 @@ const (
 	phaseDatabases  = "databases"
 	phaseFunctions  = "functions"
 	phaseEventGrid  = "eventgrid"
+	phaseOwner      = "owner"
 	phaseValidation = "validation"
 )
 
@@ -36,6 +37,8 @@ func phaseTitle(id string) string {
 		return "Provisioning functions"
 	case phaseEventGrid:
 		return "Provisioning eventgrid"
+	case phaseOwner:
+		return "Bootstrap initial owner"
 	case phaseValidation:
 		return "Validate deployed resources"
 	default:
@@ -266,6 +269,7 @@ const (
 	opPublishFunctions   = "publish-functions"
 	opPublishBFF         = "publish-bff"
 	opPublishWeb         = "publish-web"
+	opBootstrapOwner     = "bootstrap-owner"
 )
 
 func (o *Options) declareOperation(phaseID, parentID, id, description string) {
