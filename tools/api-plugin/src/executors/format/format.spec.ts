@@ -90,7 +90,7 @@ describe('format executor', () => {
 
   it('fails cleanly without spawning dotnet for invalid scopes or missing project roots', async () => {
     const { root, context } = makeWorkspace();
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     await expect(formatExecutor({ files: ['Missing.cs'] }, context)).resolves.toEqual({
       success: false,
@@ -107,7 +107,7 @@ describe('format executor', () => {
   it('returns failure when the local tool is missing or reports unformatted files', async () => {
     const { context } = makeWorkspace();
     runDotnetCommand.mockResolvedValue({ success: false });
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     await expect(formatExecutor({ check: true }, context)).resolves.toEqual({ success: false });
 
@@ -120,7 +120,7 @@ describe('format executor', () => {
     tempDirs.push(root);
     mkdirSync(join(root, 'empty'));
     writeFileSync(join(root, 'empty', 'README.md'), '# Empty\n');
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
     await expect(
       formatExecutor(
