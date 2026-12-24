@@ -48,6 +48,7 @@ class GateResult:
     policy: str = ""
 
     def output_lines(self) -> list[str]:
+        affected_projects, affected_truncated = _affected_output(self.affected_projects)
         values = {
             "eligible": _bool(self.eligible),
             "failed": _bool(self.failed),
@@ -57,8 +58,8 @@ class GateResult:
             "base": self.base,
             "head": self.head,
             "affected_project_count": str(len(self.affected_projects)),
-            "affected_projects": _affected_json(self.affected_projects),
-            "affected_projects_truncated": _bool(len(self.affected_projects) > MAX_PROJECT_ITEMS),
+            "affected_projects": affected_projects,
+            "affected_projects_truncated": _bool(affected_truncated),
         }
         return [f"{key}={_single_line(value)}" for key, value in values.items()]
 
@@ -122,9 +123,14 @@ def _single_line(value: str) -> str:
     return sanitize_text(str(value), MAX_DETAIL_CHARS).replace("\n", " ").replace("\r", " ")
 
 
-def _affected_json(projects: tuple[str, ...]) -> str:
-    bounded = list(projects[:MAX_PROJECT_ITEMS])
-    return _single_line(json.dumps(bounded))
+def _affected_output(projects: tuple[str, ...]) -> tuple[str, bool]:
+    selected: list[str] = []
+    for project in projects[:MAX_PROJECT_ITEMS]:
+        candidate = [*selected, project]
+        if len(json.dumps(candidate)) > MAX_DETAIL_CHARS:
+            break
+        selected = candidate
+    return _single_line(json.dumps(selected)), len(selected) < len(projects)
 
 
 def _summary_projects(projects: tuple[str, ...]) -> str:

@@ -191,6 +191,26 @@ class NightlyGateEvaluationTests(unittest.TestCase):
         self.assertIn("verified unaffected main push", summary)
         self.assertIn("skipped", summary)
 
+    def test_large_affected_project_output_is_bounded_valid_json(self):
+        projects = ["screenshot-report", *[f"project-with-a-long-name-{index:02d}" for index in range(60)]]
+        result = nightly_gate.evaluate_gate(
+            "push",
+            "refs/heads/main",
+            BASE,
+            HEAD,
+            git=direct_base_git(),
+            evaluator=FakeEvaluator(response_for(projects)),
+        )
+        self.assertTrue(result.eligible)
+        outputs = output_map(result)
+        self.assertEqual(outputs["affected_project_count"], str(len(projects)))
+        self.assertEqual(outputs["affected_projects_truncated"], "true")
+        decoded = json.loads(outputs["affected_projects"])
+        self.assertGreater(len(decoded), 0)
+        self.assertLess(len(decoded), len(projects))
+        self.assertTrue(all(isinstance(item, str) for item in decoded))
+        self.assertIn("… (+", result.summary_markdown())
+
     def test_invalid_push_range_ref_and_event_fail_closed(self):
         evaluator = FakeEvaluator(response_for(["screenshot-report"]))
         cases = [
