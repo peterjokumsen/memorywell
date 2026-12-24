@@ -26,10 +26,7 @@ MAX_ERROR_LINES = 10
 MAX_CLI_SUMMARY_CHARS = 200000
 MAX_GRAPH_NODES = 500
 UTC_OFFSET = "+00:00"
-DURATION_TOKEN_RE = re.compile(r"(<1|[0-9]+\.[0-9]+|[0-9]+)[ \t]*(ms|h|m|s)\b")
-CRITICAL_PATH_LINE_RE = re.compile(r"^[ \t]*Critical path:[ \t]+(.+)$", re.MULTILINE)
-CRITICAL_PATH_COUNT_RE = re.compile(r"\((\d+)[ \t]+tasks?\)[ \t]*$")
-RUN_DURATION_LINE_RE = re.compile(r"^[ \t]*Run duration:[ \t]+(.+)$", re.MULTILINE)
+DURATION_MULTIPLIERS = (("ms", 0.001), ("h", 3600.0), ("m", 60.0), ("s", 1.0))
 
 SHALLOW_SKIP_DIRS = {
     ".git",
@@ -471,37 +468,72 @@ def compute_task_timeline(tasks: list[ParsedTask]) -> dict[str, Any]:
     }
 
 
-def _parse_duration_text(value: str) -> float | None:
-    tokens = DURATION_TOKEN_RE.findall(value or "")
-    if not tokens:
+def _parse_duration_token(token: str) -> float | None:
+    text = token.strip()
+    if not text:
         return None
-    multipliers = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
-    total = 0.0
-    for amount, unit in tokens:
-        if amount == "<1":
+    below_one = text.startswith("<")
+    if below_one:
+        text = text[1:]
+    for unit, multiplier in DURATION_MULTIPLIERS:
+        if not text.endswith(unit):
             continue
-        try:
-            total += float(amount) * multipliers[unit]
-        except (KeyError, ValueError):
+        number = text[: -len(unit)]
+        if not number:
             return None
-    return round(total, 3)
+        try:
+            value = 0.0 if below_one else float(number)
+        except ValueError:
+            return None
+        return value * multiplier
+    return None
+
+
+def _parse_duration_text(value: str) -> float | None:
+    total = 0.0
+    parsed = False
+    for token in (value or "").split():
+        seconds = _parse_duration_token(token)
+        if seconds is None:
+            return None
+        total += seconds
+        parsed = True
+    return round(total, 3) if parsed else None
+
+
+def _summary_line_value(lines: list[str], label: str) -> str | None:
+    prefix = f"{label}:"
+    found: str | None = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith(prefix):
+            found = stripped[len(prefix) :].strip()
+    return found
+
+
+def _parse_critical_summary(value: str) -> tuple[float | None, int | None]:
+    text = value.strip()
+    task_count: int | None = None
+    if text.endswith(")"):
+        start = text.rfind("(")
+        inside = text[start + 1 : -1].strip().split() if start >= 0 else []
+        if len(inside) == 2 and inside[0].isdigit() and inside[1] in {"task", "tasks"}:
+            task_count = int(inside[0])
+            text = text[:start].strip()
+    return _parse_duration_text(text), task_count
 
 
 def parse_nx_cli_summary(text: str) -> dict[str, Any]:
     """Parse only numeric summaries from Nx's bounded terminal performance report."""
     cleaned = sanitize_text((text or "")[-MAX_CLI_SUMMARY_CHARS:], MAX_CLI_SUMMARY_CHARS)
-    run_matches = RUN_DURATION_LINE_RE.findall(cleaned)
-    critical_matches = CRITICAL_PATH_LINE_RE.findall(cleaned)
-    run_duration = _parse_duration_text(run_matches[-1]) if run_matches else None
+    lines = cleaned.splitlines()
+    run_value = _summary_line_value(lines, "Run duration")
+    critical_value = _summary_line_value(lines, "Critical path")
+    run_duration = _parse_duration_text(run_value) if run_value else None
     critical_path = None
     critical_tasks = None
-    if critical_matches:
-        raw_value = critical_matches[-1].strip()
-        count_match = CRITICAL_PATH_COUNT_RE.search(raw_value)
-        if count_match:
-            critical_tasks = int(count_match.group(1))
-            raw_value = raw_value[: count_match.start()].strip()
-        critical_path = _parse_duration_text(raw_value)
+    if critical_value:
+        critical_path, critical_tasks = _parse_critical_summary(critical_value)
     available = critical_path is not None or run_duration is not None
     return {
         "status": "available" if available else "unavailable",
