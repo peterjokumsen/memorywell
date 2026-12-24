@@ -18,10 +18,11 @@ Contract version: `schemaVersion: 1`.
 - **Producer report** (`kind: "ci-producer-report"`): written by `preflight`,
   `validate`, `web-e2e`, `bff-e2e`, `sonar` and `required` as artifact
   `ci-report-<producer>` (file `<producer>.json`). The `preflight` job also
-  publishes the separate detailed candidate plan artifact `ci-plan`; its
-  producer report carries a bounded `plan` summary. Historical `ci-image`
-  reports remain readable for archived runs/fixtures; current CI neither
-  produces nor requires them.
+  publishes the separate detailed candidate plan artifact `ci-plan` and the
+  conservative scanner decision artifact `ci-sonar-plan`; its producer report
+  carries a bounded `plan` summary. Historical `ci-image` reports remain
+  readable for archived runs/fixtures; current CI neither produces nor requires
+  them.
 - **Workflow report** (`kind: "ci-workflow-report"`): written by the `required`
   job as artifact `ci-report-workflow` (`ci-report.json` and rendered
   `ci-report.md`). It validates and aggregates compatible producer reports for
@@ -55,7 +56,15 @@ record:
     provenance and comparison evidence).
   - `bff-e2e`: `tests`.
   - `sonar`: exact analysis metadata and quality-gate outcome from
-    `ci verify-sonar-gate --report .sonarqube/sonar-verify.json`.
+    `ci verify-sonar-gate --report .sonarqube/sonar-verify.json`, plus an
+    optional `scanner` object (absent in historical fixtures) with the
+    conservative scanner `mode` (`full-dotnet-scanner-build`/`unknown`),
+    `classification` (`dotnet-impact`/`no-dotnet-impact`/`full-scope`/
+    `unknown`), `reason`, `fallbackReason`, `buildRequired`,
+    `buildFreeEligible`, `scannerTool`, `buildCommand` and bounded `proof`
+    (candidate-plan state, changed files/matched shared inputs/categories and
+    vendor constraints). Missing/malformed input yields explicit `unknown`
+    evidence with `buildRequired=true`, never a passing optimization claim.
   - `ci-image` (legacy read-only compatibility): applicability decision,
     matched inputs, build/smoke outcome, candidate reference and image ID when
     available.
@@ -275,6 +284,10 @@ continues. `required` failures are never hidden by reporting errors.
 - `./tools/shims/ci report render --report <workflow.json> [--output <md>] [--summary-file <file>]`
 - `./tools/shims/ci nx-validate ...` / `./tools/shims/ci nx-stop-workers ...`
   (worker pilot, safe fallback, explicit no-Cloud switch)
+- `./tools/shims/ci sonar-plan --plan-file ci-reports/ci-plan.json --event-name <event> --output ci-reports/sonar-plan.json`
+  (conservative cumulative `.NET`-impact classification and full-scanner
+  fallback decision; emits bounded preflight outputs consumed by the `sonar`
+  report)
 - Contract/regression fixtures: `tools/ci-cli/tests/fixtures/reports/`
   (`reference-51279026798` captures the reference run's task/cache list,
   coverage totals, visual provenance/counts, exact Sonar analysis, image

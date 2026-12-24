@@ -43,6 +43,73 @@ the job log states when this fallback is active. Coverage comes from the
 cumulative affected test run. See [`STACKED_PRS.md`](STACKED_PRS.md) for stack
 scope and owner configuration.
 
+## Conditional .NET build feasibility and scanner mode (#395)
+
+CI retains the complete SonarCloud analysis path for every candidate:
+`dotnet-sonarscanner` begin → `dotnet build MemoryWell.slnx --no-restore`
+→ end → exact quality-gate verification. Feasibility review on 2026-12-24
+confirmed that no supported, provably equivalent build-free path is available
+for this single bound project:
+
+- SonarCloud's general SonarScanner CLI does not support C# analysis;
+  SonarScanner for .NET must run MSBuild/dotnet build between begin and end so
+  Roslyn analyzers execute and the scanner collects C# metrics/findings.
+- A plain Nx cached/uninstrumented build, or omitting the build under the .NET
+  scanner, is not an equivalent analysis. Submitting a partial/general-CLI scan
+  to the same project key could omit C# or other language metrics/history and
+  is forbidden.
+- SonarCloud incremental analysis/sensor cache is enabled by default and is
+  already part of the existing scanner path; it is not proof of an equivalent
+  build-free arrangement, and stack child PRs deliberately use the cumulative
+  `.pull_request.base=main` fallback. Separate Sonar projects or scanner
+  changes require owner-managed configuration/free-plan verification and were
+  not assumed or enabled.
+- The build omission is therefore explicitly deferred: CI keeps the full
+  scanner/build path and makes no unmeasured savings or build-free claims.
+
+Because #392 centralized cumulative candidate planning, `preflight` runs
+`ci sonar-plan` against its `ci-plan.json` artifact and the cumulative
+`scope.cumulativeBase..head` git range. It records a conservative decision and
+a detailed `ci-sonar-plan` artifact:
+
+- `full-dotnet-scanner-build` is always selected today, with
+  `buildRequired=true`. `preflight` publishes the decision and proof to the
+  `sonar` job; the scanner/build commands remain unconditional.
+- Main/manual/merge-group/non-PR events, full or conservative plans, unknown
+  affected projects, `.NET` validation tasks, git-range/diff failures and any
+  shared .NET input select an ineligible/full-fallback classification. Shared
+  inputs include `.NET` source/project/solution/MSBuild/SDK/package/lock/
+  analyzer/config files (including deleted/renamed paths), `.github` workflow/
+  toolchain/action configuration, `sonar-project.properties` and generated
+  contract files.
+- A verified no-.NET-impact PR (for example TS/Go/Python/Bicep/docs-only) is
+  marked `classification=no-dotnet-impact` and `buildFreeEligible=true`, but
+  still selects `full-dotnet-scanner-build` with
+  `fallbackReason=build-free-equivalent-not-proven`.
+- Missing/malformed plan evidence is never treated as success: it yields an
+  `unknown` classification/proof and the full scanner/build path runs while
+  the report records the reason. Scanner/auth/coverage/gate failures remain
+  fail-closed and are never retried as a partial scan.
+
+The `sonar` structured report exposes `evidence.sonar.scanner` with `mode`,
+`classification`, `reason`, `fallbackReason`, `buildRequired`,
+`buildFreeEligible`, `scannerTool`, `buildCommand` and bounded `proof`
+(candidate-plan state, cumulative base/head, changed-file count/matched
+inputs/categories and vendor constraints). The consolidated dashboard renders
+the mode, build requirement, eligibility and fallback reason. Before any future
+optimization enables a build-free path, it must be vendor-supported, show
+equivalent indexed language/file/test inventory, findings/hotspots, coverage,
+new-code/duplication metrics and failure detection, preserve project/branch
+history and PR decoration, avoid partial scans/suppressions, and obtain owner
+approval for any Sonar configuration changes.
+
+Measured baseline on `main` candidate `e9ac7a9` (GitHub run `51524501412`,
+`ubuntu-24.04`): Sonar job 173 s total (setup 28 s, begin 7 s, .NET build 35 s,
+end 79 s, gate verification 1 s). Local `ci sonar-plan` planning on a real
+cumulative range added 0.31–0.34 s. Because the build remains unconditional,
+this work claims no runner-minute savings; the measurements establish the
+baseline and the cost of the conservative decision only.
+
 ## Explicit quality gate verification
 
 CI configures the scanner to wait for the quality gate and then runs

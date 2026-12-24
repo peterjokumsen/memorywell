@@ -25,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import dashboard, evidence
+from . import dashboard, evidence, sonar_plan
 from .validation import ValidationError, sanitize_text
 
 SCHEMA_VERSION = 1
@@ -2128,6 +2128,7 @@ def build_sonar_report(env: dict[str, str]) -> dict[str, Any]:
     report_path = Path(_env(env, "SONAR_REPORT_PATH", ".sonarqube/sonar-verify.json"))
     checks = _sonar_checks(env)
     sonar_evidence = _load_sonar_evidence(report_path)
+    sonar_evidence["scanner"] = sonar_plan.scanner_evidence(env)
     _apply_sonar_gate_check(checks, sonar_evidence)
     sonar_url = _sonar_dashboard_url(sonar_evidence)
     return {
@@ -3093,6 +3094,34 @@ def _validate_visual(visual: Any, errors: list[str]) -> None:
     _validate_visual_counts(visual, errors)
 
 
+def _validate_sonar_scanner(scanner: Any, errors: list[str]) -> None:
+    if not isinstance(scanner, dict):
+        errors.append("evidence.sonar.scanner must be an object")
+        return
+    if scanner.get("mode") not in sonar_plan.MODES:
+        errors.append("evidence.sonar.scanner.mode is invalid")
+    if scanner.get("classification") not in sonar_plan.CLASSIFICATIONS:
+        errors.append("evidence.sonar.scanner.classification is invalid")
+    for key in ("reason", "fallbackReason"):
+        if not isinstance(scanner.get(key), str) or not scanner.get(key):
+            errors.append(f"evidence.sonar.scanner.{key} is required")
+    if not isinstance(scanner.get("buildRequired"), bool):
+        errors.append("evidence.sonar.scanner.buildRequired must be boolean")
+    if not isinstance(scanner.get("buildFreeEligible"), bool):
+        errors.append("evidence.sonar.scanner.buildFreeEligible must be boolean")
+    proof = scanner.get("proof")
+    if not isinstance(proof, dict):
+        errors.append("evidence.sonar.scanner.proof must be an object")
+        return
+    changed = proof.get("changedFiles")
+    if not isinstance(changed, dict):
+        errors.append("evidence.sonar.scanner.proof.changedFiles must be an object")
+        return
+    matched = changed.get("matchedInputs", [])
+    if not isinstance(matched, list) or len(matched) > sonar_plan.MAX_PROOF_PATHS + 1:
+        errors.append("evidence.sonar.scanner.proof.changedFiles.matchedInputs is invalid")
+
+
 def _validate_sonar(sonar: Any, errors: list[str]) -> None:
     if not isinstance(sonar, dict):
         errors.append("evidence.sonar must be an object")
@@ -3101,6 +3130,9 @@ def _validate_sonar(sonar: Any, errors: list[str]) -> None:
         errors.append("evidence.sonar.status is required")
     if not isinstance(sonar.get("conditions", []), list):
         errors.append("evidence.sonar.conditions must be a list")
+    scanner = sonar.get("scanner")
+    if scanner is not None:
+        _validate_sonar_scanner(scanner, errors)
 
 
 def _validate_image(image: Any, errors: list[str]) -> None:

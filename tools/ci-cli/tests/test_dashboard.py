@@ -23,7 +23,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memwell_ci import cli, dashboard, reports
+from memwell_ci import cli, dashboard, reports, sonar_plan
 
 ROOT = Path(__file__).resolve().parents[3]
 REPORT_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "reports"
@@ -881,6 +881,61 @@ class DashboardGoldenTests(unittest.TestCase):
         self.assertIn("**Screenshot comparison counts:** unavailable", rendered)
         self.assertNotIn("Compared screenshots", rendered)
         self.assertNotIn("changed 38", rendered)
+
+    def test_sonar_scanner_mode_and_fallback_proof_are_rendered(self):
+        report = reference_report()
+        report["evidence"]["sonar"]["scanner"] = sonar_plan.scanner_evidence({})
+        report["evidence"]["sonar"]["scanner"].update(
+            {
+                "mode": "full-dotnet-scanner-build",
+                "classification": "dotnet-impact",
+                "reason": "shared-dotnet-input",
+                "fallbackReason": "shared-dotnet-input",
+                "buildRequired": True,
+                "buildFreeEligible": False,
+                "proof": sonar_plan.normalize_proof(
+                    json.dumps(
+                        {
+                            "candidatePlan": {
+                                "status": "planned",
+                                "scopeMode": "affected",
+                                "validationMode": "affected",
+                                "validationStatus": "planned",
+                                "validationConservative": False,
+                                "hasDotnetTasks": False,
+                                "affectedProjectsKnown": True,
+                                "cumulativeBase": "1" * 40,
+                                "head": SHA,
+                            },
+                            "changedFiles": {
+                                "status": "available",
+                                "count": 3,
+                                "matchedInputs": ["backends/core/Service.cs"],
+                                "matchedInputsTruncated": False,
+                                "categories": ["dotnet-tree"],
+                                "reason": None,
+                            },
+                            "vendorConstraints": {
+                                "generalCliSupportsDotnet": False,
+                                "dotnetScannerRequiresBuild": True,
+                                "buildFreeEquivalentProven": False,
+                                "supportedIncrementalCacheDefault": True,
+                            },
+                        }
+                    )
+                ),
+            }
+        )
+        self.assertEqual(reports.validate_workflow_report(report), [])
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn(
+            "Scanner mode: full-dotnet-scanner-build · classification dotnet-impact",
+            rendered,
+        )
+        self.assertIn(".NET build required yes · build-free eligible no", rendered)
+        self.assertIn("fallback shared-dotnet-input", rendered)
+        self.assertIn("3 cumulative", rendered)
+        self.assertIn("backends/core/Service.cs", rendered)
 
     def test_escaping_redaction_and_output_bounds(self):
         report = reference_report()

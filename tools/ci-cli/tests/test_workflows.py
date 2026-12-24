@@ -782,6 +782,68 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(required.count(f"{key}:"), 2, key)
         self.assertIn("if: ${{ !cancelled() }}", required.split("steps:", 1)[0])
 
+    def test_sonar_scanner_mode_planning_and_full_fallback_contract(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        preflight = ci_text.split("\n  preflight:\n", 1)[1].split(
+            "\n  validate:\n", 1
+        )[0]
+        sonar = ci_text.split("\n  sonar:\n", 1)[1].split(
+            "\n  required:\n", 1
+        )[0]
+        self.assertIn("name: Plan conservative SonarCloud scanner mode", preflight)
+        self.assertIn("id: sonar-plan", preflight)
+        self.assertIn("./tools/shims/ci sonar-plan", preflight)
+        self.assertIn('--plan-file "$CI_REPORT_DIR/ci-plan.json"', preflight)
+        self.assertIn('--output "$CI_REPORT_DIR/sonar-plan.json"', preflight)
+        self.assertIn("name: ci-sonar-plan", preflight)
+        for output in [
+            "sonar_scanner_mode",
+            "sonar_classification",
+            "sonar_reason",
+            "sonar_fallback_reason",
+            "sonar_build_required",
+            "sonar_build_free_eligible",
+            "sonar_proof",
+        ]:
+            self.assertIn(
+                f"      {output}: ${{{{ steps.sonar-plan.outputs.", preflight, output
+            )
+        for env_key in [
+            "SONAR_SCANNER_MODE",
+            "SONAR_SCANNER_CLASSIFICATION",
+            "SONAR_SCANNER_REASON",
+            "SONAR_SCANNER_FALLBACK_REASON",
+            "SONAR_SCANNER_BUILD_REQUIRED",
+            "SONAR_SCANNER_BUILD_FREE_ELIGIBLE",
+            "SONAR_SCANNER_PROOF",
+        ]:
+            self.assertIn(f"{env_key}: ${{{{ needs.preflight.outputs.", sonar, env_key)
+        self.assertLess(preflight.index("id: plan"), preflight.index("id: sonar-plan"))
+        build_block = sonar.split("- name: Build .NET solution", 1)[1].split(
+            "\n      - name:", 1
+        )[0]
+        self.assertIn("id: sonar-build", build_block)
+        self.assertIn("dotnet build MemoryWell.slnx --no-restore", build_block)
+        self.assertNotIn("if:", build_block)
+        self.assertIn("dotnet sonarscanner begin", sonar)
+        self.assertIn("dotnet sonarscanner end", sonar)
+        self.assertIn("Installed dotnet-sonarscanner", sonar)
+        self.assertIn("ci_verify-sonar-gate", sonar)
+        self.assertIn(
+            "if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}",
+            sonar,
+        )
+        for forbidden in [
+            "sonar-scanner",
+            "SONAR_SCANNER_CLI",
+            "sonarscanner-cli",
+            "--skip-nx-cache",
+            "nx build MemoryWell",
+        ]:
+            self.assertNotIn(forbidden, sonar)
+        for retained in ["sonarcloud.io", "sonar.qualitygate.wait=true", "sonar.qualitygate.timeout=300"]:
+            self.assertIn(retained, sonar)
+
     def test_nightly_full_e2e_rename_and_baseline_migration(self):
         self.assertFalse((WORKFLOWS / "nightly-web-screenshots.yml").exists())
         nightly = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")

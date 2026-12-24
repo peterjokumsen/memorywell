@@ -136,6 +136,12 @@ Its steps run in order:
    and Angular/.NET E2E applicability once from Nx's real task graphs (see
    below). It writes bounded `GITHUB_OUTPUT` values plus the detailed `ci-plan`
    JSON artifact (`ci-reports/ci-plan.json`, uploaded as `ci-plan`).
+4. **Conservative Sonar scanner mode** — `./tools/shims/ci sonar-plan` reads
+   `ci-plan.json` and the cumulative git range to classify `.NET` impact and
+   records the full-scanner fallback decision/artifact (`ci-sonar-plan`).
+   `sonar` consumes those outputs only for report/dashboard evidence; the
+   `.NET` scanner begin/build/end path remains unconditional and fail-closed
+   (see [`SONAR.md`](SONAR.md)).
 
 `validate`, `web-e2e` and `bff-e2e` have job-level `needs: [preflight]` and no
 longer re-resolve scope or re-plan tasks; they consume `needs.preflight.outputs`
