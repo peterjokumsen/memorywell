@@ -137,6 +137,8 @@ class SonarPlanClassificationTests(unittest.TestCase):
                 proof = decision["proof"]
                 self.assertEqual(proof["candidatePlan"]["cumulativeBase"], BASE)
                 self.assertEqual(proof["candidatePlan"]["head"], HEAD)
+                self.assertEqual(proof["event"]["name"], "pull_request")
+                self.assertEqual(proof["event"]["ref"], "refs/pull/395/merge")
                 self.assertEqual(proof["changedFiles"]["status"], "available")
                 self.assertEqual(proof["changedFiles"]["count"], 2)
                 self.assertEqual(proof["changedFiles"]["matchedInputs"], [])

@@ -264,10 +264,18 @@ def _scope_decision(
 
 
 def _base_proof(
-    normalized: dict[str, Any] | None, changed: dict[str, Any]
+    normalized: dict[str, Any] | None,
+    changed: dict[str, Any],
+    *,
+    event_name: str = "",
+    ref: str = "",
 ) -> dict[str, Any]:
     info = normalized or {}
     return {
+        "event": {
+            "name": _bounded_reason(event_name, "unknown"),
+            "ref": _bounded_reason(ref, 200),
+        },
         "candidatePlan": {
             "status": _bounded_reason(info.get("planStatus"), "unknown"),
             "scopeMode": _bounded_reason(info.get("scopeMode"), "unknown"),
@@ -349,6 +357,8 @@ def build_sonar_plan(
         proof = _base_proof(
             None,
             _changed_proof(status="unavailable", reason=plan_error),
+            event_name=event_name,
+            ref=ref,
         )
         return _decision(
             mode=MODE_UNKNOWN,
@@ -363,7 +373,10 @@ def build_sonar_plan(
     if scope_result is not None:
         classification, reason, fallback = scope_result
         proof = _base_proof(
-            normalized, _changed_proof(status="not-required", reason=reason)
+            normalized,
+            _changed_proof(status="not-required", reason=reason),
+            event_name=event_name,
+            ref=ref,
         )
         return _decision(
             mode=MODE_FULL,
@@ -383,6 +396,8 @@ def build_sonar_plan(
         proof = _base_proof(
             normalized,
             _changed_proof(status="unavailable", reason=diagnostic or git_error),
+            event_name=event_name,
+            ref=ref,
         )
         return _decision(
             mode=MODE_UNKNOWN,
@@ -400,7 +415,9 @@ def build_sonar_plan(
         matched=matched,
         categories=categories,
     )
-    proof = _base_proof(normalized, changed)
+    proof = _base_proof(
+        normalized, changed, event_name=event_name, ref=ref
+    )
     if matched:
         return _decision(
             mode=MODE_FULL,
@@ -503,6 +520,8 @@ def normalize_proof(raw: Any) -> dict[str, Any]:
     count = changed.get("count")
     if not isinstance(count, int) or isinstance(count, bool) or count < 0:
         count = 0
+    event_raw = payload.get("event")
+    event = event_raw if isinstance(event_raw, dict) else {}
     normalized_plan = {
         "status": _bounded_reason(plan.get("status"), "unknown"),
         "scopeMode": _bounded_reason(plan.get("scopeMode"), "unknown"),
@@ -515,6 +534,10 @@ def normalize_proof(raw: Any) -> dict[str, Any]:
         "head": _bounded_reason(plan.get("head"), ""),
     }
     return {
+        "event": {
+            "name": _bounded_reason(event.get("name"), "unknown"),
+            "ref": _bounded_reason(event.get("ref"), ""),
+        },
         "candidatePlan": normalized_plan,
         "changedFiles": {
             "status": _bounded_reason(changed.get("status"), "unknown"),
