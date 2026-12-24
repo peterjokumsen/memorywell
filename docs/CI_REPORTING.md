@@ -58,13 +58,17 @@ Producer reports also record:
     for another candidate; the producer artifact includes bounded planning
     engine provenance/metrics such as graph initialization count, Nx
     subprocess count, Nx version and evaluator duration where available).
-  - `validate`: `nx` (execution mode/reason, Cloud state, incremental and
-    cumulative invocations/tasks, per-phase scope/targets/execution evidence,
-    aggregate cache metrics, resource usage and credits), `coverage`
-    (cumulative verification result and per-platform groups) and `tests` (a
-    bounded workspace test record parsed from existing JUnit reports when
-    available, otherwise explicit `not-collected` with null counts and a
-    reason).
+  - `validate`: `nx` (execution mode/reason, Cloud state, either one unified
+    validation invocation or incremental and cumulative invocations/phases
+    depending on whether scopes coincide, aggregate cache metrics, resource
+    usage and credits), `coverage` (cumulative verification result and
+    per-platform groups) and `tests` (a bounded workspace test record parsed
+    from existing JUnit reports when available, otherwise explicit
+    `not-collected` with null counts and a reason). The optional
+    `test-only-targets` check records Nx-selected projects with `test` but no
+    `test:coverage`; when no such projects exist it is a verified no-op or
+    omitted in historical fixtures. Empty dual-phase environment keys from a
+    unified invocation are ignored, not treated as missing dual evidence.
   - `web-e2e`: `tests` (JUnit XML counts) and `visual` (capture, baseline,
     provenance and comparison evidence).
   - `bff-e2e`: `tests`.
@@ -351,6 +355,9 @@ continues. `required` failures are never hidden by reporting errors.
   (conservative cumulative `.NET`-impact classification and full-scanner
   fallback decision; PR/merge-group preflight only, emits bounded outputs
   consumed by the `sonar` report)
+- `./tools/shims/ci test-only-validate --mode affected|full ...`
+  (Nx `show projects --with-target test` minus `test:coverage`; runs `test`
+  only for test-only projects and reports `test-only-targets`)
 - `./tools/shims/ci sonar-coverage write --output coverage/sonar-provenance.json`
   / `./tools/shims/ci sonar-coverage verify --provenance coverage/sonar-provenance.json`
   (standalone main workflow full-coverage provenance bound to candidate SHA,
