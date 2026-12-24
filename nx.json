@@ -69,6 +69,13 @@
       "{workspaceRoot}/.github/toolchains/dotnet-version",
       "{workspaceRoot}/global.json"
     ],
+    "dotnetFormatting": [
+      "{workspaceRoot}/.config/dotnet-tools.json",
+      "{workspaceRoot}/.csharpierrc.json",
+      "{workspaceRoot}/.csharpierignore",
+      "{workspaceRoot}/.gitignore",
+      "{projectRoot}/.gitignore"
+    ],
     "goShared": [
       "nativeToolchain",
       "{workspaceRoot}/.github/toolchains/go-version",
@@ -150,6 +157,7 @@
       "!backends-bff-tests",
       "!backends-workers-tests",
       "!backends-core-tests",
+      "!dotnet-workspace",
       "!infra"
     ],
     "projectsRelationship": "independent",

@@ -4,16 +4,14 @@ using MemoryWell.Core.Persistence;
 
 namespace MemoryWell.Core.Agents;
 
-public sealed record RagScope(
-    string ChronicleId,
-    string ContributorId,
-    string? HouseholdId = null);
+public sealed record RagScope(string ChronicleId, string ContributorId, string? HouseholdId = null);
 
 public static class Rag
 {
     public static IReadOnlyDictionary<string, string> BuildFilter(
         string chronicleId,
-        string contributorId) =>
+        string contributorId
+    ) =>
         new Dictionary<string, string>
         {
             ["chronicle_id"] = chronicleId,
@@ -29,7 +27,8 @@ public static class Rag
         string contributorId,
         IReadOnlyList<float> embedding,
         int topK = 5,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         await using var command = connection.CreateCommand();
         command.CommandText =
@@ -57,16 +56,22 @@ public static class Rag
         string contributorId,
         string text,
         int topK = 5,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
-        var embedding = await Curator.GenerateEmbeddingAsync(text, embeddingClient, cancellationToken);
+        var embedding = await Curator.GenerateEmbeddingAsync(
+            text,
+            embeddingClient,
+            cancellationToken
+        );
         return await RetrieveAsync(
             connection,
             chronicleId,
             contributorId,
             embedding,
             topK,
-            cancellationToken);
+            cancellationToken
+        );
     }
 
     public static Task<IReadOnlyList<string>> RetrieveByTextAsync(
@@ -76,14 +81,16 @@ public static class Rag
         string contributorId,
         string text,
         int topK = 5,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default
+    ) =>
         RetrieveScopedByTextAsync(
             repository,
             embeddingClient,
             new RagScope(chronicleId, contributorId),
             text,
             topK,
-            cancellationToken);
+            cancellationToken
+        );
 
     public static async Task<IReadOnlyList<string>> RetrieveScopedByTextAsync(
         IMemoryRepository repository,
@@ -91,15 +98,26 @@ public static class Rag
         RagScope scope,
         string text,
         int topK = 5,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(scope);
         var memories = await repository.ListAsync(scope.ChronicleId, cancellationToken);
-        var candidates = ScopeCandidates(memories, scope.ChronicleId, scope.ContributorId, scope.HouseholdId).ToArray();
+        var candidates = ScopeCandidates(
+                memories,
+                scope.ChronicleId,
+                scope.ContributorId,
+                scope.HouseholdId
+            )
+            .ToArray();
         if (candidates.Length == 0)
             return [];
 
-        var queryEmbedding = await Curator.GenerateEmbeddingAsync(text, embeddingClient, cancellationToken);
+        var queryEmbedding = await Curator.GenerateEmbeddingAsync(
+            text,
+            embeddingClient,
+            cancellationToken
+        );
         return candidates
             .Select(memory => new
             {
@@ -121,16 +139,23 @@ public static class Rag
         IEnumerable<MemoryDocument> memories,
         string chronicleId,
         string contributorId,
-        string? householdId)
+        string? householdId
+    )
     {
         ArgumentNullException.ThrowIfNull(memories);
         return memories
-            .Where(memory => string.Equals(memory.ChronicleId, chronicleId, StringComparison.Ordinal))
+            .Where(memory =>
+                string.Equals(memory.ChronicleId, chronicleId, StringComparison.Ordinal)
+            )
             .Where(memory => !memory.IsDeleted)
-            .Where(memory => string.IsNullOrWhiteSpace(householdId)
-                || string.Equals(memory.HouseholdId, householdId, StringComparison.Ordinal))
-            .Where(memory => string.IsNullOrWhiteSpace(contributorId)
-                || string.Equals(memory.ContributorId, contributorId, StringComparison.Ordinal))
+            .Where(memory =>
+                string.IsNullOrWhiteSpace(householdId)
+                || string.Equals(memory.HouseholdId, householdId, StringComparison.Ordinal)
+            )
+            .Where(memory =>
+                string.IsNullOrWhiteSpace(contributorId)
+                || string.Equals(memory.ContributorId, contributorId, StringComparison.Ordinal)
+            )
             .Where(memory => memory.Embedding is { Count: EmbeddingDimensions.Size });
     }
 
@@ -140,8 +165,8 @@ public static class Rag
         string contributorId,
         IReadOnlyList<float> embedding,
         int topK = 5,
-        CancellationToken cancellationToken = default) =>
-        RetrieveAsync(connection, chronicleId, contributorId, embedding, topK, cancellationToken);
+        CancellationToken cancellationToken = default
+    ) => RetrieveAsync(connection, chronicleId, contributorId, embedding, topK, cancellationToken);
 
     public static Task<IReadOnlyList<string>> SearchAsync(
         DbConnection connection,
@@ -149,12 +174,10 @@ public static class Rag
         string contributorId,
         IReadOnlyList<float> embedding,
         int topK = 5,
-        CancellationToken cancellationToken = default) =>
-        RetrieveAsync(connection, chronicleId, contributorId, embedding, topK, cancellationToken);
+        CancellationToken cancellationToken = default
+    ) => RetrieveAsync(connection, chronicleId, contributorId, embedding, topK, cancellationToken);
 
-    public static double CosineSimilarity(
-        IReadOnlyList<float> left,
-        IReadOnlyList<float> right)
+    public static double CosineSimilarity(IReadOnlyList<float> left, IReadOnlyList<float> right)
     {
         if (left.Count == 0 || left.Count != right.Count)
             return 0;

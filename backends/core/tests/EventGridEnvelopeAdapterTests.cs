@@ -9,24 +9,39 @@ public sealed class EventGridEnvelopeAdapterTests
     private static readonly string[] Tags = ["a", "b"];
 
     private static string EventJson(string id, string eventType, string subject, object data) =>
-        JsonSerializer.Serialize(new { id, eventType, subject, data });
+        JsonSerializer.Serialize(
+            new
+            {
+                id,
+                eventType,
+                subject,
+                data,
+            }
+        );
 
     [Fact]
     public void AdaptsSingleEventAndFlattensDomainData()
     {
-        var message = EventJson("evt-1", "memory.recorded", "memories/m1", new
-        {
-            memory_id = "m1",
-            count = 42,
-            ratio = 0.5,
-            active = true,
-            disabled = false,
-            empty = (string?)null,
-            tags = Tags,
-            nested = new { kind = "value" },
-        });
+        var message = EventJson(
+            "evt-1",
+            "memory.recorded",
+            "memories/m1",
+            new
+            {
+                memory_id = "m1",
+                count = 42,
+                ratio = 0.5,
+                active = true,
+                disabled = false,
+                empty = (string?)null,
+                tags = Tags,
+                nested = new { kind = "value" },
+            }
+        );
 
-        var envelope = Assert.Single(EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded"));
+        var envelope = Assert.Single(
+            EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded")
+        );
 
         Assert.Equal("evt-1", envelope.Id);
         Assert.Equal("memory.recorded", envelope.EventType);
@@ -42,21 +57,31 @@ public sealed class EventGridEnvelopeAdapterTests
         Assert.True(root.GetProperty("active").GetBoolean());
         Assert.False(root.GetProperty("disabled").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("empty").ValueKind);
-        Assert.Equal(Tags, root.GetProperty("tags").EnumerateArray().Select(item => item.GetString()!).ToArray());
+        Assert.Equal(
+            Tags,
+            root.GetProperty("tags").EnumerateArray().Select(item => item.GetString()!).ToArray()
+        );
         Assert.Equal("value", root.GetProperty("nested").GetProperty("kind").GetString());
     }
 
     [Fact]
     public void AdaptsArraysAndBase64EncodedQueueMessages()
     {
-        var batch = "[" + EventJson("evt-1", "memory.recorded", "memories/1", new { memory_id = "m1" }) + ","
-            + EventJson("evt-2", "memory.recorded", "memories/2", new { memory_id = "m2" }) + "]";
+        var batch =
+            "["
+            + EventJson("evt-1", "memory.recorded", "memories/1", new { memory_id = "m1" })
+            + ","
+            + EventJson("evt-2", "memory.recorded", "memories/2", new { memory_id = "m2" })
+            + "]";
 
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(batch));
         var envelopes = EventGridEnvelopeAdapter.AdaptMessage(encoded, "memory.recorded");
 
         Assert.Equal(["evt-1", "evt-2"], envelopes.Select(item => item.Id).ToArray());
-        Assert.Equal(["m1", "m2"], envelopes.Select(item => item.Data.GetProperty("memory_id").GetString()!).ToArray());
+        Assert.Equal(
+            ["m1", "m2"],
+            envelopes.Select(item => item.Data.GetProperty("memory_id").GetString()!).ToArray()
+        );
     }
 
     [Theory]
@@ -66,7 +91,9 @@ public sealed class EventGridEnvelopeAdapterTests
     [InlineData("[]")]
     [InlineData("{}")]
     [InlineData("""{"id":"evt-1","eventType":"memory.recorded","subject":"s"}""")]
-    [InlineData("""{"id":"evt-1","eventType":"memory.recorded","subject":"s","data":"not-object"}""")]
+    [InlineData(
+        """{"id":"evt-1","eventType":"memory.recorded","subject":"s","data":"not-object"}"""
+    )]
     [InlineData("""{"eventType":"memory.recorded","subject":"s","data":{}}""")]
     [InlineData("""{"id":"evt-1","subject":"s","data":{}}""")]
     [InlineData("""{"id":"evt-1","eventType":"unknown.type","subject":"s","data":{}}""")]
@@ -74,20 +101,27 @@ public sealed class EventGridEnvelopeAdapterTests
     public void RejectsEmptyMalformedUnknownOrMismatchedMessages(string message)
     {
         Assert.Throws<InvalidOperationException>(() =>
-            EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded"));
+            EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded")
+        );
     }
 
     [Fact]
     public void RejectsOversizedMessagesWithoutTruncation()
     {
-        var message = EventJson("evt-1", "memory.recorded", "memories/m1", new
-        {
-            memory_id = "m1",
-            body = new string('x', EventGridEnvelopeAdapter.MaxMessageBytes),
-        });
+        var message = EventJson(
+            "evt-1",
+            "memory.recorded",
+            "memories/m1",
+            new
+            {
+                memory_id = "m1",
+                body = new string('x', EventGridEnvelopeAdapter.MaxMessageBytes),
+            }
+        );
 
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded"));
+            EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded")
+        );
         Assert.Contains("Storage Queue limit", exception.Message, StringComparison.Ordinal);
     }
 
@@ -98,12 +132,31 @@ public sealed class EventGridEnvelopeAdapterTests
     [InlineData("memory-digest", """{"chronicle_id":"c1"}""", "digest:c1")]
     [InlineData("guardian-review", """{"memory_id":"m1"}""", "guardian:m1")]
     [InlineData("owner-review", """{"flag_id":"f1","memory_id":"m1"}""", "flag:f1")]
-    [InlineData("alias-requested", """{"memory_id":"m1","requested_alias":"Nana"}""", "alias-request:m1:Nana")]
-    [InlineData("alias-updated", """{"contributor_id":"u1","chronicle_id":"c1","display_alias":"Nana"}""", "alias-update:u1:c1:Nana")]
-    public void ResolvesStableBusinessKeysPerConsumer(string consumer, string dataJson, string expectedKey)
+    [InlineData(
+        "alias-requested",
+        """{"memory_id":"m1","requested_alias":"Nana"}""",
+        "alias-request:m1:Nana"
+    )]
+    [InlineData(
+        "alias-updated",
+        """{"contributor_id":"u1","chronicle_id":"c1","display_alias":"Nana"}""",
+        "alias-update:u1:c1:Nana"
+    )]
+    public void ResolvesStableBusinessKeysPerConsumer(
+        string consumer,
+        string dataJson,
+        string expectedKey
+    )
     {
-        var message = EventJson("evt-1", "memory.recorded", "memories/m1", JsonSerializer.Deserialize<JsonElement>(dataJson));
-        var envelope = Assert.Single(EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded"));
+        var message = EventJson(
+            "evt-1",
+            "memory.recorded",
+            "memories/m1",
+            JsonSerializer.Deserialize<JsonElement>(dataJson)
+        );
+        var envelope = Assert.Single(
+            EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded")
+        );
 
         Assert.Equal(expectedKey, EventGridEnvelopeAdapter.BusinessKey(consumer, envelope));
     }
@@ -112,7 +165,9 @@ public sealed class EventGridEnvelopeAdapterTests
     public void BusinessKeyFallsBackToEventIdForUnknownOrSparseConsumerData()
     {
         var message = EventJson("evt-sparse", "memory.recorded", "", new { });
-        var envelope = Assert.Single(EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded"));
+        var envelope = Assert.Single(
+            EventGridEnvelopeAdapter.AdaptMessage(message, "memory.recorded")
+        );
 
         Assert.Equal("evt-sparse", EventGridEnvelopeAdapter.BusinessKey("unknown", envelope));
         Assert.Equal("memory:", EventGridEnvelopeAdapter.BusinessKey("memory-writer", envelope));

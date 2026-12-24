@@ -24,8 +24,8 @@ public sealed class BffAgentFunctionsTests
             string query,
             int topK = 5,
             string? householdId = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<string>>([]);
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult<IReadOnlyList<string>>([]);
     }
 
     private sealed class StubChat(string response) : IChatCompletionClient
@@ -33,8 +33,8 @@ public sealed class BffAgentFunctionsTests
         public Task<string> CompleteAsync(
             IReadOnlyList<ChatMessage> messages,
             bool jsonObject,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(response);
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(response);
     }
 
     private static AuthenticatedPrincipal Principal(string userId = "user-1") =>
@@ -43,54 +43,90 @@ public sealed class BffAgentFunctionsTests
     private static InMemoryBffCosmosStore SeededStore()
     {
         var store = new InMemoryBffCosmosStore();
-        store.UpsertAsync(
-            "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None).GetAwaiter().GetResult();
-        store.UpsertAsync(
-            "chronicles",
-            new JObject { ["id"] = "chron-1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None).GetAwaiter().GetResult();
-        store.UpsertAsync(
-            "chronicles",
-            new JObject { ["id"] = "c2", ["householdId"] = "h2", ["name"] = "Other" },
-            CancellationToken.None).GetAwaiter().GetResult();
+        store
+            .UpsertAsync(
+                "chronicles",
+                new JObject
+                {
+                    ["id"] = "c1",
+                    ["householdId"] = "h1",
+                    ["name"] = "Mila",
+                },
+                CancellationToken.None
+            )
+            .GetAwaiter()
+            .GetResult();
+        store
+            .UpsertAsync(
+                "chronicles",
+                new JObject
+                {
+                    ["id"] = "chron-1",
+                    ["householdId"] = "h1",
+                    ["name"] = "Mila",
+                },
+                CancellationToken.None
+            )
+            .GetAwaiter()
+            .GetResult();
+        store
+            .UpsertAsync(
+                "chronicles",
+                new JObject
+                {
+                    ["id"] = "c2",
+                    ["householdId"] = "h2",
+                    ["name"] = "Other",
+                },
+                CancellationToken.None
+            )
+            .GetAwaiter()
+            .GetResult();
         BffTestHelpers.SeedMembershipAsync(store, "h1", "user-1", "Owner").GetAwaiter().GetResult();
-        BffTestHelpers.SeedMembershipAsync(store, "h1", "observer-1", "Observer").GetAwaiter().GetResult();
+        BffTestHelpers
+            .SeedMembershipAsync(store, "h1", "observer-1", "Observer")
+            .GetAwaiter()
+            .GetResult();
         return store;
     }
 
     private static BffPromptService PromptService(
         IChatCompletionClient? chat = null,
-        IBffCosmosStore? store = null) =>
+        IBffCosmosStore? store = null
+    ) =>
         new(
             new PromptContextService(new StubRetriever()),
             chat ?? new StubChat("How are you?"),
-            new BffAuthorizationService(store ?? SeededStore()));
+            new BffAuthorizationService(store ?? SeededStore())
+        );
 
     private static BffAgentFunctions AgentFunctions(
         BffPromptService? promptService = null,
         RecordingEventPublisher? events = null,
-        IBffCosmosStore? store = null) =>
+        IBffCosmosStore? store = null
+    ) =>
         new(
             promptService ?? PromptService(store: store),
             new BffUploadService(
                 events ?? new RecordingEventPublisher(),
-                new BffAuthorizationService(store ?? SeededStore())),
-            new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")));
+                new BffAuthorizationService(store ?? SeededStore())
+            ),
+            new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example"))
+        );
 
-    private static BffMemoryCompatibilityFunctions MemoryFunctions(
-        BffCrudService crud) =>
+    private static BffMemoryCompatibilityFunctions MemoryFunctions(BffCrudService crud) =>
         new(
             new BffLegacyMemoryService(crud),
-            new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")));
+            new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example"))
+        );
 
     private static FakeRequest Request(
         string method,
         string path,
         AuthenticatedPrincipal? principal,
         string? body = null,
-        string? contentType = null)
+        string? contentType = null
+    )
     {
         var headers = new Dictionary<string, string>();
         if (principal is not null)
@@ -111,17 +147,24 @@ public sealed class BffAgentFunctionsTests
         string boundary,
         string fileName,
         string content,
-        params (string Name, string Value)[] fields)
+        params (string Name, string Value)[] fields
+    )
     {
         var builder = new StringBuilder();
         foreach (var field in fields)
         {
             builder.Append("--").Append(boundary).Append("\r\n");
-            builder.Append("Content-Disposition: form-data; name=\"").Append(field.Name).Append("\"\r\n\r\n");
+            builder
+                .Append("Content-Disposition: form-data; name=\"")
+                .Append(field.Name)
+                .Append("\"\r\n\r\n");
             builder.Append(field.Value).Append("\r\n");
         }
         builder.Append("--").Append(boundary).Append("\r\n");
-        builder.Append("Content-Disposition: form-data; name=\"file\"; filename=\"").Append(fileName).Append("\"\r\n");
+        builder
+            .Append("Content-Disposition: form-data; name=\"file\"; filename=\"")
+            .Append(fileName)
+            .Append("\"\r\n");
         builder.Append("Content-Type: text/plain\r\n\r\n").Append(content).Append("\r\n");
         builder.Append("--").Append(boundary).Append("--\r\n");
         return builder.ToString();
@@ -135,7 +178,8 @@ public sealed class BffAgentFunctionsTests
             "POST",
             "/api/prompts/generate",
             Principal(),
-            """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","memories":["First steps"]}""");
+            """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","memories":["First steps"]}"""
+        );
 
         var response = await functions.GeneratePrompt(request, CancellationToken.None);
 
@@ -147,42 +191,57 @@ public sealed class BffAgentFunctionsTests
     public async Task PromptEndpointRejectsUnauthenticatedRolelessAndScopedCallers()
     {
         var functions = AgentFunctions();
-        var body = """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","memories":["m"]}""";
+        var body =
+            """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","memories":["m"]}""";
         var unauthenticated = await functions.GeneratePrompt(
             Request("POST", "/api/prompts/generate", null, body),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var unassigned = await functions.GeneratePrompt(
             Request("POST", "/api/prompts/generate", Principal("no-membership"), body),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var observer = await functions.GeneratePrompt(
             Request("POST", "/api/prompts/generate", Principal("observer-1"), body),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var wrongChronicle = await functions.GeneratePrompt(
             Request(
                 "POST",
                 "/api/prompts/generate",
                 Principal(),
-                """{"chronicle_id":"c2","contributor_id":"u1","alias":"Nana","household_id":"h1","memories":["m"]}"""),
-            CancellationToken.None);
-        var legacyClaimBody = """{"chronicle_id":"c2","contributor_id":"u1","alias":"Nana","memories":["m"]}""";
-        var legacyClaims = Convert.ToBase64String(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            identityProvider = "aad",
-            userId = "claimed-owner",
-            userDetails = "Claimed",
-            userRoles = LegacyRoles,
-            claims = new[]
-            {
-                new { typ = "roles", val = "Owner" },
-                new { typ = "householdId", val = "h2" },
-                new { typ = "chronicleId", val = "c2" },
-            },
-        }));
+                """{"chronicle_id":"c2","contributor_id":"u1","alias":"Nana","household_id":"h1","memories":["m"]}"""
+            ),
+            CancellationToken.None
+        );
+        var legacyClaimBody =
+            """{"chronicle_id":"c2","contributor_id":"u1","alias":"Nana","memories":["m"]}""";
+        var legacyClaims = Convert.ToBase64String(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                new
+                {
+                    identityProvider = "aad",
+                    userId = "claimed-owner",
+                    userDetails = "Claimed",
+                    userRoles = LegacyRoles,
+                    claims = new[]
+                    {
+                        new { typ = "roles", val = "Owner" },
+                        new { typ = "householdId", val = "h2" },
+                        new { typ = "chronicleId", val = "c2" },
+                    },
+                }
+            )
+        );
         var forged = new FakeRequest(
             "POST",
             "/api/prompts/generate",
-            new Dictionary<string, string> { [PrincipalParser.ClientPrincipalHeader] = legacyClaims },
-            legacyClaimBody);
+            new Dictionary<string, string>
+            {
+                [PrincipalParser.ClientPrincipalHeader] = legacyClaims,
+            },
+            legacyClaimBody
+        );
         var legacyClaim = await functions.GeneratePrompt(forged, CancellationToken.None);
 
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
@@ -195,27 +254,35 @@ public sealed class BffAgentFunctionsTests
     [Fact]
     public async Task PromptEndpointReturns422ForInvalidAnd429ForQuotaAndAllowsEmptyRequiredStrings()
     {
-        var invalidResponse = await AgentFunctions().GeneratePrompt(
-            Request("POST", "/api/prompts/generate", Principal(), """{"alias":"Nana"}"""),
-            CancellationToken.None);
+        var invalidResponse = await AgentFunctions()
+            .GeneratePrompt(
+                Request("POST", "/api/prompts/generate", Principal(), """{"alias":"Nana"}"""),
+                CancellationToken.None
+            );
         Assert.Equal((HttpStatusCode)422, invalidResponse.StatusCode);
 
-        var emptyResponse = await AgentFunctions().GeneratePrompt(
-            Request(
-                "POST",
-                "/api/prompts/generate",
-                Principal(),
-                """{"chronicle_id":"c1","contributor_id":"","alias":"","memories":[]}"""),
-            CancellationToken.None);
+        var emptyResponse = await AgentFunctions()
+            .GeneratePrompt(
+                Request(
+                    "POST",
+                    "/api/prompts/generate",
+                    Principal(),
+                    """{"chronicle_id":"c1","contributor_id":"","alias":"","memories":[]}"""
+                ),
+                CancellationToken.None
+            );
         Assert.Equal(HttpStatusCode.OK, emptyResponse.StatusCode);
 
-        var quota = await AgentFunctions(PromptService(new QuotaChat())).GeneratePrompt(
-            Request(
-                "POST",
-                "/api/prompts/generate",
-                Principal(),
-                """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","memories":["m"]}"""),
-            CancellationToken.None);
+        var quota = await AgentFunctions(PromptService(new QuotaChat()))
+            .GeneratePrompt(
+                Request(
+                    "POST",
+                    "/api/prompts/generate",
+                    Principal(),
+                    """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","memories":["m"]}"""
+                ),
+                CancellationToken.None
+            );
         var quotaBody = await ReadJsonAsync(quota);
         Assert.Equal((HttpStatusCode)429, quota.StatusCode);
         Assert.Equal("ai_quota_exceeded", quotaBody["code"]?.Value<string>());
@@ -225,9 +292,11 @@ public sealed class BffAgentFunctionsTests
     [Fact]
     public async Task PromptEndpointReturns400ForMalformedJson()
     {
-        var response = await AgentFunctions().GeneratePrompt(
-            Request("POST", "/api/prompts/generate", Principal(), "{not-json"),
-            CancellationToken.None);
+        var response = await AgentFunctions()
+            .GeneratePrompt(
+                Request("POST", "/api/prompts/generate", Principal(), "{not-json"),
+                CancellationToken.None
+            );
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -239,7 +308,8 @@ public sealed class BffAgentFunctionsTests
         public Task<string> CompleteAsync(
             IReadOnlyList<ChatMessage> messages,
             bool jsonObject,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
             LastMessages = messages;
             return Task.FromResult("What did that feel like?");
@@ -254,8 +324,8 @@ public sealed class BffAgentFunctionsTests
             string query,
             int topK = 5,
             string? householdId = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<string>>(["First steps at the lake"]);
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult<IReadOnlyList<string>>(["First steps at the lake"]);
     }
 
     [Fact]
@@ -266,14 +336,18 @@ public sealed class BffAgentFunctionsTests
         var service = new BffPromptService(
             new PromptContextService(new FixedRetriever()),
             chat,
-            new BffAuthorizationService(store));
-        var response = await AgentFunctions(service, store: store).GeneratePrompt(
-            Request(
-                "POST",
-                "/api/prompts/generate",
-                Principal(),
-                """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","persona":"curious-learner"}"""),
-            CancellationToken.None);
+            new BffAuthorizationService(store)
+        );
+        var response = await AgentFunctions(service, store: store)
+            .GeneratePrompt(
+                Request(
+                    "POST",
+                    "/api/prompts/generate",
+                    Principal(),
+                    """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","persona":"curious-learner"}"""
+                ),
+                CancellationToken.None
+            );
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(chat.LastMessages);
@@ -295,7 +369,8 @@ public sealed class BffAgentFunctionsTests
                 [PrincipalParser.ClientPrincipalIdHeader] = "forged-owner",
                 [PrincipalParser.ClientPrincipalNameHeader] = "Nana",
             },
-            """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","memories":["m"]}""");
+            """{"chronicle_id":"c1","contributor_id":"u1","alias":"Nana","memories":["m"]}"""
+        );
 
         var response = await functions.GeneratePrompt(request, CancellationToken.None);
 
@@ -314,7 +389,8 @@ public sealed class BffAgentFunctionsTests
             "hello",
             ("memory_id", "memo-1"),
             ("chronicle_id", "chron-1"),
-            ("contributor_id", "contrib-1"));
+            ("contributor_id", "contrib-1")
+        );
 
         var response = await functions.Upload(
             Request(
@@ -322,8 +398,10 @@ public sealed class BffAgentFunctionsTests
                 "/api/uploads",
                 Principal(),
                 body,
-                $"multipart/form-data; boundary={boundary}"),
-            CancellationToken.None);
+                $"multipart/form-data; boundary={boundary}"
+            ),
+            CancellationToken.None
+        );
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var json = await ReadJsonAsync(response);
@@ -349,16 +427,32 @@ public sealed class BffAgentFunctionsTests
             "a.txt",
             "hello",
             ("chronicle_id", "chron-1"),
-            ("contributor_id", "contrib-1"));
+            ("contributor_id", "contrib-1")
+        );
         var unauthenticated = await functions.Upload(
-            Request("POST", "/api/uploads", null, "{}", $"multipart/form-data; boundary={boundary}"),
-            CancellationToken.None);
+            Request(
+                "POST",
+                "/api/uploads",
+                null,
+                "{}",
+                $"multipart/form-data; boundary={boundary}"
+            ),
+            CancellationToken.None
+        );
         var observer = await functions.Upload(
-            Request("POST", "/api/uploads", Principal("observer-1"), observerBody, $"multipart/form-data; boundary={boundary}"),
-            CancellationToken.None);
+            Request(
+                "POST",
+                "/api/uploads",
+                Principal("observer-1"),
+                observerBody,
+                $"multipart/form-data; boundary={boundary}"
+            ),
+            CancellationToken.None
+        );
         var noFile = await functions.Upload(
             Request("POST", "/api/uploads", Principal(), "{}", "application/json"),
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, observer.StatusCode);
@@ -377,13 +471,15 @@ public sealed class BffAgentFunctionsTests
             "a.txt",
             "hello",
             ("chronicle_id", "c2"),
-            ("household_id", "h1"));
+            ("household_id", "h1")
+        );
         var wrongHouseholdBody = MultipartBody(
             boundary,
             "a.txt",
             "hello",
             ("chronicle_id", "c1"),
-            ("household_id", "h2"));
+            ("household_id", "h2")
+        );
 
         var wrongChronicle = await functions.Upload(
             Request(
@@ -391,16 +487,20 @@ public sealed class BffAgentFunctionsTests
                 "/api/uploads",
                 owner,
                 body,
-                $"multipart/form-data; boundary={boundary}"),
-            CancellationToken.None);
+                $"multipart/form-data; boundary={boundary}"
+            ),
+            CancellationToken.None
+        );
         var wrongHousehold = await functions.Upload(
             Request(
                 "POST",
                 "/api/uploads",
                 owner,
                 wrongHouseholdBody,
-                $"multipart/form-data; boundary={boundary}"),
-            CancellationToken.None);
+                $"multipart/form-data; boundary={boundary}"
+            ),
+            CancellationToken.None
+        );
 
         Assert.Equal(HttpStatusCode.Forbidden, wrongChronicle.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, wrongHousehold.StatusCode);
@@ -417,7 +517,8 @@ public sealed class BffAgentFunctionsTests
             boundary,
             "large.bin",
             new string('x', (int)BffMultipartParser.MaxUploadBytes + 1),
-            ("chronicle_id", "c1"));
+            ("chronicle_id", "c1")
+        );
 
         var response = await functions.Upload(
             Request(
@@ -425,8 +526,10 @@ public sealed class BffAgentFunctionsTests
                 "/api/uploads",
                 Principal(),
                 body,
-                $"multipart/form-data; boundary={boundary}"),
-            CancellationToken.None);
+                $"multipart/form-data; boundary={boundary}"
+            ),
+            CancellationToken.None
+        );
 
         Assert.Equal((HttpStatusCode)413, response.StatusCode);
         Assert.Empty(events.Events);
@@ -440,12 +543,19 @@ public sealed class BffAgentFunctionsTests
         await BffTestHelpers.SeedMembershipAsync(store, "h2", "owner-2", "Owner");
         await store.UpsertAsync(
             "chronicles",
-            new JObject { ["id"] = "c1", ["householdId"] = "h1", ["name"] = "Mila" },
-            CancellationToken.None);
+            new JObject
+            {
+                ["id"] = "c1",
+                ["householdId"] = "h1",
+                ["name"] = "Mila",
+            },
+            CancellationToken.None
+        );
         var crud = new BffCrudService(
             store,
             new BffAuthorizationService(store),
-            new TestMemoryWriter(store));
+            new TestMemoryWriter(store)
+        );
         var functions = MemoryFunctions(crud);
         var owner = Principal("owner-1");
 
@@ -454,27 +564,40 @@ public sealed class BffAgentFunctionsTests
                 "POST",
                 "/api/memories/record",
                 owner,
-                """{"chronicle_id":"c1","contributor_id":"owner-1","alias":"Nana","text":"A family memory","is_private":true}"""),
-            CancellationToken.None);
+                """{"chronicle_id":"c1","contributor_id":"owner-1","alias":"Nana","text":"A family memory","is_private":true}"""
+            ),
+            CancellationToken.None
+        );
         var listed = await functions.ListMemories(
             Request("GET", "/api/memories/chronicle/c1", owner),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var unauthenticated = await functions.RecordMemory(
-            Request("POST", "/api/memories/record", null, """{"chronicle_id":"c1","contributor_id":"u","alias":"A","text":"x"}"""),
-            CancellationToken.None);
+            Request(
+                "POST",
+                "/api/memories/record",
+                null,
+                """{"chronicle_id":"c1","contributor_id":"u","alias":"A","text":"x"}"""
+            ),
+            CancellationToken.None
+        );
         var wrongScope = await functions.RecordMemory(
             Request(
                 "POST",
                 "/api/memories/record",
                 Principal("owner-2"),
-                """{"chronicle_id":"c1","contributor_id":"owner-2","alias":"Nana","text":"Nope"}"""),
-            CancellationToken.None);
+                """{"chronicle_id":"c1","contributor_id":"owner-2","alias":"Nana","text":"Nope"}"""
+            ),
+            CancellationToken.None
+        );
         var missing = await functions.RecordMemory(
             Request("POST", "/api/memories/record", owner, """{"text":"missing"}"""),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var malformed = await functions.RecordMemory(
             Request("POST", "/api/memories/record", owner, "{not-json"),
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
         var createdBody = await ReadJsonAsync(created);
@@ -496,14 +619,17 @@ public sealed class BffAgentFunctionsTests
     {
         var functions = new BffHealthFunctions(
             new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")),
-            new InMemoryBffCosmosStore());
+            new InMemoryBffCosmosStore()
+        );
 
         var health = await functions.Health(
             Request("GET", "/api/health", null),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var ready = await functions.Ready(
             Request("GET", "/api/ready", null),
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal("ok", (await ReadJsonAsync(health))["status"]?.Value<string>());
         Assert.Equal("ok", (await ReadJsonAsync(ready))["status"]?.Value<string>());
@@ -514,11 +640,13 @@ public sealed class BffAgentFunctionsTests
     {
         var functions = new BffHealthFunctions(
             new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example")),
-            new InMemoryCosmosStore { IsConfigured = false });
+            new InMemoryCosmosStore { IsConfigured = false }
+        );
 
         var ready = await functions.Ready(
             Request("GET", "/api/ready", null),
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
         Assert.Equal("unavailable", (await ReadJsonAsync(ready))["status"]?.Value<string>());
@@ -536,8 +664,8 @@ public sealed class BffAgentFunctionsTests
         public Task<string> CompleteAsync(
             IReadOnlyList<ChatMessage> messages,
             bool jsonObject,
-            CancellationToken cancellationToken = default) =>
-            throw new AiQuotaExceededException("hh-test", "prompter", "household-cost");
+            CancellationToken cancellationToken = default
+        ) => throw new AiQuotaExceededException("hh-test", "prompter", "household-cost");
     }
 
     private sealed class FakeFunctionContext : FunctionContext
@@ -549,20 +677,17 @@ public sealed class BffAgentFunctionsTests
         public override RetryContext RetryContext => null!;
         public override IServiceProvider InstanceServices { get; set; } = null!;
         public override FunctionDefinition FunctionDefinition => null!;
-        public override IDictionary<object, object> Items { get; set; } = new Dictionary<object, object>();
+        public override IDictionary<object, object> Items { get; set; } =
+            new Dictionary<object, object>();
         public override IInvocationFeatures Features => null!;
         public override CancellationToken CancellationToken => CancellationToken.None;
     }
 
     private sealed class FakeCookies : HttpCookies
     {
-        public override void Append(string name, string value)
-        {
-        }
+        public override void Append(string name, string value) { }
 
-        public override void Append(IHttpCookie cookie)
-        {
-        }
+        public override void Append(IHttpCookie cookie) { }
 
         public override IHttpCookie CreateNew() => null!;
     }
@@ -576,7 +701,8 @@ public sealed class BffAgentFunctionsTests
             string method,
             string path,
             Dictionary<string, string> headers,
-            string? body)
+            string? body
+        )
             : base(new FakeFunctionContext())
         {
             Method = method;
@@ -597,6 +723,7 @@ public sealed class BffAgentFunctionsTests
         public override Uri Url { get; }
         public override IEnumerable<ClaimsIdentity> Identities => [];
         public override string Method { get; }
+
         public override HttpResponseData CreateResponse() => new FakeResponse(FunctionContext);
     }
 

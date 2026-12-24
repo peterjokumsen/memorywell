@@ -8,21 +8,23 @@ namespace MemoryWell.Bff.Services;
 public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
 {
     private const string ChronicleIdPath = "/chronicleId";
-    private static readonly Dictionary<string, string> PartitionKeyPaths =
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["households"] = "/id",
-            ["instance"] = "/id",
-            ["chronicles"] = "/householdId",
-            ["contributors"] = "/householdId",
-            ["invites"] = "/householdId",
-            ["prompts"] = ChronicleIdPath,
-            ["memories"] = ChronicleIdPath,
-            ["transcripts"] = ChronicleIdPath,
-            ["flags"] = ChronicleIdPath,
-            ["aliasHistory"] = ChronicleIdPath,
-            ["digests"] = ChronicleIdPath,
-        };
+    private static readonly Dictionary<string, string> PartitionKeyPaths = new Dictionary<
+        string,
+        string
+    >(StringComparer.Ordinal)
+    {
+        ["households"] = "/id",
+        ["instance"] = "/id",
+        ["chronicles"] = "/householdId",
+        ["contributors"] = "/householdId",
+        ["invites"] = "/householdId",
+        ["prompts"] = ChronicleIdPath,
+        ["memories"] = ChronicleIdPath,
+        ["transcripts"] = ChronicleIdPath,
+        ["flags"] = ChronicleIdPath,
+        ["aliasHistory"] = ChronicleIdPath,
+        ["digests"] = ChronicleIdPath,
+    };
 
     private readonly CosmosClient? _client;
     private readonly string _databaseName;
@@ -53,19 +55,24 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
     public async Task<IReadOnlyList<JObject>> ListAsync(
         string entity,
         IReadOnlyDictionary<string, string> filters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var container = await GetContainerAsync(entity, cancellationToken);
         var conditions = filters.Keys.Select(field => $"c.{field} = @{field}").ToArray();
         var query = new QueryDefinition(
-            conditions.Length == 0 ? "SELECT * FROM c" : $"SELECT * FROM c WHERE {string.Join(" AND ", conditions)}");
+            conditions.Length == 0
+                ? "SELECT * FROM c"
+                : $"SELECT * FROM c WHERE {string.Join(" AND ", conditions)}"
+        );
         foreach (var filter in filters)
             query.WithParameter($"@{filter.Key}", filter.Value);
 
         var results = new List<JObject>();
         using var iterator = container.GetItemQueryIterator<JObject>(
             query,
-            requestOptions: new QueryRequestOptions { MaxConcurrency = -1 });
+            requestOptions: new QueryRequestOptions { MaxConcurrency = -1 }
+        );
         while (iterator.HasMoreResults)
         {
             var page = await iterator.ReadNextAsync(cancellationToken);
@@ -79,7 +86,8 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var container = await GetContainerAsync(entity, cancellationToken);
         if (!string.IsNullOrWhiteSpace(partitionKey))
@@ -89,17 +97,22 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
                 var response = await container.ReadItemAsync<JObject>(
                     id,
                     new PartitionKey(partitionKey),
-                    cancellationToken: cancellationToken);
+                    cancellationToken: cancellationToken
+                );
                 return response.Resource;
             }
-            catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+            catch (CosmosException exception)
+                when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 // A supplied partition key is authoritative; never fall back to reading the id from another partition.
                 return null;
             }
         }
 
-        var query = new QueryDefinition("SELECT * FROM c WHERE c.id = @id").WithParameter("@id", id);
+        var query = new QueryDefinition("SELECT * FROM c WHERE c.id = @id").WithParameter(
+            "@id",
+            id
+        );
         using var iterator = container.GetItemQueryIterator<JObject>(query);
         while (iterator.HasMoreResults)
         {
@@ -115,24 +128,30 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
     public async Task UpsertAsync(
         string entity,
         JObject document,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var container = await GetContainerAsync(entity, cancellationToken);
         var keyField = PartitionKeyPaths.TryGetValue(entity, out var partitionPath)
             ? partitionPath.TrimStart('/')
             : BffEntities.Get(entity).PartitionKeyField;
-        var keyValue = keyField == "id" ? document["id"]?.Value<string>() : document[keyField]?.Value<string>();
+        var keyValue =
+            keyField == "id"
+                ? document["id"]?.Value<string>()
+                : document[keyField]?.Value<string>();
         await container.UpsertItemAsync(
             document,
             new PartitionKey(keyValue),
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken
+        );
     }
 
     public async Task<BffVersionedDocument?> FindVersionedAsync(
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var container = await GetContainerAsync(entity, cancellationToken);
         if (!string.IsNullOrWhiteSpace(partitionKey))
@@ -142,19 +161,25 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
                 var response = await container.ReadItemAsync<JObject>(
                     id,
                     new PartitionKey(partitionKey),
-                    cancellationToken: cancellationToken);
+                    cancellationToken: cancellationToken
+                );
                 return new BffVersionedDocument(
                     (JObject)response.Resource.DeepClone(),
-                    response.ETag);
+                    response.ETag
+                );
             }
-            catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+            catch (CosmosException exception)
+                when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 // A supplied partition key is authoritative; never resolve a version from another partition.
                 return null;
             }
         }
 
-        var query = new QueryDefinition("SELECT * FROM c WHERE c.id = @id").WithParameter("@id", id);
+        var query = new QueryDefinition("SELECT * FROM c WHERE c.id = @id").WithParameter(
+            "@id",
+            id
+        );
         using var iterator = container.GetItemQueryIterator<JObject>(query);
         while (iterator.HasMoreResults)
         {
@@ -174,7 +199,8 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         string entity,
         JObject document,
         string expectedVersion,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (string.IsNullOrWhiteSpace(expectedVersion))
             return null;
@@ -193,15 +219,16 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
                 id,
                 new PartitionKey(keyValue),
                 new ItemRequestOptions { IfMatchEtag = expectedVersion },
-                cancellationToken);
-            return new BffVersionedDocument(
-                (JObject)document.DeepClone(),
-                response.ETag);
+                cancellationToken
+            );
+            return new BffVersionedDocument((JObject)document.DeepClone(), response.ETag);
         }
-        catch (CosmosException exception) when (
-            exception.StatusCode is System.Net.HttpStatusCode.NotFound
-                or System.Net.HttpStatusCode.PreconditionFailed
-                or System.Net.HttpStatusCode.Conflict)
+        catch (CosmosException exception)
+            when (exception.StatusCode
+                    is System.Net.HttpStatusCode.NotFound
+                        or System.Net.HttpStatusCode.PreconditionFailed
+                        or System.Net.HttpStatusCode.Conflict
+            )
         {
             return null;
         }
@@ -211,19 +238,25 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var container = await GetContainerAsync(entity, cancellationToken);
         if (string.IsNullOrWhiteSpace(partitionKey))
-            throw new ArgumentException("Partition key is required for delete.", nameof(partitionKey));
+            throw new ArgumentException(
+                "Partition key is required for delete.",
+                nameof(partitionKey)
+            );
         try
         {
             await container.DeleteItemAsync<JObject>(
                 id,
                 new PartitionKey(partitionKey),
-                cancellationToken: cancellationToken);
+                cancellationToken: cancellationToken
+            );
         }
-        catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+        catch (CosmosException exception)
+            when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
             // Deleting an absent document is already the desired end state.
         }
@@ -234,26 +267,33 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
         string id,
         string? partitionKey,
         string expectedVersion,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (string.IsNullOrWhiteSpace(expectedVersion))
             return false;
         var container = await GetContainerAsync(entity, cancellationToken);
         if (string.IsNullOrWhiteSpace(partitionKey))
-            throw new ArgumentException("Partition key is required for delete.", nameof(partitionKey));
+            throw new ArgumentException(
+                "Partition key is required for delete.",
+                nameof(partitionKey)
+            );
         try
         {
             await container.DeleteItemAsync<JObject>(
                 id,
                 new PartitionKey(partitionKey),
                 new ItemRequestOptions { IfMatchEtag = expectedVersion },
-                cancellationToken);
+                cancellationToken
+            );
             return true;
         }
-        catch (CosmosException exception) when (
-            exception.StatusCode is System.Net.HttpStatusCode.NotFound
-                or System.Net.HttpStatusCode.PreconditionFailed
-                or System.Net.HttpStatusCode.Conflict)
+        catch (CosmosException exception)
+            when (exception.StatusCode
+                    is System.Net.HttpStatusCode.NotFound
+                        or System.Net.HttpStatusCode.PreconditionFailed
+                        or System.Net.HttpStatusCode.Conflict
+            )
         {
             return false;
         }
@@ -261,17 +301,24 @@ public sealed class CosmosEntityStore : IBffCosmosStore, IDisposable
 
     public void Dispose() => _client?.Dispose();
 
-    private async Task<Container> GetContainerAsync(string entity, CancellationToken cancellationToken)
+    private async Task<Container> GetContainerAsync(
+        string entity,
+        CancellationToken cancellationToken
+    )
     {
         if (_client is null)
             throw new InvalidOperationException("Cosmos not configured");
         if (!PartitionKeyPaths.TryGetValue(entity, out var partitionKeyPath))
             throw new ArgumentOutOfRangeException(nameof(entity), entity, "Unknown entity");
 
-        var database = await _client.CreateDatabaseIfNotExistsAsync(_databaseName, cancellationToken: cancellationToken);
+        var database = await _client.CreateDatabaseIfNotExistsAsync(
+            _databaseName,
+            cancellationToken: cancellationToken
+        );
         var container = await database.Database.CreateContainerIfNotExistsAsync(
             new ContainerProperties(entity, partitionKeyPath),
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken
+        );
         return container.Container;
     }
 }

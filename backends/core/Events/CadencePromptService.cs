@@ -15,12 +15,14 @@ public sealed class CadencePromptService(
     IDocumentStore documents,
     IMemoryRetriever retriever,
     IChatCompletionClient chatClient,
-    ILogger<CadencePromptService>? logger = null)
+    ILogger<CadencePromptService>? logger = null
+)
 {
     public async Task<JObject?> HandleAsync(
         JsonElement data,
         DateTimeOffset? now = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var timestamp = now ?? DateTimeOffset.UtcNow;
         var chronicleId = ReadString(data, "chronicle_id") ?? ReadString(data, "chronicleId");
@@ -32,13 +34,15 @@ public sealed class CadencePromptService(
             "contributors",
             contributorId,
             null,
-            cancellationToken);
+            cancellationToken
+        );
         if (contributor is null)
         {
             var matches = await documents.ListAsync("contributors", null, cancellationToken);
             contributor = matches.FirstOrDefault(candidate =>
                 candidate["id"]?.Value<string>() == contributorId
-                || candidate["userId"]?.Value<string>() == contributorId);
+                || candidate["userId"]?.Value<string>() == contributorId
+            );
         }
 
         var cadence = ReadCadence(contributor, chronicleId)
@@ -65,35 +69,54 @@ public sealed class CadencePromptService(
                     "Ask a warm check-in question about a family memory",
                     5,
                     householdId,
-                    cancellationToken);
+                    cancellationToken
+                );
             }
         }
         catch (AiQuotaExceededException exception)
         {
             memories = [];
             if (logger?.IsEnabled(LogLevel.Warning) == true)
-                logger.LogWarning(exception, "RAG retrieval quota deferred for {ChronicleId}/{ContributorId}; continuing without memories",
-                    chronicleId, contributorId);
+                logger.LogWarning(
+                    exception,
+                    "RAG retrieval quota deferred for {ChronicleId}/{ContributorId}; continuing without memories",
+                    chronicleId,
+                    contributorId
+                );
         }
         string? question = null;
         try
         {
             using var promptScope = AiCallContext.Begin(householdId ?? chronicleId, "prompter");
             question = await Prompter.GenerateQuestionAsync(
-                new PromptContext(chronicleId, contributorId, alias, Memories: memories, HouseholdId: householdId),
+                new PromptContext(
+                    chronicleId,
+                    contributorId,
+                    alias,
+                    Memories: memories,
+                    HouseholdId: householdId
+                ),
                 chatClient,
-                cancellationToken);
+                cancellationToken
+            );
         }
         catch (InvalidOperationException exception)
         {
             if (logger?.IsEnabled(LogLevel.Warning) == true)
-                logger.LogWarning(exception, "Prompt model is not configured; persisting prompt without question");
+                logger.LogWarning(
+                    exception,
+                    "Prompt model is not configured; persisting prompt without question"
+                );
         }
         catch (AiQuotaExceededException exception)
         {
             if (logger?.IsEnabled(LogLevel.Warning) == true)
-                logger.LogWarning(exception, "Prompt quota deferred for {ChronicleId}/{ContributorId}; persisting prompt without question",
-                    chronicleId, contributorId);
+                logger.LogWarning(
+                    exception,
+                    "Prompt quota deferred for {ChronicleId}/{ContributorId}; persisting prompt without question",
+                    chronicleId,
+                    contributorId
+                );
         }
 
         var promptId = $"prompt-{chronicleId}-{contributorId}-{timestamp:yyyyMMdd}";
@@ -116,7 +139,8 @@ public sealed class CadencePromptService(
     private async Task<DateTimeOffset?> LastPromptAtAsync(
         string chronicleId,
         string contributorId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var prompts = await documents.ListAsync(
             "prompts",
@@ -125,11 +149,21 @@ public sealed class CadencePromptService(
                 ["chronicleId"] = chronicleId,
                 ["contributorId"] = contributorId,
             },
-            cancellationToken);
+            cancellationToken
+        );
         var latest = prompts
             .Select(prompt => prompt["createdAt"]?.Value<string>())
             .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed) ? parsed : (DateTimeOffset?)null)
+            .Select(value =>
+                DateTimeOffset.TryParse(
+                    value,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind,
+                    out var parsed
+                )
+                    ? parsed
+                    : (DateTimeOffset?)null
+            )
             .Where(value => value is not null)
             .Max();
         return latest;
@@ -150,7 +184,9 @@ public sealed class CadencePromptService(
         {
             return map[chronicleId]?.Value<string>()
                 ?? map["*"]?.Value<string>()
-                ?? map.Properties().Select(property => property.Value?.Value<string>()).FirstOrDefault();
+                ?? map.Properties()
+                    .Select(property => property.Value?.Value<string>())
+                    .FirstOrDefault();
         }
 
         return alias?.Type == JTokenType.String ? alias.Value<string>() : null;

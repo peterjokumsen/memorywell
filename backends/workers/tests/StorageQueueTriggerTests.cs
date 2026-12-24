@@ -12,10 +12,15 @@ public sealed class StorageQueueTriggerTests
         var result = new Dictionary<string, QueueTriggerAttribute>(StringComparer.Ordinal);
         foreach (var type in assembly.GetTypes().Where(type => type.IsPublic && type.IsClass))
         {
-            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static))
+            foreach (
+                var method in type.GetMethods(
+                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static
+                )
+            )
             {
                 var function = method.GetCustomAttribute<FunctionAttribute>();
-                var trigger = method.GetParameters()
+                var trigger = method
+                    .GetParameters()
                     .Select(parameter => parameter.GetCustomAttribute<QueueTriggerAttribute>())
                     .FirstOrDefault(attribute => attribute is not null);
                 if (function is not null && trigger is not null)
@@ -46,22 +51,32 @@ public sealed class StorageQueueTriggerTests
     public void AssemblyHasNoServiceBusTriggers()
     {
         var assembly = typeof(QueueCadenceFunction).Assembly;
-        var serviceBusType = assembly.GetReferencedAssemblies()
-            .FirstOrDefault(name => name.Name?.Contains("ServiceBus", StringComparison.OrdinalIgnoreCase) == true);
+        var serviceBusType = assembly
+            .GetReferencedAssemblies()
+            .FirstOrDefault(name =>
+                name.Name?.Contains("ServiceBus", StringComparison.OrdinalIgnoreCase) == true
+            );
         Assert.Null(serviceBusType);
-        Assert.DoesNotContain(
-            assembly.GetTypes().SelectMany(type => type.GetMethods()),
-            method => method.GetParameters()
+        Assert.DoesNotContain(assembly.GetTypes().SelectMany(type => type.GetMethods()), method =>
+            method
+                .GetParameters()
                 .SelectMany(parameter => parameter.GetCustomAttributes())
-                .Any(attribute => attribute.GetType().Name.Contains("ServiceBusTrigger", StringComparison.Ordinal)));
+                .Any(attribute =>
+                    attribute.GetType().Name.Contains("ServiceBusTrigger", StringComparison.Ordinal)
+                )
+        );
     }
 
     private static void AssertQueue(
         Dictionary<string, QueueTriggerAttribute> triggers,
         string functionName,
-        string queueName)
+        string queueName
+    )
     {
-        Assert.True(triggers.TryGetValue(functionName, out var trigger), $"Missing trigger {functionName}");
+        Assert.True(
+            triggers.TryGetValue(functionName, out var trigger),
+            $"Missing trigger {functionName}"
+        );
         Assert.Equal(queueName, trigger!.QueueName);
         Assert.Equal("AzureWebJobsStorage", trigger.Connection);
     }

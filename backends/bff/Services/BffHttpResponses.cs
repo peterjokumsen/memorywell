@@ -7,7 +7,8 @@ public static class BffHttpResponses
 {
     public static async Task<string> ReadBodyAsync(
         HttpRequestData request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         using var reader = new StreamReader(request.Body, leaveOpen: true);
         return await reader.ReadToEndAsync(cancellationToken);
@@ -17,7 +18,8 @@ public static class BffHttpResponses
         HttpRequestData request,
         BffResult result,
         BffCorsPolicy corsPolicy,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var response = request.CreateResponse((HttpStatusCode)result.StatusCode);
         corsPolicy.Apply(request, response);

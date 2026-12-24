@@ -8,8 +8,22 @@ public static class Uuid5
     // RFC 4122 URL namespace
     private static readonly byte[] NamespaceUrl =
     [
-        0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1,
-        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
+        0x6b,
+        0xa7,
+        0xb8,
+        0x11,
+        0x9d,
+        0xad,
+        0x11,
+        0xd1,
+        0x80,
+        0xb4,
+        0x00,
+        0xc0,
+        0x4f,
+        0xd4,
+        0x30,
+        0xc8,
     ];
 
     public static Guid Create(string name)
@@ -31,7 +45,6 @@ public static class Uuid5
         // matches the Go seed/mirror value rather than Guid's little-endian
         // byte constructor interpretation.
         var hex = Convert.ToHexString(bytes);
-        return Guid.Parse(
-            $"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-{hex[16..20]}-{hex[20..]}");
+        return Guid.Parse($"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-{hex[16..20]}-{hex[20..]}");
     }
 }

@@ -8,9 +8,7 @@ namespace MemoryWell.Bff.Services;
 
 public sealed record BffUploadFile(string FileName, string ContentType, long Size);
 
-public sealed record BffUploadForm(
-    IReadOnlyDictionary<string, string> Fields,
-    BffUploadFile? File);
+public sealed record BffUploadForm(IReadOnlyDictionary<string, string> Fields, BffUploadFile? File);
 
 public sealed record BffUploadParseOutcome(BffUploadForm? Form, bool TooLarge);
 
@@ -23,10 +21,13 @@ public static class BffMultipartParser
     public static async Task<BffUploadParseOutcome> ParseAsync(
         string? contentType,
         Stream body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
-        if (string.IsNullOrWhiteSpace(contentType)
-            || !contentType.StartsWith(MultipartContentType, StringComparison.OrdinalIgnoreCase))
+        if (
+            string.IsNullOrWhiteSpace(contentType)
+            || !contentType.StartsWith(MultipartContentType, StringComparison.OrdinalIgnoreCase)
+        )
         {
             return new BffUploadParseOutcome(null, false);
         }
@@ -58,9 +59,7 @@ public static class BffMultipartParser
             if (!trimmed.StartsWith("boundary=", StringComparison.OrdinalIgnoreCase))
                 continue;
             var value = trimmed["boundary=".Length..].Trim();
-            return value.Length >= 2 && value[0] == '"' && value[^1] == '"'
-                ? value[1..^1]
-                : value;
+            return value.Length >= 2 && value[0] == '"' && value[^1] == '"' ? value[1..^1] : value;
         }
         return null;
     }
@@ -73,9 +72,17 @@ public static class BffMultipartParser
         while (position >= 0)
         {
             var partStart = position + delimiter.Length;
-            if (partStart + 1 < bytes.Length && bytes[partStart] == '-' && bytes[partStart + 1] == '-')
+            if (
+                partStart + 1 < bytes.Length
+                && bytes[partStart] == '-'
+                && bytes[partStart + 1] == '-'
+            )
                 break;
-            if (partStart + 1 < bytes.Length && bytes[partStart] == '\r' && bytes[partStart + 1] == '\n')
+            if (
+                partStart + 1 < bytes.Length
+                && bytes[partStart] == '\r'
+                && bytes[partStart + 1] == '\n'
+            )
                 partStart += 2;
             var next = IndexOf(bytes, delimiter, partStart);
             if (next < 0)
@@ -90,7 +97,8 @@ public static class BffMultipartParser
     private static void ParsePart(
         byte[] part,
         Dictionary<string, string> fields,
-        ref BffUploadFile? file)
+        ref BffUploadFile? file
+    )
     {
         var separator = IndexOf(part, "\r\n\r\n"u8.ToArray(), 0);
         if (separator < 0)
@@ -114,7 +122,8 @@ public static class BffMultipartParser
         file = new BffUploadFile(
             fileName,
             HeaderValue(headerText, "Content-Type") ?? "application/octet-stream",
-            content.Length);
+            content.Length
+        );
     }
 
     private static string? HeaderValue(string headers, string name)
@@ -140,9 +149,7 @@ public static class BffMultipartParser
             if (!trimmed.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase))
                 continue;
             var value = trimmed[(name.Length + 1)..].Trim();
-            return value.Length >= 2 && value[0] == '"' && value[^1] == '"'
-                ? value[1..^1]
-                : value;
+            return value.Length >= 2 && value[0] == '"' && value[^1] == '"' ? value[1..^1] : value;
         }
         return null;
     }
@@ -162,7 +169,8 @@ public static class BffMultipartParser
 
 public sealed class BffUploadService(
     IEventPublisher eventPublisher,
-    BffAuthorizationService authorization)
+    BffAuthorizationService authorization
+)
 {
     private const string MissingFileDetail = "file is required";
 
@@ -170,7 +178,8 @@ public sealed class BffUploadService(
         AuthenticatedPrincipal? principal,
         string? contentType,
         Stream body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (principal is null)
             return JsonError(401, "Unauthorized");
@@ -194,7 +203,8 @@ public sealed class BffUploadService(
             "POST",
             householdId,
             scopeDocument,
-            cancellationToken);
+            cancellationToken
+        );
         if (!decision.Allowed)
             return JsonError(decision.StatusCode, decision.Message);
         if (form.File is null)
@@ -218,8 +228,10 @@ public sealed class BffUploadService(
                     ["size"] = file.Size,
                     ["content_type"] = file.ContentType,
                 },
-                Id: eventId),
-            cancellationToken);
+                Id: eventId
+            ),
+            cancellationToken
+        );
         return BffResult.Json(
             200,
             new JObject
@@ -228,7 +240,8 @@ public sealed class BffUploadService(
                 ["size"] = file.Size,
                 ["status"] = "queued",
                 ["event_id"] = eventId,
-            }.ToString());
+            }.ToString()
+        );
     }
 
     private static BffResult JsonError(int status, string detail) =>

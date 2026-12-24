@@ -14,7 +14,9 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
 {
     public const string DataVersion = "1.0";
 
-    public static readonly IReadOnlySet<string> ActiveEventTypes = new HashSet<string>(StringComparer.Ordinal)
+    public static readonly IReadOnlySet<string> ActiveEventTypes = new HashSet<string>(
+        StringComparer.Ordinal
+    )
     {
         "checkin.due",
         "voice.received",
@@ -28,9 +30,7 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
     private readonly EventGridPublisherClient? _client;
 
     public EventGridEventPublisher(IConfiguration configuration)
-        : this(configuration, client: null)
-    {
-    }
+        : this(configuration, client: null) { }
 
     public EventGridEventPublisher(IConfiguration configuration, EventGridPublisherClient? client)
     {
@@ -43,7 +43,10 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
         var endpoint = Endpoint(configuration);
         if (!string.IsNullOrWhiteSpace(endpoint))
         {
-            _client = new EventGridPublisherClient(new Uri(endpoint), CreateCredential(configuration));
+            _client = new EventGridPublisherClient(
+                new Uri(endpoint),
+                CreateCredential(configuration)
+            );
         }
     }
 
@@ -53,14 +56,16 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
         FirstNonEmpty(
             configuration["EVENT_GRID_DOMAIN_ENDPOINT"],
             configuration["EventGridDomainEndpoint"],
-            configuration["EventGrid:domainEndpoint"]);
+            configuration["EventGrid:domainEndpoint"]
+        );
 
     public static TokenCredential CreateCredential(IConfiguration configuration)
     {
         var clientId = FirstNonEmpty(
             configuration["EVENT_GRID_CLIENT_ID"],
             configuration["EventGrid:clientId"],
-            configuration["AZURE_CLIENT_ID"]);
+            configuration["AZURE_CLIENT_ID"]
+        );
         return string.IsNullOrWhiteSpace(clientId)
             ? new DefaultAzureCredential()
             : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId));
@@ -73,12 +78,16 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
         ArgumentNullException.ThrowIfNull(domainEvent);
         if (!ActiveEventTypes.Contains(domainEvent.EventType))
             throw new InvalidOperationException(
-                $"Event type '{domainEvent.EventType}' has no provisioned Event Grid domain topic.");
+                $"Event type '{domainEvent.EventType}' has no provisioned Event Grid domain topic."
+            );
         return new EventGridEvent(
             domainEvent.Subject,
             domainEvent.EventType,
             DataVersion,
-            BinaryData.FromBytes(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Normalize(domainEvent.Data))))
+            BinaryData.FromBytes(
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(Normalize(domainEvent.Data))
+            )
+        )
         {
             Id = domainEvent.ResolveId(),
             Topic = TopicName(domainEvent.EventType),
@@ -88,7 +97,8 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
 
     public async Task PublishAsync(
         DomainEvent domainEvent,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         if (_client is null)
             throw new InvalidOperationException("Event Grid publisher is not configured.");
@@ -101,7 +111,9 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
         // owned by this wrapper beyond its internal pipeline.
     }
 
-    private static Dictionary<string, object?> Normalize(IReadOnlyDictionary<string, object?>? data) =>
+    private static Dictionary<string, object?> Normalize(
+        IReadOnlyDictionary<string, object?>? data
+    ) =>
         data?.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
         ?? new Dictionary<string, object?>(StringComparer.Ordinal);
 
@@ -112,11 +124,15 @@ public sealed class EventGridEventPublisher : IEventPublisher, IDisposable
 public sealed class ConfigurableEventPublisher(
     EventGridEventPublisher eventGrid,
     NullEventPublisher fallback,
-    bool allowUnconfiguredFallback = true) : IEventPublisher
+    bool allowUnconfiguredFallback = true
+) : IEventPublisher
 {
     public bool FailClosed => !allowUnconfiguredFallback;
 
-    public async Task PublishAsync(DomainEvent domainEvent, CancellationToken cancellationToken = default)
+    public async Task PublishAsync(
+        DomainEvent domainEvent,
+        CancellationToken cancellationToken = default
+    )
     {
         if (eventGrid.IsConfigured)
         {
@@ -131,7 +147,8 @@ public sealed class ConfigurableEventPublisher(
         }
 
         throw new InvalidOperationException(
-            "Event Grid publisher is not configured; refusing to drop domain events in this environment.");
+            "Event Grid publisher is not configured; refusing to drop domain events in this environment."
+        );
     }
 
     public static bool AllowUnconfiguredFallback(IConfiguration configuration)
@@ -139,7 +156,8 @@ public sealed class ConfigurableEventPublisher(
         var environment = FirstNonEmpty(
             configuration["DEPLOYMENT_ENVIRONMENT"],
             configuration["DOTNET_ENVIRONMENT"],
-            configuration["ASPNETCORE_ENVIRONMENT"]) ?? "dev";
+            configuration["ASPNETCORE_ENVIRONMENT"]
+        ) ?? "dev";
         return string.Equals(environment.Trim(), "dev", StringComparison.OrdinalIgnoreCase);
     }
 

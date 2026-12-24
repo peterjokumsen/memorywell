@@ -17,7 +17,9 @@ public sealed class EventGridPublisherTests
         }
 
         public IEnumerable<IConfigurationSection> GetChildren() => [];
+
         public IChangeToken GetReloadToken() => new CancellationChangeToken(CancellationToken.None);
+
         public IConfigurationSection GetSection(string key) => throw new NotSupportedException();
     }
 
@@ -35,7 +37,8 @@ public sealed class EventGridPublisherTests
                 ["score"] = 0.5,
             },
             Id: "evt-1",
-            Time: eventTime);
+            Time: eventTime
+        );
 
         var gridEvent = EventGridEventPublisher.ToEventGridEvent(domainEvent);
         using var data = JsonDocument.Parse(gridEvent.Data.ToString());
@@ -55,11 +58,14 @@ public sealed class EventGridPublisherTests
     [Fact]
     public void ReadsPublisherEndpointFromConfigurationAndUsesManagedIdentity()
     {
-        var configured = new StubConfiguration(new Dictionary<string, string?>
-        {
-            ["EVENT_GRID_DOMAIN_ENDPOINT"] = "https://evg-example.westeurope-1.eventgrid.azure.net/api/events",
-            ["AZURE_CLIENT_ID"] = "00000000-0000-0000-0000-000000000001",
-        });
+        var configured = new StubConfiguration(
+            new Dictionary<string, string?>
+            {
+                ["EVENT_GRID_DOMAIN_ENDPOINT"] =
+                    "https://evg-example.westeurope-1.eventgrid.azure.net/api/events",
+                ["AZURE_CLIENT_ID"] = "00000000-0000-0000-0000-000000000001",
+            }
+        );
         var missing = new StubConfiguration([]);
 
         var publisher = new EventGridEventPublisher(configured);
@@ -68,9 +74,12 @@ public sealed class EventGridPublisherTests
         Assert.True(publisher.IsConfigured);
         Assert.Equal(
             "https://evg-example.westeurope-1.eventgrid.azure.net/api/events",
-            EventGridEventPublisher.Endpoint(configured));
+            EventGridEventPublisher.Endpoint(configured)
+        );
         Assert.False(unconfigured.IsConfigured);
-        Assert.IsType<ManagedIdentityCredential>(EventGridEventPublisher.CreateCredential(configured));
+        Assert.IsType<ManagedIdentityCredential>(
+            EventGridEventPublisher.CreateCredential(configured)
+        );
         Assert.IsType<DefaultAzureCredential>(EventGridEventPublisher.CreateCredential(missing));
     }
 
@@ -79,9 +88,15 @@ public sealed class EventGridPublisherTests
     {
         var eventGrid = new EventGridEventPublisher(new StubConfiguration([]));
         var fallback = new ConfigurableEventPublisher(eventGrid, new NullEventPublisher());
-        var domainEvent = new DomainEvent("checkin.due", "chronicles/c1/contributors/u1", new Dictionary<string, object?>());
+        var domainEvent = new DomainEvent(
+            "checkin.due",
+            "chronicles/c1/contributors/u1",
+            new Dictionary<string, object?>()
+        );
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => eventGrid.PublishAsync(domainEvent));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            eventGrid.PublishAsync(domainEvent)
+        );
         await fallback.PublishAsync(domainEvent);
     }
 
@@ -89,19 +104,37 @@ public sealed class EventGridPublisherTests
     public async Task ProductionPublisherFailsClosedWhenEventGridIsMissing()
     {
         var eventGrid = new EventGridEventPublisher(new StubConfiguration([]));
-        var failClosed = new ConfigurableEventPublisher(eventGrid, new NullEventPublisher(), allowUnconfiguredFallback: false);
-        var domainEvent = new DomainEvent("memory.recorded", "memories/m1", new Dictionary<string, object?>());
+        var failClosed = new ConfigurableEventPublisher(
+            eventGrid,
+            new NullEventPublisher(),
+            allowUnconfiguredFallback: false
+        );
+        var domainEvent = new DomainEvent(
+            "memory.recorded",
+            "memories/m1",
+            new Dictionary<string, object?>()
+        );
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => failClosed.PublishAsync(domainEvent));
-        Assert.Contains("refusing to drop domain events", exception.Message, StringComparison.Ordinal);
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            failClosed.PublishAsync(domainEvent)
+        );
+        Assert.Contains(
+            "refusing to drop domain events",
+            exception.Message,
+            StringComparison.Ordinal
+        );
         Assert.True(failClosed.FailClosed);
     }
 
     [Fact]
     public void UnconfiguredFallbackIsOnlyAllowedInDevelopment()
     {
-        var dev = new StubConfiguration(new Dictionary<string, string?> { ["DEPLOYMENT_ENVIRONMENT"] = "dev" });
-        var prod = new StubConfiguration(new Dictionary<string, string?> { ["DEPLOYMENT_ENVIRONMENT"] = "prod" });
+        var dev = new StubConfiguration(
+            new Dictionary<string, string?> { ["DEPLOYMENT_ENVIRONMENT"] = "dev" }
+        );
+        var prod = new StubConfiguration(
+            new Dictionary<string, string?> { ["DEPLOYMENT_ENVIRONMENT"] = "prod" }
+        );
         var defaultEnv = new StubConfiguration([]);
 
         Assert.True(ConfigurableEventPublisher.AllowUnconfiguredFallback(dev));
@@ -112,9 +145,15 @@ public sealed class EventGridPublisherTests
     [Fact]
     public void RejectsEventTypesWithoutAProvisionedDomainTopic()
     {
-        var domainEvent = new DomainEvent("unknown.event", "subject", new Dictionary<string, object?>());
+        var domainEvent = new DomainEvent(
+            "unknown.event",
+            "subject",
+            new Dictionary<string, object?>()
+        );
 
-        Assert.Throws<InvalidOperationException>(() => EventGridEventPublisher.ToEventGridEvent(domainEvent));
+        Assert.Throws<InvalidOperationException>(() =>
+            EventGridEventPublisher.ToEventGridEvent(domainEvent)
+        );
         Assert.True(EventGridEventPublisher.ActiveEventTypes.Contains("invite.claimed"));
     }
 }

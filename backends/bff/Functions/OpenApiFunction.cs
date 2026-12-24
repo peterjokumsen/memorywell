@@ -9,8 +9,10 @@ public static class OpenApiFunction
 {
     [Function("openapi")]
     public static async Task<HttpResponseData> GetOpenApi(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "openapi.json")] HttpRequestData request,
-        CancellationToken cancellationToken)
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "openapi.json")]
+            HttpRequestData request,
+        CancellationToken cancellationToken
+    )
     {
         var response = request.CreateResponse(System.Net.HttpStatusCode.OK);
         response.Headers.Add("Content-Type", OpenApiContract.ApplicationJsonMediaType);
@@ -60,7 +62,12 @@ public static class OpenApiContract
                 ["createdAt"] = new { type = StringType, format = "date-time" },
                 ["updatedAt"] = new { type = StringType, format = "date-time" },
                 ["isDeleted"] = new { type = "boolean" },
-                ["deletedAt"] = new { type = StringType, format = "date-time", nullable = true },
+                ["deletedAt"] = new
+                {
+                    type = StringType,
+                    format = "date-time",
+                    nullable = true,
+                },
             };
             foreach (var field in required)
                 properties.TryAdd(field, new { type = StringType });
@@ -171,7 +178,8 @@ public static class OpenApiContract
                     ("401", UnauthorizedDescription),
                     ("409", "Conflict"),
                     ("410", "Gone"),
-                    ("429", "Too Many Requests")),
+                    ("429", "Too Many Requests")
+                ),
             },
             [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
         };
@@ -196,7 +204,8 @@ public static class OpenApiContract
                     ("401", UnauthorizedDescription),
                     ("403", ForbiddenDescription),
                     ("404", "Not Found"),
-                    ("409", "Conflict")),
+                    ("409", "Conflict")
+                ),
             },
             [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
         };
@@ -205,13 +214,15 @@ public static class OpenApiContract
 
         AddSessionOperations(paths);
 
-        return JsonSerializer.Serialize(new
-        {
-            openapi = "3.0.0",
-            info = new { title = "Memorywell BFF", version = "1.0.0" },
-            paths,
-            components = new { schemas = AddSessionSchema(schemas) },
-        });
+        return JsonSerializer.Serialize(
+            new
+            {
+                openapi = "3.0.0",
+                info = new { title = "Memorywell BFF", version = "1.0.0" },
+                paths,
+                components = new { schemas = AddSessionSchema(schemas) },
+            }
+        );
     }
 
     private static void AddSessionOperations(Dictionary<string, object> paths)
@@ -286,18 +297,11 @@ public static class OpenApiContract
                 },
                 ["canInitializeHousehold"] = new { type = "boolean" },
             },
-            required = new[]
-            {
-                "status",
-                "user",
-                "memberships",
-                "canInitializeHousehold",
-            },
+            required = new[] { "status", "user", "memberships", "canInitializeHousehold" },
             additionalProperties = false,
         };
         return schemas;
     }
-
 
     private static void AddAgentOperations(Dictionary<string, object> paths)
     {
@@ -330,11 +334,20 @@ public static class OpenApiContract
                                     [AliasField] = new { type = StringType },
                                     ["persona"] = new { type = StringType },
                                     ["mode"] = new { type = StringType },
-                                    ["memories"] = new { type = "array", items = new { type = StringType } },
+                                    ["memories"] = new
+                                    {
+                                        type = "array",
+                                        items = new { type = StringType },
+                                    },
                                     ["new_memory"] = new { type = StringType },
                                     ["household_id"] = new { type = StringType },
                                 },
-                                required = new[] { ChronicleIdSnakeField, ContributorIdSnakeField, AliasField },
+                                required = new[]
+                                {
+                                    ChronicleIdSnakeField,
+                                    ContributorIdSnakeField,
+                                    AliasField,
+                                },
                             },
                         },
                     },
@@ -345,7 +358,8 @@ public static class OpenApiContract
                     ("401", UnauthorizedDescription),
                     ("403", ForbiddenDescription),
                     ("422", "Unprocessable Entity"),
-                    ("429", "Too Many Requests")),
+                    ("429", "Too Many Requests")
+                ),
             },
             [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
         };
@@ -379,7 +393,8 @@ public static class OpenApiContract
                     ("200", "OK"),
                     ("401", UnauthorizedDescription),
                     ("403", ForbiddenDescription),
-                    ("422", "Unprocessable Entity")),
+                    ("422", "Unprocessable Entity")
+                ),
             },
             [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
         };
@@ -410,7 +425,13 @@ public static class OpenApiContract
                                     ["text"] = new { type = StringType },
                                     ["is_private"] = new { type = "boolean" },
                                 },
-                                required = new[] { ChronicleIdSnakeField, ContributorIdSnakeField, AliasField, "text" },
+                                required = new[]
+                                {
+                                    ChronicleIdSnakeField,
+                                    ContributorIdSnakeField,
+                                    AliasField,
+                                    "text",
+                                },
                             },
                         },
                     },
@@ -419,7 +440,8 @@ public static class OpenApiContract
                     ("200", "OK"),
                     ("401", UnauthorizedDescription),
                     ("403", ForbiddenDescription),
-                    ("422", "Unprocessable Entity")),
+                    ("422", "Unprocessable Entity")
+                ),
             },
             [OptionsKey] = new { responses = Responses(("204", NoContentDescription)) },
         };
@@ -457,18 +479,23 @@ public static class OpenApiContract
     }
 
     private static object[] ListParameters() =>
-    [
-        QueryParameter(HouseholdIdField),
-        QueryParameter(ChronicleIdField),
-        QueryParameter("contributorId"),
-        QueryParameter("includeDeleted"),
-        QueryParameter("limit"),
-        QueryParameter("offset"),
-        QueryParameter("since"),
-    ];
+        [
+            QueryParameter(HouseholdIdField),
+            QueryParameter(ChronicleIdField),
+            QueryParameter("contributorId"),
+            QueryParameter("includeDeleted"),
+            QueryParameter("limit"),
+            QueryParameter("offset"),
+            QueryParameter("since"),
+        ];
 
     private static object QueryParameter(string name) =>
-        new { name, @in = "query", schema = new { type = StringType } };
+        new
+        {
+            name,
+            @in = "query",
+            schema = new { type = StringType },
+        };
 
     private static object ItemRequestBody(string schemaName) =>
         new
@@ -486,9 +513,12 @@ public static class OpenApiContract
             },
         };
 
-    private static Dictionary<string, object> Responses(params (string Code, string Description)[] responses) =>
+    private static Dictionary<string, object> Responses(
+        params (string Code, string Description)[] responses
+    ) =>
         responses.ToDictionary(
             response => response.Code,
             response => (object)new { description = response.Description },
-            StringComparer.Ordinal);
+            StringComparer.Ordinal
+        );
 }

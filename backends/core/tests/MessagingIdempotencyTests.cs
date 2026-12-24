@@ -10,7 +10,8 @@ public sealed class MessagingIdempotencyTests
 {
     private sealed class EnablingLogger<T> : ILogger<T>
     {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
@@ -19,9 +20,8 @@ public sealed class MessagingIdempotencyTests
             EventId eventId,
             TState state,
             Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-        }
+            Func<TState, Exception?, string> formatter
+        ) { }
     }
 
     private sealed class CountingChat : IChatCompletionClient
@@ -31,11 +31,13 @@ public sealed class MessagingIdempotencyTests
         public Task<string> CompleteAsync(
             IReadOnlyList<ChatMessage> messages,
             bool jsonObject,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
             Calls++;
             return Task.FromResult(
-                """{"safety":0.9,"sensitivity":0.1,"quality":1,"duplicate":0,"reasons":["safety"]}""");
+                """{"safety":0.9,"sensitivity":0.1,"quality":1,"duplicate":0,"reasons":["safety"]}"""
+            );
         }
     }
 
@@ -43,15 +45,18 @@ public sealed class MessagingIdempotencyTests
     {
         public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
             string text,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<float>>(new float[EmbeddingDimensions.Size]);
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult<IReadOnlyList<float>>(new float[EmbeddingDimensions.Size]);
     }
 
     private sealed class RecordingPublisher : IEventPublisher
     {
         public List<DomainEvent> Events { get; } = [];
 
-        public Task PublishAsync(DomainEvent domainEvent, CancellationToken cancellationToken = default)
+        public Task PublishAsync(
+            DomainEvent domainEvent,
+            CancellationToken cancellationToken = default
+        )
         {
             Events.Add(domainEvent);
             return Task.CompletedTask;
@@ -63,7 +68,8 @@ public sealed class MessagingIdempotencyTests
         InMemoryDocumentStore Documents,
         CountingChat Chat,
         RecordingPublisher Events,
-        GuardianProcessingService Guardian);
+        GuardianProcessingService Guardian
+    );
 
     private static Harness CreateHarness()
     {
@@ -71,7 +77,8 @@ public sealed class MessagingIdempotencyTests
             new InMemoryMemoryStore(),
             new InMemoryMemoryMirror(),
             attempts: 1,
-            retryDelay: TimeSpan.Zero);
+            retryDelay: TimeSpan.Zero
+        );
         var documents = new InMemoryDocumentStore();
         var chat = new CountingChat();
         var events = new RecordingPublisher();
@@ -83,7 +90,8 @@ public sealed class MessagingIdempotencyTests
         Harness harness,
         string id = "m1",
         string? requestedAlias = null,
-        bool aliasChangeRequested = false)
+        bool aliasChangeRequested = false
+    )
     {
         var memory = new MemoryDocument
         {
@@ -111,7 +119,8 @@ public sealed class MessagingIdempotencyTests
                 ["id"] = "contrib-1",
                 ["householdId"] = "h1",
                 ["displayAlias"] = new JObject { ["c1"] = "Granny" },
-            });
+            }
+        );
     }
 
     [Fact]
@@ -122,7 +131,8 @@ public sealed class MessagingIdempotencyTests
         var handler = new GuardianMessageHandler(
             harness.Repository,
             harness.Guardian,
-            new EnablingLogger<GuardianMessageHandler>());
+            new EnablingLogger<GuardianMessageHandler>()
+        );
         var body = """{"memory_id":"m1","chronicle_id":"c1"}""";
 
         await handler.HandleAsync(body);
@@ -142,7 +152,8 @@ public sealed class MessagingIdempotencyTests
         var handler = new AliasRequestedMessageHandler(
             harness.Repository,
             harness.Guardian,
-            new EnablingLogger<AliasRequestedMessageHandler>());
+            new EnablingLogger<AliasRequestedMessageHandler>()
+        );
         var body = """{"memory_id":"m1","chronicle_id":"c1","requested_alias":"Nana"}""";
 
         await handler.HandleAsync(body);
@@ -166,7 +177,8 @@ public sealed class MessagingIdempotencyTests
         await new OwnerReviewMessageHandler(harness.Documents).HandleAsync(reviewBody);
         await new OwnerReviewMessageHandler(harness.Documents).HandleAsync(reviewBody);
 
-        var aliasBody = """{"contributor_id":"contrib-1","chronicle_id":"c1","household_id":"h1","previous_alias":"Granny","display_alias":"Nana"}""";
+        var aliasBody =
+            """{"contributor_id":"contrib-1","chronicle_id":"c1","household_id":"h1","previous_alias":"Granny","display_alias":"Nana"}""";
         await new AliasUpdatedMessageHandler(harness.Documents).HandleAsync(aliasBody);
         await new AliasUpdatedMessageHandler(harness.Documents).HandleAsync(aliasBody);
 
@@ -184,10 +196,13 @@ public sealed class MessagingIdempotencyTests
         await SeedContributorAsync(harness);
         await SaveMemoryAsync(harness, requestedAlias: "Nana", aliasChangeRequested: true);
 
-        var aliasUpdated = """{"contributor_id":"contrib-1","chronicle_id":"c1","household_id":"h1","previous_alias":"Granny","display_alias":"Nana"}""";
+        var aliasUpdated =
+            """{"contributor_id":"contrib-1","chronicle_id":"c1","household_id":"h1","previous_alias":"Granny","display_alias":"Nana"}""";
         await new AliasUpdatedMessageHandler(harness.Documents).HandleAsync(aliasUpdated);
         var aliasRequested = """{"memory_id":"m1","chronicle_id":"c1","requested_alias":"Nana"}""";
-        await new AliasRequestedMessageHandler(harness.Repository, harness.Guardian).HandleAsync(aliasRequested);
+        await new AliasRequestedMessageHandler(harness.Repository, harness.Guardian).HandleAsync(
+            aliasRequested
+        );
 
         Assert.Equal(1, harness.Chat.Calls);
         var history = await harness.Documents.ListAsync("aliasHistory");

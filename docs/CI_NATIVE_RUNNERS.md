@@ -54,7 +54,7 @@ required them; the action does not install Azure CLI or browsers globally.
 | Job               | Native tools                                                                                                                                                                                 | Removed container-only work             |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
 | `preflight`       | Node/pnpm + frozen install, .NET SDK, Go, Python for graph construction only; no restore/build/test/browser/Functions/Bicep/coverage/pre-commit/java                                         | Universal toolchain image               |
-| `validate`        | Node/pnpm + frozen install, .NET restore, Go, Python + pre-commit + coverage, Bicep                                                                                                          | Universal toolchain image               |
+| `validate`        | Node/pnpm + frozen install, .NET restore + local tool restore, Go, Python + pre-commit + coverage, Bicep                                                                                     | Universal toolchain image               |
 | `web-e2e`         | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies                                                                                      | Universal toolchain image               |
 | `bff-e2e`         | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start`                                                                                    | Universal toolchain image               |
 | `sonar`           | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                                                                                                       | Node/pnpm not needed                    |
@@ -84,8 +84,8 @@ The setup action restores only safe dependency/tool locations:
 - NuGet packages keyed by OS, architecture, resolved .NET SDK version and
   `global.json`/`Directory.Build.props`/solution/project definitions plus the
   repository local tool manifest `.config/dotnet-tools.json`, with compatible
-  restore keys, followed by `dotnet restore` verification. Jobs that need the
-  pinned formatter request opt-in `restore-dotnet-tools: 'true'`, which runs
+  restore keys, followed by `dotnet restore` verification. `validate` requests
+  opt-in `restore-dotnet-tools: 'true'` when .NET tasks are planned, running
   `dotnet tool restore` from the repository manifest after setup; no global
   tool install is used.
 - pip download cache keyed by OS, architecture, resolved Python version and
@@ -265,6 +265,9 @@ fingerprints and actual configuration:
 - `webTooling`: the local web Nx executor plugin
 - `dotnetShared`: `global.json`, `Directory.Build.props`, `.editorconfig`,
   `MemoryWell.slnx`, `.NET` version pin and the local API executor plugin
+- `dotnetFormatting`: `.config/dotnet-tools.json`, `.csharpierrc.json`,
+  `.csharpierignore`, root/project `.gitignore` policy for formatter ownership
+  and cache invalidation
 - `goShared`: `tools/memwell-cli/go.mod` and `go.sum` plus the Go version pin
 - `pythonShared`: Python, coverage and pre-commit version pins
 - every platform shared input includes `nativeToolchain` (the setup action)
@@ -272,8 +275,9 @@ fingerprints and actual configuration:
 
 Each project target declares the shared input matching its platform; Angular
 targets also include `webTooling` and `^production`, .NET targets use
-`dotnetShared`, Go uses `goShared`, CI CLI uses `pythonShared`, and inferred
-Bicep targets keep #347's plugin/tool/Bicep-runtime inputs
+`dotnetShared` (and .NET `format`/`format:check` targets also include
+`dotnetFormatting`), Go uses `goShared`, CI CLI uses `pythonShared`, and
+inferred Bicep targets keep #347's plugin/tool/Bicep-runtime inputs
 paths, workspace-image environment variables and unrelated lockfile/Go
 manifests are not global inputs, while transitive `^production` and target
 `dependsOn` relationships remain.

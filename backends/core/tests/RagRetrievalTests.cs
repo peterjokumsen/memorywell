@@ -10,7 +10,8 @@ public sealed class RagRetrievalTests
     {
         public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
             string text,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
             var vector = new float[EmbeddingDimensions.Size];
             if (text.Contains("planted", StringComparison.OrdinalIgnoreCase))
@@ -31,7 +32,8 @@ public sealed class RagRetrievalTests
         string text,
         int axis = 0,
         bool deleted = false,
-        bool withEmbedding = true)
+        bool withEmbedding = true
+    )
     {
         List<float>? embedding = null;
         if (withEmbedding)
@@ -58,7 +60,12 @@ public sealed class RagRetrievalTests
         var store = new InMemoryMemoryStore();
         foreach (var memory in memories)
             await store.UpsertAsync(memory);
-        return new MemoryRepository(store, new InMemoryMemoryMirror(), attempts: 1, retryDelay: TimeSpan.Zero);
+        return new MemoryRepository(
+            store,
+            new InMemoryMemoryMirror(),
+            attempts: 1,
+            retryDelay: TimeSpan.Zero
+        );
     }
 
     [Fact]
@@ -66,11 +73,40 @@ public sealed class RagRetrievalTests
     {
         var repository = await RepositoryAsync(
             Memory("target", "c1", "u1", "h1", "planted memory", axis: 0),
-            Memory("other-household", "c1", "u1", "h2", "planted memory from another household", axis: 0),
-            Memory("other-contributor", "c1", "u2", "h1", "planted memory from another contributor", axis: 0),
-            Memory("other-chronicle", "c2", "u1", "h1", "planted memory from another chronicle", axis: 0),
+            Memory(
+                "other-household",
+                "c1",
+                "u1",
+                "h2",
+                "planted memory from another household",
+                axis: 0
+            ),
+            Memory(
+                "other-contributor",
+                "c1",
+                "u2",
+                "h1",
+                "planted memory from another contributor",
+                axis: 0
+            ),
+            Memory(
+                "other-chronicle",
+                "c2",
+                "u1",
+                "h1",
+                "planted memory from another chronicle",
+                axis: 0
+            ),
             Memory("deleted", "c1", "u1", "h1", "planted deleted memory", axis: 0, deleted: true),
-            Memory("no-embedding", "c1", "u1", "h1", "planted memory without vector", withEmbedding: false));
+            Memory(
+                "no-embedding",
+                "c1",
+                "u1",
+                "h1",
+                "planted memory without vector",
+                withEmbedding: false
+            )
+        );
         var embedding = new QueryEmbedding();
 
         var results = await Rag.RetrieveScopedByTextAsync(
@@ -78,22 +114,23 @@ public sealed class RagRetrievalTests
             embedding,
             new RagScope("c1", "u1", "h1"),
             "planted",
-            topK: 10);
+            topK: 10
+        );
 
         Assert.Equal(["planted memory"], results);
 
-        var scoped = Rag.ScopeCandidates(
-            await repository.ListAsync("c1"),
-            "c1",
-            "u1",
-            "h1").Select(memory => memory.Id).ToArray();
+        var scoped = Rag.ScopeCandidates(await repository.ListAsync("c1"), "c1", "u1", "h1")
+            .Select(memory => memory.Id)
+            .ToArray();
         Assert.Equal(["target"], scoped);
     }
 
     [Theory]
     [InlineData(400)]
     [InlineData(1400)]
-    public async Task SyntheticDatasetsBelowAndAboveOneThousandVectorsKeepRecallAndLatencyBounded(int count)
+    public async Task SyntheticDatasetsBelowAndAboveOneThousandVectorsKeepRecallAndLatencyBounded(
+        int count
+    )
     {
         var memories = new List<MemoryDocument>(count);
         for (var i = 0; i < count; i++)
@@ -105,7 +142,12 @@ public sealed class RagRetrievalTests
         var store = new InMemoryMemoryStore();
         foreach (var memory in memories)
             await store.UpsertAsync(memory);
-        var repository = new MemoryRepository(store, new InMemoryMemoryMirror(), attempts: 1, retryDelay: TimeSpan.Zero);
+        var repository = new MemoryRepository(
+            store,
+            new InMemoryMemoryMirror(),
+            attempts: 1,
+            retryDelay: TimeSpan.Zero
+        );
         var embedding = new QueryEmbedding();
 
         var elapsed = new List<double>();
@@ -118,7 +160,8 @@ public sealed class RagRetrievalTests
                 embedding,
                 new RagScope("c1", "u1", "h1"),
                 "planted",
-                topK: 5);
+                topK: 5
+            );
             watch.Stop();
             elapsed.Add(watch.Elapsed.TotalMilliseconds);
         }
@@ -126,7 +169,10 @@ public sealed class RagRetrievalTests
         Assert.Equal("planted needle", retrieved[0]);
         Assert.Equal(5, retrieved.Count);
         elapsed.Sort();
-        Assert.True(elapsed[^1] < 2000, $"p95-like max latency too high: {elapsed[^1]:F1}ms for {count} vectors");
+        Assert.True(
+            elapsed[^1] < 2000,
+            $"p95-like max latency too high: {elapsed[^1]:F1}ms for {count} vectors"
+        );
     }
 
     [Fact]
@@ -139,8 +185,17 @@ public sealed class RagRetrievalTests
         Assert.Contains("c.isDeleted = false", query);
         Assert.Contains("IS_DEFINED(c.embedding)", query);
         Assert.Contains("ARRAY_LENGTH(c.embedding) = 1536", query);
-        Assert.True(query.IndexOf("WHERE", StringComparison.Ordinal) < query.IndexOf("ORDER BY VectorDistance", StringComparison.Ordinal));
-        Assert.DoesNotContain("c.contributorId = @contributorId", CosmosVectorQuery.BuildQueryText("c1", "", null));
-        Assert.DoesNotContain("c.householdId = @householdId", CosmosVectorQuery.BuildQueryText("c1", "u1", null));
+        Assert.True(
+            query.IndexOf("WHERE", StringComparison.Ordinal)
+                < query.IndexOf("ORDER BY VectorDistance", StringComparison.Ordinal)
+        );
+        Assert.DoesNotContain(
+            "c.contributorId = @contributorId",
+            CosmosVectorQuery.BuildQueryText("c1", "", null)
+        );
+        Assert.DoesNotContain(
+            "c.householdId = @householdId",
+            CosmosVectorQuery.BuildQueryText("c1", "u1", null)
+        );
     }
 }

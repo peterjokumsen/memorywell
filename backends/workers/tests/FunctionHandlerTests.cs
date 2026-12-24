@@ -12,16 +12,18 @@ public sealed class FunctionHandlerTests
 {
     private sealed class EnabledLogger<T> : ILogger<T>
     {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
         public bool IsEnabled(LogLevel logLevel) => true;
+
         public void Log<TState>(
             LogLevel logLevel,
             EventId eventId,
             TState state,
             Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-        }
+            Func<TState, Exception?, string> formatter
+        ) { }
     }
 
     private sealed class FakeChat : IChatCompletionClient
@@ -29,32 +31,44 @@ public sealed class FunctionHandlerTests
         public Task<string> CompleteAsync(
             IReadOnlyList<ChatMessage> messages,
             bool jsonObject,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default
+        ) =>
             Task.FromResult(
                 messages.Count > 0 && messages[0].Content == Guardian.ScoringSystem
                     ? """{"safety":0,"sensitivity":0,"quality":1,"duplicate":0,"reasons":[]}"""
-                    : """{"topic":"family","milestone":null,"date":null,"aliasChangeRequested":false,"requestedAlias":null}""");
+                    : """{"topic":"family","milestone":null,"date":null,"aliasChangeRequested":false,"requestedAlias":null}"""
+            );
     }
 
     private sealed class FakeEmbedding : IEmbeddingClient
     {
         public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
             string text,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<float>>(new float[EmbeddingDimensions.Size]);
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult<IReadOnlyList<float>>(new float[EmbeddingDimensions.Size]);
     }
 
-    private static (MemoryRepository Repository, InMemoryDocumentStore Documents, GuardianProcessingService Guardian, MemoryChangeFeedProcessor Processor)
-        Harness()
+    private static (
+        MemoryRepository Repository,
+        InMemoryDocumentStore Documents,
+        GuardianProcessingService Guardian,
+        MemoryChangeFeedProcessor Processor
+    ) Harness()
     {
         var repository = new MemoryRepository(
             new InMemoryMemoryStore(),
             new InMemoryMemoryMirror(),
             attempts: 1,
-            retryDelay: TimeSpan.Zero);
+            retryDelay: TimeSpan.Zero
+        );
         var documents = new InMemoryDocumentStore();
         var chat = new FakeChat();
-        var guardian = new GuardianProcessingService(repository, documents, chat, new RecordingEventPublisher());
+        var guardian = new GuardianProcessingService(
+            repository,
+            documents,
+            chat,
+            new RecordingEventPublisher()
+        );
         var processor = new MemoryChangeFeedProcessor(new FakeEmbedding(), guardian);
         return (repository, documents, guardian, processor);
     }
@@ -81,7 +95,8 @@ public sealed class FunctionHandlerTests
         await repository.SaveAsync(memory);
         var function = new CosmosChangeFeedFunction(
             processor,
-            NullLogger<CosmosChangeFeedFunction>.Instance);
+            NullLogger<CosmosChangeFeedFunction>.Instance
+        );
 
         await function.Run([], CancellationToken.None);
         var before = await repository.GetAsync("feed-fn", "c1");
@@ -99,12 +114,17 @@ public sealed class FunctionHandlerTests
     {
         var documents = new InMemoryDocumentStore();
         var ledger = new ConsumerEventLedger(documents, TimeProvider.System);
-        var function = new QueueTranscriptionFunction(ledger, new EnabledLogger<QueueTranscriptionFunction>());
-        var valid = """{"id":"evt-1","eventType":"voice.received","subject":"uploads/m1","data":{"memory_id":"m-transcribe","blob_url":"https://example.invalid/audio"}}""";
+        var function = new QueueTranscriptionFunction(
+            ledger,
+            new EnabledLogger<QueueTranscriptionFunction>()
+        );
+        var valid =
+            """{"id":"evt-1","eventType":"voice.received","subject":"uploads/m1","data":{"memory_id":"m-transcribe","blob_url":"https://example.invalid/audio"}}""";
 
         await function.Run(valid, CancellationToken.None);
-        var malformed = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => function.Run("{bad", CancellationToken.None));
+        var malformed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            function.Run("{bad", CancellationToken.None)
+        );
 
         Assert.Contains("Malformed", malformed.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Single(await documents.ListAsync(DocumentContainers.ConsumerEventsContainer));
@@ -121,8 +141,10 @@ public sealed class FunctionHandlerTests
         var function = new QueueGuardianReviewFunction(
             new GuardianMessageHandler(repository, guardian),
             ledger,
-            NullLogger<QueueGuardianReviewFunction>.Instance);
-        var message = """{"id":"evt-g","eventType":"memory.recorded","subject":"memories/queue-guardian","data":{"memory_id":"queue-guardian","chronicle_id":"c1"}}""";
+            NullLogger<QueueGuardianReviewFunction>.Instance
+        );
+        var message =
+            """{"id":"evt-g","eventType":"memory.recorded","subject":"memories/queue-guardian","data":{"memory_id":"queue-guardian","chronicle_id":"c1"}}""";
 
         await function.Run(message, CancellationToken.None);
 

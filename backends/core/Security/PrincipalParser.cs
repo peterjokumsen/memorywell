@@ -39,14 +39,14 @@ public static class PrincipalParser
     }
 
     public static AuthenticatedPrincipal? ParseFromHeaderDictionary(
-        IReadOnlyDictionary<string, string> headers)
+        IReadOnlyDictionary<string, string> headers
+    )
     {
         ArgumentNullException.ThrowIfNull(headers);
         var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var pair in headers)
             normalized[pair.Key] = pair.Value;
-        return ParseFromHeaders(name =>
-            normalized.TryGetValue(name, out var value) ? value : null);
+        return ParseFromHeaders(name => normalized.TryGetValue(name, out var value) ? value : null);
     }
 
     public static AuthenticatedPrincipal? ParseEncoded(string encoded)
@@ -84,10 +84,12 @@ public static class PrincipalParser
             ?? "aad";
         ApplyIdentityClaims(root, ref userId, ref userDetails);
 
-        if (string.IsNullOrWhiteSpace(userId)
+        if (
+            string.IsNullOrWhiteSpace(userId)
             || HasHeaderInjection(userId)
             || HasHeaderInjection(userDetails)
-            || HasHeaderInjection(identityProvider))
+            || HasHeaderInjection(identityProvider)
+        )
         {
             return null;
         }
@@ -96,16 +98,20 @@ public static class PrincipalParser
             userId.Trim(),
             string.IsNullOrWhiteSpace(userDetails) ? userId.Trim() : userDetails.Trim(),
             identityProvider.Trim(),
-            rawHeader);
+            rawHeader
+        );
     }
 
     private static void ApplyIdentityClaims(
         JsonElement root,
         ref string? userId,
-        ref string? userDetails)
+        ref string? userDetails
+    )
     {
-        if (!root.TryGetProperty("claims", out var claims)
-            || claims.ValueKind != JsonValueKind.Array)
+        if (
+            !root.TryGetProperty("claims", out var claims)
+            || claims.ValueKind != JsonValueKind.Array
+        )
         {
             return;
         }
@@ -118,14 +124,19 @@ public static class PrincipalParser
             var value = ReadString(claim, "val") ?? ReadString(claim, "value");
             if (type is null || value is null)
                 continue;
-            if (type.Equals(NameIdentifierClaimType, StringComparison.OrdinalIgnoreCase)
-                && string.IsNullOrWhiteSpace(userId))
+            if (
+                type.Equals(NameIdentifierClaimType, StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrWhiteSpace(userId)
+            )
             {
                 userId = value;
             }
-            else if ((type.Equals(NameClaimType, StringComparison.OrdinalIgnoreCase)
-                    || type.Equals("name", StringComparison.OrdinalIgnoreCase))
-                && string.IsNullOrWhiteSpace(userDetails))
+            else if (
+                (
+                    type.Equals(NameClaimType, StringComparison.OrdinalIgnoreCase)
+                    || type.Equals("name", StringComparison.OrdinalIgnoreCase)
+                ) && string.IsNullOrWhiteSpace(userDetails)
+            )
             {
                 userDetails = value;
             }

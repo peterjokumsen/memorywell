@@ -165,6 +165,10 @@ changed functions during implementation, not only after a Sonar failure.
 
 - **Install:** `pnpm install` and `dotnet restore MemoryWell.slnx`
 - **.NET:** `pnpm exec nx run-many -t build test -p "backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests"`
+- **.NET formatting:** `dotnet tool restore` once per checkout, then
+  `pnpm exec nx run-many -t format:check -p "dotnet-workspace,backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests"`
+  (non-mutating, cached); use `pnpm exec nx run <project>:format` to write.
+  Details in `docs/NX_WORKSPACE.md`.
 - **Web:** `pnpm build:web` / `pnpm test:web` /
   `CI=true pnpm exec nx test <project>`
 - **API Types:** `cd libs/ts-lib-api-types && npm run generate` (BFF on `:7071`)
@@ -195,8 +199,12 @@ changed functions during implementation, not only after a Sonar failure.
 - **Generated types:** Never hand-edit `libs/ts-lib-api-types/src/generated.ts`
   or `apps/web/src/api/types.generated.ts`; regenerate from BFF
   `/api/openapi.json`.
-- **Formatting:** Go uses gofmt; TS/JS/Markdown/JSON use Prettier (100 cols,
-  2-space indent, LF).
+- **Formatting:** .NET C# and selected project/solution/MSBuild XML use
+  CSharpier pinned in `.config/dotnet-tools.json` (no global install; run
+  `dotnet tool restore`, then Nx `format:check`/`format` targets); Go uses
+  gofmt; TS/JS/Markdown/JSON use Prettier (100 cols, 2-space indent, LF).
+  Legacy standalone `dotnet format` gates are retired; analyzers and
+  warnings-as-errors remain enforced by build/CI policies.
 - **Branching & PRs:** Never commit to `main`. Fetch the latest base branch and
   create `feat/<n>-<slug>` or `fix/<n>-<slug>` from the latest `origin/main`
   for independent work, or from the parent branch head for a genuine stack

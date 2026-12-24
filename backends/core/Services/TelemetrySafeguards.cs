@@ -17,7 +17,9 @@ public static class TelemetryConventions
     public static string ServiceVersion(Assembly? assembly = null)
     {
         var target = assembly ?? typeof(TelemetryConventions).Assembly;
-        return target.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        return target
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion
             ?? target.GetName().Version?.ToString()
             ?? "unknown";
     }
@@ -38,7 +40,8 @@ public static class TelemetryConventions
     public static IReadOnlyDictionary<string, object> ResourceAttributes(
         string serviceName,
         string serviceVersion,
-        string environment) =>
+        string environment
+    ) =>
         new Dictionary<string, object>(StringComparer.Ordinal)
         {
             ["service.namespace"] = ServiceNamespace,
@@ -83,11 +86,14 @@ public static class TelemetrySafeguards
         if (string.IsNullOrWhiteSpace(key))
             return true;
         var normalized = key.ToLowerInvariant();
-        return SensitiveKeyFragments.Any(fragment => normalized.Contains(fragment, StringComparison.Ordinal));
+        return SensitiveKeyFragments.Any(fragment =>
+            normalized.Contains(fragment, StringComparison.Ordinal)
+        );
     }
 
     public static IReadOnlyDictionary<string, object?> FilterAttributes(
-        IEnumerable<KeyValuePair<string, object?>> attributes)
+        IEnumerable<KeyValuePair<string, object?>> attributes
+    )
     {
         var result = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (key, value) in attributes)
@@ -99,5 +105,7 @@ public static class TelemetrySafeguards
     }
 
     public static string SafeValue(string? key, object? value) =>
-        IsSensitiveKey(key) ? "[redacted]" : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+        IsSensitiveKey(key)
+            ? "[redacted]"
+            : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
 }

@@ -8,13 +8,18 @@ public sealed record GuardianScore(
     double Sensitivity = 0,
     double Quality = 1,
     double Duplicate = 0,
-    IReadOnlyList<string>? Reasons = null)
+    IReadOnlyList<string>? Reasons = null
+)
 {
-    public bool Flagged =>
-        Safety >= 0.7 || Sensitivity >= 0.7 || Duplicate >= 0.8 || Quality < 0.3;
+    public bool Flagged => Safety >= 0.7 || Sensitivity >= 0.7 || Duplicate >= 0.8 || Quality < 0.3;
 }
 
-public sealed record GuardianFlag(string MemoryId, string Reason, double Score, string Status = "pending");
+public sealed record GuardianFlag(
+    string MemoryId,
+    string Reason,
+    double Score,
+    string Status = "pending"
+);
 
 public static class Guardian
 {
@@ -30,12 +35,14 @@ public static class Guardian
     public static async Task<GuardianScore> ScoreAsync(
         string text,
         IChatCompletionClient completionClient,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var response = await completionClient.CompleteAsync(
             BuildScoringPrompt(text),
             true,
-            cancellationToken);
+            cancellationToken
+        );
         using var document = JsonDocument.Parse(response);
         var root = document.RootElement;
         return new GuardianScore(
@@ -43,7 +50,8 @@ public static class Guardian
             ReadNumber(root, "sensitivity", 0),
             ReadNumber(root, "quality", 1),
             ReadNumber(root, "duplicate", 0),
-            ReadReasons(root));
+            ReadReasons(root)
+        );
     }
 
     public static GuardianFlag BuildFlag(string memoryId, GuardianScore score)
@@ -53,7 +61,8 @@ public static class Guardian
             : "threshold";
         var top = Math.Max(
             Math.Max(score.Safety, score.Sensitivity),
-            Math.Max(score.Duplicate, 1 - score.Quality));
+            Math.Max(score.Duplicate, 1 - score.Quality)
+        );
         return new GuardianFlag(memoryId, reason, top);
     }
 
@@ -63,7 +72,8 @@ public static class Guardian
         string? flagId = null,
         string? householdId = null,
         string? chronicleId = null,
-        string? contributorId = null)
+        string? contributorId = null
+    )
     {
         var flag = BuildFlag(memoryId, score);
         var data = new Dictionary<string, object?>
@@ -81,17 +91,14 @@ public static class Guardian
             data["chronicle_id"] = chronicleId;
         if (contributorId is not null)
             data["contributor_id"] = contributorId;
-        return new DomainEvent(
-            "memory.flagged",
-            $"memories/{memoryId}",
-            data,
-            Id: flagId);
+        return new DomainEvent("memory.flagged", $"memories/{memoryId}", data, Id: flagId);
     }
 
     public static (bool Ok, string Reason) ValidateAlias(
         string requested,
         ISet<string> existing,
-        string? ownCurrent = null)
+        string? ownCurrent = null
+    )
     {
         if (string.IsNullOrWhiteSpace(requested))
             return (false, "empty");
@@ -110,7 +117,8 @@ public static class Guardian
         string? chronicleId = null,
         string? previousAlias = null,
         string? householdId = null,
-        string? memoryId = null)
+        string? memoryId = null
+    )
     {
         var data = new Dictionary<string, object?>
         {
@@ -138,10 +146,14 @@ public static class Guardian
 
     private static string[] ReadReasons(JsonElement source)
     {
-        if (!source.TryGetProperty("reasons", out var reasons) || reasons.ValueKind != JsonValueKind.Array)
+        if (
+            !source.TryGetProperty("reasons", out var reasons)
+            || reasons.ValueKind != JsonValueKind.Array
+        )
             return [];
 
-        return reasons.EnumerateArray()
+        return reasons
+            .EnumerateArray()
             .Where(item => item.ValueKind == JsonValueKind.String)
             .Select(item => item.GetString() ?? "")
             .ToArray();

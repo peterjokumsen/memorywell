@@ -1410,7 +1410,6 @@ def _validate_dual_nx_evidence(
 VALIDATE_CHECK_SPECS = (
     ("pre-commit", "Fast pre-commit hooks", "PRE_COMMIT_OUTCOME", None),
     ("format-nx", "Nx formatting", "FORMAT_NX_OUTCOME", None),
-    ("format-dotnet", ".NET formatting", "FORMAT_DOTNET_OUTCOME", None),
     ("format-go", "Go formatting", "FORMAT_GO_OUTCOME", None),
     ("shell-logging", "Shell syntax, ShellCheck and logging", "SHELL_OUTCOME", None),
     ("conformance", "Nx conformance checks", "CONFORMANCE_OUTCOME", None),

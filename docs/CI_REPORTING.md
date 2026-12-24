@@ -40,9 +40,9 @@ Producer reports also record:
 - `checks`: each check `id`, `label`, `required`, `status`,
   `durationSeconds` (when available) and `reason`. Expected no-op/no-affected
   runs may be `not-applicable` with an explicit reason; missing or unavailable
-  evidence is `unknown`/`unavailable`, never `success`. Bicep validation
-  outcomes are reported through the `nx-validation` check rather than legacy
-  standalone Bicep entries.
+  evidence is `unknown`/`unavailable`, never `success`. Bicep and .NET
+  formatting validation outcomes are reported through the `nx-validation`
+  check rather than legacy standalone entries.
 - Owned `evidence` sections:
   - `preflight`: `plan` (schema-v2 status, exact-candidate head, explicit
     incremental/cumulative scope mode/base/reason/status, per-scope

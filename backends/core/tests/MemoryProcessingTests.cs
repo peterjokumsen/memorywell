@@ -10,7 +10,8 @@ public sealed class MemoryProcessingTests
 {
     private sealed class EnablingLogger<T> : ILogger<T>
     {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
@@ -19,26 +20,31 @@ public sealed class MemoryProcessingTests
             EventId eventId,
             TState state,
             Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-        }
+            Func<TState, Exception?, string> formatter
+        ) { }
     }
+
     private sealed class FakeChat(Func<string, string, string> respond) : IChatCompletionClient
     {
         public Task<string> CompleteAsync(
             IReadOnlyList<ChatMessage> messages,
             bool jsonObject,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(respond(
-                messages.Count > 0 ? messages[0].Content : "",
-                messages.Count > 1 ? messages[1].Content : ""));
+            CancellationToken cancellationToken = default
+        ) =>
+            Task.FromResult(
+                respond(
+                    messages.Count > 0 ? messages[0].Content : "",
+                    messages.Count > 1 ? messages[1].Content : ""
+                )
+            );
     }
 
     private sealed class FakeEmbedding : IEmbeddingClient
     {
         public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
             string text,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
             var embedding = new float[EmbeddingDimensions.Size];
             if (text.Contains("garden", StringComparison.OrdinalIgnoreCase))
@@ -55,8 +61,8 @@ public sealed class MemoryProcessingTests
     {
         public Task<IReadOnlyList<float>> GenerateEmbeddingAsync(
             string text,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<float>>([0.1f, 0.2f]);
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult<IReadOnlyList<float>>([0.1f, 0.2f]);
     }
 
     private sealed class FlakyMirror(int failures) : IMemoryMirror
@@ -66,7 +72,8 @@ public sealed class MemoryProcessingTests
 
         public async Task UpsertAsync(
             MemoryDocument memory,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
             Attempts++;
             if (Attempts <= failures)
@@ -82,7 +89,10 @@ public sealed class MemoryProcessingTests
         private int _attempts;
         public List<DomainEvent> Events { get; } = [];
 
-        public Task PublishAsync(DomainEvent domainEvent, CancellationToken cancellationToken = default)
+        public Task PublishAsync(
+            DomainEvent domainEvent,
+            CancellationToken cancellationToken = default
+        )
         {
             _attempts++;
             if (_attempts <= failures)
@@ -103,7 +113,8 @@ public sealed class MemoryProcessingTests
         DigestService Digest,
         MemoryChangeFeedProcessor ChangeFeed,
         GuardianMessageHandler GuardianHandler,
-        MemoryDigestHandler DigestHandler);
+        MemoryDigestHandler DigestHandler
+    );
 
     private static Harness CreateHarness(Func<string, string, string>? respond = null)
     {
@@ -113,7 +124,12 @@ public sealed class MemoryProcessingTests
         var events = new RecordingEventPublisher();
         var chat = new FakeChat(respond ?? DefaultChat);
         var embedding = new FakeEmbedding();
-        var repository = new MemoryRepository(store, mirror, attempts: 1, retryDelay: TimeSpan.Zero);
+        var repository = new MemoryRepository(
+            store,
+            mirror,
+            attempts: 1,
+            retryDelay: TimeSpan.Zero
+        );
         var guardian = new GuardianProcessingService(repository, documents, chat, events);
         var processor = new MemoryProcessingService(repository, chat, embedding, guardian, events);
         var digest = new DigestService(repository, documents);
@@ -129,7 +145,8 @@ public sealed class MemoryProcessingTests
             digest,
             changeFeed,
             new GuardianMessageHandler(repository, guardian),
-            new MemoryDigestHandler(repository, digest));
+            new MemoryDigestHandler(repository, digest)
+        );
     }
 
     private static string DefaultChat(string system, string user)
@@ -150,7 +167,8 @@ public sealed class MemoryProcessingTests
         var harness = CreateHarness();
 
         var saved = await harness.Processor.ProcessAsync(
-            new MemoryWriteRequest("c1", "u1", "Nana", "A garden memory", HouseholdId: "h1"));
+            new MemoryWriteRequest("c1", "u1", "Nana", "A garden memory", HouseholdId: "h1")
+        );
 
         Assert.False(string.IsNullOrWhiteSpace(saved.Id));
         Assert.Equal("family", saved.Topic);
@@ -167,7 +185,9 @@ public sealed class MemoryProcessingTests
         Assert.NotNull(stored);
         Assert.Equal(saved.Id, stored!.Id);
         Assert.Single(harness.Mirror.GetDocuments());
-        var recorded = Assert.Single(harness.Events.Events, item => item.EventType == "memory.recorded");
+        var recorded = Assert.Single(harness.Events.Events, item =>
+            item.EventType == "memory.recorded"
+        );
         Assert.Equal(Uuid5.Create($"memory.recorded|{saved.Id}").ToString(), recorded.Id);
     }
 
@@ -182,9 +202,13 @@ public sealed class MemoryProcessingTests
 
         Assert.Equal(first.Id, second.Id);
         Assert.Single(await harness.Repository.ListAsync("c1"));
-        var recorded = harness.Events.Events.Where(item => item.EventType == "memory.recorded").ToArray();
+        var recorded = harness
+            .Events.Events.Where(item => item.EventType == "memory.recorded")
+            .ToArray();
         Assert.Equal(2, recorded.Length);
-        Assert.All(recorded, item => Assert.Equal(Uuid5.Create($"memory.recorded|{first.Id}").ToString(), item.Id));
+        Assert.All(recorded, item =>
+            Assert.Equal(Uuid5.Create($"memory.recorded|{first.Id}").ToString(), item.Id)
+        );
     }
 
     [Fact]
@@ -194,9 +218,20 @@ public sealed class MemoryProcessingTests
         var mirror = new InMemoryMemoryMirror();
         var chat = new FakeChat(DefaultChat);
         var embedding = new FakeEmbedding();
-        var repository = new MemoryRepository(store, mirror, attempts: 1, retryDelay: TimeSpan.Zero);
+        var repository = new MemoryRepository(
+            store,
+            mirror,
+            attempts: 1,
+            retryDelay: TimeSpan.Zero
+        );
         var events = new FlakyEventPublisher(failures: 1);
-        var processor = new MemoryProcessingService(repository, chat, embedding, guardian: null, events);
+        var processor = new MemoryProcessingService(
+            repository,
+            chat,
+            embedding,
+            guardian: null,
+            events
+        );
         var request = new MemoryWriteRequest("c1", "u1", "Nana", "retryable memory");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => processor.ProcessAsync(request));
@@ -211,13 +246,16 @@ public sealed class MemoryProcessingTests
     [Fact]
     public async Task ProcessingServiceUsesExtractedAliasRequestWhenPresent()
     {
-        var harness = CreateHarness((system, user) =>
-            system.Contains("score a family memory", StringComparison.OrdinalIgnoreCase)
-                ? DefaultChat(system, user)
-                : """{"topic":"family","milestone":null,"date":null,"aliasChangeRequested":true,"requestedAlias":"Nana"}""");
+        var harness = CreateHarness(
+            (system, user) =>
+                system.Contains("score a family memory", StringComparison.OrdinalIgnoreCase)
+                    ? DefaultChat(system, user)
+                    : """{"topic":"family","milestone":null,"date":null,"aliasChangeRequested":true,"requestedAlias":"Nana"}"""
+        );
 
         var saved = await harness.Processor.ProcessAsync(
-            new MemoryWriteRequest("c1", "u1", "Granny", "Please call me Nana"));
+            new MemoryWriteRequest("c1", "u1", "Granny", "Please call me Nana")
+        );
 
         Assert.True(saved.AliasChangeRequested);
         Assert.Equal("Nana", saved.RequestedAlias);
@@ -229,7 +267,12 @@ public sealed class MemoryProcessingTests
     {
         var store = new InMemoryMemoryStore();
         var mirror = new FlakyMirror(failures: 1);
-        var repository = new MemoryRepository(store, mirror, attempts: 2, retryDelay: TimeSpan.Zero);
+        var repository = new MemoryRepository(
+            store,
+            mirror,
+            attempts: 2,
+            retryDelay: TimeSpan.Zero
+        );
         var memory = new MemoryDocument
         {
             Id = "m1",
@@ -253,7 +296,8 @@ public sealed class MemoryProcessingTests
     {
         var harness = CreateHarness();
         var saved = await harness.Processor.ProcessAsync(
-            new MemoryWriteRequest("c1", "u1", "Nana", "This is unsafe content", HouseholdId: "h1"));
+            new MemoryWriteRequest("c1", "u1", "Nana", "This is unsafe content", HouseholdId: "h1")
+        );
         Assert.Equal("flagged", saved.GuardianStatus);
         Assert.NotNull(saved.GuardianFlagId);
 
@@ -264,7 +308,9 @@ public sealed class MemoryProcessingTests
         Assert.Equal("pending", flags[0]["status"]?.Value<string>());
         Assert.Equal("memory", flags[0]["type"]?.Value<string>());
         Assert.Equal(saved.GuardianFlagId, flags[0]["id"]?.Value<string>());
-        var flaggedEvents = harness.Events.Events.Where(item => item.EventType == "memory.flagged").ToArray();
+        var flaggedEvents = harness
+            .Events.Events.Where(item => item.EventType == "memory.flagged")
+            .ToArray();
         Assert.NotEmpty(flaggedEvents);
         Assert.All(flaggedEvents, item => Assert.Equal(saved.GuardianFlagId, item.Data["flag_id"]));
     }
@@ -280,7 +326,8 @@ public sealed class MemoryProcessingTests
                 ["id"] = "contrib-1",
                 ["householdId"] = "h1",
                 ["displayAlias"] = new JObject { ["c1"] = "Granny" },
-            });
+            }
+        );
 
         var saved = await harness.Processor.ProcessAsync(
             new MemoryWriteRequest(
@@ -290,7 +337,9 @@ public sealed class MemoryProcessingTests
                 "Call me Nana",
                 HouseholdId: "h1",
                 AliasChangeRequested: true,
-                RequestedAlias: "Nana"));
+                RequestedAlias: "Nana"
+            )
+        );
         await harness.Processor.ProcessAsync(
             new MemoryWriteRequest(
                 "c1",
@@ -300,7 +349,9 @@ public sealed class MemoryProcessingTests
                 HouseholdId: "h1",
                 Id: saved.Id,
                 AliasChangeRequested: true,
-                RequestedAlias: "Nana"));
+                RequestedAlias: "Nana"
+            )
+        );
 
         var history = await harness.Documents.ListAsync("aliasHistory");
         Assert.Single(history);
@@ -308,12 +359,13 @@ public sealed class MemoryProcessingTests
         Assert.Equal("Nana", history[0]["newAlias"]?.Value<string>());
         var contributor = await harness.Documents.GetAsync("contributors", "contrib-1", "h1");
         Assert.Equal("Nana", contributor?["displayAlias"]?["c1"]?.Value<string>());
-        var aliasEvents = harness.Events.Events.Where(item => item.EventType == "alias.updated").ToArray();
+        var aliasEvents = harness
+            .Events.Events.Where(item => item.EventType == "alias.updated")
+            .ToArray();
         Assert.NotEmpty(aliasEvents);
         Assert.All(aliasEvents, item =>
-            Assert.Equal(
-                Uuid5.Create($"alias.updated|contrib-1|c1|Nana").ToString(),
-                item.Id));
+            Assert.Equal(Uuid5.Create($"alias.updated|contrib-1|c1|Nana").ToString(), item.Id)
+        );
     }
 
     [Fact]
@@ -327,7 +379,8 @@ public sealed class MemoryProcessingTests
                 ["id"] = "contrib-1",
                 ["householdId"] = "h1",
                 ["displayAlias"] = new JObject { ["c1"] = "Granny" },
-            });
+            }
+        );
         await harness.Documents.UpsertAsync(
             "contributors",
             new JObject
@@ -335,7 +388,8 @@ public sealed class MemoryProcessingTests
                 ["id"] = "contrib-2",
                 ["householdId"] = "h1",
                 ["displayAlias"] = new JObject { ["c1"] = "Mum" },
-            });
+            }
+        );
 
         var saved = await harness.Processor.ProcessAsync(
             new MemoryWriteRequest(
@@ -345,7 +399,9 @@ public sealed class MemoryProcessingTests
                 "Call me Mum",
                 HouseholdId: "h1",
                 AliasChangeRequested: true,
-                RequestedAlias: "Mum"));
+                RequestedAlias: "Mum"
+            )
+        );
 
         var flags = await harness.Documents.ListAsync("flags");
         Assert.Single(flags);
@@ -361,8 +417,12 @@ public sealed class MemoryProcessingTests
     public async Task RagRetrievesRelevantMemoriesAndPromptContextUsesThem()
     {
         var harness = CreateHarness();
-        await harness.Processor.ProcessAsync(new MemoryWriteRequest("c1", "u1", "Nana", "garden sunset"));
-        await harness.Processor.ProcessAsync(new MemoryWriteRequest("c1", "u1", "Nana", "bedtime story"));
+        await harness.Processor.ProcessAsync(
+            new MemoryWriteRequest("c1", "u1", "Nana", "garden sunset")
+        );
+        await harness.Processor.ProcessAsync(
+            new MemoryWriteRequest("c1", "u1", "Nana", "bedtime story")
+        );
         var embedding = new FakeEmbedding();
 
         var retrieved = await Rag.RetrieveByTextAsync(
@@ -370,10 +430,11 @@ public sealed class MemoryProcessingTests
             embedding,
             "c1",
             "u1",
-            "garden");
+            "garden"
+        );
         var context = await new PromptContextService(
-            new RagMemoryRetriever(harness.Repository, embedding))
-            .EnrichAsync(new PromptContext("c1", "u1", "Nana"));
+            new RagMemoryRetriever(harness.Repository, embedding)
+        ).EnrichAsync(new PromptContext("c1", "u1", "Nana"));
 
         Assert.Equal("garden sunset", retrieved[0]);
         Assert.NotNull(context.Memories);
@@ -384,14 +445,19 @@ public sealed class MemoryProcessingTests
     public async Task DigestPersistsIdempotentlyAndMessageHandlerGeneratesIt()
     {
         var harness = CreateHarness();
-        var saved = await harness.Processor.ProcessAsync(new MemoryWriteRequest("c1", "u1", "Nana", "garden sunset"));
-        await harness.Processor.ProcessAsync(new MemoryWriteRequest("c1", "u1", "Nana", "bedtime story"));
+        var saved = await harness.Processor.ProcessAsync(
+            new MemoryWriteRequest("c1", "u1", "Nana", "garden sunset")
+        );
+        await harness.Processor.ProcessAsync(
+            new MemoryWriteRequest("c1", "u1", "Nana", "bedtime story")
+        );
         var timestamp = DateTimeOffset.UtcNow;
 
         var first = await harness.Digest.GenerateAsync("c1", "h1", timestamp);
         await harness.Digest.GenerateAsync("c1", "h1", timestamp);
         await harness.DigestHandler.HandleAsync(
-            $$"""{"memory_id":"{{saved.Id}}","chronicle_id":"c1","household_id":"h1"}""");
+            $$"""{"memory_id":"{{saved.Id}}","chronicle_id":"c1","household_id":"h1"}"""
+        );
 
         var digests = await harness.Documents.ListAsync("digests");
         Assert.Single(digests);
@@ -436,10 +502,10 @@ public sealed class MemoryProcessingTests
         var processor = new MemoryChangeFeedProcessor(
             new FakeEmbedding(),
             harness.Guardian,
-            new EnablingLogger<MemoryChangeFeedProcessor>());
+            new EnablingLogger<MemoryChangeFeedProcessor>()
+        );
 
-        var processed = await processor.ProcessAsync(
-        [
+        var processed = await processor.ProcessAsync([
             new JObject { ["id"] = "" },
             new JObject { ["id"] = new JObject() },
         ]);
@@ -469,24 +535,28 @@ public sealed class MemoryProcessingTests
         var stored = await harness.Repository.GetAsync("msg-1", "c1");
 
         Assert.Equal("clean", stored!.GuardianStatus);
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => harness.GuardianHandler.HandleAsync("""{"chronicle_id":"c1"}"""));
-        await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(
-            () => harness.GuardianHandler.HandleAsync("not-json"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.GuardianHandler.HandleAsync("""{"chronicle_id":"c1"}""")
+        );
+        await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() =>
+            harness.GuardianHandler.HandleAsync("not-json")
+        );
     }
 
     [Fact]
     public async Task EmbeddingDimensionIsValidated()
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Curator.GenerateEmbeddingAsync("text", new WrongEmbedding()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Curator.GenerateEmbeddingAsync("text", new WrongEmbedding())
+        );
     }
 
     [Fact]
     public void PostgresUriConnectionStringIsConvertedForNpgsql()
     {
         var normalized = PostgresConnectionString.Normalize(
-            "postgresql://user:p%40ss@pg.example.com:5432/memorywell?sslmode=verify-full");
+            "postgresql://user:p%40ss@pg.example.com:5432/memorywell?sslmode=verify-full"
+        );
         var builder = new Npgsql.NpgsqlConnectionStringBuilder(normalized);
 
         Assert.Equal("pg.example.com", builder.Host);
@@ -498,22 +568,27 @@ public sealed class MemoryProcessingTests
         Assert.Equal(
             Npgsql.SslMode.Require,
             new Npgsql.NpgsqlConnectionStringBuilder(
-                PostgresConnectionString.Normalize("postgresql://user:pass@pg.example.com/db")).SslMode);
+                PostgresConnectionString.Normalize("postgresql://user:pass@pg.example.com/db")
+            ).SslMode
+        );
         Assert.Equal(
             Npgsql.SslMode.Disable,
             new Npgsql.NpgsqlConnectionStringBuilder(
-                PostgresConnectionString.Normalize("postgresql://user:pass@pg.example.com/db?sslmode=disable")).SslMode);
+                PostgresConnectionString.Normalize(
+                    "postgresql://user:pass@pg.example.com/db?sslmode=disable"
+                )
+            ).SslMode
+        );
         Assert.Equal(
             "Host=localhost;Database=memorywell",
-            PostgresConnectionString.Normalize("Host=localhost;Database=memorywell"));
+            PostgresConnectionString.Normalize("Host=localhost;Database=memorywell")
+        );
     }
 
     [Fact]
     public void Uuid5MatchesRfc4122KnownVector()
     {
         // Matches tools/memwell-cli/internal/ids.UUID5(NamespaceURL, "memory-1").
-        Assert.Equal(
-            Guid.Parse("3795b8da-2477-5df6-aef3-4d9aaee568b3"),
-            Uuid5.Create("memory-1"));
+        Assert.Equal(Guid.Parse("3795b8da-2477-5df6-aef3-4d9aaee568b3"), Uuid5.Create("memory-1"));
     }
 }

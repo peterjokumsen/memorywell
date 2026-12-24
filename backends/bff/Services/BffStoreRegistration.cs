@@ -6,7 +6,8 @@ public static class BffStoreRegistration
 {
     public static IServiceCollection AddBffCosmosStore(
         this IServiceCollection services,
-        string? inMemoryFlag)
+        string? inMemoryFlag
+    )
     {
         if (string.Equals(inMemoryFlag, "1", StringComparison.OrdinalIgnoreCase))
             services.AddSingleton<IBffCosmosStore, InMemoryBffCosmosStore>();

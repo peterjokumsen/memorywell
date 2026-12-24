@@ -21,13 +21,16 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
     public Task<IReadOnlyList<JObject>> ListAsync(
         string entity,
         IReadOnlyDictionary<string, string> filters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         lock (_gate)
         {
             var items = _items.GetValueOrDefault(entity, []);
             var result = items
-                .Where(item => filters.All(filter => item[filter.Key]?.Value<string>() == filter.Value))
+                .Where(item =>
+                    filters.All(filter => item[filter.Key]?.Value<string>() == filter.Value)
+                )
                 .Select(item => (JObject)item.DeepClone())
                 .ToArray();
             return Task.FromResult<IReadOnlyList<JObject>>(result);
@@ -38,7 +41,8 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         lock (_gate)
         {
@@ -70,7 +74,8 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         lock (_gate)
         {
@@ -81,7 +86,8 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
                 return Task.FromResult<BffVersionedDocument?>(null);
             var version = CurrentVersion(entity, id);
             return Task.FromResult<BffVersionedDocument?>(
-                new BffVersionedDocument((JObject)item.DeepClone(), version));
+                new BffVersionedDocument((JObject)item.DeepClone(), version)
+            );
         }
     }
 
@@ -89,7 +95,8 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
         string entity,
         JObject document,
         string expectedVersion,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         lock (_gate)
         {
@@ -97,8 +104,14 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
                 return Task.FromResult<BffVersionedDocument?>(null);
             var id = document["id"]?.Value<string>() ?? string.Empty;
             var index = items.FindIndex(item => item["id"]?.Value<string>() == id);
-            if (index < 0
-                || !string.Equals(CurrentVersion(entity, id), expectedVersion, StringComparison.Ordinal))
+            if (
+                index < 0
+                || !string.Equals(
+                    CurrentVersion(entity, id),
+                    expectedVersion,
+                    StringComparison.Ordinal
+                )
+            )
             {
                 return Task.FromResult<BffVersionedDocument?>(null);
             }
@@ -106,7 +119,8 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
             items[index] = cloned;
             var version = TouchVersion(entity, id);
             return Task.FromResult<BffVersionedDocument?>(
-                new BffVersionedDocument((JObject)cloned.DeepClone(), version));
+                new BffVersionedDocument((JObject)cloned.DeepClone(), version)
+            );
         }
     }
 
@@ -114,7 +128,8 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
         string entity,
         string id,
         string? partitionKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         lock (_gate)
         {
@@ -130,18 +145,27 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
         string id,
         string? partitionKey,
         string expectedVersion,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         lock (_gate)
         {
-            if (string.IsNullOrWhiteSpace(expectedVersion)
-                || !_items.TryGetValue(entity, out var items))
+            if (
+                string.IsNullOrWhiteSpace(expectedVersion)
+                || !_items.TryGetValue(entity, out var items)
+            )
             {
                 return Task.FromResult(false);
             }
             var index = items.FindIndex(item => item["id"]?.Value<string>() == id);
-            if (index < 0
-                || !string.Equals(CurrentVersion(entity, id), expectedVersion, StringComparison.Ordinal))
+            if (
+                index < 0
+                || !string.Equals(
+                    CurrentVersion(entity, id),
+                    expectedVersion,
+                    StringComparison.Ordinal
+                )
+            )
             {
                 return Task.FromResult(false);
             }
@@ -185,5 +209,4 @@ public sealed class InMemoryBffCosmosStore : IBffCosmosStore
         _versions[key] = next;
         return next.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
-
 }

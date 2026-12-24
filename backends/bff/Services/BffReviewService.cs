@@ -14,7 +14,8 @@ namespace MemoryWell.Bff.Services;
 public sealed class BffReviewService(
     IBffCosmosStore store,
     BffAuthorizationService authorization,
-    ILogger<BffReviewService>? logger = null)
+    ILogger<BffReviewService>? logger = null
+)
 {
     private const int RollbackAttempts = 3;
     private const string FlagsEntity = "flags";
@@ -26,12 +27,15 @@ public sealed class BffReviewService(
     private const string ContributorIdField = "contributorId";
     private const string RequestedAliasField = "requestedAlias";
     private const string StatusField = "status";
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _applyLocks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _applyLocks = new(
+        StringComparer.Ordinal
+    );
 
     public async Task<BffResult> ApplyAliasAsync(
         AuthenticatedPrincipal? principal,
         string flagId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (!store.IsConfigured)
             return BffResult.Text(503, "Cosmos not configured");
@@ -51,7 +55,8 @@ public sealed class BffReviewService(
             "POST",
             householdId,
             flag,
-            cancellationToken);
+            cancellationToken
+        );
         if (!decision.Allowed)
             return BffResult.Text(decision.StatusCode, decision.Message);
 
@@ -75,7 +80,8 @@ public sealed class BffReviewService(
                 targetHouseholdId,
                 contributorId!,
                 chronicleId!,
-                cancellationToken);
+                cancellationToken
+            );
         }
         finally
         {
@@ -88,7 +94,8 @@ public sealed class BffReviewService(
         string householdId,
         string contributorId,
         string chronicleId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var flag = await store.FindAsync(FlagsEntity, flagId, null, cancellationToken);
         if (flag is null)
@@ -101,8 +108,18 @@ public sealed class BffReviewService(
         var requestedAlias = ReadString(flag, RequestedAliasField)?.Trim();
         if (string.IsNullOrWhiteSpace(requestedAlias))
             return BffResult.Text(400, "Alias request is missing requestedAlias");
-        if (!string.Equals(ReadString(flag, ContributorIdField), contributorId, StringComparison.Ordinal)
-            || !string.Equals(ReadString(flag, ChronicleIdField), chronicleId, StringComparison.Ordinal))
+        if (
+            !string.Equals(
+                ReadString(flag, ContributorIdField),
+                contributorId,
+                StringComparison.Ordinal
+            )
+            || !string.Equals(
+                ReadString(flag, ChronicleIdField),
+                chronicleId,
+                StringComparison.Ordinal
+            )
+        )
         {
             return BffResult.Text(409, "Alias request changed while applying");
         }
@@ -110,9 +127,11 @@ public sealed class BffReviewService(
         var contributors = await store.ListAsync(
             ContributorsEntity,
             new Dictionary<string, string> { [HouseholdIdField] = householdId },
-            cancellationToken);
+            cancellationToken
+        );
         var contributor = contributors.FirstOrDefault(candidate =>
-            string.Equals(ReadString(candidate, "id"), contributorId, StringComparison.Ordinal));
+            string.Equals(ReadString(candidate, "id"), contributorId, StringComparison.Ordinal)
+        );
         if (contributor is null)
             return BffResult.Text(404, "Contributor not found");
 
@@ -162,7 +181,8 @@ public sealed class BffReviewService(
                 originalContributor,
                 historyWritten,
                 historyId,
-                chronicleId);
+                chronicleId
+            );
             throw;
         }
         catch (Exception exception)
@@ -174,12 +194,14 @@ public sealed class BffReviewService(
                 originalContributor,
                 historyWritten,
                 historyId,
-                chronicleId);
+                chronicleId
+            );
             return BffResult.Text(
                 500,
                 rolledBack
                     ? "Alias apply failed; no changes were kept."
-                    : "Alias apply failed; rollback incomplete.");
+                    : "Alias apply failed; rollback incomplete."
+            );
         }
     }
 
@@ -189,27 +211,38 @@ public sealed class BffReviewService(
         JObject originalContributor,
         bool historyWritten,
         string historyId,
-        string chronicleId)
+        string chronicleId
+    )
     {
         var historyRemoved = true;
         if (historyWritten)
         {
             historyRemoved = await RetryAsync(
-                () => store.DeleteAsync(AliasHistoryEntity, historyId, chronicleId, CancellationToken.None),
+                () =>
+                    store.DeleteAsync(
+                        AliasHistoryEntity,
+                        historyId,
+                        chronicleId,
+                        CancellationToken.None
+                    ),
                 "delete alias history",
-                flagId);
+                flagId
+            );
         }
 
         var contributorRestored = true;
         if (contributorWritten)
         {
             contributorRestored = await RetryAsync(
-                () => store.UpsertAsync(
-                    ContributorsEntity,
-                    (JObject)originalContributor.DeepClone(),
-                    CancellationToken.None),
+                () =>
+                    store.UpsertAsync(
+                        ContributorsEntity,
+                        (JObject)originalContributor.DeepClone(),
+                        CancellationToken.None
+                    ),
                 "restore contributor",
-                flagId);
+                flagId
+            );
         }
 
         return historyRemoved && contributorRestored;
@@ -230,7 +263,8 @@ public sealed class BffReviewService(
                     exception,
                     "Alias rollback step {Step} failed for flag {FlagId}; retrying",
                     step,
-                    flagId);
+                    flagId
+                );
                 await Task.Delay(TimeSpan.FromMilliseconds(25 * (attempt + 1)));
             }
             catch (Exception exception)
@@ -239,7 +273,8 @@ public sealed class BffReviewService(
                     exception,
                     "Alias rollback step {Step} failed for flag {FlagId}",
                     step,
-                    flagId);
+                    flagId
+                );
                 return false;
             }
         }
@@ -260,8 +295,10 @@ public sealed class BffReviewService(
             return BffResult.Text(400, "Alias request is missing chronicleId");
         if (string.IsNullOrWhiteSpace(ReadString(flag, RequestedAliasField)))
             return BffResult.Text(400, "Alias request is missing requestedAlias");
-        if (string.IsNullOrWhiteSpace(ReadString(flag, HouseholdIdField))
-            && string.IsNullOrWhiteSpace(resolvedHouseholdId))
+        if (
+            string.IsNullOrWhiteSpace(ReadString(flag, HouseholdIdField))
+            && string.IsNullOrWhiteSpace(resolvedHouseholdId)
+        )
         {
             return BffResult.Text(400, "Alias request is missing householdId");
         }
@@ -271,7 +308,8 @@ public sealed class BffReviewService(
 
     private async Task<string?> ResolveHouseholdIdAsync(
         JObject flag,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var householdId = ReadString(flag, HouseholdIdField);
         if (!string.IsNullOrWhiteSpace(householdId))
@@ -279,7 +317,12 @@ public sealed class BffReviewService(
         var chronicleId = ReadString(flag, ChronicleIdField);
         if (string.IsNullOrWhiteSpace(chronicleId))
             return null;
-        var chronicle = await store.FindAsync(ChroniclesEntity, chronicleId, null, cancellationToken);
+        var chronicle = await store.FindAsync(
+            ChroniclesEntity,
+            chronicleId,
+            null,
+            cancellationToken
+        );
         return ReadString(chronicle, HouseholdIdField);
     }
 
@@ -308,10 +351,9 @@ public sealed class BffReviewService(
         return aliases;
     }
 
-    private static string ReadAliasStatus(JObject flag) => ReadString(flag, StatusField) ?? "pending";
+    private static string ReadAliasStatus(JObject flag) =>
+        ReadString(flag, StatusField) ?? "pending";
 
     private static string? ReadString(JObject? document, string property) =>
-        document?[property]?.Type == JTokenType.String
-            ? document[property]!.Value<string>()
-            : null;
+        document?[property]?.Type == JTokenType.String ? document[property]!.Value<string>() : null;
 }

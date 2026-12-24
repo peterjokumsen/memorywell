@@ -20,10 +20,7 @@ public static class InviteToken
     {
         Span<byte> bytes = stackalloc byte[32];
         RandomNumberGenerator.Fill(bytes);
-        return Convert.ToBase64String(bytes)
-            .TrimEnd('=')
-            .Replace('+', '-')
-            .Replace('/', '_');
+        return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
     public static string? Normalize(string? value)
@@ -38,7 +35,8 @@ public static class InviteToken
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         var normalized = token.Trim();
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))
+        return Convert
+            .ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))
             .ToLowerInvariant();
     }
 
@@ -66,34 +64,43 @@ public static class InviteToken
         string? raw,
         DateTimeOffset now,
         out DateTimeOffset expiresAt,
-        out string normalized)
+        out string normalized
+    )
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
-            var defaultDate = DateOnly.FromDateTime(now.UtcDateTime.Date.AddDays(DefaultExpiryDays));
+            var defaultDate = DateOnly.FromDateTime(
+                now.UtcDateTime.Date.AddDays(DefaultExpiryDays)
+            );
             normalized = defaultDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             expiresAt = EndOfUtcDay(defaultDate);
             return true;
         }
 
         var trimmed = raw.Trim();
-        if (DateOnly.TryParseExact(
+        if (
+            DateOnly.TryParseExact(
                 trimmed,
                 "yyyy-MM-dd",
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.None,
-                out var date))
+                out var date
+            )
+        )
         {
             normalized = trimmed;
             expiresAt = EndOfUtcDay(date);
             return true;
         }
 
-        if (DateTimeOffset.TryParse(
+        if (
+            DateTimeOffset.TryParse(
                 trimmed,
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                out var timestamp))
+                out var timestamp
+            )
+        )
         {
             normalized = trimmed;
             expiresAt = timestamp;

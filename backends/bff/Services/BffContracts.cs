@@ -4,7 +4,8 @@ public sealed record EntityDefinition(
     string Name,
     string PartitionKeyField,
     IReadOnlyList<string> RequiredFields,
-    IReadOnlyDictionary<string, object?> Defaults);
+    IReadOnlyDictionary<string, object?> Defaults
+);
 
 public static class BffEntities
 {
@@ -13,14 +14,29 @@ public static class BffEntities
     public static readonly IReadOnlyList<EntityDefinition> All =
     [
         new("households", "id", ["name"], new Dictionary<string, object?>()),
-        new("chronicles", HouseholdIdField, ["name", HouseholdIdField], new Dictionary<string, object?>()),
-        new("contributors", HouseholdIdField, ["name", HouseholdIdField], new Dictionary<string, object?>()),
+        new(
+            "chronicles",
+            HouseholdIdField,
+            ["name", HouseholdIdField],
+            new Dictionary<string, object?>()
+        ),
+        new(
+            "contributors",
+            HouseholdIdField,
+            ["name", HouseholdIdField],
+            new Dictionary<string, object?>()
+        ),
         new("invites", HouseholdIdField, [HouseholdIdField], new Dictionary<string, object?>()),
         new("prompts", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
         new("memories", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
         new("transcripts", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
         new("flags", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
-        new("aliasHistory", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
+        new(
+            "aliasHistory",
+            ChronicleIdField,
+            [ChronicleIdField],
+            new Dictionary<string, object?>()
+        ),
         new("digests", ChronicleIdField, [ChronicleIdField], new Dictionary<string, object?>()),
     ];
 
@@ -33,11 +49,10 @@ public sealed record BffResult(
     int StatusCode,
     string Body = "",
     string ContentType = "text/plain",
-    int? RetryAfterSeconds = null)
+    int? RetryAfterSeconds = null
+)
 {
-    public static BffResult Json(int status, string body) =>
-        new(status, body, "application/json");
+    public static BffResult Json(int status, string body) => new(status, body, "application/json");
 
-    public static BffResult Text(int status, string body = "") =>
-        new(status, body, "text/plain");
+    public static BffResult Text(int status, string body = "") => new(status, body, "text/plain");
 }

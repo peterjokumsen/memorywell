@@ -21,13 +21,15 @@ public sealed record MemoryWriteRequest(
     string? ParentMemoryId = null,
     int TurnCount = 0,
     string? ConversationId = null,
-    bool IsPrivate = false);
+    bool IsPrivate = false
+);
 
 public interface IMemoryWriter
 {
     Task<MemoryDocument> ProcessAsync(
         MemoryWriteRequest request,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }
 
 /// <summary>
@@ -40,18 +42,24 @@ public sealed class MemoryProcessingService(
     IChatCompletionClient chatClient,
     IEmbeddingClient embeddingClient,
     GuardianProcessingService? guardian = null,
-    IEventPublisher? events = null) : IMemoryWriter
+    IEventPublisher? events = null
+) : IMemoryWriter
 {
     public async Task<MemoryDocument> ProcessAsync(
         MemoryWriteRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         ArgumentNullException.ThrowIfNull(request);
         IReadOnlyDictionary<string, object?> extracted;
         try
         {
             using var scope = AiCallContext.Begin(request.HouseholdId, "curator");
-            extracted = await Curator.ExtractMetadataAsync(request.Text, chatClient, cancellationToken);
+            extracted = await Curator.ExtractMetadataAsync(
+                request.Text,
+                chatClient,
+                cancellationToken
+            );
         }
         catch (AiQuotaExceededException)
         {
@@ -63,15 +71,19 @@ public sealed class MemoryProcessingService(
             request.ContributorId,
             request.Text,
             request.Alias,
-            extracted);
+            extracted
+        );
         List<float>? embedding = null;
         try
         {
             using var scope = AiCallContext.Begin(request.HouseholdId, "embedding");
-            embedding = (await Curator.GenerateEmbeddingAsync(
-                request.Text,
-                embeddingClient,
-                cancellationToken)).ToList();
+            embedding = (
+                await Curator.GenerateEmbeddingAsync(
+                    request.Text,
+                    embeddingClient,
+                    cancellationToken
+                )
+            ).ToList();
         }
         catch (AiQuotaExceededException)
         {
@@ -83,8 +95,12 @@ public sealed class MemoryProcessingService(
 
         var memory = new MemoryDocument
         {
-            Id = request.Id ?? Uuid5.Create(
-                $"memory|{request.ChronicleId}|{request.ContributorId}|{request.Alias}|{request.Text}").ToString(),
+            Id = request.Id
+                ?? Uuid5
+                    .Create(
+                        $"memory|{request.ChronicleId}|{request.ContributorId}|{request.Alias}|{request.Text}"
+                    )
+                    .ToString(),
             HouseholdId = request.HouseholdId,
             ChronicleId = request.ChronicleId,
             ContributorId = request.ContributorId,
@@ -127,8 +143,10 @@ public sealed class MemoryProcessingService(
                         ["topic"] = saved.Topic,
                         ["created_at"] = saved.CreatedAt,
                     },
-                    Id: Uuid5.Create($"memory.recorded|{saved.Id}").ToString()),
-                cancellationToken);
+                    Id: Uuid5.Create($"memory.recorded|{saved.Id}").ToString()
+                ),
+                cancellationToken
+            );
         }
 
         if (guardian is not null)

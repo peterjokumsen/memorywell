@@ -11,8 +11,10 @@ public static class PostgresConnectionString
     /// </summary>
     public static string Normalize(string connectionString)
     {
-        if (!connectionString.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
-            && !connectionString.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+        if (
+            !connectionString.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
+            && !connectionString.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase)
+        )
         {
             return connectionString;
         }
@@ -36,7 +38,10 @@ public static class PostgresConnectionString
         foreach (var pair in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = pair.Split('=', 2);
-            if (!parts[0].Equals("sslmode", StringComparison.OrdinalIgnoreCase) || parts.Length != 2)
+            if (
+                !parts[0].Equals("sslmode", StringComparison.OrdinalIgnoreCase)
+                || parts.Length != 2
+            )
                 continue;
             return Uri.UnescapeDataString(parts[1]).ToLowerInvariant() switch
             {

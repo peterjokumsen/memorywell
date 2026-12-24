@@ -395,6 +395,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("Check bicep formatting", ci_text)
         self.assertNotIn("BICEP_BUILD_OUTCOME", ci_text)
         self.assertNotIn("BICEP_FORMAT_OUTCOME", ci_text)
+        self.assertNotIn("id: format-dotnet", ci_text)
+        self.assertNotIn("FORMAT_DOTNET_OUTCOME", ci_text)
+        self.assertNotIn("dotnet format MemoryWell.slnx", ci_text)
         self.assertIn("./tools/shims/ci nx-stop-workers", ci_text)
         self.assertIn("args=(pnpm exec nx)", action_text)
         self.assertIn("affected -t", action_text)
@@ -979,6 +982,7 @@ class WorkflowContractTests(unittest.TestCase):
             "install-pre-commit: 'true'",
             "bicep: ${{ needs.preflight.outputs.has_bicep_tasks != 'false' }}",
             "restore-dotnet: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
+            "restore-dotnet-tools: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
             "install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}",
         ]:
             self.assertIn(expected, validate)
@@ -1282,7 +1286,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("HEAD", verify)
         self.assertNotIn("INCREMENTAL_BASE", verify)
         format_nx = validate.split("id: format-nx", 1)[1].split(
-            "id: format-dotnet", 1
+            "id: format-go", 1
         )[0]
         self.assertIn("INCREMENTAL_MODE", format_nx)
         self.assertIn("INCREMENTAL_BASE", format_nx)

@@ -2,16 +2,21 @@ namespace MemoryWell.Core.Persistence;
 
 public interface IMemoryStore
 {
-    Task<MemoryDocument> UpsertAsync(MemoryDocument memory, CancellationToken cancellationToken = default);
+    Task<MemoryDocument> UpsertAsync(
+        MemoryDocument memory,
+        CancellationToken cancellationToken = default
+    );
 
     Task<MemoryDocument?> GetAsync(
         string id,
         string? chronicleId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 
     Task<IReadOnlyList<MemoryDocument>> ListAsync(
         string chronicleId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }
 
 public interface IMemoryMirror
@@ -27,21 +32,27 @@ public interface IVectorMemoryStore
         string? householdId,
         IReadOnlyList<float> embedding,
         int topK = 5,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }
 
 public interface IMemoryRepository
 {
-    Task<MemoryDocument> SaveAsync(MemoryDocument memory, CancellationToken cancellationToken = default);
+    Task<MemoryDocument> SaveAsync(
+        MemoryDocument memory,
+        CancellationToken cancellationToken = default
+    );
 
     Task<MemoryDocument?> GetAsync(
         string id,
         string? chronicleId = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 
     Task<IReadOnlyList<MemoryDocument>> ListAsync(
         string chronicleId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default
+    );
 }
 
 /// <summary>
@@ -55,7 +66,8 @@ public sealed class InMemoryMemoryStore : IMemoryStore
 
     public Task<MemoryDocument> UpsertAsync(
         MemoryDocument memory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         lock (_gate)
         {
@@ -67,7 +79,8 @@ public sealed class InMemoryMemoryStore : IMemoryStore
     public Task<MemoryDocument?> GetAsync(
         string id,
         string? chronicleId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         lock (_gate)
         {
@@ -81,12 +94,13 @@ public sealed class InMemoryMemoryStore : IMemoryStore
 
     public Task<IReadOnlyList<MemoryDocument>> ListAsync(
         string chronicleId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         lock (_gate)
         {
-            var result = _items.Values
-                .Where(memory => memory.ChronicleId == chronicleId && !memory.IsDeleted)
+            var result = _items
+                .Values.Where(memory => memory.ChronicleId == chronicleId && !memory.IsDeleted)
                 .Select(Clone)
                 .ToArray();
             return Task.FromResult<IReadOnlyList<MemoryDocument>>(result);
@@ -140,9 +154,7 @@ public sealed class InMemoryMemoryMirror : IMemoryMirror
         }
     }
 
-    public Task UpsertAsync(
-        MemoryDocument memory,
-        CancellationToken cancellationToken = default)
+    public Task UpsertAsync(MemoryDocument memory, CancellationToken cancellationToken = default)
     {
         lock (_gate)
         {
@@ -163,7 +175,8 @@ public sealed class MemoryRepository : IMemoryRepository
         IMemoryStore store,
         IMemoryMirror mirror,
         int attempts = 3,
-        TimeSpan? retryDelay = null)
+        TimeSpan? retryDelay = null
+    )
     {
         _store = store;
         _mirror = mirror;
@@ -173,7 +186,8 @@ public sealed class MemoryRepository : IMemoryRepository
 
     public async Task<MemoryDocument> SaveAsync(
         MemoryDocument memory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         Exception? lastError = null;
         for (var attempt = 1; attempt <= _attempts; attempt++)
@@ -184,7 +198,8 @@ public sealed class MemoryRepository : IMemoryRepository
                 await _mirror.UpsertAsync(saved, cancellationToken);
                 return saved;
             }
-            catch (Exception exception) when (exception is not OperationCanceledException && attempt < _attempts)
+            catch (Exception exception)
+                when (exception is not OperationCanceledException && attempt < _attempts)
             {
                 lastError = exception;
                 await Task.Delay(_retryDelay, cancellationToken);
@@ -197,11 +212,11 @@ public sealed class MemoryRepository : IMemoryRepository
     public Task<MemoryDocument?> GetAsync(
         string id,
         string? chronicleId = null,
-        CancellationToken cancellationToken = default) =>
-        _store.GetAsync(id, chronicleId, cancellationToken);
+        CancellationToken cancellationToken = default
+    ) => _store.GetAsync(id, chronicleId, cancellationToken);
 
     public Task<IReadOnlyList<MemoryDocument>> ListAsync(
         string chronicleId,
-        CancellationToken cancellationToken = default) =>
-        _store.ListAsync(chronicleId, cancellationToken);
+        CancellationToken cancellationToken = default
+    ) => _store.ListAsync(chronicleId, cancellationToken);
 }

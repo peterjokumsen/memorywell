@@ -8,7 +8,8 @@ namespace MemoryWell.Core.Persistence;
 public sealed class MemoryWriterHandler(
     IMemoryRepository repository,
     IEmbeddingClient embeddingClient,
-    ILogger<MemoryWriterHandler>? logger = null)
+    ILogger<MemoryWriterHandler>? logger = null
+)
 {
     public async Task HandleAsync(string body, CancellationToken cancellationToken = default)
     {
@@ -18,7 +19,8 @@ public sealed class MemoryWriterHandler(
             payload.RootElement,
             "Memory writer",
             logger,
-            cancellationToken);
+            cancellationToken
+        );
         if (memory is null)
             return;
 
@@ -26,7 +28,11 @@ public sealed class MemoryWriterHandler(
             return;
 
         using var scope = AiCallContext.Begin(memory.HouseholdId, "embedding");
-        var embedding = await Curator.GenerateEmbeddingAsync(memory.Content, embeddingClient, cancellationToken);
+        var embedding = await Curator.GenerateEmbeddingAsync(
+            memory.Content,
+            embeddingClient,
+            cancellationToken
+        );
         memory.Embedding = embedding.ToList();
         memory.UpdatedAt = DateTimeOffset.UtcNow;
         await repository.SaveAsync(memory, cancellationToken);
@@ -35,7 +41,8 @@ public sealed class MemoryWriterHandler(
 
 public sealed class OwnerReviewMessageHandler(
     IDocumentStore documents,
-    ILogger<OwnerReviewMessageHandler>? logger = null)
+    ILogger<OwnerReviewMessageHandler>? logger = null
+)
 {
     public async Task HandleAsync(string body, CancellationToken cancellationToken = default)
     {
@@ -53,7 +60,8 @@ public sealed class OwnerReviewMessageHandler(
 public sealed class AliasRequestedMessageHandler(
     IMemoryRepository repository,
     GuardianProcessingService guardian,
-    ILogger<AliasRequestedMessageHandler>? logger = null)
+    ILogger<AliasRequestedMessageHandler>? logger = null
+)
 {
     public async Task HandleAsync(string body, CancellationToken cancellationToken = default)
     {
@@ -64,19 +72,27 @@ public sealed class AliasRequestedMessageHandler(
             root,
             "Alias requested",
             logger,
-            cancellationToken);
+            cancellationToken
+        );
         if (memory is null)
             return;
 
         var requestedAlias = MessagePayload.ReadString(root, "requested_alias")
             ?? MessagePayload.ReadString(root, "requestedAlias");
-        if (memory.ChangeFeedProcessed
+        if (
+            memory.ChangeFeedProcessed
             && !string.IsNullOrWhiteSpace(memory.GuardianStatus)
-            && (string.IsNullOrWhiteSpace(requestedAlias)
-                || string.Equals(memory.RequestedAlias, requestedAlias, StringComparison.Ordinal)))
+            && (
+                string.IsNullOrWhiteSpace(requestedAlias)
+                || string.Equals(memory.RequestedAlias, requestedAlias, StringComparison.Ordinal)
+            )
+        )
         {
             if (logger?.IsEnabled(LogLevel.Information) == true)
-                logger.LogInformation("Alias requested message skipped for already processed memory {MemoryId}", memory.Id);
+                logger.LogInformation(
+                    "Alias requested message skipped for already processed memory {MemoryId}",
+                    memory.Id
+                );
             return;
         }
 
@@ -92,7 +108,8 @@ public sealed class AliasRequestedMessageHandler(
 
 public sealed class AliasUpdatedMessageHandler(
     IDocumentStore documents,
-    ILogger<AliasUpdatedMessageHandler>? logger = null)
+    ILogger<AliasUpdatedMessageHandler>? logger = null
+)
 {
     public async Task HandleAsync(string body, CancellationToken cancellationToken = default)
     {
@@ -104,18 +121,27 @@ public sealed class AliasUpdatedMessageHandler(
             ?? MessagePayload.ReadString(root, "chronicleId");
         var displayAlias = MessagePayload.ReadString(root, "display_alias")
             ?? MessagePayload.ReadString(root, "displayAlias");
-        if (string.IsNullOrWhiteSpace(contributorId)
+        if (
+            string.IsNullOrWhiteSpace(contributorId)
             || string.IsNullOrWhiteSpace(chronicleId)
-            || string.IsNullOrWhiteSpace(displayAlias))
+            || string.IsNullOrWhiteSpace(displayAlias)
+        )
         {
-            throw new InvalidOperationException("Alias updated message is missing contributor_id, chronicle_id, or display_alias.");
+            throw new InvalidOperationException(
+                "Alias updated message is missing contributor_id, chronicle_id, or display_alias."
+            );
         }
 
         var householdId = MessagePayload.ReadString(root, "household_id")
             ?? MessagePayload.ReadString(root, "householdId");
         var previousAlias = MessagePayload.ReadString(root, "previous_alias")
             ?? MessagePayload.ReadString(root, "previousAlias");
-        var contributor = await documents.GetAsync("contributors", contributorId, householdId, cancellationToken);
+        var contributor = await documents.GetAsync(
+            "contributors",
+            contributorId,
+            householdId,
+            cancellationToken
+        );
         if (contributor is not null)
         {
             var aliases = contributor["displayAlias"] as JObject ?? new JObject();
@@ -124,9 +150,15 @@ public sealed class AliasUpdatedMessageHandler(
             await documents.UpsertAsync("contributors", contributor, cancellationToken);
         }
 
-        var historyId = Uuid5.Create(
-            $"alias-history|{contributorId}|{chronicleId}|{displayAlias}").ToString();
-        var existing = await documents.GetAsync("aliasHistory", historyId, chronicleId, cancellationToken);
+        var historyId = Uuid5
+            .Create($"alias-history|{contributorId}|{chronicleId}|{displayAlias}")
+            .ToString();
+        var existing = await documents.GetAsync(
+            "aliasHistory",
+            historyId,
+            chronicleId,
+            cancellationToken
+        );
         if (existing is null)
         {
             await documents.UpsertAsync(
@@ -142,11 +174,15 @@ public sealed class AliasUpdatedMessageHandler(
                     ["sourceFlagId"] = null,
                     ["changedAt"] = DateTimeOffset.UtcNow.ToString("O"),
                 },
-                cancellationToken);
+                cancellationToken
+            );
         }
 
         if (logger?.IsEnabled(LogLevel.Information) == true)
-            logger.LogInformation("Alias update processed for contributor {ContributorId}", contributorId);
+            logger.LogInformation(
+                "Alias update processed for contributor {ContributorId}",
+                contributorId
+            );
     }
 }
 
@@ -157,7 +193,8 @@ internal static class MemoryMessageLoader
         JsonElement root,
         string messageName,
         ILogger? logger,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var memoryId = MessagePayload.ReadString(root, "memory_id")
             ?? MessagePayload.ReadString(root, "memoryId");
@@ -168,7 +205,11 @@ internal static class MemoryMessageLoader
 
         var memory = await repository.GetAsync(memoryId, chronicleId, cancellationToken);
         if (memory is null && logger?.IsEnabled(LogLevel.Warning) == true)
-            logger.LogWarning("{MessageName} message references unknown memory {MemoryId}", messageName, memoryId);
+            logger.LogWarning(
+                "{MessageName} message references unknown memory {MemoryId}",
+                messageName,
+                memoryId
+            );
         return memory;
     }
 }

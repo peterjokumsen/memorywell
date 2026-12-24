@@ -1,7 +1,7 @@
 using System.Net;
 using System.Security.Claims;
-using MemoryWell.Core.Security;
 using MemoryWell.Bff.Services;
+using MemoryWell.Core.Security;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 
@@ -29,17 +29,30 @@ public sealed class BffCorsPolicyTests
             {
                 ["Origin"] = "https://family.example",
                 ["Access-Control-Request-Headers"] = "content-type, authorization",
-            });
+            }
+        );
         var response = new FakeResponse(request.FunctionContext);
 
         var allowed = policy.Apply(request, response);
 
         Assert.True(allowed);
-        Assert.Equal("https://family.example", response.Headers.GetValues("Access-Control-Allow-Origin").Single());
-        Assert.Equal("true", response.Headers.GetValues("Access-Control-Allow-Credentials").Single());
+        Assert.Equal(
+            "https://family.example",
+            response.Headers.GetValues("Access-Control-Allow-Origin").Single()
+        );
+        Assert.Equal(
+            "true",
+            response.Headers.GetValues("Access-Control-Allow-Credentials").Single()
+        );
         Assert.Equal("Origin", response.Headers.GetValues("Vary").Single());
-        Assert.Equal("GET, POST, PUT, PATCH, DELETE, OPTIONS", response.Headers.GetValues("Access-Control-Allow-Methods").Single());
-        Assert.Equal("content-type, authorization", response.Headers.GetValues("Access-Control-Allow-Headers").Single());
+        Assert.Equal(
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+            response.Headers.GetValues("Access-Control-Allow-Methods").Single()
+        );
+        Assert.Equal(
+            "content-type, authorization",
+            response.Headers.GetValues("Access-Control-Allow-Headers").Single()
+        );
     }
 
     [Fact]
@@ -48,7 +61,8 @@ public sealed class BffCorsPolicyTests
         var policy = new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example"));
         var request = new FakeRequest(
             "GET",
-            new Dictionary<string, string> { ["Origin"] = "https://evil.example" });
+            new Dictionary<string, string> { ["Origin"] = "https://evil.example" }
+        );
         var response = new FakeResponse(request.FunctionContext);
 
         var allowed = policy.Apply(request, response);
@@ -64,11 +78,15 @@ public sealed class BffCorsPolicyTests
         var policy = new BffCorsPolicy(CorsPolicySettings.FromValue("https://family.example"));
         var request = new FakeRequest(
             "OPTIONS",
-            new Dictionary<string, string> { ["Origin"] = "https://family.example" });
+            new Dictionary<string, string> { ["Origin"] = "https://family.example" }
+        );
         var response = new FakeResponse(request.FunctionContext);
 
         Assert.True(policy.Apply(request, response));
-        Assert.Equal("Content-Type, Authorization", response.Headers.GetValues("Access-Control-Allow-Headers").Single());
+        Assert.Equal(
+            "Content-Type, Authorization",
+            response.Headers.GetValues("Access-Control-Allow-Headers").Single()
+        );
     }
 
     private sealed class FakeFunctionContext : FunctionContext
@@ -80,20 +98,17 @@ public sealed class BffCorsPolicyTests
         public override RetryContext RetryContext => null!;
         public override IServiceProvider InstanceServices { get; set; } = null!;
         public override FunctionDefinition FunctionDefinition => null!;
-        public override IDictionary<object, object> Items { get; set; } = new Dictionary<object, object>();
+        public override IDictionary<object, object> Items { get; set; } =
+            new Dictionary<object, object>();
         public override IInvocationFeatures Features => null!;
         public override CancellationToken CancellationToken => CancellationToken.None;
     }
 
     private sealed class FakeCookies : HttpCookies
     {
-        public override void Append(string name, string value)
-        {
-        }
+        public override void Append(string name, string value) { }
 
-        public override void Append(IHttpCookie cookie)
-        {
-        }
+        public override void Append(IHttpCookie cookie) { }
 
         public override IHttpCookie CreateNew() => null!;
     }
@@ -116,15 +131,14 @@ public sealed class BffCorsPolicyTests
         public override Uri Url => new("https://example.test/api/households");
         public override IEnumerable<ClaimsIdentity> Identities => [];
         public override string Method { get; }
+
         public override HttpResponseData CreateResponse() => new FakeResponse(FunctionContext);
     }
 
     private sealed class FakeResponse : HttpResponseData
     {
         public FakeResponse(FunctionContext functionContext)
-            : base(functionContext)
-        {
-        }
+            : base(functionContext) { }
 
         public override HttpStatusCode StatusCode { get; set; }
         public override HttpHeadersCollection Headers { get; set; } = new();

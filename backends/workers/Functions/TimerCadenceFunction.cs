@@ -6,12 +6,14 @@ namespace MemoryWell.Workers.Functions;
 
 public sealed class TimerCadenceFunction(
     CadenceEventService cadenceEvents,
-    ILogger<TimerCadenceFunction> logger)
+    ILogger<TimerCadenceFunction> logger
+)
 {
     [Function("timer_cadence")]
     public async Task Run(
         [TimerTrigger("0 0 8 * * *", RunOnStartup = false)] TimerInfo timer,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var emitted = await cadenceEvents.EmitDueAsync(null, cancellationToken);
         if (logger.IsEnabled(LogLevel.Information))
@@ -19,7 +21,8 @@ public sealed class TimerCadenceFunction(
             logger.LogInformation(
                 "cadence sweep tick: past_due={PastDue} emitted={Emitted}",
                 timer.IsPastDue,
-                emitted.Count);
+                emitted.Count
+            );
         }
     }
 }

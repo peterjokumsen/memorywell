@@ -20,7 +20,8 @@ public sealed class CadenceEventServiceTests
                 ["householdId"] = "h1",
                 ["displayAlias"] = new JObject { ["c1"] = "Nana" },
                 ["promptCadence"] = new JObject { ["c1"] = "weekly", ["c2"] = "none" },
-            });
+            }
+        );
         await documents.UpsertAsync(
             "contributors",
             new JObject
@@ -29,7 +30,8 @@ public sealed class CadenceEventServiceTests
                 ["householdId"] = "h1",
                 ["displayAlias"] = new JObject { ["c1"] = "Grandpa" },
                 ["promptCadence"] = new JObject { ["c1"] = "weekly" },
-            });
+            }
+        );
         await documents.UpsertAsync(
             "prompts",
             new JObject
@@ -38,7 +40,8 @@ public sealed class CadenceEventServiceTests
                 ["chronicleId"] = "c1",
                 ["contributorId"] = "contrib-recent",
                 ["createdAt"] = now.AddDays(-2).ToString("O"),
-            });
+            }
+        );
 
         var service = new CadenceEventService(documents, events);
         var emitted = await service.EmitDueAsync(now);
@@ -67,7 +70,8 @@ public sealed class CadenceEventServiceTests
                 ["id"] = "contrib-1",
                 ["householdId"] = "h1",
                 ["promptCadence"] = new JObject { ["c1"] = "special-occasions" },
-            });
+            }
+        );
 
         var emitted = await new CadenceEventService(documents, events).EmitDueAsync();
 

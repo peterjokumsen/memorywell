@@ -34,6 +34,17 @@
         "results-directory": "../../../coverage/backends/core/tests"
       },
       "inputs": ["default", "dotnetShared"]
+    },
+    "format:check": {
+      "executor": "@memorywell/api-plugin:format",
+      "cache": true,
+      "inputs": ["default", "!{projectRoot}/tests/**", "dotnetShared", "dotnetFormatting"],
+      "options": { "check": true }
+    },
+    "format": {
+      "executor": "@memorywell/api-plugin:format",
+      "cache": false,
+      "inputs": ["default", "!{projectRoot}/tests/**", "dotnetShared", "dotnetFormatting"]
     }
   }
 }

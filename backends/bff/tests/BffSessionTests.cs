@@ -5,13 +5,17 @@ namespace MemoryWell.Bff.Tests;
 
 public sealed class BffSessionTests
 {
-    private static BffSessionService Session(BffAuthorizationService? authorization = null, IBffCosmosStore? store = null)
+    private static BffSessionService Session(
+        BffAuthorizationService? authorization = null,
+        IBffCosmosStore? store = null
+    )
     {
         var cosmos = store ?? new InMemoryBffCosmosStore();
         return new BffSessionService(
             authorization ?? new BffAuthorizationService(cosmos),
             new BffInstanceOwnerService(cosmos),
-            cosmos);
+            cosmos
+        );
     }
 
     private static JObject Json(BffResult result) => JObject.Parse(result.Body);
@@ -20,9 +24,8 @@ public sealed class BffSessionTests
     public async Task FreshAuthenticatedIdentityWithoutBootstrapIsUnassigned()
     {
         var store = new InMemoryBffCosmosStore();
-        var response = await Session(store: store).GetAsync(
-            BffTestHelpers.Principal("new-user"),
-            CancellationToken.None);
+        var response = await Session(store: store)
+            .GetAsync(BffTestHelpers.Principal("new-user"), CancellationToken.None);
 
         Assert.Equal(200, response.StatusCode);
         var body = Json(response);
@@ -40,13 +43,16 @@ public sealed class BffSessionTests
 
         var owner = await service.GetAsync(
             BffTestHelpers.Principal("owner-1"),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var providerMismatch = await service.GetAsync(
             BffTestHelpers.Principal("owner-1", "Nana", "github"),
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var userMismatch = await service.GetAsync(
             BffTestHelpers.Principal("owner-2"),
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal("setup_required", Json(owner)["status"]?.Value<string>());
         Assert.True(Json(owner)["canInitializeHousehold"]?.Value<bool>());
@@ -69,14 +75,20 @@ public sealed class BffSessionTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["name"] = "Family" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(201, created.StatusCode);
         var household = Json(created);
         var householdId = household["id"]?.Value<string>();
         Assert.False(string.IsNullOrWhiteSpace(householdId));
 
-        var ownerRecord = await store.FindAsync("instance", "owner", "owner", CancellationToken.None);
+        var ownerRecord = await store.FindAsync(
+            "instance",
+            "owner",
+            "owner",
+            CancellationToken.None
+        );
         Assert.Equal("claimed", ownerRecord!["status"]?.Value<string>());
         Assert.Equal(householdId, ownerRecord["householdId"]?.Value<string>());
         Assert.False(string.IsNullOrWhiteSpace(ownerRecord["contributorId"]?.Value<string>()));
@@ -94,19 +106,33 @@ public sealed class BffSessionTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["name"] = "Second" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         var other = await crud.CollectionAsync(
             BffTestHelpers.Principal("other-user"),
             "households",
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["name"] = "Other" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(409, second.StatusCode);
         Assert.Equal(403, other.StatusCode);
-        Assert.Single(await store.ListAsync("households", new Dictionary<string, string>(), CancellationToken.None));
-        Assert.Single(await store.ListAsync("contributors", new Dictionary<string, string>(), CancellationToken.None));
+        Assert.Single(
+            await store.ListAsync(
+                "households",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
+        Assert.Single(
+            await store.ListAsync(
+                "contributors",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
     }
 
     [Fact]
@@ -122,12 +148,30 @@ public sealed class BffSessionTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["name"] = "Taken" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(403, result.StatusCode);
-        Assert.Empty(await store.ListAsync("households", new Dictionary<string, string>(), CancellationToken.None));
-        Assert.Empty(await store.ListAsync("contributors", new Dictionary<string, string>(), CancellationToken.None));
-        var ownerRecord = await store.FindAsync("instance", "owner", "owner", CancellationToken.None);
+        Assert.Empty(
+            await store.ListAsync(
+                "households",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
+        Assert.Empty(
+            await store.ListAsync(
+                "contributors",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
+        var ownerRecord = await store.FindAsync(
+            "instance",
+            "owner",
+            "owner",
+            CancellationToken.None
+        );
         Assert.Equal("pending", ownerRecord!["status"]?.Value<string>());
     }
 
@@ -138,7 +182,8 @@ public sealed class BffSessionTests
         await store.UpsertAsync(
             "households",
             new JObject { ["id"] = "existing-house", ["name"] = "Existing" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
         await BffTestHelpers.SeedMembershipAsync(store, "existing-house", "owner-1", "Owner");
         await BffTestHelpers.SeedBootstrapOwnerAsync(store, "owner-1");
         var crud = new BffCrudService(store);
@@ -149,16 +194,32 @@ public sealed class BffSessionTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["name"] = "Replacement" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(409, result.StatusCode);
-        var households = await store.ListAsync("households", new Dictionary<string, string>(), CancellationToken.None);
+        var households = await store.ListAsync(
+            "households",
+            new Dictionary<string, string>(),
+            CancellationToken.None
+        );
         var existing = Assert.Single(households);
         Assert.Equal("existing-house", existing["id"]?.Value<string>());
         Assert.Equal("Existing", existing["name"]?.Value<string>());
-        var ownerRecord = await store.FindAsync("instance", "owner", "owner", CancellationToken.None);
+        var ownerRecord = await store.FindAsync(
+            "instance",
+            "owner",
+            "owner",
+            CancellationToken.None
+        );
         Assert.Equal("pending", ownerRecord!["status"]?.Value<string>());
-        Assert.Single(await store.ListAsync("contributors", new Dictionary<string, string>(), CancellationToken.None));
+        Assert.Single(
+            await store.ListAsync(
+                "contributors",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
     }
 
     [Fact]
@@ -175,19 +236,34 @@ public sealed class BffSessionTests
                 "POST",
                 new Dictionary<string, string>(),
                 new JObject { ["name"] = "First" },
-                CancellationToken.None),
+                CancellationToken.None
+            ),
             new BffCrudService(store).CollectionAsync(
                 owner,
                 "households",
                 "POST",
                 new Dictionary<string, string>(),
                 new JObject { ["name"] = "Second" },
-                CancellationToken.None));
+                CancellationToken.None
+            )
+        );
 
         Assert.Single(results, result => result.StatusCode == 201);
         Assert.Single(results, result => result.StatusCode == 409);
-        Assert.Single(await store.ListAsync("households", new Dictionary<string, string>(), CancellationToken.None));
-        Assert.Single(await store.ListAsync("contributors", new Dictionary<string, string>(), CancellationToken.None));
+        Assert.Single(
+            await store.ListAsync(
+                "households",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
+        Assert.Single(
+            await store.ListAsync(
+                "contributors",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
     }
 
     [Fact]
@@ -202,12 +278,30 @@ public sealed class BffSessionTests
             "POST",
             new Dictionary<string, string>(),
             new JObject { ["name"] = "Family" },
-            CancellationToken.None);
+            CancellationToken.None
+        );
 
         Assert.Equal(500, result.StatusCode);
-        Assert.Empty(await inner.ListAsync("households", new Dictionary<string, string>(), CancellationToken.None));
-        Assert.Empty(await inner.ListAsync("contributors", new Dictionary<string, string>(), CancellationToken.None));
-        var ownerRecord = await inner.FindAsync("instance", "owner", "owner", CancellationToken.None);
+        Assert.Empty(
+            await inner.ListAsync(
+                "households",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
+        Assert.Empty(
+            await inner.ListAsync(
+                "contributors",
+                new Dictionary<string, string>(),
+                CancellationToken.None
+            )
+        );
+        var ownerRecord = await inner.FindAsync(
+            "instance",
+            "owner",
+            "owner",
+            CancellationToken.None
+        );
         Assert.Equal("pending", ownerRecord!["status"]?.Value<string>());
     }
 
@@ -217,11 +311,18 @@ public sealed class BffSessionTests
         var store = new InMemoryBffCosmosStore();
         await BffTestHelpers.SeedMembershipAsync(store, "h1", "user-1", "Observer", "one");
         await BffTestHelpers.SeedMembershipAsync(store, "h1", "user-1", "Owner", "two");
-        await BffTestHelpers.SeedMembershipAsync(store, "h2", "user-1", "Full Contributor", "three");
+        await BffTestHelpers.SeedMembershipAsync(
+            store,
+            "h2",
+            "user-1",
+            "Full Contributor",
+            "three"
+        );
 
-        var body = Json(await Session(store: store).GetAsync(
-            BffTestHelpers.Principal("user-1"),
-            CancellationToken.None));
+        var body = Json(
+            await Session(store: store)
+                .GetAsync(BffTestHelpers.Principal("user-1"), CancellationToken.None)
+        );
 
         var membership = Assert.Single((JArray)body["memberships"]!);
         Assert.Equal("h2", membership["householdId"]?.Value<string>());
@@ -238,30 +339,34 @@ public sealed class BffSessionTests
 
     private sealed class FailingStore(
         InMemoryBffCosmosStore inner,
-        bool failContributorUpsert = false) : IBffCosmosStore
+        bool failContributorUpsert = false
+    ) : IBffCosmosStore
     {
         public bool IsConfigured => inner.IsConfigured;
 
         public Task<IReadOnlyList<JObject>> ListAsync(
             string entity,
             IReadOnlyDictionary<string, string> filters,
-            CancellationToken cancellationToken) =>
-            inner.ListAsync(entity, filters, cancellationToken);
+            CancellationToken cancellationToken
+        ) => inner.ListAsync(entity, filters, cancellationToken);
 
         public Task<JObject?> FindAsync(
             string entity,
             string id,
             string? partitionKey,
-            CancellationToken cancellationToken) =>
-            inner.FindAsync(entity, id, partitionKey, cancellationToken);
+            CancellationToken cancellationToken
+        ) => inner.FindAsync(entity, id, partitionKey, cancellationToken);
 
         public Task UpsertAsync(
             string entity,
             JObject document,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken
+        )
         {
             if (failContributorUpsert && entity == "contributors")
-                return Task.FromException(new InvalidOperationException("contributor write failed"));
+                return Task.FromException(
+                    new InvalidOperationException("contributor write failed")
+                );
             return inner.UpsertAsync(entity, document, cancellationToken);
         }
 
@@ -269,21 +374,21 @@ public sealed class BffSessionTests
             string entity,
             string id,
             string? partitionKey,
-            CancellationToken cancellationToken) =>
-            inner.FindVersionedAsync(entity, id, partitionKey, cancellationToken);
+            CancellationToken cancellationToken
+        ) => inner.FindVersionedAsync(entity, id, partitionKey, cancellationToken);
 
         public Task<BffVersionedDocument?> ReplaceIfVersionAsync(
             string entity,
             JObject document,
             string expectedVersion,
-            CancellationToken cancellationToken) =>
-            inner.ReplaceIfVersionAsync(entity, document, expectedVersion, cancellationToken);
+            CancellationToken cancellationToken
+        ) => inner.ReplaceIfVersionAsync(entity, document, expectedVersion, cancellationToken);
 
         public Task DeleteAsync(
             string entity,
             string id,
             string? partitionKey,
-            CancellationToken cancellationToken) =>
-            inner.DeleteAsync(entity, id, partitionKey, cancellationToken);
+            CancellationToken cancellationToken
+        ) => inner.DeleteAsync(entity, id, partitionKey, cancellationToken);
     }
 }

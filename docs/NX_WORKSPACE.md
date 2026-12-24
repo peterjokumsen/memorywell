@@ -67,8 +67,42 @@ checked-in C# and .NET project/solution/shared XML (`*.cs`, `*.csx`, `*.csproj`,
 the official CSharpier extension for VS Code, Visual Studio, Rider and other
 LSP-capable editors; select CSharpier as the C# formatter and keep
 `dotnet tool restore` in your checkout setup so the editor uses the pinned
-1.4.3 tool. The Nx-managed project-scoped check/format commands are documented
-below once their targets are enabled.
+1.4.3 tool.
+
+All six `.NET` projects declare project-scoped Nx targets through
+`@memorywell/api-plugin:format`:
+
+- `format:check` runs `dotnet tool run csharpier -- check <project files>`,
+  never mutates files, performs no restore/build, and is cached.
+- `format` runs the same scoped invocation with `format`, writes files in
+  place, and is explicitly non-cacheable.
+
+The executor owns only the project's supported source/project files, excludes
+nested Nx project roots such as the test projects under `backends/*/tests`,
+skips generated/build/dependency directories, and invokes CSharpier from the
+workspace root so the local tool manifest and root config/ignore files apply.
+A dedicated `dotnet-workspace` project at `backends/workspace` owns the root
+`Directory.Build.props` and `MemoryWell.slnx` XML explicitly. Target inputs
+include `default`, `dotnetShared` (SDK pin, shared props/solution, editor
+config, native setup, API executor plugin) and the `dotnetFormatting` named
+input (`.config/dotnet-tools.json`, `.csharpierrc.json`, `.csharpierignore`
+and gitignore policy). Root-only formatter/tool/config changes therefore
+invalidate the relevant targets and do not select unrelated languages.
+
+Typical commands:
+
+```sh
+dotnet tool restore
+pnpm exec nx run backends-core:format:check
+pnpm exec nx run backends-core:format
+pnpm exec nx run dotnet-workspace:format:check
+pnpm exec nx run-many -t format:check -p "dotnet-workspace,backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests"
+```
+
+CI's unified Nx validation (`lint,build,format:check`) runs these project targets;
+there is no standalone `dotnet format` step or API-plugin format call. If the
+local tool is missing, run `dotnet tool restore` and retry; restore/build are
+never implicit in formatter tasks.
 
 ## Bicep project discovery (`@memorywell/nx-bicep`)
 

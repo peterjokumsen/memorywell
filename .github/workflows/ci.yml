@@ -321,6 +321,7 @@ jobs:
           install-node-deps: 'true'
           dotnet: 'true'
           restore-dotnet: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}
+          restore-dotnet-tools: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}
           go: 'true'
           python: 'true'
           install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}
@@ -337,8 +338,8 @@ jobs:
 
       # Fast, all-file hygiene hooks only. Heavy hooks (prettier,
       # bicep-format) are skipped here and run via the Nx formatting checks
-      # below (Bicep formatting is part of unified Nx validation via the
-      # inferred infra:format:check target).
+      # below/mandatory Nx validation (including .NET CSharpier and inferred
+      # infra:format:check targets).
       - name: Run fast pre-commit hooks
         id: pre-commit
         env:
@@ -360,26 +361,6 @@ jobs:
             pnpm exec nx format:check --base="$INCREMENTAL_BASE" --head="$HEAD"
           else
             pnpm exec nx format:check --all
-          fi
-
-      - name: Check .NET formatting
-        id: format-dotnet
-        env:
-          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
-          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
-          HEAD: ${{ needs.preflight.outputs.head }}
-        run: |
-          set -euo pipefail
-          if [[ "$INCREMENTAL_MODE" != "affected" ]]; then
-            dotnet format MemoryWell.slnx --verify-no-changes --no-restore
-          else
-            diff_out="$(git diff --name-only --diff-filter=d "$INCREMENTAL_BASE" "$HEAD" -- '*.cs' '*.csproj')"
-            if [ -z "$diff_out" ]; then
-              echo "No .NET files changed; skipping format check."
-            else
-              mapfile -t changed <<<"$diff_out"
-              dotnet format MemoryWell.slnx --verify-no-changes --no-restore --include "${changed[@]}"
-            fi
           fi
 
       - name: Check Go formatting
@@ -566,7 +547,6 @@ jobs:
           CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           PRE_COMMIT_OUTCOME: ${{ steps.pre-commit.outcome }}
           FORMAT_NX_OUTCOME: ${{ steps.format-nx.outcome }}
-          FORMAT_DOTNET_OUTCOME: ${{ steps.format-dotnet.outcome }}
           FORMAT_GO_OUTCOME: ${{ steps.format-go.outcome }}
           SHELL_OUTCOME: ${{ steps.shell-logging.outcome }}
           CONFORMANCE_OUTCOME: ${{ steps.conformance.outcome }}

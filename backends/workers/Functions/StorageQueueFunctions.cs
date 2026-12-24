@@ -9,7 +9,8 @@ namespace MemoryWell.Workers.Functions;
 public sealed class QueueCadenceFunction(
     CadencePromptService cadence,
     ConsumerEventLedger ledger,
-    ILogger<QueueCadenceFunction> logger)
+    ILogger<QueueCadenceFunction> logger
+)
 {
     public const string QueueName = "cadence";
     public const string ExpectedEventType = "checkin.due";
@@ -18,7 +19,8 @@ public sealed class QueueCadenceFunction(
     [Function("queue_cadence")]
     public Task Run(
         [QueueTrigger(QueueName, Connection = "AzureWebJobsStorage")] string message,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken
+    ) =>
         StorageQueueConsumer.ProcessAsync(
             message,
             ExpectedEventType,
@@ -26,12 +28,14 @@ public sealed class QueueCadenceFunction(
             ledger,
             logger,
             async (envelope, token) => await cadence.HandleAsync(envelope.Data, null, token),
-            cancellationToken);
+            cancellationToken
+        );
 }
 
 public sealed class QueueTranscriptionFunction(
     ConsumerEventLedger ledger,
-    ILogger<QueueTranscriptionFunction> logger)
+    ILogger<QueueTranscriptionFunction> logger
+)
 {
     public const string QueueName = "transcription";
     public const string ExpectedEventType = "voice.received";
@@ -40,7 +44,8 @@ public sealed class QueueTranscriptionFunction(
     [Function("queue_transcription")]
     public Task Run(
         [QueueTrigger(QueueName, Connection = "AzureWebJobsStorage")] string message,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken
+    ) =>
         StorageQueueConsumer.ProcessAsync(
             message,
             ExpectedEventType,
@@ -56,16 +61,19 @@ public sealed class QueueTranscriptionFunction(
                         "transcription job received: event_id={EventId} memory_id={MemoryId} bytes={BodyLength}",
                         envelope.Id,
                         memoryId,
-                        Encoding.UTF8.GetByteCount(envelope.FlattenedPayloadJson));
+                        Encoding.UTF8.GetByteCount(envelope.FlattenedPayloadJson)
+                    );
                 return Task.CompletedTask;
             },
-            cancellationToken);
+            cancellationToken
+        );
 }
 
 public sealed class QueueMemoryWriterFunction(
     MemoryWriterHandler handler,
     ConsumerEventLedger ledger,
-    ILogger<QueueMemoryWriterFunction> logger)
+    ILogger<QueueMemoryWriterFunction> logger
+)
 {
     public const string QueueName = "memory-writer";
     public const string ExpectedEventType = "memory.recorded";
@@ -74,7 +82,8 @@ public sealed class QueueMemoryWriterFunction(
     [Function("queue_memory_writer")]
     public Task Run(
         [QueueTrigger(QueueName, Connection = "AzureWebJobsStorage")] string message,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken
+    ) =>
         StorageQueueConsumer.ProcessAsync(
             message,
             ExpectedEventType,
@@ -82,13 +91,15 @@ public sealed class QueueMemoryWriterFunction(
             ledger,
             logger,
             (envelope, token) => handler.HandleAsync(envelope.FlattenedPayloadJson, token),
-            cancellationToken);
+            cancellationToken
+        );
 }
 
 public sealed class QueueMemoryDigestFunction(
     MemoryDigestHandler handler,
     ConsumerEventLedger ledger,
-    ILogger<QueueMemoryDigestFunction> logger)
+    ILogger<QueueMemoryDigestFunction> logger
+)
 {
     public const string QueueName = "memory-digest";
     public const string ExpectedEventType = "memory.recorded";
@@ -97,7 +108,8 @@ public sealed class QueueMemoryDigestFunction(
     [Function("queue_memory_digest")]
     public Task Run(
         [QueueTrigger(QueueName, Connection = "AzureWebJobsStorage")] string message,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken
+    ) =>
         StorageQueueConsumer.ProcessAsync(
             message,
             ExpectedEventType,
@@ -105,13 +117,15 @@ public sealed class QueueMemoryDigestFunction(
             ledger,
             logger,
             (envelope, token) => handler.HandleAsync(envelope.FlattenedPayloadJson, token),
-            cancellationToken);
+            cancellationToken
+        );
 }
 
 public sealed class QueueGuardianReviewFunction(
     GuardianMessageHandler handler,
     ConsumerEventLedger ledger,
-    ILogger<QueueGuardianReviewFunction> logger)
+    ILogger<QueueGuardianReviewFunction> logger
+)
 {
     public const string QueueName = "guardian-review";
     public const string ExpectedEventType = "memory.recorded";
@@ -120,7 +134,8 @@ public sealed class QueueGuardianReviewFunction(
     [Function("queue_guardian_review")]
     public Task Run(
         [QueueTrigger(QueueName, Connection = "AzureWebJobsStorage")] string message,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken
+    ) =>
         StorageQueueConsumer.ProcessAsync(
             message,
             ExpectedEventType,
@@ -128,13 +143,15 @@ public sealed class QueueGuardianReviewFunction(
             ledger,
             logger,
             (envelope, token) => handler.HandleAsync(envelope.FlattenedPayloadJson, token),
-            cancellationToken);
+            cancellationToken
+        );
 }
 
 public sealed class QueueOwnerReviewFunction(
     OwnerReviewMessageHandler handler,
     ConsumerEventLedger ledger,
-    ILogger<QueueOwnerReviewFunction> logger)
+    ILogger<QueueOwnerReviewFunction> logger
+)
 {
     public const string QueueName = "owner-review";
     public const string ExpectedEventType = "memory.flagged";
@@ -143,7 +160,8 @@ public sealed class QueueOwnerReviewFunction(
     [Function("queue_owner_review")]
     public Task Run(
         [QueueTrigger(QueueName, Connection = "AzureWebJobsStorage")] string message,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken
+    ) =>
         StorageQueueConsumer.ProcessAsync(
             message,
             ExpectedEventType,
@@ -151,13 +169,15 @@ public sealed class QueueOwnerReviewFunction(
             ledger,
             logger,
             (envelope, token) => handler.HandleAsync(envelope.FlattenedPayloadJson, token),
-            cancellationToken);
+            cancellationToken
+        );
 }
 
 public sealed class QueueAliasRequestedFunction(
     AliasRequestedMessageHandler handler,
     ConsumerEventLedger ledger,
-    ILogger<QueueAliasRequestedFunction> logger)
+    ILogger<QueueAliasRequestedFunction> logger
+)
 {
     public const string QueueName = "alias-requested";
     public const string ExpectedEventType = "alias.requested";
@@ -166,7 +186,8 @@ public sealed class QueueAliasRequestedFunction(
     [Function("queue_alias_requested")]
     public Task Run(
         [QueueTrigger(QueueName, Connection = "AzureWebJobsStorage")] string message,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken
+    ) =>
         StorageQueueConsumer.ProcessAsync(
             message,
             ExpectedEventType,
@@ -174,13 +195,15 @@ public sealed class QueueAliasRequestedFunction(
             ledger,
             logger,
             (envelope, token) => handler.HandleAsync(envelope.FlattenedPayloadJson, token),
-            cancellationToken);
+            cancellationToken
+        );
 }
 
 public sealed class QueueAliasUpdatedFunction(
     AliasUpdatedMessageHandler handler,
     ConsumerEventLedger ledger,
-    ILogger<QueueAliasUpdatedFunction> logger)
+    ILogger<QueueAliasUpdatedFunction> logger
+)
 {
     public const string QueueName = "alias-updated";
     public const string ExpectedEventType = "alias.updated";
@@ -189,7 +212,8 @@ public sealed class QueueAliasUpdatedFunction(
     [Function("queue_alias_updated")]
     public Task Run(
         [QueueTrigger(QueueName, Connection = "AzureWebJobsStorage")] string message,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken
+    ) =>
         StorageQueueConsumer.ProcessAsync(
             message,
             ExpectedEventType,
@@ -197,5 +221,6 @@ public sealed class QueueAliasUpdatedFunction(
             ledger,
             logger,
             (envelope, token) => handler.HandleAsync(envelope.FlattenedPayloadJson, token),
-            cancellationToken);
+            cancellationToken
+        );
 }

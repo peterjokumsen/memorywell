@@ -10,13 +10,12 @@ namespace MemoryWell.Core.Events;
 /// contributors whose cadence is due. Timer and Event Grid handlers share this
 /// logic so cadence rules live in one place.
 /// </summary>
-public sealed class CadenceEventService(
-    IDocumentStore documents,
-    IEventPublisher events)
+public sealed class CadenceEventService(IDocumentStore documents, IEventPublisher events)
 {
     public async Task<IReadOnlyList<DomainEvent>> EmitDueAsync(
         DateTimeOffset? now = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var timestamp = now ?? DateTimeOffset.UtcNow;
         var contributors = await documents.ListAsync("contributors", null, cancellationToken);
@@ -32,8 +31,13 @@ public sealed class CadenceEventService(
             .GroupBy(item => $"{item.ChronicleId}|{item.ContributorId}", StringComparer.Ordinal)
             .ToDictionary(
                 group => group.Key,
-                group => group.Where(item => item.CreatedAt is not null).Select(item => item.CreatedAt).Max(),
-                StringComparer.Ordinal);
+                group =>
+                    group
+                        .Where(item => item.CreatedAt is not null)
+                        .Select(item => item.CreatedAt)
+                        .Max(),
+                StringComparer.Ordinal
+            );
 
         var emitted = new List<DomainEvent>();
         foreach (var contributor in contributors)
@@ -67,7 +71,8 @@ public sealed class CadenceEventService(
                         ["cadence"] = cadence,
                     },
                     Id: eventId,
-                    Time: timestamp);
+                    Time: timestamp
+                );
                 await events.PublishAsync(domainEvent, cancellationToken);
                 emitted.Add(domainEvent);
             }
@@ -77,7 +82,12 @@ public sealed class CadenceEventService(
     }
 
     private static DateTimeOffset? ParseDate(string? value) =>
-        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+        DateTimeOffset.TryParse(
+            value,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.RoundtripKind,
+            out var parsed
+        )
             ? parsed
             : null;
 
@@ -88,10 +98,14 @@ public sealed class CadenceEventService(
         {
             return map[chronicleId]?.Value<string>()
                 ?? map["*"]?.Value<string>()
-                ?? map.Properties().Select(property => property.Value?.Value<string>()).FirstOrDefault()
+                ?? map.Properties()
+                    .Select(property => property.Value?.Value<string>())
+                    .FirstOrDefault()
                 ?? "Contributor";
         }
 
-        return alias?.Type == JTokenType.String ? alias.Value<string>() ?? "Contributor" : "Contributor";
+        return alias?.Type == JTokenType.String
+            ? alias.Value<string>() ?? "Contributor"
+            : "Contributor";
     }
 }

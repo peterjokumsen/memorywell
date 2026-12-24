@@ -8,7 +8,8 @@ namespace MemoryWell.Bff.Services;
 public sealed class BffPromptService(
     PromptContextService promptContextService,
     IChatCompletionClient completionClient,
-    BffAuthorizationService authorization)
+    BffAuthorizationService authorization
+)
 {
     private static readonly string[] RequiredStringFields =
     [
@@ -20,7 +21,8 @@ public sealed class BffPromptService(
     public async Task<BffResult> GenerateAsync(
         AuthenticatedPrincipal? principal,
         string rawBody,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         if (principal is null)
             return JsonError(401, "Unauthorized");
@@ -38,13 +40,16 @@ public sealed class BffPromptService(
         if (body is null)
             return JsonError(422, "chronicle_id, contributor_id, and alias are required");
 
-        if (RequiredStringFields.Any(field =>
+        if (
+            RequiredStringFields.Any(field =>
                 body[field] is null
                 || body[field]!.Type == JTokenType.Null
-                || body[field]!.Type != JTokenType.String)
+                || body[field]!.Type != JTokenType.String
+            )
             || (body["persona"] is not null && body["persona"]!.Type == JTokenType.Null)
             || (body["mode"] is not null && body["mode"]!.Type == JTokenType.Null)
-            || !TryReadMemories(body, out var memories))
+            || !TryReadMemories(body, out var memories)
+        )
         {
             return JsonError(422, "chronicle_id, contributor_id, and alias are required");
         }
@@ -62,7 +67,8 @@ public sealed class BffPromptService(
             "POST",
             householdId,
             scopeDocument,
-            cancellationToken);
+            cancellationToken
+        );
         if (!decision.Allowed)
             return JsonError(decision.StatusCode, decision.Message);
 
@@ -74,7 +80,8 @@ public sealed class BffPromptService(
             memories,
             ReadOptionalString(body, "mode") ?? "checkin",
             ReadOptionalString(body, "new_memory"),
-            householdId);
+            householdId
+        );
         try
         {
             using var scope = AiCallContext.Begin(householdId ?? chronicleId, "prompter");
@@ -82,7 +89,8 @@ public sealed class BffPromptService(
             var question = await Prompter.GenerateQuestionAsync(
                 context,
                 completionClient,
-                cancellationToken);
+                cancellationToken
+            );
             return BffResult.Json(200, new JObject { ["question"] = question }.ToString());
         }
         catch (AiQuotaExceededException)
@@ -91,9 +99,11 @@ public sealed class BffPromptService(
                 429,
                 new JObject
                 {
-                    ["detail"] = "AI usage quota exceeded for this household; please try again later.",
+                    ["detail"] =
+                        "AI usage quota exceeded for this household; please try again later.",
                     ["code"] = "ai_quota_exceeded",
-                }.ToString());
+                }.ToString()
+            );
         }
     }
 
@@ -123,7 +133,5 @@ public sealed class BffPromptService(
     }
 
     private static BffResult JsonError(int status, string detail) =>
-        BffResult.Json(
-            status,
-            new JObject { ["detail"] = detail }.ToString());
+        BffResult.Json(status, new JObject { ["detail"] = detail }.ToString());
 }

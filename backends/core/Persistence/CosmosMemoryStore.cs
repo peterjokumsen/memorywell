@@ -11,27 +11,31 @@ public static class CosmosConfiguration
         FirstNonEmpty(
             configuration["COSMOS_ENDPOINT"],
             configuration["CosmosDBConnection:accountEndpoint"],
-            configuration["CosmosDBConnection__accountEndpoint"]);
+            configuration["CosmosDBConnection__accountEndpoint"]
+        );
 
     public static string DatabaseName(IConfiguration configuration) =>
         FirstNonEmpty(
             configuration["COSMOS_DATABASE"],
             configuration["CosmosDBConnection:databaseName"],
             configuration["CosmosDB_name"],
-            configuration["CosmosDBConnection__databaseName"]) ?? "memorywell";
+            configuration["CosmosDBConnection__databaseName"]
+        ) ?? "memorywell";
 
     public static string? Key(IConfiguration configuration) =>
         FirstNonEmpty(
             configuration["COSMOS_KEY"],
             configuration["CosmosDBConnection:accountKey"],
-            configuration["CosmosDBConnection__accountKey"]);
+            configuration["CosmosDBConnection__accountKey"]
+        );
 
     public static string? ClientId(IConfiguration configuration) =>
         FirstNonEmpty(
             configuration["COSMOS_CLIENT_ID"],
             configuration["CosmosDBConnection:clientId"],
             configuration["CosmosDBConnection__clientId"],
-            configuration["AZURE_CLIENT_ID"]);
+            configuration["AZURE_CLIENT_ID"]
+        );
 
     public static bool IsConfigured(IConfiguration configuration) =>
         !string.IsNullOrWhiteSpace(Endpoint(configuration));
@@ -40,8 +44,9 @@ public static class CosmosConfiguration
     {
         var options = new CosmosClientOptions();
         var endpoint = Endpoint(configuration);
-        if (Uri.TryCreate(endpoint, UriKind.Absolute, out var endpointUri)
-            && endpointUri.IsLoopback)
+        if (
+            Uri.TryCreate(endpoint, UriKind.Absolute, out var endpointUri) && endpointUri.IsLoopback
+        )
         {
             // The Linux Cosmos emulator's direct TCP endpoints fail TLS negotiation;
             // Gateway mode uses its HTTPS endpoint with normal certificate validation.
@@ -75,7 +80,11 @@ public static class CosmosConfiguration
 
 public static class CosmosVectorQuery
 {
-    public static string BuildQueryText(string chronicleId, string contributorId, string? householdId)
+    public static string BuildQueryText(
+        string chronicleId,
+        string contributorId,
+        string? householdId
+    )
     {
         var conditions = new List<string>
         {
@@ -98,7 +107,8 @@ public static class CosmosVectorQuery
         string contributorId,
         string? householdId,
         IReadOnlyList<float> embedding,
-        int topK)
+        int topK
+    )
     {
         var query = new QueryDefinition(BuildQueryText(chronicleId, contributorId, householdId))
             .WithParameter("@chronicleId", chronicleId)
@@ -128,20 +138,23 @@ public sealed class CosmosMemoryStore : IMemoryStore, IVectorMemoryStore, IDispo
 
     public async Task<MemoryDocument> UpsertAsync(
         MemoryDocument memory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var container = await GetContainerAsync(cancellationToken);
         var response = await container.UpsertItemAsync(
             memory,
             new PartitionKey(memory.ChronicleId),
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken
+        );
         return response.Resource;
     }
 
     public async Task<MemoryDocument?> GetAsync(
         string id,
         string? chronicleId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var container = await GetContainerAsync(cancellationToken);
         if (!string.IsNullOrWhiteSpace(chronicleId))
@@ -151,16 +164,21 @@ public sealed class CosmosMemoryStore : IMemoryStore, IVectorMemoryStore, IDispo
                 var response = await container.ReadItemAsync<MemoryDocument>(
                     id,
                     new PartitionKey(chronicleId),
-                    cancellationToken: cancellationToken);
+                    cancellationToken: cancellationToken
+                );
                 return response.Resource;
             }
-            catch (CosmosException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+            catch (CosmosException exception)
+                when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 return null;
             }
         }
 
-        var query = new QueryDefinition("SELECT * FROM c WHERE c.id = @id").WithParameter("@id", id);
+        var query = new QueryDefinition("SELECT * FROM c WHERE c.id = @id").WithParameter(
+            "@id",
+            id
+        );
         using var iterator = container.GetItemQueryIterator<MemoryDocument>(query);
         while (iterator.HasMoreResults)
         {
@@ -175,16 +193,18 @@ public sealed class CosmosMemoryStore : IMemoryStore, IVectorMemoryStore, IDispo
 
     public async Task<IReadOnlyList<MemoryDocument>> ListAsync(
         string chronicleId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         var container = await GetContainerAsync(cancellationToken);
         var query = new QueryDefinition(
-            "SELECT * FROM c WHERE c.chronicleId = @chronicleId AND (NOT IS_DEFINED(c.isDeleted) OR c.isDeleted = false)")
-            .WithParameter("@chronicleId", chronicleId);
+            "SELECT * FROM c WHERE c.chronicleId = @chronicleId AND (NOT IS_DEFINED(c.isDeleted) OR c.isDeleted = false)"
+        ).WithParameter("@chronicleId", chronicleId);
         var results = new List<MemoryDocument>();
         using var iterator = container.GetItemQueryIterator<MemoryDocument>(
             query,
-            requestOptions: new QueryRequestOptions { PartitionKey = new PartitionKey(chronicleId) });
+            requestOptions: new QueryRequestOptions { PartitionKey = new PartitionKey(chronicleId) }
+        );
         while (iterator.HasMoreResults)
         {
             var page = await iterator.ReadNextAsync(cancellationToken);
@@ -200,17 +220,28 @@ public sealed class CosmosMemoryStore : IMemoryStore, IVectorMemoryStore, IDispo
         string? householdId,
         IReadOnlyList<float> embedding,
         int topK = 5,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default
+    )
     {
         if (string.IsNullOrWhiteSpace(chronicleId))
-            throw new ArgumentException("Chronicle id is required for scoped vector search.", nameof(chronicleId));
+            throw new ArgumentException(
+                "Chronicle id is required for scoped vector search.",
+                nameof(chronicleId)
+            );
         if (embedding.Count != Agents.EmbeddingDimensions.Size)
             throw new ArgumentException(
                 $"Embedding must contain {Agents.EmbeddingDimensions.Size} dimensions.",
-                nameof(embedding));
+                nameof(embedding)
+            );
         var limit = topK > 0 ? topK : 5;
         var container = await GetContainerAsync(cancellationToken);
-        var query = CosmosVectorQuery.Build(chronicleId, contributorId, householdId, embedding, limit);
+        var query = CosmosVectorQuery.Build(
+            chronicleId,
+            contributorId,
+            householdId,
+            embedding,
+            limit
+        );
         var results = new List<MemoryDocument>();
         using var iterator = container.GetItemQueryIterator<MemoryDocument>(
             query,
@@ -218,7 +249,8 @@ public sealed class CosmosMemoryStore : IMemoryStore, IVectorMemoryStore, IDispo
             {
                 PartitionKey = new PartitionKey(chronicleId),
                 MaxItemCount = limit,
-            });
+            }
+        );
         while (iterator.HasMoreResults)
         {
             var page = await iterator.ReadNextAsync(cancellationToken);
@@ -238,10 +270,12 @@ public sealed class CosmosMemoryStore : IMemoryStore, IVectorMemoryStore, IDispo
             throw new InvalidOperationException("Cosmos not configured");
         var database = await _client.CreateDatabaseIfNotExistsAsync(
             _databaseName,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken
+        );
         var response = await database.Database.CreateContainerIfNotExistsAsync(
             new ContainerProperties(ContainerName, "/chronicleId"),
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken
+        );
         return response.Container;
     }
 }
