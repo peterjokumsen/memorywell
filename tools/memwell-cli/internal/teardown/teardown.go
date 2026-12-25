@@ -164,14 +164,21 @@ func (o *Options) validateSelection() int {
 		o.Log.Error("Refusing teardown: ENVIRONMENT is not set.")
 		return 1
 	}
+	if err := o.Config.ValidateProfile(); err != nil {
+		o.Log.Error("Refusing teardown: " + err.Error())
+		return 1
+	}
 	if o.Config.Environment == "prod" {
 		o.Log.Error("Refusing teardown: production environments are never disposable.")
 		return 1
 	}
 	allowed := o.allowedEnvironments()
 	for _, env := range allowed {
+		if env == "staging" {
+			continue
+		}
 		if env == "prod" || strings.Contains(env, "prod") || !strings.HasPrefix(env, "dev") {
-			o.Log.Error("Invalid teardown allowlist entry " + strconv.Quote(env) + ": only disposable dev environments are allowed.")
+			o.Log.Error("Invalid teardown allowlist entry " + strconv.Quote(env) + ": only disposable dev environments are allowed; staging requires an explicit 'staging' allowlist entry.")
 			return 1
 		}
 	}
@@ -179,6 +186,12 @@ func (o *Options) validateSelection() int {
 		o.Log.Error("Refusing teardown: environment " + strconv.Quote(o.Config.Environment) +
 			" is not in the disposable allowlist [" + strings.Join(allowed, ", ") + "].")
 		return 1
+	}
+	if o.Config.Environment == "staging" {
+		// Staging is synthetic but protected; deletion requires both the
+		// explicit allowlist entry and an operator-scoped deployment identity
+		// (enforced by the workflow's protected environment and OIDC login).
+		o.Log.Info("Staging teardown authorized by explicit allowlist; verifying protected/synthetic classification.")
 	}
 	return 0
 }
@@ -335,18 +348,19 @@ func (o *Options) classificationProblem(tags map[string]string) string {
 	if len(tags) == 0 {
 		return "has no classification tags"
 	}
+	profile := o.Config.Profile()
 	checks := []struct {
 		key, want string
 	}{
-		{tagLifecycle, disposableValue},
-		{tagDataClass, syntheticValue},
+		{tagLifecycle, profile.Lifecycle},
+		{tagDataClass, profile.DataClass},
 		{tagEnvironment, o.Config.Environment},
 		{tagBaseName, o.Config.BaseName},
 	}
 	for _, check := range checks {
 		if tags[check.key] != check.want {
-			return fmt.Sprintf("is not classified disposable/synthetic: %s=%q (expected %q)",
-				check.key, tags[check.key], check.want)
+			return fmt.Sprintf("is not classified %s/%s: %s=%q (expected %q)",
+				profile.Lifecycle, profile.DataClass, check.key, tags[check.key], check.want)
 		}
 	}
 	return ""
@@ -359,6 +373,9 @@ func (o *Options) classificationProblem(tags map[string]string) string {
 // conflicting classification values. Other partial or tagless resources still
 // fail closed.
 func (o *Options) legacyManagedAppClassificationAllowed(resource resourceInfo) bool {
+	if o.Config.Profile().Name != config.EnvironmentDev {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(resource.Type)) {
 	case "microsoft.app/managedenvironments", "microsoft.app/containerapps":
 	default:
@@ -400,6 +417,9 @@ func taglessTypeAllowed(resourceType string) bool {
 		"Microsoft.ServiceBus/namespaces/",
 		"Microsoft.EventGrid/domains/",
 		"Microsoft.Storage/storageAccounts/blobServices",
+		"Microsoft.Storage/storageAccounts/queueServices",
+		"Microsoft.Network/virtualNetworks/subnets",
+		"Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
 		"Microsoft.Web/sites/config",
 	} {
 		if strings.HasPrefix(resourceType, prefix) {

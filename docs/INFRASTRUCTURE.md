@@ -17,10 +17,42 @@ Reusable resource definitions are in `infra/modules/`. The deployment commands
 create the environment resource group before deploying templates that declare
 it as an existing group.
 
+## Deployment profiles
+
+`ENVIRONMENT` selects the centrally resolved profile (`infra/_types.bicep` and
+`tools/memwell-cli/internal/config/profile.go`):
+
+- `dev` — low-cost networkless profile: no VNet, subnets, Cosmos private
+  endpoint, private DNS zone/link or Function VNet integration. The foundation
+  emits explicit empty network outputs and dev rejects private-network
+  overrides. Public endpoints still use managed identity, Cosmos
+  `disableLocalAuth: true`, least-privilege data-plane RBAC, TLS, no anonymous
+  blob access, explicit application CORS and authenticated BFF/owner
+  authorization. Synthetic/disposable tags apply.
+- `staging` — production-parity private networking with synthetic
+  `protected`/`synthetic` tags and on-demand lifecycle. Cosmos public access is
+  disabled and missing/invalid private outputs fail closed, never falling back
+  to public. Deletion requires explicit `staging` allowlist approval, dry-run
+  inventory and a protected operator identity scoped to staging.
+- `prod` — persistent `persistent`/`family` profile with private networking;
+  never disposable or auto-torn down.
+- `test` — legacy compatibility only; keeps private networking and
+  `persistent`/`family` tags. Existing test/family resources are never
+  automatically reclassified or treated as disposable.
+
+`ENABLE_DEV_SYNTHETIC_USERS` is the #393 deployment capability contract: default
+off, valid only on the dev disposable/synthetic profile, rejected by Go for
+other profiles and forced `false` in staging/test/prod.
+
+See [ADR 0007](adr/0007-deployment-profiles.md) for the decision, migration and
+rollback policy.
+
 ## Private networking topology
 
-`infra/modules/network.bicep` (deployed by `foundation.bicep`) creates one VNet
-per environment with parameterized address prefixes and three active subnets:
+`infra/modules/network.bicep` is conditionally deployed by `foundation.bicep`
+only when the resolved profile enables networking (staging/test/prod). It
+creates one VNet per environment with parameterized address prefixes and three
+active subnets:
 
 - `snet-private-endpoints` (`/24`) for private endpoints.
 - `snet-functions` and `snet-bff-functions` (`/24` each, delegated to
@@ -28,10 +60,11 @@ per environment with parameterized address prefixes and three active subnets:
 - The retired `snet-containerapps` subnet is no longer provisioned by the
   template; an existing live subnet remains until owner-approved retirement.
 
-Private DNS zones are created only for enabled private endpoints:
+Private DNS zones are created only for enabled private endpoints inside private
+profiles; dev creates none:
 
 - Cosmos DB (`privatelink.documents.azure.com`) is always created with its
-  private endpoint by default.
+  private endpoint in staging/test/prod.
 - PostgreSQL (`privatelink.postgres.database.azure.com`) is created only when
   both `ENABLE_POSTGRES=true` and `ENABLE_POSTGRES_PRIVATE_ENDPOINT=true`.
 - Key Vault (`privatelink.vaultcore.azure.net`) is created only when
@@ -43,20 +76,24 @@ Private DNS zones are created only for enabled private endpoints:
   (ARM omission does not delete resources) and can be retired only with owner
   approval after confirming no endpoint depends on them.
 
-- Cosmos DB gets a private endpoint (`Sql` group) by default and its
-  `publicNetworkAccess` is disabled when the private endpoint is configured
-  (`DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS`, default `true`).
+- In staging/test/prod, Cosmos DB gets a private endpoint (`Sql` group) and its
+  `publicNetworkAccess` is disabled. In dev no endpoint or DNS zone is created,
+  public access remains enabled and `disableLocalAuth: true` keeps keyless
+  scoped RBAC mandatory. Supplying private inputs or disabling public access in
+  dev fails the template.
+- Private-profile templates fail closed when required subnet/DNS outputs are
+  missing or a public Cosmos fallback is configured; the CLI validates the same
+  invariants before mutation.
 - PostgreSQL (when `ENABLE_POSTGRES=true`) and Key Vault private endpoints are
   implemented with the same reusable `infra/modules/private-endpoint.bicep`
-  module but are opt-in
+  module and are opt-in in private profiles
   (`ENABLE_POSTGRES_PRIVATE_ENDPOINT`, `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
-  default `false`) so existing public firewall/managed-identity paths and cost
-  stay controlled until an owner approves the extra endpoints. PostgreSQL DNS
-  also requires `ENABLE_POSTGRES=true`; Key Vault DNS follows
-  `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`. No Service Bus private endpoint or DNS
-  zone is provisioned by default.
-- The Workers and BFF Function Apps use their delegated subnets for outbound
-  private endpoint resolution.
+  default `false`). PostgreSQL DNS also requires `ENABLE_POSTGRES=true`; Key
+  Vault DNS follows `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`. Dev rejects both flags.
+  No Service Bus private endpoint or DNS zone is provisioned by default.
+- In private profiles the Workers and BFF Function Apps use their delegated
+  subnets for outbound private endpoint resolution; dev passes empty subnet
+  IDs and creates no VNet integration.
 
 ### Private network cost notes
 
@@ -68,14 +105,18 @@ enabling optional endpoints:
 | VNet, subnets, DNS links              | $0                                      | Azure does not charge for the VNet/subnet resources                                   |
 | Private endpoint                      | ~$0.01/hour (~$7.30/month) per endpoint | Billed hourly plus data processed (~$0.01/GB)                                         |
 | Private DNS zone                      | ~$0.50/month per zone                   | Plus a small query charge; only zones for enabled endpoints are created               |
-| Cosmos DB private endpoint            | ~$7.30/month                            | Required for the default private Cosmos topology                                      |
+| Cosmos DB private endpoint            | ~$7.30/month                            | Required in default private profiles (staging/test/prod); omitted in dev              |
 | Postgres/Key Vault optional endpoints | ~$7.30/month each                       | Enable only when the service must be isolated; keep RBAC/Entra auth and TLS otherwise |
 
-The chosen default keeps only the Cosmos DB endpoint (the data store flagged
-by Sonar) always enabled, retains independent authorization/CORS/TLS on all
-services, and makes the other endpoints configurable for stricter network
-isolation. Live changes require owner approval; no deployment is run by
-validation checks.
+At continuous dev uptime the networkless default avoids the Cosmos endpoint +
+DNS pair, a planning baseline of **~$7.80/month** (~$0.01/hour per endpoint for
+730 hours + ~$0.50/month DNS). Each independently enabled optional endpoint +
+zone pair can add up to ~$7.80/month. VNet/subnets are free; regional rates,
+actual deployed duration, DNS/data charges and staging's added private topology
+change the actual bill, and nightly dev teardown further reduces dev hours.
+These are planning assumptions, not measured billing or promise of provisioning
+duration; record real spend with `./tools/shims/memwell cost --days 30 --format
+json` when authorized and available. No deployment is run by validation checks.
 
 ## Provisioning flow
 
@@ -94,13 +135,21 @@ validation checks.
    `.provision-outputs.json`, so a full what-if cascade requires outputs from a
    previous successful foundation deployment. `--bicep-only` applies Bicep but
    skips code/image publication.
-4. `./tools/shims/memwell provision env` writes deployment outputs to the ignored
-   `.provision-outputs.json`; subsequent publish commands consume those outputs.
+4. `./tools/shims/memwell provision env` writes deployment outputs to the
+   isolated `.memwell/<subscription>/<base>/<environment>/outputs.json` (or
+   `PROVISION_OUTPUTS_FILE`) with subscription/base/environment/profile
+   provenance; subsequent publish commands consume matching outputs only.
+   Legacy `.provision-outputs.json` and `.publish-cache.json` files are never
+   silently reused across environments; re-provision to migrate.
 
 Provisioning caches successful step results under
-`~/.cache/memorywell/memorywell-<base>-<env>-provision-cache.json` (override
-with `PROVISION_CACHE_FILE`). Re-runs skip steps whose templates are unchanged
-and whose resource group still exists, printing `[cache-hit]`. Use
+`~/.cache/memorywell/memorywell-<subscription>-<base>-<env>-provision-cache.json`
+(override with `PROVISION_CACHE_FILE`). Publish caches live under
+`.memwell/<subscription>/<base>/<env>/publish-cache.json` (override with
+`PUBLISH_CACHE_FILE`). Fingerprints include profile/network flags and
+dependency outputs; cache hits are rejected if the resource group is missing
+and a failed write never records success. Re-runs skip steps whose templates and
+effective profile inputs are unchanged, printing `[cache-hit]`. Use
 `--ignore-cache` (aliases `--no-cache`, `--skip-cache`, `--force`) or set
 `IGNORE_PROVISION_CACHE=1` to force a full re-run. Caching is bypassed for
 `--action what-if` and `--bicep-only`.
@@ -190,8 +239,11 @@ lint,build,format:check,test:coverage`); the legacy standalone Bicep steps
 - Provisioning runs preflight checks by default; use `--skip-preflight` to bypass.
 - Post-deploy smoke validation runs automatically after environment provisioning; shared-only provisioning does not probe environment resources. Use `--skip-verify` to opt out.
 - `./tools/shims/teardown` deletes the environment resource group; the shared
-  group is retained unless explicitly requested. Key Vault purge behavior is
-  documented in the CLI and [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
+  group is retained unless explicitly requested. Scheduled teardown targets
+  dev only. Staging deletion requires an explicit `staging` allowlist entry,
+  protected/synthetic tags and an owner/scoped identity; production is never
+  disposable. Key Vault purge behavior is documented in the CLI and
+  [`CI_TEARDOWN.md`](CI_TEARDOWN.md).
 - Use `./tools/shims/cost --days N [--format text|json|markdown]` for
   read-only cost visibility grouped by environment, resource, service/meter
   and cost type. See [`HOSTING.md`](HOSTING.md) for baseline assumptions,

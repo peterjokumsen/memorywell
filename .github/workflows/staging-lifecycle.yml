@@ -1,0 +1,135 @@
+name: staging-lifecycle
+
+# On-demand, protected staging lifecycle (#394). Staging matches production
+# private networking/topology with synthetic data and is protected (never
+# disposable by default). Provisioning and deletion require explicit manual
+# confirmation and use the protected `azure` OIDC environment whose role
+# assignment must be scoped to the staging resource group.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Lifecycle action to perform
+        required: true
+        type: choice
+        default: dry-run-inventory
+        options:
+          - dry-run-inventory
+          - provision
+          - teardown
+      confirm_staging:
+        description: Confirm this targets synthetic protected staging (required for provision/teardown)
+        required: true
+        type: boolean
+        default: false
+      location:
+        description: Azure region (defaults to vars.LOCATION)
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: Preview provisioning without mutating Azure (provision action)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: staging-lifecycle
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  staging:
+    name: Staging lifecycle (${{ inputs.action }})
+    runs-on: ubuntu-24.04
+    environment: azure
+    timeout-minutes: 60
+    env:
+      BASE_NAME: ${{ vars.BASE_NAME || 'memwell' }}
+      ENVIRONMENT: staging
+      LOCATION: ${{ inputs.location || vars.LOCATION || 'westeurope' }}
+      SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TEARDOWN_ALLOWED_ENVIRONMENTS: staging
+      ENABLE_DEV_SYNTHETIC_USERS: 'false'
+      ENABLE_POSTGRES: ${{ vars.STAGING_ENABLE_POSTGRES || 'false' }}
+      ENABLE_KEYVAULT_PRIVATE_ENDPOINT: ${{ vars.STAGING_ENABLE_KEYVAULT_PRIVATE_ENDPOINT || 'false' }}
+      ENABLE_POSTGRES_PRIVATE_ENDPOINT: ${{ vars.STAGING_ENABLE_POSTGRES_PRIVATE_ENDPOINT || 'false' }}
+      DEPLOYMENT_SP_OBJECT_ID: ${{ secrets.DEPLOYMENT_SP_OBJECT_ID }}
+      POSTGRES_ADMIN_PASSWORD: ${{ secrets.STAGING_POSTGRES_ADMIN_PASSWORD }}
+      CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+      DEVELOPER_OBJECT_ID: ''
+    steps:
+      - name: Guard staging selector and confirmation
+        run: |
+          set -euo pipefail
+          if [[ "$ENVIRONMENT" != "staging" ]]; then
+            echo "::error::This workflow may only target staging."
+            exit 1
+          fi
+          if [[ "${{ inputs.action }}" != "dry-run-inventory" && "${{ inputs.confirm_staging }}" != "true" ]]; then
+            echo "::error::Set confirm_staging=true to mutate protected synthetic staging."
+            exit 1
+          fi
+          if [[ "$ENABLE_DEV_SYNTHETIC_USERS" == "true" ]]; then
+            echo "::error::Dev synthetic-user switching must stay disabled in staging."
+            exit 1
+          fi
+          if [[ -z "$SUBSCRIPTION_ID" ]]; then
+            echo "::error::AZURE_SUBSCRIPTION_ID secret is required."
+            exit 1
+          fi
+          if [[ "${{ inputs.action }}" != "dry-run-inventory" && -z "$DEPLOYMENT_SP_OBJECT_ID" ]]; then
+            echo "::error::DEPLOYMENT_SP_OBJECT_ID secret for the scoped staging deployment identity is required."
+            exit 1
+          fi
+
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up native staging toolchain
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          node: 'true'
+          install-node-deps: 'true'
+          dotnet: 'true'
+          restore-dotnet: 'true'
+          go: 'true'
+          bicep: 'true'
+          functions: 'true'
+
+      - name: Log in to Azure (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Dry-run staging inventory (no mutations)
+        if: ${{ inputs.action == 'dry-run-inventory' }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/teardown --dry-run --purge-vault
+
+      - name: Provision synthetic staging
+        if: ${{ inputs.action == 'provision' }}
+        run: |
+          set -euo pipefail
+          args=(all --yes)
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          ./tools/shims/provision "${args[@]}"
+
+      - name: Tear down approved synthetic staging
+        if: ${{ inputs.action == 'teardown' }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/teardown --dry-run --purge-vault
+          ./tools/shims/teardown --purge-vault --yes

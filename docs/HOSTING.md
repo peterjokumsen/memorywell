@@ -9,11 +9,13 @@ approach zero, excluding durable data and necessary safeguards.
 ## Hosting configuration
 
 - `infra/functions.bicep` deploys the background Workers app, the Web BFF and the
-  Static Web App (Standard, SWA-linked backend). Both Function apps run on Flex
-  Consumption with no always-ready instances. Background consumers are Storage
-  Queue triggers on the existing environment StorageV2 account; no
-  always-ready or warm-up instances are provisioned. There is no product
-  Container App or runtime container image.
+  environment-scoped Static Web App (`web-<base>-<environment>`, Standard,
+  SWA-linked backend). Existing dev/prod deployments named `web-<base>` remain
+  readable through a warning legacy lookup until owner-approved migration. Both
+  Function apps run on Flex Consumption with no always-ready instances.
+  Background consumers are Storage Queue triggers on the existing environment
+  StorageV2 account; no always-ready or warm-up instances are provisioned.
+  There is no product Container App or runtime container image.
 - The Web BFF owns HTTP endpoints and OpenAPI behind Easy Auth; Workers retain
   timer, Cosmos change-feed and Storage Queue processing. See ADR 0006 and
   `API_CONSOLIDATION.md`.
@@ -93,8 +95,10 @@ templates.
   not measured or guaranteed current spend. Use Azure cost data and the budget
   alerts for current estimates.
 - `./tools/shims/memwell teardown` is the teardown path between study sessions;
-  teardown is allowlisted, classification-gated and fail-closed. See
-  [CI_TEARDOWN.md](CI_TEARDOWN.md).
+  teardown is allowlisted, classification-gated and fail-closed. Dev is
+  disposable/synthetic; staging is protected/synthetic and requires an explicit
+  `staging` allowlist entry plus protected scoped identity; production is never
+  disposable. See [CI_TEARDOWN.md](CI_TEARDOWN.md).
 - Keep secrets out of the repository. Use ignored local environment files and
   the configured Azure secret-management path for deployed resources.
 - Backups are a safeguard, not a cost-cutting target: Cosmos uses continuous
@@ -113,16 +117,21 @@ templates.
 - Runtime registries are no longer part of product provisioning. Existing
   shared ACR resources, if present, remain until owner-approved retirement;
   idle cost target is $0 compute with no environment deployed.
-- Foundation creates a VNet with Function App integration (Workers and BFF)
-  and private endpoint subnets. Cosmos DB uses a private endpoint and has public
-  network access disabled by default. Private DNS zones are created only for
-  enabled endpoints: Cosmos by default, PostgreSQL only with
-  `ENABLE_POSTGRES=true` and `ENABLE_POSTGRES_PRIVATE_ENDPOINT=true`, Key Vault
-  only with `ENABLE_KEYVAULT_PRIVATE_ENDPOINT=true`. Unused Service Bus and Blob
-  DNS zones are no longer provisioned by default; existing live zones remain
-  untouched. See [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) for topology and
-  ~$7.30/month per endpoint cost notes. Live changes require owner approval
-  (#141).
+- Deployment profiles (#394, see [ADR 0007](adr/0007-deployment-profiles.md)):
+  `dev` omits VNet/subnets, Cosmos private endpoint and private DNS zones while
+  keeping keyless scoped RBAC, TLS and authenticated BFF; `staging` and `prod`
+  create the production-equivalent private topology and disable Cosmos public
+  access (missing private outputs fail closed). Legacy `test` keeps private
+  networking and persistent/family classification. Optional private endpoints
+  (PostgreSQL with `ENABLE_POSTGRES=true` and
+  `ENABLE_POSTGRES_PRIVATE_ENDPOINT=true`; Key Vault with
+  `ENABLE_KEYVAULT_PRIVATE_ENDPOINT=true`) remain opt-in in private profiles and
+  rejected in dev. Unused Service Bus and Blob DNS zones are no longer
+  provisioned by default; existing live zones remain untouched. See
+  [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) for topology and planning cost notes
+  (~$7.80/month avoided per default Cosmos endpoint + DNS pair at continuous
+  dev uptime; actual billing and staging cost require owner capture). Live
+  changes require owner approval (#141).
 
 ## Read-only cost workflow
 
