@@ -1,0 +1,314 @@
+<section class="dashboard-panel" aria-labelledby="dashboard-nx-title">
+  <h2 id="dashboard-nx-title">Nx execution and cache</h2>
+  <p class="nx-meta">
+    <span [class]="'dashboard-pill ' + statusClass(nx().status)">{{
+      statusLabel(nx().status)
+    }}</span>
+    execution mode <strong>{{ nx().executionMode }}</strong> — {{ nx().executionReason }}
+  </p>
+  @if (nx().reason) {
+    <output class="dashboard-notice is-warning">{{ nx().reason }}</output>
+  }
+
+  <dl class="dashboard-grid">
+    <div class="dashboard-fact">
+      <dt>Nx Cloud</dt>
+      <dd>
+        {{ statusLabel(nx().cloud.state) }} — {{ nx().cloud.reason || 'no reason recorded' }}
+        @if (cloudUrl(); as url) {
+          <br /><a [href]="url" target="_blank" rel="noopener noreferrer">Open Nx Cloud run</a>
+        }
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Invocation aggregate</dt>
+      <dd>
+        {{ taskCount(aggregate(), 'total') }} total tasks ·
+        {{ taskCount(aggregate(), 'passed') }} passed ·
+        {{ taskCount(aggregate(), 'failed') }} failed ·
+        {{ taskCount(aggregate(), 'cancelled') }} cancelled ·
+        {{ taskCount(aggregate(), 'skipped') }} skipped ·
+        {{ taskCount(aggregate(), 'unknown') }} unknown
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Cache outcomes</dt>
+      <dd>
+        {{ taskCount(aggregate(), 'localCacheHits') }} local hits ·
+        {{ taskCount(aggregate(), 'remoteCacheHits') }} remote hits ·
+        {{ taskCount(aggregate(), 'cacheMisses') }} misses ·
+        {{ taskCount(aggregate(), 'nonCacheable') }} non-cacheable ·
+        {{ taskCount(aggregate(), 'unknownCache') }} unknown cache
+        <br />
+        Hit rate: {{ cacheRateLabel(aggregate()) }}
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Metadata availability</dt>
+      <dd>
+        {{ aggregate().availableInvocations }} available ·
+        {{ aggregate().unavailableInvocations }} unavailable ·
+        {{ aggregate().incompleteInvocations }} incomplete invocation(s)
+        @if (aggregate().incompatibleData) {
+          <br /><strong>Incompatible or partial data flagged.</strong>
+        }
+        @if (aggregate().tasksTruncated) {
+          <br /><strong>Task metadata was truncated.</strong>
+        }
+      </dd>
+    </div>
+  </dl>
+
+  @if (!hasTaskMetrics()) {
+    <output class="dashboard-notice is-warning">
+      Task and cache measurements are unavailable; no zero values are inferred.
+    </output>
+  }
+
+  <h3>Invocations ({{ nx().invocations.length }})</h3>
+  @if (nx().invocations.length === 0) {
+    <p>No invocation records are present; task counts remain unavailable.</p>
+  } @else {
+    @for (invocation of nx().invocations; track invocation.id + $index) {
+      <article class="invocation-card" [attr.data-invocation]="invocation.id">
+        <h4>
+          <span class="dashboard-inline-code">{{ invocation.id }}</span>
+          · {{ invocation.mode }} · {{ invocation.scope }} ·
+          {{ formatDuration(invocation.durationSeconds) }} · exit
+          {{ invocation.exitCode ?? 'unavailable' }}
+        </h4>
+        @if (!invocation.available) {
+          <output class="dashboard-notice is-warning">
+            Task metadata unavailable — {{ invocation.unavailableReason || 'no reason recorded' }}
+          </output>
+        } @else {
+          @if (!invocation.metadataComplete) {
+            <output class="dashboard-notice is-warning">
+              Task metadata partial — only available Nx metadata is reported.
+            </output>
+          }
+          <p>
+            {{ taskCount(invocation.summary, 'total') }} tasks · cache hit rate
+            {{ cacheRateLabel(invocation.summary) }} · local
+            {{ taskCount(invocation.summary, 'localCacheHits') }} · remote
+            {{ taskCount(invocation.summary, 'remoteCacheHits') }} · misses
+            {{ taskCount(invocation.summary, 'cacheMisses') }}
+          </p>
+          @if (invocation.tasks.length > 0) {
+            <details>
+              <summary>Show invocation tasks ({{ invocation.tasks.length }})</summary>
+              <div class="dashboard-table-wrap">
+                <table class="dashboard-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Task</th>
+                      <th scope="col">Project</th>
+                      <th scope="col">Target</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Cache</th>
+                      <th scope="col">Duration</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (task of invocation.tasks; track task.id + $index) {
+                      <tr>
+                        <th scope="row">{{ task.id }}</th>
+                        <td>{{ task.project }}</td>
+                        <td>{{ task.target }}</td>
+                        <td>
+                          <span [class]="'dashboard-pill ' + statusClass(task.status)">
+                            {{ statusLabel(task.status) }}
+                          </span>
+                        </td>
+                        <td>{{ task.cache }}</td>
+                        <td>{{ formatDuration(task.durationSeconds) }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          }
+        }
+      </article>
+    }
+  }
+
+  <h3>Slowest and failed tasks</h3>
+  @if (nx().failedTasks.length > 0) {
+    <h4>Failed tasks</h4>
+    <div class="dashboard-table-wrap">
+      <table class="dashboard-table">
+        <thead>
+          <tr>
+            <th scope="col">Task</th>
+            <th scope="col">Status</th>
+            <th scope="col">Cache</th>
+            <th scope="col">Duration</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (task of nx().failedTasks; track task.id + $index) {
+            <tr>
+              <th scope="row">{{ task.id }}</th>
+              <td>{{ task.status }}</td>
+              <td>{{ task.cache }}</td>
+              <td>{{ formatDuration(task.durationSeconds) }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else if (hasTaskMetrics()) {
+    <p>No failed Nx tasks were recorded.</p>
+  }
+
+  @if (nx().slowestTasks.length === 0) {
+    <p>Slowest tasks unavailable — no measured durations were recorded.</p>
+  } @else {
+    <div class="dashboard-table-wrap">
+      <table class="dashboard-table">
+        <caption>
+          Slowest tasks (bounded)
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Task</th>
+            <th scope="col">Status</th>
+            <th scope="col">Cache</th>
+            <th scope="col">Duration</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (task of nx().slowestTasks; track task.id + $index) {
+            <tr>
+              <th scope="row">{{ task.id }}</th>
+              <td>{{ task.status }}</td>
+              <td>{{ task.cache }}</td>
+              <td>{{ formatDuration(task.durationSeconds) }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+
+  <div class="breakdown-grid">
+    <div>
+      <h3>By target</h3>
+      @if (nx().byTarget.length === 0) {
+        <p>Target breakdown unavailable.</p>
+      } @else {
+        <div class="dashboard-table-wrap">
+          <table class="dashboard-table">
+            <thead>
+              <tr>
+                <th scope="col">Target</th>
+                <th scope="col">Tasks</th>
+                <th scope="col">Failed</th>
+                <th scope="col">Cache hits</th>
+                <th scope="col">Misses</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of nx().byTarget; track item.name) {
+                <tr>
+                  <th scope="row">{{ item.name }}</th>
+                  <td>{{ formatCount(item.tasks) }}</td>
+                  <td>{{ formatCount(item.failed) }}</td>
+                  <td>{{ formatCount(item.cacheHits) }}</td>
+                  <td>{{ formatCount(item.cacheMisses) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+    <div>
+      <h3>By project</h3>
+      @if (nx().byProject.length === 0) {
+        <p>Project breakdown unavailable.</p>
+      } @else {
+        <div class="dashboard-table-wrap">
+          <table class="dashboard-table">
+            <thead>
+              <tr>
+                <th scope="col">Project</th>
+                <th scope="col">Tasks</th>
+                <th scope="col">Failed</th>
+                <th scope="col">Cache hits</th>
+                <th scope="col">Misses</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of nx().byProject; track item.name) {
+                <tr>
+                  <th scope="row">{{ item.name }}</th>
+                  <td>{{ formatCount(item.tasks) }}</td>
+                  <td>{{ formatCount(item.failed) }}</td>
+                  <td>{{ formatCount(item.cacheHits) }}</td>
+                  <td>{{ formatCount(item.cacheMisses) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+  </div>
+
+  <h3>Timeline, critical path, resources and workers</h3>
+  <dl class="dashboard-grid">
+    <div class="dashboard-fact">
+      <dt>Task timeline</dt>
+      <dd>
+        @if (nx().timeline.status === 'available') {
+          Span {{ formatDuration(nx().timeline.spanSeconds) }} · peak concurrency
+          {{ formatCount(nx().timeline.peakConcurrency) }} · summed task time
+          {{ formatDuration(nx().timeline.summedTaskSeconds) }} · unaccounted wall
+          {{ formatDuration(nx().timeline.unaccountedWallSeconds) }}
+        } @else {
+          unavailable — {{ nx().timeline.reason || 'no task timestamps recorded' }}
+        }
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Critical path</dt>
+      <dd>
+        @if (nx().criticalPath.status === 'available') {
+          {{ formatDuration(nx().criticalPath.durationSeconds) }} (basis
+          {{ nx().criticalPath.basis || 'unknown' }})
+          @if (nx().criticalPath.path.length > 0) {
+            <br />{{ nx().criticalPath.path.join(' → ') }}
+          }
+        } @else {
+          unavailable — {{ nx().criticalPath.reason || 'no critical path evidence' }}
+        }
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Resource usage</dt>
+      <dd>
+        {{ statusLabel(nx().resourceUsage.status) }} · mode {{ nx().resourceUsage.mode }} ·
+        {{ nx().resourceUsage.reason || 'no details' }}
+        @if (resourceUrl(); as url) {
+          <br /><a [href]="url" target="_blank" rel="noopener noreferrer">Resource usage run</a>
+        }
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Workers</dt>
+      <dd>{{ workerLabel() }}</dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Credits</dt>
+      <dd>
+        {{ creditsLabel() }}
+        @if (nx().credits.reason) {
+          <br />{{ nx().credits.reason }}
+        }
+      </dd>
+    </div>
+  </dl>
+</section>

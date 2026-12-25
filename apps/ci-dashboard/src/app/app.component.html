@@ -161,16 +161,13 @@
           <mw-dashboard-affected [report]="report" />
         }
         @case ('nx') {
-          <section class="state-message dashboard-section">
-            <h2>Nx execution</h2>
-            <p>Execution mode: {{ report.nx.executionMode }} · {{ report.nx.executionReason }}</p>
-          </section>
+          <mw-dashboard-nx [report]="report" />
         }
         @case ('quality') {
-          <section class="state-message dashboard-section">
-            <h2>Tests and quality</h2>
-            <p>SonarCloud gate: {{ report.sonar.gateStatus || report.sonar.status }}</p>
-          </section>
+          <mw-dashboard-quality
+            [report]="report"
+            (openScreenshots)="selectSection('screenshots')"
+          />
         }
       }
     } @else {

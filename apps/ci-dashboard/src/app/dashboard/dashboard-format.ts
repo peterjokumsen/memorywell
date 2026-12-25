@@ -21,7 +21,14 @@ export function formatPercent(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     return 'unavailable';
   }
-  return `${value.toFixed(value < 10 ? 2 : 1)}%`;
+  let text = value.toFixed(2);
+  while (text.includes('.') && text.endsWith('0')) {
+    text = text.slice(0, -1);
+  }
+  if (text.endsWith('.')) {
+    text = text.slice(0, -1);
+  }
+  return `${text}%`;
 }
 
 export function safeHttpUrl(value: string | null | undefined): string | null {

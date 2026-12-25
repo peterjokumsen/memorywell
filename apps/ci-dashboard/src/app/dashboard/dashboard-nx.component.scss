@@ -1,0 +1,44 @@
+:host {
+  display: block;
+}
+
+.nx-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--report-space-2);
+  margin: 0 0 var(--report-space-3);
+  font-size: var(--report-font-size-sm);
+}
+
+h3 {
+  margin: var(--report-space-5) 0 var(--report-space-2);
+  font-size: var(--report-font-size-base);
+}
+
+h4 {
+  margin: var(--report-space-2) 0;
+  font-size: var(--report-font-size-sm);
+}
+
+.invocation-card {
+  margin: var(--report-space-2) 0;
+  padding: var(--report-space-3);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-sm);
+  background: var(--report-surface-variant);
+}
+
+.breakdown-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--report-space-4);
+}
+
+caption {
+  caption-side: top;
+  padding-bottom: var(--report-space-2);
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  text-align: left;
+}

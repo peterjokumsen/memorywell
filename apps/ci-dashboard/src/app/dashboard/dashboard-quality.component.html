@@ -1,0 +1,206 @@
+<section class="dashboard-panel" aria-labelledby="dashboard-quality-title">
+  <h2 id="dashboard-quality-title">Tests, coverage, Sonar and visual evidence</h2>
+
+  <h3>Tests</h3>
+  @if (report().tests.length === 0) {
+    <p>No structured test records were published; counts are unavailable.</p>
+  } @else {
+    <div class="dashboard-table-wrap">
+      <table class="dashboard-table">
+        <thead>
+          <tr>
+            <th scope="col">Suite</th>
+            <th scope="col">Platform</th>
+            <th scope="col">Status</th>
+            <th scope="col">Total</th>
+            <th scope="col">Passed</th>
+            <th scope="col">Failed</th>
+            <th scope="col">Skipped</th>
+            <th scope="col">Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (test of report().tests; track test.producer + ':' + test.id) {
+            <tr>
+              <th scope="row">{{ test.label }}</th>
+              <td>{{ test.platform }}</td>
+              <td>
+                <span [class]="'dashboard-pill ' + statusClass(test.status)">
+                  {{ statusLabel(test.status) }}
+                </span>
+              </td>
+              <td>{{ formatCount(test.total) }}</td>
+              <td>{{ formatCount(test.passed) }}</td>
+              <td>{{ formatCount(test.failed) }}</td>
+              <td>{{ formatCount(test.skipped) }}</td>
+              <td>{{ test.reason || '—' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+
+  <h3>Coverage</h3>
+  <p>
+    Coverage status: <strong>{{ statusLabel(costs().status) }}</strong>
+    @if (costs().reason) {
+      — {{ costs().reason }}
+    }
+  </p>
+  @if (costs().groups.length === 0) {
+    <p>No coverage groups were published for this candidate.</p>
+  } @else {
+    @for (group of costs().groups; track group.id) {
+      <article class="coverage-group" [attr.data-coverage-group]="group.id">
+        <h4>
+          {{ group.label }}
+          <span [class]="'dashboard-pill ' + statusClass(group.status)">
+            {{ statusLabel(group.status) }}
+          </span>
+        </h4>
+        @if (group.totals; as totals) {
+          <p>
+            Lines {{ formatPercent(totals.linePercent) }} ({{ formatCount(totals.linesCovered) }} /
+            {{ formatCount(totals.linesTotal) }}) · branches
+            {{ formatPercent(totals.branchPercent) }} ({{ formatCount(totals.branchesCovered) }} /
+            {{ formatCount(totals.branchesTotal) }})
+          </p>
+        } @else {
+          <p>Totals unavailable for this group.</p>
+        }
+        @if (group.reason) {
+          <p class="dashboard-notice is-warning">{{ group.reason }}</p>
+        }
+        @if (group.reports.length > 0) {
+          <details>
+            <summary>Reports in group ({{ group.reports.length }})</summary>
+            <div class="dashboard-table-wrap">
+              <table class="dashboard-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Report</th>
+                    <th scope="col">Lines</th>
+                    <th scope="col">Branches</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (item of group.reports; track item.name) {
+                    <tr>
+                      <th scope="row">{{ item.name }}</th>
+                      <td>
+                        {{ formatPercent(item.linePercent) }} ({{
+                          formatCount(item.linesCovered)
+                        }}
+                        / {{ formatCount(item.linesTotal) }})
+                      </td>
+                      <td>
+                        {{ formatPercent(item.branchPercent) }}
+                        ({{ formatCount(item.branchesCovered) }} /
+                        {{ formatCount(item.branchesTotal) }})
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </details>
+        }
+      </article>
+    }
+  }
+
+  <h3>SonarCloud analysis</h3>
+  <dl class="dashboard-grid">
+    <div class="dashboard-fact">
+      <dt>Result</dt>
+      <dd>
+        <span [class]="'dashboard-pill ' + statusClass(report().sonar.status)">
+          {{ statusLabel(report().sonar.status) }}
+        </span>
+        · gate {{ report().sonar.gateStatus || 'unavailable' }}
+        @if (report().sonar.reason) {
+          <br />{{ report().sonar.reason }}
+        }
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Exact analysis</dt>
+      <dd>
+        project <code>{{ report().sonar.projectKey || 'unavailable' }}</code>
+        <br />
+        analysis <code>{{ report().sonar.analysisId || 'unavailable' }}</code>
+        @if (sonarUrl(); as url) {
+          <br /><a [href]="url" target="_blank" rel="noopener noreferrer"
+            >Open SonarCloud dashboard</a
+          >
+        }
+      </dd>
+    </div>
+  </dl>
+
+  <h3>Visual evidence</h3>
+  <dl class="dashboard-grid">
+    <div class="dashboard-fact">
+      <dt>Capture</dt>
+      <dd>
+        {{ statusLabel(report().visual.capture.status) }} · scope
+        {{ report().visual.capture.scope }} · complete
+        {{
+          report().visual.capture.complete === null ? 'unknown' : report().visual.capture.complete
+        }}
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Baseline</dt>
+      <dd>
+        {{ statusLabel(report().visual.baseline.status) }} ·
+        {{ report().visual.baseline.label || 'unavailable' }}
+        <br />
+        {{ provenanceRun(report().visual.baseline.provenance) }}
+        @if (report().visual.baseline.reason) {
+          <br />{{ report().visual.baseline.reason }}
+        }
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Comparison</dt>
+      <dd>
+        {{ statusLabel(report().visual.comparison.status) }} · complete
+        {{
+          report().visual.comparison.complete === null
+            ? 'unknown'
+            : report().visual.comparison.complete
+        }}
+        · comparable
+        {{
+          report().visual.comparison.comparable === null
+            ? 'unknown'
+            : report().visual.comparison.comparable
+        }}
+        @if (report().visual.comparison.reason) {
+          <br />{{ report().visual.comparison.reason }}
+        }
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Change counts</dt>
+      <dd>
+        @if (visualCountsComparable() && report().visual.comparison.counts; as counts) {
+          {{ counts.changed }} changed · {{ counts.new }} new · {{ counts.removed }} removed ·
+          {{ counts.unchanged }} unchanged
+        } @else {
+          unavailable — no valid comparable baseline/comparison result
+        }
+      </dd>
+    </div>
+  </dl>
+  <div class="dashboard-actions">
+    <button type="button" class="reset-button" (click)="openScreenshots.emit()">
+      Open screenshot gallery section
+    </button>
+    @for (link of qualityLinks(); track link.kind + link.url) {
+      <a [href]="link.safeUrl" target="_blank" rel="noopener noreferrer">{{ link.label }}</a>
+    }
+  </div>
+</section>
