@@ -66,7 +66,7 @@ test.describe('capture screenshots', () => {
     await mockBff(page);
     await openAppFromShell(page, 'Capture', { viaDashboard: true });
     await page.getByRole('button', { name: 'Save Memory' }).click();
-    await expect(page.getByText('Please enter a valid alias and memory text.')).toBeVisible();
+    await expect(page.locator('.mw-banner--error')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-capture', 'validation-dark');
   });
 

@@ -71,6 +71,10 @@ test.describe('admin screenshots', () => {
     await stubSession(page);
     await mockBff(page, { contributors: [] });
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    const contributorsTab = page.getByRole('tab', { name: /Contributors/ });
+    if ((await contributorsTab.count()) > 0) {
+      await contributorsTab.click();
+    }
     await expect(
       page.getByText('Add a contributor to this household to start sharing memories.'),
     ).toBeVisible();
