@@ -91,24 +91,34 @@ class FakeGh:
             check("Lint & formatting", link="https://example.test/1"),
         ]
 
+    def _pr_view(self) -> val.CommandResult:
+        payload = self.snapshots.popleft() if len(self.snapshots) > 1 else (
+            self.snapshots[0] if self.snapshots else self.default_snapshot
+        )
+        return result(0, json.dumps(payload))
+
+    def _pr_checks(self, watch: bool) -> val.CommandResult:
+        if watch:
+            return self.watch_results.popleft() if self.watch_results else result(0)
+        payload = self.check_batches.popleft() if len(self.check_batches) > 1 else (
+            self.check_batches[0] if self.check_batches else self.default_checks
+        )
+        return result(0, json.dumps(payload))
+
+    def _run_view(self, args: list[str]) -> val.CommandResult:
+        job_id = args[args.index("--job") + 1] if "--job" in args else ""
+        return self.logs.get((args[2], job_id), result(1, "", "log unavailable"))
+
     def __call__(self, args: list[str], timeout: int | None = None) -> val.CommandResult:
         self.calls.append((list(args), timeout))
-        if args[:2] == ["pr", "view"]:
-            payload = self.snapshots.popleft() if len(self.snapshots) > 1 else (
-                self.snapshots[0] if self.snapshots else self.default_snapshot
-            )
-            return result(0, json.dumps(payload))
-        if args[:2] == ["pr", "checks"]:
-            if "--watch" in args:
-                return self.watch_results.popleft() if self.watch_results else result(0)
-            payload = self.check_batches.popleft() if len(self.check_batches) > 1 else (
-                self.check_batches[0] if self.check_batches else self.default_checks
-            )
-            return result(0, json.dumps(payload))
-        if args[:2] == ["run", "view"]:
-            job_id = args[args.index("--job") + 1] if "--job" in args else ""
-            return self.logs.get((args[2], job_id), result(1, "", "log unavailable"))
-        if args[:2] == ["repo", "view"]:
+        pair = tuple(args[:2])
+        if pair == ("pr", "view"):
+            return self._pr_view()
+        if pair == ("pr", "checks"):
+            return self._pr_checks("--watch" in args)
+        if pair == ("run", "view"):
+            return self._run_view(args)
+        if pair == ("repo", "view"):
             return result(0, self.repo_stdout)
         return result(0)
 

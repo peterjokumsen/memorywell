@@ -32,46 +32,57 @@ class ScopeTests(unittest.TestCase):
     def parse(self, lines: list[str]) -> dict[str, str]:
         return dict(line.split("=", 1) for line in lines)
 
+    def _seed_scope_repo(self, tmp: Path) -> tuple[Path, str, str, str]:
+        repo = init_repo(tmp)
+        base = run_git(repo, "rev-parse", "HEAD")
+        (repo / "file.txt").write_text("two\n")
+        run_git(repo, "commit", "-am", "two")
+        parent = run_git(repo, "rev-parse", "HEAD")
+        (repo / "child.txt").write_text("child\n")
+        run_git(repo, "add", ".")
+        run_git(repo, "commit", "-m", "child")
+        head = run_git(repo, "rev-parse", "HEAD")
+        return repo, base, parent, head
+
+    def _assert_push_scope(self, parent: str, head: str) -> None:
+        push = self.parse(scope.resolve_scope("push", parent, head))
+        self.assertEqual(push["mode"], "affected")
+        self.assertEqual(push["reason"], "direct-base")
+        self.assertEqual(push["base"], parent)
+        self.assertEqual(push["incremental_base"], parent)
+        self.assertEqual(push["incremental_reason"], "direct-base")
+        self.assertEqual(push["cumulative_reason"], "direct-base")
+
+    def _assert_pr_and_fallback_scopes(
+        self, repo: Path, base: str, parent: str, head: str
+    ) -> None:
+        run_git(repo, "update-ref", "refs/remotes/origin/main", base)
+        pr = self.parse(scope.resolve_scope("pull_request", parent, head))
+        self.assertEqual(pr["mode"], "affected")
+        self.assertEqual(pr["reason"], "pr-cumulative")
+        self.assertEqual(pr["base"], base)
+        self.assertEqual(pr["incremental_base"], parent)
+        self.assertEqual(pr["cumulative_base"], base)
+        self.assertEqual(pr["incremental_reason"], "pr-incremental")
+        self.assertEqual(pr["cumulative_reason"], "pr-cumulative")
+        self.assertEqual(pr["head"], head)
+        head_from_default = self.parse(scope.resolve_scope("push", "0" * 40, head))
+        self.assertEqual(head_from_default["reason"], "base-missing")
+        from_head = self.parse(scope.resolve_scope("push", parent, ""))
+        self.assertEqual(from_head["head"], head)
+        invalid = self.parse(scope.resolve_scope("push", parent, "not-a-sha"))
+        self.assertEqual(invalid["reason"], "head-unavailable")
+        missing_base = self.parse(scope.resolve_scope("push", "f" * 40, head))
+        self.assertEqual(missing_base["reason"], "base-unavailable")
+
     def test_push_direct_base_and_pr_cumulative(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo = init_repo(Path(tmp))
-            base = run_git(repo, "rev-parse", "HEAD")
-            (repo / "file.txt").write_text("two\n")
-            run_git(repo, "commit", "-am", "two")
-            parent = run_git(repo, "rev-parse", "HEAD")
-            (repo / "child.txt").write_text("child\n")
-            run_git(repo, "add", ".")
-            run_git(repo, "commit", "-m", "child")
-            head = run_git(repo, "rev-parse", "HEAD")
+            repo, base, parent, head = self._seed_scope_repo(Path(tmp))
             old_cwd = os.getcwd()
             os.chdir(repo)
             try:
-                push = self.parse(scope.resolve_scope("push", parent, head))
-                self.assertEqual(push["mode"], "affected")
-                self.assertEqual(push["reason"], "direct-base")
-                self.assertEqual(push["base"], parent)
-                self.assertEqual(push["incremental_base"], parent)
-                self.assertEqual(push["incremental_reason"], "direct-base")
-                self.assertEqual(push["cumulative_reason"], "direct-base")
-                run_git(repo, "update-ref", "refs/remotes/origin/main", base)
-                pr = self.parse(scope.resolve_scope("pull_request", parent, head))
-                self.assertEqual(pr["mode"], "affected")
-                self.assertEqual(pr["reason"], "pr-cumulative")
-                self.assertEqual(pr["base"], base)
-                self.assertEqual(pr["incremental_base"], parent)
-                self.assertEqual(pr["cumulative_base"], base)
-                self.assertEqual(pr["incremental_reason"], "pr-incremental")
-                self.assertEqual(pr["cumulative_reason"], "pr-cumulative")
-                self.assertEqual(pr["head"], head)
-                # Missing/zero base falls back or resolves HEAD.
-                head_from_default = self.parse(scope.resolve_scope("push", "0" * 40, head))
-                self.assertEqual(head_from_default["reason"], "base-missing")
-                from_head = self.parse(scope.resolve_scope("push", parent, ""))
-                self.assertEqual(from_head["head"], head)
-                invalid = self.parse(scope.resolve_scope("push", parent, "not-a-sha"))
-                self.assertEqual(invalid["reason"], "head-unavailable")
-                missing_base = self.parse(scope.resolve_scope("push", "f" * 40, head))
-                self.assertEqual(missing_base["reason"], "base-unavailable")
+                self._assert_push_scope(parent, head)
+                self._assert_pr_and_fallback_scopes(repo, base, parent, head)
             finally:
                 os.chdir(old_cwd)
 

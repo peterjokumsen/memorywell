@@ -2842,6 +2842,7 @@ def _unavailable_validation_summary(reason: str) -> dict[str, Any]:
         "hasDotnetTasks": True,
         "hasBicepTasks": True,
         "needsPythonCoverage": True,
+        "needsPythonLint": True,
         "targets": [],
     }
 
@@ -2956,6 +2957,7 @@ def _plan_validation_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "hasDotnetTasks": raw.get("hasDotnetTasks") is True,
         "hasBicepTasks": raw.get("hasBicepTasks") is True,
         "needsPythonCoverage": raw.get("needsPythonCoverage") is True,
+        "needsPythonLint": raw.get("needsPythonLint") is True,
     }
 
 
@@ -4099,10 +4101,7 @@ def _validate_visual(visual: Any, errors: list[str]) -> None:
     _validate_visual_counts(visual, errors)
 
 
-def _validate_sonar_scanner(scanner: Any, errors: list[str]) -> None:
-    if not isinstance(scanner, dict):
-        errors.append("evidence.sonar.scanner must be an object")
-        return
+def _validate_scanner_fields(scanner: dict[str, Any], errors: list[str]) -> None:
     if scanner.get("mode") not in sonar_plan.MODES:
         errors.append("evidence.sonar.scanner.mode is invalid")
     if scanner.get("classification") not in sonar_plan.CLASSIFICATIONS:
@@ -4114,7 +4113,9 @@ def _validate_sonar_scanner(scanner: Any, errors: list[str]) -> None:
         errors.append("evidence.sonar.scanner.buildRequired must be boolean")
     if not isinstance(scanner.get("buildFreeEligible"), bool):
         errors.append("evidence.sonar.scanner.buildFreeEligible must be boolean")
-    proof = scanner.get("proof")
+
+
+def _validate_scanner_proof(proof: Any, errors: list[str]) -> None:
     if not isinstance(proof, dict):
         errors.append("evidence.sonar.scanner.proof must be an object")
         return
@@ -4125,6 +4126,14 @@ def _validate_sonar_scanner(scanner: Any, errors: list[str]) -> None:
     matched = changed.get("matchedInputs", [])
     if not isinstance(matched, list) or len(matched) > sonar_plan.MAX_PROOF_PATHS + 1:
         errors.append("evidence.sonar.scanner.proof.changedFiles.matchedInputs is invalid")
+
+
+def _validate_sonar_scanner(scanner: Any, errors: list[str]) -> None:
+    if not isinstance(scanner, dict):
+        errors.append("evidence.sonar.scanner must be an object")
+        return
+    _validate_scanner_fields(scanner, errors)
+    _validate_scanner_proof(scanner.get("proof"), errors)
 
 
 def _validate_bounded_seconds(value: Any) -> bool:
@@ -4327,6 +4336,7 @@ def _validate_plan_validation_summary(
         "hasDotnetTasks",
         "hasBicepTasks",
         "needsPythonCoverage",
+        "needsPythonLint",
     ):
         if not isinstance(validation.get(key), bool):
             errors.append(f"{prefix}.validation.{key} must be boolean")

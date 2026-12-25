@@ -56,6 +56,7 @@ def candidate_plan_payload(
             "hasDotnetTasks": has_dotnet,
             "hasBicepTasks": False,
             "needsPythonCoverage": False,
+            "needsPythonLint": False,
             "diagnostic": "",
         },
         "e2e": {
@@ -93,6 +94,7 @@ def candidate_plan_payload_v2(
             "hasDotnetTasks": has_dotnet,
             "hasBicepTasks": False,
             "needsPythonCoverage": False,
+            "needsPythonLint": False,
             "diagnostic": "",
         }
     return {

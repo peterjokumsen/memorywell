@@ -162,6 +162,67 @@ class FakePlanNx:
         self.commands: list[list[str]] = []
         self.envs: list[dict[str, str]] = []
 
+    def _projects_query(self, command: list[str]) -> candidate_plan.CommandResult:
+        if "--affected" not in command:
+            return candidate_plan.CommandResult(0, json.dumps(self.projects))
+        base, _head = command_base_head(command)
+        kind = "cumulative" if base == CUMULATIVE and CUMULATIVE != INCREMENTAL else "incremental"
+        error = _lookup(self.affected_error, base, kind)
+        if error is not None:
+            return error
+        projects = _lookup(self.affected_projects, base, kind)
+        return candidate_plan.CommandResult(0, json.dumps(projects or []))
+
+    def _e2e_tasks(
+        self, base: str, kind: str, platform: str
+    ) -> tuple[candidate_plan.CommandResult | None, object, str]:
+        key = platform or "unknown"
+        error = _lookup(self.e2e_errors.get(key), base, key, kind)
+        if error is not None:
+            return error, None, key
+        source = self.angular_tasks if key == "angular" else self.dotnet_tasks
+        return None, _lookup(source, base, key), key
+
+    def _validation_tasks(
+        self, base: str, kind: str
+    ) -> tuple[candidate_plan.CommandResult | None, object]:
+        error = _lookup(self.validation_errors[kind], base, kind)
+        if error is not None:
+            return error, None
+        source = (
+            self.incremental_validation_tasks
+            if kind == "incremental"
+            else self.cumulative_validation_tasks
+        )
+        return None, _lookup(source, base, kind)
+
+    def _write_graph(
+        self, command: list[str], graph_key: str, tasks: object
+    ) -> candidate_plan.CommandResult:
+        graph_path = Path(
+            next(arg for arg in command if arg.startswith("--graph=")).split("=", 1)[1]
+        )
+        if graph_key in self.malformed_graphs:
+            graph_path.write_text("{not json", encoding="utf-8")
+        else:
+            graph_path.write_text(
+                json.dumps(graph_payload(tasks or [])), encoding="utf-8"
+            )
+        return candidate_plan.CommandResult(0, "")
+
+    def _graph_request(self, command: list[str]) -> candidate_plan.CommandResult:
+        targets, platform = command_targets(command)
+        base, _head = command_base_head(command)
+        kind = "cumulative" if "test:coverage" in targets else "incremental"
+        if "e2e" in targets:
+            error, tasks, graph_key = self._e2e_tasks(base, kind, platform)
+        else:
+            error, tasks = self._validation_tasks(base, kind)
+            graph_key = f"{kind}-validation"
+        if error is not None:
+            return error
+        return self._write_graph(command, graph_key, tasks)
+
     def __call__(
         self,
         command: list[str],
@@ -172,52 +233,9 @@ class FakePlanNx:
         self.commands.append(command)
         self.envs.append(env)
         if command[3:5] == ["show", "projects"] and "--json" in command:
-            if "--affected" in command:
-                base, _head = command_base_head(command)
-                kind = "cumulative" if base == CUMULATIVE and CUMULATIVE != INCREMENTAL else "incremental"
-                error = _lookup(self.affected_error, base, kind)
-                if error is not None:
-                    return error
-                projects = _lookup(self.affected_projects, base, kind)
-                return candidate_plan.CommandResult(0, json.dumps(projects or []))
-            return candidate_plan.CommandResult(0, json.dumps(self.projects))
+            return self._projects_query(command)
         if command[3] in {"affected", "run-many"}:
-            targets, platform = command_targets(command)
-            base, _head = command_base_head(command)
-            kind = "cumulative" if "test:coverage" in targets else "incremental"
-            if "e2e" in targets:
-                key = platform or "unknown"
-                error = _lookup(self.e2e_errors.get(key), base, key, kind)
-                if error is not None:
-                    return error
-                tasks = _lookup(
-                    self.angular_tasks if key == "angular" else self.dotnet_tasks,
-                    base,
-                    key,
-                )
-                graph_key = key
-            else:
-                error = _lookup(self.validation_errors[kind], base, kind)
-                if error is not None:
-                    return error
-                tasks = _lookup(
-                    self.incremental_validation_tasks
-                    if kind == "incremental"
-                    else self.cumulative_validation_tasks,
-                    base,
-                    kind,
-                )
-                graph_key = f"{kind}-validation"
-            graph_path = Path(
-                next(arg for arg in command if arg.startswith("--graph=")).split("=", 1)[1]
-            )
-            if graph_key in self.malformed_graphs:
-                graph_path.write_text("{not json", encoding="utf-8")
-            else:
-                graph_path.write_text(
-                    json.dumps(graph_payload(tasks or [])), encoding="utf-8"
-                )
-            return candidate_plan.CommandResult(0, "")
+            return self._graph_request(command)
         raise AssertionError(f"Unexpected command: {command}")
 
 
@@ -283,6 +301,98 @@ class FakeEvaluator:
         self.operations: list[list[dict]] = []
         self.kwargs: list[dict] = []
 
+    def _e2e_tasks(self, query_id: str) -> tuple[list[dict], dict]:
+        if query_id.endswith(".web"):
+            return (
+                [{"id": "web-dashboard:e2e", "project": "web-dashboard", "target": "e2e"}],
+                {"web-dashboard": ["platform:angular"]},
+            )
+        if self.mixed_platform_e2e:
+            return (
+                [
+                    {"id": "backends-bff:e2e", "project": "backends-bff", "target": "e2e"},
+                    {"id": "web-shell:build", "project": "web-shell", "target": "build"},
+                ],
+                {
+                    "backends-bff": ["platform:dotnet"],
+                    "web-shell": ["platform:angular"],
+                },
+            )
+        return [], {}
+
+    def _coverage_tasks(self) -> tuple[list[dict], dict]:
+        return (
+            [
+                {
+                    "id": "backends-bff-tests:test:coverage",
+                    "project": "backends-bff-tests",
+                    "target": "test:coverage",
+                },
+                {
+                    "id": "web-dashboard:test:coverage",
+                    "project": "web-dashboard",
+                    "target": "test:coverage",
+                },
+            ],
+            {
+                "backends-bff-tests": ["platform:dotnet"],
+                "web-dashboard": ["platform:angular"],
+            },
+        )
+
+    def _default_tasks(self) -> tuple[list[dict], dict]:
+        return (
+            [
+                {"id": "web-dashboard:build", "project": "web-dashboard", "target": "build"},
+                {"id": "web-dashboard:lint", "project": "web-dashboard", "target": "lint"},
+                {
+                    "id": "web-dashboard:format:check",
+                    "project": "web-dashboard",
+                    "target": "format:check",
+                },
+            ],
+            {"web-dashboard": ["platform:angular"]},
+        )
+
+    def _task_result(self, query_id: str, targets: list[str]) -> tuple[list[dict], dict]:
+        if "e2e" in targets:
+            return self._e2e_tasks(query_id)
+        if "test:coverage" in targets:
+            return self._coverage_tasks()
+        return self._default_tasks()
+
+    def _query_result(self, query: dict) -> dict:
+        query_id = query["id"]
+        if self.malformed_task_for == query_id:
+            return {
+                "id": query_id,
+                "projects": ["web-dashboard"],
+                "taskGraph": {"tasks": "bad"},
+                "nodeTags": {},
+                "error": None,
+                "durationMs": 1.0,
+            }
+        targets = query.get("targets", [])
+        if not targets:
+            projects = ["ci-cli", "web-dashboard"] if query["mode"] == "full" else ["web-dashboard"]
+            return {
+                "id": query_id,
+                "projects": projects,
+                "taskGraph": None,
+                "nodeTags": {},
+                "error": None,
+                "durationMs": 1.0,
+            }
+        tasks, tags = self._task_result(query_id, targets)
+        return {
+            "id": query_id,
+            "projects": ["web-dashboard"],
+            "taskGraph": {"tasks": tasks, "dependencies": [], "continuousDependencies": []},
+            "nodeTags": tags,
+            "error": None,
+            "durationMs": 1.0,
+        }
+
     def __call__(self, operations, **kwargs):
         self.operations.append(operations)
         self.kwargs.append(kwargs)
@@ -294,93 +404,7 @@ class FakeEvaluator:
                 graph_initialization_count=1,
                 nx_subprocess_count=0,
             )
-        results = []
-        for query in operations[0]["queries"]:
-            query_id = query["id"]
-            if self.malformed_task_for == query_id:
-                results.append(
-                    {
-                        "id": query_id,
-                        "projects": ["web-dashboard"],
-                        "taskGraph": {"tasks": "bad"},
-                        "nodeTags": {},
-                        "error": None,
-                        "durationMs": 1.0,
-                    }
-                )
-                continue
-            targets = query.get("targets", [])
-            if not targets:
-                projects = ["web-dashboard"]
-                if query["mode"] == "full":
-                    projects = ["ci-cli", "web-dashboard"]
-                results.append(
-                    {
-                        "id": query_id,
-                        "projects": projects,
-                        "taskGraph": None,
-                        "nodeTags": {},
-                        "error": None,
-                        "durationMs": 1.0,
-                    }
-                )
-                continue
-            if "e2e" in targets:
-                if query_id.endswith(".web"):
-                    tasks = [
-                        {"id": "web-dashboard:e2e", "project": "web-dashboard", "target": "e2e"}
-                    ]
-                    tags = {"web-dashboard": ["platform:angular"]}
-                elif self.mixed_platform_e2e:
-                    tasks = [
-                        {"id": "backends-bff:e2e", "project": "backends-bff", "target": "e2e"},
-                        {"id": "web-shell:build", "project": "web-shell", "target": "build"},
-                    ]
-                    tags = {
-                        "backends-bff": ["platform:dotnet"],
-                        "web-shell": ["platform:angular"],
-                    }
-                else:
-                    tasks = []
-                    tags = {}
-            elif "test:coverage" in targets:
-                tasks = [
-                    {
-                        "id": "backends-bff-tests:test:coverage",
-                        "project": "backends-bff-tests",
-                        "target": "test:coverage",
-                    },
-                    {
-                        "id": "web-dashboard:test:coverage",
-                        "project": "web-dashboard",
-                        "target": "test:coverage",
-                    },
-                ]
-                tags = {
-                    "backends-bff-tests": ["platform:dotnet"],
-                    "web-dashboard": ["platform:angular"],
-                }
-            else:
-                tasks = [
-                    {"id": "web-dashboard:build", "project": "web-dashboard", "target": "build"},
-                    {"id": "web-dashboard:lint", "project": "web-dashboard", "target": "lint"},
-                    {
-                        "id": "web-dashboard:format:check",
-                        "project": "web-dashboard",
-                        "target": "format:check",
-                    },
-                ]
-                tags = {"web-dashboard": ["platform:angular"]}
-            results.append(
-                {
-                    "id": query_id,
-                    "projects": ["web-dashboard"],
-                    "taskGraph": {"tasks": tasks, "dependencies": [], "continuousDependencies": []},
-                    "nodeTags": tags,
-                    "error": None,
-                    "durationMs": 1.0,
-                }
-            )
+        results = [self._query_result(query) for query in operations[0]["queries"]]
         return graph_evaluator.EvaluationResponse(
             payload={
                 "schemaVersion": 1,
@@ -400,8 +424,8 @@ class FakeEvaluator:
 
 
 class CandidatePlanTests(unittest.TestCase):
-    def test_affected_pr_dual_plan_sorted_projects_outputs_and_e2e(self):
-        runner = FakePlanNx(
+    def _dual_plan_runner(self) -> FakePlanNx:
+        return FakePlanNx(
             affected_projects={
                 INCREMENTAL: ["web-dashboard"],
                 CUMULATIVE: ["web-dashboard", "backends-bff"],
@@ -418,7 +442,8 @@ class CandidatePlanTests(unittest.TestCase):
             angular_tasks=DEFAULT_ANGULAR_TASKS,
             dotnet_tasks=[],
         )
-        plan = build_plan(runner)
+
+    def _assert_dual_plan_sections(self, plan: dict) -> None:
         self.assertEqual(plan["schemaVersion"], 2)
         self.assertEqual(plan["planStatus"], "planned")
         self.assertEqual(plan["scope"]["head"], HEAD)
@@ -459,58 +484,65 @@ class CandidatePlanTests(unittest.TestCase):
         self.assertTrue(plan["comparison"]["available"])
         self.assertEqual(plan["comparison"]["cumulativeOnlyProjects"], ["backends-bff"])
         self.assertEqual(plan["comparison"]["overlapProjectCount"], 1)
-        outputs = output_map(plan, plan_file="ci-reports/ci-plan.json")
-        self.assertEqual(outputs["plan_schema_version"], "2")
-        self.assertEqual(outputs["head"], HEAD)
-        self.assertEqual(outputs["incremental_base"], INCREMENTAL)
-        self.assertEqual(outputs["incremental_mode"], "affected")
-        self.assertEqual(outputs["incremental_reason"], "pr-incremental")
-        self.assertEqual(outputs["incremental_status"], "planned")
-        self.assertEqual(outputs["incremental_affected_projects"], '["web-dashboard"]')
-        self.assertEqual(outputs["incremental_affected_projects_known"], "true")
-        self.assertEqual(outputs["incremental_affected_projects_truncated"], "false")
-        self.assertEqual(outputs["incremental_affected_project_count"], "1")
-        self.assertEqual(outputs["incremental_validation_task_count"], "3")
-        self.assertEqual(
-            outputs["incremental_validation_targets"], "lint,build,format:check"
-        )
-        self.assertEqual(outputs["incremental_has_dotnet_tasks"], "false")
-        self.assertEqual(outputs["cumulative_base"], CUMULATIVE)
-        self.assertEqual(outputs["cumulative_mode"], "affected")
-        self.assertEqual(outputs["cumulative_reason"], "pr-cumulative")
-        self.assertEqual(outputs["cumulative_status"], "planned")
-        self.assertEqual(
-            outputs["cumulative_affected_projects"],
-            '["backends-bff","web-dashboard"]',
-        )
-        self.assertEqual(outputs["cumulative_affected_projects_known"], "true")
-        self.assertEqual(outputs["cumulative_affected_project_count"], "2")
-        self.assertEqual(outputs["cumulative_validation_targets"], "test:coverage")
-        self.assertEqual(outputs["cumulative_has_dotnet_tasks"], "true")
-        self.assertEqual(outputs["has_dotnet_tasks"], "true")
-        self.assertEqual(outputs["has_web_e2e"], "true")
-        self.assertEqual(outputs["has_bff_e2e"], "false")
-        self.assertEqual(outputs["plan_file"], "ci-reports/ci-plan.json")
+
+    def _assert_dual_plan_outputs(self, outputs: dict[str, str]) -> None:
+        expected = {
+            "plan_schema_version": "2",
+            "head": HEAD,
+            "incremental_base": INCREMENTAL,
+            "incremental_mode": "affected",
+            "incremental_reason": "pr-incremental",
+            "incremental_status": "planned",
+            "incremental_affected_projects": '["web-dashboard"]',
+            "incremental_affected_projects_known": "true",
+            "incremental_affected_projects_truncated": "false",
+            "incremental_affected_project_count": "1",
+            "incremental_validation_task_count": "3",
+            "incremental_validation_targets": "lint,build,format:check",
+            "incremental_has_dotnet_tasks": "false",
+            "incremental_needs_python_lint": "false",
+            "cumulative_base": CUMULATIVE,
+            "cumulative_mode": "affected",
+            "cumulative_reason": "pr-cumulative",
+            "cumulative_status": "planned",
+            "cumulative_affected_projects": '["backends-bff","web-dashboard"]',
+            "cumulative_affected_projects_known": "true",
+            "cumulative_affected_project_count": "2",
+            "cumulative_validation_targets": "test:coverage",
+            "cumulative_has_dotnet_tasks": "true",
+            "cumulative_needs_python_lint": "false",
+            "has_dotnet_tasks": "true",
+            "has_web_e2e": "true",
+            "has_bff_e2e": "false",
+            "needs_python_lint": "false",
+            "plan_file": "ci-reports/ci-plan.json",
+        }
+        for key, value in expected.items():
+            self.assertEqual(outputs[key], value, key)
+
+    def _assert_dual_plan_commands(self, runner: FakePlanNx) -> None:
         self.assertTrue(all(env.get("NX_NO_CLOUD") == "true" for env in runner.envs))
         affected_queries = [
             command
             for command in runner.commands
             if "show" in command and "--affected" in command
         ]
-        self.assertTrue(
-            any(f"--base={INCREMENTAL}" in command for command in affected_queries)
-        )
-        self.assertTrue(
-            any(f"--base={CUMULATIVE}" in command for command in affected_queries)
-        )
-        e2e_commands = [
-            command for command in runner.commands if "e2e" in command
-        ]
+        self.assertTrue(any(f"--base={INCREMENTAL}" in command for command in affected_queries))
+        self.assertTrue(any(f"--base={CUMULATIVE}" in command for command in affected_queries))
+        e2e_commands = [command for command in runner.commands if "e2e" in command]
         self.assertTrue(e2e_commands)
         for command in e2e_commands:
             base, head = command_base_head(command)
             self.assertEqual(base, INCREMENTAL)
             self.assertEqual(head, HEAD)
+
+    def test_affected_pr_dual_plan_sorted_projects_outputs_and_e2e(self):
+        runner = self._dual_plan_runner()
+        plan = build_plan(runner)
+        self._assert_dual_plan_sections(plan)
+        outputs = output_map(plan, plan_file="ci-reports/ci-plan.json")
+        self._assert_dual_plan_outputs(outputs)
+        self._assert_dual_plan_commands(runner)
 
     def test_coincident_root_scopes_reuse_equivalent_project_query(self):
         runner = FakePlanNx(affected_projects=["web-dashboard", "backends-bff"])
@@ -629,6 +661,16 @@ class CandidatePlanTests(unittest.TestCase):
         self.assertEqual(plan["scope"]["incremental"]["status"], "empty")
         self.assertEqual(plan["scope"]["cumulative"]["status"], "empty")
         self.assertEqual(plan["comparison"]["overlapProjectCount"], 0)
+
+    def test_python_lint_task_sets_planned_tool_flags(self):
+        runner = FakePlanNx(incremental_validation_tasks=[("ci-cli", "lint")])
+        plan = build_plan(runner)
+        self.assertTrue(plan["incremental"]["validation"]["needsPythonLint"])
+        self.assertFalse(plan["cumulative"]["validation"]["needsPythonLint"])
+        outputs = output_map(plan)
+        self.assertEqual(outputs["incremental_needs_python_lint"], "true")
+        self.assertEqual(outputs["cumulative_needs_python_lint"], "false")
+        self.assertEqual(outputs["needs_python_lint"], "true")
 
     def test_shared_dependency_overlap_is_reported(self):
         runner = FakePlanNx(
@@ -812,6 +854,7 @@ class CandidatePlanTests(unittest.TestCase):
         self.assertTrue(plan["incremental"]["validation"]["hasDotnetTasks"])
         self.assertTrue(plan["incremental"]["validation"]["hasBicepTasks"])
         self.assertTrue(plan["incremental"]["validation"]["needsPythonCoverage"])
+        self.assertTrue(plan["incremental"]["validation"]["needsPythonLint"])
         self.assertEqual(plan["cumulative"]["status"], "planned")
         for suite in ("web", "bff"):
             self.assertTrue(plan["incremental"]["e2e"][suite]["applicable"])

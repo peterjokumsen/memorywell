@@ -73,6 +73,7 @@ jobs:
           download-go-modules: 'true'
           python: 'true'
           install-coverage: 'true'
+          install-python-lint: 'true'
 
       - name: Restore Nx local cache
         uses: ./.github/actions/nx-cache-restore

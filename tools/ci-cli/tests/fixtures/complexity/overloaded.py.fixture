@@ -1,0 +1,76 @@
+"""Production-like overloaded fixture for local Python complexity gate."""
+
+from __future__ import annotations
+
+from typing import Iterable
+
+
+def route_capture(batch: dict[str, object], retries: int = 0) -> dict[str, object]:
+    if not batch:
+        return {"status": "empty", "items": []}
+    allowed = batch.get("allowed") if isinstance(batch.get("allowed"), list) else []
+    if retries < 0:
+        raise ValueError("retries must be non-negative")
+    results = []
+    skipped = []
+    total = 0
+    warning = None
+    try:
+        for item in batch.get("items", []):
+            if not isinstance(item, dict):
+                skipped.append(item)
+                continue
+            kind = item.get("kind")
+            score = item.get("score", 0)
+            if kind == "photo" and score > 0 and item.get("visible") is not False:
+                normalized = {"kind": "photo", "score": score}
+                if allowed and "photo" not in allowed:
+                    skipped.append(item)
+                elif score > 100:
+                    normalized["score"] = 100
+                    results.append(normalized)
+                else:
+                    results.append(normalized)
+                total += normalized["score"]
+            elif kind == "note":
+                text = str(item.get("text", "")).strip()
+                if text:
+                    results.append({"kind": "note", "text": text})
+                else:
+                    skipped.append(item)
+            elif kind == "audio":
+                duration = item.get("duration", 0)
+                if isinstance(duration, (int, float)) and duration > 0:
+                    if duration > 600:
+                        warning = "audio trimmed"
+                        duration = 600
+                    results.append({"kind": "audio", "duration": duration})
+                else:
+                    skipped.append(item)
+            else:
+                skipped.append(item)
+            if len(results) > 1000:
+                break
+    except (KeyError, TypeError) as error:
+        return {"status": "error", "error": str(error), "items": results}
+
+    def summarize(values: Iterable[dict[str, object]]) -> list[int]:
+        return [value["score"] for value in values if "score" in value]
+
+    scores = summarize(results)
+    if warning and skipped and total == 0:
+        status = "warning"
+    elif warning:
+        status = "partial"
+    elif skipped:
+        status = "filtered"
+    else:
+        status = "ok"
+    return {
+        "status": status,
+        "items": results,
+        "skipped": skipped,
+        "total": total,
+        "scores": scores,
+        "warning": warning,
+    }

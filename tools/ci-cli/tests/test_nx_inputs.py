@@ -80,6 +80,11 @@ class NxInputBoundaryTests(unittest.TestCase):
         self.assertNotIn("{workspaceRoot}/Directory.Build.props", go)
         self.assertIn("{workspaceRoot}/.github/toolchains/python-version", python)
         self.assertIn("{workspaceRoot}/.github/toolchains/coverage-version", python)
+        self.assertIn("{workspaceRoot}/.github/toolchains/ruff-version", python)
+        self.assertIn("{workspaceRoot}/.github/toolchains/complexipy-version", python)
+        self.assertIn("{workspaceRoot}/tools/ci-cli/complexity.toml", python)
+        self.assertIn("{workspaceRoot}/tools/ci-cli/requirements-dev.in", python)
+        self.assertIn("{workspaceRoot}/tools/ci-cli/requirements-dev.txt", python)
         self.assertNotIn("{workspaceRoot}/pnpm-lock.yaml", python)
         for shared in (node, dotnet, go, python):
             self.assertIn(
@@ -147,52 +152,79 @@ class NxInputBoundaryTests(unittest.TestCase):
         self.assertIn("!dotnet-workspace", self.nx["release"]["projects"])
 
     def test_every_project_declares_matching_platform_inputs(self):
-        expected = {
-            "platform:dotnet": "dotnetShared",
-            "platform:angular": "nodeShared",
-            "platform:agnostic": "nodeShared",
-        }
         for path in sorted(ROOT.glob("**/project.json")):
             if "node_modules" in path.parts or ".nx" in path.parts:
                 continue
             data = load_json(path)
             relative = path.parent.relative_to(ROOT).as_posix()
             tags = set(data.get("tags", []))
-            if relative == "tools/memwell-cli":
-                shared = {"goShared"}
-            elif relative == "tools/ci-cli":
-                shared = {"pythonShared"}
-            elif "platform:dotnet" in tags:
-                shared = {"dotnetShared"}
-            else:
-                shared = {"nodeShared"}
-                if "platform:angular" in tags:
-                    shared.add("webTooling")
-            for name, target in data.get("targets", {}).items():
-                if name in {"serve", "clean", "watch", "tidy", "ensure-coverage-dir"}:
-                    continue
-                inputs = target.get("inputs", [])
-                self.assertTrue(shared.issubset(inputs), f"{relative}:{name} {inputs}")
-                self.assertIn("default", inputs, f"{relative}:{name}")
-                for item in inputs:
-                    if item.startswith("{workspaceRoot}"):
-                        self.assertNotIn("WORKSPACE_IMAGE", item)
-                        self.assertNotIn("docker", item)
-            if "platform:dotnet" in tags:
-                for name, target in data.get("targets", {}).items():
-                    inputs = target.get("inputs", [])
-                    self.assertNotIn("nodeShared", inputs, f"{relative}:{name}")
-                    self.assertNotIn("goShared", inputs, f"{relative}:{name}")
-            if "platform:angular" in tags:
-                for name, target in data.get("targets", {}).items():
-                    inputs = target.get("inputs", [])
-                    self.assertNotIn("dotnetShared", inputs, f"{relative}:{name}")
-                    self.assertNotIn("goShared", inputs, f"{relative}:{name}")
-            for tag, expected_input in expected.items():
-                if tag in tags:
-                    for name, target in data.get("targets", {}).items():
-                        if name not in {"serve", "clean", "watch", "tidy", "ensure-coverage-dir"}:
-                            self.assertIn(expected_input, target.get("inputs", []))
+            targets = data.get("targets", {})
+            shared = _expected_shared_inputs(relative, tags)
+            _assert_target_inputs(self, relative, targets, shared)
+            _assert_platform_boundaries(self, relative, targets, tags)
+            _assert_platform_inputs(self, relative, targets, tags)
+
+
+EXCLUDED_TARGETS = {"serve", "clean", "watch", "tidy", "ensure-coverage-dir"}
+
+
+def _expected_shared_inputs(relative: str, tags: set[str]) -> set[str]:
+    if relative == "tools/memwell-cli":
+        return {"goShared"}
+    if relative == "tools/ci-cli":
+        return {"pythonShared"}
+    if "platform:dotnet" in tags:
+        return {"dotnetShared"}
+    shared = {"nodeShared"}
+    if "platform:angular" in tags:
+        shared.add("webTooling")
+    return shared
+
+
+def _assert_target_inputs(test: unittest.TestCase, relative: str, targets: dict, shared: set[str]) -> None:
+    for name, target in targets.items():
+        if name in EXCLUDED_TARGETS:
+            continue
+        inputs = target.get("inputs", [])
+        test.assertTrue(shared.issubset(inputs), f"{relative}:{name} {inputs}")
+        test.assertIn("default", inputs, f"{relative}:{name}")
+        for item in inputs:
+            if item.startswith("{workspaceRoot}"):
+                test.assertNotIn("WORKSPACE_IMAGE", item)
+                test.assertNotIn("docker", item)
+
+
+def _assert_platform_boundaries(
+    test: unittest.TestCase, relative: str, targets: dict, tags: set[str]
+) -> None:
+    rules = [
+        ("platform:dotnet", ("nodeShared", "goShared")),
+        ("platform:angular", ("dotnetShared", "goShared")),
+    ]
+    for tag, forbidden in rules:
+        if tag not in tags:
+            continue
+        for name, target in targets.items():
+            inputs = target.get("inputs", [])
+            for item in forbidden:
+                test.assertNotIn(item, inputs, f"{relative}:{name}")
+
+
+def _assert_platform_inputs(
+    test: unittest.TestCase, relative: str, targets: dict, tags: set[str]
+) -> None:
+    expected = {
+        "platform:dotnet": "dotnetShared",
+        "platform:angular": "nodeShared",
+        "platform:agnostic": "nodeShared",
+    }
+    for tag, expected_input in expected.items():
+        if tag not in tags:
+            continue
+        for name, target in targets.items():
+            if name in EXCLUDED_TARGETS:
+                continue
+            test.assertIn(expected_input, target.get("inputs", []))
 
 
 if __name__ == "__main__":

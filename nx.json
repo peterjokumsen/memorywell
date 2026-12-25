@@ -86,7 +86,12 @@
       "nativeToolchain",
       "{workspaceRoot}/.github/toolchains/python-version",
       "{workspaceRoot}/.github/toolchains/coverage-version",
-      "{workspaceRoot}/.github/toolchains/pre-commit-version"
+      "{workspaceRoot}/.github/toolchains/pre-commit-version",
+      "{workspaceRoot}/.github/toolchains/ruff-version",
+      "{workspaceRoot}/.github/toolchains/complexipy-version",
+      "{workspaceRoot}/tools/ci-cli/complexity.toml",
+      "{workspaceRoot}/tools/ci-cli/requirements-dev.in",
+      "{workspaceRoot}/tools/ci-cli/requirements-dev.txt"
     ],
     "screenshotReport": [
       "{workspaceRoot}/tools/memwell-cli/internal/screenshotreport/**/*",
