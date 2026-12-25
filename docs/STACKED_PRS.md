@@ -228,7 +228,14 @@ explicit `incremental_*` / `cumulative_*` outputs plus the detailed schema-v2
   dispatches and unresolved main pushes run full validation. Sonar is owned by
   the standalone `.github/workflows/sonar.yml` on main; ordinary main CI skips
   Sonar and both complete E2E jobs by event policy. Full Web and BFF E2E
-  execution is owned by scheduled/manual `nightly-e2e.yml`. Merge-group/
+  execution is owned by scheduled/manual `nightly-e2e.yml`. E2E project
+  execution can reuse the serial-safe `.github/workflows/e2e.yml` foundation
+  behind explicit opt-in (`E2E_EXECUTION_MODE=parallel` or
+  `e2e-execution-mode=parallel`, initial `max-parallel=3`, `fail-fast=false`);
+  serial remains default until the hosted benchmark threshold in
+  `CI_BENCHMARKS.md` is met and approved. Parallel jobs never bypass preflight
+  matrix validation, per-project evidence completeness or canonical fan-in
+  report/screenshot assembly. Merge-group/
   non-main dispatch keeps conservative full validation and PR Sonar behavior.
   The candidate plan's Nx project/task graph (never a separate file matcher) is
   authoritative; planning errors conservatively run validation/E2E and are

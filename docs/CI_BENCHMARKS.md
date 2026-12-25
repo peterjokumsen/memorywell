@@ -719,3 +719,77 @@ Limitations: shard runs were measured sequentially on one host (project-level
 shards to avoid shared port collision); no concurrent two-runner local wall
 measurement or live sharded GitHub run was performed because rollout was not
 justified. No savings claim is made beyond the measured table above.
+
+## Reusable project-level E2E execution and hosted benchmark requirements (#482)
+
+Three stacked layers add validated Nx project matrices, a `workflow_call`-only
+`.github/workflows/e2e.yml`, fail-closed per-project evidence fan-in and canonical
+report/screenshot assembly, then opt-in caller integration. Parallel mode runs
+one explicit Nx project target per isolated `ubuntu-24.04` runner with initial
+`max-parallel: 3` and `fail-fast: false`; serial execution remains the default
+and rollback path. No Nx Cloud Workers, new paid services, new secrets or
+broader permissions are added.
+
+### Established threshold before hosted tests
+
+- **Material benefit:** same-candidate, repeated hosted cold/warm serial-vs-
+  project-parallel A/B runs show at least a 15% reduction in end-to-end nightly
+  wall time or Required critical path, without regressing representative 0/1/
+  multi-project PR scopes.
+- **Cost/reliability limit:** summed/billed runner minutes do not increase by
+  more than 10% (owner-approved budget is still required for any increase), no
+  new failures/flakes, exact test/screenshot/report parity, and acceptable
+  queue/fan-in latency. Available allowance and explicit per-minute pricing
+  must be supplied separately; summed durations are never relabeled as billed
+  minutes or cost.
+- **Rollout rule:** only enable parallel by default after both thresholds pass
+  on hosted runners; otherwise keep serial default and record an explicit
+  owner-approved deferral.
+
+### Current decision and evidence status (2026-12-25)
+
+**Retain serial default; parallel remains explicit opt-in.** No hosted A/B
+serial-vs-parallel runs were dispatched for this implementation session, so
+there are no new hosted run links, cold/warm samples, billed-minute or cost
+evidence to approve a default flip. The local #436 tables above are historical
+single-host context, not hosted proof for #482, and no savings are claimed from
+them. The reproducible pilot budget (at least paired cold/warm nightly runs and
+representative PR scopes) requires owner approval; #482's hosted benchmark and
+default-enablement acceptance item remains open pending that evidence.
+
+### Reproducible pilot procedure
+
+1. Choose one immutable candidate commit on a branch containing this stack.
+   Dispatch `nightly-e2e.yml` at that exact commit in serial and parallel modes
+   with Pages publication disabled (`-f skip-report-publication=true`) so the
+   pilot creates no live Pages deployment:
+   `gh workflow run nightly-e2e.yml --ref <sha> -f e2e-execution-mode=serial -f skip-report-publication=true`
+   and the same with `-f e2e-execution-mode=parallel`.
+2. Capture cold and warm repeats (alternate order/control cache state), plus
+   representative affected PR dispatch scopes. Do not use a single warm-order
+   run as the sole comparison.
+3. Measure hosted and artifact evidence without inventing values:
+
+   ```sh
+   ./tools/shims/ci e2e-benchmark \
+     --serial-run <id> --parallel-run <id> \
+     --serial-report <downloaded-ci-report.json> \
+     --parallel-report <downloaded-ci-report.json> \
+     --output ci-reports/e2e-benchmark.json \
+     --markdown ci-reports/e2e-benchmark.md \
+     --price-per-minute <owner-approved-rate>
+   ```
+
+   Without `--price-per-minute` the tool reports cost as unavailable. It fails
+   closed on malformed or truncated jobs payloads and labels incomplete/failed
+   jobs as not a clean comparison. Compare per-project test identity/counts,
+   screenshots/manifest parity and report artifacts alongside job timings.
+
+4. If material benefit and acceptable cost/reliability are proven, enable the
+   default through repository variable `E2E_EXECUTION_MODE=parallel` (initial
+   `E2E_MAX_PARALLEL=3`) and record run links/threshold evidence on #482/#278.
+   Rollback is immediate: set/clear `E2E_EXECUTION_MODE=serial` or omit the
+   dispatch input. The existing serial `web-e2e`/`bff-e2e` and nightly serial
+   jobs remain intact with unchanged canonical artifact names, baseline
+   provenance and one writer/publisher; parallel fan-in validates exact
+   project evidence before emitting the same canonical artifacts.

@@ -128,6 +128,20 @@ intentionally not enabled: the documented assessment in
 preserve artifact/report/screenshot provenance and avoid extra runner/complexity
 without a proven end-to-end Required win; BFF E2E remains single-runner too.
 
+Reusable project-level execution (#482) is available in
+`.github/workflows/e2e.yml`, selected through validated
+`ci e2e-config`/`candidate-plan`/`e2e-plan` matrices and opt-in
+`E2E_EXECUTION_MODE=parallel` (or the `e2e-execution-mode` dispatch input).
+Serial execution remains the default and rollback path; parallel per-project
+jobs use isolated runners (`max-parallel` default 3, `fail-fast: false`) and a
+fail-closed fan-in validates exact per-project evidence/JUnit outputs before
+emitting canonical `playwright-report-*`, `playwright-test-output-*`,
+`web-screenshots`, `web-screenshot-diff`, `ci-report-*-e2e` and test result
+checks. Missing/duplicate/stale/incomplete evidence cannot yield a green
+Required check. `ci e2e-benchmark` measures hosted serial-vs-parallel run
+timings/parity with explicit unavailable states; rollout remains gated on the
+hosted threshold in [`CI_BENCHMARKS.md`](CI_BENCHMARKS.md).
+
 ### Web screenshot matrix
 
 Expected screenshot coverage is declared as optional manifest `expected`
@@ -195,6 +209,10 @@ the `web-screenshots` artifact.
 
 Screenshot capture runs on affected PR web E2E runs (`WEB_E2E_SCREENSHOTS=1`)
 and on `.github/workflows/nightly-e2e.yml`, whose display name is `nightly-e2e`.
+Parallel opt-in nightly mode first resolves the full Nx project inventory with
+`ci e2e-plan` (all actual `e2e` targets, no hardcoded project list) and
+`skip-report-publication=true` disables Pages publication for no-publish
+benchmark pilots; serial remains default.
 Scheduled and authorized manual-dispatch runs always execute the full Web/BFF
 E2E flow, while a `main` push executes it only when the lightweight read-only,
 no-cloud gate (`ci nightly-gate`) verifies that Nx selects `ci-dashboard`
