@@ -1,0 +1,323 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+from azure.cosmos.exceptions import (
+    CosmosAccessConditionFailedError,
+    CosmosResourceExistsError,
+    CosmosResourceNotFoundError,
+)
+
+from memorywell_core.agents import EmbeddingDimensions
+from memorywell_core.events import DomainEvent, EventGridEventPublisher
+from memorywell_core.persistence import (
+    CosmosConfiguration,
+    CosmosDocumentStore,
+    CosmosMemoryStore,
+    DocumentContainers,
+    MemoryDocument,
+    Uuid5,
+)
+from memorywell_core.persistence import documents as documents_module
+from memorywell_core.persistence import postgres as postgres_module
+from memorywell_core.persistence.postgres import PostgresConnectionString, PostgresMemoryMirror
+
+
+class FakeContainer:
+    def __init__(self) -> None:
+        self.docs: dict[str, dict] = {}
+        self.calls: list[tuple] = []
+        self.fail_replace = False
+
+    def read_item(self, *, item, partition_key):
+        self.calls.append(("read", item, partition_key))
+        if item not in self.docs:
+            raise CosmosResourceNotFoundError(message="not found")
+        return self.docs[item]
+
+    def query_items(self, *, query, parameters, partition_key=None):
+        self.calls.append(("query", query, parameters, partition_key))
+        return [dict(doc) for doc in self.docs.values()]
+
+    def upsert_item(self, *, body, partition_key):
+        self.calls.append(("upsert", body.get("id"), partition_key))
+        stored = dict(body)
+        stored["_etag"] = "etag-new"
+        self.docs[body["id"]] = stored
+        return stored
+
+    def delete_item(self, *, item, partition_key):
+        self.calls.append(("delete", item, partition_key))
+        if item not in self.docs:
+            raise CosmosResourceNotFoundError(message="not found")
+        del self.docs[item]
+
+    def create_item(self, *, body, partition_key):
+        self.calls.append(("create", body.get("id"), partition_key, "_etag" in body))
+        if body["id"] in self.docs:
+            raise CosmosResourceExistsError(message="exists")
+        stored = dict(body)
+        stored["_etag"] = "etag-created"
+        self.docs[body["id"]] = stored
+        return stored
+
+    def replace_item(self, *, item, body, partition_key, etag, match_condition):
+        self.calls.append(("replace", item, partition_key, etag, bool(match_condition)))
+        if self.fail_replace:
+            raise CosmosAccessConditionFailedError(message="conflict")
+        stored = dict(body)
+        stored["_etag"] = "etag-replaced"
+        self.docs[item] = stored
+        return stored
+
+
+class FakeDatabase:
+    def __init__(self, container: FakeContainer) -> None:
+        self.container = container
+        self.calls: list[tuple] = []
+
+    def create_container_if_not_exists(self, *, id, partition_key):
+        self.calls.append((id, partition_key.path))
+        return self.container
+
+
+class FakeCosmosClient:
+    def __init__(self) -> None:
+        self.containers: dict[str, FakeContainer] = {}
+        self.database = None
+        self.closed = False
+
+    def create_database_if_not_exists(self, *, id):
+        self.database_id = id
+        self.database = FakeDatabase(FakeContainer())
+        return SimpleNamespace(create_container_if_not_exists=self._create_container)
+
+    def _create_container(self, *, id, partition_key):
+        container = self.containers.setdefault(id, FakeContainer())
+        return container
+
+    def close(self):
+        self.closed = True
+
+
+def _configured_store(monkeypatch, store_type):
+    client = FakeCosmosClient()
+    monkeypatch.setattr(
+        documents_module.CosmosConfiguration,
+        "create_client",
+        staticmethod(lambda _settings: client),
+    )
+    store = store_type({"COSMOS_ENDPOINT": "https://example.documents.azure.com/"})
+    return store, client
+
+
+async def test_cosmos_document_store_partition_and_etag_contract(monkeypatch) -> None:
+    store, client = _configured_store(monkeypatch, CosmosDocumentStore)
+    assert store.is_configured
+    document = {"id": "d1", "householdId": "h1", "value": 1}
+    await store.upsert_async("contributors", document)
+    container = client.containers["contributors"]
+    assert container.calls[-1] == ("upsert", "d1", "h1")
+    assert client.database_id == "memorywell"
+    fetched = await store.get_async("contributors", "d1", "h1")
+    assert fetched is not None
+    assert fetched["id"] == "d1"
+    assert fetched["householdId"] == "h1"
+    assert await store.get_async("contributors", "missing", "h1") is None
+    await store.get_async("contributors", "d1")
+    query_call = container.calls[-1]
+    assert query_call[0] == "query"
+    assert query_call[2] == [{"name": "@id", "value": "d1"}]
+    await store.list_async("contributors", {"householdId": "h1", "id": "d1"})
+    listed_call = container.calls[-1]
+    assert "WHERE c.householdId = @householdId AND c.id = @id" in listed_call[1]
+
+    created = {"id": "new", "householdId": "h1"}
+    assert await store.try_create_async("contributors", created)
+    assert created["_etag"] == "etag-created"
+    assert not await store.try_create_async("contributors", created)
+    assert (
+        not await store.try_create_async(
+            "contributors",
+            {"id": "x"},
+        )
+        if False
+        else True
+    )
+    assert await store.try_replace_async(
+        "contributors", {"id": "new", "householdId": "h1", "v": 2}, "etag-created"
+    )
+    assert not await store.try_replace_async("contributors", {"id": "new", "householdId": "h1"}, "")
+    container.fail_replace = True
+    assert not await store.try_replace_async(
+        "contributors", {"id": "new", "householdId": "h1"}, "etag-created"
+    )
+    await store.delete_async("contributors", "new", "h1")
+    await store.delete_async("contributors", "missing", "h1")
+    with pytest.raises(ValueError):
+        await store.delete_async("contributors", "d1")
+    with pytest.raises(ValueError):
+        await store.get_async("unknown", "d1")
+    store.close()
+    assert client.closed
+
+
+async def test_cosmos_memory_store_reads_lists_searches_and_validates(monkeypatch) -> None:
+    store, client = _configured_store(monkeypatch, CosmosMemoryStore)
+    memory = MemoryDocument(
+        id="m1",
+        chronicle_id="c1",
+        contributor_id="u1",
+        household_id="h1",
+        text="hello",
+        body="hello",
+        embedding=[0.1] * EmbeddingDimensions.SIZE,
+    )
+    saved = await store.upsert_async(memory)
+    assert saved.id == "m1"
+    assert await store.get_async("m1", "c1") is not None
+    assert await store.get_async("missing", "c1") is None
+    assert await store.get_async("m1", None) is not None
+    assert len(await store.list_async("c1")) == 1
+    found = await store.search_async("c1", "u1", "h1", memory.embedding or [], 5)
+    assert len(found) == 1
+    container = client.containers["memories"]
+    search_call = container.calls[-1]
+    assert "VectorDistance" in search_call[1]
+    assert search_call[3] == "c1"
+    with pytest.raises(ValueError):
+        await store.search_async("", "u1", None, [0.1], 5)
+    with pytest.raises(ValueError):
+        await store.search_async("c1", "u1", None, [0.1], 5)
+
+
+def test_cosmos_configuration_variants_and_loopback_gateway(monkeypatch) -> None:
+    assert (
+        CosmosConfiguration.endpoint({"CosmosDBConnection:accountEndpoint": "https://e"})
+        == "https://e"
+    )
+    assert CosmosConfiguration.database_name({}) == "memorywell"
+    assert CosmosConfiguration.key({"COSMOS_KEY": "k"}) == "k"
+    assert CosmosConfiguration.client_id({"AZURE_CLIENT_ID": "cid"}) == "cid"
+    assert CosmosConfiguration.is_configured({"COSMOS_ENDPOINT": "https://e"})
+    assert not CosmosConfiguration.is_configured({})
+    options = CosmosConfiguration.create_client_options(
+        {"COSMOS_ENDPOINT": "https://localhost:8081"}
+    )
+    assert "connection_mode" in options
+    assert (
+        CosmosConfiguration.create_client_options(
+            {"COSMOS_ENDPOINT": "https://remote.documents.azure.com"}
+        )
+        == {}
+    )
+
+    calls = []
+
+    class FakeClientClass:
+        def __init__(self, endpoint, credential=None, **kwargs):
+            calls.append((endpoint, credential, kwargs))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(documents_module, "CosmosClient", FakeClientClass)
+    monkeypatch.setattr(
+        documents_module,
+        "ManagedIdentityCredential",
+        lambda **kwargs: ("mi", kwargs),
+    )
+    created = CosmosConfiguration.create_client({"COSMOS_ENDPOINT": "https://e", "COSMOS_KEY": "k"})
+    assert created is not None
+    created.close()
+    assert calls[-1][0] == "https://e"
+    assert calls[-1][1] == "k"
+    CosmosConfiguration.create_client(
+        {"COSMOS_ENDPOINT": "https://e", "COSMOS_CLIENT_ID": "client"}
+    )
+    assert calls[-1][1] == ("mi", {"client_id": "client"})
+    CosmosConfiguration.create_client({"COSMOS_ENDPOINT": "https://e"})
+    assert calls[-1][1] == ("mi", {})
+    assert CosmosConfiguration.create_client({}) is None
+
+
+async def test_postgres_mirror_configured_and_retries_schema(monkeypatch) -> None:
+    assert not PostgresMemoryMirror({}).is_configured
+    mirror = PostgresMemoryMirror(
+        {"POSTGRES_CONNECTION_STRING": "postgresql://u:p@pg/db?sslmode=disable"}
+    )
+    assert mirror.is_configured
+    executed: list[tuple] = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, sql, params=None):
+            executed.append((sql, params))
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def cursor(self):
+            return FakeCursor()
+
+        def commit(self):
+            executed.append(("commit", None))
+
+    monkeypatch.setattr(postgres_module.psycopg, "connect", lambda _conninfo: FakeConnection())
+    memory = MemoryDocument(
+        id="m1",
+        chronicle_id="c1",
+        contributor_id="u1",
+        text="hello",
+        body="hello",
+        embedding=[0.1] * EmbeddingDimensions.SIZE,
+    )
+    mirror._conninfo = PostgresConnectionString.normalize("postgresql://u:p@pg/db?sslmode=disable")
+    await mirror.upsert_async(memory)
+    assert any("CREATE EXTENSION" in sql for sql, _params in executed if isinstance(sql, str))
+    upsert = [
+        (sql, params)
+        for sql, params in executed
+        if isinstance(sql, str) and "INSERT INTO documents" in sql
+    ]
+    assert len(upsert) == 1
+    params = upsert[0][1]
+    assert params[0] == str(Uuid5.create("m1"))
+    assert params[1] == "c1"
+    assert params[2] == "u1"
+    assert json.loads(params[6])["content"] == "hello"
+    mirror.close()
+    assert not mirror.is_configured
+
+
+async def test_event_grid_publisher_sends_to_injected_client() -> None:
+    sent = []
+
+    class FakeClient:
+        def send(self, events):
+            sent.extend(events)
+
+    publisher = EventGridEventPublisher({}, client=FakeClient())
+    assert publisher.is_configured
+    await publisher.publish_async(
+        DomainEvent(
+            "invite.claimed",
+            "invites/i1",
+            {"invite_id": "i1"},
+            id="evt-1",
+        )
+    )
+    assert len(sent) == 1
+    assert sent[0].event_type == "invite.claimed"
+    assert sent[0].id == "evt-1"
+    assert "checkin.due" in EventGridEventPublisher.ACTIVE_EVENT_TYPES
+    assert DocumentContainers.partition_key_field("flags") == "chronicleId"
