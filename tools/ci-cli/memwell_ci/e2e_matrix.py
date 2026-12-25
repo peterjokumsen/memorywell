@@ -54,7 +54,7 @@ DEFAULT_MAX_PARALLEL = 3
 DEFAULT_TIMEOUT = 300
 PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-RUN_ID_RE = re.compile(r"^[0-9]{1,30}$")
+RUN_ID_RE = re.compile(r"^\d{1,30}$")
 REASON_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$")
 ALLOWED_ENTRY_KEYS = {
     "id",
@@ -662,7 +662,7 @@ def _validate_config(mode: str, max_parallel: str | int) -> tuple[str, str]:
     raw = str(max_parallel if max_parallel is not None else "").strip()
     if not raw:
         raw = str(DEFAULT_MAX_PARALLEL)
-    if not re.fullmatch(r"[1-9][0-9]?", raw):
+    if not re.fullmatch(r"[1-9]\d?", raw):
         raise ValueError(f"Invalid E2E max-parallel value {max_parallel!r}.")
     value = int(raw)
     if value > MAX_PARALLEL_LIMIT:
@@ -717,13 +717,102 @@ def write_output_lines(path: str, lines: list[str]) -> None:
         output.write("\n")
 
 
-def _evidence_path(evidence_dir: Path, suite: str, project: str) -> Path:
-    return evidence_dir / suite / f"{project}.json"
+def _evidence_directory(evidence_dir: Path, suite: str) -> Path | None:
+    if suite == "web":
+        return evidence_dir / "web"
+    if suite == "bff":
+        return evidence_dir / "bff"
+    return None
 
 
-def _junit_path(root: Path, suite: str, project: str) -> Path:
+def _safe_evidence_files(
+    evidence_dir: Path, suite: str
+) -> tuple[Path, list[Path]]:
+    candidate_dir = _evidence_directory(evidence_dir, suite)
+    if candidate_dir is None:
+        return evidence_dir.resolve(), []
+    base = evidence_dir.resolve()
+    try:
+        resolved_dir = candidate_dir.resolve()
+        relative = resolved_dir.relative_to(base)
+    except (OSError, ValueError):
+        return base, []
+    if len(relative.parts) != 1:
+        return base, []
+    files: list[Path] = []
+    for path in sorted(candidate_dir.glob("*.json")):
+        try:
+            resolved_file = path.resolve()
+        except OSError:
+            continue
+        if resolved_file.parent != resolved_dir or path.is_symlink():
+            continue
+        files.append(resolved_file)
+    return resolved_dir, files
+
+
+def _read_evidence_payload(
+    path: Path, resolved_dir: Path
+) -> tuple[dict[str, Any], str]:
+    try:
+        resolved = path.resolve()
+        resolved.relative_to(resolved_dir)
+    except (OSError, ValueError):
+        return {}, f"evidence {path.name} escapes its directory"
+    try:
+        raw = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return {}, f"evidence {path.name} is unreadable: {error}"
+    if not isinstance(raw, dict):
+        return {}, f"evidence {path.name} must be a JSON object"
+    return raw, ""
+
+
+def _validate_evidence_payload(
+    raw: dict[str, Any],
+    manifest: dict[str, Any],
+    project: str,
+) -> list[str]:
+    errors: list[str] = []
+    expected = {
+        "schemaVersion": EVIDENCE_SCHEMA_VERSION,
+        "suite": manifest.get("suite"),
+        "platform": manifest.get("platform"),
+        "project": project,
+        "target": "e2e",
+        "candidate": manifest.get("candidate"),
+        "runId": manifest.get("runId"),
+        "runAttempt": manifest.get("runAttempt"),
+    }
+    for key, value in expected.items():
+        if raw.get(key) != value:
+            errors.append(f"evidence {project}.{key} mismatch")
+    if raw.get("status") not in EVIDENCE_STATUSES:
+        errors.append(f"evidence {project}.status is invalid")
+    return errors
+
+
+def _discover_junit_projects(root: Path, suite: str) -> set[str]:
     subdir = "apps" if suite == "web" else "backends"
-    return root / "dist" / ".playwright" / subdir / project / "junit.xml"
+    base = root / "dist" / ".playwright" / subdir
+    if not base.is_dir():
+        return set()
+    return {
+        path.parent.name
+        for path in base.glob("*/junit.xml")
+        if path.is_file() and path.stat().st_size > 0
+    }
+
+
+def _validate_project_junit(
+    root: Path, manifest: dict[str, Any], project: str
+) -> list[str]:
+    suite = str(manifest.get("suite") or "")
+    if suite not in SUITE_PLATFORMS:
+        return [f"missing-junit:{project}"]
+    if project not in _discover_junit_projects(root, suite):
+        return [f"missing-junit:{project}"]
+    return []
 
 
 def project_evidence_document(
@@ -758,78 +847,35 @@ def project_evidence_document(
     }
 
 
-def _validate_evidence_file(
-    path: Path,
-    manifest: dict[str, Any],
-    project: str,
+def _evidence_discovery_errors(
+    discovered: list[str], expected: list[str]
 ) -> list[str]:
-    errors: list[str] = []
-    raw, error = _load_object(path.read_text(encoding="utf-8"), f"evidence {path.name}")
-    if error:
-        return [error]
-    expected = {
-        "schemaVersion": EVIDENCE_SCHEMA_VERSION,
-        "suite": manifest.get("suite"),
-        "platform": manifest.get("platform"),
-        "project": project,
-        "target": "e2e",
-        "candidate": manifest.get("candidate"),
-        "runId": manifest.get("runId"),
-        "runAttempt": manifest.get("runAttempt"),
-    }
-    for key, value in expected.items():
-        if raw.get(key) != value:
-            errors.append(f"evidence {project}.{key} mismatch")
-    if raw.get("status") not in EVIDENCE_STATUSES:
-        errors.append(f"evidence {project}.status is invalid")
-    return errors
-
-
-def _validate_project_junit(
-    root: Path, manifest: dict[str, Any], project: str
-) -> list[str]:
-    path = _junit_path(
-        root, str(manifest.get("suite") or ""), project
-    )
-    if not path.is_file() or path.stat().st_size == 0:
-        return [f"missing-junit:{project}"]
-    return []
-
-
-def _discover_evidence_errors(
-    expected: list[str], evidence_dir: Path, suite: str, errors: list[str]
-) -> None:
-    evidence_root = evidence_dir / suite
-    discovered = sorted(
-        path.stem for path in evidence_root.glob("*.json") if path.is_file()
-    )
     expected_names = sorted(str(item) for item in expected)
-    if discovered == expected_names:
-        return
+    if sorted(discovered) == expected_names:
+        return []
+    errors: list[str] = []
     missing = sorted(set(expected_names) - set(discovered))
     unexpected = sorted(set(discovered) - set(expected_names))
     if missing:
         errors.append(f"missing-project-evidence:{','.join(missing)}")
     if unexpected:
         errors.append(f"unexpected-project-evidence:{','.join(unexpected)}")
+    return errors
 
 
-def _project_status(
-    manifest: dict[str, Any],
-    evidence_dir: Path,
-    suite: str,
-    project: str,
-    errors: list[str],
-) -> str | None:
-    path = _evidence_path(evidence_dir, suite, project)
-    if not path.is_file():
-        return None
-    errors.extend(_validate_evidence_file(path, manifest, project))
-    raw, _ = _load_object(path.read_text(encoding="utf-8"), "evidence")
-    status = str(raw.get("status") or "")
-    if status not in EVIDENCE_STATUSES:
-        errors.append(f"evidence {project}.status is invalid")
-    return status
+def _load_discovered_evidence(
+    evidence_dir: Path, suite: str
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    resolved_dir, files = _safe_evidence_files(evidence_dir, suite)
+    payloads: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    for path in files:
+        raw, error = _read_evidence_payload(path, resolved_dir)
+        if error:
+            errors.append(error)
+            continue
+        payloads[path.stem] = raw
+    return payloads, errors
 
 
 def _collect_project_statuses(
@@ -838,18 +884,22 @@ def _collect_project_statuses(
     evidence_dir: Path,
     suite: str,
 ) -> tuple[list[str], list[str], list[str]]:
-    errors: list[str] = []
+    payloads, errors = _load_discovered_evidence(evidence_dir, suite)
+    errors.extend(_evidence_discovery_errors(list(payloads), expected))
     failed: list[str] = []
     statuses: list[str] = []
-    for project in expected:
-        project_name = str(project)
-        status = _project_status(manifest, evidence_dir, suite, project_name, errors)
-        if status is None:
-            failed.append(project_name)
+    for project in (str(item) for item in expected):
+        raw = payloads.get(project)
+        if raw is None:
+            failed.append(project)
             continue
+        errors.extend(_validate_evidence_payload(raw, manifest, project))
+        status = str(raw.get("status") or "")
+        if status not in EVIDENCE_STATUSES:
+            errors.append(f"evidence {project}.status is invalid")
         statuses.append(status)
         if status != "success":
-            failed.append(project_name)
+            failed.append(project)
     return failed, statuses, errors
 
 
@@ -890,7 +940,6 @@ def validate_results(
             [],
         )
     errors: list[str] = []
-    _discover_evidence_errors(expected, evidence_dir, suite, errors)
     failed, statuses, project_errors = _collect_project_statuses(
         manifest, expected, evidence_dir, suite
     )

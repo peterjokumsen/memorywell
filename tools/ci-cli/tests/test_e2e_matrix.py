@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -7,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from memwell_ci import candidate_plan, e2e_matrix, preflight
+from memwell_ci import candidate_plan, cli, e2e_matrix, preflight
 from tests.test_candidate_plan import (
     CUMULATIVE,
     HEAD,
@@ -405,6 +407,394 @@ class E2eMatrixTests(unittest.TestCase):
             plan["incremental"]["e2e"]["bff"]["matrix"]["expectedProjects"],
             ["backends-bff"],
         )
+
+    def test_cli_config_and_matrix_validation_commands(self):
+        bundle = e2e_matrix.matrix_from_outcome(
+            outcome(["web-dashboard"]),
+            suite="web",
+            platform="angular",
+            mode="affected",
+            base=INCREMENTAL,
+            head=HEAD,
+            reason="pr-incremental",
+            run_id=RUN_ID,
+            run_attempt=RUN_ATTEMPT,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest_path = root / "manifest.json"
+            matrix_path = root / "matrix.json"
+            manifest_path.write_text(json.dumps(bundle.manifest), encoding="utf-8")
+            matrix_path.write_text(json.dumps(bundle.matrix), encoding="utf-8")
+            output = root / "github-output.txt"
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    cli.main(
+                        [
+                            "e2e-config",
+                            "--mode",
+                            "parallel",
+                            "--max-parallel",
+                            "3",
+                            "--github-output",
+                            str(output),
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    cli.main(
+                        [
+                            "e2e-matrix",
+                            "validate",
+                            "--manifest",
+                            str(manifest_path),
+                            "--matrix",
+                            str(matrix_path),
+                            "--suite",
+                            "web",
+                            "--platform",
+                            "angular",
+                            "--candidate-sha",
+                            HEAD,
+                            "--run-id",
+                            RUN_ID,
+                            "--run-attempt",
+                            RUN_ATTEMPT,
+                            "--execution-mode",
+                            "parallel",
+                            "--github-output",
+                            str(output),
+                        ]
+                    ),
+                    0,
+                )
+            text = output.read_text(encoding="utf-8")
+            self.assertIn("e2e_execution_mode=parallel", text)
+            self.assertIn("run_mode=parallel", text)
+            self.assertIn("matrix_status=planned", text)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(["e2e-config", "--mode", "bogus"]), 1)
+                self.assertEqual(
+                    cli.main(
+                        [
+                            "e2e-matrix",
+                            "validate",
+                            "--manifest",
+                            str(root / "missing.json"),
+                            "--matrix",
+                            str(matrix_path),
+                        ]
+                    ),
+                    1,
+                )
+
+    def test_cli_project_evidence_and_validate_results_commands(self):
+        bundle = e2e_matrix.matrix_from_outcome(
+            outcome(["web-dashboard"]),
+            suite="web",
+            platform="angular",
+            mode="affected",
+            base=INCREMENTAL,
+            head=HEAD,
+            reason="pr-incremental",
+            run_id=RUN_ID,
+            run_attempt=RUN_ATTEMPT,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest_path = root / "manifest.json"
+            manifest_path.write_text(json.dumps(bundle.manifest), encoding="utf-8")
+            evidence_path = root / "ci-reports/e2e-evidence/web/web-dashboard.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main(
+                    [
+                        "e2e-matrix",
+                        "project-evidence",
+                        "--suite",
+                        "web",
+                        "--platform",
+                        "angular",
+                        "--project",
+                        "web-dashboard",
+                        "--candidate-sha",
+                        HEAD,
+                        "--run-id",
+                        RUN_ID,
+                        "--run-attempt",
+                        RUN_ATTEMPT,
+                        "--status",
+                        "success",
+                        "--output",
+                        str(evidence_path),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(
+                json.loads(evidence_path.read_text(encoding="utf-8"))["project"],
+                "web-dashboard",
+            )
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    cli.main(
+                        [
+                            "e2e-matrix",
+                            "project-evidence",
+                            "--suite",
+                            "web",
+                            "--platform",
+                            "angular",
+                            "--project",
+                            "../bad",
+                            "--candidate-sha",
+                            HEAD,
+                            "--run-id",
+                            RUN_ID,
+                            "--run-attempt",
+                            RUN_ATTEMPT,
+                            "--status",
+                            "success",
+                            "--output",
+                            str(root / "bad.json"),
+                        ]
+                    ),
+                    1,
+                )
+            junit = root / "dist/.playwright/apps/web-dashboard/junit.xml"
+            junit.parent.mkdir(parents=True)
+            junit.write_text("<testsuites/>", encoding="utf-8")
+            output = root / "results-output.txt"
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main(
+                    [
+                        "e2e-matrix",
+                        "validate-results",
+                        "--manifest",
+                        str(manifest_path),
+                        "--evidence-dir",
+                        str(root / "ci-reports/e2e-evidence"),
+                        "--root",
+                        str(root),
+                        "--projects-result",
+                        "success",
+                        "--github-output",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("valid=true", output.read_text(encoding="utf-8"))
+            self.assertIn("capture_outcome=success", output.read_text(encoding="utf-8"))
+            evidence_path.unlink()
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(
+                io.StringIO()
+            ):
+                code = cli.main(
+                    [
+                        "e2e-matrix",
+                        "validate-results",
+                        "--manifest",
+                        str(manifest_path),
+                        "--evidence-dir",
+                        str(root / "ci-reports/e2e-evidence"),
+                        "--root",
+                        str(root),
+                        "--projects-result",
+                        "failure",
+                    ]
+                )
+            self.assertEqual(code, 1)
+
+    def test_cli_e2e_plan_command_with_mocked_inventory(self):
+        manifest = e2e_matrix.matrix_from_outcome(
+            outcome(["web-dashboard"]),
+            suite="web",
+            platform="angular",
+            mode="full",
+            base="",
+            head=HEAD,
+            reason="nightly-full-inventory",
+            caller="nightly",
+        )
+        plan = {
+            "schemaVersion": 1,
+            "suites": {
+                "web": {"manifest": manifest.manifest, "matrix": manifest.matrix},
+                "bff": {
+                    "manifest": e2e_matrix.matrix_from_outcome(
+                        outcome(["backends-bff"], platform="dotnet"),
+                        suite="bff",
+                        platform="dotnet",
+                        mode="full",
+                        base="",
+                        head=HEAD,
+                        reason="nightly-full-inventory",
+                        caller="nightly",
+                    ).manifest,
+                    "matrix": {"include": []},
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "plan.json"
+            github_output = root / "github-output.txt"
+            with mock.patch.object(
+                e2e_matrix, "build_nightly_e2e_plan", return_value=plan
+            ), contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main(
+                    [
+                        "e2e-plan",
+                        "--head",
+                        HEAD,
+                        "--output",
+                        str(output),
+                        "--github-output",
+                        str(github_output),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertTrue(output.is_file())
+            self.assertIn(
+                "web_e2e_matrix=", github_output.read_text(encoding="utf-8")
+            )
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(["e2e-plan", "--head", "bad"]), 1)
+
+    def test_edge_cases_in_bundle_validation_and_project_evidence(self):
+        for kwargs, expected in [
+            ({"caller": "invalid"}, "invalid-caller"),
+            ({"head": "bad"}, "invalid-scope-identity"),
+            ({"mode": "bogus"}, "invalid-scope-mode"),
+            ({"mode": "affected", "base": "bad"}, "invalid-scope-identity"),
+            ({"mode": "full", "base": INCREMENTAL}, "invalid-scope-identity"),
+            ({"reason": "bad reason"}, "invalid-scope-reason"),
+        ]:
+            options = {
+                "suite": "web",
+                "platform": "angular",
+                "projects": ["web-dashboard"],
+                "status": "planned",
+                "reason": "pr-incremental",
+                "mode": "affected",
+                "base": INCREMENTAL,
+                "head": HEAD,
+            }
+            options.update(kwargs)
+            bundle = e2e_matrix.build_matrix_bundle(**options)
+            self.assertEqual(bundle.manifest["status"], "invalid", expected)
+            self.assertIn(expected, bundle.manifest["reason"])
+        for status in ("empty", "not-applicable", "conservative", "invalid"):
+            bundle = e2e_matrix.build_matrix_bundle(
+                suite="web",
+                platform="angular",
+                projects=[],
+                status=status,
+                reason="reason",
+                mode="affected",
+                base=INCREMENTAL,
+                head=HEAD,
+                run_id="bad-id",
+                run_attempt="bad-attempt",
+            )
+            self.assertEqual(bundle.manifest["status"], status)
+            self.assertEqual(bundle.manifest["runId"], "")
+            self.assertEqual(bundle.manifest["runAttempt"], "1")
+            self.assertEqual(bundle.matrix["include"], [])
+        with self.assertRaises(ValueError):
+            e2e_matrix.project_evidence_document(
+                suite="web",
+                platform="dotnet",
+                project="web-dashboard",
+                candidate=HEAD,
+                run_id=RUN_ID,
+                run_attempt=RUN_ATTEMPT,
+                status="success",
+            )
+        with self.assertRaises(ValueError):
+            e2e_matrix.project_evidence_document(
+                suite="web",
+                platform="angular",
+                project="web-dashboard",
+                candidate="bad",
+                run_id=RUN_ID,
+                run_attempt=RUN_ATTEMPT,
+                status="success",
+            )
+        with self.assertRaises(ValueError):
+            e2e_matrix.project_evidence_document(
+                suite="web",
+                platform="angular",
+                project="web-dashboard",
+                candidate=HEAD,
+                run_id=RUN_ID,
+                run_attempt=RUN_ATTEMPT,
+                status="bogus",
+            )
+
+    def test_validate_results_unexpected_and_malformed_evidence(self):
+        bundle = e2e_matrix.matrix_from_outcome(
+            outcome(["web-dashboard"]),
+            suite="web",
+            platform="angular",
+            mode="affected",
+            base=INCREMENTAL,
+            head=HEAD,
+            reason="pr-incremental",
+            run_id=RUN_ID,
+            run_attempt=RUN_ATTEMPT,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence_dir = root / "ci-reports/e2e-evidence"
+            suite_dir = evidence_dir / "web"
+            suite_dir.mkdir(parents=True)
+            junit = root / "dist/.playwright/apps/web-dashboard/junit.xml"
+            junit.parent.mkdir(parents=True)
+            junit.write_text("<testsuites/>", encoding="utf-8")
+            (suite_dir / "unexpected.json").write_text("{}", encoding="utf-8")
+            result, errors = e2e_matrix.validate_results(
+                manifest=bundle.manifest,
+                evidence_dir=evidence_dir,
+                root=root,
+                projects_status="cancelled",
+            )
+            self.assertFalse(result["valid"])
+            self.assertEqual(result["captureOutcome"], "cancelled")
+            self.assertTrue(any("unexpected-project-evidence" in e for e in errors))
+            self.assertTrue(any("missing-project-evidence" in e for e in errors))
+            evidence = e2e_matrix.project_evidence_document(
+                suite="web",
+                platform="angular",
+                project="web-dashboard",
+                candidate=HEAD,
+                run_id=RUN_ID,
+                run_attempt=RUN_ATTEMPT,
+                status="failure",
+            )
+            evidence["status"] = "failed"
+            (suite_dir / "web-dashboard.json").write_text(
+                json.dumps(evidence), encoding="utf-8"
+            )
+            result, errors = e2e_matrix.validate_results(
+                manifest=bundle.manifest,
+                evidence_dir=evidence_dir,
+                root=root,
+                projects_status="success",
+            )
+            self.assertFalse(result["valid"])
+            self.assertEqual(result["failedProjects"], ["web-dashboard"])
+            self.assertIn("project-status-mismatch", errors)
+            self.assertIn("evidence web-dashboard.status is invalid", errors)
+            (suite_dir / "web-dashboard.json").write_text("{bad", encoding="utf-8")
+            result, errors = e2e_matrix.validate_results(
+                manifest=bundle.manifest,
+                evidence_dir=evidence_dir,
+                root=root,
+                projects_status="invalid",
+            )
+            self.assertFalse(result["valid"])
+            self.assertTrue(any("unreadable" in e for e in errors))
+            self.assertTrue(any("invalid-projects-result" in e for e in errors))
 
     def test_nightly_inventory_uses_full_graph_selection(self):
         runner = FakePlanNx(

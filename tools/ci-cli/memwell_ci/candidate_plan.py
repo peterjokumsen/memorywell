@@ -1184,16 +1184,16 @@ def _build_candidate_plan_evaluator(
     ref: str,
     main_ref: str,
     non_pr_reason: str,
-    parsed_incremental_targets: tuple[str, ...],
-    parsed_cumulative_targets: tuple[str, ...],
+    targets: tuple[tuple[str, ...], tuple[str, ...]],
     timeout: int,
     workspace: Path,
     command_env: dict[str, str],
     resolved_scope: dict[str, str] | None,
     evaluator: graph_evaluator.Evaluator,
-    run_id: str = "",
-    run_attempt: str = "",
+    run_identity: tuple[str, str],
 ) -> dict[str, Any]:
+    parsed_incremental_targets, parsed_cumulative_targets = targets
+    run_id, run_attempt = run_identity
     scope_info = resolve_candidate_scope(
         event_name,
         base_sha,
@@ -1334,15 +1334,13 @@ def build_candidate_plan(
             ref=ref,
             main_ref=main_ref,
             non_pr_reason=non_pr_reason,
-            parsed_incremental_targets=parsed_incremental_targets,
-            parsed_cumulative_targets=parsed_cumulative_targets,
+            targets=(parsed_incremental_targets, parsed_cumulative_targets),
             timeout=timeout,
             workspace=workspace,
             command_env=command_env,
             resolved_scope=resolved_scope,
             evaluator=evaluator or graph_evaluator.run_operations,
-            run_id=run_id,
-            run_attempt=run_attempt,
+            run_identity=(run_id, run_attempt),
         )
     scope_info = resolve_candidate_scope(
         event_name,
