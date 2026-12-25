@@ -755,17 +755,17 @@ exclude skipped/non-runner check jobs from benchmark timing).
 
 Final paired no-Pages pilot on immutable fixed candidate `2db3b72`:
 
-| Metric                      | Serial `51830662710`        | Project-parallel `51830672017` | Delta                                         |
-| --------------------------- | --------------------------- | ------------------------------ | --------------------------------------------- |
-| Active wall (runner jobs)   | 580 s                       | 553 s                          | -27 s (-4.66%)                                |
-| Run wall (including queue)  | 584 s                       | 1134 s                         | +550 s                                        |
-| Dispatch queue              | 3 s                         | 580 s                          | +577 s (queued concurrently)                  |
-| Summed job time             | 679 s                       | 1355 s                         | +676 s                                        |
-| Ceil-rounded billed minutes | 13                          | 33                             | +20 (~2.54×)                                  |
-| Failed jobs                 | 0                           | 0                              | —                                             |
-| Web E2E tests (JUnit/check) | 336 (332 passed, 4 skipped) | 332 passed, 4 skipped          | matching counts                               |
-| BFF E2E tests               | 8 passed                    | 8 passed                       | matching counts                               |
-| Web screenshots             | 230 PNGs                    | 230 PNGs                       | same path set; 17 byte-level hash differences |
+| Metric                      | Serial `51830662710`        | Project-parallel `51830672017` | Delta                                             |
+| --------------------------- | --------------------------- | ------------------------------ | ------------------------------------------------- |
+| Active wall (runner jobs)   | 580 s                       | 553 s                          | -27 s (-4.66%)                                    |
+| Run wall (including queue)  | 584 s                       | 1134 s                         | +550 s                                            |
+| Dispatch queue              | 3 s                         | 580 s                          | +577 s (queued concurrently)                      |
+| Summed job time             | 679 s                       | 1355 s                         | +676 s                                            |
+| Ceil-rounded billed minutes | 13                          | 33                             | +20 (~2.54×)                                      |
+| Failed jobs                 | 0                           | 0                              | —                                                 |
+| Web E2E tests (JUnit/check) | 336 (332 passed, 4 skipped) | 332 passed, 4 skipped          | exact per-project JUnit counts match (9 projects) |
+| BFF E2E tests               | 8 passed                    | 8 passed                       | matching counts                                   |
+| Web screenshots             | 230 PNGs                    | 230 PNGs                       | same path set; 17 byte-level hash differences     |
 
 Both runs succeeded with `skip-report-publication=true`; no Pages deployment
 occurred. Cost is unavailable because no explicit per-minute price/billing
@@ -774,9 +774,10 @@ service). This one-pair comparison is not cold/warm repeated, but it already
 misses the pre-established material threshold: only 4.66% active-wall
 improvement (threshold ≥15%) with a ~2.54× runner-minute estimate increase
 (limit ≤10%). The parallel default is therefore **not** enabled; serial remains
-default/rollback and parallel remains explicit opt-in. The 17 screenshot
-byte-level differences are recorded for follow-up rather than claimed as
-byte-identical parity.
+default/rollback and parallel remains explicit opt-in. Per-project JUnit
+counts matched exactly across all 9 web projects; the 230 screenshot paths
+matched with 17 byte-level hash differences recorded for follow-up rather than
+claimed as byte-identical parity.
 
 ### Batching recommendation (next experiment, not implemented)
 
