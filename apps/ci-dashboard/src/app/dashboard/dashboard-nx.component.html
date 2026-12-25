@@ -7,7 +7,7 @@
     execution mode <strong>{{ nx().executionMode }}</strong> — {{ nx().executionReason }}
   </p>
   @if (nx().reason) {
-    <div class="dashboard-notice is-warning" role="status">{{ nx().reason }}</div>
+    <output class="dashboard-notice is-warning">{{ nx().reason }}</output>
   }
 
   <dl class="dashboard-grid">
@@ -60,9 +60,9 @@
   </dl>
 
   @if (!hasTaskMetrics()) {
-    <div class="dashboard-notice is-warning" role="status">
+    <output class="dashboard-notice is-warning">
       Task and cache measurements are unavailable; no zero values are inferred.
-    </div>
+    </output>
   }
 
   <h3>Invocations ({{ nx().invocations.length }})</h3>
@@ -78,14 +78,14 @@
           {{ invocation.exitCode ?? 'unavailable' }}
         </h4>
         @if (!invocation.available) {
-          <p class="dashboard-notice is-warning" role="status">
+          <output class="dashboard-notice is-warning">
             Task metadata unavailable — {{ invocation.unavailableReason || 'no reason recorded' }}
-          </p>
+          </output>
         } @else {
           @if (!invocation.metadataComplete) {
-            <p class="dashboard-notice is-warning" role="status">
+            <output class="dashboard-notice is-warning">
               Task metadata partial — only available Nx metadata is reported.
-            </p>
+            </output>
           }
           <p>
             {{ taskCount(invocation.summary, 'total') }} tasks · cache hit rate
