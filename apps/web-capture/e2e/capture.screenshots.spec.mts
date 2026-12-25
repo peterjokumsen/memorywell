@@ -59,4 +59,27 @@ test.describe('capture screenshots', () => {
     await expect(page.locator('.mw-banner--error')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-capture', 'error');
   });
+
+  test('validation dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+    await page.getByRole('button', { name: 'Save Memory' }).click();
+    await expect(page.getByText('Please enter a valid alias and memory text.')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-capture', 'validation-dark');
+  });
+
+  test('error dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/memories', { method: 'POST', status: 503 });
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+    await page.locator('input[name="alias"]').fill('Nana');
+    await page.locator('textarea[name="text"]').fill('We flew kites at the beach.');
+    await page.getByRole('button', { name: 'Save Memory' }).click();
+    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-capture', 'error-dark');
+  });
 });

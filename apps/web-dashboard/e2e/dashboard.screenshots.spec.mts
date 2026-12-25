@@ -161,4 +161,39 @@ test.describe('dashboard screenshots', () => {
     await expect(activity.locator('.mw-empty-state')).toHaveCount(0);
     await captureScreenshot(page, testInfo, 'web-dashboard', 'activity-error');
   });
+
+  test('onboarding dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page, {
+      households: [],
+      chronicles: [],
+      contributors: [],
+      invites: [],
+      memories: [],
+      flags: [],
+    });
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByText('No households yet')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-dashboard', 'onboarding-dark');
+  });
+
+  test('empty chronicles dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page, { chronicles: [], memories: [] });
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.getByText('No chronicles yet')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-dashboard', 'empty-chronicles-dark');
+  });
+
+  test('error dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/households');
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.locator('.mw-error-state')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-dashboard', 'error-dark');
+  });
 });

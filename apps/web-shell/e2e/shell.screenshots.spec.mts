@@ -73,4 +73,13 @@ test.describe('shell screenshots', () => {
     await expect(page.getByText(/temporarily unavailable/i)).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-shell', 'remote-unavailable');
   });
+
+  test('remote unavailable dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await page.route('http://localhost:4202/**', (route) => route.abort());
+    await openAppFromShell(page, 'Timeline');
+    await expect(page.getByRole('heading', { name: /could not load|unavailable/i })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'remote-unavailable-dark');
+  });
 });

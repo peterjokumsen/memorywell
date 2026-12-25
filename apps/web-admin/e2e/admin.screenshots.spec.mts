@@ -65,4 +65,33 @@ test.describe('admin screenshots', () => {
     await expect(page.locator('mw-error-state')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-admin', 'error');
   });
+
+  test('empty contributors dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page, { contributors: [] });
+    await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await expect(
+      page.getByText('Add a contributor to this household to start sharing memories.'),
+    ).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-admin', 'empty-contributors-dark');
+  });
+
+  test('empty households dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page, {
+      households: [],
+      chronicles: [],
+      contributors: [],
+      invites: [],
+      memories: [],
+      flags: [],
+    });
+    await openAppFromShell(page, 'Admin');
+    await expect(
+      page.getByText('Create a household to start organizing chronicles.'),
+    ).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-admin', 'empty-households-dark');
+  });
 });

@@ -42,6 +42,7 @@ export async function captureScreenshot(
 ): Promise<string> {
   await page.waitForLoadState('networkidle');
   await page.evaluate(async () => {
+    window.scrollTo(0, 0);
     await document.fonts.ready;
   });
   await expectScreenshotLayout(page);
@@ -80,12 +81,57 @@ async function expectScreenshotLayout(page: Page): Promise<void> {
         (element) =>
           `${element.tagName.toLowerCase()}${element.className ? '.' + element.className : ''}`,
       );
+    const sidebar = document.querySelector<HTMLElement>('.shell-sidebar');
+    const sidebarBox = sidebar?.getBoundingClientRect();
+    const sidebarVisible = Boolean(
+      sidebar &&
+      sidebarBox &&
+      getComputedStyle(sidebar).display !== 'none' &&
+      getComputedStyle(sidebar).visibility !== 'hidden' &&
+      sidebarBox.width > 0,
+    );
+    const sidebarTargets = sidebarVisible
+      ? Array.from(sidebar.querySelectorAll<HTMLElement>('.nav-link, .nav-more-toggle'))
+          .filter((element) => {
+            const style = getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            return (
+              style.display !== 'none' &&
+              style.visibility !== 'hidden' &&
+              rect.width > 0 &&
+              rect.height > 0
+            );
+          })
+          .filter((element) => {
+            const rect = element.getBoundingClientRect();
+            return (
+              rect.width < 43.5 ||
+              rect.height < 43.5 ||
+              rect.right > window.innerWidth + 1 ||
+              rect.left < -1 ||
+              rect.bottom > window.innerHeight + 1 ||
+              rect.top < -1
+            );
+          })
+          .map(
+            (element) => `${element.className}:${JSON.stringify(element.getBoundingClientRect())}`,
+          )
+      : [];
+    const mobileFixedNavOffViewport = Boolean(
+      sidebarVisible &&
+      sidebar &&
+      sidebarBox &&
+      getComputedStyle(sidebar).position === 'fixed' &&
+      sidebarBox.bottom > window.innerHeight + 1,
+    );
     return {
       scrollWidth: document.documentElement.scrollWidth,
       viewportWidth: window.innerWidth,
       headerBottom: headerBox?.bottom ?? null,
       mainTop: mainBox?.top ?? null,
       criticalControls,
+      sidebarTargets,
+      mobileFixedNavOffViewport,
     };
   });
   expect(metrics.scrollWidth, 'document must not overflow horizontally').toBeLessThanOrEqual(
@@ -97,4 +143,11 @@ async function expectScreenshotLayout(page: Page): Promise<void> {
     );
   }
   expect(metrics.criticalControls, 'critical controls must remain in viewport').toEqual([]);
+  expect(
+    metrics.sidebarTargets,
+    'navigation targets must remain reachable and touch-sized',
+  ).toEqual([]);
+  expect(metrics.mobileFixedNavOffViewport, 'fixed mobile navigation must stay on screen').toBe(
+    false,
+  );
 }
