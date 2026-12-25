@@ -595,6 +595,8 @@ formatter tasks. The fresh post-migration candidate predates the one-line Sonar
 fix and benchmark documentation commit. Local repeatability used one host and a
 single cold Nx sample per scope; no unmeasured speedup is claimed.
 
+<!-- Temporary CI benchmark probe (docs-only scope); close without merge. -->
+
 ## Web E2E sharding evaluation (#436)
 
 Local benchmark environment (one host, no concurrent benchmark jobs): Linux
