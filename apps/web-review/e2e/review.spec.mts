@@ -113,6 +113,34 @@ test.describe('review queue', () => {
     await dialog.getByRole('button', { name: 'Cancel' }).click();
   });
 
+  test('moves keyboard focus to the next card action and then the queue anchor', async ({
+    page,
+  }) => {
+    const second = {
+      ...pendingMemoryFlag,
+      id: 'flag-2',
+      authorAlias: 'Grandpa Pete',
+      contentPreview: 'Second memory',
+    };
+    await page.route('**/api/flags**', (route) => {
+      if (route.request().method() === 'PATCH') {
+        return route.fulfill({ json: { ...pendingMemoryFlag, status: 'approved' } });
+      }
+      return route.fulfill({ json: [pendingMemoryFlag, second] });
+    });
+    await openReview(page);
+
+    await page.getByRole('button', { name: 'Approve memory flag from Grandma June' }).focus();
+    await page.getByRole('button', { name: 'Approve memory flag from Grandma June' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Approve memory flag from Grandpa Pete' }),
+    ).toBeFocused();
+
+    await page.getByRole('button', { name: 'Approve memory flag from Grandpa Pete' }).click();
+    await expect(page.getByText('All clear')).toBeVisible();
+    await expect(page.locator('.review-focus-anchor')).toBeFocused();
+  });
+
   test('failed approval shows a friendly error and keeps the flag in the queue', async ({
     page,
   }) => {

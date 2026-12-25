@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  ElementRef,
+  input,
+  output,
+  viewChild,
+} from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
@@ -40,10 +48,10 @@ import { canApplyAlias, flagStatusLabel, ReviewFlagDocument } from './review-fla
       <mat-card-actions>
         @if (flag().type === 'alias') {
           <button
+            #primaryAction
             mat-flat-button
             color="primary"
             type="button"
-            data-flag-primary-action
             [attr.aria-label]="
               'Apply alias ' + (flag().requestedAlias ?? '') + ' for ' + flag().authorAlias
             "
@@ -63,10 +71,10 @@ import { canApplyAlias, flagStatusLabel, ReviewFlagDocument } from './review-fla
           </button>
         } @else {
           <button
+            #primaryAction
             mat-flat-button
             color="primary"
             type="button"
-            data-flag-primary-action
             [attr.aria-label]="'Approve memory flag from ' + flag().authorAlias"
             [disabled]="busy()"
             (click)="approve.emit()"
@@ -130,6 +138,8 @@ import { canApplyAlias, flagStatusLabel, ReviewFlagDocument } from './review-fla
   ],
 })
 export class ReviewFlagCardComponent {
+  private readonly primaryAction = viewChild<ElementRef<HTMLButtonElement>>('primaryAction');
+
   readonly flag = input.required<ReviewFlagDocument>();
   readonly busy = input(false);
 
@@ -142,4 +152,12 @@ export class ReviewFlagCardComponent {
 
   readonly statusLabel = computed(() => flagStatusLabel(this.flag()));
   readonly canApply = computed(() => canApplyAlias(this.flag()));
+
+  focusPrimaryAction(): void {
+    const target = this.primaryAction() as unknown as
+      ElementRef<HTMLButtonElement> | HTMLButtonElement | undefined;
+    if (!target) return;
+    const element = 'nativeElement' in target ? target.nativeElement : target;
+    element?.focus();
+  }
 }

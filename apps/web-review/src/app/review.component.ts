@@ -1,12 +1,16 @@
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   computed,
   effect,
   ElementRef,
   inject,
+  Injector,
   OnInit,
   signal,
+  viewChild,
+  viewChildren,
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
@@ -53,11 +57,11 @@ const DESTRUCTIVE_MEMORY_STATUSES: ReadonlySet<FlagStatus> = new Set(['hidden', 
     <p class="sr-only" role="status" aria-live="polite">{{ announcement() }}</p>
 
     @if (loading()) {
-      <div data-review-focus-anchor tabindex="-1">
+      <div #focusAnchor class="review-focus-anchor" tabindex="-1">
         <mw-loading-state title="Loading review queue…" />
       </div>
     } @else if (loadError()) {
-      <div data-review-focus-anchor tabindex="-1">
+      <div #focusAnchor class="review-focus-anchor" tabindex="-1">
         <mw-error-state
           title="Review queue unavailable"
           [description]="loadError() ?? ''"
@@ -66,7 +70,7 @@ const DESTRUCTIVE_MEMORY_STATUSES: ReadonlySet<FlagStatus> = new Set(['hidden', 
         />
       </div>
     } @else if (flags().length === 0) {
-      <div data-review-focus-anchor tabindex="-1">
+      <div #focusAnchor class="review-focus-anchor" tabindex="-1">
         <mw-empty-state
           title="All clear"
           description="There are no pending Guardian flags or alias reviews."
@@ -114,7 +118,7 @@ const DESTRUCTIVE_MEMORY_STATUSES: ReadonlySet<FlagStatus> = new Set(['hidden', 
         padding: 0;
         list-style: none;
       }
-      [data-review-focus-anchor]:focus-visible {
+      .review-focus-anchor:focus-visible {
         outline: 2px solid currentColor;
         outline-offset: 2px;
       }
@@ -125,7 +129,9 @@ export class ReviewComponent implements OnInit {
   private readonly session = inject(SessionContextService);
   private readonly dialog = inject(MatDialog);
   private readonly queue = inject(ReviewQueueService);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  readonly flagCards = viewChildren(ReviewFlagCardComponent);
+  readonly focusAnchor = viewChild<ElementRef<HTMLElement>>('focusAnchor');
 
   readonly flags = signal<ReviewFlagDocument[]>([]);
   readonly loading = signal(false);
@@ -323,15 +329,20 @@ export class ReviewComponent implements OnInit {
   private removeFlag(id: string): void {
     const index = this.flags().findIndex((flag) => flag.id === id);
     this.flags.update((items) => items.filter((flag) => flag.id !== id));
-    queueMicrotask(() => this.focusAfterRemoval(index));
+    afterNextRender(() => this.focusAfterRemoval(index), { injector: this.injector });
   }
 
   private focusAfterRemoval(index: number): void {
-    const element = this.host.nativeElement;
-    const actions = element.querySelectorAll<HTMLElement>('[data-flag-primary-action]');
-    const target =
-      actions[Math.min(index, actions.length - 1)] ??
-      element.querySelector<HTMLElement>('[data-review-focus-anchor]');
-    target?.focus();
+    const cards = this.flagCards();
+    const nextCard = cards[Math.min(index, cards.length - 1)];
+    if (nextCard) {
+      nextCard.focusPrimaryAction();
+      return;
+    }
+    const anchor = this.focusAnchor() as unknown as
+      ElementRef<HTMLElement> | HTMLElement | undefined;
+    if (!anchor) return;
+    const element = 'nativeElement' in anchor ? anchor.nativeElement : anchor;
+    element?.focus();
   }
 }
