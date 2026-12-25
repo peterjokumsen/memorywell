@@ -71,6 +71,7 @@ test.describe('admin screenshots', () => {
     await stubSession(page);
     await mockBff(page, { contributors: [] });
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await expect(page.locator('mw-households-card')).toBeVisible();
     const contributorsTab = page.getByRole('tab', { name: /Contributors/ });
     if ((await contributorsTab.count()) > 0) {
       await contributorsTab.click();
