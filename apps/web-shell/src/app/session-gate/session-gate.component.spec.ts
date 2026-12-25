@@ -32,7 +32,36 @@ describe('SessionGateComponent', () => {
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Awaiting a household invitation');
     expect(text).toContain('New Member');
+    expect(text).toContain('Check your invitation');
     expect(fixture.nativeElement.querySelector('a[href="/invite"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('form')).toBeNull();
+  });
+
+  it('prevents an unassigned account from creating a household directly', async () => {
+    await auth.loadSession(
+      sessionFetch(createSessionResponse({ status: 'unassigned', displayName: 'New Member' })),
+    );
+    const create = vi.spyOn(defaultBffClient, 'createHousehold');
+    fixture.detectChanges();
+
+    fixture.componentInstance.householdName = 'Sneaky Household';
+    await fixture.componentInstance.createHousehold();
+
+    expect(create).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.message()).toContain('cannot create a household directly');
+  });
+
+  it('guides first-run setup with ordered steps', async () => {
+    await auth.loadSession(
+      sessionFetch(
+        createSessionResponse({ status: 'setup_required', canInitializeHousehold: true }),
+      ),
+    );
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Name your household');
+    expect(text).toContain('Invite your Circle of Care');
+    expect(text).toContain('This is the family name shown in MemoryWell');
   });
 
   it('creates the first household for setup_required owners and refreshes session', async () => {
@@ -89,6 +118,7 @@ describe('SessionGateComponent', () => {
 
     const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
     expect(button.textContent).toContain('Retry session');
+    expect(fixture.nativeElement.querySelector('a[href^="/.auth/login/aad"]')).not.toBeNull();
     await fixture.componentInstance.retrySession();
     expect(retry).toHaveBeenCalled();
   });

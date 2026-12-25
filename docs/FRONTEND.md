@@ -138,6 +138,8 @@ All primitives are standalone components exported from
 - `mw-status-badge` — neutral/info/success/warning/error status pill.
 - `mw-status-banner` — info/success/error feedback banner (`role="status"` for
   info/success, `role="alert"` for errors).
+- `mw-journey-steps` — accessible ordered-step guidance for first-run,
+  invitation and onboarding journeys.
 - `mw-empty-state` — empty feedback state with projected action buttons and a
   compact variant for admin cards.
 - `mw-loading-state` — accessible loading panel (`role="status"`) with a

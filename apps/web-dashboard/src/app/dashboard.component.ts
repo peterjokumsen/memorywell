@@ -85,9 +85,19 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
       />
     } @else if (store.households().length === 0) {
       <mw-empty-state
-        title="No households yet"
-        description="Ask a household owner to add or re-invite this identity, then retry your session."
-      />
+        title="No household linked yet"
+        description="This account is signed in, but we couldn't find a household to open. If you have an invitation, claim it below. Otherwise refresh your session or ask a household owner to check your access."
+      >
+        <a mat-flat-button color="primary" routerLink="/invite">Claim an invitation</a>
+        <button
+          mat-stroked-button
+          type="button"
+          [disabled]="store.loading()"
+          (click)="store.refreshSession()"
+        >
+          Refresh session
+        </button>
+      </mw-empty-state>
     } @else {
       <div class="dashboard-sections">
         <section class="chronicles-section" aria-labelledby="chronicles-heading">

@@ -214,6 +214,14 @@ export class DashboardStore {
     }
   }
 
+  async refreshSession(): Promise<void> {
+    if (this.loading()) return;
+    await this.auth.loadSession();
+    if (this.auth.state() === 'ready') {
+      await this.init();
+    }
+  }
+
   private async promptForName(data: CreateEntityDialogData): Promise<string | null> {
     return openDialog<CreateEntityDialogComponent, CreateEntityDialogData, string>(
       this.dialog,

@@ -190,13 +190,27 @@ describe('DashboardComponent', () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it('renders the no-households empty state without inline create action', () => {
+  it('renders a guided no-household state with permitted invite and refresh actions', () => {
     render();
 
     const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('No households yet');
+    expect(text).toContain('No household linked yet');
+    expect(text).toContain('Claim an invitation');
+    expect(text).toContain('Refresh session');
     expect(text).not.toContain('Create household');
     expect(text).not.toContain('New household');
+    expect(fixture.nativeElement.querySelector('a[href="/invite"]')).not.toBeNull();
+  });
+
+  it('refreshes the session from the no-household guidance', () => {
+    const refresh = vi.spyOn(component.store, 'refreshSession').mockResolvedValue();
+    render();
+    const button = Array.from(
+      fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
+    ).find((candidate) => candidate.textContent?.trim() === 'Refresh session');
+    expect(button).toBeDefined();
+    button?.click();
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it('renders the no-chronicles empty state with inline create action', () => {
