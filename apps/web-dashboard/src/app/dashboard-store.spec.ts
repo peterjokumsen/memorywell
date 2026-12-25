@@ -409,4 +409,34 @@ describe('DashboardStore', () => {
     await store.reloadActivity();
     expect(overview.load).toHaveBeenCalledTimes(2);
   });
+
+  it('refreshes the session and reloads the dashboard when access is confirmed', async () => {
+    const originalLoad = auth.loadSession.bind(auth);
+    const loadSession = vi
+      .spyOn(auth, 'loadSession')
+      .mockImplementation(() =>
+        originalLoad(
+          sessionFetch(
+            createSessionResponse({ role: 'Owner', householdId: 'h1', contributorId: 'c1' }),
+          ),
+        ),
+      );
+    api.listHouseholds.mockClear();
+    await store.refreshSession();
+
+    expect(loadSession).toHaveBeenCalledTimes(1);
+    expect(api.listHouseholds).toHaveBeenCalled();
+    expect(store.loading()).toBe(false);
+  });
+
+  it('does not reload dashboard data when a session refresh fails', async () => {
+    const originalLoad = auth.loadSession.bind(auth);
+    vi.spyOn(auth, 'loadSession').mockImplementation(() => originalLoad(sessionFetch(503)));
+    api.listHouseholds.mockClear();
+
+    await store.refreshSession();
+
+    expect(auth.state()).toBe('error');
+    expect(api.listHouseholds).not.toHaveBeenCalled();
+  });
 });

@@ -2,6 +2,7 @@ export * from './components/chronicle-card.component';
 export * from './components/contributor-avatar.component';
 export * from './components/empty-state.component';
 export * from './components/error-state.component';
+export * from './components/journey-steps.component';
 export * from './components/loading-state.component';
 export * from './components/memory-card.component';
 export * from './components/page-header.component';

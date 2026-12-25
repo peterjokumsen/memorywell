@@ -68,7 +68,7 @@ test.describe('dashboard screenshots', () => {
       flags: [],
     });
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByText('No households yet')).toBeVisible();
+    await expect(page.getByText('No household linked yet')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-dashboard', 'onboarding');
   });
 

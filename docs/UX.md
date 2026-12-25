@@ -85,6 +85,26 @@ and privacy filtering is unchanged.
 - Make ownership, access scope, aliases, and review decisions understandable.
 - Treat the chronicle as a durable family keepsake, not a general social feed.
 
+### First-run and ongoing onboarding
+
+Onboarding is server-authoritative and role-aware:
+
+- Designated initial Owners (validated `setup_required` session with the
+  one-time setup capability) see a guided household setup with ordered steps,
+  a single household-name form and a clear explanation of what comes next.
+  They cannot open navigation until setup succeeds.
+- Authenticated accounts without a household see the awaiting-invitation
+  guidance, where to get an invite code, a link to claim an invitation and a
+  sign-out option. They never receive household-creation actions.
+- Session lookup failures show a distinct retryable state with retry-session
+  and sign-in-again options rather than an empty or unauthorized state.
+- A signed-in dashboard with no returned household is a separate empty state
+  with permitted invite-claim and refresh-session actions, never a technical
+  "retry your session" instruction or inline household creation.
+
+`mw-journey-steps` provides the shared accessible ordered-step guidance used by
+onboarding, invitations and other first-run journeys.
+
 ## Shared states and feedback
 
 Empty, loading and error states use the shared `@memorywell/web-lib-ui`

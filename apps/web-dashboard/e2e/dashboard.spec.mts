@@ -92,7 +92,7 @@ test.describe('dashboard', () => {
     await expect(page.getByText('Danced in the kitchen')).toBeVisible();
   });
 
-  test('empty households shows the strict single-household state without create action', async ({
+  test('empty households shows guided invite and refresh actions without create authority', async ({
     page,
   }) => {
     await stubSession(page);
@@ -106,7 +106,12 @@ test.describe('dashboard', () => {
     });
     await openAppFromShell(page, 'Dashboard');
 
-    await expect(page.getByText('No households yet')).toBeVisible();
+    await expect(page.getByText('No household linked yet')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Claim an invitation' })).toHaveAttribute(
+      'href',
+      '/invite',
+    );
+    await expect(page.getByRole('button', { name: 'Refresh session' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Create household' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New household' })).toHaveCount(0);
   });

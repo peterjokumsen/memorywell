@@ -7,6 +7,7 @@ import {
   ContributorAvatarComponent,
   EmptyStateComponent,
   ErrorStateComponent,
+  JourneyStepsComponent,
   LoadingStateComponent,
   MemoryCardComponent,
   PageHeaderComponent,
@@ -24,6 +25,7 @@ describe('web-lib-ui exports', () => {
     expect(EmptyStateComponent).toBeDefined();
     expect(LoadingStateComponent).toBeDefined();
     expect(ErrorStateComponent).toBeDefined();
+    expect(JourneyStepsComponent).toBeDefined();
     expect(MemoryCardComponent).toBeDefined();
     expect(ChronicleCardComponent).toBeDefined();
     expect(ContributorAvatarComponent).toBeDefined();
