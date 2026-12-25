@@ -48,6 +48,28 @@ describe('MemoryCardComponent', () => {
     expect(fixture.nativeElement.querySelector('.mw-memory-card__privacy')).toBeNull();
   });
 
+  it('renders optional child context labels', () => {
+    const fixture = render({}, false, true);
+    fixture.componentRef.setInput('contextLabel', 'For Mila');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('For Mila');
+  });
+
+  it('uses an accessible contextual menu when privacy actions are moved off the card body', () => {
+    const fixture = render({ isPrivate: false }, true, true);
+    fixture.componentRef.setInput('usePrivacyMenu', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.mw-memory-card__privacy')).toBeNull();
+    const trigger = fixture.nativeElement.querySelector(
+      '.mw-memory-card__privacy-menu',
+    ) as HTMLButtonElement;
+    expect(trigger.getAttribute('aria-label')).toContain('Memory actions for Nana');
+    let emitted = 0;
+    fixture.componentInstance.togglePrivacy.subscribe(() => emitted++);
+    fixture.componentInstance.togglePrivacy.emit(fixture.componentInstance.memory());
+    expect(emitted).toBe(1);
+  });
+
   it('renders a readable date and places content before the contributor in content-first mode', () => {
     const fixture = render({ date: '2026-12-01' }, false, true);
     const card = fixture.nativeElement.querySelector('.mw-memory-card') as HTMLElement;

@@ -41,7 +41,7 @@ test.describe('shell screenshots', () => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-shell', 'signed-in-dashboard');
   });
 
@@ -50,7 +50,7 @@ test.describe('shell screenshots', () => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-shell', 'signed-in-dashboard-dark');
   });

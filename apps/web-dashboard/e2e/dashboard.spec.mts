@@ -17,7 +17,7 @@ test.describe('dashboard', () => {
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
 
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
     await expect(page.getByText('The Jokumsen Family')).toBeVisible();
     await expect(page.locator('mw-chronicle-card').getByText('Mila')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Chronicles', exact: true })).toBeVisible();
@@ -41,6 +41,79 @@ test.describe('dashboard', () => {
       );
     });
     expect(contentBeforeContributor).toBe(true);
+  });
+
+  test('recent moments identify their chronicle and owners use a contextual privacy menu', async ({
+    page,
+  }) => {
+    await stubSession(page);
+    const { requests } = await mockBff(page, {
+      chronicles: [
+        SAMPLE_CHRONICLE,
+        {
+          ...SAMPLE_CHRONICLE,
+          id: 'chronicle-2',
+          name: 'Theo',
+          age: '1 year',
+          memoryCount: 1,
+          lastActivity: '2026-12-02',
+        },
+      ],
+      memories: [
+        {
+          id: 'm1',
+          chronicleId: 'chronicle-1',
+          authorName: 'June Hansen',
+          authorAlias: 'Grandma June',
+          authorRelation: 'Grandmother',
+          date: '2026-12-01',
+          text: 'First day at the lake',
+        },
+        {
+          id: 'm2',
+          chronicleId: 'chronicle-2',
+          authorName: 'Sam Jokumsen',
+          authorAlias: 'Uncle Sam',
+          authorRelation: 'Uncle',
+          date: '2026-12-02',
+          text: 'First smile for Theo',
+        },
+      ],
+    });
+    await openAppFromShell(page, 'Dashboard');
+
+    const activity = page.locator('mw-recent-activity-feed');
+    await expect(activity).toContainText('For Mila');
+    await expect(activity).toContainText('For Theo');
+    await expect(page.getByText('First smile for Theo')).toBeVisible();
+    await expect(activity.getByRole('button', { name: 'Mark private' })).toHaveCount(0);
+
+    const trigger = activity
+      .getByRole('button', { name: 'Memory actions for Grandma June' })
+      .first();
+    await trigger.click();
+    await expect(page.getByRole('menu')).toContainText('Visibility: Shared with family');
+    await page.getByRole('menuitem', { name: 'Mark private' }).click();
+    await expect(page.getByText('Memory marked private.')).toBeVisible();
+    const patch = requests.find(
+      (request) => request.method === 'PATCH' && request.path === '/api/memories/m1',
+    );
+    expect(patch?.body).toMatchObject({ isPrivate: true });
+    await trigger.click();
+    await expect(page.getByRole('menu')).toContainText('Visibility: Private');
+    await expect(page.getByRole('menuitem', { name: 'Make public' })).toBeVisible();
+  });
+
+  test('shows a single contextual Prompter affordance for contributors', async ({ page }) => {
+    await stubSession(page, FULL_CONTRIBUTOR_PRINCIPAL);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+
+    await expect(page.getByRole('link', { name: 'Ask Prompter' })).toHaveCount(1);
+    const id = await page
+      .getByRole('link', { name: 'Ask Prompter' })
+      .evaluate((element) => element.closest('mw-recent-activity-feed') !== null);
+    expect(id).toBe(true);
   });
 
   test('multiple chronicles wrap from stacked mobile to a desktop grid', async ({ page }) => {
@@ -191,12 +264,13 @@ test.describe('dashboard', () => {
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
 
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Capture Memory' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New household' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New chronicle' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Ask Prompter' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'View Timeline' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Memory actions/ })).toHaveCount(0);
   });
 
   test('full contributor can capture and prompt but cannot manage the household', async ({
@@ -232,7 +306,7 @@ test.describe('dashboard', () => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
     await expectNoHorizontalPageOverflow(page);
   });
 

@@ -143,14 +143,22 @@ child's future experience remains a read-only archive unlocked at a milestone.
 
 ### Family dashboard
 
-The household dashboard is a chronicle-first hub: children's chronicles occupy
-the primary content area with name, age, memory count and last activity, and
-wrap responsively for multiple chronicles. Recent moments from across the
-household sit below with memory content first, then contributor and a readable
-date. Capture Memory is the primary action where the role and available data
+The household dashboard is a warm, scrapbook-style "Your Family" hub:
+personal chronicle cards show an authorized cover image or initials fallback,
+name, age, memory count, localized last activity and a single Timeline action,
+and balance gracefully for one or multiple chronicles. Recent household moments
+sit below with memory content first, a readable date and an authorized child
+context label ("For Mila") resolved from the household's chronicles; missing
+context is never inferred. Chronicle counts describe each child's archive while
+recent moments describe household-scoped activity, and empty/error states
+explain that distinction.
+
+Capture Memory remains the primary action where the role and available data
 allow it; household/chronicle creation and review stay discoverable for Owners,
-and contributors get a contextual Prompter entry. Observers remain read-only
-and privacy filtering is unchanged.
+and contributors get one contextual Prompter entry in recent moments instead of
+repeated card actions. Owners change memory visibility through an accessible
+contextual "Memory actions" menu with explicit Shared/Private wording and a
+reversible action; Observers remain read-only and privacy filtering is unchanged.
 
 ### Administration
 

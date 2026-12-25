@@ -131,10 +131,12 @@ All primitives are standalone components exported from
 (`mat-card`, buttons, form fields):
 
 - `mw-page-header` — page title, optional subtitle and projected actions.
-- `mw-memory-card` — memory card with contributor avatar, byline, text and
-  milestone/audio/tag status badges.
-- `mw-chronicle-card` — chronicle summary card with name, age, memory count,
-  last activity and timeline/Prompter actions.
+- `mw-memory-card` — content-first memory card with contributor avatar/byline,
+  text, milestone/audio/photo/tag badges, optional child context label and an
+  optional contextual owner privacy menu preserving explicit visibility state.
+- `mw-chronicle-card` — scrapbook-style chronicle card with authorized cover
+  image or initials fallback, name, age, memory count, localized last activity
+  and timeline/Prompter actions.
 - `mw-contributor-avatar` — deterministic initials avatar with sm/md/lg sizes.
 - `mw-status-badge` — neutral/info/success/warning/error status pill.
 - `mw-status-banner` — info/success/error feedback banner (`role="status"` for

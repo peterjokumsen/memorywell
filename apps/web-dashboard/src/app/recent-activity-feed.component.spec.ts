@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { Memory } from '@memorywell/ts-lib-domain';
+import type { ChildChronicle, Memory } from '@memorywell/ts-lib-domain';
 import { RecentActivityFeedComponent } from './recent-activity-feed.component';
 
 describe('RecentActivityFeedComponent', () => {
@@ -93,6 +93,37 @@ describe('RecentActivityFeedComponent', () => {
       button.click();
       expect(emitted).toBe(1);
     });
+  });
+
+  it('identifies the relevant chronicle when authorized chronicle data exists', () => {
+    const chronicles = [
+      { id: 'c1', name: 'Mila' } as ChildChronicle,
+      { id: 'c2', name: 'Theo' } as ChildChronicle,
+    ];
+    fixture.componentRef.setInput('chronicles', chronicles);
+    fixture.componentRef.setInput('memories', [
+      memory,
+      { ...memory, id: 'm2', chronicleId: 'c2', text: 'Second memory' },
+      { ...memory, id: 'm3', chronicleId: 'unknown', text: 'Unknown chronicle' },
+    ]);
+    fixture.detectChanges();
+    const cards = fixture.nativeElement.querySelectorAll('mw-memory-card');
+    expect(cards[0].textContent).toContain('For Mila');
+    expect(cards[1].textContent).toContain('For Theo');
+    expect(cards[2].textContent).not.toContain('For ');
+  });
+
+  it('explains household activity counts and uses a contextual privacy menu for owners', () => {
+    fixture.componentRef.setInput('memories', [memory]);
+    fixture.componentRef.setInput('canManagePrivacy', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.mw-memory-card__privacy-menu')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.mw-memory-card__privacy')).toBeNull();
+
+    fixture.componentRef.setInput('memories', []);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('full archive');
+    expect(fixture.nativeElement.textContent).toContain('privacy-restricted');
   });
 
   it('shows a distinct error state with retry instead of the empty state', () => {

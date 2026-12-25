@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { RouterLink } from '@angular/router';
-import type { Memory } from '@memorywell/ts-lib-domain';
+import type { ChildChronicle, Memory } from '@memorywell/ts-lib-domain';
 import {
   EmptyStateComponent,
   ErrorStateComponent,
@@ -44,7 +44,7 @@ import {
       } @else if (memories().length === 0) {
         <mw-empty-state
           title="No memories yet"
-          description="Capture a memory to see recent moments from this household here."
+          description="Recent moments from across this household will appear here as memories are shared. Each child's chronicle count tracks its full archive and can include older or privacy-restricted entries."
         >
           @if (canContribute()) {
             <a mat-flat-button color="primary" routerLink="/capture">Capture a memory</a>
@@ -56,7 +56,9 @@ import {
             <mw-memory-card
               [memory]="memory"
               [contentFirst]="true"
+              [contextLabel]="chronicleLabelFor(memory)"
               [canTogglePrivacy]="canManagePrivacy()"
+              [usePrivacyMenu]="true"
               (togglePrivacy)="togglePrivacy.emit($event)"
             />
           }
@@ -114,6 +116,7 @@ import {
 })
 export class RecentActivityFeedComponent {
   readonly memories = input<Memory[]>([]);
+  readonly chronicles = input<ChildChronicle[]>([]);
   readonly loading = input<boolean>(false);
   readonly hasMore = input<boolean>(false);
   readonly canManagePrivacy = input<boolean>(false);
@@ -123,4 +126,9 @@ export class RecentActivityFeedComponent {
   readonly showMore = output<void>();
   readonly retry = output<void>();
   readonly togglePrivacy = output<Memory>();
+
+  chronicleLabelFor(memory: Memory): string {
+    const chronicle = this.chronicles().find((item) => item.id === memory.chronicleId);
+    return chronicle ? `For ${chronicle.name}` : '';
+  }
 }
