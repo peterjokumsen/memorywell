@@ -748,14 +748,50 @@ broader permissions are added.
 
 ### Current decision and evidence status (2026-12-25)
 
-**Retain serial default; parallel remains explicit opt-in.** No hosted A/B
-serial-vs-parallel runs were dispatched for this implementation session, so
-there are no new hosted run links, cold/warm samples, billed-minute or cost
-evidence to approve a default flip. The local #436 tables above are historical
-single-host context, not hosted proof for #482, and no savings are claimed from
-them. The reproducible pilot budget (at least paired cold/warm nightly runs and
-representative PR scopes) requires owner approval; #482's hosted benchmark and
-default-enablement acceptance item remains open pending that evidence.
+**Retain serial default; parallel remains explicit opt-in.** Hosted benchmark
+defects found during the pilot were fixed in #494 (composite `shell: bash` and
+MSBuild-safe `E2E_PLATFORM`) and #495 (discover JUnit/evidence paths for BFF and
+exclude skipped/non-runner check jobs from benchmark timing).
+
+Final paired no-Pages pilot on immutable fixed candidate `2db3b72`:
+
+| Metric                      | Serial `51830662710`        | Project-parallel `51830672017` | Delta                                             |
+| --------------------------- | --------------------------- | ------------------------------ | ------------------------------------------------- |
+| Active wall (runner jobs)   | 580 s                       | 553 s                          | -27 s (-4.66%)                                    |
+| Run wall (including queue)  | 584 s                       | 1134 s                         | +550 s                                            |
+| Dispatch queue              | 3 s                         | 580 s                          | +577 s (queued concurrently)                      |
+| Summed job time             | 679 s                       | 1355 s                         | +676 s                                            |
+| Ceil-rounded billed minutes | 13                          | 33                             | +20 (~2.54×)                                      |
+| Failed jobs                 | 0                           | 0                              | —                                                 |
+| Web E2E tests (JUnit/check) | 336 (332 passed, 4 skipped) | 332 passed, 4 skipped          | exact per-project JUnit counts match (9 projects) |
+| BFF E2E tests               | 8 passed                    | 8 passed                       | matching counts                                   |
+| Web screenshots             | 230 PNGs                    | 230 PNGs                       | same path set; 17 byte-level hash differences     |
+
+Both runs succeeded with `skip-report-publication=true`; no Pages deployment
+occurred. Cost is unavailable because no explicit per-minute price/billing
+allowance was supplied (public-repo standard runner usage does not add a paid
+service). This one-pair comparison is not cold/warm repeated, but it already
+misses the pre-established material threshold: only 4.66% active-wall
+improvement (threshold ≥15%) with a ~2.54× runner-minute estimate increase
+(limit ≤10%). The parallel default is therefore **not** enabled; serial remains
+default/rollback and parallel remains explicit opt-in. Per-project JUnit
+counts matched exactly across all 9 web projects; the 230 screenshot paths
+matched with 17 byte-level hash differences recorded for follow-up rather than
+claimed as byte-identical parity.
+
+### Batching recommendation (next experiment, not implemented)
+
+One isolated runner per Nx project does not pay for its duplicated
+checkout/toolchain setup, inventory planning, artifact transfer and fan-in.
+The better next design is a deterministic batch matrix: partition the
+graph-selected projects into 2–3 isolated runner batches (for example 3 web
+batches plus the single BFF project) and run each batch with
+`nx run-many -t e2e --projects="<batch projects>" --parallel=1`. This keeps
+Nx-selected inventory, avoids spec splitting and shared-port collisions, cuts
+setup/artifact/fan-in overhead and preserves the same fan-in validation and
+canonical artifacts; affected PRs with zero/one project use the single-batch
+path without extra fan-in. It requires a follow-up implementation and hosted
+A/B benchmark against the serial baseline before any default change.
 
 ### Reproducible pilot procedure
 
