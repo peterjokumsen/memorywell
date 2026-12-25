@@ -184,6 +184,7 @@ class WorkflowContractTests(unittest.TestCase):
             sorted(path.name for path in WORKFLOWS.glob("*.yml")),
             [
                 "ci.yml",
+                "e2e.yml",
                 "nightly-e2e.yml",
                 "publish-pr-screenshot-report.yml",
                 "release.yml",
@@ -352,6 +353,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertFalse((ROOT / ".github" / "docker").exists())
         for name in [
             "ci.yml",
+            "e2e.yml",
             "nightly-e2e.yml",
             "publish-pr-screenshot-report.yml",
             "release.yml",
@@ -1930,6 +1932,62 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("github.event_name == 'merge_group'", sonar)
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", sonar)
         self.assertIn("needs: [preflight, validate]", sonar)
+
+    def test_reusable_e2e_workflow_foundation_contract(self):
+        text = (WORKFLOWS / "e2e.yml").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("name: e2e\n"))
+        header = text.split("\njobs:\n", 1)[0]
+        self.assertIn("\non:\n  workflow_call:\n", header)
+        for forbidden_event in [
+            "\n  push:",
+            "\n  pull_request:",
+            "\n  schedule:",
+            "\n  workflow_dispatch:",
+        ]:
+            self.assertNotIn(forbidden_event, header)
+        self.assertNotIn("pull_request_target", text)
+        self.assertIn("permissions:\n  contents: read", header)
+        for required_input in [
+            "suite:",
+            "platform:",
+            "matrix:",
+            "manifest:",
+            "execution-mode:",
+            "max-parallel:",
+            "candidate-sha:",
+            "capture-screenshots:",
+            "nx-cloud-enabled:",
+            "nx-no-cloud:",
+            "fresh-validation:",
+        ]:
+            self.assertIn(required_input, header)
+        self.assertIn("default: '3'", header)
+        self.assertIn("NX_CLOUD_ACCESS_TOKEN:", header)
+        self.assertIn("NX_CLOUD_READ_TOKEN:", header)
+        self.assertIn("./tools/shims/ci e2e-config", text)
+        self.assertIn("./tools/shims/ci e2e-matrix validate", text)
+        self.assertIn("./tools/shims/ci e2e-matrix project-evidence", text)
+        self.assertIn("fromJSON(inputs.matrix)", text)
+        self.assertIn("fromJSON(inputs.max-parallel)", text)
+        self.assertIn("fail-fast: false", text)
+        self.assertEqual(text.count("runs-on: ubuntu-24.04"), 3)
+        self.assertIn("id: execute-serial-full", text)
+        self.assertIn("id: execute-serial-affected", text)
+        self.assertIn("--parallel=1", text)
+        self.assertIn('pnpm exec nx run "${PROJECT}:${TARGET}"', text)
+        self.assertIn("nx run-many -t e2e --projects=\"tag:platform:${PLATFORM}\"", text)
+        self.assertIn("name: e2e-project-${{ inputs.suite }}-${{ matrix.project }}", text)
+        self.assertIn("dist/.playwright/screenshots", text)
+        self.assertIn("actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f", text)
+        self.assertNotIn("actions/checkout@v", text)
+        self.assertNotIn("Workflow run", text)
+        self.assertNotIn("container:", text)
+        self.assertNotIn("secrets: inherit", text)
+        # Each matrix job is isolated and never receives a shell-interpolated
+        # project name; the value is passed through an env var and validated.
+        self.assertIn("PROJECT: ${{ matrix.project }}", text)
+        self.assertNotIn('nx run "${{ matrix.project', text)
+        self.assertNotIn("if: always()\n        uses: actions/upload-artifact", text)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [

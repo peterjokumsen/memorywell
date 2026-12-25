@@ -37,6 +37,8 @@ class PlanOutcome:
     projects: tuple[str, ...] = ()
     platforms: tuple[str, ...] = ()
     targets: tuple[str, ...] = ()
+    e2e_projects: tuple[str, ...] = ()
+    project_platforms: tuple[tuple[str, str], ...] = ()
     has_dotnet_tasks: bool = False
     has_bicep_tasks: bool = False
     needs_python_coverage: bool = False
@@ -119,6 +121,8 @@ class _TaskSummary:
     projects: set[str] = dataclasses.field(default_factory=set)
     platforms: set[str] = dataclasses.field(default_factory=set)
     targets: set[str] = dataclasses.field(default_factory=set)
+    e2e_projects: set[str] = dataclasses.field(default_factory=set)
+    project_platforms: dict[str, set[str]] = dataclasses.field(default_factory=dict)
     has_dotnet: bool = False
     has_bicep: bool = False
     needs_python_coverage: bool = False
@@ -129,12 +133,30 @@ class _TaskSummary:
         self.projects.add(project)
         self.targets.add(target_name)
         self.platforms.update(tag for tag in tags if tag.startswith("platform:"))
+        platform_values = self.project_platforms.setdefault(project, set())
+        platform_values.update(
+            tag.split(":", 1)[1]
+            for tag in tags
+            if tag.startswith("platform:") and ":" in tag
+        )
+        if target_name == "e2e":
+            self.e2e_projects.add(project)
         self.has_dotnet = self.has_dotnet or "platform:dotnet" in tags
         self.has_bicep = self.has_bicep or "platform:bicep" in tags
         if project == "ci-cli" and target_name == "test:coverage":
             self.needs_python_coverage = True
         if project == "ci-cli" and target_name == "lint":
             self.needs_python_lint = True
+
+
+def _project_platform_entries(
+    projects: set[str], project_platforms: dict[str, set[str]]
+) -> tuple[tuple[str, str], ...]:
+    entries: list[tuple[str, str]] = []
+    for project in sorted(projects):
+        platforms = sorted(project_platforms.get(project, set()))
+        entries.append((project, platforms[0] if len(platforms) == 1 else "unknown"))
+    return tuple(entries)
 
 
 def extract_graph(
@@ -209,6 +231,10 @@ def summarize_task_graph(
         projects=tuple(sorted(summary.projects)),
         platforms=tuple(sorted(summary.platforms)),
         targets=tuple(sorted(summary.targets)),
+        e2e_projects=tuple(sorted(summary.e2e_projects)),
+        project_platforms=_project_platform_entries(
+            summary.e2e_projects, summary.project_platforms
+        ),
         has_dotnet_tasks=summary.has_dotnet,
         has_bicep_tasks=summary.has_bicep,
         needs_python_coverage=summary.needs_python_coverage,
