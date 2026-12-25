@@ -383,6 +383,9 @@ func TestDeploymentProfileContractWiring(t *testing.T) {
 		"Private profiles must disable Cosmos public network access",
 		"usePrivateEndpoint && disablePublicNetworkAccessEffective ? 'Disabled' : 'Enabled'",
 		"disableLocalAuth: true",
+		"var dataRolePrincipalIds = empty(inputs.global.developerPrincipalObjectId)",
+		"union(identityPrincipalIds, [inputs.global.developerPrincipalObjectId])",
+		"for principal in dataRolePrincipalIds: {",
 	} {
 		if !strings.Contains(cosmos, want) {
 			t.Errorf("cosmos.bicep missing %q", want)

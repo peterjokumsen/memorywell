@@ -103,6 +103,15 @@ initial-owner bootstrap.
 - Owner commands use the same derived Cosmos endpoint/database as `seed`
   (`COSMOS_*` configuration and `DefaultAzureCredential`). They never print
   tokens or secret material.
+- Dev provisioning grants `DEVELOPER_OBJECT_ID` the scoped Cosmos DB Data
+  Contributor role on the `memorywell` database (set by `generate-env` from
+  the signed-in user), so the operator CLI can manage the synthetic dev
+  instance through the public endpoint. Re-run the databases phase with a
+  populated `DEVELOPER_OBJECT_ID` (`./tools/shims/memwell provision env --only
+databases --ignore-cache`) to repair an existing dev deployment. Staging
+  and prod remain private and do not grant this operator role; run owner
+  recovery there from an approved private-network operator identity with an
+  explicit scoped Cosmos data role.
 
 Safe existing-instance recovery:
 

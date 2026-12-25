@@ -63,6 +63,9 @@ var containers containerDefinition[] = [
 ]
 
 var cosmosDataContributorRoleId = '00000000-0000-0000-0000-000000000002'
+var dataRolePrincipalIds = empty(inputs.global.developerPrincipalObjectId)
+  ? identityPrincipalIds
+  : union(identityPrincipalIds, [inputs.global.developerPrincipalObjectId])
 
 resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
   name: '${inputs.global.cosmosAccountName}${guardSuffix}'
@@ -181,7 +184,7 @@ resource containersLoop 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/cont
 // is not implicitly readable.
 
 resource dataRoles 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2025-10-15' = [
-  for principal in identityPrincipalIds: {
+  for principal in dataRolePrincipalIds: {
     parent: account
     name: guid(database.id, principal, cosmosDataContributorRoleId)
     properties: {
