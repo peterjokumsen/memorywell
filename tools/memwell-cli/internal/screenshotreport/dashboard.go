@@ -82,34 +82,52 @@ func loadDashboardMeta(reportDir string) (*dashboardMeta, bool, error) {
 }
 
 func validateDashboardDocument(payload map[string]any) (dashboardMeta, error) {
+	if err := validateDashboardShape(payload); err != nil {
+		return dashboardMeta{}, err
+	}
+	return dashboardMetaFromPayload(payload)
+}
+
+func validateDashboardShape(payload map[string]any) error {
 	for _, key := range dashboardRequiredKeys {
 		if _, ok := payload[key]; !ok {
-			return dashboardMeta{}, fmt.Errorf("dashboard.json is missing %s", key)
+			return fmt.Errorf("dashboard.json is missing %s", key)
 		}
 	}
-	if version, ok := payload["schemaVersion"].(float64); !ok || int(version) != DashboardSchemaVersion || version != float64(DashboardSchemaVersion) {
-		return dashboardMeta{}, errors.New("dashboard.json schemaVersion must be 1")
+	if version, ok := payload["schemaVersion"].(float64); !ok || version != float64(DashboardSchemaVersion) {
+		return errors.New("dashboard.json schemaVersion must be 1")
 	}
 	if kind, ok := payload["kind"].(string); !ok || kind != DashboardKind {
-		return dashboardMeta{}, fmt.Errorf("dashboard.json kind must be %s", DashboardKind)
+		return fmt.Errorf("dashboard.json kind must be %s", DashboardKind)
 	}
 	generated, ok := payload["generatedAt"].(string)
 	if !ok {
-		return dashboardMeta{}, errors.New("dashboard.json generatedAt must be a timestamp")
+		return errors.New("dashboard.json generatedAt must be a timestamp")
 	}
 	if _, err := time.Parse(time.RFC3339, generated); err != nil {
-		return dashboardMeta{}, errors.New("dashboard.json generatedAt must be RFC3339")
+		return errors.New("dashboard.json generatedAt must be RFC3339")
 	}
+	if err := validateDashboardCollections(payload); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateDashboardCollections(payload map[string]any) error {
 	for _, key := range []string{"checks", "tests", "diagnostics", "links", "producers"} {
 		if _, ok := payload[key].([]any); !ok {
-			return dashboardMeta{}, fmt.Errorf("dashboard.json %s must be an array", key)
+			return fmt.Errorf("dashboard.json %s must be an array", key)
 		}
 	}
 	for _, key := range []string{"run", "candidate", "scope", "gate", "nx", "coverage", "sonar", "visual", "timings"} {
 		if _, ok := payload[key].(map[string]any); !ok {
-			return dashboardMeta{}, fmt.Errorf("dashboard.json %s must be an object", key)
+			return fmt.Errorf("dashboard.json %s must be an object", key)
 		}
 	}
+	return nil
+}
+
+func dashboardMetaFromPayload(payload map[string]any) (dashboardMeta, error) {
 	run := payload["run"].(map[string]any)
 	candidate := payload["candidate"].(map[string]any)
 	gate := payload["gate"].(map[string]any)
@@ -117,19 +135,17 @@ func validateDashboardDocument(payload map[string]any) (dashboardMeta, error) {
 	if err != nil {
 		return dashboardMeta{}, err
 	}
-	runURL, _ := run["url"].(string)
-	if runURL != "" && !validPublicHTTPSURL(runURL) {
+	if runURL, _ := run["url"].(string); runURL != "" && !validPublicHTTPSURL(runURL) {
 		return dashboardMeta{}, errors.New("dashboard.json run.url must be a safe https URL")
 	}
-	meta := dashboardMeta{
-		GeneratedAt:  cleanExtract(generated),
+	return dashboardMeta{
+		GeneratedAt:  cleanExtract(stringValue(payload["generatedAt"])),
 		Title:        cleanExtract(stringValue(run["title"])),
 		CandidateSha: cleanExtract(stringValue(candidate["sha"])),
 		Conclusion:   cleanExtract(stringValue(run["conclusion"])),
 		Status:       cleanExtract(stringValue(gate["status"])),
 		RunAttempt:   attempt,
-	}
-	return meta, nil
+	}, nil
 }
 
 func positiveAttempt(value any) (int, error) {

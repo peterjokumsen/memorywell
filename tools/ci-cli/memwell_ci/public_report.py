@@ -348,11 +348,12 @@ def _task_counts(summary: dict[str, Any], tasks_available: bool) -> dict[str, An
     local = result["localCacheHits"] or 0
     remote = result["remoteCacheHits"] or 0
     misses = result["cacheMisses"] or 0
-    result["cacheableObserved"] = (
-        _count_or_none(summary.get("cacheableObserved"))
-        if tasks_available and summary.get("cacheableObserved") is not None
-        else (local + remote + misses if tasks_available else None)
-    )
+    observed = _count_or_none(summary.get("cacheableObserved"))
+    if not tasks_available:
+        observed = None
+    elif observed is None:
+        observed = local + remote + misses
+    result["cacheableObserved"] = observed
     result["cacheHitRatePercent"] = (
         _num_or_none(summary.get("cacheHitRatePercent")) if tasks_available else None
     )
@@ -478,15 +479,15 @@ def _project_workers(raw: Any) -> dict[str, Any]:
 
 
 def _project_credits(resource_usage: dict[str, Any]) -> dict[str, Any]:
-    credits = _dict(resource_usage.get("credits"))
-    estimate = _dict(credits.get("estimate"))
+    credit_data = _dict(resource_usage.get("credits"))
+    estimate = _dict(credit_data.get("estimate"))
     estimated = _num_or_none(estimate.get("credits"))
     kind = _text(estimate.get("kind"), 100) if estimated is not None else None
     return {
-        "measured": _num_or_none(credits.get("measured")),
+        "measured": _num_or_none(credit_data.get("measured")),
         "estimateCredits": estimated,
         "estimateKind": kind if kind in ESTIMATE_KINDS or kind else None,
-        "reason": _nullable_text(credits.get("reason"), 500),
+        "reason": _nullable_text(credit_data.get("reason"), 500),
     }
 
 
