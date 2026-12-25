@@ -121,7 +121,12 @@ and publish the JUnit XML as a native GitHub check run (summary minimized to
 failed files plus bounded failed-test annotations; no duplicate step-summary
 write). Test, coverage and visual evidence feeds the single consolidated
 `Required` dashboard. This applies to both affected-PR runs and full
-`main`/`workflow_dispatch` runs.
+`main`/`workflow_dispatch` runs. Web E2E sharding (project-level and native
+Playwright shards, plus Nx Atomizer) was benchmarked under #436 and is
+intentionally not enabled: the documented assessment in
+[`CI_BENCHMARKS.md`](CI_BENCHMARKS.md) kept the single-runner unsharded path to
+preserve artifact/report/screenshot provenance and avoid extra runner/complexity
+without a proven end-to-end Required win; BFF E2E remains single-runner too.
 
 ### Web screenshot matrix
 
