@@ -943,12 +943,9 @@ def _validate_invocation(
 
 
 def _combined_nx_outcome(env: dict[str, str]) -> str:
-    if (
-        "NX_INCREMENTAL_OUTCOME" in env
-        or "NX_CUMULATIVE_OUTCOME" in env
-    ):
-        incremental = _env(env, "NX_INCREMENTAL_OUTCOME").lower()
-        cumulative = _env(env, "NX_CUMULATIVE_OUTCOME").lower()
+    incremental = _env(env, "NX_INCREMENTAL_OUTCOME").lower()
+    cumulative = _env(env, "NX_CUMULATIVE_OUTCOME").lower()
+    if incremental or cumulative:
         if not incremental or not cumulative:
             return "unknown"
         values = (incremental, cumulative)
@@ -1420,6 +1417,12 @@ VALIDATE_CHECK_SPECS = (
         "NX_OUTCOME",
         None,
     ),
+    (
+        "test-only-targets",
+        "Test-only Nx test targets",
+        "TEST_ONLY_OUTCOME",
+        None,
+    ),
     ("coverage-verification", "Mandatory coverage outputs", "VERIFY_COVERAGE_OUTCOME", None),
 )
 COVERAGE_SUMMARY_SPECS = (
@@ -1720,7 +1723,7 @@ def _is_dual_validation_report(report_dir: Path, env: dict[str, str]) -> bool:
     if any((report_dir / name).is_dir() for name, _key, _targets in DUAL_VALIDATION_PHASES):
         return True
     return any(
-        key in env for _name, key, _targets in DUAL_VALIDATION_PHASES
+        _env(env, key) for _name, key, _targets in DUAL_VALIDATION_PHASES
     )
 
 

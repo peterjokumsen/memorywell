@@ -985,7 +985,7 @@ class WorkflowContractTests(unittest.TestCase):
 
         ci_text = CI.read_text(encoding="utf-8")
         setup_ref = "uses: ./.github/actions/setup-native-toolchain"
-        self.assertEqual(ci_text.count(setup_ref), 7)
+        self.assertEqual(ci_text.count(setup_ref), 5)
         validate = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
         web = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
         bff = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
@@ -1189,8 +1189,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("secrets.", preflight)
         self.assertNotIn("NX_CLOUD_ACCESS_TOKEN", preflight)
         self.assertIn("NX_NO_CLOUD: 'true'", preflight)
-        self.assertIn("permissions:\n      contents: read", preflight)
-        for forbidden in ["actions: read", "checks: write", "pages: write", "id-token: write"]:
+        self.assertIn("permissions:\n      contents: read\n      actions: read", preflight)
+        for forbidden in ["checks: write", "pages: write", "id-token: write"]:
             self.assertNotIn(forbidden, preflight.split("steps:", 1)[0])
         self.assertIn("name: Run affected dependency contracts", preflight)
         self.assertIn("id: contracts", preflight)
@@ -1282,6 +1282,18 @@ class WorkflowContractTests(unittest.TestCase):
         validate = ci_text.split("\n  validate:\n", 1)[1].split(
             "\n  web-e2e:\n", 1
         )[0]
+        self.assertIn("name: Decide unified Nx validation scope", validate)
+        self.assertIn("id: nx-scope", validate)
+        self.assertIn("name: Run unified Nx validation", validate)
+        self.assertIn("id: nx-validation-unified", validate)
+        self.assertIn("if: steps.nx-scope.outputs.unified == 'true'", validate)
+        unified = validate.split("id: nx-validation-unified", 1)[1].split(
+            "id: nx-validation-incremental", 1
+        )[0]
+        self.assertIn("--targets lint,build,format:check,test:coverage", unified)
+        self.assertIn('--report-dir "$CI_REPORT_DIR"', unified)
+        self.assertIn("UNIFIED_MODE", unified)
+        self.assertIn("UNIFIED_BASE", unified)
         self.assertIn("name: Run incremental Nx validation", validate)
         self.assertIn("name: Run cumulative Nx coverage validation", validate)
         self.assertIn("id: nx-validation-incremental", validate)
@@ -1292,6 +1304,8 @@ class WorkflowContractTests(unittest.TestCase):
         cumulative = validate.split("id: nx-validation-cumulative", 1)[1].split(
             "- name: Verify mandatory coverage outputs", 1
         )[0]
+        self.assertIn("if: steps.nx-scope.outputs.unified != 'true'", incremental)
+        self.assertIn("if: steps.nx-scope.outputs.unified != 'true'", cumulative)
         self.assertIn("INCREMENTAL_MODE", incremental)
         self.assertIn("INCREMENTAL_BASE", incremental)
         self.assertIn("--targets lint,build,format:check", incremental)
@@ -1300,8 +1314,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("CUMULATIVE_BASE", cumulative)
         self.assertIn("--targets test:coverage", cumulative)
         self.assertIn("--report-dir \"$CI_REPORT_DIR/cumulative\"", cumulative)
-        self.assertIn("NX_INCREMENTAL_OUTCOME", validate)
-        self.assertIn("NX_CUMULATIVE_OUTCOME", validate)
+        self.assertIn("steps.nx-scope.outputs.unified == 'true' && steps.nx-validation-unified.outcome", validate)
+        self.assertIn("steps.nx-scope.outputs.unified != 'true' && steps.nx-validation-incremental.outcome", validate)
+        self.assertIn("steps.nx-scope.outputs.unified != 'true' && steps.nx-validation-cumulative.outcome", validate)
         verify = validate.split("id: verify-coverage", 1)[1].split(
             "- name: Summarize .NET coverage", 1
         )[0]
@@ -1327,7 +1342,46 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("CUMULATIVE_BASE", sonar)
         self.assertIn("HEAD", sonar)
 
-    def test_sonar_scanner_mode_planning_and_full_fallback_contract(self):
+    def test_main_push_scope_evidence_and_setup_consolidation_contract(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        resolve_action = (
+            ROOT / ".github" / "actions" / "resolve-ci-scope" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("token:", resolve_action)
+        self.assertIn("EVENT_REF: ${{ github.ref }}", resolve_action)
+        self.assertIn("REPOSITORY: ${{ github.repository }}", resolve_action)
+        self.assertIn('EVENT_NAME" == "push" && "$EVENT_REF" == "refs/heads/main"', resolve_action)
+        self.assertIn("--repo \"$REPOSITORY\"", resolve_action)
+        self.assertIn("--token \"$TOKEN\"", resolve_action)
+        self.assertIn("--workflow-file ci.yml", resolve_action)
+        preflight = ci_text.split("\n  preflight:\n", 1)[1].split(
+            "\n  validate:\n", 1
+        )[0]
+        self.assertIn("token: ${{ github.token }}", preflight)
+        self.assertIn("actions: read", preflight.split("steps:", 1)[0])
+        web = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
+        bff = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
+        self.assertEqual(web.count("uses: ./.github/actions/setup-native-toolchain"), 1)
+        self.assertIn("playwright: 'true'", web.split("Restore Nx local cache", 1)[0])
+        self.assertNotIn("Set up Playwright Chromium runtime for applicable E2E", web)
+        self.assertEqual(bff.count("uses: ./.github/actions/setup-native-toolchain"), 1)
+        self.assertIn("restore-dotnet: 'true'", bff.split("Restore Nx local cache", 1)[0])
+        self.assertNotIn("Restore .NET solution for applicable BFF E2E", bff)
+        validate = ci_text.split("\n  validate:\n", 1)[1].split(
+            "\n  web-e2e:\n", 1
+        )[0]
+        cleanup = validate.split("- name: Ensure Nx Cloud workers are stopped", 1)[1]
+        self.assertIn('"$CI_REPORT_DIR"', cleanup)
+        self.assertIn('"$CI_REPORT_DIR/incremental"', cleanup)
+        self.assertIn('"$CI_REPORT_DIR/cumulative"', cleanup)
+        self.assertIn("name: Validate test-only Nx test targets", validate)
+        self.assertIn("id: test-only-validation", validate)
+        self.assertIn("./tools/shims/ci test-only-validate", validate)
+        self.assertIn('--mode "$CUMULATIVE_MODE"', validate)
+        self.assertIn('--base "$CUMULATIVE_BASE"', validate)
+        self.assertIn("TEST_ONLY_OUTCOME: ${{ steps.test-only-validation.outcome }}", validate)
+
+    def test_pr_sonar_retains_full_scanner_without_speculative_planning(self):
         ci_text = CI.read_text(encoding="utf-8")
         preflight = ci_text.split("\n  preflight:\n", 1)[1].split(
             "\n  validate:\n", 1
@@ -1335,13 +1389,12 @@ class WorkflowContractTests(unittest.TestCase):
         sonar = ci_text.split("\n  sonar:\n", 1)[1].split(
             "\n  required:\n", 1
         )[0]
-        self.assertIn("name: Plan conservative SonarCloud scanner mode", preflight)
-        self.assertIn("id: sonar-plan", preflight)
-        self.assertIn("./tools/shims/ci sonar-plan", preflight)
-        self.assertIn('--plan-file "$CI_REPORT_DIR/ci-plan.json"', preflight)
-        self.assertIn('--output "$CI_REPORT_DIR/sonar-plan.json"', preflight)
-        self.assertIn("name: ci-sonar-plan", preflight)
-        for output in [
+        for removed in [
+            "Plan conservative SonarCloud scanner mode",
+            "id: sonar-plan",
+            "./tools/shims/ci sonar-plan",
+            "ci-sonar-plan",
+            "sonar-plan.json",
             "sonar_scanner_mode",
             "sonar_classification",
             "sonar_reason",
@@ -1350,20 +1403,17 @@ class WorkflowContractTests(unittest.TestCase):
             "sonar_build_free_eligible",
             "sonar_proof",
         ]:
-            self.assertIn(
-                f"      {output}: ${{{{ steps.sonar-plan.outputs.", preflight, output
-            )
-        for env_key in [
-            "SONAR_SCANNER_MODE",
-            "SONAR_SCANNER_CLASSIFICATION",
-            "SONAR_SCANNER_REASON",
-            "SONAR_SCANNER_FALLBACK_REASON",
-            "SONAR_SCANNER_BUILD_REQUIRED",
-            "SONAR_SCANNER_BUILD_FREE_ELIGIBLE",
-            "SONAR_SCANNER_PROOF",
-        ]:
-            self.assertIn(f"{env_key}: ${{{{ needs.preflight.outputs.", sonar, env_key)
-        self.assertLess(preflight.index("id: plan"), preflight.index("id: sonar-plan"))
+            self.assertNotIn(removed, preflight)
+            self.assertNotIn(removed, ci_text)
+        self.assertIn("SONAR_SCANNER_MODE: full-dotnet-scanner-build", sonar)
+        self.assertIn("SONAR_SCANNER_CLASSIFICATION: full-scope", sonar)
+        self.assertIn("SONAR_SCANNER_REASON: pr-full-dotnet-scanner-retained", sonar)
+        self.assertIn(
+            "SONAR_SCANNER_FALLBACK_REASON: scanner-cli-equivalence-unproven", sonar
+        )
+        self.assertIn("SONAR_SCANNER_BUILD_REQUIRED: 'true'", sonar)
+        self.assertIn("SONAR_SCANNER_BUILD_FREE_ELIGIBLE: 'false'", sonar)
+        self.assertNotIn("needs.preflight.outputs.sonar_", sonar)
         build_block = sonar.split("- name: Build .NET solution", 1)[1].split(
             "\n      - name:", 1
         )[0]
@@ -1723,23 +1773,18 @@ class WorkflowContractTests(unittest.TestCase):
             scan.index("id: sonar-begin"),
         )
 
-    def test_ci_sonar_planning_is_pr_merge_group_only(self):
+    def test_ci_sonar_job_is_pr_merge_group_only_without_preflight_planning(self):
         ci_text = CI.read_text(encoding="utf-8")
         preflight = ci_text.split("\n  preflight:\n", 1)[1].split(
             "\n  validate:\n", 1
         )[0]
-        sonar_plan = preflight.split("id: sonar-plan", 1)[1].split(
-            "          EVENT_NAME:", 1
-        )[0]
-        self.assertIn(
-            "if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}",
-            sonar_plan,
-        )
+        self.assertNotIn("sonar-plan", preflight)
+        self.assertNotIn("ci-sonar-plan", ci_text)
         sonar = ci_text.split("\n  sonar:\n", 1)[1].split("\n  required:\n", 1)[0]
         self.assertNotIn("github.event_name == 'push'", sonar)
         self.assertIn("github.event_name == 'merge_group'", sonar)
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", sonar)
-        self.assertNotIn("needs: [preflight, validate, web-e2e, bff-e2e, sonar]", sonar)
+        self.assertIn("needs: [preflight, validate]", sonar)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [

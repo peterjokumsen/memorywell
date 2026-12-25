@@ -14,11 +14,12 @@ enabled, and manual dispatch:
 
 - the first read-only `preflight` job resolves the exact candidate and both
   incremental/cumulative scopes once, then plans both Nx project/task graphs;
-  the consolidated `validate` job runs an incremental Nx phase
-  (`lint build format:check` across the affected projects) and a cumulative
-  coverage phase (`test:coverage` including stacked parent changes) with
-  mandatory cumulative coverage-output verification and a single `coverage`
-  artifact plus summaries
+  the consolidated `validate` job runs one unified Nx validation invocation
+  (`lint build format:check test:coverage`) when incremental and cumulative
+  scopes match, keeps separate incremental/cumulative Nx phases for stacked
+  PRs with distinct parent bases, runs Nx-selected test-only targets, and
+  verifies mandatory cumulative coverage-output with a single `coverage`
+  artifact plus summaries (also avoiding duplicate web/BFF setup actions)
 - pre-commit hooks across all files, Nx formatting (Prettier), CSharpier-driven
   .NET `format:check`, Go formatting, shell syntax, ShellCheck, logging
   self-check, conformance, documentation duplication, and mandatory formatting
@@ -57,10 +58,13 @@ and Web/BFF E2E through the incremental immediate-parent range, while
 against current `main` (covering stacked parent + child changes). Both ranges
 fall back to full validation when git ancestry/base resolution is unavailable
 or ambiguous, and unchanged parent non-cacheable E2E work is not repeated for a
-web-only/leaf child when Nx proves it incrementally inapplicable. Ordinary main
-pushes and main-only manual dispatch run affected validation only in `ci.yml`
-(no E2E or Sonar; the standalone `sonar.yml` runs full workspace coverage and
-Sonar). Deterministic Nx targets use the cache with audited inputs/outputs. CI
+web-only/leaf child when Nx proves it incrementally inapplicable. Main pushes
+resolve the last successfully validated main ancestor through read-only
+Actions run evidence and run affected validation in `ci.yml` (explicit full
+fallback on missing/stale/non-ancestor evidence); main-only manual dispatch is
+a conservative full diagnostic run. Ordinary main CI skips E2E and Sonar (the
+standalone `sonar.yml` runs full workspace coverage and Sonar). Deterministic
+Nx targets use the cache with audited inputs/outputs. CI
 defaults to no-cloud (`NX_NO_CLOUD=true`) unless explicitly opted in with
 `NX_CLOUD_ENABLED` or `enable-nx-cloud`; trusted main may hold write credentials
 and PRs may only hold read credentials when opted in, while forks run locally

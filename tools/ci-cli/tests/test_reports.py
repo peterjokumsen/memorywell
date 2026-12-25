@@ -214,6 +214,47 @@ def aggregate_with_required(validate_path: Path) -> dict:
     )
 
 
+class UnifiedValidationEnvironmentTests(unittest.TestCase):
+    def test_empty_dual_phase_keys_do_not_mark_report_dual(self):
+        env = validation_env(
+            NX_OUTCOME="success",
+            NX_INCREMENTAL_OUTCOME="",
+            NX_CUMULATIVE_OUTCOME="",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            report_dir = Path(tmp)
+            self.assertFalse(reports._is_dual_validation_report(report_dir, env))
+            self.assertEqual(reports._combined_nx_outcome(env), "success")
+            env["NX_OUTCOME"] = "failure"
+            self.assertEqual(reports._combined_nx_outcome(env), "failure")
+
+    def test_dual_phase_keys_remain_authoritative_when_present(self):
+        env = validation_env(
+            NX_OUTCOME="",
+            NX_INCREMENTAL_OUTCOME="success",
+            NX_CUMULATIVE_OUTCOME="failure",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            report_dir = Path(tmp)
+            self.assertTrue(reports._is_dual_validation_report(report_dir, env))
+            self.assertEqual(reports._combined_nx_outcome(env), "failure")
+            env["NX_CUMULATIVE_OUTCOME"] = "success"
+            self.assertEqual(reports._combined_nx_outcome(env), "success")
+            env["NX_INCREMENTAL_OUTCOME"] = ""
+            self.assertEqual(reports._combined_nx_outcome(env), "unknown")
+
+    def test_test_only_target_check_is_reported_when_present(self):
+        checks = reports._validate_checks(
+            validation_env(TEST_ONLY_OUTCOME="success")
+        )
+        by_id = {item["id"]: item for item in checks}
+        self.assertIn("test-only-targets", by_id)
+        self.assertEqual(by_id["test-only-targets"]["status"], "success")
+        self.assertTrue(by_id["test-only-targets"]["required"])
+        absent = {item["id"] for item in reports._validate_checks(validation_env())}
+        self.assertNotIn("test-only-targets", absent)
+
+
 class ProducerBuilderTests(unittest.TestCase):
     def test_validate_report_collects_structured_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:

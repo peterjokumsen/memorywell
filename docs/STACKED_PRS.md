@@ -208,12 +208,25 @@ explicit `incremental_*` / `cumulative_*` outputs plus the detailed schema-v2
   (including parent-only changes). The cumulative plan carries its own
   affected-project list, target plan/counts and explicit `.NET` applicability
   for follow-up #395; it never substitutes for incremental E2E proof.
+- **Main push affected range:** for `push` on `refs/heads/main`, the resolver
+  reads successful `ci.yml` runs on `main` via the read-only GitHub Actions API
+  (`actions: read`) and selects the newest successful pushed/manual-dispatch
+  `main` commit that is a git ancestor of the checked-out candidate head. It
+  ignores PR runs, failed/cancelled predecessor runs, non-`main` branches,
+  unverifiable/deleted commits, non-ancestor force-pushed history and an
+  already-validated same head; missing evidence or no validated ancestor falls
+  back to full validation with explicit reasons (`main-validation-evidence-unavailable`,
+  `main-no-validated-ancestor`, `main-validated-ancestor-unavailable`,
+  `main-head-already-validated`). `event.before` is never trusted unless it is
+  proven successfully validated by that evidence. Manual dispatch remains a
+  conservative full diagnostic run.
 - **Full fallback / main / manual:** when the head/base is missing or
   unavailable, history is shallow, a merge-base fails, a direct base is not an
   ancestor, or the cumulative base is not an ancestor of the immediate base
-  merge-base, both scopes use full (`run-many`) plans. Pushes to `main` and
-  main-only manual dispatches run full validation in `ci.yml` while Sonar is
-  owned by the standalone `.github/workflows/sonar.yml`; ordinary main CI skips
+  merge-base, both scopes use full (`run-many`) plans. Main push affected plans
+  use the validated ancestor as both incremental and cumulative base; manual
+  dispatches and unresolved main pushes run full validation. Sonar is owned by
+  the standalone `.github/workflows/sonar.yml` on main; ordinary main CI skips
   Sonar and both complete E2E jobs by event policy. Full Web and BFF E2E
   execution is owned by scheduled/manual `nightly-e2e.yml`. Merge-group/
   non-main dispatch keeps conservative full validation and PR Sonar behavior.
@@ -229,16 +242,23 @@ explicit `incremental_*` / `cumulative_*` outputs plus the detailed schema-v2
   PR/merge-group/fork or unknown events; PR candidates still require exact
   SonarCloud analysis. Arbitrary skips remain blocking.
 
-`validate` runs two Nx phases: incremental validation (`lint`, `build`,
-`format:check` using incremental base/head) and cumulative coverage validation
-(`test:coverage` using cumulative base/head). Formatting/hygiene checks use
-incremental scope where applicable; mandatory coverage-output verification and
-Sonar attribution use the cumulative range, so a child PR still verifies and
-analyzes parent-only `.NET`, web, Go and Python coverage. Root PRs therefore
-avoid repeating parent-only non-cacheable work while stacked children retain
-main-based coverage/Sonar and independent parent checks. Reports and the
-consolidated dashboard show both ranges, modes, statuses, reasons, target
-plans, affected-project counts, overlap/parent-only projects and skip proof.
+`validate` normally runs two Nx phases: incremental validation (`lint`,
+`build`, `format:check` using incremental base/head) and cumulative coverage
+validation (`test:coverage` using cumulative base/head). When the resolved
+incremental and cumulative modes/bases match (root PRs, main-push validated
+ancestor and full runs), `ci` routes one unified Nx validation invocation for
+`lint,build,format:check,test:coverage` and aggregates it as the single
+validation invocation; stacked PRs with distinct parent/cumulative bases keep
+the two phases so Sonar/coverage still prove cumulative parent+child changes.
+A separate Nx-selected `test-only-validate` step discovers projects with `test`
+but no `test:coverage` in cumulative scope and runs only those `test` targets
+(no-op when none), reported as the structured `test-only-targets` check.
+Formatting/hygiene checks use incremental scope where applicable; mandatory
+coverage-output verification and Sonar attribution use the cumulative range.
+Reports and the consolidated dashboard show both ranges, modes, statuses,
+reasons, target plans, affected-project counts, overlap/parent-only projects
+and skip proof; unified reports retain the explicit scope fields with one
+invocation and no dual-phase fields.
 
 Each job also writes a bounded, versioned (schema v1) structured report
 (`ci-report-*` artifact); `required` validates them against the current
@@ -369,14 +389,15 @@ Owner-managed repository settings (never committed to the repository):
   parameters (`sonar.pullrequest.key/branch/base`, GitHub provider/repository,
   and `sonar.scm.revision`) and read metrics from the cumulative test
   coverage artifacts.
-- `sonar`: exact analysis metadata, quality-gate outcome and conservative
-  scanner mode/classification/build-required/fallback evidence (see
-  [`SONAR.md`](SONAR.md)). `mode=full-dotnet-scanner-build` remains the only
-  executable path; no build-free scanner substitution is enabled. On ordinary
-  main CI the `sonar` job is skipped and `Required` records verified
-  `not-applicable` under the explicit `main-external-sonar` policy; main full
-  coverage and analysis run in standalone `.github/workflows/sonar.yml` with
-  exact-candidate provenance.
+- `sonar`: exact analysis metadata, quality-gate outcome and explicit retained
+  full-scanner policy evidence (see [`SONAR.md`](SONAR.md)).
+  `mode=full-dotnet-scanner-build` is the only executable path; no build-free
+  scanner substitution is enabled and speculative preflight scanner planning
+  was removed after equivalence remained unproven. On ordinary main CI the
+  `sonar` job is skipped and `Required` records verified `not-applicable` under
+  the explicit `main-external-sonar` policy; main full coverage and analysis
+  run in standalone `.github/workflows/sonar.yml` with exact-candidate
+  provenance.
 - Main-targeted PRs use `sonar.pullrequest.base=main`. For PRs targeting other
   supported base branches (`feat/**`, `fix/**`, `chore/*`), SonarCloud pull
   request analysis targeting a short-lived branch is unreliable, so CI uses

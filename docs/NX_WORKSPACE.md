@@ -22,7 +22,11 @@ The current project list is:
 - `test:coverage` is the standard coverage target used by CI across Angular,
   .NET, agnostic TS, Go and Python projects; each declares its coverage output
   directory or file so Nx can restore reports and `ci verify-coverage` can
-  fail on missing mandatory output. E2E targets are intentionally not cached.
+  fail on missing mandatory output. A separate Nx-selected `test-only-validate`
+  CI step runs `test` only for affected/full projects that declare `test`
+  without `test:coverage` (using `nx show projects --with-target`), so
+  test-only targets are never skipped or duplicated. E2E targets are
+  intentionally not cached.
 
 The official `@nx/dotnet` plugin discovers `.csproj` files, infers .NET targets,
 and maps MSBuild project references into the Nx graph. Use `pnpm nx show

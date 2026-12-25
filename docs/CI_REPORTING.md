@@ -18,9 +18,10 @@ Contract version: `schemaVersion: 1`.
 - **Producer report** (`kind: "ci-producer-report"`): written by `preflight`,
   `validate`, `web-e2e`, `bff-e2e`, `sonar` and `required` as artifact
   `ci-report-<producer>` (file `<producer>.json`). The `preflight` job also
-  publishes the separate detailed candidate plan artifact `ci-plan` and, on
-  PR/merge-group runs only, the conservative scanner decision artifact
-  `ci-sonar-plan`; its producer report carries a bounded `plan` summary.
+  publishes the separate detailed candidate plan artifact `ci-plan`; its
+  producer report carries a bounded `plan` summary. Scanner-mode planning
+  artifacts (`ci-sonar-plan`) are historical only after #436 retained the full
+  supported .NET scanner path without conditional orchestration.
   Historical `ci-image` reports remain readable for archived runs/fixtures;
   current CI neither produces nor requires them. On main pushes and main-only
   manual dispatch, `sonar` is not part of `ci.yml`; `Required` records it as
@@ -58,13 +59,17 @@ Producer reports also record:
     for another candidate; the producer artifact includes bounded planning
     engine provenance/metrics such as graph initialization count, Nx
     subprocess count, Nx version and evaluator duration where available).
-  - `validate`: `nx` (execution mode/reason, Cloud state, incremental and
-    cumulative invocations/tasks, per-phase scope/targets/execution evidence,
-    aggregate cache metrics, resource usage and credits), `coverage`
-    (cumulative verification result and per-platform groups) and `tests` (a
-    bounded workspace test record parsed from existing JUnit reports when
-    available, otherwise explicit `not-collected` with null counts and a
-    reason).
+  - `validate`: `nx` (execution mode/reason, Cloud state, either one unified
+    validation invocation or incremental and cumulative invocations/phases
+    depending on whether scopes coincide, aggregate cache metrics, resource
+    usage and credits), `coverage` (cumulative verification result and
+    per-platform groups) and `tests` (a bounded workspace test record parsed
+    from existing JUnit reports when available, otherwise explicit
+    `not-collected` with null counts and a reason). The optional
+    `test-only-targets` check records Nx-selected projects with `test` but no
+    `test:coverage`; when no such projects exist it is a verified no-op or
+    omitted in historical fixtures. Empty dual-phase environment keys from a
+    unified invocation are ignored, not treated as missing dual evidence.
   - `web-e2e`: `tests` (JUnit XML counts) and `visual` (capture, baseline,
     provenance and comparison evidence).
   - `bff-e2e`: `tests`.
@@ -347,10 +352,9 @@ continues. `required` failures are never hidden by reporting errors.
 - `./tools/shims/ci report render --report <workflow.json> [--output <md>] [--summary-file <file>]`
 - `./tools/shims/ci nx-validate ...` / `./tools/shims/ci nx-stop-workers ...`
   (worker pilot, safe fallback, explicit no-Cloud switch)
-- `./tools/shims/ci sonar-plan --plan-file ci-reports/ci-plan.json --event-name <event> --output ci-reports/sonar-plan.json`
-  (conservative cumulative `.NET`-impact classification and full-scanner
-  fallback decision; PR/merge-group preflight only, emits bounded outputs
-  consumed by the `sonar` report)
+- `./tools/shims/ci test-only-validate --mode affected|full ...`
+  (Nx `show projects --with-target test` minus `test:coverage`; runs `test`
+  only for test-only projects and reports `test-only-targets`)
 - `./tools/shims/ci sonar-coverage write --output coverage/sonar-provenance.json`
   / `./tools/shims/ci sonar-coverage verify --provenance coverage/sonar-provenance.json`
   (standalone main workflow full-coverage provenance bound to candidate SHA,

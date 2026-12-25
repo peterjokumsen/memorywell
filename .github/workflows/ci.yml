@@ -93,6 +93,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     outputs:
       plan_schema_version: ${{ steps.plan.outputs.plan_schema_version }}
       event_name: ${{ steps.plan.outputs.event_name }}
@@ -146,13 +147,6 @@ jobs:
       bff_e2e_status: ${{ steps.plan.outputs.bff_e2e_status }}
       bff_e2e_reason: ${{ steps.plan.outputs.bff_e2e_reason }}
       bff_e2e_task_count: ${{ steps.plan.outputs.bff_e2e_task_count }}
-      sonar_scanner_mode: ${{ steps.sonar-plan.outputs.scanner_mode }}
-      sonar_classification: ${{ steps.sonar-plan.outputs.classification }}
-      sonar_reason: ${{ steps.sonar-plan.outputs.reason }}
-      sonar_fallback_reason: ${{ steps.sonar-plan.outputs.fallback_reason }}
-      sonar_build_required: ${{ steps.sonar-plan.outputs.build_required }}
-      sonar_build_free_eligible: ${{ steps.sonar-plan.outputs.build_free_eligible }}
-      sonar_proof: ${{ steps.sonar-plan.outputs.proof }}
     env:
       NX_NO_CLOUD: 'true'
       CI_REPORT_DIR: ci-reports
@@ -184,6 +178,7 @@ jobs:
         with:
           base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           head-sha: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          token: ${{ github.token }}
 
       - name: Plan actual candidate Nx tasks and E2E applicability
         id: plan
@@ -218,28 +213,6 @@ jobs:
           name: ci-plan
           if-no-files-found: error
           path: ci-reports/ci-plan.json
-
-      - name: Plan conservative SonarCloud scanner mode
-        id: sonar-plan
-        if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_REF: ${{ github.ref }}
-        run: |
-          set -euo pipefail
-          ./tools/shims/ci sonar-plan \
-            --plan-file "$CI_REPORT_DIR/ci-plan.json" \
-            --event-name "$EVENT_NAME" \
-            --ref "$EVENT_REF" \
-            --output "$CI_REPORT_DIR/sonar-plan.json" >> "$GITHUB_OUTPUT"
-
-      - name: Upload Sonar scanner mode plan artifact
-        if: ${{ !cancelled() && steps.sonar-plan.outcome == 'success' }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: ci-sonar-plan
-          if-no-files-found: error
-          path: ci-reports/sonar-plan.json
 
       - name: Collect structured preflight report
         if: ${{ !cancelled() }}
@@ -407,8 +380,57 @@ jobs:
         id: docs-dup
         run: pnpm run docs:dup
 
+      - name: Decide unified Nx validation scope
+        id: nx-scope
+        env:
+          INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
+          INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+        run: |
+          set -euo pipefail
+          if [[ "$INCREMENTAL_MODE" == "$CUMULATIVE_MODE" && "$INCREMENTAL_BASE" == "$CUMULATIVE_BASE" ]]; then
+            echo "unified=true" >> "$GITHUB_OUTPUT"
+            if [[ "$INCREMENTAL_MODE" == "affected" ]]; then
+              echo "mode=affected" >> "$GITHUB_OUTPUT"
+              echo "base=$INCREMENTAL_BASE" >> "$GITHUB_OUTPUT"
+            else
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+              echo "base=" >> "$GITHUB_OUTPUT"
+            fi
+            echo "Scopes match; running one unified Nx validation graph."
+          else
+            echo "unified=false" >> "$GITHUB_OUTPUT"
+            echo "mode=dual" >> "$GITHUB_OUTPUT"
+            echo "base=" >> "$GITHUB_OUTPUT"
+            echo "Incremental and cumulative scopes differ; running two Nx validation phases."
+          fi
+
+      - name: Run unified Nx validation
+        id: nx-validation-unified
+        if: steps.nx-scope.outputs.unified == 'true'
+        env:
+          UNIFIED_MODE: ${{ steps.nx-scope.outputs.mode }}
+          UNIFIED_BASE: ${{ steps.nx-scope.outputs.base }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_REPORT_DIR"
+          ./tools/shims/ci nx-validate \
+            --mode "$UNIFIED_MODE" \
+            --base "$UNIFIED_BASE" \
+            --head "$HEAD" \
+            --targets lint,build,format:check,test:coverage \
+            --parallel "${NX_PARALLEL:-4}" \
+            --report-dir "$CI_REPORT_DIR" \
+            --distribute "${NX_DISTRIBUTE_WORKERS:-false}" \
+            --fresh "${FRESH_VALIDATION:-false}" \
+            --no-cloud "${NX_NO_CLOUD:-false}" \
+            --worker-template "${NX_WORKER_TEMPLATE:-pilot}"
+
       - name: Run incremental Nx validation
         id: nx-validation-incremental
+        if: steps.nx-scope.outputs.unified != 'true'
         env:
           INCREMENTAL_MODE: ${{ needs.preflight.outputs.incremental_mode }}
           INCREMENTAL_BASE: ${{ needs.preflight.outputs.incremental_base }}
@@ -430,6 +452,7 @@ jobs:
 
       - name: Run cumulative Nx coverage validation
         id: nx-validation-cumulative
+        if: steps.nx-scope.outputs.unified != 'true'
         env:
           CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
           CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
@@ -448,6 +471,21 @@ jobs:
             --fresh "${FRESH_VALIDATION:-false}" \
             --no-cloud "${NX_NO_CLOUD:-false}" \
             --worker-template "${NX_WORKER_TEMPLATE:-pilot}"
+
+      - name: Validate test-only Nx test targets
+        id: test-only-validation
+        env:
+          CUMULATIVE_MODE: ${{ needs.preflight.outputs.cumulative_mode }}
+          CUMULATIVE_BASE: ${{ needs.preflight.outputs.cumulative_base }}
+          HEAD: ${{ needs.preflight.outputs.head }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci test-only-validate \
+            --mode "$CUMULATIVE_MODE" \
+            --base "$CUMULATIVE_BASE" \
+            --head "$HEAD" \
+            --parallel "${NX_PARALLEL:-4}" \
+            --timeout 300
 
       - name: Verify mandatory coverage outputs
         id: verify-coverage
@@ -552,8 +590,10 @@ jobs:
           SHELL_OUTCOME: ${{ steps.shell-logging.outcome }}
           CONFORMANCE_OUTCOME: ${{ steps.conformance.outcome }}
           DOCS_DUP_OUTCOME: ${{ steps.docs-dup.outcome }}
-          NX_INCREMENTAL_OUTCOME: ${{ steps.nx-validation-incremental.outcome }}
-          NX_CUMULATIVE_OUTCOME: ${{ steps.nx-validation-cumulative.outcome }}
+          NX_OUTCOME: ${{ steps.nx-scope.outputs.unified == 'true' && steps.nx-validation-unified.outcome || '' }}
+          NX_INCREMENTAL_OUTCOME: ${{ steps.nx-scope.outputs.unified != 'true' && steps.nx-validation-incremental.outcome || '' }}
+          NX_CUMULATIVE_OUTCOME: ${{ steps.nx-scope.outputs.unified != 'true' && steps.nx-validation-cumulative.outcome || '' }}
+          TEST_ONLY_OUTCOME: ${{ steps.test-only-validation.outcome }}
           VERIFY_COVERAGE_OUTCOME: ${{ steps.verify-coverage.outcome }}
           COVERAGE_DOTNET_OUTCOME: ${{ steps.coverage-summary-dotnet.outcome }}
           COVERAGE_WEB_OUTCOME: ${{ steps.coverage-summary-web.outcome }}
@@ -598,8 +638,8 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          for phase in incremental cumulative; do
-            ./tools/shims/ci nx-stop-workers --report-dir "$CI_REPORT_DIR/$phase" || true
+          for phase_dir in "$CI_REPORT_DIR" "$CI_REPORT_DIR/incremental" "$CI_REPORT_DIR/cumulative"; do
+            ./tools/shims/ci nx-stop-workers --report-dir "$phase_dir" || true
           done
 
   web-e2e:
@@ -638,6 +678,7 @@ jobs:
           node: 'true'
           install-node-deps: 'true'
           go: 'true'
+          playwright: 'true'
 
       - name: Restore Nx local cache
         uses: ./.github/actions/nx-cache-restore
@@ -646,11 +687,6 @@ jobs:
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
-
-      - name: Set up Playwright Chromium runtime for applicable E2E
-        uses: ./.github/actions/setup-native-toolchain
-        with:
-          playwright: 'true'
 
       - name: Build MemoryWell CLI
         run: |
@@ -859,6 +895,7 @@ jobs:
           node: 'true'
           install-node-deps: 'true'
           dotnet: 'true'
+          restore-dotnet: 'true'
           go: 'true'
           functions: 'true'
 
@@ -869,11 +906,6 @@ jobs:
 
       - name: Set up Nx Cloud
         uses: ./.github/actions/nx-cloud-setup
-
-      - name: Restore .NET solution for applicable BFF E2E
-        uses: ./.github/actions/setup-native-toolchain
-        with:
-          restore-dotnet: 'true'
 
       - name: Run BFF e2e tests
         id: bff-e2e-pr
@@ -1161,9 +1193,9 @@ jobs:
           echo "Running: ${BEGIN_ARGS[*]}"
           "${BEGIN_ARGS[@]}"
 
-      # Full scanner + build path is retained until an equivalent build-free
-      # arrangement is proven; see docs/SONAR.md. Never replace this with an
-      # uninstrumented cached build or partial scanner run.
+      # Full scanner + build path is mandatory; scanner-family interchangeability
+      # is unproven (#395/#420/#436). Never replace this with an uninstrumented
+      # cached build, partial scan or path-based scanner substitution.
       - name: Build .NET solution
         id: sonar-build
         run: |
@@ -1222,13 +1254,15 @@ jobs:
           CUMULATIVE_REASON: ${{ needs.preflight.outputs.cumulative_reason }}
           CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           SONAR_REPORT_PATH: .sonarqube/sonar-verify.json
-          SONAR_SCANNER_MODE: ${{ needs.preflight.outputs.sonar_scanner_mode }}
-          SONAR_SCANNER_CLASSIFICATION: ${{ needs.preflight.outputs.sonar_classification }}
-          SONAR_SCANNER_REASON: ${{ needs.preflight.outputs.sonar_reason }}
-          SONAR_SCANNER_FALLBACK_REASON: ${{ needs.preflight.outputs.sonar_fallback_reason }}
-          SONAR_SCANNER_BUILD_REQUIRED: ${{ needs.preflight.outputs.sonar_build_required }}
-          SONAR_SCANNER_BUILD_FREE_ELIGIBLE: ${{ needs.preflight.outputs.sonar_build_free_eligible }}
-          SONAR_SCANNER_PROOF: ${{ needs.preflight.outputs.sonar_proof }}
+          # Scanner-family replacement remains unproven (#395/#420/#436);
+          # keep the complete supported .NET scanner/build path on every PR.
+          SONAR_SCANNER_MODE: full-dotnet-scanner-build
+          SONAR_SCANNER_CLASSIFICATION: full-scope
+          SONAR_SCANNER_REASON: pr-full-dotnet-scanner-retained
+          SONAR_SCANNER_FALLBACK_REASON: scanner-cli-equivalence-unproven
+          SONAR_SCANNER_BUILD_REQUIRED: 'true'
+          SONAR_SCANNER_BUILD_FREE_ELIGIBLE: 'false'
+          SONAR_SCANNER_PROOF: '{"event":{"name":"pull-request-or-merge-group","ref":"cumulative-main"},"candidatePlan":{"status":"full","scopeMode":"cumulative","validationMode":"cumulative","validationStatus":"verified","affectedProjectsKnown":true,"hasDotnetTasks":true},"changedFiles":{"status":"not-applicable","reason":"full-scanner-policy-retained","matchedInputs":[],"categories":[],"count":0}}'
           SONAR_BEGIN_OUTCOME: ${{ steps.sonar-begin.outcome }}
           SONAR_BUILD_OUTCOME: ${{ steps.sonar-build.outcome }}
           SONAR_END_OUTCOME: ${{ steps.sonar-end.outcome }}

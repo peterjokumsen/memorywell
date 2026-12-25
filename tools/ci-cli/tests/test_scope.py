@@ -126,6 +126,133 @@ class ScopeTests(unittest.TestCase):
             lines = scope.resolve_scope("pull_request", base, head, git=resolver(responses))
             self.assertEqual(self.parse(lines)["reason"], reason, reason)
 
+    def test_main_push_uses_validated_ancestor_or_conservative_fallback(self):
+        head = "1" * 40
+        older = "2" * 40
+        non_ancestor = "3" * 40
+        missing = "4" * 40
+
+        def resolver(responses: dict[tuple[str, ...], tuple[int, str]]):
+            def git(args: list[str]) -> tuple[int, str]:
+                return responses.get(tuple(args), (1, ""))
+
+            return git
+
+        base = {
+            ("rev-parse", "--verify", f"{head}^{{commit}}"): (0, head),
+            ("rev-parse", "--is-shallow-repository"): (0, "false"),
+        }
+        accepted = {
+            **base,
+            ("rev-parse", "--verify", f"{older}^{{commit}}"): (0, older),
+            ("merge-base", "--is-ancestor", older, head): (0, ""),
+        }
+        result = self.parse(
+            scope.resolve_scope(
+                "push",
+                head,
+                head,
+                git=resolver(accepted),
+                ref="refs/heads/main",
+                successful_main_heads=[non_ancestor, older],
+            )
+        )
+        self.assertEqual(result["mode"], "affected")
+        self.assertEqual(result["reason"], "main-validated-ancestor")
+        self.assertEqual(result["base"], older)
+        self.assertEqual(result["incremental_base"], older)
+        self.assertEqual(result["cumulative_base"], older)
+        self.assertEqual(result["incremental_reason"], "main-validated-ancestor")
+
+        non_ancestor_responses = {
+            **base,
+            ("rev-parse", "--verify", f"{non_ancestor}^{{commit}}"): (0, non_ancestor),
+            ("merge-base", "--is-ancestor", non_ancestor, head): (1, ""),
+        }
+        self.assertEqual(
+            self.parse(
+                scope.resolve_scope(
+                    "push",
+                    head,
+                    head,
+                    git=resolver(non_ancestor_responses),
+                    ref="refs/heads/main",
+                    successful_main_heads=[non_ancestor],
+                )
+            )["reason"],
+            "main-no-validated-ancestor",
+        )
+        self.assertEqual(
+            self.parse(
+                scope.resolve_scope(
+                    "push",
+                    head,
+                    head,
+                    git=resolver(base),
+                    ref="refs/heads/main",
+                    successful_main_heads=[missing],
+                )
+            )["reason"],
+            "main-validated-ancestor-unavailable",
+        )
+        same_head = {
+            **base,
+            ("rev-parse", "--verify", f"{head}^{{commit}}"): (0, head),
+        }
+        self.assertEqual(
+            self.parse(
+                scope.resolve_scope(
+                    "push",
+                    head,
+                    head,
+                    git=resolver(same_head),
+                    ref="refs/heads/main",
+                    successful_main_heads=[head],
+                )
+            )["reason"],
+            "main-head-already-validated",
+        )
+        self.assertEqual(
+            self.parse(
+                scope.resolve_scope(
+                    "push",
+                    head,
+                    head,
+                    git=resolver(base),
+                    ref="refs/heads/main",
+                    successful_main_heads=[],
+                )
+            )["reason"],
+            "main-no-validated-ancestor",
+        )
+        no_evidence = self.parse(
+            scope.resolve_scope(
+                "push",
+                head,
+                head,
+                git=resolver(base),
+                ref="refs/heads/main",
+                successful_main_heads=None,
+            )
+        )
+        self.assertEqual(no_evidence["mode"], "full")
+        self.assertEqual(no_evidence["reason"], "main-validation-evidence-unavailable")
+        explicit_reason = self.parse(
+            scope.resolve_scope(
+                "push",
+                head,
+                head,
+                git=resolver(base),
+                ref="refs/heads/main",
+                successful_main_heads=(),
+                main_evidence_reason="main-validation-evidence-unavailable",
+            )
+        )
+        self.assertEqual(explicit_reason["mode"], "full")
+        self.assertEqual(
+            explicit_reason["reason"], "main-validation-evidence-unavailable"
+        )
+
     def test_cli_requires_event_name(self):
         class Args:
             event_name = ""
