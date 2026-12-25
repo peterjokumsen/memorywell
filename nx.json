@@ -93,7 +93,7 @@
       "{workspaceRoot}/tools/ci-cli/requirements-dev.in",
       "{workspaceRoot}/tools/ci-cli/requirements-dev.txt"
     ],
-    "screenshotReport": [
+    "ciDashboard": [
       "{workspaceRoot}/tools/memwell-cli/internal/screenshotreport/**/*",
       "{workspaceRoot}/tools/memwell-cli/internal/visualdiff/*.go",
       "{workspaceRoot}/tools/memwell-cli/internal/cli/cli.go",

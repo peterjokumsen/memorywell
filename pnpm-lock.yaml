@@ -312,7 +312,7 @@ importers:
         specifier: ^8.0.0
         version: 8.0.5(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
 
-  apps/screenshot-report: {}
+  apps/ci-dashboard: {}
 
   apps/web-admin: {}
 
