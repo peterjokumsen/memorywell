@@ -190,30 +190,43 @@ export class ReviewComponent implements OnInit {
   }
 
   async resolveMemory(flag: ReviewFlagDocument, status: FlagStatus): Promise<void> {
+    if (this.isBusy(flag)) return;
     if (DESTRUCTIVE_MEMORY_STATUSES.has(status)) {
-      const verb = status === 'hidden' ? 'Hide' : 'Dismiss';
-      const confirmed = await openConfirm(this.dialog, {
-        title: `${verb} this memory flag?`,
-        message: `The flag from ${flag.authorAlias} will be marked as ${status}.`,
-        confirmLabel: verb,
-      });
+      const confirmed = await this.confirmMemoryAction(flag, status);
       if (!confirmed) {
         return;
       }
     }
-    const previousStatus = flag.status;
-    this.setFlagStatus(flag.id, status);
+    const previousQueue = this.flags();
     this.setBusy(flag.id, true);
+    this.error.set(null);
     try {
       await defaultBffClient.updateFlagStatus(flag.id, status);
       this.removeFlag(flag.id);
       this.announce(`Memory flag ${status}.`);
     } catch (err) {
-      this.setFlagStatus(flag.id, previousStatus);
+      this.flags.set(previousQueue);
       this.error.set(toUserFacingMessage(err, 'We could not update this flag. Please try again.'));
     } finally {
       this.setBusy(flag.id, false);
     }
+  }
+
+  private confirmMemoryAction(flag: ReviewFlagDocument, status: FlagStatus): Promise<boolean> {
+    if (status === 'hidden') {
+      return openConfirm(this.dialog, {
+        title: 'Hide this memory from family views?',
+        message: `This stronger action hides the memory from ${flag.authorAlias} and marks the flag hidden. Dismissing only closes the flag and leaves the memory in the chronicle.`,
+        confirmLabel: 'Hide memory',
+        tone: 'danger',
+      });
+    }
+    return openConfirm(this.dialog, {
+      title: 'Dismiss this flag?',
+      message: `The flag from ${flag.authorAlias} will be closed without hiding the memory from the chronicle.`,
+      confirmLabel: 'Dismiss flag',
+      tone: 'default',
+    });
   }
 
   async editReason(flag: ReviewFlagDocument): Promise<void> {
@@ -245,6 +258,8 @@ export class ReviewComponent implements OnInit {
   }
 
   async applyAlias(flag: ReviewFlagDocument): Promise<void> {
+    if (this.isBusy(flag)) return;
+    const previousQueue = this.flags();
     this.setBusy(flag.id, true);
     this.error.set(null);
     try {
@@ -252,6 +267,7 @@ export class ReviewComponent implements OnInit {
       this.removeFlag(flag.id);
       this.announce(`Alias applied for ${updated.authorAlias || flag.authorAlias}.`);
     } catch (err) {
+      this.flags.set(previousQueue);
       this.error.set(
         toUserFacingMessage(err, 'We could not apply this alias change. Please try again.'),
       );
@@ -261,35 +277,31 @@ export class ReviewComponent implements OnInit {
   }
 
   async rejectAlias(flag: ReviewFlagDocument): Promise<void> {
+    if (this.isBusy(flag)) return;
     const confirmed = await openConfirm(this.dialog, {
       title: 'Reject this alias request?',
-      message: `The alias request from ${flag.authorAlias} will be rejected.`,
-      confirmLabel: 'Reject',
+      message: `The alias request from ${flag.authorAlias} will be rejected and the contributor keeps their current alias.`,
+      confirmLabel: 'Reject request',
+      tone: 'danger',
     });
     if (!confirmed) {
       return;
     }
-    const previousStatus = flag.status;
-    this.setFlagStatus(flag.id, 'dismissed');
+    const previousQueue = this.flags();
     this.setBusy(flag.id, true);
+    this.error.set(null);
     try {
       await defaultBffClient.updateFlagStatus(flag.id, 'dismissed');
       this.removeFlag(flag.id);
       this.announce('Alias request rejected.');
     } catch (err) {
-      this.setFlagStatus(flag.id, previousStatus);
+      this.flags.set(previousQueue);
       this.error.set(
         toUserFacingMessage(err, 'We could not reject this alias request. Please try again.'),
       );
     } finally {
       this.setBusy(flag.id, false);
     }
-  }
-
-  private setFlagStatus(id: string, status: FlagStatus): void {
-    this.flags.update((items) =>
-      items.map((item) => (item.id === id ? { ...item, status } : item)),
-    );
   }
 
   private setBusy(id: string, busy: boolean): void {

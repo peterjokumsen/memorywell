@@ -68,6 +68,51 @@ test.describe('review queue', () => {
     expect(approvedStatus).toBe('approved');
   });
 
+  test('keeps the card visible with a busy state until the server confirms approval', async ({
+    page,
+  }) => {
+    await page.route('**/api/flags**', async (route) => {
+      if (route.request().method() === 'PATCH') {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        return route.fulfill({ json: { ...pendingMemoryFlag, status: 'approved' } });
+      }
+      return route.fulfill({ json: [pendingMemoryFlag] });
+    });
+    await openReview(page);
+
+    await page.getByRole('button', { name: 'Approve memory flag from Grandma June' }).click();
+    await expect(page.getByText('Working…')).toBeVisible();
+    await expect(page.locator('mat-card[aria-busy="true"]')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Approve memory flag from Grandma June' }),
+    ).toBeDisabled();
+    await expect(page.getByText('Grandma June')).toBeVisible();
+    await expect(page.getByText('All clear')).toBeVisible();
+  });
+
+  test('distinguishes destructive Hide confirmation from Dismiss confirmation', async ({
+    page,
+  }) => {
+    await page.route('**/api/flags**', (route) => route.fulfill({ json: [pendingMemoryFlag] }));
+    await openReview(page);
+
+    await page.getByRole('button', { name: 'Dismiss memory flag from Grandma June' }).click();
+    let dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Dismiss flag' })).toHaveClass(
+      /mw-confirm-default/,
+    );
+    await expect(dialog.getByText(/without hiding the memory/)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+    await page.getByRole('button', { name: 'Hide memory flag from Grandma June' }).click();
+    dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Hide memory' })).toHaveClass(
+      /mw-confirm-danger/,
+    );
+    await expect(dialog.getByText(/stronger action/)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  });
+
   test('failed approval shows a friendly error and keeps the flag in the queue', async ({
     page,
   }) => {

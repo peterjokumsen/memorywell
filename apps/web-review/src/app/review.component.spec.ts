@@ -243,6 +243,86 @@ describe('ReviewComponent', () => {
     });
   });
 
+  describe('pessimistic queue semantics', () => {
+    it('keeps the card and pending status visible with a busy state until approval succeeds', async () => {
+      component.flags.set([memoryFlag]);
+      let resolveUpdate: (value: ReviewFlag) => void = () => undefined;
+      const pending = new Promise<ReviewFlag>((resolve) => {
+        resolveUpdate = resolve;
+      });
+      vi.spyOn(defaultBffClient, 'updateFlagStatus').mockReturnValue(pending);
+      const action = component.resolveMemory(component.flags()[0], 'approved');
+      await Promise.resolve();
+      expect(component.flags()).toHaveLength(1);
+      expect(component.flags()[0].status).toBe('pending');
+      expect(component.isBusy(component.flags()[0])).toBe(true);
+
+      resolveUpdate({ ...memoryFlag, status: 'approved' });
+      await action;
+      expect(component.flags()).toHaveLength(0);
+      expect(component.isBusy(memoryFlag)).toBe(false);
+    });
+
+    it('restores the exact prior queue on a failed approval', async () => {
+      const second = { ...memoryFlag, id: 'f2' };
+      const prior = [memoryFlag, second];
+      component.flags.set(prior);
+      vi.spyOn(defaultBffClient, 'updateFlagStatus').mockRejectedValue(new Error('write failed'));
+      await component.resolveMemory(component.flags()[0], 'approved');
+      expect(component.flags()).toEqual(prior);
+      expect(component.flags()[0].status).toBe('pending');
+      expect(component.error()).toBe('We could not update this flag. Please try again.');
+      expect(component.isBusy(memoryFlag)).toBe(false);
+    });
+
+    it('keeps an alias card pending and busy until rejection succeeds', async () => {
+      component.flags.set([aliasFlag]);
+      mockDialogResult(true);
+      let resolveUpdate: (value: ReviewFlag) => void = () => undefined;
+      const pending = new Promise<ReviewFlag>((resolve) => {
+        resolveUpdate = resolve;
+      });
+      vi.spyOn(defaultBffClient, 'updateFlagStatus').mockReturnValue(pending);
+      const action = component.rejectAlias(component.flags()[0]);
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(component.flags()).toHaveLength(1);
+      expect(component.flags()[0].status).toBe('pending');
+      expect(component.isBusy(component.flags()[0])).toBe(true);
+
+      resolveUpdate({ ...aliasFlag, status: 'dismissed' });
+      await action;
+      expect(component.flags()).toHaveLength(0);
+    });
+
+    it('uses distinct destructive and default confirmations for hide and dismiss', async () => {
+      component.flags.set([memoryFlag]);
+      mockDialogResult(false);
+      await component.resolveMemory(component.flags()[0], 'hidden');
+      expect(dialog.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          data: expect.objectContaining({
+            tone: 'danger',
+            confirmLabel: 'Hide memory',
+            title: 'Hide this memory from family views?',
+          }),
+        }),
+      );
+
+      await component.resolveMemory(component.flags()[0], 'dismissed');
+      expect(dialog.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          data: expect.objectContaining({
+            tone: 'default',
+            confirmLabel: 'Dismiss flag',
+            title: 'Dismiss this flag?',
+          }),
+        }),
+      );
+    });
+  });
+
   describe('alias actions', () => {
     it('delegates an apply to the queue service, removes the card and announces it', async () => {
       component.flags.set([aliasFlag]);
