@@ -1062,7 +1062,7 @@ class WorkflowContractTests(unittest.TestCase):
             "restore-dotnet: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
             "restore-dotnet-tools: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
             "install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}",
-            "install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' }}",
+            "install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' || needs.preflight.outputs.needs_python_coverage != 'false' }}",
         ]:
             self.assertIn(expected, validate)
         for expected in ["node: 'true'", "install-node-deps: 'true'", "go: 'true'", "playwright: 'true'"]:

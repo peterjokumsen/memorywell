@@ -302,7 +302,7 @@ jobs:
           go: 'true'
           python: 'true'
           install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}
-          install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' }}
+          install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' || needs.preflight.outputs.needs_python_coverage != 'false' }}
           install-pre-commit: 'true'
           bicep: ${{ needs.preflight.outputs.has_bicep_tasks != 'false' }}
 

@@ -384,7 +384,8 @@ export interface DashboardValidationResult {
 
 function hasControlChars(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
+    const code = value.codePointAt(index);
+    if (code === undefined) continue;
     if (code < 0x20 || code === 0x7f) return true;
   }
   return false;
@@ -775,6 +776,174 @@ function validateBreakdown(value: unknown, prefix: string, errors: string[]): vo
   });
 }
 
+function validateNxCloud(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('nx.cloud must be an object');
+    return;
+  }
+  requireKeys(value, ['state', 'reason', 'runUrl'], 'nx.cloud', errors);
+  checkString(value['state'], 'nx.cloud.state', errors, 100);
+  checkString(value['reason'], 'nx.cloud.reason', errors, 500, true);
+  checkUrl(value['runUrl'], 'nx.cloud.runUrl', errors, true);
+}
+
+function validateNxInvocation(item: unknown, index: number, errors: string[]): void {
+  const prefix = `nx.invocations[${index}]`;
+  if (!isRecord(item)) {
+    errors.push(`${prefix} must be an object`);
+    return;
+  }
+  requireKeys(
+    item,
+    [
+      'id',
+      'mode',
+      'scope',
+      'durationSeconds',
+      'exitCode',
+      'available',
+      'metadataComplete',
+      'unavailableReason',
+      'summary',
+      'tasks',
+    ],
+    prefix,
+    errors,
+  );
+  for (const key of ['id', 'mode', 'scope']) {
+    checkString(item[key], `${prefix}.${key}`, errors, 200);
+  }
+  if (!isNullableNumber(item['durationSeconds']))
+    errors.push(`${prefix}.durationSeconds must be a non-negative number or null`);
+  if (!isCountOrNull(item['exitCode']))
+    errors.push(`${prefix}.exitCode must be a non-negative integer or null`);
+  if (typeof item['available'] !== 'boolean') errors.push(`${prefix}.available must be boolean`);
+  if (typeof item['metadataComplete'] !== 'boolean') {
+    errors.push(`${prefix}.metadataComplete must be boolean`);
+  }
+  checkNullableString(item['unavailableReason'], `${prefix}.unavailableReason`, errors, 500);
+  validateNxSummary(item['summary'], `${prefix}.summary`, errors);
+  validateTaskList(item['tasks'], `${prefix}.tasks`, errors);
+}
+
+function validateNxInvocations(value: unknown, errors: string[]): void {
+  if (!Array.isArray(value) || value.length > 20) {
+    errors.push('nx.invocations must be a bounded array');
+    return;
+  }
+  value.forEach((item, index) => validateNxInvocation(item, index, errors));
+}
+
+function validateNxTimeline(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('nx.timeline must be an object');
+    return;
+  }
+  requireKeys(
+    value,
+    [
+      'status',
+      'reason',
+      'spanSeconds',
+      'peakConcurrency',
+      'summedTaskSeconds',
+      'unaccountedWallSeconds',
+    ],
+    'nx.timeline',
+    errors,
+  );
+  checkString(value['status'], 'nx.timeline.status', errors, 100);
+  checkNullableString(value['reason'], 'nx.timeline.reason', errors, 500);
+  for (const key of [
+    'spanSeconds',
+    'peakConcurrency',
+    'summedTaskSeconds',
+    'unaccountedWallSeconds',
+  ]) {
+    if (!isNullableNumber(value[key])) {
+      errors.push(`nx.timeline.${key} must be a non-negative number or null`);
+    }
+  }
+}
+
+function validateNxCriticalPath(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('nx.criticalPath must be an object');
+    return;
+  }
+  requireKeys(
+    value,
+    ['status', 'reason', 'durationSeconds', 'basis', 'path'],
+    'nx.criticalPath',
+    errors,
+  );
+  checkString(value['status'], 'nx.criticalPath.status', errors, 100);
+  checkNullableString(value['reason'], 'nx.criticalPath.reason', errors, 500);
+  if (!isNullableNumber(value['durationSeconds'])) {
+    errors.push('nx.criticalPath.durationSeconds must be a non-negative number or null');
+  }
+  checkString(value['basis'], 'nx.criticalPath.basis', errors, 100, true);
+  if (!isStringArray(value['path'], 50, 300)) {
+    errors.push('nx.criticalPath.path must be a bounded string list');
+  }
+}
+
+function validateNxResourceUsage(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('nx.resourceUsage must be an object');
+    return;
+  }
+  requireKeys(
+    value,
+    ['status', 'mode', 'reason', 'source', 'sampleCount'],
+    'nx.resourceUsage',
+    errors,
+  );
+  for (const key of ['status', 'mode', 'source']) {
+    checkString(value[key], `nx.resourceUsage.${key}`, errors, 200, key === 'source');
+  }
+  checkNullableString(value['reason'], 'nx.resourceUsage.reason', errors, 500);
+  if (!isCountOrNull(value['sampleCount'])) {
+    errors.push('nx.resourceUsage.sampleCount must be a non-negative integer or null');
+  }
+}
+
+function validateNxWorkers(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('nx.workers must be an object');
+    return;
+  }
+  requireKeys(value, ['requested', 'started', 'stopReason'], 'nx.workers', errors);
+  if (!isCountOrNull(value['requested'])) {
+    errors.push('nx.workers.requested must be a non-negative integer or null');
+  }
+  if (!isCountOrNull(value['started'])) {
+    errors.push('nx.workers.started must be a non-negative integer or null');
+  }
+  checkString(value['stopReason'], 'nx.workers.stopReason', errors, 200, true);
+}
+
+function validateNxCredits(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('nx.credits must be an object');
+    return;
+  }
+  requireKeys(
+    value,
+    ['measured', 'estimateCredits', 'estimateKind', 'reason'],
+    'nx.credits',
+    errors,
+  );
+  if (!isNullableNumber(value['measured'])) {
+    errors.push('nx.credits.measured must be a non-negative number or null');
+  }
+  if (!isNullableNumber(value['estimateCredits'])) {
+    errors.push('nx.credits.estimateCredits must be a non-negative number or null');
+  }
+  checkNullableString(value['estimateKind'], 'nx.credits.estimateKind', errors, 100);
+  checkNullableString(value['reason'], 'nx.credits.reason', errors, 500);
+}
+
 function validateNx(value: unknown, errors: string[]): void {
   if (!isRecord(value)) {
     errors.push('nx must be an object');
@@ -807,146 +976,18 @@ function validateNx(value: unknown, errors: string[]): void {
     checkString(value[key], `nx.${key}`, errors, 300);
   }
   checkNullableString(value['reason'], 'nx.reason', errors, 1000);
-  const cloud = value['cloud'];
-  if (!isRecord(cloud)) errors.push('nx.cloud must be an object');
-  else {
-    requireKeys(cloud, ['state', 'reason', 'runUrl'], 'nx.cloud', errors);
-    checkString(cloud['state'], 'nx.cloud.state', errors, 100);
-    checkString(cloud['reason'], 'nx.cloud.reason', errors, 500, true);
-    checkUrl(cloud['runUrl'], 'nx.cloud.runUrl', errors, true);
-  }
+  validateNxCloud(value['cloud'], errors);
   validateNxSummary(value['aggregate'], 'nx.aggregate', errors);
-  if (!Array.isArray(value['invocations']) || value['invocations'].length > 20) {
-    errors.push('nx.invocations must be a bounded array');
-  } else {
-    value['invocations'].forEach((item, index) => {
-      const prefix = `nx.invocations[${index}]`;
-      if (!isRecord(item)) {
-        errors.push(`${prefix} must be an object`);
-        return;
-      }
-      requireKeys(
-        item,
-        [
-          'id',
-          'mode',
-          'scope',
-          'durationSeconds',
-          'exitCode',
-          'available',
-          'metadataComplete',
-          'unavailableReason',
-          'summary',
-          'tasks',
-        ],
-        prefix,
-        errors,
-      );
-      for (const key of ['id', 'mode', 'scope'])
-        checkString(item[key], `${prefix}.${key}`, errors, 200);
-      if (!isNullableNumber(item['durationSeconds']))
-        errors.push(`${prefix}.durationSeconds must be a non-negative number or null`);
-      if (!isCountOrNull(item['exitCode']))
-        errors.push(`${prefix}.exitCode must be a non-negative integer or null`);
-      if (typeof item['available'] !== 'boolean')
-        errors.push(`${prefix}.available must be boolean`);
-      if (typeof item['metadataComplete'] !== 'boolean')
-        errors.push(`${prefix}.metadataComplete must be boolean`);
-      checkNullableString(item['unavailableReason'], `${prefix}.unavailableReason`, errors, 500);
-      validateNxSummary(item['summary'], `${prefix}.summary`, errors);
-      validateTaskList(item['tasks'], `${prefix}.tasks`, errors);
-    });
-  }
+  validateNxInvocations(value['invocations'], errors);
   validateTaskList(value['slowestTasks'], 'nx.slowestTasks', errors, 10);
   validateTaskList(value['failedTasks'], 'nx.failedTasks', errors, 50);
   validateBreakdown(value['byProject'], 'nx.byProject', errors);
   validateBreakdown(value['byTarget'], 'nx.byTarget', errors);
-  const timeline = value['timeline'];
-  if (!isRecord(timeline)) errors.push('nx.timeline must be an object');
-  else {
-    requireKeys(
-      timeline,
-      [
-        'status',
-        'reason',
-        'spanSeconds',
-        'peakConcurrency',
-        'summedTaskSeconds',
-        'unaccountedWallSeconds',
-      ],
-      'nx.timeline',
-      errors,
-    );
-    checkString(timeline['status'], 'nx.timeline.status', errors, 100);
-    checkNullableString(timeline['reason'], 'nx.timeline.reason', errors, 500);
-    for (const key of [
-      'spanSeconds',
-      'peakConcurrency',
-      'summedTaskSeconds',
-      'unaccountedWallSeconds',
-    ]) {
-      if (!isNullableNumber(timeline[key]))
-        errors.push(`nx.timeline.${key} must be a non-negative number or null`);
-    }
-  }
-  const critical = value['criticalPath'];
-  if (!isRecord(critical)) errors.push('nx.criticalPath must be an object');
-  else {
-    requireKeys(
-      critical,
-      ['status', 'reason', 'durationSeconds', 'basis', 'path'],
-      'nx.criticalPath',
-      errors,
-    );
-    checkString(critical['status'], 'nx.criticalPath.status', errors, 100);
-    checkNullableString(critical['reason'], 'nx.criticalPath.reason', errors, 500);
-    if (!isNullableNumber(critical['durationSeconds']))
-      errors.push('nx.criticalPath.durationSeconds must be a non-negative number or null');
-    checkString(critical['basis'], 'nx.criticalPath.basis', errors, 100, true);
-    if (!isStringArray(critical['path'], 50, 300))
-      errors.push('nx.criticalPath.path must be a bounded string list');
-  }
-  const resource = value['resourceUsage'];
-  if (!isRecord(resource)) errors.push('nx.resourceUsage must be an object');
-  else {
-    requireKeys(
-      resource,
-      ['status', 'mode', 'reason', 'source', 'sampleCount'],
-      'nx.resourceUsage',
-      errors,
-    );
-    for (const key of ['status', 'mode', 'source'])
-      checkString(resource[key], `nx.resourceUsage.${key}`, errors, 200, key === 'source');
-    checkNullableString(resource['reason'], 'nx.resourceUsage.reason', errors, 500);
-    if (!isCountOrNull(resource['sampleCount']))
-      errors.push('nx.resourceUsage.sampleCount must be a non-negative integer or null');
-  }
-  const workers = value['workers'];
-  if (!isRecord(workers)) errors.push('nx.workers must be an object');
-  else {
-    requireKeys(workers, ['requested', 'started', 'stopReason'], 'nx.workers', errors);
-    if (!isCountOrNull(workers['requested']))
-      errors.push('nx.workers.requested must be a non-negative integer or null');
-    if (!isCountOrNull(workers['started']))
-      errors.push('nx.workers.started must be a non-negative integer or null');
-    checkString(workers['stopReason'], 'nx.workers.stopReason', errors, 200, true);
-  }
-  const credits = value['credits'];
-  if (!isRecord(credits)) errors.push('nx.credits must be an object');
-  else {
-    requireKeys(
-      credits,
-      ['measured', 'estimateCredits', 'estimateKind', 'reason'],
-      'nx.credits',
-      errors,
-    );
-    if (!isNullableNumber(credits['measured']))
-      errors.push('nx.credits.measured must be a non-negative number or null');
-    if (!isNullableNumber(credits['estimateCredits']))
-      errors.push('nx.credits.estimateCredits must be a non-negative number or null');
-    checkNullableString(credits['estimateKind'], 'nx.credits.estimateKind', errors, 100);
-    checkNullableString(credits['reason'], 'nx.credits.reason', errors, 500);
-  }
+  validateNxTimeline(value['timeline'], errors);
+  validateNxCriticalPath(value['criticalPath'], errors);
+  validateNxResourceUsage(value['resourceUsage'], errors);
+  validateNxWorkers(value['workers'], errors);
+  validateNxCredits(value['credits'], errors);
 }
 
 function validateTests(value: unknown, errors: string[]): void {
@@ -1101,6 +1142,53 @@ function validateCounts(value: unknown, prefix: string, errors: string[]): void 
   }
 }
 
+function validateVisualBaseline(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('visual.baseline must be an object');
+    return;
+  }
+  requireKeys(value, ['status', 'label', 'reason', 'provenance'], 'visual.baseline', errors);
+  checkString(value['status'], 'visual.baseline.status', errors, 100);
+  checkString(value['label'], 'visual.baseline.label', errors, 500, true);
+  checkNullableString(value['reason'], 'visual.baseline.reason', errors, 500);
+  validateProvenance(value['provenance'], 'visual.baseline.provenance', errors);
+}
+
+function validateVisualCapture(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('visual.capture must be an object');
+    return;
+  }
+  requireKeys(value, ['status', 'scope', 'complete'], 'visual.capture', errors);
+  checkString(value['status'], 'visual.capture.status', errors, 100);
+  checkString(value['scope'], 'visual.capture.scope', errors, 100);
+  if (value['complete'] !== null && typeof value['complete'] !== 'boolean') {
+    errors.push('visual.capture.complete must be boolean or null');
+  }
+}
+
+function validateVisualComparison(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('visual.comparison must be an object');
+    return;
+  }
+  requireKeys(
+    value,
+    ['status', 'complete', 'comparable', 'reason', 'counts'],
+    'visual.comparison',
+    errors,
+  );
+  checkString(value['status'], 'visual.comparison.status', errors, 100);
+  if (value['complete'] !== null && typeof value['complete'] !== 'boolean') {
+    errors.push('visual.comparison.complete must be boolean or null');
+  }
+  if (value['comparable'] !== null && typeof value['comparable'] !== 'boolean') {
+    errors.push('visual.comparison.comparable must be boolean or null');
+  }
+  checkNullableString(value['reason'], 'visual.comparison.reason', errors, 500);
+  validateCounts(value['counts'], 'visual.comparison.counts', errors);
+}
+
 function validateVisual(value: unknown, errors: string[]): void {
   if (!isRecord(value)) {
     errors.push('visual must be an object');
@@ -1115,41 +1203,9 @@ function validateVisual(value: unknown, errors: string[]): void {
   checkString(value['status'], 'visual.status', errors, 100);
   checkString(value['scope'], 'visual.scope', errors, 100);
   checkNullableString(value['reason'], 'visual.reason', errors, 500);
-  const baseline = value['baseline'];
-  if (!isRecord(baseline)) errors.push('visual.baseline must be an object');
-  else {
-    requireKeys(baseline, ['status', 'label', 'reason', 'provenance'], 'visual.baseline', errors);
-    checkString(baseline['status'], 'visual.baseline.status', errors, 100);
-    checkString(baseline['label'], 'visual.baseline.label', errors, 500, true);
-    checkNullableString(baseline['reason'], 'visual.baseline.reason', errors, 500);
-    validateProvenance(baseline['provenance'], 'visual.baseline.provenance', errors);
-  }
-  const capture = value['capture'];
-  if (!isRecord(capture)) errors.push('visual.capture must be an object');
-  else {
-    requireKeys(capture, ['status', 'scope', 'complete'], 'visual.capture', errors);
-    checkString(capture['status'], 'visual.capture.status', errors, 100);
-    checkString(capture['scope'], 'visual.capture.scope', errors, 100);
-    if (capture['complete'] !== null && typeof capture['complete'] !== 'boolean')
-      errors.push('visual.capture.complete must be boolean or null');
-  }
-  const comparison = value['comparison'];
-  if (!isRecord(comparison)) errors.push('visual.comparison must be an object');
-  else {
-    requireKeys(
-      comparison,
-      ['status', 'complete', 'comparable', 'reason', 'counts'],
-      'visual.comparison',
-      errors,
-    );
-    checkString(comparison['status'], 'visual.comparison.status', errors, 100);
-    if (comparison['complete'] !== null && typeof comparison['complete'] !== 'boolean')
-      errors.push('visual.comparison.complete must be boolean or null');
-    if (comparison['comparable'] !== null && typeof comparison['comparable'] !== 'boolean')
-      errors.push('visual.comparison.comparable must be boolean or null');
-    checkNullableString(comparison['reason'], 'visual.comparison.reason', errors, 500);
-    validateCounts(comparison['counts'], 'visual.comparison.counts', errors);
-  }
+  validateVisualBaseline(value['baseline'], errors);
+  validateVisualCapture(value['capture'], errors);
+  validateVisualComparison(value['comparison'], errors);
   validateCounts(value['counts'], 'visual.counts', errors);
 }
 
@@ -1236,11 +1292,7 @@ function validateLinks(value: unknown, errors: string[]): void {
   });
 }
 
-export function validateDashboardReport(value: unknown): DashboardValidationResult {
-  if (!isRecord(value)) {
-    return { valid: false, errors: ['dashboard report must be a JSON object'], report: null };
-  }
-  const errors: string[] = [];
+function validateDashboardHeader(value: Record<string, unknown>, errors: string[]): void {
   if (value['schemaVersion'] !== DASHBOARD_SCHEMA_VERSION) {
     errors.push(`schemaVersion must be ${DASHBOARD_SCHEMA_VERSION}`);
   }
@@ -1252,56 +1304,87 @@ export function validateDashboardReport(value: unknown): DashboardValidationResu
   if (value['noAffected'] !== null && typeof value['noAffected'] !== 'boolean') {
     errors.push('noAffected must be boolean or null');
   }
-  const run = value['run'];
-  if (!isRecord(run)) {
+}
+
+function validateDashboardRun(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
     errors.push('run must be an object');
-  } else {
-    requireKeys(
-      run,
-      [
-        'id',
-        'attempt',
-        'url',
-        'event',
-        'workflow',
-        'status',
-        'conclusion',
-        'title',
-        'elapsedSeconds',
-      ],
-      'run',
-      errors,
-    );
-    if (!isCountOrNull(run['id'])) errors.push('run.id must be a non-negative integer or null');
-    if (!isCountOrNull(run['attempt']) || (run['attempt'] as number) < 1)
-      errors.push('run.attempt must be a positive integer');
-    checkUrl(run['url'], 'run.url', errors, true);
-    for (const key of ['event', 'workflow', 'status', 'conclusion', 'title'])
-      checkString(
-        run[key],
-        `run.${key}`,
-        errors,
-        key === 'title' ? 300 : 100,
-        key === 'conclusion' || key === 'title',
-      );
-    if (!isNullableNumber(run['elapsedSeconds']))
-      errors.push('run.elapsedSeconds must be a non-negative number or null');
+    return;
   }
-  const candidate = value['candidate'];
-  if (!isRecord(candidate)) {
+  requireKeys(
+    value,
+    [
+      'id',
+      'attempt',
+      'url',
+      'event',
+      'workflow',
+      'status',
+      'conclusion',
+      'title',
+      'elapsedSeconds',
+    ],
+    'run',
+    errors,
+  );
+  if (!isCountOrNull(value['id'])) errors.push('run.id must be a non-negative integer or null');
+  if (!isCountOrNull(value['attempt']) || (value['attempt'] as number) < 1) {
+    errors.push('run.attempt must be a positive integer');
+  }
+  checkUrl(value['url'], 'run.url', errors, true);
+  for (const key of ['event', 'workflow', 'status', 'conclusion', 'title']) {
+    checkString(
+      value[key],
+      `run.${key}`,
+      errors,
+      key === 'title' ? 300 : 100,
+      key === 'conclusion' || key === 'title',
+    );
+  }
+  if (!isNullableNumber(value['elapsedSeconds'])) {
+    errors.push('run.elapsedSeconds must be a non-negative number or null');
+  }
+}
+
+function validateDashboardCandidate(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
     errors.push('candidate must be an object');
-  } else {
-    requireKeys(
-      candidate,
-      ['sha', 'ref', 'baseRef', 'baseSha', 'pullRequest'],
-      'candidate',
-      errors,
-    );
-    for (const key of ['sha', 'ref', 'baseRef', 'baseSha'])
-      checkString(candidate[key], `candidate.${key}`, errors, 300, true);
-    if (!isCountOrNull(candidate['pullRequest']))
-      errors.push('candidate.pullRequest must be a non-negative integer or null');
+    return;
   }
+  requireKeys(value, ['sha', 'ref', 'baseRef', 'baseSha', 'pullRequest'], 'candidate', errors);
+  for (const key of ['sha', 'ref', 'baseRef', 'baseSha']) {
+    checkString(value[key], `candidate.${key}`, errors, 300, true);
+  }
+  if (!isCountOrNull(value['pullRequest'])) {
+    errors.push('candidate.pullRequest must be a non-negative integer or null');
+  }
+}
+
+function validateProducers(value: unknown, errors: string[]): void {
+  if (!Array.isArray(value) || value.length > 20) {
+    errors.push('producers must be a bounded array');
+    return;
+  }
+  value.forEach((item, index) => {
+    if (!isRecord(item)) {
+      errors.push(`producers[${index}] must be an object`);
+      return;
+    }
+    requireKeys(item, ['producer', 'label', 'status'], `producers[${index}]`, errors);
+    for (const key of ['producer', 'label', 'status']) {
+      checkString(item[key], `producers[${index}].${key}`, errors, 200);
+    }
+  });
+}
+
+export function validateDashboardReport(value: unknown): DashboardValidationResult {
+  if (!isRecord(value)) {
+    return { valid: false, errors: ['dashboard report must be a JSON object'], report: null };
+  }
+  const errors: string[] = [];
+  validateDashboardHeader(value, errors);
+  validateDashboardRun(value['run'], errors);
+  validateDashboardCandidate(value['candidate'], errors);
   validateScope(value['scope'], errors);
   validateGate(value['gate'], errors);
   validateChecks(value['checks'], errors);
@@ -1313,20 +1396,7 @@ export function validateDashboardReport(value: unknown): DashboardValidationResu
   validateTimings(value['timings'], errors);
   validateDiagnostics(value['diagnostics'], errors);
   validateLinks(value['links'], errors);
-  if (!Array.isArray(value['producers']) || value['producers'].length > 20) {
-    errors.push('producers must be a bounded array');
-  } else {
-    value['producers'].forEach((item, index) => {
-      if (!isRecord(item)) {
-        errors.push(`producers[${index}] must be an object`);
-        return;
-      }
-      requireKeys(item, ['producer', 'label', 'status'], `producers[${index}]`, errors);
-      for (const key of ['producer', 'label', 'status']) {
-        checkString(item[key], `producers[${index}].${key}`, errors, 200);
-      }
-    });
-  }
+  validateProducers(value['producers'], errors);
   if (errors.length > 0) return { valid: false, errors: errors.slice(0, 25), report: null };
   return { valid: true, errors: [], report: value as unknown as DashboardReport };
 }
