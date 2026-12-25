@@ -2172,6 +2172,27 @@ def _e2e_test_status(
     return test_status, reason
 
 
+def _e2e_project_breakdown(producer: str) -> list[dict[str, Any]]:
+    subdir = "apps" if producer == "web-e2e" else "backends"
+    records: list[dict[str, Any]] = []
+    pattern = f"dist/.playwright/{subdir}/*/junit.xml"
+    for raw_path in sorted(glob.glob(pattern))[:50]:
+        path = Path(raw_path)
+        junit = evidence.parse_junit([path])
+        records.append(
+            {
+                "project": _s(path.parent.name, 100),
+                "status": _s(junit.get("status", "unknown"), 50),
+                "total": junit.get("tests"),
+                "passed": junit.get("passed"),
+                "failed": junit.get("failed"),
+                "skipped": junit.get("skipped"),
+                "durationSeconds": junit.get("durationSeconds"),
+            }
+        )
+    return records
+
+
 def _e2e_test_record(
     producer: str,
     junit: dict[str, Any],
@@ -2192,6 +2213,7 @@ def _e2e_test_record(
         "suites": junit.get("suites"),
         "source": "junit-xml",
         "reason": _s(reason, 500) if reason else None,
+        "projects": _e2e_project_breakdown(producer),
     }
     link = _link("Test report", report_url, "report")
     if link:

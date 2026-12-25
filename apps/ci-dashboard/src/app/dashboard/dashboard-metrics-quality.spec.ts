@@ -99,6 +99,7 @@ describe('DashboardQualityComponent', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(element.textContent).toContain('Web E2E tests');
     expect(element.textContent).toContain('199');
+    expect(element.textContent).toContain('web-dashboard');
     expect(element.textContent).toContain('not-collected');
     expect(element.textContent).toContain('Lines 45.12%');
     expect(element.textContent).toContain('OK');

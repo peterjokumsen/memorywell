@@ -2792,5 +2792,99 @@ class PreflightAggregationTests(unittest.TestCase):
             self.assertEqual(result["status"], "not-applicable")
 
 
+class E2eProjectBreakdownTests(unittest.TestCase):
+    def test_per_project_junit_breakdown_is_deterministic_and_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = root / "dist/.playwright/apps/web-dashboard/junit.xml"
+            second = root / "dist/.playwright/apps/web-shell/junit.xml"
+            first.parent.mkdir(parents=True)
+            second.parent.mkdir(parents=True)
+            first.write_text(
+                '<testsuites tests="3" failures="0" errors="0" skipped="1" time="1.5">'
+                '<testsuite name="dashboard" tests="3" failures="0" errors="0" skipped="1" time="1.5"/>'
+                "</testsuites>",
+                encoding="utf-8",
+            )
+            second.write_text(
+                '<testsuites tests="2" failures="1" errors="0" skipped="0" time="2.0">'
+                '<testsuite name="shell" tests="2" failures="1" errors="0" skipped="0" time="2.0"/>'
+                "</testsuites>",
+                encoding="utf-8",
+            )
+            with chdir(root):
+                records = reports._e2e_project_breakdown("web-e2e")
+            self.assertEqual(
+                [item["project"] for item in records], ["web-dashboard", "web-shell"]
+            )
+            self.assertEqual(records[0]["status"], "passed")
+            self.assertEqual(records[0]["total"], 3)
+            self.assertEqual(records[0]["passed"], 2)
+            self.assertEqual(records[0]["skipped"], 1)
+            self.assertEqual(records[1]["status"], "failed")
+            self.assertEqual(records[1]["failed"], 1)
+
+    def test_public_projection_preserves_bounded_project_breakdown(self):
+        from memwell_ci import public_report
+
+        projected = public_report._project_test(
+            {
+                "id": "web-e2e",
+                "label": "Web E2E tests",
+                "platform": "angular",
+                "producer": "web-e2e",
+                "status": "passed",
+                "total": 2,
+                "passed": 2,
+                "failed": 0,
+                "skipped": 0,
+                "reason": None,
+                "projects": [
+                    {
+                        "project": "web-dashboard",
+                        "status": "passed",
+                        "total": 2,
+                        "passed": 2,
+                        "failed": 0,
+                        "skipped": 0,
+                        "rawLog": "not-public",
+                    }
+                ],
+            }
+        )
+        self.assertEqual(
+            projected["projects"],
+            [
+                {
+                    "project": "web-dashboard",
+                    "status": "passed",
+                    "total": 2,
+                    "passed": 2,
+                    "failed": 0,
+                    "skipped": 0,
+                }
+            ],
+        )
+        self.assertIsNone(public_report._project_test(None))
+        self.assertIsNone(public_report._project_test_project(None))
+        bounded = public_report._project_test(
+            {
+                "id": "web-e2e",
+                "label": "Web E2E tests",
+                "platform": "angular",
+                "producer": "web-e2e",
+                "status": "passed",
+                "total": 0,
+                "passed": 0,
+                "failed": 0,
+                "skipped": 0,
+                "reason": None,
+                "projects": [None, {"project": "web-shell", "status": "passed"}],
+            }
+        )
+        self.assertEqual(len(bounded["projects"]), 1)
+        self.assertEqual(bounded["projects"][0]["total"], None)
+
+
 if __name__ == "__main__":
     unittest.main()

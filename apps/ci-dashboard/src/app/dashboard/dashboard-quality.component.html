@@ -39,6 +39,43 @@
         </tbody>
       </table>
     </div>
+    @for (test of report().tests; track test.producer + ':' + test.id) {
+      @if (test.projects && test.projects.length > 0) {
+        <details>
+          <summary>{{ test.label }} per-project breakdown ({{ test.projects.length }})</summary>
+          <div class="dashboard-table-wrap">
+            <table class="dashboard-table">
+              <thead>
+                <tr>
+                  <th scope="col">Project</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Total</th>
+                  <th scope="col">Passed</th>
+                  <th scope="col">Failed</th>
+                  <th scope="col">Skipped</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (project of test.projects; track project.project) {
+                  <tr>
+                    <th scope="row">{{ project.project }}</th>
+                    <td>
+                      <span [class]="'dashboard-pill ' + statusClass(project.status)">
+                        {{ statusLabel(project.status) }}
+                      </span>
+                    </td>
+                    <td>{{ formatCount(project.total) }}</td>
+                    <td>{{ formatCount(project.passed) }}</td>
+                    <td>{{ formatCount(project.failed) }}</td>
+                    <td>{{ formatCount(project.skipped) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </details>
+      }
+    }
   }
 
   <h3>Coverage</h3>

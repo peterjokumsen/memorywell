@@ -1,10 +1,11 @@
 name: e2e
 
-# Reusable E2E execution foundation. Callers pass the validated Nx project
-# matrix/manifest produced from the real task graph. Parallel mode runs one
-# explicit Nx project target per isolated native runner with a bounded cap;
-# serial mode preserves the existing single-runner execution as a rollback.
-# Fan-in, canonical report assembly and caller integration are opt-in layers.
+# Reusable E2E workflow. Callers pass the validated Nx project matrix/manifest
+# produced from the real task graph. Parallel mode runs one explicit Nx project
+# target per isolated native runner with a bounded cap (default 3, fail-fast
+# false), validates exact per-project evidence and fan-in artifacts, and emits
+# the canonical report/screenshot artifacts. Serial mode preserves the
+# single-runner path as the default rollback/comparison mode.
 on:
   workflow_call:
     inputs:
@@ -263,6 +264,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: write
     environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && 'nx-cloud-main' || 'nx-cloud-read' }}
     env:
       SUITE: ${{ inputs.suite }}
@@ -332,37 +334,28 @@ jobs:
           scope-incremental-base: ${{ inputs.scope-incremental-base }}
           scope-cumulative-base: ${{ inputs.scope-cumulative-base }}
 
-      - name: Upload serial Playwright report artifacts
+      - name: Finalize serial E2E evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: ./.github/actions/e2e-finalize
         with:
-          name: playwright-report-${{ inputs.suite }}
-          if-no-files-found: ignore
-          path: |
-            dist/.playwright/apps/*/playwright-report
-            dist/.playwright/apps/*/junit.xml
-            dist/.playwright/apps/*/blob-report
-            dist/.playwright/backends/*/playwright-report
-            dist/.playwright/backends/*/junit.xml
-            dist/.playwright/backends/*/blob-report
-
-      - name: Upload serial Playwright test output artifacts
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: playwright-test-output-${{ inputs.suite }}
-          if-no-files-found: ignore
-          path: |
-            dist/.playwright/apps/*/test-output
-            dist/.playwright/backends/*/test-output
-
-      - name: Upload serial web screenshots
-        if: ${{ !cancelled() && inputs.suite == 'web' && inputs.capture-screenshots }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: web-screenshots
-          if-no-files-found: ignore
-          path: dist/.playwright/screenshots
+          suite: ${{ inputs.suite }}
+          candidate-sha: ${{ inputs.candidate-sha }}
+          capture-outcome: ${{ (steps.execute-serial-full.outcome == 'success' || steps.execute-serial-affected.outcome == 'success') && 'success' || 'failure' }}
+          capture-screenshots: ${{ inputs.capture-screenshots && 'true' || 'false' }}
+          visual-comparison: ${{ inputs.visual-comparison && 'true' || 'false' }}
+          visual-scope: ${{ inputs.visual-scope }}
+          structured-report: ${{ inputs.structured-report }}
+          write-test-summary: ${{ inputs.write-test-summary }}
+          write-visual-summary: ${{ inputs.write-visual-summary }}
+          scope-head: ${{ inputs.scope-head }}
+          incremental-mode: ${{ inputs.incremental-mode }}
+          incremental-base: ${{ inputs.incremental-base }}
+          incremental-reason: ${{ inputs.incremental-reason }}
+          incremental-status: ${{ inputs.incremental-status }}
+          cumulative-mode: ${{ inputs.cumulative-mode }}
+          cumulative-base: ${{ inputs.cumulative-base }}
+          cumulative-reason: ${{ inputs.cumulative-reason }}
+          cumulative-status: ${{ inputs.cumulative-status }}
 
   execute-project:
     name: E2E (${{ inputs.suite }}, ${{ matrix.project }})
@@ -485,3 +478,89 @@ jobs:
             dist/.playwright/backends/${{ matrix.project }}/blob-report
             dist/.playwright/backends/${{ matrix.project }}/test-output
             dist/.playwright/screenshots
+
+  finalize:
+    name: Finalize E2E (${{ inputs.suite }}, parallel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: [prepare, execute-project]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.run_mode == 'parallel' }}
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    env:
+      CI_REPORT_DIR: ci-reports
+      NX_NO_CLOUD: 'true'
+      NX_CLOUD_ENABLED: 'false'
+      NX_DOTNET_DISABLE: 'true'
+    steps:
+      - name: Check out candidate for E2E fan-in
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.candidate-sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download per-project E2E artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-project-${{ inputs.suite }}-*
+          path: .
+          merge-multiple: true
+
+      - name: Set up native E2E aggregation toolchain
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          go: 'true'
+
+      - name: Validate expected E2E project evidence and reports
+        id: validate-results
+        continue-on-error: true
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+          PROJECTS_RESULT: ${{ needs.execute-project.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p ci-reports/e2e
+          printf '%s\n' "$MANIFEST" > ci-reports/e2e/expected-manifest.json
+          ./tools/shims/ci e2e-matrix validate-results \
+            --manifest ci-reports/e2e/expected-manifest.json \
+            --evidence-dir ci-reports/e2e-evidence \
+            --root . \
+            --projects-result "$PROJECTS_RESULT" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Finalize parallel E2E evidence
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/e2e-finalize
+        with:
+          suite: ${{ inputs.suite }}
+          candidate-sha: ${{ inputs.candidate-sha }}
+          capture-outcome: ${{ steps.validate-results.outcome == 'success' && steps.validate-results.outputs.capture_outcome == 'success' && 'success' || 'failure' }}
+          capture-screenshots: ${{ inputs.capture-screenshots && 'true' || 'false' }}
+          visual-comparison: ${{ inputs.visual-comparison && 'true' || 'false' }}
+          visual-scope: ${{ inputs.visual-scope }}
+          structured-report: ${{ inputs.structured-report }}
+          write-test-summary: ${{ inputs.write-test-summary }}
+          write-visual-summary: ${{ inputs.write-visual-summary }}
+          scope-head: ${{ inputs.scope-head }}
+          incremental-mode: ${{ inputs.incremental-mode }}
+          incremental-base: ${{ inputs.incremental-base }}
+          incremental-reason: ${{ inputs.incremental-reason }}
+          incremental-status: ${{ inputs.incremental-status }}
+          cumulative-mode: ${{ inputs.cumulative-mode }}
+          cumulative-base: ${{ inputs.cumulative-base }}
+          cumulative-reason: ${{ inputs.cumulative-reason }}
+          cumulative-status: ${{ inputs.cumulative-status }}
+
+      - name: Fail on incomplete or failed E2E project results
+        if: ${{ !cancelled() && (needs.execute-project.result != 'success' || steps.validate-results.outcome != 'success' || steps.validate-results.outputs.capture_outcome != 'success') }}
+        env:
+          PROJECTS_RESULT: ${{ needs.execute-project.result }}
+          VALIDATION_OUTCOME: ${{ steps.validate-results.outcome }}
+          CAPTURE_OUTCOME: ${{ steps.validate-results.outputs.capture_outcome }}
+        run: |
+          echo "::error::E2E project execution or fan-in validation did not pass (projects=${PROJECTS_RESULT}, validation=${VALIDATION_OUTCOME}, capture=${CAPTURE_OUTCOME:-unknown})." >&2
+          exit 1
