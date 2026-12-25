@@ -1,0 +1,95 @@
+import json
+
+from memorywell_bff.adapters import BffDocumentStore, BffMemoryStore
+from memorywell_bff.authorization import BffAuthorizationService
+from memorywell_bff.crud import BffCrudService
+from memorywell_bff.store import InMemoryBffCosmosStore
+from memorywell_core.agents import EmbeddingDimensions
+from memorywell_core.events import RecordingEventPublisher
+from memorywell_core.persistence import (
+    InMemoryMemoryMirror,
+    MemoryProcessingService,
+    MemoryRepository,
+)
+from memorywell_core.security import AuthenticatedPrincipal
+
+
+class FakeChat:
+    async def complete_async(self, messages, json_object):
+        return (
+            '{"topic":"family","milestone":null,"date":null,'
+            '"aliasChangeRequested":false,"requestedAlias":null}'
+        )
+
+
+class FakeEmbedding:
+    async def generate_embedding_async(self, text):
+        return [0.1] * EmbeddingDimensions.SIZE
+
+
+async def test_web_memory_create_routes_through_processing_and_is_readable() -> None:
+    store = InMemoryBffCosmosStore()
+    await store.upsert_async(
+        "contributors",
+        {
+            "id": "contrib-1",
+            "householdId": "h1",
+            "userId": "user-1",
+            "name": "Owner",
+            "role": "Owner",
+            "identityProvider": "aad",
+        },
+    )
+    await store.upsert_async("chronicles", {"id": "c1", "householdId": "h1", "name": "Mila"})
+    publisher = RecordingEventPublisher()
+    repository = MemoryRepository(
+        BffMemoryStore(store), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    documents = BffDocumentStore(store)
+    from memorywell_core.persistence import GuardianProcessingService
+
+    guardian = GuardianProcessingService(repository, documents, FakeChat(), publisher)
+    writer = MemoryProcessingService(repository, FakeChat(), FakeEmbedding(), guardian, publisher)
+    crud = BffCrudService(store, BffAuthorizationService(store), writer)
+    owner = AuthenticatedPrincipal("user-1", "Nana", "aad")
+    created = await crud.collection_async(
+        owner,
+        "memories",
+        "POST",
+        {},
+        {"chronicleId": "c1", "contributorId": "contrib-1", "text": "A memory"},
+    )
+    assert created.status_code == 201
+    saved = json.loads(created.body)
+    assert saved["text"] == "A memory"
+    assert len(saved["embedding"]) == EmbeddingDimensions.SIZE
+    read = await crud.item_async(owner, "memories", saved["id"], "GET", {"chronicleId": "c1"}, None)
+    assert read.status_code == 200
+    assert json.loads(read.body)["id"] == saved["id"]
+
+
+async def test_web_memory_create_requires_chronicle_id() -> None:
+    store = InMemoryBffCosmosStore()
+    await store.upsert_async(
+        "contributors",
+        {
+            "id": "contrib-1",
+            "householdId": "h1",
+            "userId": "user-1",
+            "name": "Owner",
+            "role": "Owner",
+            "identityProvider": "aad",
+        },
+    )
+    crud = BffCrudService(store, BffAuthorizationService(store), FakeWriter())
+    owner = AuthenticatedPrincipal("user-1", "Nana", "aad")
+    result = await crud.collection_async(
+        owner, "memories", "POST", {}, {"text": "missing chronicle"}
+    )
+    assert result.status_code == 400
+    assert result.body == "Missing chronicleId"
+
+
+class FakeWriter:
+    async def process_async(self, request):
+        raise AssertionError("should not be called")

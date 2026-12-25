@@ -1,0 +1,301 @@
+"""HTTP request/response adapters, CORS policy and BFF route handlers."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from memorywell_core.invites import InviteClaimService
+from memorywell_core.security import (
+    AuthenticatedPrincipal,
+    CorsPolicySettings,
+    PrincipalParser,
+)
+
+from .crud import BffCrudService
+from .legacy import BffLegacyMemoryService
+from .models import BffResult
+from .openapi import OpenApiContract
+from .prompt import BffPromptService
+from .review import BffReviewService
+from .session import BffSessionService
+from .upload import BffUploadService
+
+_INVALID_REQUEST_BODY = "Invalid request body"
+
+
+@dataclass
+class BffHttpRequest:
+    method: str
+    url: str
+    headers: Mapping[str, str] = field(default_factory=dict)
+    body: bytes = b""
+
+    @property
+    def path(self) -> str:
+        return unquote(urlsplit(self.url).path)
+
+    def query(self) -> dict[str, str]:
+        parsed = parse_qs(urlsplit(self.url).query, keep_blank_values=True)
+        return {key: values[0] if values else "" for key, values in parsed.items()}
+
+    def header(self, name: str) -> str | None:
+        lowered = name.lower()
+        for key, value in self.headers.items():
+            if key.lower() == lowered:
+                return value
+        return None
+
+    def principal(self) -> AuthenticatedPrincipal | None:
+        return PrincipalParser.parse_from_headers(self.header)
+
+
+@dataclass
+class BffHttpResponse:
+    status_code: int
+    headers: dict[str, str] = field(default_factory=dict)
+    body: bytes = b""
+
+    @property
+    def text(self) -> str:
+        return self.body.decode("utf-8")
+
+
+class BffCorsPolicy:
+    def __init__(self, settings: CorsPolicySettings) -> None:
+        self.settings = settings
+
+    @classmethod
+    def from_environment(cls, is_development: bool = False) -> BffCorsPolicy:
+        return cls(CorsPolicySettings.from_environment(is_development))
+
+    def apply(self, method: str, headers: Mapping[str, str], response: BffHttpResponse) -> bool:
+        origin_raw = _read_header(headers, "Origin")
+        origin = origin_raw.strip().rstrip("/") if origin_raw is not None else None
+        response.headers["Vary"] = "Origin"
+        if origin is None or not self.settings.is_allowed(origin):
+            return False
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        if method.lower() == "options":
+            response.headers["Access-Control-Allow-Methods"] = (
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            )
+            requested = _read_header(headers, "Access-Control-Request-Headers")
+            allowed_headers = (
+                requested.strip()
+                if requested is not None and requested.strip()
+                else "Content-Type, Authorization"
+            )
+            response.headers["Access-Control-Allow-Headers"] = allowed_headers
+            response.headers["Access-Control-Max-Age"] = "600"
+        return True
+
+
+def _read_header(headers: Mapping[str, str], name: str) -> str | None:
+    lowered = name.lower()
+    for key, value in headers.items():
+        if key.lower() == lowered:
+            return value
+    return None
+
+
+def _to_result(
+    response: BffHttpResponse, result: BffResult, cors: BffCorsPolicy, request: BffHttpRequest
+) -> BffHttpResponse:
+    response.status_code = result.status_code
+    cors.apply(request.method, request.headers, response)
+    if result.retry_after_seconds is not None and result.retry_after_seconds > 0:
+        response.headers["Retry-After"] = str(result.retry_after_seconds)
+    if result.body:
+        response.headers["Content-Type"] = result.content_type
+        response.body = result.body.encode("utf-8")
+    else:
+        response.body = b""
+    return response
+
+
+class BffHandlers:
+    def __init__(self, **deps: Any) -> None:
+        self.crud: BffCrudService = deps["crud"]
+        self.review: BffReviewService = deps["review"]
+        self.cors: BffCorsPolicy = deps["cors"]
+        self.invite_claims: InviteClaimService = deps["invite_claims"]
+        self.session: BffSessionService = deps["session"]
+        self.prompts: BffPromptService = deps["prompts"]
+        self.uploads: BffUploadService = deps["uploads"]
+        self.legacy: BffLegacyMemoryService = deps["legacy"]
+        self.store = deps["store"]
+
+    def response_for(self, request: BffHttpRequest, result: BffResult) -> BffHttpResponse:
+        response = BffHttpResponse(result.status_code)
+        return _to_result(response, result, self.cors, request)
+
+    async def session_handler(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            result = BffResult(204)
+        else:
+            result = await self.session.get_async(request.principal())
+        return self.response_for(request, result)
+
+    async def collection(self, entity: str, request: BffHttpRequest) -> BffHttpResponse:
+        body, error = _read_body_async(request)
+        if error is not None:
+            return self.response_for(request, error)
+        result = await self.crud.collection_async(
+            request.principal(), entity, request.method.upper(), request.query(), body
+        )
+        return self.response_for(request, result)
+
+    async def item(self, entity: str, request: BffHttpRequest) -> BffHttpResponse:
+        segments = request.path.rstrip("/").split("/")
+        document_id = unquote(segments[-1]) if segments else ""
+        body, error = _read_body_async(request)
+        if error is not None:
+            return self.response_for(request, error)
+        result = await self.crud.item_async(
+            request.principal(),
+            entity,
+            document_id,
+            request.method.upper(),
+            request.query(),
+            body,
+        )
+        return self.response_for(request, result)
+
+    async def invite_claim(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        token, display_alias, error = _read_claim_payload_async(request)
+        if error is not None:
+            result = error
+        else:
+            claim = await self.invite_claims.claim_async(request.principal(), token, display_alias)
+            if claim.succeeded and claim.document is not None:
+                result = BffResult.json_result(
+                    200, json.dumps(claim.document, separators=(",", ":"))
+                )
+            else:
+                result = BffResult(
+                    claim.status_code,
+                    claim.error or "We could not claim this invitation.",
+                    retry_after_seconds=claim.retry_after_seconds,
+                )
+        return self.response_for(request, result)
+
+    async def review_alias_apply(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        segments = request.path.rstrip("/").split("/")
+        flag_id = unquote(segments[-2]) if len(segments) >= 2 else ""
+        result = await self.review.apply_alias_async(request.principal(), flag_id)
+        return self.response_for(request, result)
+
+    async def prompts_generate(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        body = request.body.decode("utf-8", errors="replace")
+        result = await self.prompts.generate_async(request.principal(), body)
+        return self.response_for(request, result)
+
+    async def uploads_handler(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        result = await self.uploads.upload_async(
+            request.principal(), request.header("Content-Type"), request.body
+        )
+        return self.response_for(request, result)
+
+    async def memories_record(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        body = request.body.decode("utf-8", errors="replace")
+        result = await self.legacy.record_async(request.principal(), body)
+        return self.response_for(request, result)
+
+    async def memories_chronicle(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        segments = request.path.rstrip("/").split("/")
+        chronicle_id = unquote(segments[-1]) if segments else ""
+        result = await self.legacy.list_by_chronicle_async(request.principal(), chronicle_id)
+        return self.response_for(request, result)
+
+    async def health(self, request: BffHttpRequest) -> BffHttpResponse:
+        await asyncio.sleep(0)
+        result = (
+            BffResult(204)
+            if request.method.upper() == "OPTIONS"
+            else BffResult.json_result(200, '{"status":"ok"}')
+        )
+        return self.response_for(request, result)
+
+    async def ready(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        ready = await self.store.is_ready_async()
+        result = (
+            BffResult.json_result(200, '{"status":"ok"}')
+            if ready
+            else BffResult.json_result(
+                503,
+                '{"status":"unavailable","detail":"Cosmos store is not ready"}',
+            )
+        )
+        return self.response_for(request, result)
+
+    async def openapi(self, request: BffHttpRequest) -> BffHttpResponse:
+        await asyncio.sleep(0)
+        return self.response_for(request, BffResult.json_result(200, OpenApiContract.build()))
+
+
+def _read_body_async(
+    request: BffHttpRequest,
+) -> tuple[dict[str, Any] | None, BffResult | None]:
+    method = request.method.upper()
+    if method in {"GET", "DELETE", "OPTIONS"}:
+        return None, None
+    raw = request.body.decode("utf-8", errors="replace")
+    if not raw.strip():
+        return None, None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return None, BffResult.text(400, _INVALID_REQUEST_BODY)
+    if not isinstance(parsed, dict):
+        return None, BffResult.text(400, _INVALID_REQUEST_BODY)
+    return parsed, None
+
+
+def _read_claim_payload_async(
+    request: BffHttpRequest,
+) -> tuple[str | None, str | None, BffResult | None]:
+    body: dict[str, Any] | None = None
+    raw = request.body.decode("utf-8", errors="replace")
+    if raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return None, None, BffResult.text(400, _INVALID_REQUEST_BODY)
+        if not isinstance(parsed, dict):
+            return None, None, BffResult.text(400, _INVALID_REQUEST_BODY)
+        body = parsed
+    token = _string_or_none(body, "token") or _string_or_none(body, "code")
+    display_alias = _string_or_none(body, "displayAlias")
+    query = request.query()
+    token = token or query.get("token") or query.get("code")
+    display_alias = display_alias or query.get("displayAlias")
+    if not token or not token.strip():
+        return None, display_alias, BffResult.text(400, "Missing invite token")
+    return token, display_alias, None
+
+
+def _string_or_none(body: Mapping[str, Any] | None, key: str) -> str | None:
+    if body is None:
+        return None
+    value = body.get(key)
+    return value if isinstance(value, str) else None
