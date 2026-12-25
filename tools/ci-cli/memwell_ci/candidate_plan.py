@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import graph_evaluator, preflight, scope
+from . import e2e_matrix, graph_evaluator, preflight, scope
 from .command_runner import CommandResult, Runner, nx_env, run_process
 from .validation import sanitize_text
 
@@ -274,8 +274,69 @@ def _validation_section(outcome: preflight.PlanOutcome, mode: str) -> dict[str, 
     }
 
 
-def _policy_e2e_section() -> dict[str, Any]:
+def _matrix_context(
+    *,
+    suite: str,
+    platform: str,
+    scope_entry: dict[str, Any],
+    head: str,
+    reason: str,
+    run_id: str,
+    run_attempt: str,
+    capture_screenshots: bool,
+    caller: str = "ci",
+) -> dict[str, Any]:
+    mode = scope_entry.get("mode", "")
+    base = scope_entry.get("base", "")
+    if mode not in {"affected", "full"}:
+        mode = "full"
+        base = ""
     return {
+        "suite": suite,
+        "platform": platform,
+        "mode": mode,
+        "base": base if mode == "affected" else "",
+        "head": head,
+        "reason": reason,
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "caller": caller,
+        "capture_screenshots": capture_screenshots,
+    }
+
+
+def _attach_matrix(
+    section: dict[str, Any],
+    context: dict[str, Any] | None,
+    *,
+    bundle: e2e_matrix.MatrixBundle | None = None,
+    status: str = "",
+    reason: str = "",
+) -> dict[str, Any]:
+    if context is None:
+        return section
+    if bundle is None:
+        bundle = e2e_matrix.build_matrix_bundle(
+            suite=context["suite"],
+            platform=context["platform"],
+            projects=[],
+            status=status or section["status"],
+            reason=reason or section["reason"],
+            mode=context["mode"],
+            base=context["base"],
+            head=context["head"],
+            run_id=context["run_id"],
+            run_attempt=context["run_attempt"],
+            caller=context["caller"],
+            capture_screenshots=context["capture_screenshots"],
+        )
+    section["matrix"] = bundle.manifest
+    section["matrixInclude"] = bundle.matrix["include"]
+    return section
+
+
+def _policy_e2e_section(matrix_context: dict[str, Any] | None = None) -> dict[str, Any]:
+    section = {
         "applicable": False,
         "status": "not-applicable-main-policy",
         "reason": MAIN_CI_EXCLUDED_REASON,
@@ -284,10 +345,18 @@ def _policy_e2e_section() -> dict[str, Any]:
         "projects": [],
         "diagnostic": "",
     }
+    return _attach_matrix(
+        section,
+        matrix_context,
+        status="not-applicable",
+        reason=MAIN_CI_EXCLUDED_REASON,
+    )
 
 
-def _conservative_e2e_section(diagnostic: str) -> dict[str, Any]:
-    return {
+def _conservative_e2e_section(
+    diagnostic: str, matrix_context: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    section = {
         "applicable": True,
         "status": "conservative-applicable",
         "reason": "plan-error",
@@ -296,11 +365,17 @@ def _conservative_e2e_section(diagnostic: str) -> dict[str, Any]:
         "projects": [],
         "diagnostic": sanitize_text(diagnostic, MAX_OUTPUT_CHARS),
     }
+    return _attach_matrix(
+        section, matrix_context, status="conservative", reason="plan-error"
+    )
 
 
-def _e2e_section(outcome: preflight.PlanOutcome) -> dict[str, Any]:
+def _e2e_section(
+    outcome: preflight.PlanOutcome,
+    matrix_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if outcome.conservative:
-        return {
+        section = {
             "applicable": True,
             "status": "conservative-applicable",
             "reason": outcome.reason,
@@ -309,8 +384,17 @@ def _e2e_section(outcome: preflight.PlanOutcome) -> dict[str, Any]:
             "projects": _bounded(outcome.projects),
             "diagnostic": sanitize_text(outcome.diagnostic, MAX_OUTPUT_CHARS),
         }
+        bundle = None
+        if matrix_context is not None:
+            conservative_context = dict(matrix_context)
+            conservative_context["reason"] = outcome.reason or "conservative"
+            bundle = e2e_matrix.matrix_from_outcome(
+                outcome,
+                **conservative_context,
+            )
+        return _attach_matrix(section, matrix_context, bundle=bundle)
     if outcome.has_tasks:
-        return {
+        section = {
             "applicable": True,
             "status": "applicable",
             "reason": outcome.reason,
@@ -319,15 +403,23 @@ def _e2e_section(outcome: preflight.PlanOutcome) -> dict[str, Any]:
             "projects": _bounded(outcome.projects),
             "diagnostic": sanitize_text(outcome.diagnostic, MAX_OUTPUT_CHARS),
         }
-    return {
-        "applicable": False,
-        "status": "not-applicable-no-tasks",
-        "reason": NO_TASK_E2E_REASON,
-        "conservative": False,
-        "taskCount": 0,
-        "projects": [],
-        "diagnostic": "",
-    }
+    else:
+        section = {
+            "applicable": False,
+            "status": "not-applicable-no-tasks",
+            "reason": NO_TASK_E2E_REASON,
+            "conservative": False,
+            "taskCount": 0,
+            "projects": [],
+            "diagnostic": "",
+        }
+    bundle = None
+    if matrix_context is not None:
+        bundle = e2e_matrix.matrix_from_outcome(
+            outcome,
+            **matrix_context,
+        )
+    return _attach_matrix(section, matrix_context, bundle=bundle)
 
 
 def _conservative_validation_section(diagnostic: str) -> dict[str, Any]:
@@ -418,6 +510,34 @@ def _scope_query_diagnostic(mode: str, scope_name: str) -> str:
     )
 
 
+def _e2e_matrix_contexts(
+    incremental_scope: dict[str, Any],
+    *,
+    head: str,
+    reason: str,
+    run_id: str,
+    run_attempt: str,
+    capture_screenshots: bool,
+) -> dict[str, dict[str, Any]]:
+    scope_entry = {
+        "mode": incremental_scope["mode"],
+        "base": incremental_scope["base"] if incremental_scope["mode"] == "affected" else "",
+    }
+    return {
+        suite: _matrix_context(
+            suite=suite,
+            platform=platform,
+            scope_entry=scope_entry,
+            head=head or incremental_scope.get("head", ""),
+            reason=reason or incremental_scope.get("reason", ""),
+            run_id=run_id,
+            run_attempt=run_attempt,
+            capture_screenshots=capture_screenshots,
+        )
+        for suite, platform in (("web", "angular"), ("bff", "dotnet"))
+    }
+
+
 def _e2e_sections_for_incremental(
     *,
     scope_model: dict[str, Any],
@@ -425,14 +545,18 @@ def _e2e_sections_for_incremental(
     runner: Any,
     policy_excluded: bool,
     incremental_validation: dict[str, Any],
+    matrix_contexts: dict[str, dict[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if policy_excluded:
-        return _policy_e2e_section(), _policy_e2e_section()
+        return (
+            _policy_e2e_section(matrix_contexts["web"]),
+            _policy_e2e_section(matrix_contexts["bff"]),
+        )
     incremental = scope_model["incremental"]
     if incremental_validation["conservative"]:
         diagnostic = incremental_validation.get("diagnostic") or "Incremental planning was conservative."
-        web = _conservative_e2e_section(diagnostic)
-        return web, dict(web)
+        web = _conservative_e2e_section(diagnostic, matrix_contexts["web"])
+        return web, _conservative_e2e_section(diagnostic, matrix_contexts["bff"])
     mode = incremental["mode"]
     base = incremental["base"]
     head = incremental["head"]
@@ -444,7 +568,8 @@ def _e2e_sections_for_incremental(
             platform="angular",
             timeout=timeout,
             runner=runner,
-        )
+        ),
+        matrix_contexts["web"],
     )
     bff = _e2e_section(
         _e2e_plan(
@@ -454,7 +579,8 @@ def _e2e_sections_for_incremental(
             platform="dotnet",
             timeout=timeout,
             runner=runner,
-        )
+        ),
+        matrix_contexts["bff"],
     )
     return web, bff
 
@@ -970,11 +1096,12 @@ def _evaluator_e2e_section(
     mode: str,
     *,
     platform: str,
+    matrix_context: dict[str, Any],
 ) -> dict[str, Any]:
     outcome, error = results.outcome(query_id, scope_name, mode, platform=platform)
     if outcome is None:
-        return _conservative_e2e_section(error)
-    return _e2e_section(outcome)
+        return _conservative_e2e_section(error, matrix_context)
+    return _e2e_section(outcome, matrix_context)
 
 
 def _evaluator_e2e_sections(
@@ -986,19 +1113,26 @@ def _evaluator_e2e_sections(
     incremental_validation: dict[str, Any],
     incremental_projects: tuple[str, ...] | None,
     incremental_error: str,
+    matrix_contexts: dict[str, dict[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if policy_excluded:
-        return _policy_e2e_section(), _policy_e2e_section()
+        return (
+            _policy_e2e_section(matrix_contexts["web"]),
+            _policy_e2e_section(matrix_contexts["bff"]),
+        )
     if incremental_validation["conservative"]:
         diagnostic = (
             incremental_validation.get("diagnostic")
             or "Incremental validation planning was conservative."
         )
-        return _conservative_e2e_section(diagnostic), _conservative_e2e_section(diagnostic)
+        return (
+            _conservative_e2e_section(diagnostic, matrix_contexts["web"]),
+            _conservative_e2e_section(diagnostic, matrix_contexts["bff"]),
+        )
     if incremental_projects is None:
         return (
-            _conservative_e2e_section(incremental_error),
-            _conservative_e2e_section(incremental_error),
+            _conservative_e2e_section(incremental_error, matrix_contexts["web"]),
+            _conservative_e2e_section(incremental_error, matrix_contexts["bff"]),
         )
     mode = incremental_scope["mode"]
     return (
@@ -1008,6 +1142,7 @@ def _evaluator_e2e_sections(
             "incremental angular E2E",
             mode,
             platform="angular",
+            matrix_context=matrix_contexts["web"],
         ),
         _evaluator_e2e_section(
             results,
@@ -1015,6 +1150,7 @@ def _evaluator_e2e_sections(
             "incremental .NET E2E",
             mode,
             platform="dotnet",
+            matrix_context=matrix_contexts["bff"],
         ),
     )
 
@@ -1055,6 +1191,8 @@ def _build_candidate_plan_evaluator(
     command_env: dict[str, str],
     resolved_scope: dict[str, str] | None,
     evaluator: graph_evaluator.Evaluator,
+    run_id: str = "",
+    run_attempt: str = "",
 ) -> dict[str, Any]:
     scope_info = resolve_candidate_scope(
         event_name,
@@ -1069,6 +1207,14 @@ def _build_candidate_plan_evaluator(
     policy_excluded = is_main_ci_policy(event_name, ref)
     incremental_scope = scope_model["incremental"]
     cumulative_scope = scope_model["cumulative"]
+    matrix_contexts = _e2e_matrix_contexts(
+        incremental_scope,
+        head=scope_info.get("head", "") or head_sha,
+        reason=incremental_scope.get("reason", ""),
+        run_id=run_id,
+        run_attempt=run_attempt,
+        capture_screenshots=event_name == "pull_request",
+    )
     batch = _EvaluatorQueryBatch()
     incremental_projects_id = batch.add_projects(incremental_scope, "incremental")
     cumulative_projects_id = batch.add_projects(cumulative_scope, "cumulative")
@@ -1107,6 +1253,7 @@ def _build_candidate_plan_evaluator(
         incremental_validation=incremental_validation,
         incremental_projects=incremental_projects,
         incremental_error=incremental_error,
+        matrix_contexts=matrix_contexts,
     )
     cumulative_projects, cumulative_error = results.projects(
         cumulative_projects_id, "cumulative", cumulative_scope["mode"]
@@ -1158,6 +1305,11 @@ def build_candidate_plan(
     engine = str(options.pop("engine", "auto"))
     evaluator = options.pop("evaluator", None)
     resolved_scope: dict[str, str] | None = options.pop("resolved_scope", None)
+    run_id = str(options.pop("run_id", "") or os.environ.get("GITHUB_RUN_ID", ""))
+    run_attempt = str(
+        options.pop("run_attempt", "")
+        or os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    )
     if options:
         unexpected = ", ".join(sorted(options))
         raise TypeError(f"Unexpected candidate plan option(s): {unexpected}")
@@ -1189,6 +1341,8 @@ def build_candidate_plan(
             command_env=command_env,
             resolved_scope=resolved_scope,
             evaluator=evaluator or graph_evaluator.run_operations,
+            run_id=run_id,
+            run_attempt=run_attempt,
         )
     scope_info = resolve_candidate_scope(
         event_name,
@@ -1212,12 +1366,21 @@ def build_candidate_plan(
         project_error=incremental_error,
         scope_name="incremental",
     )
+    matrix_contexts = _e2e_matrix_contexts(
+        scope_model["incremental"],
+        head=scope_info.get("head", "") or head_sha,
+        reason=scope_model["incremental"].get("reason", ""),
+        run_id=run_id,
+        run_attempt=run_attempt,
+        capture_screenshots=event_name == "pull_request",
+    )
     web, bff = _e2e_sections_for_incremental(
         scope_model=scope_model,
         timeout=timeout,
         runner=session.preflight_runner,
         policy_excluded=policy_excluded,
         incremental_validation=incremental_validation,
+        matrix_contexts=matrix_contexts,
     )
     cumulative_projects, cumulative_error = session.projects_for(
         scope_model["cumulative"], "cumulative"
@@ -1332,6 +1495,15 @@ def job_output_lines(
             max_output_chars=max_output_chars,
         )
     )
+    for suite, section in (("web", web), ("bff", bff)):
+        manifest = section.get("matrix", {})
+        matrix = {"include": section.get("matrixInclude", [])}
+        outputs[f"{suite}_e2e_project_count"] = str(
+            manifest.get("expectedProjectCount", 0)
+        )
+        outputs[f"{suite}_e2e_matrix_status"] = str(manifest.get("status", ""))
+        outputs[f"{suite}_e2e_matrix"] = json.dumps(matrix, separators=(",", ":"))
+        outputs[f"{suite}_e2e_manifest"] = json.dumps(manifest, separators=(",", ":"))
     outputs.update(
         {
             "has_web_e2e": _bool(web["applicable"]),

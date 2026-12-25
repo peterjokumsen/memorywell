@@ -257,6 +257,21 @@ toolchain flags for setup), and incremental per-suite E2E applicability
 `not-applicable-no-tasks`, `not-applicable-main-policy` and
 `conservative-applicable`, and reasons).
 
+The same plan now records bounded, deterministic E2E project matrices and
+manifests derived from actual selected Nx projects with an `e2e` target
+(`web_e2e_matrix`/`web_e2e_manifest` and `bff_e2e_matrix`/`bff_e2e_manifest`,
+plus project counts/status). Each manifest carries the exact suite/platform,
+scope mode/base/head/candidate, run/attempt, toolchain metadata and sorted
+expected project identities; invalid, duplicate, unknown or oversized input
+fails closed or falls back to explicit conservative serial execution. The
+`ci e2e-plan` command emits the same validated full-inventory matrices for
+nightly selection, `ci e2e-config` validates bounded serial/parallel
+configuration, and `ci e2e-matrix` validates manifests/matrices and per-project
+run evidence. `.github/workflows/e2e.yml` is a `workflow_call`-only reusable
+execution foundation that runs one Nx project target per isolated native
+runner (`max-parallel` default 3, `fail-fast: false`) with a serial fallback;
+caller opt-in integration and fan-in remain staged follow-up layers.
+
 E2E applicability comes from incremental `nx affected/run-many -t e2e` graph
 planning for `tag:platform:angular` and `tag:platform:dotnet` rather than
 project-name or changed-path matching. Normal CI on `main` (`push` or

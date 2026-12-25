@@ -10,6 +10,7 @@ from . import (
     candidate_plan,
     coverage,
     distributed,
+    e2e_matrix,
     main_sonar,
     nightly_gate,
     parallel_benchmark,
@@ -44,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     reports.configure_parser(subparsers)
     screenshot_publish.configure_parser(subparsers)
     distributed.configure_parser(subparsers)
+    e2e_matrix.configure_parser(subparsers)
     return parser
 
 

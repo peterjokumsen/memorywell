@@ -1,0 +1,487 @@
+name: e2e
+
+# Reusable E2E execution foundation. Callers pass the validated Nx project
+# matrix/manifest produced from the real task graph. Parallel mode runs one
+# explicit Nx project target per isolated native runner with a bounded cap;
+# serial mode preserves the existing single-runner execution as a rollback.
+# Fan-in, canonical report assembly and caller integration are opt-in layers.
+on:
+  workflow_call:
+    inputs:
+      suite:
+        description: E2E suite identity (web or bff)
+        required: true
+        type: string
+      platform:
+        description: Nx platform tag (angular or dotnet)
+        required: true
+        type: string
+      matrix:
+        description: Validated GitHub Actions matrix JSON containing include entries
+        required: true
+        type: string
+      manifest:
+        description: Validated expected-project manifest JSON matching the matrix
+        required: true
+        type: string
+      execution-mode:
+        description: Requested execution mode (serial or parallel)
+        required: false
+        default: serial
+        type: string
+      max-parallel:
+        description: Bounded maximum concurrent project jobs per invocation
+        required: false
+        default: '3'
+        type: string
+      candidate-sha:
+        description: Exact candidate head commit SHA checked out by every job
+        required: true
+        type: string
+      base-sha:
+        description: Immediate base SHA for serial affected execution
+        required: false
+        default: ''
+        type: string
+      scope-mode:
+        description: Resolved serial scope mode (affected or full)
+        required: false
+        default: affected
+        type: string
+      scope-base:
+        description: Resolved serial affected base SHA
+        required: false
+        default: ''
+        type: string
+      scope-head:
+        description: Resolved candidate head SHA
+        required: false
+        default: ''
+        type: string
+      scope-reason:
+        description: Resolved serial scope reason
+        required: false
+        default: ''
+        type: string
+      scope-incremental-base:
+        description: Resolved incremental base SHA
+        required: false
+        default: ''
+        type: string
+      scope-cumulative-base:
+        description: Resolved cumulative base SHA
+        required: false
+        default: ''
+        type: string
+      incremental-mode:
+        description: Structured report incremental scope mode
+        required: false
+        default: affected
+        type: string
+      incremental-base:
+        description: Structured report incremental base SHA
+        required: false
+        default: ''
+        type: string
+      incremental-reason:
+        description: Structured report incremental scope reason
+        required: false
+        default: ''
+        type: string
+      incremental-status:
+        description: Structured report incremental scope status
+        required: false
+        default: ''
+        type: string
+      cumulative-mode:
+        description: Structured report cumulative scope mode
+        required: false
+        default: affected
+        type: string
+      cumulative-base:
+        description: Structured report cumulative base SHA
+        required: false
+        default: ''
+        type: string
+      cumulative-reason:
+        description: Structured report cumulative scope reason
+        required: false
+        default: ''
+        type: string
+      cumulative-status:
+        description: Structured report cumulative scope status
+        required: false
+        default: ''
+        type: string
+      capture-screenshots:
+        description: Enable screenshot capture for the web suite
+        required: false
+        default: false
+        type: boolean
+      structured-report:
+        description: Collect/upload canonical structured producer report
+        required: false
+        default: false
+        type: boolean
+      visual-comparison:
+        description: Download baseline, compare screenshots and write provenance
+        required: false
+        default: false
+        type: boolean
+      visual-scope:
+        description: Visual capture provenance scope (affected or full)
+        required: false
+        default: affected
+        type: string
+      write-visual-summary:
+        description: Append the nightly visual diff summary to the job summary
+        required: false
+        default: false
+        type: boolean
+      write-test-summary:
+        description: Append the nightly E2E test summary to the job summary
+        required: false
+        default: false
+        type: boolean
+      fresh-validation:
+        description: Bypass Nx local/remote cache for this run
+        required: false
+        default: false
+        type: boolean
+      nx-parallel:
+        description: Nx task parallelism for serial fallback
+        required: false
+        default: '4'
+        type: string
+      nx-cloud-enabled:
+        description: Caller-resolved Nx Cloud opt-in state ('true' or 'false')
+        required: false
+        default: 'false'
+        type: string
+      nx-no-cloud:
+        description: Caller-resolved Nx no-cloud state ('true' or 'false')
+        required: false
+        default: 'true'
+        type: string
+      distribute-workers:
+        description: Caller-resolved distributed worker pilot state
+        required: false
+        default: false
+        type: boolean
+      worker-template:
+        description: Caller-resolved Nx Cloud worker template
+        required: false
+        default: pilot
+        type: string
+    secrets:
+      NX_CLOUD_ACCESS_TOKEN:
+        required: false
+      NX_CLOUD_READ_TOKEN:
+        required: false
+    outputs:
+      run_mode:
+        description: Effective execution mode (serial, parallel or skip)
+        value: ${{ jobs.prepare.outputs.run_mode }}
+      matrix_status:
+        description: Validated manifest status
+        value: ${{ jobs.prepare.outputs.matrix_status }}
+      project_count:
+        description: Number of expected E2E projects
+        value: ${{ jobs.prepare.outputs.project_count }}
+
+permissions:
+  contents: read
+
+env:
+  pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+  NX_CACHE_DIRECTORY: .nx/cache
+  NX_WORKSPACE_DATA_DIRECTORY: .nx/workspace-data
+  NX_DB_NAME: ci-nx-cache
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Prepare E2E execution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_mode: ${{ steps.validate.outputs.run_mode }}
+      matrix_status: ${{ steps.validate.outputs.matrix_status }}
+      project_count: ${{ steps.validate.outputs.project_count }}
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.candidate-sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validate execution config and expected project matrix
+        id: validate
+        env:
+          SUITE: ${{ inputs.suite }}
+          PLATFORM: ${{ inputs.platform }}
+          MANIFEST: ${{ inputs.manifest }}
+          MATRIX: ${{ inputs.matrix }}
+          EXECUTION_MODE: ${{ inputs.execution-mode }}
+          MAX_PARALLEL: ${{ inputs.max-parallel }}
+          CANDIDATE_SHA: ${{ inputs.candidate-sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mkdir -p ci-reports/e2e
+          printf '%s\n' "$MANIFEST" > ci-reports/e2e/manifest.json
+          printf '%s\n' "$MATRIX" > ci-reports/e2e/matrix.json
+          ./tools/shims/ci e2e-config \
+            --mode "$EXECUTION_MODE" \
+            --max-parallel "$MAX_PARALLEL" \
+            --github-output "$GITHUB_OUTPUT"
+          ./tools/shims/ci e2e-matrix validate \
+            --manifest ci-reports/e2e/manifest.json \
+            --matrix ci-reports/e2e/matrix.json \
+            --suite "$SUITE" \
+            --platform "$PLATFORM" \
+            --candidate-sha "$CANDIDATE_SHA" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --execution-mode "$EXECUTION_MODE" \
+            --github-output "$GITHUB_OUTPUT"
+
+  execute-serial:
+    name: E2E (${{ inputs.suite }}, serial)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    needs: prepare
+    if: ${{ needs.prepare.result == 'success' && needs.prepare.outputs.run_mode == 'serial' }}
+    permissions:
+      contents: read
+      actions: read
+    environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && 'nx-cloud-main' || 'nx-cloud-read' }}
+    env:
+      SUITE: ${{ inputs.suite }}
+      PLATFORM: ${{ inputs.platform }}
+      NX_CLOUD_ENABLED: ${{ inputs.nx-cloud-enabled }}
+      NX_NO_CLOUD: ${{ inputs.nx-no-cloud }}
+      NX_CLOUD_ACCESS_TOKEN: ${{ inputs.nx-cloud-enabled == 'true' && inputs.nx-no-cloud != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
+      NX_PARALLEL: ${{ inputs.nx-parallel }}
+      FRESH_VALIDATION: ${{ inputs.fresh-validation }}
+      NX_DISTRIBUTE_WORKERS: ${{ inputs.distribute-workers }}
+      NX_WORKER_TEMPLATE: ${{ inputs.worker-template }}
+      NX_DOTNET_DISABLE: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
+      WEB_E2E_SCREENSHOTS: ${{ inputs.suite == 'web' && inputs.capture-screenshots && '1' || '' }}
+      CI_REPORT_DIR: ci-reports
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.candidate-sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up native E2E toolchain
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          node: 'true'
+          install-node-deps: 'true'
+          go: 'true'
+          playwright: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
+          dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          restore-dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          functions: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+
+      - name: Restore Nx local cache
+        uses: ./.github/actions/nx-cache-restore
+        with:
+          fresh: ${{ inputs.fresh-validation }}
+
+      - name: Set up Nx Cloud
+        uses: ./.github/actions/nx-cloud-setup
+
+      - name: Run serial full E2E suite
+        id: execute-serial-full
+        if: ${{ inputs.scope-mode == 'full' }}
+        run: |
+          set -euo pipefail
+          args=(pnpm exec nx run-many -t e2e --projects="tag:platform:${PLATFORM}" --parallel=1)
+          if [[ "${FRESH_VALIDATION:-false}" == "true" ]]; then
+            args+=(--skip-nx-cache)
+          fi
+          echo "Running: ${args[*]}"
+          "${args[@]}"
+
+      - name: Run serial affected E2E suite
+        id: execute-serial-affected
+        if: ${{ inputs.scope-mode != 'full' }}
+        uses: ./.github/actions/nx-affected
+        with:
+          target: e2e
+          platform: ${{ inputs.platform }}
+          base-sha: ${{ inputs.base-sha }}
+          fresh: ${{ inputs.fresh-validation }}
+          scope-mode: ${{ inputs.scope-mode }}
+          scope-reason: ${{ inputs.scope-reason }}
+          scope-base: ${{ inputs.scope-base }}
+          scope-head: ${{ inputs.scope-head }}
+          scope-incremental-base: ${{ inputs.scope-incremental-base }}
+          scope-cumulative-base: ${{ inputs.scope-cumulative-base }}
+
+      - name: Upload serial Playwright report artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-report-${{ inputs.suite }}
+          if-no-files-found: ignore
+          path: |
+            dist/.playwright/apps/*/playwright-report
+            dist/.playwright/apps/*/junit.xml
+            dist/.playwright/apps/*/blob-report
+            dist/.playwright/backends/*/playwright-report
+            dist/.playwright/backends/*/junit.xml
+            dist/.playwright/backends/*/blob-report
+
+      - name: Upload serial Playwright test output artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: playwright-test-output-${{ inputs.suite }}
+          if-no-files-found: ignore
+          path: |
+            dist/.playwright/apps/*/test-output
+            dist/.playwright/backends/*/test-output
+
+      - name: Upload serial web screenshots
+        if: ${{ !cancelled() && inputs.suite == 'web' && inputs.capture-screenshots }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: web-screenshots
+          if-no-files-found: ignore
+          path: dist/.playwright/screenshots
+
+  execute-project:
+    name: E2E (${{ inputs.suite }}, ${{ matrix.project }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: prepare
+    if: ${{ needs.prepare.result == 'success' && needs.prepare.outputs.run_mode == 'parallel' }}
+    permissions:
+      contents: read
+      actions: read
+    environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && 'nx-cloud-main' || 'nx-cloud-read' }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max-parallel) }}
+      matrix: ${{ fromJSON(inputs.matrix) }}
+    env:
+      SUITE: ${{ inputs.suite }}
+      PLATFORM: ${{ inputs.platform }}
+      NX_CLOUD_ENABLED: ${{ inputs.nx-cloud-enabled }}
+      NX_NO_CLOUD: ${{ inputs.nx-no-cloud }}
+      NX_CLOUD_ACCESS_TOKEN: ${{ inputs.nx-cloud-enabled == 'true' && inputs.nx-no-cloud != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
+      NX_PARALLEL: ${{ inputs.nx-parallel }}
+      FRESH_VALIDATION: ${{ inputs.fresh-validation }}
+      NX_DISTRIBUTE_WORKERS: ${{ inputs.distribute-workers }}
+      NX_WORKER_TEMPLATE: ${{ inputs.worker-template }}
+      NX_DOTNET_DISABLE: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
+      WEB_E2E_SCREENSHOTS: ${{ inputs.suite == 'web' && inputs.capture-screenshots && '1' || '' }}
+      CI_REPORT_DIR: ci-reports
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.candidate-sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up native project E2E toolchain
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          node: 'true'
+          install-node-deps: 'true'
+          go: 'true'
+          playwright: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
+          dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          restore-dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          functions: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+
+      - name: Restore Nx local cache
+        uses: ./.github/actions/nx-cache-restore
+        with:
+          fresh: ${{ inputs.fresh-validation }}
+
+      - name: Set up Nx Cloud
+        uses: ./.github/actions/nx-cloud-setup
+
+      - name: Run Nx project E2E target
+        id: execute-project
+        env:
+          PROJECT: ${{ matrix.project }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$PROJECT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]]; then
+            echo "::error::Invalid E2E project identity from matrix." >&2
+            exit 1
+          fi
+          if [[ "$TARGET" != "e2e" ]]; then
+            echo "::error::Unsupported E2E matrix target '$TARGET'." >&2
+            exit 1
+          fi
+          args=(pnpm exec nx run "${PROJECT}:${TARGET}")
+          if [[ "${FRESH_VALIDATION:-false}" == "true" ]]; then
+            args+=(--skip-nx-cache)
+          fi
+          echo "Running: ${args[*]}"
+          "${args[@]}"
+
+      - name: Write per-project run evidence
+        if: ${{ always() }}
+        env:
+          PROJECT: ${{ matrix.project }}
+          EXECUTE_OUTCOME: ${{ steps.execute-project.outcome }}
+          CANDIDATE_SHA: ${{ inputs.candidate-sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          status="failure"
+          if [[ "$EXECUTE_OUTCOME" == "success" ]]; then
+            status="success"
+          elif [[ "$EXECUTE_OUTCOME" == "cancelled" ]]; then
+            status="cancelled"
+          elif [[ "$EXECUTE_OUTCOME" == "skipped" ]]; then
+            status="skipped"
+          fi
+          ./tools/shims/ci e2e-matrix project-evidence \
+            --suite "$SUITE" \
+            --platform "$PLATFORM" \
+            --project "$PROJECT" \
+            --candidate-sha "$CANDIDATE_SHA" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --status "$status" \
+            --output "ci-reports/e2e-evidence/${SUITE}/${PROJECT}.json"
+
+      - name: Upload per-project E2E artifact
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: e2e-project-${{ inputs.suite }}-${{ matrix.project }}
+          if-no-files-found: error
+          path: |
+            ci-reports/e2e-evidence/${{ inputs.suite }}/${{ matrix.project }}.json
+            dist/.playwright/apps/${{ matrix.project }}/playwright-report
+            dist/.playwright/apps/${{ matrix.project }}/junit.xml
+            dist/.playwright/apps/${{ matrix.project }}/blob-report
+            dist/.playwright/apps/${{ matrix.project }}/test-output
+            dist/.playwright/backends/${{ matrix.project }}/playwright-report
+            dist/.playwright/backends/${{ matrix.project }}/junit.xml
+            dist/.playwright/backends/${{ matrix.project }}/blob-report
+            dist/.playwright/backends/${{ matrix.project }}/test-output
+            dist/.playwright/screenshots
