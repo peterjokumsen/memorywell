@@ -2865,6 +2865,25 @@ class E2eProjectBreakdownTests(unittest.TestCase):
                 }
             ],
         )
+        self.assertIsNone(public_report._project_test(None))
+        self.assertIsNone(public_report._project_test_project(None))
+        bounded = public_report._project_test(
+            {
+                "id": "web-e2e",
+                "label": "Web E2E tests",
+                "platform": "angular",
+                "producer": "web-e2e",
+                "status": "passed",
+                "total": 0,
+                "passed": 0,
+                "failed": 0,
+                "skipped": 0,
+                "reason": None,
+                "projects": [None, {"project": "web-shell", "status": "passed"}],
+            }
+        )
+        self.assertEqual(len(bounded["projects"]), 1)
+        self.assertEqual(bounded["projects"][0]["total"], None)
 
 
 if __name__ == "__main__":

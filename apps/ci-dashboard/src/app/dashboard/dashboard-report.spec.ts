@@ -71,6 +71,47 @@ describe('dashboard report contract', () => {
           },
         },
       }),
+      makeDashboardFixture({
+        tests: [{ ...GREEN_DASHBOARD_FIXTURE.tests[0], projects: 'bad' }],
+      }),
+      makeDashboardFixture({
+        tests: [{ ...GREEN_DASHBOARD_FIXTURE.tests[0], projects: [42] }],
+      }),
+      makeDashboardFixture({
+        tests: [
+          {
+            ...GREEN_DASHBOARD_FIXTURE.tests[0],
+            projects: [{ project: 'web-dashboard' }],
+          },
+        ],
+      }),
+      makeDashboardFixture({
+        tests: [
+          {
+            ...GREEN_DASHBOARD_FIXTURE.tests[0],
+            projects: [
+              {
+                project: 42,
+                status: 'passed',
+                total: -1,
+                passed: 0,
+                failed: 0,
+                skipped: 0,
+              },
+            ],
+          },
+        ],
+      }),
+      makeDashboardFixture({
+        tests: [
+          {
+            ...GREEN_DASHBOARD_FIXTURE.tests[0],
+            projects: [
+              { ...GREEN_DASHBOARD_FIXTURE.tests[0].projects![0], project: 'x'.repeat(200) },
+            ],
+          },
+        ],
+      }),
     ];
     for (const value of invalidCases) {
       const result = validateDashboardReport(value);
