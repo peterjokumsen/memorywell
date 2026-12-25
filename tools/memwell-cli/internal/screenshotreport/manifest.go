@@ -268,6 +268,23 @@ func validHTTPURL(value string) bool {
 	return (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != ""
 }
 
+func parsePublicURL(value string) (bool, error) {
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return false, err
+	}
+	if parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return false, errors.New("unsupported public URL")
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host != "github.com" && host != "api.github.com" && host != "cloud.nx.app" &&
+		host != "sonarcloud.io" && host != "www.sonarcloud.io" &&
+		!strings.HasSuffix(host, ".github.io") {
+		return false, errors.New("public URL host is not allowlisted")
+	}
+	return true, nil
+}
+
 func validateRunProvenance(prefix string, run *RunProvenance, add func(string, ...any)) {
 	if run == nil {
 		return
@@ -411,11 +428,18 @@ func safeRelativePath(value string) bool {
 
 // ReportMeta records publication metadata for one published report directory.
 type ReportMeta struct {
-	Kind      string  `json:"kind"`
-	PRNumber  int     `json:"prNumber,omitempty"`
-	UpdatedAt string  `json:"updatedAt"`
-	RunURL    string  `json:"runUrl,omitempty"`
-	Summary   Summary `json:"summary"`
+	Kind           string  `json:"kind"`
+	PRNumber       int     `json:"prNumber,omitempty"`
+	UpdatedAt      string  `json:"updatedAt"`
+	GeneratedAt    string  `json:"generatedAt,omitempty"`
+	Title          string  `json:"title,omitempty"`
+	CandidateSha   string  `json:"candidateSha,omitempty"`
+	Conclusion     string  `json:"conclusion,omitempty"`
+	Status         string  `json:"status,omitempty"`
+	RunAttempt     int     `json:"runAttempt,omitempty"`
+	RunURL         string  `json:"runUrl,omitempty"`
+	HasScreenshots bool    `json:"hasScreenshots,omitempty"`
+	Summary        Summary `json:"summary"`
 }
 
 func (meta ReportMeta) updatedTime() time.Time {
@@ -471,6 +495,7 @@ func loadReportMeta(reportDir string) ReportMeta {
 	meta := ReportMeta{}
 	if manifest, err := LoadManifest(filepath.Join(reportDir, ManifestFileName)); err == nil {
 		meta.Summary = manifest.Summary
+		meta.HasScreenshots = true
 	}
 	if info, err := os.Stat(reportDir); err == nil {
 		meta.UpdatedAt = info.ModTime().UTC().Format(time.RFC3339)

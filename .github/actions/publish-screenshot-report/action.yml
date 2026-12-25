@@ -1,5 +1,5 @@
-name: Publish screenshot report
-description: Build the screenshot report app, assemble the Pages site, deploy it, and update the sticky PR comment.
+name: Publish CI dashboard report
+description: Build the CI dashboard app, assemble the Pages site with optional screenshots, deploy it, and update the sticky PR comment.
 
 inputs:
   kind:
@@ -10,22 +10,38 @@ inputs:
     required: false
     default: ''
   gallery-url:
-    description: Public URL of the published report gallery
+    description: Public URL of the published report
     required: true
   run-url:
     description: Workflow run URL shown in the report and PR comment
     required: false
     default: ''
+  dashboard-report:
+    description: Path to the trusted workflow report artifact to project publicly
+    required: false
+    default: ''
+  screenshots:
+    description: Screenshot eligibility state from precheck (valid or unavailable)
+    required: false
+    default: 'valid'
+  pr-title:
+    description: Sanitized pull request title for safe public metadata
+    required: false
+    default: ''
+  run-conclusion:
+    description: GitHub workflow run conclusion for safe public metadata
+    required: false
+    default: ''
 
 outputs:
   gallery-url:
-    description: Public URL of the published report gallery
+    description: Public URL of the published report
     value: ${{ inputs.gallery-url }}
 
 runs:
   using: composite
   steps:
-    - name: Restore screenshot report site snapshot
+    - name: Restore report site snapshot
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: dist/screenshot-report/site
@@ -37,11 +53,28 @@ runs:
       shell: bash
       run: pnpm exec nx build memwell-cli
 
-    - name: Build screenshot report app
+    - name: Build CI dashboard app
       shell: bash
       run: pnpm exec nx build ci-dashboard
 
+    - name: Generate public CI dashboard projection
+      if: inputs.dashboard-report != ''
+      shell: bash
+      env:
+        DASHBOARD_REPORT: ${{ inputs.dashboard-report }}
+        PR_TITLE: ${{ inputs.pr-title }}
+        RUN_CONCLUSION: ${{ inputs.run-conclusion }}
+      run: |
+        set -euo pipefail
+        mkdir -p dist/ci-dashboard
+        ./tools/shims/ci report public-projection \
+          --report "$DASHBOARD_REPORT" \
+          --pr-title "$PR_TITLE" \
+          --run-conclusion "$RUN_CONCLUSION" \
+          --output dist/ci-dashboard/dashboard.json
+
     - name: Generate screenshot report manifest and assets
+      if: inputs.screenshots == 'valid'
       shell: bash
       run: |
         set -euo pipefail
@@ -54,10 +87,27 @@ runs:
           --diff-dir dist/.playwright/visual-diff \
           --results dist/.playwright/visual-diff/results.json \
           --app-dir dist/apps/ci-dashboard/browser \
-          --output dist/screenshot-report/report \
+          --output dist/ci-dashboard/report \
           "${metadata_args[@]}"
+        if [[ -f dist/ci-dashboard/dashboard.json ]]; then
+          cp dist/ci-dashboard/dashboard.json dist/ci-dashboard/report/dashboard.json
+        fi
 
-    - name: Assemble screenshot report site
+    - name: Generate dashboard-only report assets
+      if: inputs.screenshots != 'valid'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ ! -f dist/ci-dashboard/dashboard.json ]]; then
+          echo "::error::No publishable dashboard report or screenshot manifest is available."
+          exit 1
+        fi
+        rm -rf dist/ci-dashboard/report
+        mkdir -p dist/ci-dashboard/report
+        cp -R dist/apps/ci-dashboard/browser/. dist/ci-dashboard/report/
+        cp dist/ci-dashboard/dashboard.json dist/ci-dashboard/report/dashboard.json
+
+    - name: Assemble CI dashboard site
       shell: bash
       env:
         REPORT_KIND: ${{ inputs.kind }}
@@ -68,7 +118,7 @@ runs:
         rm -rf dist/screenshot-report/next
         args=(
           --site dist/screenshot-report/site
-          --report dist/screenshot-report/report
+          --report dist/ci-dashboard/report
           --output dist/screenshot-report/next
           --kind "$REPORT_KIND"
           --run-url "$RUN_URL"
@@ -83,28 +133,44 @@ runs:
     - name: Configure GitHub Pages
       uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-    - name: Upload screenshot report Pages artifact
+    - name: Upload CI dashboard report Pages artifact
       uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
       with:
         path: dist/screenshot-report/site
 
-    - name: Deploy screenshot report to GitHub Pages
+    - name: Deploy CI dashboard report to GitHub Pages
       id: deployment
       uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
-    - name: Summarize published screenshot report
+    - name: Summarize published CI dashboard report
       if: steps.deployment.outcome == 'success'
       shell: bash
       env:
         GALLERY_URL: ${{ inputs.gallery-url }}
+        RUN_URL: ${{ inputs.run-url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+        SCREENSHOTS: ${{ inputs.screenshots }}
       run: |
         set -euo pipefail
         {
-          echo "### Screenshot report"
-          echo "- [Open screenshot gallery](${GALLERY_URL})"
+          echo "### CI Dashboard"
+          echo "- [Open published CI dashboard](${GALLERY_URL})"
+          if [[ -f ci-reports/ci-report-workflow/ci-report.json || -f dist/ci-dashboard/dashboard.json ]]; then
+            dashboard="dist/ci-dashboard/dashboard.json"
+            if [[ -f "$dashboard" ]]; then
+              candidate="$(jq -r '.candidate.sha // "unavailable"' "$dashboard")"
+              gate="$(jq -r '.gate.status // .status // "unknown"' "$dashboard")"
+              echo "- Candidate \`${candidate}\` · gate ${gate}"
+            fi
+          fi
+          if [[ "$SCREENSHOTS" == "valid" ]]; then
+            echo "- Screenshot gallery included"
+          else
+            echo "- Screenshots not included for this report"
+          fi
+          echo "- [Workflow run](${RUN_URL})"
         } >> "$GITHUB_STEP_SUMMARY"
 
-    - name: Upsert sticky PR screenshot report comment
+    - name: Upsert sticky PR CI dashboard comment
       if: inputs.kind == 'pr' && steps.deployment.outcome == 'success'
       shell: bash
       env:
@@ -112,22 +178,44 @@ runs:
         PR_NUMBER: ${{ inputs.pr-number }}
         GALLERY_URL: ${{ inputs.gallery-url }}
         RUN_URL: ${{ inputs.run-url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+        SCREENSHOTS: ${{ inputs.screenshots }}
       run: |
         set -euo pipefail
-        manifest="dist/screenshot-report/report/manifest.json"
-        changed="$(jq -r '.summary.changed' "$manifest")"
-        added="$(jq -r '.summary.new' "$manifest")"
-        removed="$(jq -r '.summary.removed' "$manifest")"
-        unchanged="$(jq -r '.summary.unchanged' "$manifest")"
+        report_dir="dist/ci-dashboard/report"
+        status_line="Published structured CI dashboard."
+        candidate_line=""
+        affected_line=""
+        if [[ -f "$report_dir/dashboard.json" ]]; then
+          candidate="$(jq -r '.candidate.sha // "unavailable"' "$report_dir/dashboard.json")"
+          gate="$(jq -r '.gate.status // .status // "unknown"' "$report_dir/dashboard.json")"
+          count="$(jq -r '.scope.incremental.affectedProjectCount // "unknown"' "$report_dir/dashboard.json")"
+          names="$(jq -r '[.scope.incremental.affectedProjects[]?] | join(", ")' "$report_dir/dashboard.json")"
+          status_line="CI gate: **${gate}** (authoritative check names remain \`Required\` and \`SonarCloud Code Analysis\`)."
+          candidate_line="Candidate: \`${candidate}\`"
+          if [[ -n "$names" ]]; then
+            affected_line="Affected projects (${count}): ${names}"
+          else
+            affected_line="Affected projects (${count})"
+          fi
+        fi
+        screenshots_line="Screenshots: not captured or not applicable for this change."
+        if [[ -f "$report_dir/manifest.json" ]]; then
+          changed="$(jq -r '.summary.changed' "$report_dir/manifest.json")"
+          added="$(jq -r '.summary.new' "$report_dir/manifest.json")"
+          removed="$(jq -r '.summary.removed' "$report_dir/manifest.json")"
+          unchanged="$(jq -r '.summary.unchanged' "$report_dir/manifest.json")"
+          screenshots_line="Screenshots: ${changed} changed, ${added} new, ${removed} removed, ${unchanged} unchanged."
+        fi
         body="$(cat <<EOF
         <!-- memorywell-screenshot-report -->
-        ### Screenshot report
+        ### CI Dashboard
 
-        [Open the screenshot gallery](${GALLERY_URL})
+        [Open the CI dashboard](${GALLERY_URL})
 
-        | Changed | New | Removed | Unchanged |
-        | --- | --- | --- | --- |
-        | ${changed} | ${added} | ${removed} | ${unchanged} |
+        ${status_line}
+        ${candidate_line}
+        ${affected_line}
+        ${screenshots_line}
 
         [Workflow run](${RUN_URL})
         EOF

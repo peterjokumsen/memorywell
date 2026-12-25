@@ -165,6 +165,18 @@ def _failed_lines(aggregate: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _scope_lines(report: dict[str, Any]) -> list[str]:
+    scope = _d(report.get("scope"))
+    if not scope:
+        return []
+    return [
+        "Scope: "
+        f"{_text(scope.get('mode'))} — {_text(scope.get('reason'))} · "
+        f"validation {_text(scope.get('validationMode'))} — {_text(scope.get('validationReason'))} · "
+        f"base {_text(scope.get('base'))} -> head {_text(scope.get('head'))}"
+    ]
+
+
 def render_validate_summary(
     report: dict[str, Any], *, max_slowest: int = DEFAULT_MAX_SLOWEST
 ) -> str:
@@ -178,6 +190,7 @@ def render_validate_summary(
     aggregate = _d(nx.get("aggregate"))
     summary = _d(invocation.get("summary"))
     lines = ["Nx validation diagnostics"]
+    lines.extend(_scope_lines(report))
     lines.extend(_execution_lines(nx))
     lines.extend(_task_count_lines(invocation, summary))
     lines.extend(_timeline_lines(invocation))

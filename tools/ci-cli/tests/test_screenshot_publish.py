@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import io
 import json
 import tempfile
@@ -41,6 +42,8 @@ def run_payload(**overrides: object) -> dict:
         "conclusion": "success",
         "head_sha": SHA,
         "run_attempt": 1,
+        "run_number": 1,
+        "created_at": "2026-12-25T10:00:00Z",
         "head_repository": {"full_name": REPOSITORY},
     }
     payload.update(overrides)
@@ -50,6 +53,7 @@ def run_payload(**overrides: object) -> dict:
 def pr_payload(**overrides: object) -> dict:
     payload: dict = {
         "number": 42,
+        "title": "Safe PR title",
         "state": "open",
         "base": {"ref": "main"},
         "head": {"sha": SHA, "repo": {"full_name": REPOSITORY}},
@@ -73,6 +77,28 @@ def artifact(
     }
 
 
+REPORT_FIXTURE = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "reports"
+    / "reference-51279026798.workflow.json"
+)
+
+
+def workflow_report(*, run_id: int = 100, attempt: int = 1, sha: str = SHA, status: str = "success") -> dict:
+    payload = copy.deepcopy(json.loads(REPORT_FIXTURE.read_text(encoding="utf-8")))
+    payload["run"]["repository"] = REPOSITORY
+    payload["run"]["runId"] = run_id
+    payload["run"]["runAttempt"] = attempt
+    payload["run"]["candidate"]["sha"] = sha
+    payload["run"]["candidate"]["pullRequest"] = 42
+    payload["status"] = status
+    payload["reportingStatus"] = "complete"
+    payload["gate"]["status"] = status
+    payload["gate"]["authoritative"] = True
+    return payload
+
+
 class FakeGh:
     def __init__(
         self,
@@ -84,6 +110,7 @@ class FakeGh:
         download_fail: set[str] | None = None,
         download_files: dict[str, dict[str, bytes]] | None = None,
         api_errors: dict[str, str] | None = None,
+        workflow_runs: list[dict] | None = None,
     ) -> None:
         self.run = run if run is not None else run_payload()
         self.pr = pr if pr is not None else pr_payload()
@@ -93,11 +120,31 @@ class FakeGh:
         self.artifacts = (
             artifacts
             if artifacts is not None
-            else [artifact("web-screenshots", artifact_id=1), artifact("web-screenshot-diff", artifact_id=2)]
+            else [
+                artifact("ci-report-workflow", artifact_id=3),
+                artifact("web-screenshots", artifact_id=1),
+                artifact("web-screenshot-diff", artifact_id=2),
+            ]
         )
         self.download_fail = download_fail or set()
         self.download_files = download_files or {}
         self.api_errors = api_errors or {}
+        self.workflow_runs = (
+            workflow_runs
+            if workflow_runs is not None
+            else [
+                {
+                    "id": 100,
+                    "run_attempt": 1,
+                    "run_number": 1,
+                    "head_sha": SHA,
+                    "event": "pull_request",
+                    "status": "completed",
+                    "created_at": "2026-12-25T10:00:00Z",
+                    "pull_requests": [{"number": 42}],
+                }
+            ]
+        )
         self.calls: list[list[str]] = []
         self.envs: list[dict[str, str]] = []
 
@@ -136,9 +183,13 @@ class FakeGh:
             return self.pulls_for_commit
         if endpoint == f"repos/{REPOSITORY}/actions/runs/{RUN_ID}/artifacts?per_page=100":
             return {"artifacts": self.artifacts}
+        if endpoint == f"repos/{REPOSITORY}/actions/runs?head_sha={SHA}&event=pull_request&per_page=20":
+            return {"workflow_runs": self.workflow_runs}
         return screenshot_publish.CommandResult(1, "", f"unexpected endpoint {endpoint}")
 
     def _default_download_files(self, name: str) -> dict[str, bytes]:
+        if name == "ci-report-workflow":
+            return {"ci-report.json": json.dumps(workflow_report()).encode()}
         if name == "web-screenshots":
             return {
                 "web-dashboard/desktop-chrome/populated.png": screenshot_publish.PNG_SIGNATURE
@@ -172,9 +223,16 @@ class PrecheckTests(unittest.TestCase):
         self.assertEqual(outputs["reason"], "eligible")
         self.assertEqual(outputs["diff_artifact"], "valid")
         self.assertEqual(outputs["gallery_url"], "https://org.github.io/repo/pr/42/")
+        self.assertEqual(outputs["screenshots"], "valid")
+        self.assertEqual(outputs["report_available"], "true")
+        self.assertEqual(outputs["report_status"], "success")
+        self.assertEqual(outputs["pr_title"], "Safe PR title")
         self.assertTrue(all(env.get("GH_TOKEN") == "test-token" for env in runner.envs))
         downloads = [call for call in runner.calls if call[:2] == ["run", "download"]]
-        self.assertEqual([call[call.index("--name") + 1] for call in downloads], ["web-screenshots", "web-screenshot-diff"])
+        self.assertEqual(
+            [call[call.index("--name") + 1] for call in downloads],
+            ["ci-report-workflow", "web-screenshots", "web-screenshot-diff"],
+        )
         self.assertTrue(all(call[2] == RUN_ID for call in downloads))
 
     def test_pr_resolution_fallback_via_commit_pulls(self):
@@ -240,7 +298,10 @@ class PrecheckTests(unittest.TestCase):
                 self.assertFalse(result.fatal)
                 self.assertEqual(result.reason, reason)
         result = self.evaluate(
-            FakeGh(download_files={"web-screenshots": {}})
+            FakeGh(
+                artifacts=[artifact("web-screenshots")],
+                download_files={"web-screenshots": {}},
+            )
         )
         self.assertEqual(result.reason, "artifact-empty")
         self.assertFalse(result.fatal)
@@ -252,16 +313,17 @@ class PrecheckTests(unittest.TestCase):
                 "artifact-provenance-invalid",
             ),
             (
-                FakeGh(download_fail={"web-screenshots"}),
+                FakeGh(artifacts=[artifact("web-screenshots")], download_fail={"web-screenshots"}),
                 "download-failed",
             ),
             (
                 FakeGh(
+                    artifacts=[artifact("web-screenshots")],
                     download_files={
                         "web-screenshots": {
                             "web-dashboard/desktop-chrome/populated.png": b"not-a-png"
                         }
-                    }
+                    },
                 ),
                 "artifact-invalid",
             ),
@@ -331,6 +393,159 @@ class PrecheckTests(unittest.TestCase):
                 link.symlink_to(outside)
             self.assertEqual(screenshot_publish._validate_screenshot_files(root), (2, 1))
 
+
+    def test_report_without_screenshots_is_eligible_including_failed_candidate(self):
+        runner = FakeGh(
+            artifacts=[artifact("ci-report-workflow")],
+            run=run_payload(conclusion="failure"),
+            download_files={
+                "ci-report-workflow": {
+                    "ci-report.json": json.dumps(workflow_report(status="failure")).encode()
+                }
+            },
+        )
+        result = self.evaluate(runner, RUN_CONCLUSION="failure")
+        self.assertTrue(result.eligible, result.message)
+        self.assertEqual(result.report_status, "failure")
+        self.assertEqual(result.screenshots, "absent")
+        self.assertEqual(result.diff_artifact, "absent")
+        outputs = dict(line.split("=", 1) for line in result.output_lines())
+        self.assertEqual(outputs["report_available"], "true")
+        self.assertEqual(outputs["screenshots"], "absent")
+
+    def test_screenshot_only_legacy_report_remains_eligible(self):
+        runner = FakeGh(
+            artifacts=[artifact("web-screenshots"), artifact("web-screenshot-diff", artifact_id=2)]
+        )
+        result = self.evaluate(runner)
+        self.assertTrue(result.eligible, result.message)
+        self.assertEqual(result.screenshots, "valid")
+        self.assertFalse(result.report_available)
+        self.assertEqual(result.diff_artifact, "valid")
+
+    def test_invalid_report_fails_closed_while_invalid_optional_screenshots_keep_dashboard(self):
+        invalid = self.evaluate(
+            FakeGh(
+                artifacts=[artifact("ci-report-workflow"), artifact("web-screenshots")],
+                download_files={"ci-report-workflow": {"ci-report.json": b"{bad"}},
+            )
+        )
+        self.assertFalse(invalid.eligible)
+        self.assertTrue(invalid.fatal)
+        self.assertEqual(invalid.reason, "report-invalid")
+
+        mismatch = self.evaluate(
+            FakeGh(
+                artifacts=[artifact("ci-report-workflow")],
+                download_files={
+                    "ci-report-workflow": {
+                        "ci-report.json": json.dumps(
+                            workflow_report(sha="e" * 40)
+                        ).encode()
+                    }
+                },
+            )
+        )
+        self.assertFalse(mismatch.eligible)
+        self.assertTrue(mismatch.fatal)
+        self.assertEqual(mismatch.reason, "report-identity-invalid")
+
+        mismatch_attempt = self.evaluate(
+            FakeGh(
+                artifacts=[artifact("ci-report-workflow")],
+                download_files={
+                    "ci-report-workflow": {
+                        "ci-report.json": json.dumps(workflow_report(attempt=2)).encode()
+                    }
+                },
+            )
+        )
+        self.assertTrue(mismatch_attempt.fatal)
+        self.assertEqual(mismatch_attempt.reason, "report-identity-invalid")
+
+        report_provenance = self.evaluate(
+            FakeGh(artifacts=[artifact("ci-report-workflow", head_sha="d" * 40)])
+        )
+        self.assertTrue(report_provenance.fatal)
+        self.assertEqual(report_provenance.reason, "report-artifact-provenance-invalid")
+
+        download_failure = self.evaluate(
+            FakeGh(artifacts=[artifact("ci-report-workflow")], download_fail={"ci-report-workflow"})
+        )
+        self.assertTrue(download_failure.fatal)
+        self.assertEqual(download_failure.reason, "report-download-failed")
+
+        optional_invalid_screenshots = self.evaluate(
+            FakeGh(
+                artifacts=[artifact("ci-report-workflow"), artifact("web-screenshots", artifact_id=2)],
+                download_files={
+                    "web-screenshots": {
+                        "web-dashboard/desktop-chrome/populated.png": b"not-a-png"
+                    }
+                },
+            )
+        )
+        self.assertTrue(optional_invalid_screenshots.eligible, optional_invalid_screenshots.message)
+        self.assertEqual(optional_invalid_screenshots.screenshots, "invalid")
+        self.assertEqual(optional_invalid_screenshots.diff_artifact, "absent")
+
+    def test_expired_report_without_screenshots_skips_publication(self):
+        result = self.evaluate(FakeGh(artifacts=[artifact("ci-report-workflow", expired=True)]))
+        self.assertFalse(result.eligible)
+        self.assertFalse(result.fatal)
+        self.assertEqual(result.reason, "report-artifact-expired")
+
+    def test_superseded_and_newer_attempt_runs_are_not_published(self):
+        superseded = self.evaluate(
+            FakeGh(
+                workflow_runs=[
+                    {
+                        "id": 100,
+                        "run_attempt": 1,
+                        "run_number": 1,
+                        "head_sha": SHA,
+                        "event": "pull_request",
+                        "status": "completed",
+                        "created_at": "2026-12-25T10:00:00Z",
+                        "pull_requests": [{"number": 42}],
+                    },
+                    {
+                        "id": 101,
+                        "run_attempt": 1,
+                        "run_number": 2,
+                        "head_sha": SHA,
+                        "event": "pull_request",
+                        "status": "completed",
+                        "created_at": "2026-12-25T10:01:00Z",
+                        "pull_requests": [{"number": 42}],
+                    },
+                ]
+            )
+        )
+        self.assertFalse(superseded.eligible)
+        self.assertFalse(superseded.fatal)
+        self.assertEqual(superseded.reason, "superseded-run")
+
+        newer_attempt = self.evaluate(
+            FakeGh(
+                run=run_payload(run_attempt=2),
+                workflow_runs=[
+                    {
+                        "id": 100,
+                        "run_attempt": 3,
+                        "run_number": 1,
+                        "head_sha": SHA,
+                        "event": "pull_request",
+                        "status": "completed",
+                        "created_at": "2026-12-25T10:00:00Z",
+                        "pull_requests": [{"number": 42}],
+                    }
+                ],
+            ),
+            RUN_ATTEMPT="2",
+        )
+        self.assertFalse(newer_attempt.eligible)
+        self.assertEqual(newer_attempt.reason, "superseded-run-attempt")
 
 class CurrentPrTests(unittest.TestCase):
     def test_check_current_pr_accepts_and_rejects(self):
@@ -426,6 +641,58 @@ class CurrentPrTests(unittest.TestCase):
                 code = cli.main(["pr-screenshot-precheck"])
         self.assertEqual(code, 0)
         self.assertIn("::notice::PR screenshot publisher skipped (artifact-missing)", output.getvalue())
+
+    def test_check_current_pr_with_run_metadata_rejects_stale_and_superseded(self):
+        runner = FakeGh()
+        ok, message = screenshot_publish.check_current_pr(
+            repository=REPOSITORY,
+            pr_number=PR_NUMBER,
+            head_sha=SHA,
+            run_id=RUN_ID,
+            run_attempt="1",
+            runner=runner,
+            env=base_env(),
+        )
+        self.assertTrue(ok, message)
+
+        stale_attempt = FakeGh(run=run_payload(run_attempt=2))
+        ok, message = screenshot_publish.check_current_pr(
+            repository=REPOSITORY,
+            pr_number=PR_NUMBER,
+            head_sha=SHA,
+            run_id=RUN_ID,
+            run_attempt="1",
+            runner=stale_attempt,
+            env=base_env(),
+        )
+        self.assertFalse(ok)
+        self.assertIn("attempt changed", message)
+
+        superseded = FakeGh(
+            workflow_runs=[
+                {
+                    "id": 101,
+                    "run_attempt": 1,
+                    "run_number": 2,
+                    "head_sha": SHA,
+                    "event": "pull_request",
+                    "status": "in_progress",
+                    "created_at": "2026-12-25T10:01:00Z",
+                    "pull_requests": [{"number": 42}],
+                }
+            ]
+        )
+        ok, message = screenshot_publish.check_current_pr(
+            repository=REPOSITORY,
+            pr_number=PR_NUMBER,
+            head_sha=SHA,
+            run_id=RUN_ID,
+            run_attempt="1",
+            runner=superseded,
+            env=base_env(),
+        )
+        self.assertFalse(ok)
+        self.assertIn("newer CI run", message)
 
     def test_cli_recheck_reports_stale_and_valid(self):
         with mock.patch.object(

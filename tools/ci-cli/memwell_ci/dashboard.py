@@ -224,7 +224,7 @@ def _reporting_note(report: dict[str, Any]) -> str | None:
 def _render_header(report: dict[str, Any]) -> list[str]:
     word = _overall_word(report)
     status = str(report.get("status") or "unknown")
-    lines = [f"## CI workflow dashboard — **{word}**"]
+    lines = [f"## CI Dashboard — **{word}**"]
     note = _reporting_note(report)
     if note:
         lines.append(note)
@@ -463,6 +463,84 @@ def _scope_refs_line(scope: dict[str, Any]) -> str:
     )
 
 
+def _scope_projects_text(side: dict[str, Any]) -> str:
+    if side.get("affectedProjectsKnown") is False:
+        return "unknown/partial"
+    projects = [str(item) for item in _list(side.get("affectedProjects")) if item]
+    if not projects:
+        return "none" if side.get("affectedProjectCount") == 0 else "unavailable"
+    shown = projects[:30]
+    rendered = ", ".join(_code(item, 160) for item in shown)
+    count = side.get("affectedProjectCount")
+    if len(projects) > len(shown) or (
+        isinstance(count, int) and count > len(shown)
+    ):
+        rendered += f" … (+{max(0, (count if isinstance(count, int) else len(projects)) - len(shown))} more)"
+    return rendered
+
+
+def _context_plan_lines(plan: dict[str, Any]) -> list[str]:
+    if not plan:
+        return []
+    incremental = _dict(plan.get("incremental"))
+    cumulative = _dict(plan.get("cumulative"))
+    plan_scope = _dict(plan.get("scope"))
+    incremental_scope = _dict(plan_scope.get("incremental"))
+    cumulative_scope = _dict(plan_scope.get("cumulative"))
+    incremental_validation = _dict(incremental.get("validation"))
+    cumulative_validation = _dict(cumulative.get("validation"))
+    e2e = _dict(incremental.get("e2e"))
+    web = _dict(e2e.get("web"))
+    bff = _dict(e2e.get("bff"))
+    lines = [
+        f"- **Candidate plan:** {_md(plan.get('status'))} · incremental projects {_fmt_int(incremental.get('affectedProjectCount'))} · cumulative projects {_fmt_int(cumulative.get('affectedProjectCount'))} · Web E2E {_md(web.get('status'))} · BFF E2E {_md(bff.get('status'))}",
+        "- **Affected projects:** incremental "
+        f"{_scope_projects_text(incremental)} · cumulative {_scope_projects_text(cumulative)}",
+    ]
+    inc_targets = incremental_validation.get("targets") or incremental.get("targets") or []
+    cum_targets = cumulative_validation.get("targets") or cumulative.get("targets") or []
+    lines.append(
+        "- **Incremental scope:** "
+        f"{_md(incremental_scope.get('mode'))} ({_md(incremental_scope.get('reason'))}) · "
+        f"base {_code(incremental_scope.get('base'))} → head {_code(plan_scope.get('head'))} · "
+        f"plan {_md(incremental_scope.get('status'))} · "
+        f"targets {_md(', '.join(str(item) for item in inc_targets) or 'none')} · "
+        f"tasks {_fmt_int(incremental_validation.get('taskCount'))}"
+    )
+    lines.append(
+        "- **Cumulative scope:** "
+        f"{_md(cumulative_scope.get('mode'))} ({_md(cumulative_scope.get('reason'))}) · "
+        f"base {_code(cumulative_scope.get('base'))} → head {_code(plan_scope.get('head'))} · "
+        f"plan {_md(cumulative_scope.get('status'))} · "
+        f"targets {_md(', '.join(str(item) for item in cum_targets) or 'none')} · "
+        f"tasks {_fmt_int(cumulative_validation.get('taskCount'))} · "
+        f".NET coverage tasks {_bool_text(cumulative.get('hasDotnetTasks'))}"
+    )
+    comparison = _dict(plan.get("comparison"))
+    if comparison.get("available"):
+        lines.append(
+            "- **Scope overlap:** "
+            f"shared {_fmt_int(comparison.get('overlapProjectCount'))} · "
+            f"cumulative-only {_fmt_int(comparison.get('cumulativeOnlyProjectCount'))} "
+            f"(not selected incrementally: {_md(', '.join(str(item) for item in _list(comparison.get('cumulativeOnlyProjects'))) or 'none')})"
+        )
+    return lines
+
+
+def _context_timing_line(report: dict[str, Any]) -> str:
+    timings = _dict(report.get("timings"))
+    if timings.get("status") == "available":
+        elapsed = _fmt_duration(timings.get("elapsedSeconds"))
+        return (
+            f"- **Elapsed (measured):** {elapsed} through report generation "
+            "(not final workflow wall time); completed job time "
+            f"{_fmt_duration(timings.get('completedJobSeconds'))}"
+        )
+    return (
+        f"- **Elapsed:** unavailable — {_md(timings.get('reason') or 'run timings not collected')}"
+    )
+
+
 def _render_context(report: dict[str, Any]) -> list[str]:
     run = _run_info(report)
     candidate = _candidate(report)
@@ -472,9 +550,7 @@ def _render_context(report: dict[str, Any]) -> list[str]:
     pr_text = "unavailable"
     if isinstance(pr, int) and pr > 0:
         pr_text = _link(f"#{pr}", f"https://github.com/{repo}/pull/{pr}")
-    run_id = run.get("runId")
-    attempt = run.get("runAttempt")
-    run_url = run.get("url")
+    run_label = f"{run.get('runId')} (attempt {run.get('runAttempt')})"
     lines = [
         "### Run context",
         "",
@@ -483,60 +559,11 @@ def _render_context(report: dict[str, Any]) -> list[str]:
         f"- **Scope:** {_scope_summary(scope)} · validation: {_md(scope.get('validationMode'))} ({_md(scope.get('validationReason'))})",
         _scope_refs_line(scope),
         f"- **No affected tasks:** {_bool_text(report.get('noAffected'))}",
-        f"- **Workflow run:** {_link(f'{run_id} (attempt {attempt})', run_url)} · event {_code(run.get('event'))}",
+        f"- **Workflow run:** {_link(run_label, run.get('url'))} · event {_code(run.get('event'))}",
     ]
     plan = _dict(_dict(report.get("evidence")).get("plan"))
-    if plan:
-        incremental = _dict(plan.get("incremental"))
-        cumulative = _dict(plan.get("cumulative"))
-        plan_scope = _dict(plan.get("scope"))
-        incremental_scope = _dict(plan_scope.get("incremental"))
-        cumulative_scope = _dict(plan_scope.get("cumulative"))
-        incremental_validation = _dict(incremental.get("validation"))
-        cumulative_validation = _dict(cumulative.get("validation"))
-        e2e = _dict(incremental.get("e2e"))
-        web = _dict(e2e.get("web"))
-        bff = _dict(e2e.get("bff"))
-        lines.append(
-            f"- **Candidate plan:** {_md(plan.get('status'))} · incremental projects {_fmt_int(incremental.get('affectedProjectCount'))} · cumulative projects {_fmt_int(cumulative.get('affectedProjectCount'))} · Web E2E {_md(web.get('status'))} · BFF E2E {_md(bff.get('status'))}"
-        )
-        inc_targets = incremental_validation.get("targets") or incremental.get("targets") or []
-        cum_targets = cumulative_validation.get("targets") or cumulative.get("targets") or []
-        lines.append(
-            "- **Incremental scope:** "
-            f"{_md(incremental_scope.get('mode'))} ({_md(incremental_scope.get('reason'))}) · "
-            f"base {_code(incremental_scope.get('base'))} → head {_code(plan_scope.get('head'))} · "
-            f"plan {_md(incremental_scope.get('status'))} · "
-            f"targets {_md(', '.join(str(item) for item in inc_targets) or 'none')} · "
-            f"tasks {_fmt_int(incremental_validation.get('taskCount'))}"
-        )
-        lines.append(
-            "- **Cumulative scope:** "
-            f"{_md(cumulative_scope.get('mode'))} ({_md(cumulative_scope.get('reason'))}) · "
-            f"base {_code(cumulative_scope.get('base'))} → head {_code(plan_scope.get('head'))} · "
-            f"plan {_md(cumulative_scope.get('status'))} · "
-            f"targets {_md(', '.join(str(item) for item in cum_targets) or 'none')} · "
-            f"tasks {_fmt_int(cumulative_validation.get('taskCount'))} · "
-            f".NET coverage tasks {_bool_text(cumulative.get('hasDotnetTasks'))}"
-        )
-        comparison = _dict(plan.get("comparison"))
-        if comparison.get("available"):
-            lines.append(
-                "- **Scope overlap:** "
-                f"shared {_fmt_int(comparison.get('overlapProjectCount'))} · "
-                f"cumulative-only {_fmt_int(comparison.get('cumulativeOnlyProjectCount'))} "
-                f"(not selected incrementally: {_md(', '.join(str(item) for item in _list(comparison.get('cumulativeOnlyProjects'))) or 'none')})"
-            )
-    timings = _dict(report.get("timings"))
-    if timings.get("status") == "available":
-        elapsed = _fmt_duration(timings.get("elapsedSeconds"))
-        lines.append(
-            f"- **Elapsed (measured):** {elapsed} through report generation (not final workflow wall time); completed job time {_fmt_duration(timings.get('completedJobSeconds'))}"
-        )
-    else:
-        lines.append(
-            f"- **Elapsed:** unavailable — {_md(timings.get('reason') or 'run timings not collected')}"
-        )
+    lines.extend(_context_plan_lines(plan))
+    lines.append(_context_timing_line(report))
     return lines
 
 
@@ -1517,7 +1544,7 @@ def render_error_markdown(
     message: str, *, max_chars: int = DEFAULT_MAX_CHARS
 ) -> str:
     lines = [
-        "## CI workflow dashboard — **UNKNOWN**",
+        "## CI Dashboard — **UNKNOWN**",
         "",
         NEEDS_ATTENTION,
         f"- **Structured workflow report unavailable:** {_md(message, 500)}",
@@ -1531,7 +1558,7 @@ def render_invalid_markdown(
     errors: list[str], *, max_chars: int = DEFAULT_MAX_CHARS
 ) -> str:
     lines = [
-        "## CI workflow dashboard — **UNKNOWN**",
+        "## CI Dashboard — **UNKNOWN**",
         "",
         NEEDS_ATTENTION,
         "- **Structured workflow report failed contract validation:**",

@@ -1782,6 +1782,44 @@ class WorkflowContractTests(unittest.TestCase):
         ]:
             self.assertIn(expected, publish)
 
+    def test_pr_dashboard_publisher_supports_report_without_screenshots(self):
+        workflow = (WORKFLOWS / "publish-pr-screenshot-report.yml").read_text(
+            encoding="utf-8"
+        )
+        action = (
+            ROOT / ".github" / "actions" / "publish-screenshot-report" / "action.yml"
+        ).read_text(encoding="utf-8")
+        for expected in [
+            "name: ci-report-workflow",
+            "needs.precheck.outputs.report_available == 'true'",
+            "needs.precheck.outputs.screenshots == 'valid'",
+            "needs.precheck.outputs.diff_artifact == 'valid'",
+            "dashboard-report: ${{ needs.precheck.outputs.report_available == 'true'",
+            "screenshots: ${{ needs.precheck.outputs.screenshots }}",
+            "pr-title: ${{ needs.precheck.outputs.pr_title }}",
+            "run-conclusion: ${{ github.event.workflow_run.conclusion }}",
+            "--run-id",
+            "--run-attempt",
+            "python: 'true'",
+        ]:
+            self.assertIn(expected, workflow)
+        for expected in [
+            "ci report public-projection",
+            "pnpm exec nx build ci-dashboard",
+            "--app-dir dist/apps/ci-dashboard/browser",
+            "Generate dashboard-only report assets",
+            "dist/ci-dashboard/report/dashboard.json",
+            "Screenshots not included for this report",
+            "Screenshots: not captured or not applicable for this change.",
+            "memorywell-screenshot-report",
+            "CI gate:",
+            "candidate",
+            "affectedProjectCount",
+        ]:
+            self.assertIn(expected, action)
+        self.assertNotIn("Skipping screenshot report publication", workflow)
+        self.assertNotIn("No captured screenshots were downloaded; skipping toolchain setup", workflow)
+
     def test_pr_screenshot_publisher_runs_in_trusted_order(self):
         text = (WORKFLOWS / "publish-pr-screenshot-report.yml").read_text(encoding="utf-8")
         publish = text.split("\n  publish:\n", 1)[1]

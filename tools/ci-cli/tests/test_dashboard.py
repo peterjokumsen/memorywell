@@ -572,7 +572,7 @@ class DashboardGoldenTests(unittest.TestCase):
 
     def test_passing_dashboard_reports_authoritative_evidence_first(self):
         rendered = dashboard.render_workflow_report(build_passing())
-        self.assertTrue(rendered.startswith("## CI workflow dashboard — **PASS**"))
+        self.assertTrue(rendered.startswith("## CI Dashboard — **PASS**"))
         self.assertIn("> Schema v1 · reporting complete", rendered)
         self.assertLessEqual(len(rendered), 16000)
         self.assertNotIn("Consolidated dashboard truncated", rendered)
@@ -601,6 +601,74 @@ class DashboardGoldenTests(unittest.TestCase):
             f"{WORKSPACE_TEST_REASON} |",
             rendered,
         )
+
+    def test_dashboard_context_lists_affected_projects_when_plan_available(self):
+        report = reference_report()
+        report["evidence"]["plan"] = {
+            "schemaVersion": 2,
+            "status": "planned",
+            "reason": "",
+            "policy": "default",
+            "eventName": "pull_request",
+            "eventRef": "refs/pull/343/merge",
+            "scope": {
+                "head": SHA,
+                "incremental": {
+                    "mode": "affected",
+                    "base": "a" * 40,
+                    "head": SHA,
+                    "reason": "pr-incremental",
+                    "status": "planned",
+                },
+                "cumulative": {
+                    "mode": "affected",
+                    "base": "b" * 40,
+                    "head": SHA,
+                    "reason": "pr-cumulative",
+                    "status": "planned",
+                },
+            },
+            "incremental": {
+                "affectedProjects": ["ci-dashboard", "web-dashboard"],
+                "affectedProjectCount": 2,
+                "affectedProjectsKnown": True,
+                "targets": ["build", "lint"],
+                "validation": {
+                    "status": "planned", "reason": "", "conservative": False,
+                    "hasTasks": True, "taskCount": 4, "targets": ["build", "lint"],
+                },
+                "e2e": {
+                    "web": {"status": "applicable", "reason": "affected"},
+                    "bff": {"status": "not-applicable-no-tasks", "reason": "none"},
+                },
+            },
+            "cumulative": {
+                "affectedProjects": ["ci-dashboard", "web-dashboard", "backends-core"],
+                "affectedProjectCount": 3,
+                "affectedProjectsKnown": True,
+                "targets": ["test:coverage"],
+                "hasDotnetTasks": True,
+                "validation": {
+                    "status": "planned", "reason": "", "conservative": False,
+                    "hasTasks": True, "taskCount": 3, "targets": ["test:coverage"],
+                    "hasDotnetTasks": True,
+                },
+            },
+            "comparison": {
+                "available": True,
+                "overlapProjectCount": 2,
+                "cumulativeOnlyProjectCount": 1,
+                "incrementalOnlyProjectCount": 0,
+                "cumulativeOnlyProjects": ["backends-core"],
+                "incrementalOnlyProjects": [],
+            },
+        }
+        rendered = dashboard.render_workflow_report(report)
+        self.assertIn(
+            "- **Affected projects:** incremental `ci-dashboard`, `web-dashboard` · cumulative `ci-dashboard`, `web-dashboard`, `backends-core`",
+            rendered,
+        )
+        self.assertIn("## CI Dashboard — **PASS**", rendered)
 
     def test_main_push_not_applicable_visual_is_healthy_without_attention(self):
         report = reference_report()
@@ -1148,7 +1216,7 @@ class DashboardCliTests(unittest.TestCase):
                 ["report", "render", "--report", str(valid), "--max-chars", "800"]
             )
             self.assertEqual(code, 0)
-            self.assertIn("## CI workflow dashboard — **PASS**", stdout)
+            self.assertIn("## CI Dashboard — **PASS**", stdout)
             self.assertLessEqual(len(stdout.strip()), 800)
             self.assertIn("truncated", stdout.lower())
 
