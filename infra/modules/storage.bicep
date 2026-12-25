@@ -26,6 +26,7 @@ var messagingQueues = [
   'alias-updated'
 ]
 var poisonQueues = [for queueName in messagingQueues: '${queueName}-poison']
+var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 
 resource sa 'Microsoft.Storage/storageAccounts@2023-01-01' = {
   name: 'st${uniqueString(inputs.global.baseName, inputs.global.environment, resourceGroup().id)}'
@@ -191,8 +192,6 @@ resource lifecyclePolicy 'Microsoft.Storage/storageAccounts/managementPolicies@2
     }
   }
 }
-
-var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 
 // Scoped deployment identity for staging/prod MFE publication; dev uses the
 // explicit interactive/CI grants in the CLI instead.

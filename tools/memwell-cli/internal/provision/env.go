@@ -19,12 +19,15 @@ const (
 	paramCosmosPrivateDnsZoneID   = "foundation.cosmosPrivateDnsZoneId"
 	paramPostgresPrivateDnsZoneID = "foundation.postgresPrivateDnsZoneId"
 	paramKeyVaultPrivateDnsZoneID = "foundation.keyVaultPrivateDnsZoneId"
+	outputFoundationStorageID     = "foundation.storageAccountId"
+	outputFoundationDLQContainer  = "foundation.dlqContainerName"
 )
 
 const (
-	cacheHitReason       = "cache-hit"
-	whatIfCompleteDetail = "What-if analysis completed"
-	missingDepsReason    = "missing dependent outputs"
+	cacheHitReason             = "cache-hit"
+	whatIfCompleteDetail       = "What-if analysis completed"
+	missingDepsReason          = "missing dependent outputs"
+	invalidProfileConfigReason = "invalid deployment profile configuration"
 )
 
 // ensureResourceGroup reports the group state and creates it when absent.
@@ -171,9 +174,9 @@ func (o *Options) eventGridFingerprint(outputs *config.Outputs) string {
 		strings.Join(MessagingQueues, ","),
 		outputs.GetString(outputFoundationMessagingQueueNamesCsv),
 		outputs.GetString(outputFoundationIdentityPrincipalID),
-		outputs.GetString("foundation.storageAccountId"),
+		outputs.GetString(outputFoundationStorageID),
 		outputs.GetString(outputFoundationStorageAccountName),
-		outputs.GetString("foundation.dlqContainerName"),
+		outputs.GetString(outputFoundationDLQContainer),
 	}, o.profileFingerprintInputs()...)
 	return o.infraFingerprint(inputs...)
 }
@@ -187,7 +190,7 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	enableKeyVaultPrivateEndpoint := opts.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)
 	if err := opts.validateProfileOverrides(); err != nil {
 		opts.Log.Error(err.Error())
-		opts.failPhase(phaseFoundation, 1, "invalid deployment profile configuration")
+		opts.failPhase(phaseFoundation, 1, invalidProfileConfigReason)
 		return 1
 	}
 	fingerprint := opts.foundationFingerprint(enablePostgres, enablePostgresPrivateEndpoint, enableKeyVaultPrivateEndpoint)
@@ -281,7 +284,7 @@ func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.Log.InitCommandLog("provision-databases")
 	if err := opts.validateProfileOverrides(); err != nil {
 		opts.Log.Error(err.Error())
-		opts.failPhase(phaseDatabases, 1, "invalid deployment profile configuration")
+		opts.failPhase(phaseDatabases, 1, invalidProfileConfigReason)
 		return 1
 	}
 	outputs := opts.loadOutputs()
@@ -460,7 +463,7 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 	opts.Log.InitCommandLog("provision-functions")
 	if err := opts.validateProfileOverrides(); err != nil {
 		opts.Log.Error(err.Error())
-		opts.failPhase(phaseFunctions, 1, "invalid deployment profile configuration")
+		opts.failPhase(phaseFunctions, 1, invalidProfileConfigReason)
 		return 1
 	}
 	outputs := opts.loadOutputs()
@@ -687,7 +690,7 @@ func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	opts.Log.InitCommandLog("provision-eventgrid")
 	if err := opts.Config.ValidateProfile(); err != nil {
 		opts.Log.Error(err.Error())
-		opts.failPhase(phaseEventGrid, 1, "invalid deployment profile configuration")
+		opts.failPhase(phaseEventGrid, 1, invalidProfileConfigReason)
 		return 1
 	}
 	outputs := opts.loadOutputs()
@@ -721,9 +724,9 @@ func provisionEventGridWork(ctx context.Context, opts Options, outputs *config.O
 	if opts.Action == actionWhatIf {
 		missing := opts.missingWhatIfOutputs(outputs, []string{
 			outputFoundationIdentityPrincipalID,
-			"foundation.storageAccountId",
+			outputFoundationStorageID,
 			outputFoundationStorageAccountName,
-			"foundation.dlqContainerName",
+			outputFoundationDLQContainer,
 			outputFoundationMessagingQueueNamesCsv,
 		})
 		if len(missing) > 0 {
@@ -746,9 +749,9 @@ func provisionEventGridWork(ctx context.Context, opts Options, outputs *config.O
 
 	args := opts.deploymentArgs(depName, "eventgrid.bicep",
 		"identityPrincipalId="+outputs.GetString(outputFoundationIdentityPrincipalID),
-		"storageAccountId="+outputs.GetString("foundation.storageAccountId"),
+		"storageAccountId="+outputs.GetString(outputFoundationStorageID),
 		"storageAccountName="+outputs.GetString(outputFoundationStorageAccountName),
-		"dlqContainerName="+outputs.GetString("foundation.dlqContainerName"),
+		"dlqContainerName="+outputs.GetString(outputFoundationDLQContainer),
 	)
 	opts.startOperation(phaseEventGrid, "", opDeploy, "Deploy eventgrid.bicep")
 	rc := opts.withDeploymentProgress(phaseEventGrid, opDeploy, func() int {

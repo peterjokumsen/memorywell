@@ -12,13 +12,16 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
 )
 
+func validateProfileSettings(cfg config.Config) error {
+	if err := cfg.ValidateProfile(); err != nil {
+		return err
+	}
+	return cfg.ValidateDevSyntheticUsers()
+}
+
 // RunResources performs read-only probes of the deployed estate.
 func RunResources(ctx context.Context, opts Options) int {
-	if err := opts.Config.ValidateProfile(); err != nil {
-		opts.Log.Error(err.Error())
-		return 1
-	}
-	if err := opts.Config.ValidateDevSyntheticUsers(); err != nil {
+	if err := validateProfileSettings(opts.Config); err != nil {
 		opts.Log.Error(err.Error())
 		return 1
 	}

@@ -246,11 +246,7 @@ func telemetryProbes(opts Options, outputs *config.Outputs) []Probe {
 // RunTelemetry runs read-only Application Insights configuration and recent
 // ingestion probes.
 func RunTelemetry(ctx context.Context, opts Options) int {
-	if err := opts.Config.ValidateProfile(); err != nil {
-		opts.Log.Error(err.Error())
-		return 1
-	}
-	if err := opts.Config.ValidateDevSyntheticUsers(); err != nil {
+	if err := validateProfileSettings(opts.Config); err != nil {
 		opts.Log.Error(err.Error())
 		return 1
 	}
