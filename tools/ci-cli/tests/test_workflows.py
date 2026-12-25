@@ -188,6 +188,7 @@ class WorkflowContractTests(unittest.TestCase):
                 "publish-pr-screenshot-report.yml",
                 "release.yml",
                 "sonar.yml",
+                "staging-lifecycle.yml",
                 "teardown.yml",
             ],
         )
@@ -1178,7 +1179,7 @@ class WorkflowContractTests(unittest.TestCase):
         all_workflows = "\n".join(
             path.read_text(encoding="utf-8") for path in WORKFLOWS.glob("*.yml")
         )
-        self.assertEqual(all_workflows.count("functions: 'true'"), 2)
+        self.assertEqual(all_workflows.count("functions: 'true'"), 3)
         self.assertIn("functions: 'true'", (WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
         action = (
             ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
