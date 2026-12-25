@@ -146,10 +146,10 @@ directories, `NX_NO_CLOUD=true`):
   `requirements-dev.txt` or `.github/toolchains/ruff-version` each produced a
   `cache-miss` with a changed hash; restoring inputs restored the original
   hash and `local-cache-hit`.
-- `CI=true pnpm exec nx run ci-cli:test --skip-nx-cache`: passed (317 unittest
+- `CI=true pnpm exec nx run ci-cli:test --skip-nx-cache`: passed (325 unittest
   tests plus 5 Vitest tests, ~2m27s wall).
   `CI=true pnpm exec nx run ci-cli:test:coverage --skip-nx-cache`: passed
-  (317 tests, Cobertura XML generated, ~2m37s wall).
+  (325 tests, Cobertura XML generated, ~2m37s wall).
 - Controlled Nx blocking probe: temporarily copying the overloaded fixture to
   `tools/ci-cli/memwell_ci/_complexity_probe.py` made `ci-cli:lint` exit 1
   with blocking diagnostics; `nx show projects --affected

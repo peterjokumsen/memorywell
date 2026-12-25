@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,7 +25,7 @@ if [ "$1" = "--version" ]; then
   exit 0
 fi
 printf '%s' "$FAKE_RUFF_JSON"
-exit 1
+exit "${FAKE_RUFF_EXIT:-1}"
 """
 FAKE_COMPLEXIPY = """#!/bin/sh
 if [ "$1" = "--version" ]; then
@@ -40,7 +41,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 printf '%s' "$FAKE_COMPLEXIPY_JSON" > "$output"
-exit 0
+exit "${FAKE_COMPLEXIPY_EXIT:-0}"
 """
 
 
@@ -155,6 +156,17 @@ class ComplexityPolicyTests(unittest.TestCase):
             invalid.write_text("[scope]\npaths = []\n", encoding="utf-8")
             with self.assertRaisesRegex(complexity.ToolingError, "scope\\].paths"):
                 complexity.load_policy(root, invalid)
+            invalid.write_text(
+                "[scope]\npaths = [\"tools/ci-cli/memwell_ci\"]\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(complexity.ToolingError, "section \\[advisory\\]"):
+                complexity.load_policy(root, invalid)
+            policy_text = POLICY.read_text(encoding="utf-8").replace(
+                "cognitive = 8", "cognitive = 0"
+            )
+            invalid.write_text(policy_text, encoding="utf-8")
+            with self.assertRaisesRegex(complexity.ToolingError, "positive integer"):
+                complexity.load_policy(root, invalid)
 
     def test_syntax_check_skips_venv_and_reports_invalid_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -173,6 +185,54 @@ class ComplexityPolicyTests(unittest.TestCase):
                 r"syntax check failed at tools/ci-cli/memwell_ci/bad\.py:1",
             ):
                 complexity.validate_syntax(root)
+
+
+    def test_syntax_check_reports_unreadable_python_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "tools" / "ci-cli" / "memwell_ci" / "bad.py"
+            bad.parent.mkdir(parents=True)
+            bad.write_bytes(b"\xff\xfe\x00")
+            with self.assertRaisesRegex(complexity.ToolingError, "could not read"):
+                complexity.validate_syntax(root)
+
+    def test_internal_path_and_function_name_fallbacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(complexity._relative_path(root, "relative/file.py"), "relative/file.py")
+            self.assertEqual(complexity._relative_path(root, "/outside/file.py"), "/outside/file.py")
+            bad = root / "bad.py"
+            bad.write_text("def broken(:\n", encoding="utf-8")
+            self.assertEqual(complexity._function_names(root, ("bad.py",)), {})
+            self.assertEqual(complexity._function_names(root, ("missing.py",)), {})
+
+    def test_diagnostic_parsers_and_cli_error_paths(self):
+        policy = complexity.load_policy(ROOT)
+        self.assertIsNone(complexity._ruff_diagnostic(ROOT, "not-a-dict", {}, policy))
+        self.assertIsNone(complexity._ruff_diagnostic(ROOT, {"code": "E501"}, {}, policy))
+        self.assertIsNone(
+            complexity._ruff_diagnostic(
+                ROOT,
+                {
+                    "code": "PLR0915",
+                    "filename": "x.py",
+                    "location": {"row": 1},
+                    "message": "Too many statements (20 > 30)",
+                },
+                {},
+                policy,
+            )
+        )
+        self.assertIsNone(complexity._complexipy_diagnostic(ROOT, {}, policy))
+        stderr = io.StringIO()
+        with mock.patch.object(
+            complexity, "run_lint", side_effect=complexity.ToolingError("lint failed")
+        ):
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(complexity.main(["lint"]), 1)
+        self.assertIn("ERROR: lint failed", stderr.getvalue())
+        with mock.patch.object(complexity, "run_lint", return_value=0):
+            self.assertEqual(complexity.main(["lint"]), 0)
 
 
 class ToolDiscoveryTests(unittest.TestCase):
@@ -203,6 +263,96 @@ class ToolDiscoveryTests(unittest.TestCase):
             resolved = python_tools.verify_tool(root, "ruff")
             self.assertTrue(resolved.endswith("ruff"))
 
+    def test_expected_version_missing_and_empty_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(python_tools.ToolingError, "Missing pinned ruff version file"):
+                python_tools.expected_version(root, "ruff")
+            version = root / ".github" / "toolchains" / "ruff-version"
+            version.parent.mkdir(parents=True)
+            version.write_text("\n", encoding="utf-8")
+            with self.assertRaisesRegex(python_tools.ToolingError, "Empty pinned ruff version file"):
+                python_tools.expected_version(root, "ruff")
+
+    def test_verify_tool_oserror_and_venv_creation_failure_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_common(root)
+            _install_fake_tools(root)
+
+            def broken_runner(*_args, **_kwargs):
+                raise OSError("exec failed")
+
+            with self.assertRaisesRegex(
+                python_tools.ToolingError, "Could not execute ruff"
+            ):
+                python_tools.verify_tool(root, "ruff", runner=broken_runner)
+            venv = python_tools.local_venv_dir(root)
+            with self.assertRaisesRegex(
+                python_tools.ToolingError, "Virtualenv creation did not produce"
+            ):
+                python_tools._ensure_venv(
+                    root,
+                    venv / "missing",
+                    lambda *args, **kwargs: subprocess.CompletedProcess(
+                        args=args[0], returncode=0, stdout="", stderr=""
+                    ),
+                )
+
+    def test_install_local_tools_reuses_venv_and_installs_hash_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_common(root)
+            requirements = root / "tools" / "ci-cli" / "requirements-dev.txt"
+            requirements.write_text("# locked\n", encoding="utf-8")
+            venv = python_tools.local_venv_dir(root)
+            bin_dir = venv / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "python").write_text("python", encoding="utf-8")
+            for tool in ("ruff", "complexipy"):
+                _write_executable(bin_dir / tool, "#!/bin/sh\\nexit 0\\n")
+            calls = []
+
+            def runner(command, **kwargs):
+                calls.append((list(command), kwargs))
+                name = Path(command[0]).name
+                stdout = f"{name} 1.0.0\n" if command[1:] == ["--version"] else ""
+                return subprocess.CompletedProcess(
+                    args=command, returncode=0, stdout=stdout, stderr=""
+                )
+
+            installed = python_tools.install_local_tools(root, runner=runner)
+            self.assertEqual(installed, str(venv))
+            self.assertEqual(calls[0][0][-2:], ["-r", str(requirements)])
+            for flag in ("--require-hashes", "--no-deps", "--only-binary=:all:"):
+                self.assertIn(flag, calls[0][0])
+            self.assertEqual([Path(call[0][0]).name for call in calls[1:]], ["ruff", "complexipy"])
+
+    def test_install_local_tools_missing_lock_and_cli_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_common(root)
+            with self.assertRaisesRegex(
+                python_tools.ToolingError, "Missing locked requirements file"
+            ):
+                python_tools.install_local_tools(root)
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with mock.patch.object(
+            python_tools, "install_local_tools", return_value="/tmp/venv"
+        ):
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(python_tools.main(["install"]), 0)
+        self.assertIn("/tmp/venv", stdout.getvalue())
+        with mock.patch.object(
+            python_tools,
+            "install_local_tools",
+            side_effect=python_tools.ToolingError("setup failed"),
+        ):
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(python_tools.main(["install"]), 1)
+        self.assertIn("ERROR: setup failed", stderr.getvalue())
+
     def test_bad_tool_outputs_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -220,6 +370,66 @@ class ToolDiscoveryTests(unittest.TestCase):
                     complexity.ToolingError, "complexipy did not produce valid JSON"
                 ):
                     complexity.run_lint(root)
+
+
+    def test_tool_failure_modes_and_unexpected_payloads_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_common(root)
+            _copy_fixture(root, "simple.py.fixture")
+            _install_fake_tools(root)
+            with mock.patch.dict(
+                os.environ,
+                {"FAKE_RUFF_JSON": "[]", "FAKE_RUFF_EXIT": "2"},
+            ):
+                with self.assertRaisesRegex(
+                    complexity.ToolingError, "ruff failed to analyze Python sources"
+                ):
+                    complexity.run_lint(root)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "FAKE_RUFF_JSON": "{}",
+                    "FAKE_COMPLEXIPY_JSON": "[]",
+                },
+            ):
+                with self.assertRaisesRegex(
+                    complexity.ToolingError, "ruff returned an unexpected JSON payload"
+                ):
+                    complexity.run_lint(root)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "FAKE_RUFF_JSON": "[]",
+                    "FAKE_COMPLEXIPY_JSON": "{}",
+                },
+            ):
+                with self.assertRaisesRegex(
+                    complexity.ToolingError, "complexipy returned an unexpected JSON payload"
+                ):
+                    complexity.run_lint(root)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "FAKE_RUFF_JSON": "[]",
+                    "FAKE_COMPLEXIPY_JSON": "[]",
+                    "FAKE_COMPLEXIPY_EXIT": "2",
+                },
+            ):
+                with self.assertRaisesRegex(
+                    complexity.ToolingError, "complexipy failed to analyze Python sources"
+                ):
+                    complexity.run_lint(root)
+            policy = complexity.load_policy(root)
+            with mock.patch.object(
+                complexity.subprocess, "run", side_effect=OSError("cannot exec")
+            ):
+                with self.assertRaisesRegex(complexity.ToolingError, "Could not execute ruff"):
+                    complexity._run_ruff(root, "ruff", policy)
+                with self.assertRaisesRegex(
+                    complexity.ToolingError, "Could not execute complexipy"
+                ):
+                    complexity._run_complexipy(root, "complexipy", policy)
 
 
 class ComplexityCheckerFixtureTests(unittest.TestCase):

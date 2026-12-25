@@ -81,9 +81,10 @@ def verify_tool(
 
 def _ensure_venv(root: Path, venv: Path, runner: CommandRunner) -> Path:
     python_bin = venv / "bin" / "python"
-    if python_bin.is_file():
-        return python_bin
-    runner([sys.executable, "-m", "venv", str(venv)], check=True, cwd=root)
+    if not python_bin.is_file():
+        runner([sys.executable, "-m", "venv", str(venv)], check=True, cwd=root)
+        if not python_bin.is_file():
+            raise ToolingError(f"Virtualenv creation did not produce {python_bin}")
     return python_bin
 
 
