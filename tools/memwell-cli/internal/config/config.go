@@ -393,3 +393,5 @@ func userCacheHome() string {
 	}
 	return ".cache"
 }
+
+// Temporary CI benchmark probe (Go/CLI scope); close without merge.
