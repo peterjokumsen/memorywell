@@ -16,6 +16,7 @@ test.describe('admin screenshots', () => {
     await mockBff(page);
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
     await expect(page.getByRole('heading', { name: 'Circle & Administration' })).toBeVisible();
+    await page.getByRole('tab', { name: /Contributors/ }).click();
     await expect(page.getByText('Grandma June')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-admin', 'populated');
   });
@@ -26,6 +27,7 @@ test.describe('admin screenshots', () => {
     await mockBff(page);
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
     await expect(page.getByRole('heading', { name: 'Circle & Administration' })).toBeVisible();
+    await page.getByRole('tab', { name: /Contributors/ }).click();
     await expect(page.getByText('Grandma June')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-admin', 'populated-dark');
   });
@@ -34,10 +36,20 @@ test.describe('admin screenshots', () => {
     await stubSession(page);
     await mockBff(page, { contributors: [] });
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await page.getByRole('tab', { name: /Contributors/ }).click();
     await expect(
       page.getByText('Add a contributor to this household to start sharing memories.'),
     ).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-admin', 'empty-contributors');
+  });
+
+  test('invitations section', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await page.getByRole('tab', { name: /Invitations/ }).click();
+    await expect(page.getByRole('list', { name: 'Invitations' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-admin', 'invitations');
   });
 
   test('empty households', async ({ page }, testInfo) => {

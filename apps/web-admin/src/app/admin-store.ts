@@ -201,6 +201,8 @@ export class AdminStore {
       this.fail('Select a household before revoking an invitation.');
       return;
     }
+    const confirmed = await this.dialogs.confirmRevokeInvitation(invite);
+    if (!confirmed) return;
     await this.runAction(async () => {
       await this.api.updateInviteStatus(invite.id, 'revoked');
       await this.refreshInvites(householdId);

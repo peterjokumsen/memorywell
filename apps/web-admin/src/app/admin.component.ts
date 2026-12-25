@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject } from '@angular/core';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
+import { MatTabsModule } from '@angular/material/tabs';
 import {
   ErrorStateComponent,
   LoadingStateComponent,
@@ -20,6 +21,7 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
   imports: [
     MatFormFieldModule,
     MatSelectModule,
+    MatTabsModule,
     PageHeaderComponent,
     StatusBannerComponent,
     LoadingStateComponent,
@@ -63,37 +65,58 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
         (retry)="store.init()"
       />
     } @else {
-      <div class="admin-grid">
-        <mw-households-card
-          [households]="store.households()"
-          [activeHouseholdId]="store.activeHouseholdId()"
-          [busy]="store.busy()"
-          (selectHousehold)="store.selectHousehold($event)"
-          (edit)="store.editHousehold($event)"
-        />
-        <mw-chronicles-card
-          [chronicles]="store.chronicles()"
-          [activeHousehold]="store.activeHousehold()"
-          [busy]="store.busy()"
-          (create)="store.createChronicle()"
-          (edit)="store.editChronicle($event)"
-        />
-        <mw-contributors-card
-          [contributors]="store.contributors()"
-          [activeChronicleId]="store.activeChronicleId()"
-          [hasActiveHousehold]="store.activeHouseholdId() !== null"
-          [busy]="store.busy()"
-          (create)="store.createContributor()"
-          (edit)="store.editContributor($event)"
-        />
-        <mw-invitations-card
-          [invites]="store.invites()"
-          [hasActiveHousehold]="store.activeHouseholdId() !== null"
-          [busy]="store.busy()"
-          (create)="store.createInvitation()"
-          (revoke)="store.revokeInvitation($event)"
-        />
-      </div>
+      <mat-tab-group
+        class="admin-tabs"
+        [preserveContent]="true"
+        [animationDuration]="'0ms'"
+        aria-label="Administration sections"
+      >
+        <mat-tab [label]="'Households (' + store.households().length + ')'">
+          <div class="admin-tab-panel">
+            <mw-households-card
+              [households]="store.households()"
+              [activeHouseholdId]="store.activeHouseholdId()"
+              [busy]="store.busy()"
+              (selectHousehold)="store.selectHousehold($event)"
+              (edit)="store.editHousehold($event)"
+            />
+          </div>
+        </mat-tab>
+        <mat-tab [label]="'Chronicles (' + store.chronicles().length + ')'">
+          <div class="admin-tab-panel">
+            <mw-chronicles-card
+              [chronicles]="store.chronicles()"
+              [activeHousehold]="store.activeHousehold()"
+              [busy]="store.busy()"
+              (create)="store.createChronicle()"
+              (edit)="store.editChronicle($event)"
+            />
+          </div>
+        </mat-tab>
+        <mat-tab [label]="'Contributors (' + store.contributors().length + ')'">
+          <div class="admin-tab-panel">
+            <mw-contributors-card
+              [contributors]="store.contributors()"
+              [activeChronicleId]="store.activeChronicleId()"
+              [hasActiveHousehold]="store.activeHouseholdId() !== null"
+              [busy]="store.busy()"
+              (create)="store.createContributor()"
+              (edit)="store.editContributor($event)"
+            />
+          </div>
+        </mat-tab>
+        <mat-tab [label]="'Invitations (' + store.invites().length + ')'">
+          <div class="admin-tab-panel">
+            <mw-invitations-card
+              [invites]="store.invites()"
+              [hasActiveHousehold]="store.activeHouseholdId() !== null"
+              [busy]="store.busy()"
+              (create)="store.createInvitation()"
+              (revoke)="store.revokeInvitation($event)"
+            />
+          </div>
+        </mat-tab>
+      </mat-tab-group>
     }
   `,
   styles: [
@@ -102,10 +125,17 @@ import { InvitationsCardComponent } from './components/invitations-card.componen
         min-width: 200px;
         max-width: 100%;
       }
-      .admin-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
-        gap: 1.5rem;
+      .admin-tabs {
+        min-width: 0;
+      }
+      .admin-tab-panel {
+        padding-top: var(--mw-space-4);
+        min-width: 0;
+      }
+      @media (max-width: 640px) {
+        .admin-tabs {
+          --mat-tab-header-label-text-size: 0.78rem;
+        }
       }
     `,
   ],

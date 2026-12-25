@@ -1,67 +1,84 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
-import { MatCardModule } from '@angular/material/card';
 import type { Household } from '@memorywell/ts-lib-domain';
-import { EmptyStateComponent, StatusBadgeComponent } from '@memorywell/web-lib-ui';
+import {
+  ContributorAvatarComponent,
+  EmptyStateComponent,
+  StatusBadgeComponent,
+} from '@memorywell/web-lib-ui';
 import { ADMIN_LIST_STYLES } from '../admin-list.styles';
 
 @Component({
   selector: 'mw-households-card',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule, StatusBadgeComponent, EmptyStateComponent],
+  imports: [MatButtonModule, ContributorAvatarComponent, StatusBadgeComponent, EmptyStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <mat-card appearance="outlined" class="admin-card">
-      <mat-card-header>
-        <mat-card-title>Households ({{ households().length }})</mat-card-title>
-      </mat-card-header>
-      <mat-card-content>
-        @if (households().length === 0) {
-          <mw-empty-state
-            [compact]="true"
-            title="No households yet"
-            description="Create a household to start organizing chronicles."
-          />
-        } @else {
-          <ul class="admin-list" aria-label="Households">
-            @for (household of households(); track household.id) {
-              <li class="admin-list-item">
-                <div class="item-details">
+    <section class="admin-section" aria-labelledby="households-heading">
+      <header class="section-header">
+        <div class="section-heading">
+          <p class="section-eyebrow">Family spaces</p>
+          <h2 id="households-heading" class="section-title">
+            Households ({{ households().length }})
+          </h2>
+          <p class="section-description">Choose which household you are organizing.</p>
+        </div>
+      </header>
+      @if (households().length === 0) {
+        <mw-empty-state
+          [compact]="true"
+          title="No households yet"
+          description="Create a household to start organizing chronicles."
+        />
+      } @else {
+        <ul class="admin-list" aria-label="Households">
+          @for (household of households(); track household.id) {
+            <li class="admin-list-item">
+              <div class="item-details">
+                <mw-contributor-avatar [name]="household.name" size="sm" />
+                <div class="item-copy">
                   <div class="item-title">
                     <strong>{{ household.name }}</strong>
                     @if (household.id === activeHouseholdId()) {
                       <mw-status-badge label="Active" tone="success" />
                     }
                   </div>
+                  <span class="muted">
+                    {{
+                      household.id === activeHouseholdId()
+                        ? 'Currently managing this household'
+                        : 'Available household'
+                    }}
+                  </span>
                 </div>
-                <div class="item-actions">
-                  @if (household.id !== activeHouseholdId()) {
-                    <button
-                      mat-button
-                      type="button"
-                      [disabled]="busy()"
-                      [attr.aria-label]="'Make ' + household.name + ' active'"
-                      (click)="selectHousehold.emit(household.id)"
-                    >
-                      Use
-                    </button>
-                  }
+              </div>
+              <div class="item-actions">
+                @if (household.id !== activeHouseholdId()) {
                   <button
-                    mat-stroked-button
+                    mat-button
                     type="button"
                     [disabled]="busy()"
-                    [attr.aria-label]="'Edit household ' + household.name"
-                    (click)="edit.emit(household)"
+                    [attr.aria-label]="'Make ' + household.name + ' active'"
+                    (click)="selectHousehold.emit(household.id)"
                   >
-                    Edit
+                    Use
                   </button>
-                </div>
-              </li>
-            }
-          </ul>
-        }
-      </mat-card-content>
-    </mat-card>
+                }
+                <button
+                  mat-stroked-button
+                  type="button"
+                  [disabled]="busy()"
+                  [attr.aria-label]="'Edit household ' + household.name"
+                  (click)="edit.emit(household)"
+                >
+                  Edit
+                </button>
+              </div>
+            </li>
+          }
+        </ul>
+      }
+    </section>
   `,
   styles: [ADMIN_LIST_STYLES],
 })

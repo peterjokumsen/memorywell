@@ -53,9 +53,9 @@ describe('InvitationsCardComponent', () => {
     expect(text).toContain('Invitations (1)');
     expect(text).toContain('Cousin');
     expect(text).toContain('Full Contributor');
-    expect(text).toContain('pending');
+    expect(text).toContain('Pending');
     expect(text).toContain('Cousin Bea');
-    expect(text).toContain('Expires 2027-01-01');
+    expect(text).toContain('Expires Jan 1, 2027');
     expect(
       fixture.nativeElement.querySelector('button[aria-label="Revoke invitation for Cousin"]'),
     ).not.toBeNull();
@@ -70,6 +70,7 @@ describe('InvitationsCardComponent', () => {
 
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('No expiry set');
+    expect(text).toContain('Claimed');
     expect(text).not.toContain('Revoke');
   });
 

@@ -114,7 +114,14 @@ describe('AdminComponent', () => {
     fixture.detectChanges();
   }
 
+  function selectTab(index: number): void {
+    const tabs = fixture.nativeElement.querySelectorAll('[role="tab"]') as NodeListOf<HTMLElement>;
+    tabs[index]?.click();
+    fixture.detectChanges();
+  }
+
   function cardStub<T>(type: Type<T>): T {
+    fixture.detectChanges();
     const debug = fixture.debugElement.query(By.directive(type));
     expect(debug, `${type.name} should render`).toBeTruthy();
     return debug.componentInstance as T;
@@ -238,21 +245,25 @@ describe('AdminComponent', () => {
 
     render();
 
+    selectTab(0);
     const householdsCard = cardStub(HouseholdsCardStubComponent);
     expect(householdsCard.households()).toEqual([household, household2]);
     expect(householdsCard.activeHouseholdId()).toBe('h1');
     expect(householdsCard.busy()).toBe(true);
 
+    selectTab(1);
     const chroniclesCard = cardStub(ChroniclesCardStubComponent);
     expect(chroniclesCard.chronicles()).toEqual([chronicle]);
     expect(chroniclesCard.activeHousehold()).toEqual(household);
     expect(chroniclesCard.busy()).toBe(true);
 
+    selectTab(2);
     const contributorsCard = cardStub(ContributorsCardStubComponent);
     expect(contributorsCard.contributors()).toEqual([contributor]);
     expect(contributorsCard.hasActiveHousehold()).toBe(true);
     expect(contributorsCard.busy()).toBe(true);
 
+    selectTab(3);
     const invitationsCard = cardStub(InvitationsCardStubComponent);
     expect(invitationsCard.invites()).toEqual([invite]);
     expect(invitationsCard.hasActiveHousehold()).toBe(true);
@@ -271,18 +282,22 @@ describe('AdminComponent', () => {
 
     render();
 
+    selectTab(0);
     const householdsCard = cardStub(HouseholdsCardStubComponent);
     householdsCard.selectHousehold.emit('h2');
     householdsCard.edit.emit(household);
 
+    selectTab(1);
     const chroniclesCard = cardStub(ChroniclesCardStubComponent);
     chroniclesCard.create.emit();
     chroniclesCard.edit.emit(chronicle);
 
+    selectTab(2);
     const contributorsCard = cardStub(ContributorsCardStubComponent);
     contributorsCard.create.emit();
     contributorsCard.edit.emit(contributor);
 
+    selectTab(3);
     const invitationsCard = cardStub(InvitationsCardStubComponent);
     invitationsCard.create.emit();
     invitationsCard.revoke.emit(invite);
