@@ -139,6 +139,7 @@ runs:
       if: ${{ !cancelled() && inputs.suite == 'web' && inputs.visual-comparison == 'true' }}
       env:
         BASELINE_LABEL: ${{ steps.screenshot-baseline.outputs.source }}
+      shell: bash
       run: |
         set -euo pipefail
         ./tools/shims/memwell visual-diff compare \
@@ -216,6 +217,7 @@ runs:
         VISUAL_APPLICABLE: ${{ inputs.visual-comparison }}
         VISUAL_SCOPE: ${{ inputs.visual-scope }}
         JOB_STATUS: ${{ job.status }}
+      shell: bash
       run: |
         set -euo pipefail
         mkdir -p "$CI_REPORT_DIR"
@@ -251,6 +253,7 @@ runs:
         PLAYWRIGHT_REPORT_URL: ${{ steps.upload-playwright-report.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-playwright-report.outputs.artifact-id) || '' }}
         PLAYWRIGHT_OUTPUT_URL: ${{ steps.upload-playwright-output.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-playwright-output.outputs.artifact-id) || '' }}
         JOB_STATUS: ${{ job.status }}
+      shell: bash
       run: |
         set -euo pipefail
         mkdir -p "$CI_REPORT_DIR"
@@ -284,6 +287,7 @@ runs:
         E2E_FAILED: ${{ steps.e2e-results.outputs.failed }}
         E2E_SKIPPED: ${{ steps.e2e-results.outputs.skipped }}
         E2E_URL: ${{ steps.e2e-results.outputs.url_html }}
+      shell: bash
       run: |
         set -euo pipefail
         label="Web E2E tests"
@@ -310,6 +314,7 @@ runs:
       env:
         REPORT_URL: ${{ steps.upload-visual-diff.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-visual-diff.outputs.artifact-id) || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
         GALLERY_URL: ${{ format('https://{0}.github.io/{1}/nightly/', github.repository_owner, github.event.repository.name) }}
+      shell: bash
       run: |
         set -euo pipefail
         if [[ -f dist/.playwright/visual-diff/results.json ]]; then
