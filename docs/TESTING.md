@@ -281,10 +281,18 @@ differences are informational only—they never fail the build.
 
 ### Screenshot report gallery
 
-`apps/ci-dashboard` is a standalone Angular app that renders a filterable
-screenshot gallery from `manifest.json`. It has no backend or Native Federation
-dependency, builds to `dist/apps/ci-dashboard/browser`, and uses relative
-asset URLs so it works under any GitHub Pages subpath.
+`apps/ci-dashboard` is the standalone Angular CI Dashboard app. It renders the
+versioned public `dashboard.json` report (overview, affected projects, Nx
+execution/cache, tests/coverage/Sonar/visual evidence) in a reusable shell
+navigation and embeds the existing filterable screenshot gallery from
+`manifest.json` without regressing its matrix/gallery/comparison behavior. It
+has no backend or Native Federation dependency, builds to
+`dist/apps/ci-dashboard/browser`, and uses relative asset URLs so it works
+under any GitHub Pages subpath. Synthetic report fixtures and contract/loader,
+component, navigation, provenance and accessibility tests live under
+`apps/ci-dashboard/src/app/dashboard/`; legacy manifest-only reports still
+default to the Screenshots section and expose explicit dashboard-unavailable
+states.
 
 The platform-agnostic manifest contract (validated by the Go adapter and by the
 app at load time) is:
@@ -325,8 +333,15 @@ app at load time) is:
 
 `memwell screenshot-report build` is the web adapter. It scans
 `dist/.playwright/screenshots`, reads `dist/.playwright/visual-diff/results.json`
-when present, copies the report app and image assets into the output directory,
-and writes the validated manifest without changing `web-lib-e2e` capture logic.
+when present, copies the CI dashboard app and image assets into the output
+directory, and writes the validated manifest without changing `web-lib-e2e`
+capture logic. `memwell screenshot-report assemble` accepts report directories
+containing `manifest.json`, the public allowlisted `dashboard.json`, or both,
+and validates bounded safe metadata before updating the Pages landing page.
+`ci report public-projection` projects the canonical trusted workflow report to
+`dashboard.json`; its allowlist, redaction, URL-host, size and traversal tests
+live in `tools/ci-cli/tests/test_public_report.py` and Go dashboard/assembler
+tests in `tools/memwell-cli/internal/screenshotreport/dashboard_test.go`.
 
 Gallery behavior:
 
@@ -466,29 +481,34 @@ CI publishes the report with GitHub Actions Pages (`actions/deploy-pages`):
   unavailable. Restored cache snapshots receive the current root assets on
   assemble without modifying retained older report directories, and the landing
   page never depends on a newly published nightly report directory.
-- Screenshot report Pages publishing is limited to same-repo PRs currently
-  targeting `main` (plus nightly `nightly-e2e.yml`); fork PRs and stacked
-  `feat/**`/`fix/**`/`chore/*` PRs skip Pages and keep the `web-screenshot-diff`
+- CI dashboard Pages publishing is limited to same-repo PRs currently
+  targeting `main` (plus nightly `nightly-e2e.yml`); fork PRs, cancelled runs
+  and stacked `feat/**`/`fix/**`/`chore/*` PRs skip Pages and keep their
   artifact-only behavior. PR reports deploy from
   `publish-pr-screenshot-report.yml` via `workflow_run` on `ci` with
   trigger-level `branches-ignore: [main]`; a lightweight read-only `precheck`
   job without Pages environment/concurrency verifies the current open PR/head,
-  non-expired `web-screenshots` artifact and downloaded PNGs before the
-  protected publisher job starts. The publisher re-downloads/revalidates the
-  artifacts and rechecks PR currentness before setup and again before
-  deploy/comment, so the `github-pages` environment stays restricted to `main`
-  and stale runs cannot overwrite newer gallery/provenance. Genuine
-  API/download/metadata errors produce explicit diagnostics and skip
-  publication; cancelled, fork and non-main-targeted runs do not publish.
-  GitHub still creates lightweight workflow-run/skipped entries for eligible
-  workflow_run completions without screenshots because artifact presence
-  cannot be evaluated before `workflow_run` triggers; these are expected and
-  documented in `docs/CI_BENCHMARKS.md`. Report publishing and visual
-  differences never fail the build.
-- The published screenshot report summary, consolidated CI dashboard and
-  structured links point to the gallery, and same-repo PRs get one sticky PR
-  comment (marker `<!-- memorywell-screenshot-report -->`) updated with the
-  gallery link and changed/new/removed/unchanged counts.
+  run/attempt ordering (rejecting superseded/newer runs), the canonical
+  non-expired `ci-report-workflow` artifact and optional screenshot PNGs before
+  the protected publisher job starts. Successful and failed eligible PRs
+  publish a dashboard-only report when no screenshots exist (or when optional
+  screenshots are invalid), while legacy screenshot-only runs remain
+  publishable; invalid/mismatched canonical reports fail closed. The publisher
+  re-downloads/revalidates artifacts and rechecks PR/run/attempt currentness
+  before setup and again before deploy/comment, so the `github-pages`
+  environment stays restricted to `main` and stale runs cannot overwrite newer
+  reports/provenance. Genuine API/download/metadata errors produce explicit
+  diagnostics and skip publication; report publishing and visual differences
+  never fail the build.
+- The assembler landing page lists safe PR title/number, candidate/run
+  attempt, conclusion/freshness and screenshot counts only when a manifest
+  exists; `dashboard.json` is publicly allowlisted/sanitized by
+  `ci report public-projection` and never includes raw logs, commands, paths,
+  secrets or arbitrary URLs. The published CI dashboard summary, consolidated
+  dashboard and structured links point to the Pages report, and same-repo PRs
+  get one sticky PR comment (marker `<!-- memorywell-screenshot-report -->`)
+  updated with the dashboard/run links, current gate/candidate/affected
+  context and optional screenshot counts.
 
 Generate and view a local report after capturing screenshots and running
 `visual-diff compare`:
@@ -507,7 +527,14 @@ python3 -m http.server 8080 --directory dist/screenshot-report/local
 Open `http://localhost:8080`. To simulate the assembled Pages site locally, run
 `memwell screenshot-report assemble --report dist/screenshot-report/local
 --output dist/screenshot-report/site --kind pr --pr 123` (or `--kind nightly`)
-and serve `dist/screenshot-report/site`.
+and serve `dist/screenshot-report/site`. To add the interactive CI dashboard
+data, project a trusted workflow report into the report directory first:
+
+```sh
+./tools/shims/ci report public-projection \
+  --report tools/ci-cli/tests/fixtures/reports/reference-51279026798.workflow.json \
+  --output dist/screenshot-report/local/dashboard.json
+```
 
 Live Azure integration checks, including `./tools/shims/memwell verify-seed`, require
 credentials/resources and are not run in CI.

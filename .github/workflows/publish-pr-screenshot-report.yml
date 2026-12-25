@@ -1,10 +1,11 @@
 name: publish-pr-screenshot-report
 
-# Publish same-repo PR screenshot reports from the default branch. The
+# Publish same-repo PR CI dashboard reports from the default branch. The
 # github-pages environment remains restricted to main, while the PR's
-# screenshot artifacts are downloaded from the completed ci run. Main head
-# branch runs are excluded at trigger level; non-main eligible runs are gated
-# by a lightweight read-only precheck before any Pages environment or setup.
+# structured report and optional screenshot artifacts are downloaded from the
+# completed ci run. Main head branch runs are excluded at trigger level;
+# non-main eligible runs are gated by a lightweight read-only precheck before
+# any Pages environment or setup.
 on:
   workflow_run:
     workflows: [ci]
@@ -28,12 +29,25 @@ defaults:
 
 jobs:
   precheck:
-    name: Check PR screenshot eligibility
+    name: Check PR dashboard eligibility
     if: >-
       ${{ github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion != 'cancelled' &&
       github.event.workflow_run.pull_requests[0].base.ref == 'main' }}
+    outputs:
+      eligible: ${{ steps.eligibility.outputs.eligible }}
+      reason: ${{ steps.eligibility.outputs.reason }}
+      pr_number: ${{ steps.eligibility.outputs.pr_number }}
+      gallery_url: ${{ steps.eligibility.outputs.gallery_url }}
+      head_sha: ${{ steps.eligibility.outputs.head_sha }}
+      run_id: ${{ steps.eligibility.outputs.run_id }}
+      run_url: ${{ steps.eligibility.outputs.run_url }}
+      diff_artifact: ${{ steps.eligibility.outputs.diff_artifact }}
+      screenshots: ${{ steps.eligibility.outputs.screenshots }}
+      report_available: ${{ steps.eligibility.outputs.report_available }}
+      report_status: ${{ steps.eligibility.outputs.report_status }}
+      pr_title: ${{ steps.eligibility.outputs.pr_title }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     continue-on-error: true
@@ -51,7 +65,7 @@ jobs:
           repository: peterjokumsen/memorywell
           persist-credentials: false
 
-      - name: Check PR eligibility and screenshot artifacts
+      - name: Check PR eligibility and report/screenshot artifacts
         id: eligibility
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,7 +83,7 @@ jobs:
           ./tools/shims/ci pr-screenshot-precheck --github-output "$GITHUB_OUTPUT"
 
   publish:
-    name: Publish PR screenshot report
+    name: Publish PR CI dashboard report
     needs: precheck
     if: ${{ needs.precheck.result == 'success' && needs.precheck.outputs.eligible == 'true' }}
     runs-on: ubuntu-24.04
@@ -116,9 +130,23 @@ jobs:
           ./tools/shims/ci pr-screenshot-recheck \
             --repository "$REPOSITORY" \
             --pr "$PR_NUMBER" \
-            --head-sha "$HEAD_SHA"
+            --head-sha "$HEAD_SHA" \
+            --run-id "${{ github.event.workflow_run.id }}" \
+            --run-attempt "${{ github.event.workflow_run.run_attempt }}"
+
+      - name: Download structured CI workflow report from CI run
+        if: ${{ needs.precheck.outputs.report_available == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-report-workflow
+          path: ci-reports/ci-report-workflow
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
 
       - name: Download web screenshot artifacts from CI run
+        if: ${{ needs.precheck.outputs.screenshots == 'valid' }}
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -129,7 +157,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Download web visual diff artifacts from CI run
-        if: ${{ needs.precheck.outputs.diff_artifact == 'valid' }}
+        if: ${{ needs.precheck.outputs.screenshots == 'valid' && needs.precheck.outputs.diff_artifact == 'valid' }}
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -146,8 +174,8 @@ jobs:
           if find dist/.playwright/screenshots -type f -name '*.png' -print -quit | grep -q .; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::No captured screenshots were downloaded; skipping toolchain setup and publication."
-            exit 1
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No captured screenshots were downloaded; continuing with dashboard-only publication."
           fi
 
       - name: Set up native screenshot report toolchain
@@ -156,6 +184,7 @@ jobs:
           node: 'true'
           install-node-deps: 'true'
           go: 'true'
+          python: 'true'
 
       - name: Restore Nx local cache
         uses: ./.github/actions/nx-cache-restore
@@ -176,12 +205,18 @@ jobs:
           ./tools/shims/ci pr-screenshot-recheck \
             --repository "$REPOSITORY" \
             --pr "$PR_NUMBER" \
-            --head-sha "$HEAD_SHA"
+            --head-sha "$HEAD_SHA" \
+            --run-id "${{ github.event.workflow_run.id }}" \
+            --run-attempt "${{ github.event.workflow_run.run_attempt }}"
 
-      - name: Publish screenshot report
+      - name: Publish CI dashboard report
         uses: ./.github/actions/publish-screenshot-report
         with:
           kind: pr
           pr-number: ${{ needs.precheck.outputs.pr_number }}
           gallery-url: ${{ needs.precheck.outputs.gallery_url }}
           run-url: ${{ github.event.workflow_run.html_url }}
+          dashboard-report: ${{ needs.precheck.outputs.report_available == 'true' && 'ci-reports/ci-report-workflow/ci-report.json' || '' }}
+          screenshots: ${{ needs.precheck.outputs.screenshots }}
+          pr-title: ${{ needs.precheck.outputs.pr_title }}
+          run-conclusion: ${{ github.event.workflow_run.conclusion }}

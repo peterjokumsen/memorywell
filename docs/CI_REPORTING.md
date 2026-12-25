@@ -408,8 +408,8 @@ overrides the authoritative `Required` gate:
   base (or explicit full-validation fallback), true/unknown/unavailable
   no-affected status, candidate plan status, explicit incremental/cumulative
   scope ranges/modes/reasons/targets/task counts/project counts/overlap and
-  Angular/.NET E2E applicability statuses, and measured elapsed time when
-  available (explicitly unavailable otherwise).
+  affected project names, Angular/.NET E2E applicability statuses, and measured
+  elapsed time when available (explicitly unavailable otherwise).
 - **Check matrix:** required checks, including expected not-applicable and
   no-op outcomes, with status, duration when collected, and direct job links;
   the authoritative gate decision remains the `Required` check result.
@@ -445,10 +445,76 @@ overrides the authoritative `Required` gate:
   are summarized with bounded counts/notes rather than dropping detail; the
   complete diagnostics are in JSON.
 
+## Public CI dashboard projection and GitHub Pages publication
+
+`./tools/shims/ci report public-projection --report <ci-report.json> --output
+<dashboard.json> [--pr-title <title>] [--run-conclusion <conclusion>]`
+projects a validated workflow report to the versioned public
+`ci-dashboard-report` contract (`schemaVersion: 1`) consumed by the
+`apps/ci-dashboard` Angular app. The projection is a strict allowlist:
+
+- Raw logs, shell commands, filesystem paths, source artifact names and
+  unbounded diagnostic text are never copied. Strings are sanitized/redacted,
+  bounded and rendered as text by Angular; only safe GitHub/Pages/Nx Cloud/
+  SonarCloud `http(s)` links are retained (userinfo and non-allowlisted hosts
+  are dropped).
+- Run/candidate/attempt/base/stack context, authoritative gate results and
+  check matrix (required vs informational, explicit unavailable/unknown
+  states), incremental/cumulative scope modes, bases, targets, task counts,
+  affected-project names/known/truncation/empty/full-fallback states, Nx
+  task/cache/timeline/critical-path/resource/worker/credit evidence (missing
+  or incompatible metadata stays unavailable, never fabricated zero), test and
+  coverage groups, exact Sonar analysis/gate outcome, visual baseline/capture/
+  comparison provenance with counts withheld unless a valid comparable
+  baseline exists, timings, diagnostics and links are projected.
+- Invalid source contracts, symlinks, oversized reports (>5 MB source / >2 MB
+  dashboard) and missing required fields fail closed. The static app validates
+  the public contract again at load time and shows explicit loading, error,
+  legacy/unavailable and dashboard-only states.
+- Synthetic fixtures cover green, failed, no-affected, no-screenshot and
+  partial/incompatible evidence. The app keeps the existing legacy
+  `manifest.json` screenshot report and `/nightly/`, `/pr/<n>/` URLs intact;
+  `dashboard.json` is optional and legacy manifest-only directories still
+  render the original screenshot experience.
+
+`publish-pr-screenshot-report.yml` remains the trusted default-branch
+`workflow_run` publisher (no `pull_request_target`, no new credentials or
+Pages permissions). Eligibility is still limited to current same-repo open PRs
+targeting `main`; fork PRs, cancelled runs, non-main targets and stacked
+`feat/**`/`fix/**`/`chore/*` PRs keep artifact-only behavior.
+
+- A lightweight read-only precheck validates current PR/head/run/attempt,
+  rejects superseded runs and newer attempts, validates the non-expired
+  `ci-report-workflow` artifact against the source contract and exact
+  repository/run/attempt/candidate/PR identity, and treats `web-screenshots`
+  and `web-screenshot-diff` as optional. Eligible successful **and failed**
+  main-targeted PR reports publish even when no screenshots exist; legacy
+  screenshot-only reports remain eligible when no workflow report artifact was
+  produced. Invalid/mismatched canonical reports fail closed; an invalid
+  optional screenshot artifact falls back safely to a dashboard-only report.
+- The publisher rechecks PR/run/attempt currentness before setup and again
+  before deploy/comment, serializes publication on `screenshot-report-pages`,
+  reuses the built static app snapshot cache, copies only the allowlisted
+  projection plus optional generated screenshot assets, and keeps nightly
+  publication (`/nightly/`), pruning and retention unchanged.
+- The assembled landing page lists the latest nightly and recent PR dashboards
+  with safe PR title/number, candidate/run attempt, conclusion/freshness and
+  explicit “screenshots not included” state instead of fabricated counts.
+  One sticky PR comment (`<!-- memorywell-screenshot-report -->`) links the
+  dashboard and run, records current gate/candidate/affected-project context
+  and includes screenshot counts only when a manifest exists. No success is
+  claimed for an unpublished or superseded candidate.
+- Troubleshooting: inspect the precheck job outputs (`eligible`, `reason`,
+  `screenshots`, `report_available`, `report_status`), the workflow report
+  artifact and `report public-projection` diagnostics; if Pages is unavailable
+  the native checks, logs and structured artifacts remain authoritative.
+
 ## Job summaries and annotations
 
-- The `Required` dashboard is the only CI-workflow writer to
-  `$GITHUB_STEP_SUMMARY`. Scope, coverage, E2E result, visual-diff, Sonar gate
+- The `Required` consolidated dashboard (titled `## CI Dashboard — **PASS/FAIL**`)
+  is the only CI-workflow writer to
+  `$GITHUB_STEP_SUMMARY`; it includes affected project names when plan evidence
+  is available. Scope, coverage, E2E result, visual-diff, Sonar gate
   and candidate steps keep structured JSON, native checks, logs
   and artifacts but do not write competing panels. Standalone workflows
   (`nightly-e2e`, `publish-pr-screenshot-report`, `teardown`, `release`) keep

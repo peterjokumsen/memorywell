@@ -5936,6 +5936,12 @@ def _write_text_output(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def _configure_public_projection(report_sub: Any) -> None:
+    from . import public_report
+
+    public_report.configure_parser(report_sub)
+
+
 def configure_parser(subparsers: Any) -> None:
     gate = subparsers.add_parser(
         "required-gate",
@@ -5995,3 +6001,5 @@ def configure_parser(subparsers: Any) -> None:
     summarize.add_argument("--output", default="")
     summarize.add_argument("--max-slowest", type=int, default=diagnostics.DEFAULT_MAX_SLOWEST)
     summarize.set_defaults(func=_cmd_summarize)
+
+    _configure_public_projection(report_sub)

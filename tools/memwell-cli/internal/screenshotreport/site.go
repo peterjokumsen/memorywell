@@ -44,9 +44,9 @@ func AssembleSite(opts AssembleOptions) error {
 	if err != nil {
 		return err
 	}
-	manifest, err := LoadManifest(filepath.Join(reportDir, ManifestFileName))
+	manifest, hasManifest, dashboard, err := loadAssembleReport(reportDir)
 	if err != nil {
-		return fmt.Errorf("invalid report manifest: %w", err)
+		return err
 	}
 	outputDir, err := filepath.Abs(opts.Output)
 	if err != nil {
@@ -67,7 +67,7 @@ func AssembleSite(opts AssembleOptions) error {
 	if err := replaceTargetReport(reportDir, targetDir); err != nil {
 		return err
 	}
-	if err := writeReportMeta(targetDir, reportMetaFor(opts, manifest)); err != nil {
+	if err := writeReportMeta(targetDir, reportMetaFor(opts, manifest, hasManifest, dashboard)); err != nil {
 		return err
 	}
 	maxPRs := opts.MaxPRs
@@ -104,6 +104,40 @@ func validateAssembleOptions(opts AssembleOptions) error {
 		return errors.New("pr report requires a positive PR number")
 	}
 	return nil
+}
+
+func loadAssembleReport(reportDir string) (Manifest, bool, *dashboardMeta, error) {
+	manifestPath := filepath.Join(reportDir, ManifestFileName)
+	manifest, hasManifest, err := loadOptionalManifest(manifestPath)
+	if err != nil {
+		return Manifest{}, false, nil, err
+	}
+	dashboard, hasDashboard, err := loadDashboardMeta(reportDir)
+	if err != nil {
+		return Manifest{}, false, nil, err
+	}
+	if !hasManifest && !hasDashboard {
+		return Manifest{}, false, nil, errors.New("invalid report manifest: report directory must contain manifest.json or dashboard.json")
+	}
+	return manifest, hasManifest, dashboard, nil
+}
+
+func loadOptionalManifest(path string) (Manifest, bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Manifest{}, false, nil
+	}
+	if err != nil {
+		return Manifest{}, false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return Manifest{}, false, errors.New("manifest.json must be a regular non-symlink file")
+	}
+	manifest, err := LoadManifest(path)
+	if err != nil {
+		return Manifest{}, false, fmt.Errorf("invalid report manifest: %w", err)
+	}
+	return manifest, true, nil
 }
 
 func prepareSiteOutput(outputDir, siteDir string) error {
@@ -152,19 +186,31 @@ func replaceTargetReport(reportDir, targetDir string) error {
 	return copyTree(reportDir, targetDir)
 }
 
-func reportMetaFor(opts AssembleOptions, manifest Manifest) ReportMeta {
+func reportMetaFor(opts AssembleOptions, manifest Manifest, hasManifest bool, dashboard *dashboardMeta) ReportMeta {
 	updatedAt := opts.UpdatedAt
 	if updatedAt.IsZero() {
 		updatedAt = time.Now().UTC()
 	}
 	meta := ReportMeta{
-		Kind:      opts.Kind,
-		UpdatedAt: updatedAt.UTC().Format(time.RFC3339),
-		RunURL:    opts.RunURL,
-		Summary:   manifest.Summary,
+		Kind:           opts.Kind,
+		UpdatedAt:      updatedAt.UTC().Format(time.RFC3339),
+		RunURL:         opts.RunURL,
+		HasScreenshots: hasManifest,
+		Summary:        manifest.Summary,
+		GeneratedAt:    manifest.GeneratedAt,
 	}
 	if opts.Kind == "pr" {
 		meta.PRNumber = opts.PRNumber
+	}
+	if dashboard != nil {
+		meta.Title = dashboard.Title
+		meta.CandidateSha = dashboard.CandidateSha
+		meta.Conclusion = dashboard.Conclusion
+		meta.Status = dashboard.Status
+		meta.RunAttempt = dashboard.RunAttempt
+		if dashboard.GeneratedAt != "" {
+			meta.GeneratedAt = dashboard.GeneratedAt
+		}
 	}
 	return meta
 }
@@ -244,7 +290,7 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>MemoryWell screenshot reports</title>
+    <title>MemoryWell CI Dashboard</title>
     <link rel="stylesheet" href="./` + reportThemeCSSFileName + `" />
     <script src="./` + reportThemeJSFileName + `"></script>
     <script>
@@ -341,7 +387,7 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
   </head>
   <body>
     <header>
-      <h1>MemoryWell screenshot reports</h1>
+      <h1>MemoryWell CI Dashboard</h1>
       <fieldset class="theme-picker" aria-labelledby="report-theme-label">
         <legend id="report-theme-label">Report theme</legend>
         <div class="theme-options">
@@ -354,7 +400,11 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
 `)
 	builder.WriteString("    <section>\n      <h2>Latest nightly report</h2>\n")
 	if hasNightly {
-		writeReportLink(&builder, "nightly/", "Nightly screenshot gallery", nightlyMeta)
+		label := "Nightly screenshot gallery"
+		if nightlyMeta.Title != "" {
+			label = "Nightly CI dashboard — " + nightlyMeta.Title
+		}
+		writeReportLink(&builder, "nightly/", label, nightlyMeta)
 	} else {
 		builder.WriteString("      <p class=\"empty\">No nightly report has been published yet.</p>\n")
 	}
@@ -366,8 +416,12 @@ func renderRootIndex(siteDir string, prs []prReport, maxPRs int) error {
 	} else {
 		builder.WriteString("      <ul>\n")
 		for _, report := range prs {
+			label := fmt.Sprintf("PR #%d screenshot gallery", report.number)
+			if report.meta.Title != "" {
+				label = fmt.Sprintf("PR #%d — %s", report.number, report.meta.Title)
+			}
 			builder.WriteString("        <li>")
-			writeReportLink(&builder, fmt.Sprintf("pr/%d/", report.number), fmt.Sprintf("PR #%d screenshot gallery", report.number), report.meta)
+			writeReportLink(&builder, fmt.Sprintf("pr/%d/", report.number), label, report.meta)
 			builder.WriteString("</li>\n")
 		}
 		builder.WriteString("      </ul>\n")
@@ -389,7 +443,27 @@ func writeReportLink(builder *strings.Builder, href, label string, meta ReportMe
 	if meta.UpdatedAt != "" {
 		fmt.Fprintf(builder, " <span class=\"meta\">updated %s</span>", html.EscapeString(meta.UpdatedAt))
 	}
-	if meta.Summary.Total > 0 || meta.UpdatedAt != "" {
+	if meta.GeneratedAt != "" {
+		fmt.Fprintf(builder, " <span class=\"meta\">· generated %s</span>", html.EscapeString(meta.GeneratedAt))
+	}
+	if meta.CandidateSha != "" {
+		sha := meta.CandidateSha
+		if len(sha) > 12 {
+			sha = sha[:12]
+		}
+		fmt.Fprintf(builder, " <span class=\"meta\">· candidate <code>%s</code></span>", html.EscapeString(sha))
+	}
+	if meta.RunAttempt > 0 {
+		fmt.Fprintf(builder, " <span class=\"meta\">· attempt %d</span>", meta.RunAttempt)
+	}
+	if meta.Conclusion != "" || meta.Status != "" {
+		conclusion := meta.Conclusion
+		if conclusion == "" {
+			conclusion = meta.Status
+		}
+		fmt.Fprintf(builder, " <span class=\"meta\">· result %s</span>", html.EscapeString(conclusion))
+	}
+	if meta.HasScreenshots {
 		fmt.Fprintf(
 			builder,
 			" <span class=\"meta\">· %d changed, %d new, %d removed, %d unchanged</span>",
@@ -398,6 +472,8 @@ func writeReportLink(builder *strings.Builder, href, label string, meta ReportMe
 			meta.Summary.Removed,
 			meta.Summary.Unchanged,
 		)
+	} else if meta.Title != "" || meta.Status != "" {
+		builder.WriteString(" <span class=\"meta\">· screenshots not included</span>")
 	}
 	if meta.RunURL != "" {
 		fmt.Fprintf(builder, " <span class=\"meta\">· <a href=\"%s\">run</a></span>", html.EscapeString(meta.RunURL))

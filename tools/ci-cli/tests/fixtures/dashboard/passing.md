@@ -1,4 +1,4 @@
-## CI workflow dashboard — **PASS**
+## CI Dashboard — **PASS**
 > Schema v1 · reporting complete · generated `2026-12-23T09:30:10Z` · consolidated report
 
 ### Run context
