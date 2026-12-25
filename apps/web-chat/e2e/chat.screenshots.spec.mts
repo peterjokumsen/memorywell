@@ -51,4 +51,25 @@ test.describe('chat screenshots', () => {
     await expect(page.locator('.mw-banner--error')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-chat', 'error');
   });
+
+  test('ready dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Prompter', { viaDashboard: true });
+    await expect(page.getByText('What is a small moment from this week')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-chat', 'ready-dark');
+  });
+
+  test('error dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/prompts/chat', { method: 'POST', status: 503 });
+    await openAppFromShell(page, 'Prompter', { viaDashboard: true });
+    await page.getByPlaceholder('Tell me about...').fill('We went to the zoo.');
+    await page.getByRole('button', { name: 'Send' }).click();
+    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-chat', 'error-dark');
+  });
 });

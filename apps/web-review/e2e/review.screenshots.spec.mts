@@ -103,4 +103,24 @@ test.describe('review screenshots', () => {
     await expect(page.locator('.mw-banner--error')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-review', 'error');
   });
+
+  test('all clear dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page, { flags: [] });
+    await openAppFromShell(page, 'Review');
+    await expect(page.getByText('All clear')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-review', 'all-clear-dark');
+  });
+
+  test('error dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/flags', { method: 'PATCH', status: 500 });
+    await openAppFromShell(page, 'Review');
+    await page.getByRole('button', { name: 'Approve memory flag from Grandma June' }).click();
+    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-review', 'error-dark');
+  });
 });

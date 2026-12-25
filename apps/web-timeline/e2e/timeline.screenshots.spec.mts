@@ -76,4 +76,23 @@ test.describe('timeline screenshots', () => {
     await expect(page.locator('.mw-error-state')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-timeline', 'error');
   });
+
+  test('varied memories dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page, { memories: SAMPLE_VARIED_MEMORIES });
+    await openAppFromShell(page, 'Timeline', { viaDashboard: true });
+    await expect(page.getByText('First numbers')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-timeline', 'varied-memories-dark');
+  });
+
+  test('error dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/memories', { status: 404 });
+    await openAppFromShell(page, 'Timeline', { viaDashboard: true });
+    await expect(page.locator('.mw-error-state')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-timeline', 'error-dark');
+  });
 });

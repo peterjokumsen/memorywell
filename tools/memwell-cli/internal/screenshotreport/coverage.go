@@ -16,6 +16,8 @@ type ExpectedScenario struct {
 const (
 	webShellApp      = "web-shell"
 	populatedDark    = "populated-dark"
+	errorDark        = "error-dark"
+	readyDark        = "ready-dark"
 	pixelSevenDevice = "pixel-7"
 )
 
@@ -24,63 +26,95 @@ var expectedDevices = []string{"desktop-chrome", "ipad-gen-7", pixelSevenDevice}
 var expectedAppStates = map[string][]string{
 	webShellApp: {
 		"guest-landing",
+		"guest-landing-dark",
 		"signed-in",
 		"signed-in-dashboard",
 		"signed-in-dashboard-dark",
 		"remote-unavailable",
+		"remote-unavailable-dark",
+		"chronicle-switcher-open",
+		"onboarding-setup",
+		"onboarding-setup-dark",
+		"onboarding-awaiting-invite",
+		"onboarding-session-error",
 	},
 	"web-dashboard": {
 		"populated",
 		populatedDark,
 		"onboarding",
+		"onboarding-dark",
 		"empty-chronicles",
+		"empty-chronicles-dark",
 		"empty-memories",
+		"empty-memories-dark",
 		"multi-chronicle",
 		"multi-chronicle-dark",
 		"long-content",
+		"long-content-dark",
+		"privacy-menu-open",
 		"error",
+		errorDark,
 		"activity-error",
+		"activity-error-dark",
 	},
 	"web-timeline": {
 		"populated",
 		populatedDark,
 		"empty",
 		"varied-memories",
+		"varied-memories-dark",
+		"filters-active",
 		"no-match",
 		"error",
+		errorDark,
 	},
 	"web-capture": {
 		"ready",
-		"ready-dark",
+		readyDark,
 		"saved",
+		"saved-dark",
 		"validation",
+		"validation-dark",
 		"error",
+		errorDark,
 	},
 	"web-chat": {
 		"ready",
+		readyDark,
 		"conversation",
 		"conversation-dark",
 		"error",
+		errorDark,
 	},
 	"web-review": {
 		"pending",
 		"pending-dark",
+		"duplicate-context",
+		"duplicate-context-dark",
 		"all-clear",
+		"all-clear-dark",
 		"error",
+		errorDark,
 	},
 	"web-admin": {
 		"populated",
 		populatedDark,
 		"empty-contributors",
+		"empty-contributors-dark",
 		"empty-households",
+		"empty-households-dark",
+		"invitations",
 		"error",
 	},
 	"web-admin-invite-claim": {
 		"ready",
-		"ready-dark",
+		readyDark,
 		"claimed",
+		"pending-confirmation",
 		"validation",
+		"validation-dark",
 		"error",
+		errorDark,
 	},
 }
 

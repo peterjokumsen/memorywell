@@ -107,4 +107,29 @@ test.describe('invite claim screenshots', () => {
     await expect(page.locator('.mw-banner--error')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-admin-invite-claim', 'error');
   });
+
+  test('validation dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page, UNASSIGNED_PRINCIPAL);
+    await mockBff(page);
+    await page.goto('/invite');
+    await page.getByRole('button', { name: 'Join Circle of Care' }).click();
+    await expect(
+      page.getByText('Please enter a valid invite code and display alias.'),
+    ).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-admin-invite-claim', 'validation-dark');
+  });
+
+  test('error dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page, UNASSIGNED_PRINCIPAL);
+    await mockBff(page);
+    await mockBffFailure(page, '/api/invites/claim', { method: 'POST', status: 409 });
+    await page.goto('/invite');
+    await page.locator('input[name="code"]').fill('FAMILY-123');
+    await page.locator('input[name="displayAlias"]').fill('Nana');
+    await page.getByRole('button', { name: 'Join Circle of Care' }).click();
+    await expect(page.locator('.mw-banner--error')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-admin-invite-claim', 'error-dark');
+  });
 });
