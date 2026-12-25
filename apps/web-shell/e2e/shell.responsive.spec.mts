@@ -2,6 +2,7 @@ import {
   FULL_CONTRIBUTOR_PRINCIPAL,
   OBSERVER_PRINCIPAL,
   SAMPLE_CHRONICLE,
+  SAMPLE_MEMORIES,
   mockBff,
   openAppFromShell,
   stubSession,
@@ -168,7 +169,9 @@ test.describe('responsive shell navigation', () => {
       await stubSession(page);
       await mockBff(page);
       await openAppFromShell(page, 'Dashboard');
-      await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+      ).toBeVisible();
 
       await expectNoHorizontalOverflow(page);
       await expectHeaderBeforeMain(page);
@@ -188,7 +191,9 @@ test.describe('responsive shell navigation', () => {
       await stubSession(page);
       await mockBff(page);
       await openAppFromShell(page, 'Dashboard');
-      await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+      ).toBeVisible();
 
       await expectNoHorizontalOverflow(page);
       await expectHeaderBeforeMain(page);
@@ -214,7 +219,9 @@ test.describe('responsive shell navigation', () => {
       await stubSession(page);
       await mockBff(page);
       await openAppFromShell(page, 'Dashboard');
-      await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+      ).toBeVisible();
 
       await expectNoHorizontalOverflow(page);
       await expectHeaderBeforeMain(page);
@@ -231,12 +238,153 @@ test.describe('responsive shell navigation', () => {
     });
   }
 
+  test('mobile primary destinations and More have equal width and touch targets at 320px', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
+
+    const navLinks = page
+      .getByRole('navigation', { name: 'Main navigation' })
+      .locator('.nav-item:not(.nav-item--secondary) .nav-link');
+    await expect(navLinks).toHaveCount(3);
+    const more = page.getByRole('button', { name: 'More navigation' });
+    await expect(more).toBeVisible();
+    const boxes = await navLinks.evaluateAll((links) =>
+      links.map((link) => link.getBoundingClientRect().toJSON() as BoxLike),
+    );
+    boxes.push((await more.boundingBox()) as BoxLike);
+    expect(boxes).toHaveLength(4);
+    for (const box of boxes) {
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expectBoxWithinViewport(box.x, 320);
+      expectBoxWithinViewport(box.x + box.width, 320);
+    }
+    const widths = boxes.map((box) => Math.round(box.width));
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(2);
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test('compact account/theme/sign-out controls fit at 320px with a long identity', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await stubSession(page, {
+      userId: 'e2e-long-identity',
+      userDetails: 'Alexandria Montgomery Family Archivist',
+      role: 'Owner',
+    });
+    await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
+
+    for (const selector of ['.theme-toggle', '.user-badge', '.sign-out-link']) {
+      const box = await boxFor(page, selector);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expectBoxWithinViewport(box.x, 320);
+      expectBoxWithinViewport(box.x + box.width, 320);
+    }
+    await expect(page.getByRole('link', { name: 'Sign out' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Switch to dark theme' })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test('authorized chronicle context switch updates the active child', async ({ page }) => {
+    await stubSession(page);
+    await mockBff(page, {
+      chronicles: [
+        SAMPLE_CHRONICLE,
+        {
+          ...SAMPLE_CHRONICLE,
+          id: 'chronicle-2',
+          name: 'Theo',
+          age: '1 year',
+          memoryCount: 1,
+          lastActivity: '2026-12-02',
+        },
+      ],
+    });
+    await openAppFromShell(page, 'Dashboard');
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
+    const switcher = page.locator('button.chronicle-switch');
+    await expect(switcher).toHaveAccessibleName(/Current chronicle: Mila/);
+    await switcher.click();
+    await page.getByRole('menuitem', { name: /Theo/ }).click();
+    await expect(page.locator('.chronicle-context')).toContainText('Theo');
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test('shows a review badge only for owners and avoids unauthorized flag queries', async ({
+    page,
+  }) => {
+    await stubSession(page);
+    const { requests } = await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    const reviewLink = page
+      .getByRole('navigation', { name: 'Main navigation' })
+      .getByRole('link', { name: /Review/ });
+    await expect(reviewLink.locator('.nav-count')).toHaveText('1');
+    expect(requests.some((request) => request.path === '/api/flags')).toBe(true);
+
+    await page.unroute('**/api/**');
+    await page.unroute('**/api/session');
+    await stubSession(page, OBSERVER_PRINCIPAL);
+    const observerMock = await mockBff(page);
+    await openAppFromShell(page, 'Dashboard');
+    await expect(page.locator('.nav-count')).toHaveCount(0);
+    expect(observerMock.requests.some((request) => request.path === '/api/flags')).toBe(false);
+  });
+
+  test('scrolled critical controls clear the fixed mobile navigation', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await stubSession(page);
+    const memories = Array.from({ length: 10 }, (_, index) => ({
+      ...SAMPLE_MEMORIES[0],
+      id: `memory-scroll-${index}`,
+      date: `2026-12-${String(20 - index).padStart(2, '0')}`,
+      text: `Synthetic scrollable memory ${index} with enough detail to wrap comfortably across narrow viewports.`,
+    }));
+    await mockBff(page, { memories });
+    await openAppFromShell(page, 'Dashboard');
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const navBox = await boxFor(page, '.shell-sidebar');
+    const lastAction = page
+      .locator('mw-memory-card')
+      .last()
+      .locator('.mw-memory-card__privacy, .mw-memory-card__privacy-menu');
+    await expect(lastAction).toBeVisible();
+    await lastAction.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const actionBox = await lastAction.boundingBox();
+    expect(actionBox).not.toBeNull();
+    expect((actionBox as BoxLike).y + (actionBox as BoxLike).height).toBeLessThanOrEqual(
+      navBox.y - 1,
+    );
+    await expectNoHorizontalOverflow(page);
+  });
+
   test('long page titles and actions wrap at 320px without clipping', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
 
     const title = page.locator('.mw-page-title');
     await title.evaluate((element) => {
@@ -273,7 +421,9 @@ test.describe('responsive shell navigation', () => {
       ],
     });
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
 
     await expectNoHorizontalOverflow(page);
     const chronicleBox = await boxFor(page, '.chronicle-name');

@@ -251,6 +251,52 @@ describe('App protected route revalidation', () => {
     expect(fixture.nativeElement.querySelector('[data-probe]')).not.toBeNull();
   });
 
+  it('updates chronicle context without remounting the mounted route', async () => {
+    await auth.loadSession(
+      sessionFetch(
+        createSessionResponse({
+          status: 'ready',
+          role: 'Owner',
+          userId: 'route-user-1',
+          householdId: 'h1',
+          contributorId: 'c1',
+        }),
+      ),
+    );
+    session.setChronicles([
+      {
+        id: 'c1',
+        name: 'Mila',
+        age: '3 years',
+        avatar: '',
+        memoryCount: 2,
+        lastActivity: 'today',
+      },
+      {
+        id: 'c2',
+        name: 'Theo',
+        age: '1 year',
+        avatar: '',
+        memoryCount: 1,
+        lastActivity: 'yesterday',
+      },
+    ]);
+    await router.navigateByUrl('/dashboard');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(pendingDataResolvers).toHaveLength(1);
+
+    session.selectChronicle('c2');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(pendingDataResolvers).toHaveLength(1);
+    expect(fixture.nativeElement.querySelector('.chronicle-context')?.textContent).toContain(
+      'Theo',
+    );
+  });
+
   it('keeps the locked-recipient path available and redirects it if the role changes', async () => {
     const mounted = await mountAs('Recipient', '/locked');
     expect(mounted).not.toBeNull();

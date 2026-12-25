@@ -12,6 +12,7 @@ import {
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
+import { MatMenuModule } from '@angular/material/menu';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { isRecipientRole } from '@memorywell/ts-lib-domain';
 import {
@@ -22,6 +23,7 @@ import {
 } from '@memorywell/web-lib-auth';
 import { filter, map, startWith } from 'rxjs';
 import { NAV_ICON_PATHS, navigationForRole, overflowNavItems } from './navigation';
+import { ReviewBadgeService } from './review-badge.service';
 import { SessionGateComponent } from './session-gate/session-gate.component';
 
 function initialsFor(name: string): string {
@@ -37,11 +39,21 @@ function initialsFor(name: string): string {
 const MOON_ICON = 'M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.4 5.4 0 0 1-8.9-7.64Z';
 const SUN_ICON =
   'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-5h0v3h0V2zm0 17h0v3h0v-3zM2 12h3v0H2zm17 0h3v0h-3zM4.93 4.93l2.12 2.12-2.12-2.12zm12.02 12.02 2.12 2.12-2.12-2.12zM4.93 19.07l2.12-2.12-2.12 2.12zm12.02-12.02 2.12-2.12-2.12 2.12z';
+const CHEVRON_ICON = 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z';
+const SIGN_OUT_ICON =
+  'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5-5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z';
 
 @Component({
   selector: 'mw-root',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatButtonModule, SessionGateComponent],
+  imports: [
+    RouterOutlet,
+    RouterLink,
+    RouterLinkActive,
+    MatButtonModule,
+    MatMenuModule,
+    SessionGateComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -51,9 +63,51 @@ const SUN_ICON =
         <a routerLink="/" class="brand" aria-label="MemoryWell home">MemoryWell</a>
 
         @if (showNavigation()) {
-          <div class="chronicle-context" [attr.title]="'Current chronicle: ' + chronicleName()">
+          <div
+            class="chronicle-context"
+            [attr.title]="'Current chronicle: ' + chronicleName()"
+            [attr.aria-label]="'Current chronicle: ' + chronicleName()"
+          >
             <span class="chronicle-label">Chronicle</span>
-            <span class="chronicle-name">{{ chronicleName() }}</span>
+            @if (chronicles().length > 1) {
+              <button
+                type="button"
+                class="chronicle-switch"
+                [matMenuTriggerFor]="chronicleMenu"
+                [attr.aria-label]="'Current chronicle: ' + chronicleName() + '. Switch chronicle'"
+              >
+                <span class="chronicle-name">{{ chronicleName() }}</span>
+                <svg
+                  class="chronicle-chevron"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path [attr.d]="chevronIcon" />
+                </svg>
+              </button>
+              <mat-menu #chronicleMenu="matMenu" xPosition="before" yPosition="below">
+                @for (chronicle of chronicles(); track chronicle.id) {
+                  <button
+                    mat-menu-item
+                    type="button"
+                    [class.is-selected]="chronicle.id === activeChronicleId()"
+                    [attr.aria-pressed]="chronicle.id === activeChronicleId()"
+                    (click)="selectChronicle(chronicle.id)"
+                  >
+                    <span>{{ chronicle.name }}</span>
+                    @if (chronicle.id === activeChronicleId()) {
+                      <span class="chronicle-menu-check" aria-hidden="true">✓</span>
+                    }
+                  </button>
+                }
+              </mat-menu>
+            } @else if (chronicles().length === 1) {
+              <span class="chronicle-name">{{ chronicleName() }}</span>
+            } @else {
+              <span class="chronicle-empty">No chronicle selected</span>
+              <a class="chronicle-link" routerLink="/dashboard">Choose</a>
+            }
           </div>
         } @else {
           <span class="header-spacer"></span>
@@ -81,7 +135,12 @@ const SUN_ICON =
               </span>
             </div>
             @if (auth.isAuthenticated()) {
-              <a mat-button class="sign-out-link" [href]="signOutHref">Sign out</a>
+              <a mat-button class="sign-out-link" aria-label="Sign out" [href]="signOutHref">
+                <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path [attr.d]="signOutIcon" />
+                </svg>
+                <span class="sign-out-label">Sign out</span>
+              </a>
             }
           } @else if (auth.signedOut()) {
             <a
@@ -98,7 +157,11 @@ const SUN_ICON =
 
       @if (showNavigation()) {
         <aside class="shell-sidebar" aria-label="Application navigation">
-          <nav class="shell-nav" aria-label="Main navigation">
+          <nav
+            class="shell-nav"
+            [class.shell-nav--with-overflow]="hasOverflow()"
+            aria-label="Main navigation"
+          >
             <ul class="nav-list">
               @for (item of navItems(); track item.path) {
                 <li class="nav-item" [class.nav-item--secondary]="!item.mobilePrimary">
@@ -113,6 +176,11 @@ const SUN_ICON =
                       <path [attr.d]="item.icon" />
                     </svg>
                     <span class="nav-label">{{ item.label }}</span>
+                    @if (reviewBadgeCount(item.path); as count) {
+                      <span class="nav-count" [attr.aria-label]="count + ' pending reviews'">{{
+                        count
+                      }}</span>
+                    }
                   </a>
                 </li>
               }
@@ -162,6 +230,13 @@ const SUN_ICON =
                               <path [attr.d]="item.icon" />
                             </svg>
                             <span class="nav-label">{{ item.label }}</span>
+                            @if (reviewBadgeCount(item.path); as count) {
+                              <span
+                                class="nav-count"
+                                [attr.aria-label]="count + ' pending reviews'"
+                                >{{ count }}</span
+                              >
+                            }
                           </a>
                         </li>
                       }
@@ -187,11 +262,16 @@ const SUN_ICON =
 export class App {
   readonly auth = inject(AuthService);
   readonly session = inject(SessionContextService);
+  private readonly reviewBadge = inject(ReviewBadgeService);
   private readonly router = inject(Router);
   private readonly overflowToggle = viewChild<ElementRef<HTMLButtonElement>>('overflowToggle');
 
   readonly overflowOpen = signal(false);
   readonly moreIcon = NAV_ICON_PATHS.more;
+  readonly chevronIcon = CHEVRON_ICON;
+  readonly signOutIcon = SIGN_OUT_ICON;
+  readonly chronicles = this.session.chronicles;
+  readonly activeChronicleId = this.session.activeChronicleId;
 
   readonly signOutHref = '/.auth/logout?post_logout_redirect_uri=/';
   readonly isLockedRecipient = computed(
@@ -219,7 +299,9 @@ export class App {
         return 'Guest';
     }
   });
-  readonly chronicleName = computed(() => this.session.activeChronicle()?.name ?? 'Not selected');
+  readonly chronicleName = computed(
+    () => this.session.activeChronicle()?.name ?? 'No chronicle selected',
+  );
   readonly userInitials = computed(() => initialsFor(this.auth.principal()?.userDetails ?? ''));
   readonly themeToggleLabel = computed(() =>
     this.session.theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme',
@@ -309,6 +391,16 @@ export class App {
       membership?.contributorId ?? '',
       membership?.role ?? '',
     ].join('|');
+  }
+
+  selectChronicle(chronicleId: string): void {
+    if (!this.chronicles().some((chronicle) => chronicle.id === chronicleId)) return;
+    this.session.selectChronicle(chronicleId);
+  }
+
+  reviewBadgeCount(path: string): number | null {
+    const count = this.reviewBadge.pendingCount();
+    return path === '/review' && count > 0 ? count : null;
   }
 
   toggleOverflow(): void {
