@@ -19,6 +19,27 @@ var webRemotes = []string{
 	"web-review", "web-admin", "web-admin-invite-claim",
 }
 
+const (
+	publishWebCommand        = "publish web"
+	webStepPrepare           = "prepare-web-target"
+	webStepDeployShell       = "deploy-web-shell"
+	webStepDeployRemotes     = "deploy-web-remotes"
+	webStorageAccessTimeout  = 300 * time.Second
+	webStorageAccessInterval = 15 * time.Second
+)
+
+type webPublishState struct {
+	opts           Options
+	start          time.Time
+	data           *config.Outputs
+	storageAccount string
+	remotesBaseURL string
+	appsToDeploy   string
+	rc             int
+	failedStep     string
+	completed      []string
+}
+
 func isDevProfile(cfg config.Config) bool {
 	return cfg.Profile().Name == config.EnvironmentDev
 }
@@ -30,94 +51,108 @@ func isProdProfile(cfg config.Config) bool {
 // PublishWeb deploys the web shell and remote micro-frontends.
 func PublishWeb(ctx context.Context, opts Options) int {
 	opts.setDefaults()
-	start := opts.Now()
 	opts.Log.InitCommandLog("publish-web")
+	state := &webPublishState{opts: opts, start: opts.Now()}
 	outputsPath, ok := resolveOutputsPath(opts)
 	if !ok {
-		if !opts.nested {
-			reportPublishFailure(opts, "publish web", 1, nil, "resolve-outputs", start)
-		}
-		return 1
+		return state.reportPreflightFailure()
 	}
 	data, err := loadOutputs(opts, outputsPath)
 	if err != nil {
 		opts.Log.Error("Could not load provisioning outputs: " + err.Error())
-		if !opts.nested {
-			reportPublishFailure(opts, "publish web", 1, nil, "resolve-outputs", start)
-		}
-		return 1
+		return state.reportPreflightFailure()
 	}
-	storageAccount, remotesBaseURL, appsToDeploy := webSettings(data)
-
-	rc := 0
-	failedStep := ""
-	completed := []string{}
+	state.data = data
+	state.storageAccount, state.remotesBaseURL, state.appsToDeploy = webSettings(data)
 	opts.Log.ProgressSteps(3, "Publishing web", func(p *log.Progress) {
-		nonDev := !isDevProfile(opts.Config)
-		if nonDev && storageAccount == "" {
-			opts.Log.Error("MFE storage account is required for non-dev publishing; provision foundation or set MFE_STORAGE_ACCOUNT.")
-			rc = 1
-			failedStep = "prepare-web-target"
-			p.Fail()
-			return
-		}
-		if storageAccount != "" {
-			ensureStorageAccess(ctx, opts, storageAccount)
-			if nonDev {
-				if !storageDataAccessOK(ctx, opts, storageAccount) {
-					opts.Log.Error("No Entra ID data access to storage account " + storageAccount + "; grant the scoped deployment identity Storage Blob Data Contributor (interactive grants are disabled outside dev).")
-					rc = 1
-					failedStep = "prepare-web-target"
-					p.Fail()
-					return
-				}
-			} else if !waitForStorageAccess(ctx, opts, storageAccount, 300*time.Second, 15*time.Second) {
-				opts.Log.Error("Storage data access unavailable for " + storageAccount + ".")
-				rc = 1
-				failedStep = "prepare-web-target"
-				p.Fail()
-				return
-			}
-		}
-		remotesBaseURL = resolveRemotesBaseURL(ctx, opts, storageAccount, remotesBaseURL)
-		if nonDev && remotesBaseURL == "" {
-			opts.Log.Error("Remote manifest base URL could not be resolved for " + opts.Config.Environment + " publishing.")
-			rc = 1
-			failedStep = "prepare-web-target"
-			p.Fail()
-			return
-		}
-		p.Advance()
-		completed = append(completed, "prepare-web-target")
-
-		if shouldDeploy(appsToDeploy, webShellApp) {
-			if rc = deployWebShell(ctx, opts, remotesBaseURL, data); rc != 0 {
-				failedStep = "deploy-web-shell"
-				p.Fail()
-				return
-			}
-			p.Advance()
-		} else {
-			p.Skip("not selected")
-		}
-		completed = append(completed, "deploy-web-shell")
-
-		if rc = deployRemotes(ctx, opts, appsToDeploy, storageAccount); rc != 0 {
-			failedStep = "deploy-web-remotes"
-			p.Fail()
-			return
-		}
-		p.Advance()
-		completed = append(completed, "deploy-web-remotes")
-		opts.Log.Success("Published web micro-frontends")
+		state.run(ctx, p)
 	})
-	if rc != 0 {
+	if state.rc != 0 {
 		if !opts.nested {
-			reportPublishFailure(opts, "publish web", rc, completed, failedStep, start)
+			reportPublishFailure(opts, publishWebCommand, state.rc, state.completed, state.failedStep, state.start)
 		}
-		return rc
+		return state.rc
 	}
 	return 0
+}
+
+func (s *webPublishState) reportPreflightFailure() int {
+	if !s.opts.nested {
+		reportPublishFailure(s.opts, publishWebCommand, 1, nil, "resolve-outputs", s.start)
+	}
+	return 1
+}
+
+func (s *webPublishState) run(ctx context.Context, p *log.Progress) {
+	if !s.prepare(ctx) {
+		s.failStep(p, webStepPrepare, 1)
+		return
+	}
+	p.Advance()
+	s.completed = append(s.completed, webStepPrepare)
+	if !s.publishShell(ctx, p) {
+		return
+	}
+	s.completed = append(s.completed, webStepDeployShell)
+	if rc := deployRemotes(ctx, s.opts, s.appsToDeploy, s.storageAccount); rc != 0 {
+		s.failStep(p, webStepDeployRemotes, rc)
+		return
+	}
+	p.Advance()
+	s.completed = append(s.completed, webStepDeployRemotes)
+	s.opts.Log.Success("Published web micro-frontends")
+}
+
+func (s *webPublishState) failStep(p *log.Progress, step string, rc int) {
+	s.rc = rc
+	s.failedStep = step
+	p.Fail()
+}
+
+func (s *webPublishState) prepare(ctx context.Context) bool {
+	nonDev := !isDevProfile(s.opts.Config)
+	if nonDev && s.storageAccount == "" {
+		s.opts.Log.Error("MFE storage account is required for non-dev publishing; provision foundation or set MFE_STORAGE_ACCOUNT.")
+		return false
+	}
+	if s.storageAccount != "" && !s.ensureStorageReady(ctx, nonDev) {
+		return false
+	}
+	s.remotesBaseURL = resolveRemotesBaseURL(ctx, s.opts, s.storageAccount, s.remotesBaseURL)
+	if nonDev && s.remotesBaseURL == "" {
+		s.opts.Log.Error("Remote manifest base URL could not be resolved for " + s.opts.Config.Environment + " publishing.")
+		return false
+	}
+	return true
+}
+
+func (s *webPublishState) ensureStorageReady(ctx context.Context, nonDev bool) bool {
+	ensureStorageAccess(ctx, s.opts, s.storageAccount)
+	if nonDev {
+		if storageDataAccessOK(ctx, s.opts, s.storageAccount) {
+			return true
+		}
+		s.opts.Log.Error("No Entra ID data access to storage account " + s.storageAccount + "; grant the scoped deployment identity Storage Blob Data Contributor (interactive grants are disabled outside dev).")
+		return false
+	}
+	if waitForStorageAccess(ctx, s.opts, s.storageAccount, webStorageAccessTimeout, webStorageAccessInterval) {
+		return true
+	}
+	s.opts.Log.Error("Storage data access unavailable for " + s.storageAccount + ".")
+	return false
+}
+
+func (s *webPublishState) publishShell(ctx context.Context, p *log.Progress) bool {
+	if !shouldDeploy(s.appsToDeploy, webShellApp) {
+		p.Skip("not selected")
+		return true
+	}
+	if rc := deployWebShell(ctx, s.opts, s.remotesBaseURL, s.data); rc != 0 {
+		s.failStep(p, webStepDeployShell, rc)
+		return false
+	}
+	p.Advance()
+	return true
 }
 
 // webSettings resolves the storage account, remotes base URL and app filter
