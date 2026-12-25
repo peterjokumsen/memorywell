@@ -9,16 +9,23 @@ import {
 import { expect, test } from '@playwright/test';
 
 test.describe('admin', () => {
-  test('owner sees management sections and creates a chronicle', async ({ page }) => {
+  test('owner sees management tabs and creates a chronicle', async ({ page }) => {
     await stubSession(page);
     const { requests } = await mockBff(page);
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
 
     await expect(page.getByRole('heading', { name: 'Circle & Administration' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Households/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Chronicles/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Contributors/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Invitations/ })).toBeVisible();
+
+    await page.getByRole('tab', { name: /Contributors/ }).click();
     await expect(page.getByText('Grandma June')).toBeVisible();
     await expect(page.getByText('June Hansen · Grandmother · Monthly')).toBeVisible();
     await expect(page.getByText('Uncle Sam')).toBeVisible();
 
+    await page.getByRole('tab', { name: /Chronicles/ }).click();
     await page.getByRole('button', { name: 'New chronicle' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Chronicle name').fill('Theo');
@@ -59,6 +66,7 @@ test.describe('admin', () => {
     await stubSession(page);
     const { requests } = await mockBff(page);
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await page.getByRole('tab', { name: /Contributors/ }).click();
 
     await page.getByRole('button', { name: 'Edit contributor Grandma June' }).click();
     const dialog = page.getByRole('dialog');
@@ -87,6 +95,7 @@ test.describe('admin', () => {
     await stubSession(page);
     const { requests } = await mockBff(page);
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await page.getByRole('tab', { name: /Contributors/ }).click();
 
     await page.getByRole('button', { name: 'Add contributor' }).click();
     const dialog = page.getByRole('dialog');
@@ -112,10 +121,11 @@ test.describe('admin', () => {
     });
   });
 
-  test('owner creates and revokes an invitation', async ({ page }) => {
+  test('owner creates and revokes an invitation after confirmation', async ({ page }) => {
     await stubSession(page);
     const { requests } = await mockBff(page);
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await page.getByRole('tab', { name: /Invitations/ }).click();
 
     await page.getByRole('button', { name: 'New invitation' }).click();
     const dialog = page.getByRole('dialog');
@@ -126,7 +136,7 @@ test.describe('admin', () => {
     await expect(page.getByText('Created invitation for Aunt.')).toBeVisible();
     const list = page.getByRole('list', { name: 'Invitations' });
     const item = list.locator('li').filter({ hasText: 'Aunt' });
-    await expect(item.getByText('pending')).toBeVisible();
+    await expect(item.getByText('Pending')).toBeVisible();
     const createRequest = requests.find(
       (request) => request.method === 'POST' && request.path === '/api/invites',
     );
@@ -139,9 +149,21 @@ test.describe('admin', () => {
     });
 
     await item.getByRole('button', { name: 'Revoke invitation for Aunt' }).click();
+    const confirm = page.getByRole('dialog');
+    await expect(confirm.getByRole('heading', { name: 'Revoke this invitation?' })).toBeVisible();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(item.getByText('Pending')).toBeVisible();
+    expect(
+      requests.some(
+        (request) => request.method === 'PATCH' && request.path === '/api/invites/invite-created',
+      ),
+    ).toBe(false);
+
+    await item.getByRole('button', { name: 'Revoke invitation for Aunt' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Revoke invitation' }).click();
 
     await expect(page.getByText('Revoked invitation for Aunt.')).toBeVisible();
-    await expect(item.getByText('revoked')).toBeVisible();
+    await expect(item.getByText('Revoked')).toBeVisible();
     const patchRequest = requests.find(
       (request) => request.method === 'PATCH' && request.path === '/api/invites/invite-created',
     );
@@ -152,6 +174,7 @@ test.describe('admin', () => {
     await stubSession(page);
     await mockBff(page, { contributors: [] });
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await page.getByRole('tab', { name: /Contributors/ }).click();
 
     await expect(
       page.getByText('Add a contributor to this household to start sharing memories.'),
@@ -164,7 +187,31 @@ test.describe('admin', () => {
     await mockBff(page);
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
     await expect(page.getByRole('heading', { name: 'Circle & Administration' })).toBeVisible();
-    await expectNoHorizontalPageOverflow(page);
+    for (const tab of [/Households/, /Chronicles/, /Contributors/, /Invitations/]) {
+      await page.getByRole('tab', { name: tab }).click();
+      await expectNoHorizontalPageOverflow(page);
+    }
+  });
+
+  test('keyboard users can move between administration tabs', async ({ page }) => {
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Admin', { viaDashboard: true });
+    await page.getByRole('tab', { name: /Households/ }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('tab', { name: /Chronicles/ })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('tab', { name: /Chronicles/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await page.keyboard.press('End');
+    await expect(page.getByRole('tab', { name: /Invitations/ })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('tab', { name: /Invitations/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 
   test('contributors API failure shows a friendly error without technical details', async ({

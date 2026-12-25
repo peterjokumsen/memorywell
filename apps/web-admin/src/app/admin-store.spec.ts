@@ -39,6 +39,7 @@ describe('AdminStore', () => {
     openChronicleDialog: ReturnType<typeof vi.fn>;
     openContributorDialog: ReturnType<typeof vi.fn>;
     openInviteDialog: ReturnType<typeof vi.fn>;
+    confirmRevokeInvitation: ReturnType<typeof vi.fn>;
   };
 
   const household = { id: 'h1', name: 'Home' } as Household;
@@ -90,6 +91,7 @@ describe('AdminStore', () => {
       openChronicleDialog: vi.fn().mockResolvedValue(null),
       openContributorDialog: vi.fn().mockResolvedValue(null),
       openInviteDialog: vi.fn().mockResolvedValue(null),
+      confirmRevokeInvitation: vi.fn().mockResolvedValue(true),
     };
     await TestBed.configureTestingModule({
       providers: [
@@ -389,6 +391,18 @@ describe('AdminStore', () => {
     await store.revokeInvitation({ ...invite, status: 'claimed' });
 
     expect(api.updateInviteStatus).not.toHaveBeenCalled();
+    expect(dialogs.confirmRevokeInvitation).not.toHaveBeenCalled();
+  });
+
+  it('does not revoke an invitation when confirmation is canceled', async () => {
+    session.setHouseholds([household]);
+    dialogs.confirmRevokeInvitation.mockResolvedValue(false);
+
+    await store.revokeInvitation(invite);
+
+    expect(dialogs.confirmRevokeInvitation).toHaveBeenCalledWith(invite);
+    expect(api.updateInviteStatus).not.toHaveBeenCalled();
+    expect(store.busy()).toBe(false);
   });
 
   it('uses a friendly fallback when creating a chronicle fails', async () => {

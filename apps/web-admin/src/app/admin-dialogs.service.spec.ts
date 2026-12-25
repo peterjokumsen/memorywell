@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
+import { AdminConfirmDialogComponent } from './admin-confirm.dialog';
 import { AdminDialogsService } from './admin-dialogs.service';
 import { ChronicleFormDialogComponent } from './chronicle-form.dialog';
 import { ContributorFormDialogComponent } from './contributor-form.dialog';
@@ -52,5 +53,30 @@ describe('AdminDialogsService', () => {
       autoFocus: 'first-tabbable',
       data: undefined,
     });
+  });
+
+  it('opens the revoke confirmation with the invitation context', async () => {
+    open.mockReturnValue({ afterClosed: () => of(true) });
+    const invite = {
+      id: 'i1',
+      householdId: 'h1',
+      role: 'Full Contributor',
+      canonicalRelation: 'Cousin',
+      status: 'pending',
+    } as const;
+
+    await expect(service.confirmRevokeInvitation(invite)).resolves.toBe(true);
+    expect(open).toHaveBeenCalledWith(
+      AdminConfirmDialogComponent,
+      expect.objectContaining({
+        autoFocus: 'first-tabbable',
+        data: expect.objectContaining({
+          title: 'Revoke this invitation?',
+          confirmLabel: 'Revoke invitation',
+        }),
+      }),
+    );
+    open.mockReturnValue({ afterClosed: () => of(null) });
+    await expect(service.confirmRevokeInvitation(invite)).resolves.toBe(false);
   });
 });

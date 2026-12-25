@@ -1,7 +1,8 @@
 import { Injectable, inject } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
-import type { Contributor, Household } from '@memorywell/ts-lib-domain';
+import type { Contributor, Household, Invite } from '@memorywell/ts-lib-domain';
 import { openDialog } from '@memorywell/web-lib-ui';
+import { AdminConfirmData, AdminConfirmDialogComponent } from './admin-confirm.dialog';
 import {
   ChronicleDialogData,
   ChronicleFormDialogComponent,
@@ -59,5 +60,18 @@ export class AdminDialogsService {
       this.dialog,
       InviteFormDialogComponent,
     );
+  }
+
+  async confirmRevokeInvitation(invite: Invite): Promise<boolean> {
+    const result = await openDialog<AdminConfirmDialogComponent, AdminConfirmData, boolean>(
+      this.dialog,
+      AdminConfirmDialogComponent,
+      {
+        title: 'Revoke this invitation?',
+        message: `Revoking the invitation for ${invite.canonicalRelation} prevents its code from being claimed. This cannot be undone.`,
+        confirmLabel: 'Revoke invitation',
+      },
+    );
+    return result === true;
   }
 }

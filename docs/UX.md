@@ -76,6 +76,16 @@ allow it; household/chronicle creation and review stay discoverable for Owners,
 and contributors get a contextual Prompter entry. Observers remain read-only
 and privacy filtering is unchanged.
 
+### Administration
+
+Administration is organized into responsive, keyboard-accessible tabs for
+Households, Chronicles, Contributors and Invitations, with the active household
+selector kept in the page header. Rows show contributor/household initials,
+readable relationship, role, cadence and invitation status labels with
+localized expiry dates. Create and edit actions remain available per section
+for Owners only. Revoking a pending invitation uses a distinct destructive
+action and confirmation dialog; canceling leaves the invitation untouched.
+
 ## Experience principles
 
 - Keep invitations and contribution flows approachable for non-technical
