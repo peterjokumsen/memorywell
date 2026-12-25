@@ -1790,6 +1790,9 @@ class WorkflowContractTests(unittest.TestCase):
             ROOT / ".github" / "actions" / "publish-screenshot-report" / "action.yml"
         ).read_text(encoding="utf-8")
         for expected in [
+            "outputs:\n      eligible: ${{ steps.eligibility.outputs.eligible }}",
+            "report_available: ${{ steps.eligibility.outputs.report_available }}",
+            "screenshots: ${{ steps.eligibility.outputs.screenshots }}",
             "name: ci-report-workflow",
             "needs.precheck.outputs.report_available == 'true'",
             "needs.precheck.outputs.screenshots == 'valid'",

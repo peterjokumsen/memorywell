@@ -35,6 +35,19 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion != 'cancelled' &&
       github.event.workflow_run.pull_requests[0].base.ref == 'main' }}
+    outputs:
+      eligible: ${{ steps.eligibility.outputs.eligible }}
+      reason: ${{ steps.eligibility.outputs.reason }}
+      pr_number: ${{ steps.eligibility.outputs.pr_number }}
+      gallery_url: ${{ steps.eligibility.outputs.gallery_url }}
+      head_sha: ${{ steps.eligibility.outputs.head_sha }}
+      run_id: ${{ steps.eligibility.outputs.run_id }}
+      run_url: ${{ steps.eligibility.outputs.run_url }}
+      diff_artifact: ${{ steps.eligibility.outputs.diff_artifact }}
+      screenshots: ${{ steps.eligibility.outputs.screenshots }}
+      report_available: ${{ steps.eligibility.outputs.report_available }}
+      report_status: ${{ steps.eligibility.outputs.report_status }}
+      pr_title: ${{ steps.eligibility.outputs.pr_title }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     continue-on-error: true
