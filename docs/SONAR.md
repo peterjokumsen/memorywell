@@ -46,6 +46,12 @@ The live-Azure Go adapters (`internal/seed/readers.go`,
 `sonar.coverage.exclusions`: they are thin wrappers around the Cosmos, Key Vault
 and PostgreSQL SDKs and cannot be exercised without deployed resources.
 
+Local Python complexity checks run in `ci-cli:lint` through pinned Ruff and
+complexipy limits; they are early-warning guards, not a replacement for Sonar
+S3776. See [`PYTHON_QUALITY.md`](PYTHON_QUALITY.md) for thresholds, tool
+comparison, caching and the explicitly unverified live Sonar profile/findings
+state.
+
 ## Pull request attribution on stack branches
 
 Same-repository pull requests pass explicit current-PR scanner parameters and

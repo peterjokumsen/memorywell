@@ -131,6 +131,10 @@ changed functions during implementation, not only after a Sonar failure.
   structured dictionaries when appropriate. Isolate subprocess, Azure,
   network and filesystem interactions from independently testable decision
   logic; preserve behavior, error/exit contracts and useful diagnostics.
+  Run `pnpm exec nx run ci-cli:setup-tools` once then
+  `pnpm exec nx run ci-cli:lint`; policy/thresholds live in
+  `tools/ci-cli/complexity.toml` and local/Sonar limits are documented in
+  [`docs/PYTHON_QUALITY.md`](docs/PYTHON_QUALITY.md).
 - Before opening or updating a PR, review added/changed functions against
   these budgets and run the owning project's configured Nx lint, complexity
   and test checks where available. Fix violations at the root cause and report
@@ -177,8 +181,12 @@ changed functions during implementation, not only after a Sonar failure.
 - **Go CLI (`tools/memwell-cli`):** `pnpm exec nx build memwell-cli`,
   `pnpm exec nx test memwell-cli`, `pnpm exec nx lint memwell-cli`,
   `pnpm exec nx run memwell-cli:test:coverage`
-- **CI CLI (`tools/ci-cli`):** `pnpm exec nx run ci-cli:test`,
+- **CI CLI (`tools/ci-cli`):** `pnpm exec nx run ci-cli:setup-tools` once per
+  checkout, then `pnpm exec nx run ci-cli:test`,
   `pnpm exec nx run ci-cli:test:coverage`, `pnpm exec nx run ci-cli:lint`;
+  lint runs AST syntax checks, pinned Ruff/complexipy complexity checks from
+  `tools/ci-cli/complexity.toml` and the TS evaluator `tsc` check (details and
+  Sonar limits in [`docs/PYTHON_QUALITY.md`](docs/PYTHON_QUALITY.md));
   workflow and PR validation helpers live here, not under `.github/scripts`;
   use the shims `./tools/shims/ci_resolve-scope`,
   `./tools/shims/ci verify-coverage`, `./tools/shims/ci_pr-watch --pr <n>`,

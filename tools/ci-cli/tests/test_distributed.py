@@ -69,7 +69,13 @@ class DistributedConfigTests(unittest.TestCase):
             "self-healing" if False else "benchmark-4",
             '"${GO_ROOT}/bin/go" version',
             'PATH=${GO_ROOT}/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}',
-            'test "$(pnpm --version)" = "${PNPM_VERSION}"',
+            "test \"$(pnpm --version)\" = \"${PNPM_VERSION}\"",
+            ".github/toolchains/ruff-version",
+            ".github/toolchains/complexipy-version",
+            "tools/ci-cli/requirements-dev.txt",
+            "--require-hashes",
+            '"$HOME/.local/bin/ruff" --version',
+            '"$HOME/.local/bin/complexipy" --version',
         ]:
             self.assertIn(expected, text)
         self.assertNotIn('${GO_ROOT}/go/bin/go', text)

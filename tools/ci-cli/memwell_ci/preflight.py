@@ -40,6 +40,7 @@ class PlanOutcome:
     has_dotnet_tasks: bool = False
     has_bicep_tasks: bool = False
     needs_python_coverage: bool = False
+    needs_python_lint: bool = False
     diagnostic: str = ""
 
 
@@ -121,6 +122,7 @@ class _TaskSummary:
     has_dotnet: bool = False
     has_bicep: bool = False
     needs_python_coverage: bool = False
+    needs_python_lint: bool = False
 
     def add(self, project: str, target_name: str, tags: set[str]) -> None:
         self.task_count += 1
@@ -131,6 +133,8 @@ class _TaskSummary:
         self.has_bicep = self.has_bicep or "platform:bicep" in tags
         if project == "ci-cli" and target_name == "test:coverage":
             self.needs_python_coverage = True
+        if project == "ci-cli" and target_name == "lint":
+            self.needs_python_lint = True
 
 
 def extract_graph(
@@ -208,6 +212,7 @@ def summarize_task_graph(
         has_dotnet_tasks=summary.has_dotnet,
         has_bicep_tasks=summary.has_bicep,
         needs_python_coverage=summary.needs_python_coverage,
+        needs_python_lint=summary.needs_python_lint,
     )
 
 
@@ -226,6 +231,7 @@ def _conservative_outcome(
         has_dotnet_tasks=True,
         has_bicep_tasks=True,
         needs_python_coverage=True,
+        needs_python_lint=True,
         diagnostic=sanitize_text(diagnostic, 500),
     )
 
@@ -302,6 +308,7 @@ def output_lines(outcome: PlanOutcome) -> list[str]:
         f"has_dotnet_tasks={'true' if outcome.has_dotnet_tasks else 'false'}",
         f"has_bicep_tasks={'true' if outcome.has_bicep_tasks else 'false'}",
         f"needs_python_coverage={'true' if outcome.needs_python_coverage else 'false'}",
+        f"needs_python_lint={'true' if outcome.needs_python_lint else 'false'}",
     ]
 
 

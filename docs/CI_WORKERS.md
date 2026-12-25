@@ -12,8 +12,10 @@ remain on GitHub Actions.
   `memorywell-polyglot`:
   - Nx base image `ubuntu24.04-node24.22-v3`, `docker_linux_amd64/medium`;
     its Node major is checked against `.github/toolchains/node-version` (24)
-  - pnpm, Python, coverage, Go, .NET and Bicep versions read from the same
-    checked-out `.github/toolchains/*` pin files used by native runners;
+  - pnpm, Python, coverage, Ruff/complexipy (hash-locked
+    `tools/ci-cli/requirements-dev.txt`), Go, .NET and Bicep versions read from
+    the same checked-out `.github/toolchains/*` pin files used by native
+    runners;
     `.NET 10`, Python 3.11, compatible Go 1.27.x (>=1.27.4), Bicep 0.48.1 verified against its
     checksum; worker toolchain identity stays aligned without forwarding a
     workspace-image variable

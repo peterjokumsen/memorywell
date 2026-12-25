@@ -51,9 +51,15 @@ launch-templates:
           ln -sf "/usr/bin/python${PYTHON_VERSION}" "$HOME/.local/bin/python"
           "python${PYTHON_VERSION}" -m ensurepip --upgrade >/dev/null 2>&1 || true
           COVERAGE_VERSION="$(tr -d '[:space:]' < .github/toolchains/coverage-version)"
+          RUFF_VERSION="$(tr -d '[:space:]' < .github/toolchains/ruff-version)"
+          COMPLEXIPY_VERSION="$(tr -d '[:space:]' < .github/toolchains/complexipy-version)"
           "python${PYTHON_VERSION}" -m pip install --user --break-system-packages \
             --disable-pip-version-check --no-warn-script-location \
             --only-binary=:all: "coverage==${COVERAGE_VERSION}"
+          "python${PYTHON_VERSION}" -m pip install --user --break-system-packages \
+            --disable-pip-version-check --no-warn-script-location \
+            --require-hashes --no-deps --only-binary=:all: \
+            -r tools/ci-cli/requirements-dev.txt
 
           # Exact Go toolchain version from the checked-out toolchain file.
           GO_ROOT="$HOME/.local/go${GO_VERSION}"
@@ -96,6 +102,8 @@ launch-templates:
           "$HOME/.dotnet/dotnet" --version | grep -Eq '^10\.'
           "python${PYTHON_VERSION}" --version | grep -Fq "Python ${PYTHON_VERSION}"
           "python${PYTHON_VERSION}" -m coverage --version >/dev/null
+          "$HOME/.local/bin/ruff" --version | grep -Fq "${RUFF_VERSION}"
+          "$HOME/.local/bin/complexipy" --version | grep -Fq "${COMPLEXIPY_VERSION}"
           "$HOME/.local/bin/bicep" --version | grep -Fq "${BICEP_VERSION}"
 
       - name: Install node modules

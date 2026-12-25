@@ -97,11 +97,25 @@ class TaskGraphSummaryTests(unittest.TestCase):
         self.assertTrue(outcome.has_dotnet_tasks)
         self.assertFalse(outcome.has_bicep_tasks)
         self.assertTrue(outcome.needs_python_coverage)
+        self.assertFalse(outcome.needs_python_lint)
         lines = dict(line.split("=", 1) for line in preflight.output_lines(outcome))
         self.assertEqual(lines["has_tasks"], "true")
         self.assertEqual(lines["has_dotnet_tasks"], "true")
         self.assertEqual(lines["has_bicep_tasks"], "false")
         self.assertEqual(lines["needs_python_coverage"], "true")
+        self.assertEqual(lines["needs_python_lint"], "false")
+
+    def test_python_lint_task_sets_conditional_lint_need(self):
+        payload = graph_payload(
+            {"ci-cli:lint": task("ci-cli", "lint")},
+            {"ci-cli": node("platform:tools")},
+        )
+        outcome = preflight.summarize_task_graph(payload, mode="affected")
+        self.assertTrue(outcome.needs_python_lint)
+        self.assertFalse(outcome.needs_python_coverage)
+        lines = dict(line.split("=", 1) for line in preflight.output_lines(outcome))
+        self.assertEqual(lines["needs_python_lint"], "true")
+        self.assertEqual(lines["needs_python_coverage"], "false")
 
     def test_bicep_tasks_are_detected_for_conditional_setup(self):
         payload = graph_payload(
@@ -147,6 +161,7 @@ class TaskGraphSummaryTests(unittest.TestCase):
             self.assertTrue(outcome.has_dotnet_tasks)
             self.assertTrue(outcome.has_bicep_tasks)
             self.assertTrue(outcome.needs_python_coverage)
+            self.assertTrue(outcome.needs_python_lint)
             self.assertIn(outcome.reason, {"invalid-graph"})
 
     def test_plan_reports_plan_failure_graph_error_and_conservative_runner_failure(self):

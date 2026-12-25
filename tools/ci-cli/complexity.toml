@@ -1,0 +1,15 @@
+# Python complexity policy for ci-cli. SonarCloud S3776 remains authoritative.
+[scope]
+paths = ["tools/ci-cli/memwell_ci", "tools/ci-cli/tests"]
+
+[advisory]
+# Preferred budgets from AGENTS.md; emitted as warnings without failing lint.
+cognitive = 8
+statements = 30
+
+[blocking]
+# Calibrated blocking limits; tested against the ci-cli baseline on 2026-12-25.
+cognitive = 15
+cyclomatic = 10
+branches = 10
+statements = 40

@@ -269,6 +269,7 @@ def _validation_section(outcome: preflight.PlanOutcome, mode: str) -> dict[str, 
         "hasDotnetTasks": outcome.has_dotnet_tasks,
         "hasBicepTasks": outcome.has_bicep_tasks,
         "needsPythonCoverage": outcome.needs_python_coverage,
+        "needsPythonLint": outcome.needs_python_lint,
         "diagnostic": sanitize_text(outcome.diagnostic, MAX_OUTPUT_CHARS),
     }
 
@@ -342,6 +343,7 @@ def _conservative_validation_section(diagnostic: str) -> dict[str, Any]:
         "hasDotnetTasks": True,
         "hasBicepTasks": True,
         "needsPythonCoverage": True,
+        "needsPythonLint": True,
         "diagnostic": sanitize_text(diagnostic, MAX_OUTPUT_CHARS),
     }
 
@@ -1291,6 +1293,7 @@ def _scope_output_values(
         f"{prefix}_has_dotnet_tasks": _bool(validation["hasDotnetTasks"]),
         f"{prefix}_has_bicep_tasks": _bool(validation["hasBicepTasks"]),
         f"{prefix}_needs_python_coverage": _bool(validation["needsPythonCoverage"]),
+        f"{prefix}_needs_python_lint": _bool(validation["needsPythonLint"]),
     }
 
 
@@ -1351,6 +1354,10 @@ def job_output_lines(
             "needs_python_coverage": _bool(
                 inc_validation["needsPythonCoverage"]
                 or cum_validation["needsPythonCoverage"]
+            ),
+            "needs_python_lint": _bool(
+                inc_validation["needsPythonLint"]
+                or cum_validation["needsPythonLint"]
             ),
         }
     )

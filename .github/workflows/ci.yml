@@ -119,6 +119,7 @@ jobs:
       incremental_has_dotnet_tasks: ${{ steps.plan.outputs.incremental_has_dotnet_tasks }}
       incremental_has_bicep_tasks: ${{ steps.plan.outputs.incremental_has_bicep_tasks }}
       incremental_needs_python_coverage: ${{ steps.plan.outputs.incremental_needs_python_coverage }}
+      incremental_needs_python_lint: ${{ steps.plan.outputs.incremental_needs_python_lint }}
       cumulative_base: ${{ steps.plan.outputs.cumulative_base }}
       cumulative_mode: ${{ steps.plan.outputs.cumulative_mode }}
       cumulative_reason: ${{ steps.plan.outputs.cumulative_reason }}
@@ -136,9 +137,11 @@ jobs:
       cumulative_has_dotnet_tasks: ${{ steps.plan.outputs.cumulative_has_dotnet_tasks }}
       cumulative_has_bicep_tasks: ${{ steps.plan.outputs.cumulative_has_bicep_tasks }}
       cumulative_needs_python_coverage: ${{ steps.plan.outputs.cumulative_needs_python_coverage }}
+      cumulative_needs_python_lint: ${{ steps.plan.outputs.cumulative_needs_python_lint }}
       has_dotnet_tasks: ${{ steps.plan.outputs.has_dotnet_tasks }}
       has_bicep_tasks: ${{ steps.plan.outputs.has_bicep_tasks }}
       needs_python_coverage: ${{ steps.plan.outputs.needs_python_coverage }}
+      needs_python_lint: ${{ steps.plan.outputs.needs_python_lint }}
       has_web_e2e: ${{ steps.plan.outputs.has_web_e2e }}
       web_e2e_status: ${{ steps.plan.outputs.web_e2e_status }}
       web_e2e_reason: ${{ steps.plan.outputs.web_e2e_reason }}
@@ -299,6 +302,7 @@ jobs:
           go: 'true'
           python: 'true'
           install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}
+          install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' }}
           install-pre-commit: 'true'
           bicep: ${{ needs.preflight.outputs.has_bicep_tasks != 'false' }}
 

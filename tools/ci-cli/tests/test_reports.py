@@ -82,6 +82,80 @@ def validation_env(**overrides: str) -> dict[str, str]:
     return env
 
 
+def _pick_list(explicit: list[str] | None, fallback: list[str]) -> list[str]:
+    return list(fallback if explicit is None else explicit)
+
+
+def _pick_known(explicit_known: bool, explicit_projects: list[str] | None, fallback: bool) -> bool:
+    return explicit_known if explicit_projects is not None else fallback
+
+
+def _or_default(explicit: dict | None, default: dict) -> dict:
+    return explicit if explicit else default
+
+
+def _default_e2e_entry(
+    *, applicable: bool, status: str, reason: str, task_count: int
+) -> dict:
+    return {
+        "applicable": applicable,
+        "status": status,
+        "reason": reason,
+        "conservative": False,
+        "taskCount": task_count,
+    }
+
+
+def _default_validation(
+    *,
+    status: str,
+    projects: list[str],
+    targets: list[str],
+    task_count: int,
+    has_dotnet: bool,
+    needs_coverage: bool,
+) -> dict:
+    return {
+        "status": status,
+        "reason": "planned",
+        "conservative": status == "conservative",
+        "hasTasks": status not in {"empty", "conservative"},
+        "taskCount": 0 if status in {"empty", "conservative"} else task_count,
+        "projects": projects,
+        "platforms": [],
+        "targets": targets,
+        "hasDotnetTasks": has_dotnet,
+        "hasBicepTasks": False,
+        "needsPythonCoverage": needs_coverage,
+        "needsPythonLint": False,
+        "diagnostic": "",
+    }
+
+
+def _comparison_payload(
+    inc_projects: list[str], cum_projects: list[str], known: bool
+) -> dict:
+    inc = set(inc_projects)
+    cum = set(cum_projects)
+    if not known:
+        return {
+            "available": False,
+            "overlapProjectCount": None,
+            "cumulativeOnlyProjectCount": None,
+            "incrementalOnlyProjectCount": None,
+            "cumulativeOnlyProjects": [],
+            "incrementalOnlyProjects": [],
+        }
+    return {
+        "available": True,
+        "overlapProjectCount": len(inc & cum),
+        "cumulativeOnlyProjectCount": len(cum - inc),
+        "incrementalOnlyProjectCount": len(inc - cum),
+        "cumulativeOnlyProjects": sorted(cum - inc),
+        "incrementalOnlyProjects": sorted(inc - cum),
+    }
+
+
 def dual_plan_payload(
     *,
     planStatus: str = "planned",
@@ -106,53 +180,51 @@ def dual_plan_payload(
     eventName: str = "pull_request",
     eventRef: str = "refs/pull/392/merge",
 ) -> dict:
-    default_projects = list(affectedProjects if affectedProjects is not None else ["web-dashboard"])
-    inc_projects = list(incrementalProjects if incrementalProjects is not None else default_projects)
-    cum_projects = list(cumulativeProjects if cumulativeProjects is not None else default_projects)
-    inc_known = incrementalKnown if incrementalProjects is not None else affectedProjectsKnown
-    cum_known = cumulativeKnown if cumulativeProjects is not None else affectedProjectsKnown
-    web_entry = web or {
-        "applicable": False,
-        "status": "not-applicable-no-tasks",
-        "reason": "no-tasks",
-        "conservative": False,
-        "taskCount": 0,
-    }
-    bff_entry = bff or {
-        "applicable": True,
-        "status": "applicable",
-        "reason": "planned",
-        "conservative": False,
-        "taskCount": 2,
-    }
-    inc_validation = incrementalValidation or {
-        "status": incrementalStatus,
-        "reason": "planned",
-        "conservative": incrementalStatus == "conservative",
-        "hasTasks": incrementalStatus not in {"empty", "conservative"},
-        "taskCount": 0 if incrementalStatus in {"empty", "conservative"} else 3,
-        "projects": inc_projects,
-        "platforms": [],
-        "targets": ["lint", "build", "format:check"],
-        "hasDotnetTasks": False,
-        "hasBicepTasks": False,
-        "needsPythonCoverage": False,
-        "diagnostic": "",
-    }
-    cum_validation = cumulativeValidation or {
-        "status": cumulativeStatus,
-        "reason": "planned",
-        "conservative": cumulativeStatus == "conservative",
-        "hasTasks": cumulativeStatus not in {"empty", "conservative"},
-        "taskCount": 0 if cumulativeStatus in {"empty", "conservative"} else 2,
-        "projects": cum_projects,
-        "platforms": [],
-        "targets": ["test:coverage"],
-        "hasDotnetTasks": True,
-        "hasBicepTasks": False,
-        "needsPythonCoverage": True,
-        "diagnostic": "",
-    }
+    default_projects = _pick_list(affectedProjects, ["web-dashboard"])
+    inc_projects = _pick_list(incrementalProjects, default_projects)
+    cum_projects = _pick_list(cumulativeProjects, default_projects)
+    inc_known = _pick_known(incrementalKnown, incrementalProjects, affectedProjectsKnown)
+    cum_known = _pick_known(cumulativeKnown, cumulativeProjects, affectedProjectsKnown)
+    web_entry = _or_default(
+        web,
+        _default_e2e_entry(
+            applicable=False,
+            status="not-applicable-no-tasks",
+            reason="no-tasks",
+            task_count=0,
+        ),
+    )
+    bff_entry = _or_default(
+        bff,
+        _default_e2e_entry(
+            applicable=True,
+            status="applicable",
+            reason="planned",
+            task_count=2,
+        ),
+    )
+    inc_validation = _or_default(
+        incrementalValidation,
+        _default_validation(
+            status=incrementalStatus,
+            projects=inc_projects,
+            targets=["lint", "build", "format:check"],
+            task_count=3,
+            has_dotnet=False,
+            needs_coverage=False,
+        ),
+    )
+    cum_validation = _or_default(
+        cumulativeValidation,
+        _default_validation(
+            status=cumulativeStatus,
+            projects=cum_projects,
+            targets=["test:coverage"],
+            task_count=2,
+            has_dotnet=True,
+            needs_coverage=True,
+        ),
+    )
     incremental_targets = inc_validation.get("targets", [])
     cumulative_targets = cum_validation.get("targets", [])
     return {
@@ -193,14 +265,9 @@ def dual_plan_payload(
             "validation": cum_validation,
             "hasDotnetTasks": bool(cum_validation.get("hasDotnetTasks")),
         },
-        "comparison": {
-            "available": bool(inc_known and cum_known),
-            "overlapProjectCount": len(set(inc_projects) & set(cum_projects)) if inc_known and cum_known else None,
-            "cumulativeOnlyProjectCount": len(set(cum_projects) - set(inc_projects)) if inc_known and cum_known else None,
-            "incrementalOnlyProjectCount": len(set(inc_projects) - set(cum_projects)) if inc_known and cum_known else None,
-            "cumulativeOnlyProjects": sorted(set(cum_projects) - set(inc_projects)) if inc_known and cum_known else [],
-            "incrementalOnlyProjects": sorted(set(inc_projects) - set(cum_projects)) if inc_known and cum_known else [],
-        },
+        "comparison": _comparison_payload(
+            inc_projects, cum_projects, inc_known and cum_known
+        ),
     }
 
 
@@ -256,155 +323,149 @@ class UnifiedValidationEnvironmentTests(unittest.TestCase):
 
 
 class ProducerBuilderTests(unittest.TestCase):
+    def _write_validate_report_fixture(self, report_dir: Path) -> None:
+        report_dir.mkdir()
+        write_json(
+            report_dir / "nx-run.json",
+            {
+                "run": {
+                    "command": "nx affected -t lint build format:check test:coverage",
+                    "startTime": "2026-01-01T00:00:00Z",
+                    "endTime": "2026-01-01T00:00:05Z",
+                },
+                "tasks": [
+                    {
+                        "taskId": "web:build",
+                        "target": "build",
+                        "projectName": "web",
+                        "hash": "a",
+                        "startTime": "2026-01-01T00:00:01Z",
+                        "endTime": "2026-01-01T00:00:02Z",
+                        "cacheStatus": "remote-cache-hit",
+                        "status": 0,
+                    },
+                    {
+                        "taskId": "web:lint",
+                        "target": "lint",
+                        "projectName": "web",
+                        "hash": "b",
+                        "startTime": "2026-01-01T00:00:02Z",
+                        "endTime": "2026-01-01T00:00:03Z",
+                        "cacheStatus": "cache-miss",
+                        "status": 0,
+                    },
+                ],
+            },
+        )
+        write_json(
+            report_dir / "nx-profile.json",
+            [
+                {
+                    "name": "web:build",
+                    "ph": "X",
+                    "dur": 1_000_000,
+                    "args": {
+                        "target": {"project": "web", "target": "build"},
+                        "status": "remote-cache",
+                    },
+                }
+            ],
+        )
+        (report_dir / "nx-output.log").write_text(
+            "Error: token=ghp_supersecrettokenvalue1234567890\nSuccessfully ran targets\n"
+        )
+        (report_dir / "nx-exit-code.txt").write_text("0\n")
+        (report_dir / "coverage-verify.log").write_text(
+            "web: verified 2 coverage report(s)\n"
+        )
+        write_json(
+            report_dir / "coverage-web.json",
+            {
+                "schemaVersion": 1,
+                "label": "Web",
+                "reports": [{"name": "web", "linesCovered": 8, "linesTotal": 10}],
+                "totals": {
+                    "linesCovered": 8,
+                    "linesTotal": 10,
+                    "linePercent": 80.0,
+                },
+            },
+        )
+        (report_dir / "go-coverage-percent.txt").write_text("84.2\n")
+        metrics = report_dir / "nx-metrics"
+        metrics.mkdir()
+        (metrics / "run-metrics-uuid").write_text(
+            json.dumps(
+                {
+                    "timestamp": 1760000000000,
+                    "processes": [{"pid": 1, "cpu": 100, "memory": 104857600}],
+                    "metadata": {
+                        "groups": {
+                            "web:build": {
+                                "groupType": "Task",
+                                "displayName": "web:build",
+                                "id": "web:build",
+                            }
+                        },
+                        "processes": {"1": {"groupId": "web:build"}},
+                    },
+                }
+            )
+            + "\n"
+        )
+
+    def _validate_env(self) -> dict[str, str]:
+        return {**validation_env(), "NX_CLOUD_ACCESS_TOKEN": "read-token-not-reported"}
+
+    def _assert_validate_evidence(self, report: dict) -> None:
+        self.assertEqual(reports.validate_producer_report(report), [])
+        self.assertEqual(report["status"], "success")
+        self.assertEqual(report["scope"]["mode"], "affected")
+        nx = report["evidence"]["nx"]
+        self.assertEqual(nx["executionMode"], "local")
+        self.assertEqual(nx["cloud"]["state"], "enabled")
+        self.assertEqual(nx["aggregate"]["total"], 2)
+        self.assertEqual(nx["aggregate"]["remoteCacheHits"], 1)
+        self.assertEqual(nx["aggregate"]["cacheHitRatePercent"], 50.0)
+        self.assertEqual(nx["resourceUsage"]["status"], "available")
+        self.assertEqual(nx["resourceUsage"]["mode"], "non-distributed")
+        self.assertEqual(nx["resourceUsage"]["peakMemoryMiB"], 100.0)
+        self.assertIsNone(nx["resourceUsage"]["credits"]["measured"])
+        self.assertEqual(nx["resourceUsage"]["credits"]["estimate"]["credits"], 510)
+        self.assertEqual(nx["resourceUsage"]["credits"]["estimate"]["kind"], "estimate")
+        checks = {item["id"]: item for item in report["checks"]}
+        for removed in ("bicep-build", "bicep-format", "format-dotnet"):
+            self.assertNotIn(removed, checks)
+        self.assertEqual(checks["coverage-summary-web"]["required"], False)
+        coverage = report["evidence"]["coverage"]
+        self.assertEqual(coverage["status"], "success")
+        self.assertEqual(
+            {group["id"]: group["status"] for group in coverage["groups"]}["go-cli"],
+            "available",
+        )
+        tests = {item["id"]: item for item in report["evidence"]["tests"]}
+        self.assertEqual(tests["workspace-tests"]["status"], "not-collected")
+        self.assertIsNone(tests["workspace-tests"]["total"])
+        self.assertEqual(tests["workspace-tests"]["source"], "workspace-test-reports")
+        serialized = json.dumps(report)
+        self.assertNotIn("ghp_supersecrettokenvalue1234567890", serialized)
+        self.assertNotIn("read-token-not-reported", serialized)
+
     def test_validate_report_collects_structured_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report_dir = Path(tmp) / "ci-reports"
+            self._write_validate_report_fixture(report_dir)
+            report = reports.build_validate_report(
+                report_dir, self._validate_env(), auto_discover_nx=False
+            )
+            self._assert_validate_evidence(report)
+
+    def test_validate_report_network_state_fallbacks_are_explicit(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             report_dir = root / "ci-reports"
-            report_dir.mkdir()
-            write_json(
-                report_dir / "nx-run.json",
-                {
-                    "run": {
-                        "command": "nx affected -t lint build format:check test:coverage",
-                        "startTime": "2026-01-01T00:00:00Z",
-                        "endTime": "2026-01-01T00:00:05Z",
-                    },
-                    "tasks": [
-                        {
-                            "taskId": "web:build",
-                            "target": "build",
-                            "projectName": "web",
-                            "hash": "a",
-                            "startTime": "2026-01-01T00:00:01Z",
-                            "endTime": "2026-01-01T00:00:02Z",
-                            "cacheStatus": "remote-cache-hit",
-                            "status": 0,
-                        },
-                        {
-                            "taskId": "web:lint",
-                            "target": "lint",
-                            "projectName": "web",
-                            "hash": "b",
-                            "startTime": "2026-01-01T00:00:02Z",
-                            "endTime": "2026-01-01T00:00:03Z",
-                            "cacheStatus": "cache-miss",
-                            "status": 0,
-                        },
-                    ],
-                },
-            )
-            write_json(
-                report_dir / "nx-profile.json",
-                [
-                    {
-                        "name": "web:build",
-                        "ph": "X",
-                        "dur": 1_000_000,
-                        "args": {
-                            "target": {"project": "web", "target": "build"},
-                            "status": "remote-cache",
-                        },
-                    }
-                ],
-            )
-            (report_dir / "nx-output.log").write_text(
-                "Error: token=ghp_supersecrettokenvalue1234567890\nSuccessfully ran targets\n"
-            )
-            (report_dir / "nx-exit-code.txt").write_text("0\n")
-            (report_dir / "coverage-verify.log").write_text(
-                "web: verified 2 coverage report(s)\n"
-            )
-            write_json(
-                report_dir / "coverage-web.json",
-                {
-                    "schemaVersion": 1,
-                    "label": "Web",
-                    "reports": [{"name": "web", "linesCovered": 8, "linesTotal": 10}],
-                    "totals": {
-                        "linesCovered": 8,
-                        "linesTotal": 10,
-                        "linePercent": 80.0,
-                    },
-                },
-            )
-            (report_dir / "go-coverage-percent.txt").write_text("84.2\n")
-            metrics = report_dir / "nx-metrics"
-            metrics.mkdir()
-            (metrics / "run-metrics-uuid").write_text(
-                json.dumps(
-                    {
-                        "timestamp": 1760000000000,
-                        "processes": [{"pid": 1, "cpu": 100, "memory": 104857600}],
-                        "metadata": {
-                            "groups": {
-                                "web:build": {
-                                    "groupType": "Task",
-                                    "displayName": "web:build",
-                                    "id": "web:build",
-                                }
-                            },
-                            "processes": {"1": {"groupId": "web:build"}},
-                        },
-                    }
-                )
-                + "\n"
-            )
-            env = {
-                **BASE_ENV,
-                "NX_CLOUD_ACCESS_TOKEN": "read-token-not-reported",
-                "NX_OUTCOME": "success",
-                "PRE_COMMIT_OUTCOME": "success",
-                "FORMAT_NX_OUTCOME": "success",
-                "FORMAT_GO_OUTCOME": "success",
-                "SHELL_OUTCOME": "success",
-                "CONFORMANCE_OUTCOME": "success",
-                "DOCS_DUP_OUTCOME": "success",
-                "VERIFY_COVERAGE_OUTCOME": "success",
-                "COVERAGE_DOTNET_OUTCOME": "success",
-                "COVERAGE_WEB_OUTCOME": "success",
-                "COVERAGE_TOOLS_OUTCOME": "success",
-                "NX_COMMAND": "nx affected -t lint build format:check test:coverage",
-            }
-            report = reports.build_validate_report(
-                report_dir, env, auto_discover_nx=False
-            )
-            self.assertEqual(reports.validate_producer_report(report), [])
-            self.assertEqual(report["status"], "success")
-            self.assertEqual(report["scope"]["mode"], "affected")
-            nx = report["evidence"]["nx"]
-            self.assertEqual(nx["executionMode"], "local")
-            self.assertEqual(nx["cloud"]["state"], "enabled")
-            self.assertEqual(nx["aggregate"]["total"], 2)
-            self.assertEqual(nx["aggregate"]["remoteCacheHits"], 1)
-            self.assertEqual(nx["aggregate"]["cacheHitRatePercent"], 50.0)
-            self.assertEqual(nx["resourceUsage"]["status"], "available")
-            self.assertEqual(nx["resourceUsage"]["mode"], "non-distributed")
-            self.assertEqual(nx["resourceUsage"]["peakMemoryMiB"], 100.0)
-            self.assertIsNone(nx["resourceUsage"]["credits"]["measured"])
-            self.assertEqual(nx["resourceUsage"]["credits"]["estimate"]["credits"], 510)
-            self.assertEqual(nx["resourceUsage"]["credits"]["estimate"]["kind"], "estimate")
-            checks = {item["id"]: item for item in report["checks"]}
-            self.assertNotIn("bicep-build", checks)
-            self.assertNotIn("bicep-format", checks)
-            self.assertNotIn("format-dotnet", checks)
-            self.assertEqual(checks["coverage-summary-web"]["required"], False)
-            coverage = report["evidence"]["coverage"]
-            self.assertEqual(coverage["status"], "success")
-            self.assertEqual(
-                {group["id"]: group["status"] for group in coverage["groups"]}["go-cli"],
-                "available",
-            )
-            tests = {item["id"]: item for item in report["evidence"]["tests"]}
-            self.assertEqual(tests["workspace-tests"]["status"], "not-collected")
-            self.assertIsNone(tests["workspace-tests"]["total"])
-            self.assertEqual(
-                tests["workspace-tests"]["source"], "workspace-test-reports"
-            )
-            serialized = json.dumps(report)
-            self.assertNotIn("ghp_supersecrettokenvalue1234567890", serialized)
-            self.assertNotIn("read-token-not-reported", serialized)
-
-            # No-cloud/outage/fresh states remain explicit and never fabricate metrics.
+            self._write_validate_report_fixture(report_dir)
+            env = self._validate_env()
             no_cloud = {
                 **env,
                 "NX_NO_CLOUD": "true",
@@ -437,9 +498,7 @@ class ProducerBuilderTests(unittest.TestCase):
                 outage_report_dir, env, auto_discover_nx=False
             )
             self.assertEqual(reports.validate_producer_report(outage), [])
-            self.assertEqual(
-                outage["evidence"]["nx"]["cloud"]["state"], "cloud-outage"
-            )
+            self.assertEqual(outage["evidence"]["nx"]["cloud"]["state"], "cloud-outage")
             self.assertEqual(
                 outage["evidence"]["nx"]["resourceUsage"]["status"], "unavailable"
             )
@@ -458,8 +517,7 @@ class ProducerBuilderTests(unittest.TestCase):
                 startup_report_dir, env, auto_discover_nx=False
             )
             self.assertEqual(
-                startup["evidence"]["nx"]["cloud"]["state"],
-                "worker-startup-failed",
+                startup["evidence"]["nx"]["cloud"]["state"], "worker-startup-failed"
             )
             self.assertEqual(reports.validate_producer_report(startup), [])
             self.assertEqual(
@@ -813,79 +871,83 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(failed_nx["aggregate"]["unavailableInvocations"], 1)
             self.assertEqual(failed_nx["aggregate"]["availableInvocations"], 1)
 
+    def _write_visual_case(self, root: Path) -> tuple[dict[str, str], Path]:
+        e2e = root / "dist/.playwright/apps/web-shell"
+        e2e.mkdir(parents=True)
+        (e2e / "junit.xml").write_text(
+            '<testsuites tests="4" failures="0" errors="0" skipped="1" time="3.0">'
+            '<testsuite tests="4" failures="0" errors="0" skipped="1" time="3.0"/>'
+            "</testsuites>"
+        )
+        visual_dir = root / "visual"
+        visual_dir.mkdir()
+        metadata = write_json(
+            visual_dir / "metadata.json",
+            {
+                "current": {
+                    "runId": 1,
+                    "runUrl": "https://github.com/o/r/actions/runs/1",
+                    "commit": SHA,
+                    "branch": "feat/x",
+                    "capturedAt": "2026-01-01T00:00:00Z",
+                    "status": "succeeded",
+                    "scope": "affected",
+                    "pullRequest": 349,
+                },
+                "baseline": {
+                    "label": "nightly #2",
+                    "run": {
+                        "runId": 2,
+                        "runUrl": "https://github.com/o/r/actions/runs/2",
+                        "commit": BASE,
+                        "branch": "main",
+                        "capturedAt": "2025-12-31T00:00:00Z",
+                        "status": "succeeded",
+                        "scope": "full",
+                    },
+                },
+                "capture": {"status": "succeeded", "scope": "affected"},
+                "comparison": {"status": "compared", "complete": True},
+            },
+        )
+        results = write_json(
+            visual_dir / "results.json",
+            {
+                "summary": {
+                    "changed": 2,
+                    "new": 1,
+                    "removed": 0,
+                    "unchanged": 3,
+                }
+            },
+        )
+        env = {
+            **BASE_ENV,
+            "CAPTURE_OUTCOME": "success",
+            "BASELINE_OUTCOME": "success",
+            "BASELINE_STATUS": "available",
+            "BASELINE_REASON": "",
+            "BASELINE_LABEL": "nightly #2",
+            "BASELINE_RUN_ID": "2",
+            "BASELINE_RUN_URL": "https://github.com/o/r/actions/runs/2",
+            "BASELINE_COMMIT": BASE,
+            "BASELINE_BRANCH": "main",
+            "COMPARISON_OUTCOME": "success",
+            "PROVENANCE_OUTCOME": "success",
+            "VISUAL_ARTIFACT_OUTCOME": "success",
+            "TEST_PUBLISH_OUTCOME": "success",
+            "TEST_REPORT_URL": "https://github.com/o/r/runs/1",
+            "VISUAL_METADATA_PATH": str(metadata),
+            "VISUAL_RESULTS_PATH": str(results),
+            "VISUAL_APPLICABLE": "true",
+            "VISUAL_SCOPE": "affected",
+        }
+        return env, metadata
+
     def test_e2e_visual_baseline_states_and_counts(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            e2e = root / "dist/.playwright/apps/web-shell"
-            e2e.mkdir(parents=True)
-            (e2e / "junit.xml").write_text(
-                '<testsuites tests="4" failures="0" errors="0" skipped="1" time="3.0">'
-                '<testsuite tests="4" failures="0" errors="0" skipped="1" time="3.0"/>'
-                "</testsuites>"
-            )
-            visual_dir = root / "visual"
-            visual_dir.mkdir()
-            metadata = write_json(
-                visual_dir / "metadata.json",
-                {
-                    "current": {
-                        "runId": 1,
-                        "runUrl": "https://github.com/o/r/actions/runs/1",
-                        "commit": SHA,
-                        "branch": "feat/x",
-                        "capturedAt": "2026-01-01T00:00:00Z",
-                        "status": "succeeded",
-                        "scope": "affected",
-                        "pullRequest": 349,
-                    },
-                    "baseline": {
-                        "label": "nightly #2",
-                        "run": {
-                            "runId": 2,
-                            "runUrl": "https://github.com/o/r/actions/runs/2",
-                            "commit": BASE,
-                            "branch": "main",
-                            "capturedAt": "2025-12-31T00:00:00Z",
-                            "status": "succeeded",
-                            "scope": "full",
-                        },
-                    },
-                    "capture": {"status": "succeeded", "scope": "affected"},
-                    "comparison": {"status": "compared", "complete": True},
-                },
-            )
-            results = write_json(
-                visual_dir / "results.json",
-                {
-                    "summary": {
-                        "changed": 2,
-                        "new": 1,
-                        "removed": 0,
-                        "unchanged": 3,
-                    }
-                },
-            )
-            env = {
-                **BASE_ENV,
-                "CAPTURE_OUTCOME": "success",
-                "BASELINE_OUTCOME": "success",
-                "BASELINE_STATUS": "available",
-                "BASELINE_REASON": "",
-                "BASELINE_LABEL": "nightly #2",
-                "BASELINE_RUN_ID": "2",
-                "BASELINE_RUN_URL": "https://github.com/o/r/actions/runs/2",
-                "BASELINE_COMMIT": BASE,
-                "BASELINE_BRANCH": "main",
-                "COMPARISON_OUTCOME": "success",
-                "PROVENANCE_OUTCOME": "success",
-                "VISUAL_ARTIFACT_OUTCOME": "success",
-                "TEST_PUBLISH_OUTCOME": "success",
-                "TEST_REPORT_URL": "https://github.com/o/r/runs/1",
-                "VISUAL_METADATA_PATH": str(metadata),
-                "VISUAL_RESULTS_PATH": str(results),
-                "VISUAL_APPLICABLE": "true",
-                "VISUAL_SCOPE": "affected",
-            }
+            env, _metadata = self._write_visual_case(root)
             with chdir(root):
                 report = reports.build_e2e_report("web-e2e", env)
             self.assertEqual(reports.validate_producer_report(report), [])
@@ -899,9 +961,15 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(visual["baseline"]["status"], "valid")
             self.assertEqual(visual["baseline"]["provenance"]["runId"], 2)
             self.assertEqual(visual["comparison"]["comparable"], True)
-            self.assertEqual(visual["counts"], {"changed": 2, "new": 1, "removed": 0, "unchanged": 3})
+            self.assertEqual(
+                visual["counts"],
+                {"changed": 2, "new": 1, "removed": 0, "unchanged": 3},
+            )
 
-            # Awaiting baseline must not expose comparison counts as meaningful.
+    def test_e2e_visual_baseline_awaiting_and_invalid_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env, metadata = self._write_visual_case(root)
             awaiting_env = {
                 **env,
                 "BASELINE_STATUS": "awaiting-baseline",
@@ -920,12 +988,13 @@ class ProducerBuilderTests(unittest.TestCase):
                 awaiting = reports.build_e2e_report("web-e2e", awaiting_env)
             self.assertEqual(reports.validate_producer_report(awaiting), [])
             awaiting_visual = awaiting["evidence"]["visual"]
-            self.assertEqual(awaiting_visual["baseline"]["status"], "awaiting-baseline")
+            self.assertEqual(
+                awaiting_visual["baseline"]["status"], "awaiting-baseline"
+            )
             self.assertFalse(awaiting_visual["comparison"]["comparable"])
             self.assertIsNone(awaiting_visual["counts"])
             self.assertIsNone(awaiting_visual["comparison"]["counts"])
 
-            # Available baseline with missing provenance is invalid, not valid.
             invalid_env = {
                 **env,
                 "BASELINE_RUN_ID": "",
@@ -940,7 +1009,10 @@ class ProducerBuilderTests(unittest.TestCase):
             )
             self.assertIsNone(invalid_prov["evidence"]["visual"]["counts"])
 
-            # Non-PR runs explicitly mark visual evidence not applicable.
+    def test_e2e_visual_non_pr_scope_is_not_applicable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env, _metadata = self._write_visual_case(root)
             non_pr_env = {**env, "VISUAL_APPLICABLE": "false", "VISUAL_SCOPE": "full"}
             with chdir(root):
                 non_pr = reports.build_e2e_report("web-e2e", non_pr_env)
@@ -1007,44 +1079,46 @@ class ProducerBuilderTests(unittest.TestCase):
             )
             self.assertEqual(reports.validate_producer_report(invalid), [])
 
+    def _write_sonar_timing_report(self, root: Path) -> dict[str, str]:
+        sonar_path = root / "sonar-verify.json"
+        write_json(
+            sonar_path,
+            {
+                "schemaVersion": 1,
+                "status": "success",
+                "projectKey": "proj",
+                "ceTaskId": "T1",
+                "analysisId": "A1",
+                "gateStatus": "OK",
+                "conditions": [],
+                "error": None,
+                "timings": {
+                    "ceTaskWaitSeconds": 5.5,
+                    "pollCount": 2,
+                    "gateQuerySeconds": 0.4,
+                    "totalSeconds": 6.1,
+                },
+            },
+        )
+        return {
+            **BASE_ENV,
+            "SONAR_REPORT_PATH": str(sonar_path),
+            "SONAR_BEGIN_OUTCOME": "success",
+            "SONAR_BUILD_OUTCOME": "success",
+            "SONAR_END_OUTCOME": "success",
+            "SONAR_VERIFY_OUTCOME": "success",
+            "SONAR_PREPARE_MS": "24000",
+            "SONAR_SCANNER_INSTALL_MS": "2500",
+            "SONAR_BEGIN_MS": "7000",
+            "SONAR_BUILD_MS": "33000",
+            "SONAR_END_MS": "79000",
+            "SONAR_VERIFY_MS": "1800",
+            "SONAR_TOTAL_MS": "147300",
+        }
+
     def test_sonar_phase_and_verifier_timings_are_bounded_and_normalized(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            sonar_path = root / "sonar-verify.json"
-            write_json(
-                sonar_path,
-                {
-                    "schemaVersion": 1,
-                    "status": "success",
-                    "projectKey": "proj",
-                    "ceTaskId": "T1",
-                    "analysisId": "A1",
-                    "gateStatus": "OK",
-                    "conditions": [],
-                    "error": None,
-                    "timings": {
-                        "ceTaskWaitSeconds": 5.5,
-                        "pollCount": 2,
-                        "gateQuerySeconds": 0.4,
-                        "totalSeconds": 6.1,
-                    },
-                },
-            )
-            base_env = {
-                **BASE_ENV,
-                "SONAR_REPORT_PATH": str(sonar_path),
-                "SONAR_BEGIN_OUTCOME": "success",
-                "SONAR_BUILD_OUTCOME": "success",
-                "SONAR_END_OUTCOME": "success",
-                "SONAR_VERIFY_OUTCOME": "success",
-                "SONAR_PREPARE_MS": "24000",
-                "SONAR_SCANNER_INSTALL_MS": "2500",
-                "SONAR_BEGIN_MS": "7000",
-                "SONAR_BUILD_MS": "33000",
-                "SONAR_END_MS": "79000",
-                "SONAR_VERIFY_MS": "1800",
-                "SONAR_TOTAL_MS": "147300",
-            }
+            base_env = self._write_sonar_timing_report(Path(tmp))
             report = reports.build_sonar_report(base_env)
             self.assertEqual(reports.validate_producer_report(report), [])
             sonar = report["evidence"]["sonar"]
@@ -1079,6 +1153,10 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(legacy_timings["phases"], [])
             self.assertIsNone(legacy_timings["totalSeconds"])
 
+    def test_sonar_phase_timings_partial_and_invalid_states(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_env = self._write_sonar_timing_report(root)
             partial_env = {
                 **base_env,
                 "SONAR_PREPARE_MS": "abc",
@@ -1150,6 +1228,10 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertIsNone(verifier["gateQuerySeconds"])
             self.assertIsNone(verifier["totalSeconds"])
 
+    def test_sonar_phase_timings_validation_rejects_malformed_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base_env = self._write_sonar_timing_report(Path(tmp))
+            report = reports.build_sonar_report(base_env)
             broken = json.loads(json.dumps(report))
             broken["evidence"]["sonar"]["phaseTimings"]["status"] = "made-up"
             broken["evidence"]["sonar"]["phaseTimings"]["phases"][0]["durationSeconds"] = -1
@@ -1172,74 +1254,77 @@ class ProducerBuilderTests(unittest.TestCase):
                 )
             )
 
-    def test_sonar_image_and_required_builders(self):
+    def _scanner_env(self, root: Path) -> dict[str, str]:
+        sonar_path = root / "sonar-verify.json"
+        write_json(
+            sonar_path,
+            {
+                "schemaVersion": 1,
+                "status": "success",
+                "projectKey": "proj",
+                "ceTaskId": "T1",
+                "analysisId": "A1",
+                "gateStatus": "OK",
+                "conditions": [
+                    {
+                        "metric": "new_bugs",
+                        "actualValue": "0",
+                        "comparator": "GT",
+                        "errorThreshold": "0",
+                        "status": "OK",
+                    }
+                ],
+                "error": None,
+            },
+        )
+        return {
+            **BASE_ENV,
+            "SONAR_REPORT_PATH": str(sonar_path),
+            "SONAR_BEGIN_OUTCOME": "success",
+            "SONAR_BUILD_OUTCOME": "success",
+            "SONAR_END_OUTCOME": "success",
+            "SONAR_VERIFY_OUTCOME": "success",
+            "SONAR_SCANNER_MODE": "full-dotnet-scanner-build",
+            "SONAR_SCANNER_CLASSIFICATION": "no-dotnet-impact",
+            "SONAR_SCANNER_REASON": "no-dotnet-impact-verified",
+            "SONAR_SCANNER_FALLBACK_REASON": "build-free-equivalent-not-proven",
+            "SONAR_SCANNER_BUILD_REQUIRED": "true",
+            "SONAR_SCANNER_BUILD_FREE_ELIGIBLE": "true",
+            "SONAR_SCANNER_PROOF": json.dumps(
+                {
+                    "candidatePlan": {
+                        "status": "planned",
+                        "scopeMode": "affected",
+                        "validationMode": "affected",
+                        "validationStatus": "planned",
+                        "validationConservative": False,
+                        "hasDotnetTasks": False,
+                        "affectedProjectsKnown": True,
+                        "cumulativeBase": BASE,
+                        "head": SHA,
+                    },
+                    "changedFiles": {
+                        "status": "available",
+                        "count": 1,
+                        "matchedInputs": [],
+                        "matchedInputsTruncated": False,
+                        "categories": [],
+                        "reason": None,
+                    },
+                    "vendorConstraints": {
+                        "generalCliSupportsDotnet": False,
+                        "dotnetScannerRequiresBuild": True,
+                        "buildFreeEquivalentProven": False,
+                        "supportedIncrementalCacheDefault": True,
+                    },
+                }
+            ),
+        }
+
+    def test_sonar_scanner_evidence_is_normalized(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sonar_path = root / "sonar-verify.json"
-            write_json(
-                sonar_path,
-                {
-                    "schemaVersion": 1,
-                    "status": "success",
-                    "projectKey": "proj",
-                    "ceTaskId": "T1",
-                    "analysisId": "A1",
-                    "gateStatus": "OK",
-                    "conditions": [
-                        {
-                            "metric": "new_bugs",
-                            "actualValue": "0",
-                            "comparator": "GT",
-                            "errorThreshold": "0",
-                            "status": "OK",
-                        }
-                    ],
-                    "error": None,
-                },
-            )
-            sonar_env = {
-                **BASE_ENV,
-                "SONAR_REPORT_PATH": str(sonar_path),
-                "SONAR_BEGIN_OUTCOME": "success",
-                "SONAR_BUILD_OUTCOME": "success",
-                "SONAR_END_OUTCOME": "success",
-                "SONAR_VERIFY_OUTCOME": "success",
-                "SONAR_SCANNER_MODE": "full-dotnet-scanner-build",
-                "SONAR_SCANNER_CLASSIFICATION": "no-dotnet-impact",
-                "SONAR_SCANNER_REASON": "no-dotnet-impact-verified",
-                "SONAR_SCANNER_FALLBACK_REASON": "build-free-equivalent-not-proven",
-                "SONAR_SCANNER_BUILD_REQUIRED": "true",
-                "SONAR_SCANNER_BUILD_FREE_ELIGIBLE": "true",
-                "SONAR_SCANNER_PROOF": json.dumps(
-                    {
-                        "candidatePlan": {
-                            "status": "planned",
-                            "scopeMode": "affected",
-                            "validationMode": "affected",
-                            "validationStatus": "planned",
-                            "validationConservative": False,
-                            "hasDotnetTasks": False,
-                            "affectedProjectsKnown": True,
-                            "cumulativeBase": BASE,
-                            "head": SHA,
-                        },
-                        "changedFiles": {
-                            "status": "available",
-                            "count": 1,
-                            "matchedInputs": [],
-                            "matchedInputsTruncated": False,
-                            "categories": [],
-                            "reason": None,
-                        },
-                        "vendorConstraints": {
-                            "generalCliSupportsDotnet": False,
-                            "dotnetScannerRequiresBuild": True,
-                            "buildFreeEquivalentProven": False,
-                            "supportedIncrementalCacheDefault": True,
-                        },
-                    }
-                ),
-            }
+            sonar_env = self._scanner_env(root)
             sonar = reports.build_sonar_report(sonar_env)
             self.assertEqual(reports.validate_producer_report(sonar), [])
             self.assertEqual(sonar["evidence"]["sonar"]["status"], "success")
@@ -1287,6 +1372,9 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(failed_sonar["evidence"]["sonar"]["status"], "unavailable")
             self.assertEqual(reports.validate_producer_report(failed_sonar), [])
 
+    def test_sonar_image_and_required_builders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
             image_env = {
                 **BASE_ENV,
                 "IMAGE_MODE": "build",
@@ -1348,7 +1436,9 @@ class ProducerBuilderTests(unittest.TestCase):
                 }
             )
             self.assertEqual(fork_required["status"], "failure")
-            self.assertEqual(fork_required["evidence"]["gate"]["failedJobs"], ["sonar"])
+            self.assertEqual(
+                fork_required["evidence"]["gate"]["failedJobs"], ["sonar"]
+            )
             sonar_check = [
                 item for item in fork_required["checks"] if item["id"] == "gate-sonar"
             ][0]

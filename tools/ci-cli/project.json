@@ -29,10 +29,18 @@
         "command": "mkdir -p coverage/tools/ci-cli"
       }
     },
+    "setup-tools": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "PYTHONPATH=tools/ci-cli python3 -m memwell_ci.python_tools install"
+      },
+      "inputs": ["default", "pythonShared"]
+    },
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "python3 -c \"import ast, pathlib; [ast.parse(p.read_text(encoding='utf-8')) for p in pathlib.Path('tools/ci-cli').rglob('*.py')]\" && pnpm exec tsc -p tools/ci-cli/tsconfig.graph-evaluator.json"
+        "command": "PYTHONPATH=tools/ci-cli python3 -m memwell_ci.complexity lint && pnpm exec tsc -p tools/ci-cli/tsconfig.graph-evaluator.json"
       },
       "inputs": ["default", "pythonShared"]
     },

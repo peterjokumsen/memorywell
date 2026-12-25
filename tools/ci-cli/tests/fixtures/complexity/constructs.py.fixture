@@ -1,0 +1,47 @@
+"""Representative constructs for comparing local complexity metrics with Sonar."""
+
+from __future__ import annotations
+
+
+def nested_branches(first: bool, second: bool, third: bool) -> str:
+    if first:
+        if second:
+            return "inner" if third else "outer-inner"
+        return "outer"
+    return "none"
+
+
+def boolean_chain(first: bool, second: bool, third: bool, fourth: bool, fifth: bool) -> bool:
+    if (first and second) or (third and not fourth) or fifth:
+        return True
+    return False
+
+
+def loops(items: list[int]) -> int:
+    total = 0
+    for item in items:
+        if item > 0:
+            for nested in range(item):
+                if nested % 2 == 0:
+                    total += nested
+    return total
+
+
+def try_except(value: object) -> int:
+    try:
+        return int(value) + 1
+    except (TypeError, ValueError):
+        return 0
+
+
+def comprehensions(items: list[int]) -> list[int]:
+    return [item * 2 for item in items if item > 0 and item % 2 == 0]
+
+
+def nested_function(value: int) -> int:
+    def adjust(candidate: int) -> int:
+        if candidate > 10:
+            return candidate - 10
+        return candidate + 1
+
+    return adjust(value)

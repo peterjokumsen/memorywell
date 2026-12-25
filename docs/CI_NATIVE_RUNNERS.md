@@ -24,6 +24,9 @@ truth for native CI tools:
 - `python-version`: Python 3.11
 - `coverage-version`: Python `coverage` 7.18.0
 - `pre-commit-version`: pre-commit 4.7.0
+- `ruff-version`: Ruff 0.12.3 (pinned local/CI Python complexity lint)
+- `complexipy-version`: complexipy 9.0.0 (pinned local/CI cognitive estimate;
+  see [`PYTHON_QUALITY.md`](PYTHON_QUALITY.md))
 - `bicep-version` and `bicep-linux-x64.sha256`: Bicep CLI 0.48.1 and its
   verified Linux x64 binary checksum
 - `functions-version`: Azure Functions Core Tools 4.16.1 (installed only for
@@ -54,11 +57,11 @@ required them; the action does not install Azure CLI or browsers globally.
 | Job                  | Native tools                                                                                                                                                                                 | Removed container-only work             |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
 | `preflight`          | Node/pnpm + frozen install, .NET SDK, Go, Python for graph construction only; no restore/build/test/browser/Functions/Bicep/coverage/pre-commit/java                                         | Universal toolchain image               |
-| `validate`           | Node/pnpm + frozen install, .NET restore + local tool restore, Go, Python + pre-commit + coverage, Bicep                                                                                     | Universal toolchain image               |
+| `validate`           | Node/pnpm + frozen install, .NET restore + local tool restore, Go, Python + pre-commit + coverage, Bicep; Ruff/complexipy when `needs_python_lint` is planned                                | Universal toolchain image               |
 | `web-e2e`            | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies                                                                                      | Universal toolchain image               |
 | `bff-e2e`            | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start`                                                                                    | Universal toolchain image               |
 | `sonar`              | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                                                                                                       | Node/pnpm not needed                    |
-| `sonar.yml` coverage | Node/pnpm + frozen install, .NET restore, Go modules, Python + coverage; full workspace `test:coverage`                                                                                      | Sonar scanner/tools not needed          |
+| `sonar.yml` coverage | Node/pnpm + frozen install, .NET restore, Go modules, Python + coverage and pinned Ruff/complexipy; full workspace `test:coverage`                                                           | Sonar scanner/tools not needed          |
 | `sonar.yml` scan     | .NET restore, Go, Python, JDK 21, pinned SonarScanner for .NET; verifies same-candidate coverage provenance before scanning                                                                  | Node/pnpm not needed                    |
 | `release`            | Node/pnpm + frozen install, .NET SDK for Nx graph, Go, Python where the release CLI runs                                                                                                     | Universal toolchain image               |
 | `release` cleanup    | Preinstalled `gh` and a GitHub App token only                                                                                                                                                | All language toolchains                 |
@@ -101,7 +104,11 @@ The setup action restores only safe dependency/tool locations:
   Python and `.pre-commit-config.yaml`; pre-commit virtualenv keyed by
   OS/architecture/resolved Python and pinned pre-commit version; Python
   coverage package cache at the user site path keyed by OS/architecture/
-  resolved Python/coverage version so warm jobs skip pip installation
+  resolved Python/coverage version so warm jobs skip pip installation; Python
+  lint virtualenv (`~/.cache/memorywell/python-lint-venv`) keyed by
+  OS/architecture/resolved Python, pinned Ruff/complexipy versions and both
+  `tools/ci-cli/requirements-dev.in`/`.txt`, installed with
+  `--require-hashes --no-deps` and exposed only via ruff/complexipy symlinks
 - Playwright Chromium cache keyed by OS, architecture and the installed
   `@playwright/test` package version, never by unrelated lockfile changes;
   OS dependencies are checked with `playwright install-deps --dry-run

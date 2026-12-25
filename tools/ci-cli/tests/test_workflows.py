@@ -405,21 +405,28 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--targets test:coverage", ci_text)
         self.assertIn("id: nx-validation-incremental", ci_text)
         self.assertIn("id: nx-validation-cumulative", ci_text)
-        self.assertNotIn("bicep-build-cache", ci_text)
-        self.assertNotIn("id: bicep-build", ci_text)
-        self.assertNotIn("id: bicep-format", ci_text)
-        self.assertNotIn("Build every bicep file", ci_text)
-        self.assertNotIn("Check bicep formatting", ci_text)
-        self.assertNotIn("BICEP_BUILD_OUTCOME", ci_text)
-        self.assertNotIn("BICEP_FORMAT_OUTCOME", ci_text)
-        self.assertNotIn("id: format-dotnet", ci_text)
-        self.assertNotIn("FORMAT_DOTNET_OUTCOME", ci_text)
-        self.assertNotIn("dotnet format MemoryWell.slnx", ci_text)
+        for removed in [
+            "bicep-build-cache",
+            "id: bicep-build",
+            "id: bicep-format",
+            "Build every bicep file",
+            "Check bicep formatting",
+            "BICEP_BUILD_OUTCOME",
+            "BICEP_FORMAT_OUTCOME",
+            "id: format-dotnet",
+            "FORMAT_DOTNET_OUTCOME",
+            "dotnet format MemoryWell.slnx",
+        ]:
+            self.assertNotIn(removed, ci_text)
         self.assertIn("./tools/shims/ci nx-stop-workers", ci_text)
         self.assertIn("args=(pnpm exec nx)", action_text)
         self.assertIn("affected -t", action_text)
         self.assertIn("run-many -t", action_text)
         self.assertIn("verify-coverage", ci_text)
+
+    def test_required_gate_contract_and_shared_scope_wiring(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        action_text = NX_ACTION.read_text(encoding="utf-8")
         self.assertIn("merge_group:", ci_text)
         self.assertIn("required:", ci_text)
         required_block = ci_text.split("\n  required:\n", 1)[1]
@@ -436,14 +443,19 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("if: ${{ !cancelled() }}", required_header)
         self.assertNotIn("if: always()", required_header)
         self.assertIn("skipped required checks count as passing", required_header)
-        self.assertIn("NX_CLOUD_READ_TOKEN", ci_text)
-        self.assertIn("NX_NO_CLOUD", ci_text)
-        self.assertIn("'nx-cloud-main'", ci_text)
-        self.assertIn("'nx-cloud-read'", ci_text)
-        self.assertIn("environment:", ci_text)
-        self.assertNotIn("\n        args+=(--skip-nx-cache)\n        echo \"Running", NX_ACTION.read_text(encoding="utf-8"))
-        self.assertIn("FRESH_VALIDATION", NX_ACTION.read_text(encoding="utf-8"))
-        # Nx validation and both E2E jobs must use the shared workspace setup once.
+        for expected in [
+            "NX_CLOUD_READ_TOKEN",
+            "NX_NO_CLOUD",
+            "'nx-cloud-main'",
+            "'nx-cloud-read'",
+            "environment:",
+        ]:
+            self.assertIn(expected, ci_text)
+        self.assertNotIn(
+            "\n        args+=(--skip-nx-cache)\n        echo \"Running",
+            action_text,
+        )
+        self.assertIn("FRESH_VALIDATION", action_text)
         self.assertEqual(ci_text.count("name: Resolve CI scope once"), 1)
         self.assertEqual(ci_text.count("uses: ./.github/actions/resolve-ci-scope"), 1)
         self.assertIn("name: coverage", ci_text)
@@ -681,6 +693,10 @@ class WorkflowContractTests(unittest.TestCase):
             ".github/toolchains/bicep-version",
             ".github/toolchains/dotnet-version",
             ".github/toolchains/coverage-version",
+            ".github/toolchains/ruff-version",
+            ".github/toolchains/complexipy-version",
+            "tools/ci-cli/requirements-dev.txt",
+            "--require-hashes",
             ".github/toolchains/bicep-linux-x64.sha256",
             "PNPM_VERSION",
             "PYTHON_VERSION",
@@ -734,18 +750,10 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotIn("uses: ./.github/actions/nx-cache-save", text)
         self.assertIn("NX_NO_CLOUD: 'true'", publish_text)
         self.assertIn("NX_CLOUD_ENABLED: 'false'", publish_text)
-        self.assertEqual(
-            ci_text.count("uses: ./.github/actions/nx-cache-restore"), 3
-        )
-        self.assertEqual(
-            nightly_text.count("uses: ./.github/actions/nx-cache-restore"), 3
-        )
-        self.assertEqual(
-            release_text.count("uses: ./.github/actions/nx-cache-restore"), 3
-        )
-        self.assertEqual(
-            publish_text.count("uses: ./.github/actions/nx-cache-restore"), 1
-        )
+        self.assertEqual(ci_text.count("uses: ./.github/actions/nx-cache-restore"), 3)
+        self.assertEqual(nightly_text.count("uses: ./.github/actions/nx-cache-restore"), 3)
+        self.assertEqual(release_text.count("uses: ./.github/actions/nx-cache-restore"), 3)
+        self.assertEqual(publish_text.count("uses: ./.github/actions/nx-cache-restore"), 1)
         self.assertEqual(ci_text.count("uses: ./.github/actions/nx-cache-save"), 1)
         validate = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
         self.assertLess(
@@ -760,11 +768,18 @@ class WorkflowContractTests(unittest.TestCase):
             "save: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
             validate,
         )
-        self.assertIn("inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true'", validate)
+        self.assertIn(
+            "inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true'",
+            validate,
+        )
         self.assertEqual(
-            ci_text.count("fresh: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}"),
+            ci_text.count(
+                "fresh: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}"
+            ),
             4,
         )
+
+    def test_cache_actions_trust_boundaries_and_parallel_policy(self):
         restore_action = (
             ROOT / ".github" / "actions" / "nx-cache-restore" / "action.yml"
         ).read_text(encoding="utf-8")
@@ -803,6 +818,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("retrying once locally", affected_action)
         self.assertIn('exit "$code"', affected_action)
         self.assertIn('parallel="${NX_PARALLEL:-4}"', affected_action)
+        ci_text = CI.read_text(encoding="utf-8")
+        nightly_text = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
+        release_text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
         for text in (ci_text, nightly_text, release_text):
             self.assertIn("nx-parallel:", text)
             self.assertIn(
@@ -810,17 +828,23 @@ class WorkflowContractTests(unittest.TestCase):
                 text,
             )
         self.assertIn('--parallel "${NX_PARALLEL:-4}"', ci_text)
+        publish_text = (
+            WORKFLOWS / "publish-pr-screenshot-report.yml"
+        ).read_text(encoding="utf-8")
         self.assertIn("NX_PARALLEL: ${{ vars.NX_PARALLEL || '4' }}", publish_text)
 
     def test_nx_cloud_setup_precedes_first_nx_command(self):
         setup_path = ROOT / ".github" / "actions" / "nx-cloud-setup" / "action.yml"
         self.assertTrue(setup_path.is_file())
         setup_text = setup_path.read_text(encoding="utf-8")
-        self.assertIn("nx-cloud start-ci-run --no-distribution", setup_text)
-        self.assertIn("NX_NO_CLOUD", setup_text)
-        self.assertIn("NX_DISTRIBUTE_WORKERS", setup_text)
-        self.assertIn("NX_CLOUD_ACCESS_TOKEN", setup_text)
-        self.assertIn("exit 0", setup_text)
+        for expected in [
+            "nx-cloud start-ci-run --no-distribution",
+            "NX_NO_CLOUD",
+            "NX_DISTRIBUTE_WORKERS",
+            "NX_CLOUD_ACCESS_TOKEN",
+            "exit 0",
+        ]:
+            self.assertIn(expected, setup_text)
 
         ci_text = CI.read_text(encoding="utf-8")
         setup_ref = "uses: ./.github/actions/nx-cloud-setup"
@@ -848,16 +872,25 @@ class WorkflowContractTests(unittest.TestCase):
         preview = release_text.split("\n  preview:\n", 1)[1].split("\n  release:\n", 1)[0]
         release = release_text.split("\n  release:\n", 1)[1].split("\n  cleanup:\n", 1)[0]
         publish = release_text.split("\n  publish:\n", 1)[1]
-        self.assertLess(preview.index(setup_ref), preview.index("./tools/shims/ci_release --dry-run"))
+        self.assertLess(
+            preview.index(setup_ref),
+            preview.index("./tools/shims/ci_release --dry-run"),
+        )
         self.assertIn("environment: nx-cloud-read", preview)
         self.assertIn("secrets.NX_CLOUD_READ_TOKEN", preview)
-        self.assertLess(release.index(setup_ref), release.index("pnpm exec nx build memwell-cli"))
+        self.assertLess(
+            release.index(setup_ref), release.index("pnpm exec nx build memwell-cli")
+        )
         self.assertIn("'nx-cloud-main'", release)
         self.assertIn("secrets.NX_CLOUD_ACCESS_TOKEN", release)
-        self.assertLess(publish.index(setup_ref), publish.index("pnpm exec nx build memwell-cli"))
+        self.assertLess(
+            publish.index(setup_ref), publish.index("pnpm exec nx build memwell-cli")
+        )
         self.assertIn("environment: nx-cloud-main", publish)
         self.assertIn("secrets.NX_CLOUD_ACCESS_TOKEN", publish)
 
+    def test_nx_cloud_setup_precedes_nightly_and_report_commands(self):
+        setup_ref = "uses: ./.github/actions/nx-cloud-setup"
         nightly_text = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
         self.assertEqual(nightly_text.count(setup_ref), 3)
         nightly_web = nightly_text.split("\n  web-screenshots:\n", 1)[1].split(
@@ -867,9 +900,15 @@ class WorkflowContractTests(unittest.TestCase):
             "\n  screenshot-report:\n", 1
         )[0]
         nightly_report = nightly_text.split("\n  screenshot-report:\n", 1)[1]
-        self.assertLess(nightly_web.index(setup_ref), nightly_web.index("pnpm exec nx build memwell-cli"))
+        self.assertLess(
+            nightly_web.index(setup_ref),
+            nightly_web.index("pnpm exec nx build memwell-cli"),
+        )
         self.assertIn("'nx-cloud-main'", nightly_web)
-        self.assertLess(nightly_bff.index(setup_ref), nightly_bff.index("pnpm exec nx run-many -t e2e"))
+        self.assertLess(
+            nightly_bff.index(setup_ref),
+            nightly_bff.index("pnpm exec nx run-many -t e2e"),
+        )
         self.assertIn("'nx-cloud-main'", nightly_bff)
         self.assertLess(
             nightly_report.index(setup_ref),
@@ -883,6 +922,8 @@ class WorkflowContractTests(unittest.TestCase):
             publish_pr_text.index(setup_ref),
             publish_pr_text.index("uses: ./.github/actions/publish-screenshot-report"),
         )
+        ci_text = CI.read_text(encoding="utf-8")
+        release_text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
         self.assertIn("secrets.NX_CLOUD_READ_TOKEN", ci_text)
         self.assertIn("NX_NO_CLOUD: ${{", release_text)
         self.assertIn("NX_NO_CLOUD: ${{", nightly_text)
@@ -911,22 +952,28 @@ class WorkflowContractTests(unittest.TestCase):
     def test_native_toolchain_setup_is_pinned_and_selected_per_consumer(self):
         action_path = ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
         action_text = action_path.read_text(encoding="utf-8")
-        self.assertIn("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce", action_text)
-        self.assertIn("pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115", action_text)
-        self.assertIn("actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73", action_text)
-        self.assertIn("actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5", action_text)
-        self.assertIn("actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", action_text)
-        self.assertIn("actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a", action_text)
-        self.assertIn("pnpm install --frozen-lockfile", action_text)
-        self.assertIn("dotnet restore MemoryWell.slnx", action_text)
-        self.assertIn("restore-dotnet-tools:", action_text)
-        self.assertIn("dotnet tool restore", action_text)
-        self.assertIn(".config/dotnet-tools.json", action_text)
-        self.assertIn("go mod download", action_text)
-        self.assertIn("sha256sum", action_text)
-        self.assertIn("install --only-shell chromium", action_text)
-        self.assertIn("install-deps --dry-run chromium-headless-shell", action_text)
-        self.assertIn("install-deps chromium-headless-shell", action_text)
+        for pinned in [
+            "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+            "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+            "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73",
+            "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+            "actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a",
+        ]:
+            self.assertIn(pinned, action_text)
+        for expected in [
+            "pnpm install --frozen-lockfile",
+            "dotnet restore MemoryWell.slnx",
+            "restore-dotnet-tools:",
+            "dotnet tool restore",
+            ".config/dotnet-tools.json",
+            "go mod download",
+            "sha256sum",
+            "install --only-shell chromium",
+            "install-deps --dry-run chromium-headless-shell",
+            "install-deps chromium-headless-shell",
+        ]:
+            self.assertIn(expected, action_text)
         self.assertNotIn("--with-deps", action_text)
         self.assertNotIn("GITHUB_STEP_SUMMARY", action_text)
         for unsafe_pipeline in ["| grep -Fq", "| grep -Eq", "| grep -q"]:
@@ -954,6 +1001,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('dotnet_prefix="${EXPECTED_DOTNET%.x}."', action_text)
         self.assertIn("sort -V", action_text)
         self.assertNotIn("| sort -V | head", action_text)
+
+    def test_toolchain_versions_and_ci_consumer_inputs(self):
+        action_text = (
+            ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
+        ).read_text(encoding="utf-8")
         ci_text = CI.read_text(encoding="utf-8")
         bff_block = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
         self.assertIn("functions: 'true'", bff_block)
@@ -971,19 +1023,27 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('"version": "10.0.100"', global_json)
         self.assertIn('"rollForward": "latestFeature"', global_json)
         self.assertIn("dotnet_version=\"$(dotnet --version)\"", action_text)
-        self.assertEqual((toolchain / "node-version").read_text().strip(), "24")
-        self.assertEqual((toolchain / "go-version").read_text().strip(), "1.27.4")
-        self.assertEqual((toolchain / "python-version").read_text().strip(), "3.11")
-        self.assertEqual((toolchain / "bicep-version").read_text().strip(), "0.48.1")
-        self.assertEqual((toolchain / "functions-version").read_text().strip(), "4.16.1")
-        self.assertEqual((toolchain / "java-version").read_text().strip(), "21")
-        self.assertEqual((toolchain / "sonarscanner-version").read_text().strip(), "12.2.0")
-        self.assertRegex((toolchain / "bicep-linux-x64.sha256").read_text().strip(), r"^[0-9a-f]{64}$")
+        expected_versions = {
+            "node-version": "24",
+            "go-version": "1.27.4",
+            "python-version": "3.11",
+            "bicep-version": "0.48.1",
+            "functions-version": "4.16.1",
+            "java-version": "21",
+            "sonarscanner-version": "12.2.0",
+            "ruff-version": "0.12.3",
+            "complexipy-version": "9.0.0",
+        }
+        for filename, version in expected_versions.items():
+            self.assertEqual((toolchain / filename).read_text().strip(), version, filename)
+        self.assertRegex(
+            (toolchain / "bicep-linux-x64.sha256").read_text().strip(),
+            r"^[0-9a-f]{64}$",
+        )
         package = (ROOT / "package.json").read_text(encoding="utf-8")
         pnpm_version = (toolchain / "pnpm-version").read_text().strip()
         self.assertIn(f"pnpm@{pnpm_version}+", package)
 
-        ci_text = CI.read_text(encoding="utf-8")
         setup_ref = "uses: ./.github/actions/setup-native-toolchain"
         self.assertEqual(ci_text.count(setup_ref), 5)
         validate = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
@@ -1001,13 +1061,21 @@ class WorkflowContractTests(unittest.TestCase):
             "restore-dotnet: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
             "restore-dotnet-tools: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
             "install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}",
+            "install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' }}",
         ]:
             self.assertIn(expected, validate)
         for expected in ["node: 'true'", "install-node-deps: 'true'", "go: 'true'", "playwright: 'true'"]:
             self.assertIn(expected, web)
         self.assertNotIn("dotnet:", web)
         self.assertNotIn("bicep:", web)
-        for expected in ["node: 'true'", "install-node-deps: 'true'", "dotnet: 'true'", "restore-dotnet: 'true'", "go: 'true'", "functions: 'true'"]:
+        for expected in [
+            "node: 'true'",
+            "install-node-deps: 'true'",
+            "dotnet: 'true'",
+            "restore-dotnet: 'true'",
+            "go: 'true'",
+            "functions: 'true'",
+        ]:
             self.assertIn(expected, bff)
         self.assertNotIn("playwright:", bff)
         for expected in ["dotnet: 'true'", "restore-dotnet: 'true'", "go: 'true'", "python: 'true'", "java: 'true'"]:
@@ -1028,6 +1096,7 @@ class WorkflowContractTests(unittest.TestCase):
             "pre-commit-env-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
             "pre-commit-venv-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
             "coverage-site-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
+            "python-lint-venv-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
             "bicep-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.bicep }}",
             "functions-core-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.functions }}",
             "playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}",
@@ -1035,6 +1104,15 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn(expected, action_text)
         for unsafe in ["path: ~/.nuget/packages/obj", "path: dist", "path: coverage", "path: ~/.ssh"]:
             self.assertNotIn(unsafe, action_text)
+        for expected in [
+            "install-python-lint:",
+            "--require-hashes",
+            "--no-deps",
+            "tools/ci-cli/requirements-dev.txt",
+            ".github/toolchains/ruff-version",
+            ".github/toolchains/complexipy-version",
+        ]:
+            self.assertIn(expected, action_text)
         ci_text = CI.read_text(encoding="utf-8")
         self.assertEqual(ci_text.count("./tools/shims/ci test-affected"), 1)
         self.assertEqual(ci_text.count("./tools/shims/ci candidate-plan"), 1)
@@ -1043,6 +1121,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("name: Plan actual candidate Nx tasks and E2E applicability", ci_text)
         self.assertIn("has_dotnet_tasks != 'false'", ci_text)
         self.assertIn("needs_python_coverage != 'false'", ci_text)
+        self.assertIn("needs_python_lint != 'false'", ci_text)
         self.assertNotIn("Record explicit unaffected web E2E no-op", ci_text)
         self.assertNotIn("Record explicit unaffected BFF E2E no-op", ci_text)
         self.assertNotIn("E2E_NOT_APPLICABLE_REASON:", ci_text)
@@ -1087,6 +1166,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("restore-dotnet: 'true'", sonar_workflow)
         self.assertIn("download-go-modules: 'true'", sonar_workflow)
         self.assertIn("install-coverage: 'true'", sonar_workflow)
+        self.assertIn("install-python-lint: 'true'", sonar_workflow)
         self.assertIn("java: 'true'", sonar_workflow)
         self.assertIn("NX_DOTNET_DISABLE: 'true'", nightly)
         self.assertIn("functions: 'true'", nightly)
@@ -1125,7 +1205,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("name: Validate Nx affected dependencies", preflight)
         self.assertIn("runs-on: ubuntu-24.04", preflight)
         self.assertIn("    outputs:\n", preflight)
-        for output in [
+        outputs = [
             "plan_schema_version",
             "event_name",
             "event_ref",
@@ -1150,6 +1230,7 @@ class WorkflowContractTests(unittest.TestCase):
             "incremental_has_dotnet_tasks",
             "incremental_has_bicep_tasks",
             "incremental_needs_python_coverage",
+            "incremental_needs_python_lint",
             "cumulative_base",
             "cumulative_mode",
             "cumulative_reason",
@@ -1167,9 +1248,11 @@ class WorkflowContractTests(unittest.TestCase):
             "cumulative_has_dotnet_tasks",
             "cumulative_has_bicep_tasks",
             "cumulative_needs_python_coverage",
+            "cumulative_needs_python_lint",
             "has_dotnet_tasks",
             "has_bicep_tasks",
             "needs_python_coverage",
+            "needs_python_lint",
             "has_web_e2e",
             "web_e2e_status",
             "web_e2e_reason",
@@ -1178,7 +1261,8 @@ class WorkflowContractTests(unittest.TestCase):
             "bff_e2e_status",
             "bff_e2e_reason",
             "bff_e2e_task_count",
-        ]:
+        ]
+        for output in outputs:
             self.assertIn(
                 f"      {output}: ${{{{ steps.plan.outputs.{output} }}}}",
                 preflight,
@@ -1196,8 +1280,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("id: contracts", preflight)
         self.assertIn("./tools/shims/ci test-affected", preflight)
         self.assertIn("uses: ./.github/actions/resolve-ci-scope", preflight)
-        self.assertIn("id: scope", preflight)
-        self.assertIn("id: plan", preflight)
+        for identity in ["id: scope", "id: plan"]:
+            self.assertIn(identity, preflight)
         self.assertIn("./tools/shims/ci candidate-plan", preflight)
         for flag in [
             "--scope-mode",
@@ -1213,31 +1297,32 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("--scope-base", preflight)
         self.assertNotIn("--validation-mode", preflight)
         self.assertIn("--plan-file \"$CI_REPORT_DIR/ci-plan.json\"", preflight)
-        self.assertIn("name: ci-plan", preflight)
-        self.assertIn("name: ci-report-preflight", preflight)
-        self.assertIn("ci report collect preflight", preflight)
+        for name in ["name: ci-plan", "name: ci-report-preflight", "ci report collect preflight"]:
+            self.assertIn(name, preflight)
         self.assertLess(preflight.index("id: contracts"), preflight.index("id: scope"))
         self.assertLess(preflight.index("id: scope"), preflight.index("id: plan"))
-        # Preflight toolchain is graph-only: no restore/browser/Functions/Bicep/coverage setup.
         setup_block = preflight.split("- name: Set up native preflight toolchain", 1)[1].split(
             "- name: Run affected dependency contracts", 1
         )[0]
         for expected in ["node: 'true'", "install-node-deps: 'true'", "dotnet: 'true'", "go: 'true'", "python: 'true'"]:
             self.assertIn(expected, setup_block)
-        for forbidden in ["restore-dotnet: 'true'", "bicep:", "functions:", "playwright:", "java:", "install-coverage: 'true'", "install-pre-commit: 'true'"]:
+        for forbidden in [
+            "restore-dotnet: 'true'",
+            "bicep:",
+            "functions:",
+            "playwright:",
+            "java:",
+            "install-coverage: 'true'",
+            "install-pre-commit: 'true'",
+        ]:
             self.assertNotIn(forbidden, setup_block)
-        validate = ci_text.split("\n  validate:\n", 1)[1].split(
-            "\n  web-e2e:\n", 1
-        )[0]
-        web = ci_text.split("\n  web-e2e:\n", 1)[1].split(
-            "\n  bff-e2e:\n", 1
-        )[0]
-        bff = ci_text.split("\n  bff-e2e:\n", 1)[1].split(
-            "\n  sonar:\n", 1
-        )[0]
-        sonar = ci_text.split("\n  sonar:\n", 1)[1].split(
-            "\n  required:\n", 1
-        )[0]
+
+    def test_preflight_outputs_drive_downstream_job_needs_and_contracts(self):
+        ci_text = CI.read_text(encoding="utf-8")
+        validate = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
+        web = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
+        bff = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
+        sonar = ci_text.split("\n  sonar:\n", 1)[1].split("\n  required:\n", 1)[0]
         required = ci_text.split("\n  required:\n", 1)[1]
         self.assertIn("needs: preflight", validate)
         self.assertIn("needs: [preflight]", web)
@@ -1314,9 +1399,18 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("CUMULATIVE_BASE", cumulative)
         self.assertIn("--targets test:coverage", cumulative)
         self.assertIn("--report-dir \"$CI_REPORT_DIR/cumulative\"", cumulative)
-        self.assertIn("steps.nx-scope.outputs.unified == 'true' && steps.nx-validation-unified.outcome", validate)
-        self.assertIn("steps.nx-scope.outputs.unified != 'true' && steps.nx-validation-incremental.outcome", validate)
-        self.assertIn("steps.nx-scope.outputs.unified != 'true' && steps.nx-validation-cumulative.outcome", validate)
+        self.assertIn(
+            "steps.nx-scope.outputs.unified == 'true' && steps.nx-validation-unified.outcome",
+            validate,
+        )
+        self.assertIn(
+            "steps.nx-scope.outputs.unified != 'true' && steps.nx-validation-incremental.outcome",
+            validate,
+        )
+        self.assertIn(
+            "steps.nx-scope.outputs.unified != 'true' && steps.nx-validation-cumulative.outcome",
+            validate,
+        )
         verify = validate.split("id: verify-coverage", 1)[1].split(
             "- name: Summarize .NET coverage", 1
         )[0]
@@ -1329,6 +1423,9 @@ class WorkflowContractTests(unittest.TestCase):
         )[0]
         self.assertIn("INCREMENTAL_MODE", format_nx)
         self.assertIn("INCREMENTAL_BASE", format_nx)
+
+    def test_dual_scope_e2e_and_sonar_use_preflight_outputs(self):
+        ci_text = CI.read_text(encoding="utf-8")
         web = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
         bff = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
         for block in (web, bff):
@@ -1595,6 +1692,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('--github-output "$GITHUB_OUTPUT"', gate)
         self.assertIn('--summary-file "$GITHUB_STEP_SUMMARY"', gate)
 
+    def test_nightly_gate_blocks_heavy_jobs_on_eligibility(self):
+        nightly = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
         heavy_jobs = {}
         for name, end in [
             ("web-screenshots", "bff-e2e"),
@@ -1653,14 +1752,16 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("environment:", precheck)
         self.assertNotIn("concurrency:", precheck)
         self.assertIn("continue-on-error: true", precheck)
-        self.assertIn("pull-requests: read", precheck)
-        self.assertIn("actions: read", precheck)
-        self.assertIn("contents: read", precheck)
+        for permission in ["pull-requests: read", "actions: read", "contents: read"]:
+            self.assertIn(permission, precheck)
         for forbidden in ["pages: write", "id-token: write", "issues: write", "pull-requests: write"]:
             self.assertNotIn(forbidden, precheck.split("steps:", 1)[0])
         self.assertIn("pr-screenshot-precheck", precheck)
         self.assertIn("--github-output \"$GITHUB_OUTPUT\"", precheck)
-        self.assertIn("if: ${{ needs.precheck.result == 'success' && needs.precheck.outputs.eligible == 'true' }}", publish)
+        self.assertIn(
+            "if: ${{ needs.precheck.result == 'success' && needs.precheck.outputs.eligible == 'true' }}",
+            publish,
+        )
         self.assertIn("name: github-pages", publish)
         self.assertIn("group: screenshot-report-pages", publish)
         self.assertIn("cancel-in-progress: false", publish)
@@ -1668,31 +1769,33 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("id-token: write", publish)
         self.assertNotIn("Resolve pull request", publish)
         self.assertEqual(publish.count("pr-screenshot-recheck"), 2)
-        self.assertIn("pr-number: ${{ needs.precheck.outputs.pr_number }}", publish)
-        self.assertIn("gallery-url: ${{ needs.precheck.outputs.gallery_url }}", publish)
-        self.assertIn("run-url: ${{ github.event.workflow_run.html_url }}", publish)
-        self.assertIn("name: web-screenshots", publish)
-        self.assertIn("name: web-screenshot-diff", publish)
-        self.assertIn("needs.precheck.outputs.diff_artifact == 'valid'", publish)
-        self.assertIn("continue-on-error: true", publish)
-        self.assertIn("actions/checkout@", publish)
-        checkout_pos = publish.index("Check out trusted default branch")
-        recheck_pos = publish.index("Recheck pull request candidate is current")
-        download_pos = publish.index("Download web screenshot artifacts from CI run")
-        check_pos = publish.index("Check for captured screenshots")
-        toolchain_pos = publish.index("Set up native screenshot report toolchain")
-        cloud_pos = publish.index("Set up Nx Cloud")
-        final_recheck_pos = publish.index(
-            "Recheck pull request candidate before deploy and comment"
-        )
-        action_pos = publish.index("uses: ./.github/actions/publish-screenshot-report")
-        self.assertLess(checkout_pos, recheck_pos)
-        self.assertLess(recheck_pos, download_pos)
-        self.assertLess(download_pos, check_pos)
-        self.assertLess(check_pos, toolchain_pos)
-        self.assertLess(toolchain_pos, cloud_pos)
-        self.assertLess(cloud_pos, final_recheck_pos)
-        self.assertLess(final_recheck_pos, action_pos)
+        for expected in [
+            "pr-number: ${{ needs.precheck.outputs.pr_number }}",
+            "gallery-url: ${{ needs.precheck.outputs.gallery_url }}",
+            "run-url: ${{ github.event.workflow_run.html_url }}",
+            "name: web-screenshots",
+            "name: web-screenshot-diff",
+            "needs.precheck.outputs.diff_artifact == 'valid'",
+            "continue-on-error: true",
+            "actions/checkout@",
+        ]:
+            self.assertIn(expected, publish)
+
+    def test_pr_screenshot_publisher_runs_in_trusted_order(self):
+        text = (WORKFLOWS / "publish-pr-screenshot-report.yml").read_text(encoding="utf-8")
+        publish = text.split("\n  publish:\n", 1)[1]
+        ordered_markers = [
+            ("checkout", publish.index("Check out trusted default branch")),
+            ("recheck", publish.index("Recheck pull request candidate is current")),
+            ("download", publish.index("Download web screenshot artifacts from CI run")),
+            ("check", publish.index("Check for captured screenshots")),
+            ("toolchain", publish.index("Set up native screenshot report toolchain")),
+            ("cloud", publish.index("Set up Nx Cloud")),
+            ("final-recheck", publish.index("Recheck pull request candidate before deploy and comment")),
+            ("action", publish.index("uses: ./.github/actions/publish-screenshot-report")),
+        ]
+        for (left_name, left), (right_name, right) in zip(ordered_markers, ordered_markers[1:]):
+            self.assertLess(left, right, f"{left_name} must precede {right_name}")
         self.assertIn("repository: peterjokumsen/memorywell", publish)
         self.assertNotIn("ref: ${{ github.event.repository.default_branch }}", text)
         self.assertIn("persist-credentials: false", publish)

@@ -1,0 +1,15 @@
+"""Simple equivalent fixture that satisfies blocking complexity limits."""
+
+from __future__ import annotations
+
+
+def route_capture(batch: dict[str, object]) -> dict[str, object]:
+    items = batch.get("items", [])
+    if not isinstance(items, list):
+        return {"status": "error", "items": []}
+    results = [
+        item
+        for item in items
+        if isinstance(item, dict) and item.get("kind") == "note"
+    ]
+    return {"status": "ok", "items": results}
