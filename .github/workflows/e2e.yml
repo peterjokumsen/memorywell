@@ -227,7 +227,7 @@ jobs:
         id: validate
         env:
           SUITE: ${{ inputs.suite }}
-          PLATFORM: ${{ inputs.platform }}
+          E2E_PLATFORM: ${{ inputs.platform }}
           MANIFEST: ${{ inputs.manifest }}
           MATRIX: ${{ inputs.matrix }}
           EXECUTION_MODE: ${{ inputs.execution-mode }}
@@ -248,7 +248,7 @@ jobs:
             --manifest ci-reports/e2e/manifest.json \
             --matrix ci-reports/e2e/matrix.json \
             --suite "$SUITE" \
-            --platform "$PLATFORM" \
+            --platform "$E2E_PLATFORM" \
             --candidate-sha "$CANDIDATE_SHA" \
             --run-id "$RUN_ID" \
             --run-attempt "$RUN_ATTEMPT" \
@@ -268,7 +268,7 @@ jobs:
     environment: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && 'nx-cloud-main' || 'nx-cloud-read' }}
     env:
       SUITE: ${{ inputs.suite }}
-      PLATFORM: ${{ inputs.platform }}
+      E2E_PLATFORM: ${{ inputs.platform }}
       NX_CLOUD_ENABLED: ${{ inputs.nx-cloud-enabled }}
       NX_NO_CLOUD: ${{ inputs.nx-no-cloud }}
       NX_CLOUD_ACCESS_TOKEN: ${{ inputs.nx-cloud-enabled == 'true' && inputs.nx-no-cloud != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
@@ -311,7 +311,7 @@ jobs:
         if: ${{ inputs.scope-mode == 'full' }}
         run: |
           set -euo pipefail
-          args=(pnpm exec nx run-many -t e2e --projects="tag:platform:${PLATFORM}" --parallel=1)
+          args=(pnpm exec nx run-many -t e2e --projects="tag:platform:${E2E_PLATFORM}" --parallel=1)
           if [[ "${FRESH_VALIDATION:-false}" == "true" ]]; then
             args+=(--skip-nx-cache)
           fi
@@ -373,7 +373,7 @@ jobs:
       matrix: ${{ fromJSON(inputs.matrix) }}
     env:
       SUITE: ${{ inputs.suite }}
-      PLATFORM: ${{ inputs.platform }}
+      E2E_PLATFORM: ${{ inputs.platform }}
       NX_CLOUD_ENABLED: ${{ inputs.nx-cloud-enabled }}
       NX_NO_CLOUD: ${{ inputs.nx-no-cloud }}
       NX_CLOUD_ACCESS_TOKEN: ${{ inputs.nx-cloud-enabled == 'true' && inputs.nx-no-cloud != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')) && secrets.NX_CLOUD_ACCESS_TOKEN || secrets.NX_CLOUD_READ_TOKEN) || '' }}
@@ -453,7 +453,7 @@ jobs:
           fi
           ./tools/shims/ci e2e-matrix project-evidence \
             --suite "$SUITE" \
-            --platform "$PLATFORM" \
+            --platform "$E2E_PLATFORM" \
             --project "$PROJECT" \
             --candidate-sha "$CANDIDATE_SHA" \
             --run-id "$RUN_ID" \

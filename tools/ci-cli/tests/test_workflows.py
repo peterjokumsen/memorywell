@@ -1981,7 +1981,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("id: execute-serial-affected", text)
         self.assertIn("--parallel=1", text)
         self.assertIn('pnpm exec nx run "${PROJECT}:${TARGET}"', text)
-        self.assertIn("nx run-many -t e2e --projects=\"tag:platform:${PLATFORM}\"", text)
+        self.assertIn("nx run-many -t e2e --projects=\"tag:platform:${E2E_PLATFORM}\"", text)
         self.assertIn("name: e2e-project-${{ inputs.suite }}-${{ matrix.project }}", text)
         self.assertIn("dist/.playwright/screenshots", text)
         self.assertIn("actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f", text)
@@ -2151,6 +2151,11 @@ class WorkflowContractTests(unittest.TestCase):
             "VISUAL_APPLICABLE: ${{ inputs.visual-comparison }}", finalize_action
         )
         self.assertNotIn("git push", finalize_action)
+        self.assertEqual(finalize_action.count("      run: |"), 5)
+        self.assertEqual(finalize_action.count("      shell: bash"), 5)
+        self.assertIn("E2E_PLATFORM: ${{ inputs.platform }}", reusable)
+        self.assertNotRegex(reusable, r"(?m)^\s+PLATFORM:")
+        self.assertNotIn("$PLATFORM", reusable)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [
