@@ -16,7 +16,7 @@ test.describe('timeline screenshots', () => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Timeline', { viaDashboard: true });
-    await expect(page.getByRole('heading', { name: 'Chronicle Timeline' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: "Mila's Story" })).toBeVisible();
     await expect(page.getByText('First day at the lake')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-timeline', 'populated');
   });
@@ -26,7 +26,7 @@ test.describe('timeline screenshots', () => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Timeline', { viaDashboard: true });
-    await expect(page.getByRole('heading', { name: 'Chronicle Timeline' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: "Mila's Story" })).toBeVisible();
     await expect(page.getByText('First day at the lake')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-timeline', 'populated-dark');
   });
@@ -55,8 +55,17 @@ test.describe('timeline screenshots', () => {
     await mockBff(page);
     await openAppFromShell(page, 'Timeline', { viaDashboard: true });
     await page.getByPlaceholder('Search by text, alias, or milestone...').fill('no-such-memory');
-    await expect(page.getByText('No memories match your search')).toBeVisible();
+    await expect(page.getByText('No memories match your filters')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-timeline', 'no-match');
+  });
+
+  test('filters active', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page, { memories: SAMPLE_VARIED_MEMORIES });
+    await openAppFromShell(page, 'Timeline', { viaDashboard: true });
+    await page.getByPlaceholder('Search by text, alias, or milestone...').fill('garden');
+    await expect(page.getByText('1 of 3 memories match your filters.')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-timeline', 'filters-active');
   });
 
   test('error', async ({ page }, testInfo) => {

@@ -1,27 +1,47 @@
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import {
   ApiError,
   defaultBffClient,
   friendlyMessageForStatus,
 } from '@memorywell/ts-lib-api-client';
-import type { Role } from '@memorywell/ts-lib-domain';
+import type { Memory, Role } from '@memorywell/ts-lib-domain';
 import {
   AuthService,
   SessionContextService,
   createSessionResponse,
   sessionFetch,
 } from '@memorywell/web-lib-auth';
-import { vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TimelineComponent } from './timeline.component';
 
+const memory = (overrides: Partial<Memory> = {}): Memory => ({
+  id: '1',
+  chronicleId: 'c1',
+  contributorId: 'c1',
+  authorName: 'Alice',
+  authorAlias: 'Nana',
+  authorRelation: 'Grandmother',
+  date: '2026-01-01',
+  text: 'First steps in the garden',
+  ...overrides,
+});
+
 describe('TimelineComponent', () => {
+  let fixture: ComponentFixture<TimelineComponent>;
+  let comp: TimelineComponent;
+  let session: SessionContextService;
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [TimelineComponent],
       providers: [provideRouter([])],
     }).compileComponents();
+    fixture = TestBed.createComponent(TimelineComponent);
+    comp = fixture.componentInstance;
+    session = TestBed.inject(SessionContextService);
   });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -39,29 +59,53 @@ describe('TimelineComponent', () => {
     );
   }
 
+  function setChronicle(): void {
+    session.setHouseholds([{ id: 'h1', name: 'Home' }]);
+    session.selectHousehold('h1');
+    session.setChronicles([
+      {
+        id: 'c1',
+        householdId: 'h1',
+        name: 'Mila',
+        age: '3 years',
+        avatar: '',
+        memoryCount: 2,
+        lastActivity: 'today',
+      },
+    ]);
+  }
+
+  it('uses a personal chronicle title and subtitle', async () => {
+    await setRole('Owner');
+    setChronicle();
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain("Mila's Story");
+    expect(text).toContain('Memories for Mila');
+  });
+
+  it('shows a no-chronicle state instead of loading unauthorized data', async () => {
+    await setRole('Observer');
+    const list = vi.spyOn(defaultBffClient, 'listMemories');
+    fixture.detectChanges();
+    expect(list).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('Choose a chronicle');
+    expect(fixture.nativeElement.querySelector('a[href="/dashboard"]')).not.toBeNull();
+  });
+
   it('filters memories by query signal', async () => {
-    const fixture = TestBed.createComponent(TimelineComponent);
-    const comp = fixture.componentInstance;
     await setRole('Owner');
     comp.memories.set([
-      {
-        id: '1',
-        chronicleId: 'c1',
-        authorName: 'Alice',
-        authorAlias: 'Nana',
-        authorRelation: 'Grandmother',
-        date: '2026-01-01',
-        text: 'First steps in the garden',
-      },
-      {
+      memory({ id: '1', text: 'First steps in the garden' }),
+      memory({
         id: '2',
-        chronicleId: 'c1',
         authorName: 'Bob',
         authorAlias: 'Pop',
         authorRelation: 'Grandfather',
         date: '2026-01-02',
         text: 'Bedtime story',
-      },
+      }),
     ]);
     comp.query.set('garden');
     expect(comp.filteredMemories()).toHaveLength(1);
@@ -69,33 +113,111 @@ describe('TimelineComponent', () => {
   });
 
   it('hides other contributors memories from contributors', async () => {
-    const fixture = TestBed.createComponent(TimelineComponent);
-    const comp = fixture.componentInstance;
     await setRole('Full Contributor');
     comp.memories.set([
-      {
-        id: '1',
-        chronicleId: 'c1',
-        contributorId: 'someone-else',
-        authorName: 'Alice',
-        authorAlias: 'Nana',
-        authorRelation: 'Grandmother',
-        date: '2026-01-01',
-        text: 'Other memory',
-      },
-      {
-        id: '2',
-        chronicleId: 'c1',
-        contributorId: 'e2e-contributor-1',
-        authorName: 'Bob',
-        authorAlias: 'Pop',
-        authorRelation: 'Grandfather',
-        date: '2026-01-02',
-        text: 'Own memory',
-      },
+      memory({ id: '1', contributorId: 'someone-else', text: 'Other memory' }),
+      memory({ id: '2', contributorId: 'e2e-contributor-1', text: 'Own memory' }),
     ]);
-    await setRole('Full Contributor');
-    expect(comp.filteredMemories().map((memory) => memory.id)).toEqual(['2']);
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['2']);
+  });
+
+  it('groups memories by readable month/year and marks milestones without relying on color alone', async () => {
+    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([
+      memory({
+        id: '1',
+        date: '2026-12-05',
+        text: 'A December memory',
+        milestoneChapter: 'First words',
+      }),
+      memory({ id: '2', date: '2026-12-01', text: 'Earlier December memory' }),
+      memory({ id: '3', date: '2026-11-20', text: 'A November memory' }),
+      memory({ id: '4', date: '', text: 'A memory with no date' }),
+    ]);
+    await setRole('Owner');
+    setChronicle();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(comp.groupedMemories().map((group) => group.label)).toEqual([
+      'December 2026',
+      'November 2026',
+      'Undated memories',
+    ]);
+    expect(comp.groupedMemories()[0].memories.map((item) => item.id)).toEqual(['1', '2']);
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Milestone: First words');
+    const card = fixture.nativeElement.querySelector('.mw-memory-card') as HTMLElement;
+    expect(card.classList.contains('mw-memory-card--milestone')).toBe(true);
+    expect(card.querySelector('.mw-memory-card__milestone-icon')?.textContent).toContain('✦');
+    expect(text).toContain('2 memories');
+  });
+
+  it('filters by contributor, month, milestone and memory type and reports result count', async () => {
+    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([
+      memory({
+        id: 'varied-1',
+        contributorId: 'c1',
+        authorAlias: 'Grandma June',
+        date: '2026-12-05',
+        text: 'A voice note from the garden',
+        hasAudio: true,
+        audioDuration: '0:42',
+        milestoneChapter: 'Autumn adventures',
+        tags: ['outdoors'],
+      }),
+      memory({
+        id: 'varied-2',
+        contributorId: 'c2',
+        authorAlias: 'Uncle Sam',
+        date: '2026-12-04',
+        text: 'First snowman photo',
+        photoUrl: 'photos/synthetic-snowman.png',
+      }),
+      memory({
+        id: 'varied-3',
+        contributorId: 'c1',
+        authorAlias: 'Grandma June',
+        date: '2026-11-03',
+        text: 'Counted to ten',
+        milestoneChapter: 'First numbers',
+      }),
+    ]);
+    await setRole('Owner');
+    setChronicle();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    comp.contributorFilter.set('Uncle Sam');
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['varied-2']);
+    comp.contributorFilter.set('all');
+
+    comp.dateFilter.set('2026-12');
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['varied-1', 'varied-2']);
+    comp.dateFilter.set('all');
+
+    comp.milestoneFilter.set('First numbers');
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['varied-3']);
+    comp.milestoneFilter.set('all');
+
+    comp.typeFilter.set('voice');
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['varied-1']);
+    comp.typeFilter.set('photo');
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['varied-2']);
+    comp.typeFilter.set('text');
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['varied-3']);
+    comp.typeFilter.set('all');
+
+    comp.query.set('outdoors');
+    expect(comp.resultCount()).toBe(1);
+    expect(comp.hasActiveFilters()).toBe(true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('1 of 3 memories match your filters.');
+
+    comp.clearFilters();
+    expect(comp.resultCount()).toBe(3);
+    expect(comp.hasActiveFilters()).toBe(false);
   });
 
   it('shows a friendly API error without technical details when loading fails', async () => {
@@ -105,69 +227,57 @@ describe('TimelineComponent', () => {
         technicalMessage: 'BFF request failed (404): /api/memories?chronicleId=c1',
       }),
     );
-    const fixture = TestBed.createComponent(TimelineComponent);
-    TestBed.inject(SessionContextService).selectChronicle('c1');
-    await fixture.componentInstance.ngOnInit();
-    expect(fixture.componentInstance.error()).toBe(
+    await setRole('Owner');
+    setChronicle();
+    await comp.ngOnInit();
+    expect(comp.error()).toBe(
       'We could not find what you were looking for. It may have been moved or removed.',
     );
-    expect(fixture.componentInstance.error()).not.toMatch(/BFF request failed|404|\/api\//);
+    expect(comp.error()).not.toMatch(/BFF request failed|404|\/api\//);
   });
 
-  it('lets owners toggle memory privacy and reports update failures', async () => {
-    const fixture = TestBed.createComponent(TimelineComponent);
-    const comp = fixture.componentInstance;
+  it('lets owners toggle memory privacy and reports update failures without hiding the timeline', async () => {
     await setRole('Owner');
-    const memory = {
-      id: '1',
-      chronicleId: 'c1',
-      contributorId: 'owner-1',
-      authorName: 'Alice',
-      authorAlias: 'Nana',
-      authorRelation: 'Grandmother',
-      date: '2026-01-01',
-      text: 'First steps',
-    };
-    comp.memories.set([memory]);
+    const target = memory({ id: '1', isPrivate: false });
+    comp.memories.set([target]);
     const update = vi
       .spyOn(defaultBffClient, 'updateMemoryPrivacy')
-      .mockResolvedValueOnce({ ...memory, isPrivate: true })
-      .mockResolvedValueOnce({ ...memory, isPrivate: false })
+      .mockResolvedValueOnce({ ...target, isPrivate: true })
+      .mockResolvedValueOnce({ ...target, isPrivate: false })
       .mockRejectedValueOnce(new Error('boom'));
-    await comp.toggleMemoryPrivacy(memory);
+    await comp.toggleMemoryPrivacy(target);
     expect(update).toHaveBeenCalledWith('1', true);
     expect(comp.memories()[0].isPrivate).toBe(true);
     expect(comp.feedback()).toBe('Memory marked private.');
     await comp.toggleMemoryPrivacy(comp.memories()[0]);
     expect(comp.feedback()).toBe('Memory made public.');
     await comp.toggleMemoryPrivacy(comp.memories()[0]);
-    expect(comp.error()).toBe('We could not update this memory. Please try again.');
+    expect(comp.actionError()).toBe('We could not update this memory. Please try again.');
 
     await setRole('Full Contributor');
     await comp.toggleMemoryPrivacy(comp.memories()[0]);
     expect(update).toHaveBeenCalledTimes(3);
   });
 
-  it('distinguishes a search with no matches from an empty chronicle', () => {
-    const fixture = TestBed.createComponent(TimelineComponent);
-    const comp = fixture.componentInstance;
-    comp.memories.set([
-      {
-        id: '1',
-        chronicleId: 'c1',
-        authorName: 'Alice',
-        authorAlias: 'Nana',
-        authorRelation: 'Grandmother',
-        date: '2026-01-01',
-        text: 'First steps in the garden',
-      },
+  it('distinguishes a filtered no-match state from an empty chronicle and clears filters', async () => {
+    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([
+      memory({ id: '1', text: 'First steps in the garden' }),
     ]);
+    await setRole('Owner');
+    setChronicle();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
     comp.query.set('beach');
     fixture.detectChanges();
     const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('No memories match your search');
-    expect(text).toContain('Clear search');
+    expect(text).toContain('No memories match your filters');
+    expect(text).toContain('Clear filters');
     expect(text).not.toContain('No memories found');
+
+    comp.clearFilters();
+    fixture.detectChanges();
+    expect(comp.filteredMemories()).toHaveLength(1);
   });
 
   it('renders a distinct error state with retry when loading fails', async () => {
@@ -177,8 +287,8 @@ describe('TimelineComponent', () => {
         technicalMessage: 'BFF request failed (503): /api/memories?chronicleId=c1',
       }),
     );
-    const fixture = TestBed.createComponent(TimelineComponent);
-    TestBed.inject(SessionContextService).selectChronicle('c1');
+    await setRole('Owner');
+    setChronicle();
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -190,9 +300,8 @@ describe('TimelineComponent', () => {
 
   it('renders the empty chronicle state with a permitted capture action and retries errors', async () => {
     vi.spyOn(defaultBffClient, 'listMemories').mockRejectedValueOnce(new Error('boom'));
-    const fixture = TestBed.createComponent(TimelineComponent);
     await setRole('Owner');
-    TestBed.inject(SessionContextService).selectChronicle('c1');
+    setChronicle();
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -204,5 +313,42 @@ describe('TimelineComponent', () => {
     fixture.detectChanges();
     expect(element.textContent).toContain('No memories found');
     expect(element.textContent).toContain('Capture a memory');
+  });
+
+  it('reloads and clears stale memories when the active chronicle changes', async () => {
+    const list = vi
+      .spyOn(defaultBffClient, 'listMemories')
+      .mockResolvedValueOnce([memory({ id: 'c1-memory', chronicleId: 'c1', text: 'Mila memory' })])
+      .mockResolvedValueOnce([
+        memory({ id: 'c2-memory', chronicleId: 'c2', text: 'Theo memory', date: '2026-12-02' }),
+      ]);
+    await setRole('Owner');
+    setChronicle();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(list).toHaveBeenCalledWith('c1');
+    expect(fixture.nativeElement.textContent).toContain('Mila memory');
+
+    session.setChronicles([
+      ...session.chronicles(),
+      {
+        id: 'c2',
+        householdId: 'h1',
+        name: 'Theo',
+        age: '1 year',
+        avatar: '',
+        memoryCount: 1,
+        lastActivity: 'yesterday',
+      },
+    ]);
+    session.selectChronicle('c2');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(list).toHaveBeenCalledWith('c2');
+    expect(fixture.nativeElement.textContent).toContain("Theo's Story");
+    expect(fixture.nativeElement.textContent).toContain('Theo memory');
+    expect(fixture.nativeElement.textContent).not.toContain('Mila memory');
   });
 });

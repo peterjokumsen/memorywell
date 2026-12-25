@@ -16,6 +16,7 @@ import { StatusBadgeComponent } from './status-badge.component';
       appearance="outlined"
       class="mw-memory-card"
       [class.mw-memory-card--content-first]="contentFirst()"
+      [class.mw-memory-card--milestone]="!!memory().milestoneChapter"
     >
       @if (!contentFirst()) {
         <div class="mw-memory-card__header">
@@ -30,10 +31,19 @@ import { StatusBadgeComponent } from './status-badge.component';
       }
       <mat-card-content class="mw-memory-card__content">
         <p class="mw-memory-card__text">{{ memory().text }}</p>
-        @if (memory().milestoneChapter || memory().hasAudio || (memory().tags?.length ?? 0) > 0) {
+        @if (
+          memory().milestoneChapter ||
+          memory().hasAudio ||
+          memory().photoUrl ||
+          memory().isPrivate ||
+          (memory().tags?.length ?? 0) > 0
+        ) {
           <div class="mw-memory-card__badges">
             @if (memory().milestoneChapter; as milestone) {
-              <mw-status-badge [label]="milestone" tone="warning" />
+              <span class="mw-memory-card__milestone">
+                <span class="mw-memory-card__milestone-icon" aria-hidden="true">✦</span>
+                <mw-status-badge [label]="'Milestone: ' + milestone" tone="warning" />
+              </span>
             }
             @if (memory().hasAudio) {
               @if (memory().audioDuration; as duration) {
@@ -42,16 +52,15 @@ import { StatusBadgeComponent } from './status-badge.component';
                 <mw-status-badge label="Voice note" tone="info" />
               }
             }
+            @if (memory().photoUrl) {
+              <mw-status-badge label="Photo" tone="info" />
+            }
             @if (memory().isPrivate) {
               <mw-status-badge label="Private" tone="warning" />
             }
             @for (tag of memory().tags ?? []; track tag) {
               <mw-status-badge [label]="tag" tone="neutral" />
             }
-          </div>
-        } @else if (memory().isPrivate) {
-          <div class="mw-memory-card__badges">
-            <mw-status-badge label="Private" tone="warning" />
           </div>
         }
         <ng-content />
@@ -134,11 +143,24 @@ import { StatusBadgeComponent } from './status-badge.component';
         font-size: var(--mw-font-size-lg);
         color: var(--mw-text);
       }
+      .mw-memory-card--milestone {
+        border-left: 4px solid var(--mw-milestone);
+      }
       .mw-memory-card__badges {
         display: flex;
         flex-wrap: wrap;
+        align-items: center;
         gap: var(--mw-space-2);
         margin-top: var(--mw-space-3);
+      }
+      .mw-memory-card__milestone {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--mw-space-1);
+      }
+      .mw-memory-card__milestone-icon {
+        color: var(--mw-milestone);
+        font-size: var(--mw-font-size-sm);
       }
       .mw-memory-card__privacy {
         margin-top: var(--mw-space-3);
