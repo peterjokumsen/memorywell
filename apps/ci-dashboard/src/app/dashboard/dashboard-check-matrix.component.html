@@ -9,9 +9,9 @@
   </p>
 
   @if (gateResults().length === 0) {
-    <div class="dashboard-notice is-warning" role="status">
+    <output class="dashboard-notice is-warning">
       Required dependency results are unavailable in this report; do not treat the run as validated.
-    </div>
+    </output>
   } @else {
     <div class="dashboard-table-wrap">
       <table class="dashboard-table">

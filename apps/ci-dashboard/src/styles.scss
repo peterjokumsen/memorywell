@@ -393,6 +393,7 @@ img {
 }
 
 .dashboard-notice {
+  display: block;
   margin: var(--report-space-3) 0;
   padding: var(--report-space-3);
   border: var(--report-border-width) solid var(--report-border);

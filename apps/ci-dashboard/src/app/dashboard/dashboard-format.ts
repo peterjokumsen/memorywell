@@ -63,21 +63,20 @@ export function isNotApplicableStatus(status: string | null | undefined): boolea
 }
 
 export function statusClass(status: string | null | undefined): string {
-  const value = status || 'unknown';
-  if (value === 'success' || value === 'passed' || value === 'compared' || value === 'valid') {
+  if (!status || status === 'unknown' || status === 'blocked' || status === 'unavailable') {
+    return 'is-warning';
+  }
+  if (status === 'success' || status === 'passed' || status === 'compared' || status === 'valid') {
     return 'is-success';
   }
   if (
-    value === 'failure' ||
-    value === 'failed' ||
-    value === 'cancelled' ||
-    value === 'invalid' ||
-    value === 'error'
+    status === 'failure' ||
+    status === 'failed' ||
+    status === 'cancelled' ||
+    status === 'invalid' ||
+    status === 'error'
   ) {
     return 'is-failure';
-  }
-  if (value === 'blocked' || value === 'unavailable' || value === 'unknown') {
-    return 'is-warning';
   }
   return 'is-neutral';
 }

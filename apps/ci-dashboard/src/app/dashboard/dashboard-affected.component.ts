@@ -50,8 +50,8 @@ export class DashboardAffectedComponent {
     ) {
       return false;
     }
-    const left = [...incremental.affectedProjects].sort();
-    const right = [...cumulative.affectedProjects].sort();
+    const left = [...incremental.affectedProjects].sort((a, b) => a.localeCompare(b));
+    const right = [...cumulative.affectedProjects].sort((a, b) => a.localeCompare(b));
     return left.every((project, index) => project === right[index]);
   });
 
