@@ -54,20 +54,21 @@ required them; the action does not install Azure CLI or browsers globally.
 
 ## Job matrix
 
-| Job                  | Native tools                                                                                                                                                                                 | Removed container-only work             |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `preflight`          | Node/pnpm + frozen install, .NET SDK, Go, Python for graph construction only; no restore/build/test/browser/Functions/Bicep/coverage/pre-commit/java                                         | Universal toolchain image               |
-| `validate`           | Node/pnpm + frozen install, .NET restore + local tool restore, Go, Python + pre-commit + coverage, Bicep; Ruff/complexipy when `needs_python_lint` is planned                                | Universal toolchain image               |
-| `web-e2e`            | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies                                                                                      | Universal toolchain image               |
-| `bff-e2e`            | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start`                                                                                    | Universal toolchain image               |
-| `sonar`              | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                                                                                                       | Node/pnpm not needed                    |
-| `sonar.yml` coverage | Node/pnpm + frozen install, .NET restore, Go modules, Python + coverage and pinned Ruff/complexipy; full workspace `test:coverage`                                                           | Sonar scanner/tools not needed          |
-| `sonar.yml` scan     | .NET restore, Go, Python, JDK 21, pinned SonarScanner for .NET; verifies same-candidate coverage provenance before scanning                                                                  | Node/pnpm not needed                    |
-| `release`            | Node/pnpm + frozen install, .NET SDK for Nx graph, Go, Python where the release CLI runs                                                                                                     | Universal toolchain image               |
-| `release` cleanup    | Preinstalled `gh` and a GitHub App token only                                                                                                                                                | All language toolchains                 |
-| `teardown`           | Go for the CLI, preinstalled `az` and standard runner tools                                                                                                                                  | Node/.NET/Python image                  |
-| `nightly`/reports    | Parallel full Web E2E (Node/pnpm, Go, Playwright, `NX_DOTNET_DISABLE=true`) and full BFF E2E (Node/pnpm, .NET restore, Go, Functions, checks write); report publisher uses Node/pnpm/Go only | .NET/browser/unused tools in report job |
-| `Required`           | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                                                                                                      | Container init (~83% of job)            |
+| Job                  | Native tools                                                                                                                                                                                 | Removed container-only work                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `preflight`          | Node/pnpm + frozen install, .NET SDK, Go, Python for graph construction only; no restore/build/test/browser/Functions/Bicep/coverage/pre-commit/java                                         | Universal toolchain image                                             |
+| `validate`           | Node/pnpm + frozen install, .NET restore + local tool restore, Go, Python + pre-commit + coverage, Bicep; Ruff/complexipy when `needs_python_lint` is planned                                | Universal toolchain image                                             |
+| `web-e2e`            | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies                                                                                      | Universal toolchain image                                             |
+| `bff-e2e`            | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start`                                                                                    | Universal toolchain image                                             |
+| `sonar`              | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                                                                                                       | Node/pnpm not needed                                                  |
+| `sonar.yml` coverage | Node/pnpm + frozen install, .NET restore, Go modules, Python + coverage and pinned Ruff/complexipy; full workspace `test:coverage`                                                           | Sonar scanner/tools not needed                                        |
+| `sonar.yml` scan     | .NET restore, Go, Python, JDK 21, pinned SonarScanner for .NET; verifies same-candidate coverage provenance before scanning                                                                  | Node/pnpm not needed                                                  |
+| `release`            | Node/pnpm + frozen install, .NET SDK for Nx graph, Go, Python where the release CLI runs                                                                                                     | Universal toolchain image                                             |
+| `release` cleanup    | Preinstalled `gh` and a GitHub App token only                                                                                                                                                | All language toolchains                                               |
+| `teardown`           | Go for the CLI, preinstalled `az` and standard runner tools                                                                                                                                  | Node/.NET/Python image                                                |
+| `nightly`/reports    | Parallel full Web E2E (Node/pnpm, Go, Playwright, `NX_DOTNET_DISABLE=true`) and full BFF E2E (Node/pnpm, .NET restore, Go, Functions, checks write); report publisher uses Node/pnpm/Go only | .NET/browser/unused tools in report job                               |
+| `e2e.yml` parallel   | Per-project isolated runners install node/pnpm/deps/Go plus only the suite's Playwright+.NET+Functions tools; fan-in aggregation installs Go only (no browser/.NET/Functions setup)          | Repeated full-stack toolchains and CLI builds on every project runner |
+| `Required`           | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                                                                                                      | Container init (~83% of job)                                          |
 
 Playwright browsers and Playwright versioned cache keys are handled only by
 jobs that run browser tests. `validate` and the PR/merge-group `sonar` job keep
@@ -172,6 +173,14 @@ candidate-plan` consumes the resolved scope outputs and batches all
    separate; graph state is never cached across candidates/worktrees.
    `validate`, `web-e2e` and `bff-e2e` have job-level `needs: [preflight]` and no
    longer re-resolve scope or re-plan tasks; they consume `needs.preflight.outputs`.
+   Preflight also validates `e2e_execution_mode`/`e2e_max_parallel` and emits
+   bounded `web_e2e_matrix`/`web_e2e_manifest` and counterpart BFF outputs;
+   opt-in parallel jobs pass those exact inputs to the reusable
+   `.github/workflows/e2e.yml`, while serial remains the default and rollback
+   path. Nightly parallel mode uses `ci e2e-plan` for full-inventory matrices,
+   `ci e2e-matrix` for fail-closed per-project evidence validation, and
+   `ci e2e-benchmark` for hosted timing/cost/parity evidence (see
+   `docs/CI_BENCHMARKS.md` for the serial-default rollout decision).
    `validate` first compares incremental and cumulative scopes: when modes and
    bases match it runs one unified `ci nx-validate`
    (`lint,build,format:check,test:coverage` reporting into `ci-reports`), while

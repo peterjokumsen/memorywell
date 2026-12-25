@@ -277,6 +277,14 @@ or other live settings from CI/repository code.
   even when the E2E step also failed. On non-PR runs screenshot capture and
   comparison are intentionally `not-applicable` and do not emit a
   baseline-not-comparable warning.
+- E2E test records may include an optional bounded `projects` array with each
+  project's JUnit status and counts (backward-compatible additive field). The
+  public projection allowlists it and the dashboard quality view shows it as a
+  per-project breakdown. Reusable parallel execution's fail-closed fan-in
+  validates exact expected projects/evidence and emits the same canonical
+  `ci-report-web-e2e`/`ci-report-bff-e2e` producer artifacts; missing, extra,
+  stale, duplicate or malformed project evidence fails the job instead of
+  producing a passing report or duplicate check annotations.
 - Screenshot evidence comes from the existing `report-metadata.json` and
   `results.json` plus baseline selection outputs. Baseline status is `valid`,
   `awaiting-baseline`, `unavailable`, `incompatible`, `invalid` or `unknown`.
