@@ -29,6 +29,20 @@ authoritative document rather than duplicating rules here.
    - Conclude with a brief bulleted summary of actions done and verification
      commands run.
 
+## Agent Workflows
+
+Canonical, tool-neutral playbooks for issue-driven sessions live under
+[`.agents/workflows/`](.agents/workflows/README.md). Use that index for shared
+argument, safety, validation, traceability, and handover rules; existing
+skills, sub-agents, and authoritative documents linked there remain the source
+of their concerns. Thin OpenCode adapters under `.opencode/commands/` expand
+arguments and point to these playbooks rather than duplicating instructions.
+
+| Operation | OpenCode command    | Playbook                                                         |
+| --------- | ------------------- | ---------------------------------------------------------------- |
+| Plan      | `/plan #issue`      | [`.agents/workflows/plan.md`](.agents/workflows/plan.md)         |
+| Validate  | `/validate [scope]` | [`.agents/workflows/validate.md`](.agents/workflows/validate.md) |
+
 ## Issue Traceability & Session Accountability
 
 GitHub issues are the shared record of significant work, decisions, and
