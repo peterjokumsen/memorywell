@@ -15,14 +15,17 @@ import {
   type JourneyStep,
 } from '@memorywell/web-lib-ui';
 
+function errorStatus(err: unknown): number {
+  if (err instanceof ApiError) return err.status;
+  if (typeof err === 'object' && err !== null && 'status' in err) {
+    const status = (err as { status?: unknown }).status;
+    if (typeof status === 'number') return status;
+  }
+  return 0;
+}
+
 function claimErrorMessage(err: unknown): string {
-  const status =
-    err instanceof ApiError
-      ? err.status
-      : typeof (err as { status?: unknown } | null)?.status === 'number'
-        ? (err as { status: number }).status
-        : 0;
-  switch (status) {
+  switch (errorStatus(err)) {
     case 400:
       return 'Some invitation details are missing or look invalid. Check the code and display alias, then try again.';
     case 401:
@@ -362,13 +365,7 @@ export class InviteClaimComponent {
       });
       await this.confirmClaimedMembership();
     } catch (err) {
-      const status =
-        err instanceof ApiError
-          ? err.status
-          : typeof (err as { status?: unknown } | null)?.status === 'number'
-            ? (err as { status: number }).status
-            : 0;
-      this.requiresSignIn.set(status === 401);
+      this.requiresSignIn.set(errorStatus(err) === 401);
       this.statusTone.set('error');
       this.statusMessage.set(claimErrorMessage(err));
     } finally {
