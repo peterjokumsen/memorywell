@@ -230,6 +230,14 @@ func Preflight(ctx context.Context, opts *Options, _ string) int {
 // Azure command can mutate resources.
 func validateDeploymentNames(opts Options) int {
 	cfg := opts.Config
+	if err := cfg.ValidateProfile(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if err := cfg.ValidateDevSyntheticUsers(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
 	if strings.TrimSpace(cfg.BaseName) == "" {
 		opts.Log.Error("BASE_NAME is not set. Copy .env.example to .env and fill it in.")
 		return 1
@@ -239,6 +247,14 @@ func validateDeploymentNames(opts Options) int {
 		return 1
 	}
 	if err := cfg.ValidateResourceGroupNames(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if err := cfg.ValidateDerivedNames(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if err := opts.validateProfileOverrides(); err != nil {
 		opts.Log.Error(err.Error())
 		return 1
 	}
@@ -311,16 +327,26 @@ func (o *Options) loadOutputs() *config.Outputs {
 		}
 		return &config.Outputs{}
 	}
+	if err := outputs.ValidateProvenance(o.Config, path); err != nil {
+		o.Log.Error("Rejected outputs file " + path + ": " + err.Error())
+		if legacy := o.Config.LegacyOutputsPath(); legacy != path && fileExists(legacy) && o.Config.Environment == config.EnvironmentDev {
+			o.Log.Warn("Legacy outputs file " + legacy + " exists but has no profile provenance and is not consumed automatically.")
+		}
+		return &config.Outputs{}
+	}
 	return outputs
 }
 
-func (o *Options) saveOutputs(outputs *config.Outputs) {
+func (o *Options) saveOutputs(outputs *config.Outputs) error {
 	if o.Log.DryRun() {
-		return
+		return nil
 	}
+	outputs.SetProvenance(o.Config)
 	if err := outputs.Save(o.Config.OutputsPath()); err != nil {
-		o.Log.Warn("Could not save outputs: " + err.Error())
+		o.Log.Error("Could not save outputs: " + err.Error())
+		return err
 	}
+	return nil
 }
 
 // shouldSkip reports a cache hit after confirming the resource group still
@@ -359,7 +385,7 @@ func (o *Options) recordSuccess(unit, fingerprint string) {
 	entries := cache.Load(path)
 	cache.Record(entries, unit, fingerprint, o.Now().UTC().Format("2006-01-02T15:04:05Z"))
 	if err := cache.Save(path, entries); err != nil {
-		o.Log.Warn("Could not save provision cache: " + err.Error())
+		o.Log.Warn("Could not save provision cache; success was not recorded: " + err.Error())
 	}
 }
 

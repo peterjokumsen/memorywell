@@ -190,7 +190,7 @@ func verifyPostgres(ctx context.Context, opts Options) (skip bool, fail bool) {
 }
 
 func verifyStorage(ctx context.Context, opts Options) (skip bool, fail bool) {
-	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	outputs, err := config.LoadOutputsFor(opts.Config.OutputsPath(), opts.Config)
 	if err != nil {
 		opts.Log.Error("Storage protection: could not read provisioning outputs.")
 		return false, true

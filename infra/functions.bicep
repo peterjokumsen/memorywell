@@ -1,4 +1,4 @@
-import { GlobalInputs, EnvironmentType } from './_types.bicep'
+import { GlobalInputs, EnvironmentType, classificationTags, resolveProfile } from './_types.bicep'
 import { ResourceGroupInputs } from './modules/_types.bicep'
 
 targetScope = 'subscription'
@@ -22,6 +22,23 @@ param enablePostgres bool = false
 param eventGridDomainEndpoint string = ''
 param coreFunctionsSubnetId string = ''
 param bffFunctionsSubnetId string = ''
+param enableDevSyntheticUsers bool = false
+
+var profile = resolveProfile(environment)
+var privateProfile = profile.privateNetworkingRequired
+var devProfile = environment == 'dev'
+var devNetworkOverride = devProfile && (!empty(coreFunctionsSubnetId) || !empty(bffFunctionsSubnetId))
+var missingNetworkIntegration = privateProfile && (empty(coreFunctionsSubnetId) || empty(bffFunctionsSubnetId))
+var networkGuard = devNetworkOverride
+  ? fail('Dev profile must not integrate Function Apps with a VNet subnet.')
+  : missingNetworkIntegration
+      ? fail('Private profiles require core and BFF Function subnet IDs for VNet integration.')
+      : ''
+var guardSuffix = take(networkGuard, 0)
+var devSyntheticGuard = enableDevSyntheticUsers && !devProfile
+  ? fail('enableDevSyntheticUsers is only allowed for the dev disposable/synthetic profile.')
+  : ''
+var devSyntheticSuffix = take(devSyntheticGuard, 0)
 
 var globalInputs GlobalInputs = {
   cosmosAccountName: ''
@@ -34,18 +51,13 @@ var globalInputs GlobalInputs = {
   developerPrincipalObjectId: ''
   keys: { postgres: '' }
 }
-var tags = {
-  Environment: environment
-  BaseName: baseName
-  Lifecycle: environment == 'dev' ? 'disposable' : 'persistent'
-  DataClass: environment == 'dev' ? 'synthetic' : 'family'
-}
+var tags = classificationTags(baseName, environment)
 var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: resourceGroupName, tags: tags }
 
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }
 
 module coreFunctions './modules/functions.bicep' = {
-  name: '${deployment().name}-core'
+  name: '${deployment().name}${guardSuffix}${devSyntheticSuffix}-core'
   scope: rg
   params: {
     inputs: inputs
@@ -61,12 +73,13 @@ module coreFunctions './modules/functions.bicep' = {
     postgresConnKey: postgresConnKey
     enablePostgres: enablePostgres
     eventGridDomainEndpoint: eventGridDomainEndpoint
-    functionsSubnetId: coreFunctionsSubnetId
+    functionsSubnetId: privateProfile ? coreFunctionsSubnetId : ''
+    enableDevSyntheticUsers: enableDevSyntheticUsers
   }
 }
 
 module bffFunction './modules/bff-function.bicep' = {
-  name: '${deployment().name}-bff'
+  name: '${deployment().name}${guardSuffix}${devSyntheticSuffix}-bff'
   scope: rg
   params: {
     inputs: inputs
@@ -82,7 +95,8 @@ module bffFunction './modules/bff-function.bicep' = {
     postgresConnKey: postgresConnKey
     enablePostgres: enablePostgres
     eventGridDomainEndpoint: eventGridDomainEndpoint
-    functionsSubnetId: bffFunctionsSubnetId
+    functionsSubnetId: privateProfile ? bffFunctionsSubnetId : ''
+    enableDevSyntheticUsers: enableDevSyntheticUsers
   }
 }
 
@@ -91,7 +105,7 @@ module swa './modules/swa.bicep' = {
   scope: rg
   params: {
     appInsightsConnectionString: appInsightsConnectionString
-    name: 'web-${baseName}'
+    name: 'web-${baseName}-${environment}'
     location: location
     tags: tags
   }

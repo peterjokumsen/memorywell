@@ -477,7 +477,7 @@ func generateEnvCommand(ctx context.Context, rc *RunContext, args []string) int 
 	fs := flag.NewFlagSet("generate-env", flag.ContinueOnError)
 	fs.SetOutput(rc.Stderr)
 	baseName := fs.String("base-name", "", "base resource name")
-	environment := fs.String("environment", "", "dev, test or prod")
+	environment := fs.String("environment", "", "dev, staging, prod or legacy test")
 	location := fs.String("location", "", "Azure region")
 	force := fs.Bool("force", false, "replace an existing .env")
 	if code := parseFlags(fs, args); code >= 0 {

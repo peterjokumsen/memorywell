@@ -1,4 +1,5 @@
 import { ResourceGroupInputs } from './_types.bicep'
+import { resolveProfile } from '../_types.bicep'
 
 param inputs ResourceGroupInputs
 param identityPrincipalIds string[]
@@ -19,9 +20,22 @@ param periodicBackupRetentionHours int = 168
 param periodicBackupIntervalMinutes int = 240
 param privateEndpointsSubnetId string = ''
 param cosmosPrivateDnsZoneId string = ''
-param disablePublicNetworkAccess bool = true
+param disablePublicNetworkAccess bool?
 
-var usePrivateEndpoint = !empty(privateEndpointsSubnetId) && !empty(cosmosPrivateDnsZoneId)
+var profile = resolveProfile(inputs.global.environment)
+var privateProfile = profile.privateNetworkingRequired
+var disablePublicNetworkAccessEffective = disablePublicNetworkAccess ?? profile.disableCosmosPublicNetwork
+var hasPrivateEndpointInputs = !empty(privateEndpointsSubnetId) && !empty(cosmosPrivateDnsZoneId)
+var devPrivateConflict = !privateProfile && (!empty(privateEndpointsSubnetId) || !empty(cosmosPrivateDnsZoneId) || disablePublicNetworkAccessEffective)
+var missingPrivateInputs = privateProfile && !hasPrivateEndpointInputs
+var publicFallback = privateProfile && !disablePublicNetworkAccessEffective
+var privateGuard = devPrivateConflict
+  ? fail('Dev profile must not create a Cosmos private endpoint or disable Cosmos public network access.')
+  : missingPrivateInputs
+      ? fail('Private profiles require Cosmos private subnet and private DNS zone IDs; refusing public fallback.')
+      : publicFallback ? fail('Private profiles must disable Cosmos public network access.') : ''
+var guardSuffix = take(privateGuard, 0)
+var usePrivateEndpoint = privateProfile && hasPrivateEndpointInputs && disablePublicNetworkAccessEffective
 
 type containerDefinition = {
   name: string
@@ -51,7 +65,7 @@ var containers containerDefinition[] = [
 var cosmosDataContributorRoleId = '00000000-0000-0000-0000-000000000002'
 
 resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
-  name: inputs.global.cosmosAccountName
+  name: '${inputs.global.cosmosAccountName}${guardSuffix}'
   location: inputs.global.location
   tags: inputs.tags
   kind: 'GlobalDocumentDB'
@@ -82,7 +96,7 @@ resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
     // data-plane role below. Without this the account key still works and
     // nothing actually forces clients off keys.
     disableLocalAuth: true
-    publicNetworkAccess: usePrivateEndpoint && disablePublicNetworkAccess ? 'Disabled' : 'Enabled'
+    publicNetworkAccess: usePrivateEndpoint && disablePublicNetworkAccessEffective ? 'Disabled' : 'Enabled'
     locations: [{ locationName: inputs.global.location, failoverPriority: 0 }]
   }
 }
@@ -200,4 +214,4 @@ output freeTierEnabled bool = cosmosMode == 'provisioned' && enableFreeTier
 output sharedThroughput int = cosmosMode == 'provisioned' ? sharedThroughput : 0
 output backupPolicyType string = backupPolicyType
 output continuousBackupTier string = backupPolicyType == 'Continuous' ? continuousBackupTier : ''
-output publicNetworkAccess string = usePrivateEndpoint && disablePublicNetworkAccess ? 'Disabled' : 'Enabled'
+output publicNetworkAccess string = usePrivateEndpoint && disablePublicNetworkAccessEffective ? 'Disabled' : 'Enabled'

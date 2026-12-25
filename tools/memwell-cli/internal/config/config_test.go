@@ -385,12 +385,12 @@ func TestPathHelpers(t *testing.T) {
 		Root: "/repo", CacheDir: "/cache", BaseName: "mw", Environment: "dev", SubscriptionID: "sub",
 	}
 	tests := map[string]string{
-		"provision":  "/cache/memorywell-mw-dev-provision-cache.json",
-		"deployment": "/cache/memorywell-mw-dev.deployment",
-		"shared":     "/cache/memorywell-mw-shared.deployment",
+		"provision":  "/cache/memorywell-sub-mw-dev-provision-cache.json",
+		"deployment": "/cache/memorywell-sub-mw-dev.deployment",
+		"shared":     "/cache/memorywell-sub-mw-shared.deployment",
 		"subname":    "/cache/memorywell-subscription-name-sub",
-		"outputs":    "/repo/.provision-outputs.json",
-		"publish":    "/repo/.publish-cache.json",
+		"outputs":    "/repo/.memwell/sub/mw/dev/outputs.json",
+		"publish":    "/repo/.memwell/sub/mw/dev/publish-cache.json",
 	}
 	got := map[string]string{
 		"provision":  cfg.ProvisionCachePath(),

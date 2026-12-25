@@ -453,8 +453,17 @@ func TestProvisionEnvProgressHierarchyAndCacheHitSkip(t *testing.T) {
 	opts.BicepOnly = true
 
 	// Cache-hit functions, normal foundation/databases.
+	if code := opts.saveFoundationOutputs(context.Background(), "mw-d-seed-foundation", false); code != 0 {
+		t.Fatalf("seed foundation outputs code = %d", code)
+	}
+	if code := opts.saveDatabasesOutputs(context.Background(), "mw-d-seed-databases", false); code != 0 {
+		t.Fatalf("seed databases outputs code = %d", code)
+	}
+	if code := opts.saveEventGridOutputs(context.Background(), "mw-d-seed-eventgrid", false); code != 0 {
+		t.Fatalf("seed eventgrid outputs code = %d", code)
+	}
 	entries := map[string]cache.Entry{}
-	fp := opts.infraFingerprint(strings.Join(MessagingQueues, ","), "out-1", "enablePostgres=false")
+	fp := opts.functionsFingerprint(opts.loadOutputs())
 	cache.Record(entries, "env:functions", fp, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
 		t.Fatal(err)

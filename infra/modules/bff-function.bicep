@@ -16,6 +16,13 @@ param postgresConnKey string
 param enablePostgres bool = false
 param eventGridDomainEndpoint string = ''
 param functionsSubnetId string = ''
+param enableDevSyntheticUsers bool = false
+
+var devSyntheticGuard = enableDevSyntheticUsers && inputs.global.environment != 'dev'
+  ? fail('enableDevSyntheticUsers is only allowed for the dev disposable/synthetic profile.')
+  : ''
+var devSyntheticSuffix = take(devSyntheticGuard, 0)
+var devSyntheticEnabled = inputs.global.environment == 'dev' && enableDevSyntheticUsers
 
 var planName = 'plan-bff-${inputs.global.baseName}-${inputs.global.environment}'
 var appName = 'bff-${inputs.global.baseName}-${inputs.global.environment}'
@@ -39,6 +46,7 @@ var baseAppSettings = [
   { name: 'Logging__LogLevel__MemoryWell', value: 'Information' }
   { name: 'EVENT_GRID_DOMAIN_ENDPOINT', value: eventGridDomainEndpoint }
   { name: 'CORS_ALLOWED_ORIGINS', value: corsAllowedOrigins }
+  { name: 'DEV_SYNTHETIC_USERS_ENABLED', value: devSyntheticEnabled ? 'true' : 'false' }
 ]
 
 var postgresAppSettings = enablePostgres
@@ -72,7 +80,7 @@ resource blobDataOwner 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 }
 
 resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
-  name: planName
+  name: '${take(devSyntheticSuffix, 0)}${planName}'
   location: inputs.global.location
   tags: inputs.tags
   kind: 'functionapp'

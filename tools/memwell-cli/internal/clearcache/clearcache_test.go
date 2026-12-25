@@ -14,9 +14,9 @@ func setup(t *testing.T) (Options, *bytes.Buffer, *bytes.Buffer, string, string)
 	t.Helper()
 	root := t.TempDir()
 	provision := filepath.Join(t.TempDir(), "provision-cache.json")
-	publish := filepath.Join(root, ".publish-cache.json")
-	t.Setenv("PROVISION_CACHE_FILE", provision)
 	cfg := config.FromEnv(root, map[string]string{"BASE_NAME": "mw"})
+	publish := cfg.PublishCachePath()
+	t.Setenv("PROVISION_CACHE_FILE", provision)
 	cfg.CacheDir = t.TempDir()
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 	return Options{Config: cfg, Out: stdout, Err: stderr}, stdout, stderr, provision, publish
@@ -24,6 +24,9 @@ func setup(t *testing.T) (Options, *bytes.Buffer, *bytes.Buffer, string, string)
 
 func touch(t *testing.T, path string) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}

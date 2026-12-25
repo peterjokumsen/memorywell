@@ -233,7 +233,7 @@ func provisionOutputLines(opts Options) []string {
 	if opts.Log.DryRun() {
 		return []string{"(dry-run) deployment outputs were not written"}
 	}
-	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	outputs, err := config.LoadOutputsFor(opts.Config.OutputsPath(), opts.Config)
 	if err != nil {
 		return nil
 	}

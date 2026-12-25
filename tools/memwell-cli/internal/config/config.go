@@ -31,13 +31,14 @@ const (
 type Config struct {
 	Root string
 
-	BaseName              string
-	Environment           string
-	Location              string
-	SubscriptionID        string
-	PostgresAdminPassword string
-	EnablePostgres        bool
-	DeveloperObjectID     string
+	BaseName                string
+	Environment             string
+	Location                string
+	SubscriptionID          string
+	PostgresAdminPassword   string
+	EnablePostgres          bool
+	DeveloperObjectID       string
+	EnableDevSyntheticUsers bool
 
 	RGName                      string
 	SharedRGName                string
@@ -104,6 +105,7 @@ func FromEnv(root string, env map[string]string) Config {
 		PostgresAdminPassword:       env["POSTGRES_ADMIN_PASSWORD"],
 		EnablePostgres:              parseBool(env["ENABLE_POSTGRES"]),
 		DeveloperObjectID:           env["DEVELOPER_OBJECT_ID"],
+		EnableDevSyntheticUsers:     parseBool(env[EnableDevSyntheticUsersEnv]),
 		RGName:                      fmt.Sprintf("rg-%s-%s", base, environment),
 		SharedRGName:                fmt.Sprintf("rg-%s-shared", base),
 		VaultName:                   fmt.Sprintf("kv-%s-%s", base, environment),
@@ -158,6 +160,12 @@ func (c Config) PostgresServerName() string {
 
 // ValidateBaseName checks the name used to build resource names and URLs.
 func (c Config) ValidateBaseName() error {
+	if err := c.ValidateProfile(); err != nil {
+		return err
+	}
+	if err := c.ValidateDevSyntheticUsers(); err != nil {
+		return err
+	}
 	if c.BaseName == "" {
 		return fmt.Errorf("BASE_NAME is not set (copy .env.example to .env and fill it in)")
 	}
@@ -203,15 +211,45 @@ func (c Config) Validate() error {
 			strings.Join(missing, ", "),
 		)
 	}
-	return c.ValidateBaseName()
+	if err := c.ValidateProfile(); err != nil {
+		return err
+	}
+	if err := c.ValidateBaseName(); err != nil {
+		return err
+	}
+	if err := c.ValidateDerivedNames(); err != nil {
+		return err
+	}
+	return c.ValidateDevSyntheticUsers()
+}
+
+// ValidateDerivedNames rejects names that exceed Azure limits before a
+// deployment is attempted.
+func (c Config) ValidateDerivedNames() error {
+	if name := c.SWAName(); len(name) > 63 {
+		return fmt.Errorf("Static Web App name %q is %d characters; Azure requires at most 63 (shorten BASE_NAME)", name, len(name))
+	}
+	if name := c.FunctionAppName; len(name) > 60 {
+		return fmt.Errorf("Function App name %q is %d characters; Azure requires at most 60 (shorten BASE_NAME)", name, len(name))
+	}
+	env := c.Environment
+	if env == "" {
+		env = DefaultEnvironment
+	}
+	if name := fmt.Sprintf("kv-%s-%s", c.BaseName, env); len(name) < 3 || len(name) > 24 {
+		return fmt.Errorf("Key Vault name %q is %d characters; Azure requires 3-24 (shorten BASE_NAME)", name, len(name))
+	}
+	return nil
 }
 
 // DerivedEnv returns the exported variables the bash scripts relied on, for
 // child processes and Bicep parameter files that use readEnvironmentVariable.
 func (c Config) DerivedEnv() []string {
+	profile := c.Profile()
 	pairs := []struct{ name, value string }{
 		{"BASE_NAME", c.BaseName},
 		{"ENVIRONMENT", c.Environment},
+		{"DEPLOYMENT_PROFILE", profile.Name},
 		{"LOCATION", c.Location},
 		{"SUBSCRIPTION_ID", c.SubscriptionID},
 		{"RG_NAME", c.RGName},
@@ -224,6 +262,7 @@ func (c Config) DerivedEnv() []string {
 		{"FUNCTION_APP_NAME", c.FunctionAppName},
 		{"ENABLE_POSTGRES", strconv.FormatBool(c.EnablePostgres)},
 		{"POSTGRES_CONNECTION_STRING_KEY", c.PostgresConnectionStringKey},
+		{EnableDevSyntheticUsersEnv, strconv.FormatBool(c.DevSyntheticUsersEnabled())},
 	}
 	env := make([]string, 0, len(pairs))
 	for _, pair := range pairs {
@@ -266,7 +305,7 @@ func (c Config) ProvisionCachePath() string {
 	}
 	return filepath.Join(
 		c.CacheDir,
-		fmt.Sprintf("memorywell-%s-%s-provision-cache.json", c.BaseName, c.Environment),
+		fmt.Sprintf("memorywell-%s-provision-cache.json", c.stateScope()),
 	)
 }
 
@@ -274,27 +313,95 @@ func (c Config) ProvisionCachePath() string {
 func (c Config) DeploymentCachePath() string {
 	return filepath.Join(
 		c.CacheDir,
-		fmt.Sprintf("memorywell-%s-%s.deployment", c.BaseName, c.Environment),
+		fmt.Sprintf("memorywell-%s.deployment", c.stateScope()),
 	)
 }
 
 // SharedDeploymentCachePath is the shared-scope equivalent.
 func (c Config) SharedDeploymentCachePath() string {
-	return filepath.Join(c.CacheDir, fmt.Sprintf("memorywell-%s-shared.deployment", c.BaseName))
+	return filepath.Join(
+		c.CacheDir,
+		fmt.Sprintf("memorywell-%s-%s-shared.deployment", safeSegment(c.SubscriptionID), safeSegment(c.BaseName)),
+	)
 }
 
 // SubscriptionNameCachePath caches `az account show` per subscription.
 func (c Config) SubscriptionNameCachePath() string {
-	return filepath.Join(c.CacheDir, "memorywell-subscription-name-"+c.SubscriptionID)
+	return filepath.Join(c.CacheDir, "memorywell-subscription-name-"+safeSegment(c.SubscriptionID))
 }
 
-// OutputsPath is the typed provisioning outputs file at the repository root.
+// stateScope isolates cache entries by subscription, base name and environment.
+func (c Config) stateScope() string {
+	return fmt.Sprintf(
+		"%s-%s-%s",
+		safeSegment(c.SubscriptionID),
+		safeSegment(c.BaseName),
+		safeSegment(c.Environment),
+	)
+}
+
+func safeSegment(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "unset"
+	}
+	var builder strings.Builder
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			builder.WriteRune(r)
+		default:
+			builder.WriteRune('_')
+		}
+	}
+	result := strings.Trim(builder.String(), ".")
+	if result == "" || result == "." || result == ".." {
+		return "unset"
+	}
+	return result
+}
+
+// stateDir is the isolated directory for this subscription/base/environment.
+func (c Config) stateDir() string {
+	return filepath.Join(c.Root, ".memwell", safeSegment(c.SubscriptionID), safeSegment(c.BaseName), safeSegment(c.Environment))
+}
+
+// OutputsPath is the typed provisioning outputs file isolated by subscription,
+// base name and environment. PROVISION_OUTPUTS_FILE overrides the path for
+// explicit operator control; provenance is still enforced on load.
 func (c Config) OutputsPath() string {
+	if override := os.Getenv("PROVISION_OUTPUTS_FILE"); override != "" {
+		return override
+	}
+	return filepath.Join(c.stateDir(), "outputs.json")
+}
+
+// IsDefaultOutputsPath reports whether path is the isolated default outputs
+// file (i.e. not an explicit override or the legacy repository-global file).
+func (c Config) IsDefaultOutputsPath(path string) bool {
+	if os.Getenv("PROVISION_OUTPUTS_FILE") != "" {
+		return false
+	}
+	expected := filepath.Join(c.stateDir(), "outputs.json")
+	return filepath.Clean(path) == filepath.Clean(expected)
+}
+
+// LegacyOutputsPath is the pre-profile repository-global outputs location.
+// It is never consumed automatically because it has no provenance.
+func (c Config) LegacyOutputsPath() string {
 	return filepath.Join(c.Root, ".provision-outputs.json")
 }
 
-// PublishCachePath is the publish cache at the repository root.
+// PublishCachePath is the isolated publish cache.
 func (c Config) PublishCachePath() string {
+	if override := os.Getenv("PUBLISH_CACHE_FILE"); override != "" {
+		return override
+	}
+	return filepath.Join(c.stateDir(), "publish-cache.json")
+}
+
+// LegacyPublishCachePath is the pre-profile repository-global publish cache.
+func (c Config) LegacyPublishCachePath() string {
 	return filepath.Join(c.Root, ".publish-cache.json")
 }
 

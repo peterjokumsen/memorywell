@@ -3,6 +3,7 @@ import { ResourceGroupInputs } from './_types.bicep'
 targetScope = 'resourceGroup'
 
 param inputs ResourceGroupInputs
+param deploymentPrincipalObjectId string = ''
 @minValue(1)
 param softDeleteRetentionDays int = 30
 @minValue(1)
@@ -25,6 +26,7 @@ var messagingQueues = [
   'alias-updated'
 ]
 var poisonQueues = [for queueName in messagingQueues: '${queueName}-poison']
+var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 
 resource sa 'Microsoft.Storage/storageAccounts@2023-01-01' = {
   name: 'st${uniqueString(inputs.global.baseName, inputs.global.environment, resourceGroup().id)}'
@@ -188,6 +190,21 @@ resource lifecyclePolicy 'Microsoft.Storage/storageAccounts/managementPolicies@2
         }
       ]
     }
+  }
+}
+
+// Scoped deployment identity for staging/prod MFE publication; dev uses the
+// explicit interactive/CI grants in the CLI instead.
+resource deploymentBlobDataContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(deploymentPrincipalObjectId)) {
+  name: guid(sa.id, deploymentPrincipalObjectId, storageBlobDataContributorRoleId)
+  scope: sa
+  properties: {
+    roleDefinitionId: subscriptionResourceId(
+      'Microsoft.Authorization/roleDefinitions',
+      storageBlobDataContributorRoleId
+    )
+    principalId: deploymentPrincipalObjectId
+    principalType: 'ServicePrincipal'
   }
 }
 
