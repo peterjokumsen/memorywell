@@ -42,6 +42,40 @@ describe('ChronicleCardComponent', () => {
     });
   });
 
+  describe('cover and activity', () => {
+    beforeEach(() => {
+      fixture.detectChanges();
+    });
+
+    it('uses initials fallback when no cover imagery exists', () => {
+      expect(
+        fixture.nativeElement.querySelector('.mw-chronicle-card__cover-initials')?.textContent,
+      ).toBe('CH');
+      expect(fixture.nativeElement.querySelector('.mw-chronicle-card__cover-image')).toBeNull();
+    });
+
+    it('renders authorized cover imagery when provided and localizes ISO activity dates', () => {
+      fixture.componentRef.setInput('chronicle', {
+        ...chronicle,
+        avatar: 'https://example.invalid/synthetic-cover.png',
+        lastActivity: '2026-12-02',
+      });
+      fixture.detectChanges();
+      const image = fixture.nativeElement.querySelector(
+        '.mw-chronicle-card__cover-image',
+      ) as HTMLImageElement;
+      expect(image.src).toContain('synthetic-cover.png');
+      expect(fixture.nativeElement.textContent).toContain('Last activity: Dec 2, 2026');
+      expect(fixture.nativeElement.textContent).not.toContain('2026-12-02');
+    });
+
+    it('shows a friendly activity fallback for a new chronicle', () => {
+      fixture.componentRef.setInput('chronicle', { ...chronicle, lastActivity: '' });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('Last activity: No memories yet');
+    });
+  });
+
   describe('template', () => {
     beforeEach(() => {
       fixture.detectChanges();

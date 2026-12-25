@@ -169,9 +169,7 @@ test.describe('responsive shell navigation', () => {
       await stubSession(page);
       await mockBff(page);
       await openAppFromShell(page, 'Dashboard');
-      await expect(
-        page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
-      ).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
 
       await expectNoHorizontalOverflow(page);
       await expectHeaderBeforeMain(page);
@@ -191,9 +189,7 @@ test.describe('responsive shell navigation', () => {
       await stubSession(page);
       await mockBff(page);
       await openAppFromShell(page, 'Dashboard');
-      await expect(
-        page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
-      ).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
 
       await expectNoHorizontalOverflow(page);
       await expectHeaderBeforeMain(page);
@@ -219,9 +215,7 @@ test.describe('responsive shell navigation', () => {
       await stubSession(page);
       await mockBff(page);
       await openAppFromShell(page, 'Dashboard');
-      await expect(
-        page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
-      ).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
 
       await expectNoHorizontalOverflow(page);
       await expectHeaderBeforeMain(page);
@@ -382,9 +376,7 @@ test.describe('responsive shell navigation', () => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
-    await expect(
-      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
 
     const title = page.locator('.mw-page-title');
     await title.evaluate((element) => {
@@ -421,9 +413,7 @@ test.describe('responsive shell navigation', () => {
       ],
     });
     await openAppFromShell(page, 'Dashboard');
-    await expect(
-      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
 
     await expectNoHorizontalOverflow(page);
     const chronicleBox = await boxFor(page, '.chronicle-name');

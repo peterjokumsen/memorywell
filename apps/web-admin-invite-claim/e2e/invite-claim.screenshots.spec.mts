@@ -51,7 +51,7 @@ test.describe('invite claim screenshots', () => {
     await page.locator('input[name="displayAlias"]').fill('Nana');
     await page.getByRole('button', { name: 'Join Circle of Care' }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-admin-invite-claim', 'claimed');
   });
 

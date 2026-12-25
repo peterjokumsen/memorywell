@@ -34,7 +34,7 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mw-page-header
-      title="Household & Chronicles"
+      title="Your Family"
       [subtitle]="store.activeHousehold()?.name ?? 'Select a household to explore.'"
     >
       @if (store.canContribute() && store.chronicles().length > 0) {
@@ -137,11 +137,14 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
               }
             </mw-empty-state>
           } @else {
-            <div class="chronicle-grid">
+            <div
+              class="chronicle-grid"
+              [class.chronicle-grid--single]="store.chronicles().length === 1"
+            >
               @for (chronicle of store.chronicles(); track chronicle.id) {
                 <mw-chronicle-card
                   [chronicle]="chronicle"
-                  [canPrompt]="store.canContribute()"
+                  [canPrompt]="false"
                   (selectChronicle)="store.selectChronicle($event)"
                 />
               }
@@ -151,6 +154,7 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
 
         <mw-recent-activity-feed
           [memories]="store.recentMemories()"
+          [chronicles]="store.chronicles()"
           [loading]="store.loadingActivity()"
           [error]="store.activityError()"
           [hasMore]="store.hasMore()"
@@ -212,9 +216,12 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
       }
       .chronicle-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(min(19.5rem, 100%), 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
         gap: var(--mw-space-5);
         align-items: stretch;
+      }
+      .chronicle-grid--single {
+        grid-template-columns: minmax(0, 1fr);
       }
       @media (max-width: 640px) {
         .dashboard-sections {

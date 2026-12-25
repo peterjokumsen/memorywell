@@ -52,7 +52,7 @@ test.describe('invite claim', () => {
     await page.getByRole('button', { name: 'Join Circle of Care' }).click();
 
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
     await expect(page.locator('.user-role')).toContainText('Full Contributor');
     const claimRequest = requests.find(
       (request) => request.method === 'POST' && request.path === '/api/invites/claim',

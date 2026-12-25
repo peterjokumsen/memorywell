@@ -124,7 +124,7 @@ test.describe('shell', () => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
 
     const dashboardLink = page
       .getByRole('navigation', { name: 'Main navigation' })
@@ -230,7 +230,7 @@ test.describe('shell', () => {
     await page.getByRole('button', { name: 'Create household' }).click();
 
     await expect(page).toHaveURL(/\/dashboard$/);
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
     await expect(page.locator('.mw-page-subtitle')).toHaveText('The New Family');
     await expect(page.locator('.user-role')).toContainText('Owner');
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();

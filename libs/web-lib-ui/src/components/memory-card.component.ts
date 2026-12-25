@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
+import { MatMenuModule } from '@angular/material/menu';
 import type { Memory } from '@memorywell/ts-lib-domain';
 import { formatReadableDate } from '../utils/format-date';
 import { ContributorAvatarComponent } from './contributor-avatar.component';
@@ -9,7 +10,13 @@ import { StatusBadgeComponent } from './status-badge.component';
 @Component({
   selector: 'mw-memory-card',
   standalone: true,
-  imports: [MatButtonModule, MatCardModule, ContributorAvatarComponent, StatusBadgeComponent],
+  imports: [
+    MatButtonModule,
+    MatCardModule,
+    MatMenuModule,
+    ContributorAvatarComponent,
+    StatusBadgeComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <mat-card
@@ -36,9 +43,13 @@ import { StatusBadgeComponent } from './status-badge.component';
           memory().hasAudio ||
           memory().photoUrl ||
           memory().isPrivate ||
+          contextLabel() ||
           (memory().tags?.length ?? 0) > 0
         ) {
           <div class="mw-memory-card__badges">
+            @if (contextLabel()) {
+              <span class="mw-memory-card__context">{{ contextLabel() }}</span>
+            }
             @if (memory().milestoneChapter; as milestone) {
               <span class="mw-memory-card__milestone">
                 <span class="mw-memory-card__milestone-icon" aria-hidden="true">✦</span>
@@ -76,15 +87,42 @@ import { StatusBadgeComponent } from './status-badge.component';
           </div>
         }
         @if (canTogglePrivacy()) {
-          <button
-            mat-stroked-button
-            type="button"
-            class="mw-memory-card__privacy"
-            [attr.aria-pressed]="memory().isPrivate ?? false"
-            (click)="togglePrivacy.emit(memory())"
-          >
-            {{ memory().isPrivate ? 'Make public' : 'Mark private' }}
-          </button>
+          @if (usePrivacyMenu()) {
+            <div class="mw-memory-card__actions">
+              <button
+                mat-stroked-button
+                type="button"
+                class="mw-memory-card__privacy-menu"
+                [matMenuTriggerFor]="privacyMenu"
+                [attr.aria-label]="'Memory actions for ' + memory().authorAlias"
+              >
+                Memory actions
+              </button>
+              <mat-menu #privacyMenu="matMenu">
+                <button mat-menu-item type="button" disabled>
+                  Visibility: {{ memory().isPrivate ? 'Private' : 'Shared with family' }}
+                </button>
+                <button
+                  mat-menu-item
+                  type="button"
+                  class="mw-memory-card__privacy-item"
+                  (click)="togglePrivacy.emit(memory())"
+                >
+                  {{ memory().isPrivate ? 'Make public' : 'Mark private' }}
+                </button>
+              </mat-menu>
+            </div>
+          } @else {
+            <button
+              mat-stroked-button
+              type="button"
+              class="mw-memory-card__privacy"
+              [attr.aria-pressed]="memory().isPrivate ?? false"
+              (click)="togglePrivacy.emit(memory())"
+            >
+              {{ memory().isPrivate ? 'Make public' : 'Mark private' }}
+            </button>
+          }
         }
       </mat-card-content>
     </mat-card>
@@ -162,8 +200,23 @@ import { StatusBadgeComponent } from './status-badge.component';
         color: var(--mw-milestone);
         font-size: var(--mw-font-size-sm);
       }
-      .mw-memory-card__privacy {
+      .mw-memory-card__context {
+        max-width: 100%;
+        padding: 0.125rem var(--mw-space-2);
+        border-radius: var(--mw-radius-pill);
+        background: var(--mw-surface-variant);
+        color: var(--mw-text);
+        font-size: var(--mw-font-size-xs);
+        font-weight: var(--mw-font-weight-semibold);
+        line-height: var(--mw-line-height-normal);
+        overflow-wrap: anywhere;
+      }
+      .mw-memory-card__privacy,
+      .mw-memory-card__actions {
         margin-top: var(--mw-space-3);
+      }
+      .mw-memory-card__privacy-menu {
+        min-height: var(--mw-touch-target);
       }
     `,
   ],
@@ -172,6 +225,8 @@ export class MemoryCardComponent {
   readonly memory = input.required<Memory>();
   readonly canTogglePrivacy = input<boolean>(false);
   readonly contentFirst = input<boolean>(false);
+  readonly usePrivacyMenu = input<boolean>(false);
+  readonly contextLabel = input<string>('');
   readonly togglePrivacy = output<Memory>();
 
   readonly formattedDate = computed(() => formatReadableDate(this.memory().date));
