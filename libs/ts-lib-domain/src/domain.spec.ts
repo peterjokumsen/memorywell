@@ -213,6 +213,6 @@ describe('session-scoped memory drafts', () => {
     expect(
       loadMemoryDraft({ userId: 'u2', householdId: 'h1', chronicleId: 'c1' }, storage),
     ).not.toBeNull();
-    expect(storage.length).toBe(1);
+    expect(storage).toHaveLength(1);
   });
 });
