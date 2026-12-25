@@ -474,7 +474,7 @@ async function evaluateTaskQuery(
   );
   const taskGraph = taskGraphSnapshot(selection.taskGraph);
   return {
-    projects: selectedProjects,
+    projects: affectedProjects,
     affectedProjects,
     nodeTags: taskNodeTags(graph, taskGraph),
     taskGraph,
