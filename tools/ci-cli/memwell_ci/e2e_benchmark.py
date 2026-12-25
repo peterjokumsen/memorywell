@@ -545,7 +545,7 @@ def render_markdown(result: dict[str, Any]) -> str:
             if parity["available"]
             else f" — {parity.get('reason', '')}"
         ),
-        f"- Billed minutes are ceil-rounded per-job estimates from timestamps, not an invoice.",
+        "- Billed minutes are ceil-rounded per-job estimates from timestamps, not an invoice.",
     ]
     if cost["status"] == "estimate":
         lines.append(
