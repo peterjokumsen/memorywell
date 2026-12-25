@@ -32,6 +32,18 @@ An owner creates a chronicle for a child and invites a relative with a
 low-friction link. The owner chooses the invitee's role and supplies the
 relationship context used by the product.
 
+### Join by invitation
+
+The invitation claim screen explains that joining a Circle of Care gives a
+relative a place to add memories and see family moments, with accessible
+guidance for obtaining the one-time code and choosing a display alias. Claim
+responses produce actionable messages for invalid, expired/revoked, already
+claimed/conflicting, rate-limited, unauthorized and session-expired cases; the
+invite code is never written to logs, URLs, browser storage or screenshots
+after claiming. After claim, access is confirmed only when the refreshed
+server session contains the exact claimed household membership, and retry only
+refreshes the session without replaying the consumed code.
+
 ### Contribute a memory
 
 A contributor can add text, a photo, or a voice note. The flow should make it

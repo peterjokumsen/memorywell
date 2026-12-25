@@ -82,7 +82,7 @@ describe('InviteClaimComponent', () => {
     comp.displayAlias = 'Nana';
     await comp.claim();
     expect(comp.statusMessage()).toBe(
-      'That change conflicts with existing information. Please refresh and try again.',
+      'This invitation was already claimed or conflicts with an existing alias. Ask the household owner for a new invitation if you still need access.',
     );
     expect(comp.statusMessage()).not.toMatch(/BFF request failed|409|\/api\/invites/);
   });
@@ -294,5 +294,45 @@ describe('InviteClaimComponent', () => {
 
     await comp.claim();
     expect(claim).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [400, 'Some invitation details are missing or look invalid.'],
+    [401, 'Your session expired before the invitation could be claimed.'],
+    [404, 'We could not find an invitation with that code.'],
+    [410, 'This invitation has expired or was revoked.'],
+    [429, 'Too many claim attempts.'],
+  ])('shows actionable claim copy for HTTP %i', async (status, expected) => {
+    vi.spyOn(defaultBffClient, 'claimInvite').mockRejectedValue(
+      new ApiError(status, friendlyMessageForStatus(status), undefined, {
+        path: '/api/invites/claim',
+        technicalMessage: `BFF request failed (${status}): /api/invites/claim`,
+      }),
+    );
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-SECRET-123';
+    comp.displayAlias = 'Nana';
+
+    await comp.claim();
+
+    expect(comp.statusTone()).toBe('error');
+    expect(comp.statusMessage()).toContain(expected);
+    expect(comp.statusMessage()).not.toContain('FAMILY-SECRET-123');
+    expect(comp.requiresSignIn()).toBe(status === 401);
+  });
+
+  it('explains the claim journey and accessible field guidance', () => {
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    const text = element.textContent as string;
+    expect(element.querySelector('[aria-label="How claiming works"]')).not.toBeNull();
+    expect(text).toContain('Enter your invitation code');
+    expect(text).toContain('Ask the household owner for your one-time code');
+    expect(text).toContain('This is how your name appears on memories');
+    expect(
+      element.querySelector('label[for]') ?? element.querySelector('mat-label'),
+    ).not.toBeNull();
   });
 });

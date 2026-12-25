@@ -5,10 +5,45 @@ import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { Router } from '@angular/router';
-import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
+import { ApiError, defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import { isValidAlias } from '@memorywell/ts-lib-domain';
 import { AuthService, SessionContextService } from '@memorywell/web-lib-auth';
-import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-ui';
+import {
+  JourneyStepsComponent,
+  PageHeaderComponent,
+  StatusBannerComponent,
+  type JourneyStep,
+} from '@memorywell/web-lib-ui';
+
+function claimErrorMessage(err: unknown): string {
+  const status =
+    err instanceof ApiError
+      ? err.status
+      : typeof (err as { status?: unknown } | null)?.status === 'number'
+        ? (err as { status: number }).status
+        : 0;
+  switch (status) {
+    case 400:
+      return 'Some invitation details are missing or look invalid. Check the code and display alias, then try again.';
+    case 401:
+      return 'Your session expired before the invitation could be claimed. Sign in again with the invited account, then retry.';
+    case 403:
+      return 'This account does not have permission to claim this invitation. Sign in with the invited account.';
+    case 404:
+      return 'We could not find an invitation with that code. Check it for typos, or ask the household owner for a new code.';
+    case 409:
+      return 'This invitation was already claimed or conflicts with an existing alias. Ask the household owner for a new invitation if you still need access.';
+    case 410:
+      return 'This invitation has expired or was revoked. Ask the household owner for a new invitation.';
+    case 429:
+      return 'Too many claim attempts. Wait a minute, then try again.';
+    default:
+      return toUserFacingMessage(
+        err,
+        'We could not claim this invite. Please check the code and try again.',
+      );
+  }
+}
 
 @Component({
   selector: 'mw-invite-claim',
@@ -19,6 +54,7 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
     MatCardModule,
     MatFormFieldModule,
     MatInputModule,
+    JourneyStepsComponent,
     PageHeaderComponent,
     StatusBannerComponent,
   ],
@@ -26,7 +62,7 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
   template: `
     <mw-page-header
       title="Claim Your Family Invite"
-      subtitle="Enter your invite code and choose how you'd like to be known in the chronicle."
+      subtitle="Join your family's Circle of Care and start sharing the stories you want remembered."
     />
 
     <mw-status-banner [message]="statusMessage()" [tone]="statusTone()" />
@@ -38,8 +74,8 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
         </mat-card-header>
         <mat-card-content>
           <p>
-            Your invitation was claimed. Confirm your household access without submitting the invite
-            again.
+            Your invitation was claimed. Your code is no longer needed. Confirm your household
+            access below without submitting the invite again.
           </p>
         </mat-card-content>
         <mat-card-actions>
@@ -74,8 +110,8 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
             </mat-card-header>
             <mat-card-content>
               <p>
-                Use the verified identity your invitation was intended for, then continue claiming
-                it.
+                Sign in with the account your invitation was sent to. After signing in you will
+                return here to enter your one-time invite code and choose your display alias.
               </p>
             </mat-card-content>
             <mat-card-actions>
@@ -90,8 +126,8 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
             </mat-card-header>
             <mat-card-content>
               <p>
-                {{ auth.errorMessage() }} Confirm your sign-in session before claiming an
-                invitation.
+                {{ auth.errorMessage() }} We need to confirm your sign-in session before you can
+                claim an invitation. Retry the session first.
               </p>
             </mat-card-content>
             <mat-card-actions>
@@ -109,16 +145,57 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
         }
         @default {
           <mat-card appearance="outlined" class="invite-card">
+            <mat-card-header>
+              <mat-card-title role="heading" aria-level="2">Claim your invitation</mat-card-title>
+            </mat-card-header>
             <mat-card-content>
-              <form (ngSubmit)="claim()" class="invite-form">
+              <p class="invite-lead">
+                Joining a Circle of Care gives you a place to add memories and see the moments your
+                family is keeping. You only need two things: the invitation code from the household
+                owner and the display alias your family will recognize.
+              </p>
+              <mw-journey-steps
+                class="invite-steps"
+                label="How claiming works"
+                [steps]="inviteSteps"
+              />
+              @if (requiresSignIn()) {
+                <div class="invite-recovery">
+                  <a mat-stroked-button [href]="signInHref">Sign in again</a>
+                </div>
+              }
+              <form (ngSubmit)="claim()" class="invite-form" novalidate>
                 <mat-form-field appearance="outline">
-                  <mat-label>Invite Code</mat-label>
-                  <input matInput name="code" [(ngModel)]="code" required />
+                  <mat-label>Invitation code</mat-label>
+                  <input
+                    matInput
+                    name="code"
+                    [(ngModel)]="code"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    aria-describedby="invite-code-help"
+                    required
+                  />
+                  <mat-hint id="invite-code-help">
+                    Ask the household owner for your one-time code. It may look like FAMILY-123.
+                  </mat-hint>
                 </mat-form-field>
 
                 <mat-form-field appearance="outline">
-                  <mat-label>Display Alias (e.g., Nana, Uncle Sam)</mat-label>
-                  <input matInput name="displayAlias" [(ngModel)]="displayAlias" required />
+                  <mat-label>Display alias</mat-label>
+                  <input
+                    matInput
+                    name="displayAlias"
+                    [(ngModel)]="displayAlias"
+                    autocomplete="off"
+                    aria-describedby="display-alias-help"
+                    required
+                  />
+                  <mat-hint id="display-alias-help">
+                    This is how your name appears on memories, like Nana or Uncle Sam. You can use a
+                    different alias for each chronicle later.
+                  </mat-hint>
                 </mat-form-field>
 
                 <button mat-flat-button color="primary" type="submit" [disabled]="submitting()">
@@ -135,17 +212,45 @@ import { PageHeaderComponent, StatusBannerComponent } from '@memorywell/web-lib-
     `
       .invite-card {
         width: 100%;
-        max-width: 480px;
+        max-width: 640px;
         min-width: 0;
+        border: 1px solid var(--mw-border);
         border-radius: var(--mw-radius-card);
+        background: var(--mw-surface);
+        box-shadow: var(--mw-elevation-1);
+      }
+      .invite-lead {
+        margin: 0 0 var(--mw-space-4);
+        line-height: var(--mw-line-height-relaxed);
+      }
+      .invite-steps {
+        display: block;
+        margin-bottom: var(--mw-space-4);
       }
       .invite-form {
         display: flex;
         flex-direction: column;
-        gap: 1rem;
+        gap: 0.75rem;
       }
       .invite-form mat-form-field {
         width: 100%;
+      }
+      .invite-form button {
+        min-height: var(--mw-touch-target);
+      }
+      .invite-recovery {
+        margin-bottom: var(--mw-space-3);
+      }
+      mat-card-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--mw-space-2);
+        padding: var(--mw-space-4);
+      }
+      @media (max-width: 480px) {
+        .invite-card {
+          max-width: 100%;
+        }
       }
     `,
   ],
@@ -154,10 +259,25 @@ export class InviteClaimComponent {
   readonly auth = inject(AuthService);
   private readonly session = inject(SessionContextService);
   private readonly router = inject(Router);
+  readonly inviteSteps: readonly JourneyStep[] = [
+    {
+      title: 'Enter your invitation code',
+      description: 'Use the one-time code the household owner shared with you.',
+    },
+    {
+      title: 'Choose how your name appears',
+      description: 'Pick a display alias your family will recognize, like Nana or Uncle Sam.',
+    },
+    {
+      title: 'Confirm your household access',
+      description: 'Once your membership is confirmed, we will open your family dashboard.',
+    },
+  ];
   code = '';
   displayAlias = '';
   readonly submitting = signal(false);
   readonly refreshing = signal(false);
+  readonly requiresSignIn = signal(false);
   readonly pendingClaim = signal<{
     householdId: string;
     contributorId?: string;
@@ -211,6 +331,7 @@ export class InviteClaimComponent {
 
     this.submitting.set(true);
     this.statusMessage.set(null);
+    this.requiresSignIn.set(false);
     try {
       const claimed = await defaultBffClient.claimInvite(
         this.code.trim(),
@@ -241,13 +362,15 @@ export class InviteClaimComponent {
       });
       await this.confirmClaimedMembership();
     } catch (err) {
+      const status =
+        err instanceof ApiError
+          ? err.status
+          : typeof (err as { status?: unknown } | null)?.status === 'number'
+            ? (err as { status: number }).status
+            : 0;
+      this.requiresSignIn.set(status === 401);
       this.statusTone.set('error');
-      this.statusMessage.set(
-        toUserFacingMessage(
-          err,
-          'We could not claim this invite. Please check the code and try again.',
-        ),
-      );
+      this.statusMessage.set(claimErrorMessage(err));
     } finally {
       this.submitting.set(false);
     }
