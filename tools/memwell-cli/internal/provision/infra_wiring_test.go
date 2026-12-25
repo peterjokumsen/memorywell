@@ -268,7 +268,7 @@ func TestPrivateNetworkingWiring(t *testing.T) {
 	for _, want := range []string{
 		"./private-endpoint.bicep",
 		"groupId: 'Sql'",
-		"publicNetworkAccess: usePrivateEndpoint && disablePublicNetworkAccess ? 'Disabled' : 'Enabled'",
+		"publicNetworkAccess: usePrivateEndpoint && disablePublicNetworkAccessEffective ? 'Disabled' : 'Enabled'",
 		"name: 'consumerEvents'",
 		"pk: '/consumer'",
 		"ttl: 2592000",
@@ -329,5 +329,88 @@ func TestPrivateSubnetDelegationAndClassificationWiring(t *testing.T) {
 		if !strings.Contains(text, "keyVaultReferenceIdentity: identityId") {
 			t.Errorf("%s must bind Key Vault references to its user-assigned identity", file)
 		}
+	}
+}
+
+func TestDeploymentProfileContractWiring(t *testing.T) {
+	types := readRepoFile(t, "infra/_types.bicep")
+	for _, want := range []string{
+		"type EnvironmentType = 'dev' | 'staging' | 'test' | 'prod'",
+		"type EnvironmentProfile = {",
+		"func resolveProfile(environment EnvironmentType) EnvironmentProfile",
+		"func classificationTags(baseName string, environment EnvironmentType) object",
+		"lifecycle: 'protected'",
+		"dataClass: 'synthetic'",
+		"lifecycle: 'persistent'",
+		"dataClass: 'family'",
+	} {
+		if !strings.Contains(types, want) {
+			t.Errorf("_types.bicep missing profile contract %q", want)
+		}
+	}
+	foundation := readRepoFile(t, "infra/foundation.bicep")
+	for _, want := range []string{
+		"var profile = resolveProfile(environment)",
+		"module network './modules/network.bicep' = if (profile.networkEnabled)",
+		"profile.networkEnabled ? network!.outputs.vnetId : ''",
+		"profile.networkEnabled ? network!.outputs.privateEndpointsSubnetId : ''",
+		"profile.networkEnabled ? network!.outputs.cosmosPrivateDnsZoneId : ''",
+		"classificationTags(baseName, environment)",
+		"fail('The dev profile disables VNet/private endpoints",
+		"enableDevSyntheticUsers is only allowed for the dev disposable/synthetic profile",
+	} {
+		if !strings.Contains(foundation, want) {
+			t.Errorf("foundation.bicep missing %q", want)
+		}
+	}
+	databases := readRepoFile(t, "infra/databases.bicep")
+	for _, want := range []string{
+		"var privateProfile = profile.privateNetworkingRequired",
+		"refusing public fallback",
+		"disablePublicNetworkAccess: privateProfile && effectiveDisableCosmosPublicNetwork",
+		"privateEndpointsSubnetId: privateProfile ? privateEndpointsSubnetId : ''",
+		"enablePrivateEndpoint: privateProfile && enableKeyVaultPrivateEndpoint",
+		"enableDevSyntheticUsers is only allowed for the dev disposable/synthetic profile",
+	} {
+		if !strings.Contains(databases, want) {
+			t.Errorf("databases.bicep missing %q", want)
+		}
+	}
+	cosmos := readRepoFile(t, "infra/modules/cosmos.bicep")
+	for _, want := range []string{
+		"var disablePublicNetworkAccessEffective = disablePublicNetworkAccess ?? profile.disableCosmosPublicNetwork",
+		"refusing public fallback",
+		"Private profiles must disable Cosmos public network access",
+		"usePrivateEndpoint && disablePublicNetworkAccessEffective ? 'Disabled' : 'Enabled'",
+		"disableLocalAuth: true",
+	} {
+		if !strings.Contains(cosmos, want) {
+			t.Errorf("cosmos.bicep missing %q", want)
+		}
+	}
+	functions := readRepoFile(t, "infra/functions.bicep")
+	if !strings.Contains(functions, "name: 'web-${baseName}-${environment}'") {
+		t.Error("functions.bicep must create the environment-scoped SWA name")
+	}
+	for _, want := range []string{
+		"functionsSubnetId: privateProfile ? coreFunctionsSubnetId : ''",
+		"functionsSubnetId: privateProfile ? bffFunctionsSubnetId : ''",
+		"Dev profile must not integrate Function Apps with a VNet subnet",
+		"Private profiles require core and BFF Function subnet IDs for VNet integration",
+	} {
+		if !strings.Contains(functions, want) {
+			t.Errorf("functions.bicep missing %q", want)
+		}
+	}
+	for _, file := range []string{"infra/modules/functions.bicep", "infra/modules/bff-function.bicep"} {
+		text := readRepoFile(t, file)
+		if !strings.Contains(text, "DEV_SYNTHETIC_USERS_ENABLED") ||
+			!strings.Contains(text, "enableDevSyntheticUsers is only allowed for the dev disposable/synthetic profile") {
+			t.Errorf("%s missing dev-only synthetic-user contract", file)
+		}
+	}
+	eventGrid := readRepoFile(t, "infra/eventgrid.bicep")
+	if !strings.Contains(eventGrid, "classificationTags(baseName, environment)") {
+		t.Error("eventgrid.bicep must use the shared classification tags")
 	}
 }

@@ -1,4 +1,5 @@
 import { ResourceGroupInputs } from './_types.bicep'
+import { resolveProfile } from '../_types.bicep'
 
 param inputs ResourceGroupInputs
 param administratorLogin string
@@ -11,11 +12,20 @@ param privateEndpointsSubnetId string = ''
 param postgresPrivateDnsZoneId string = ''
 param enablePrivateEndpoint bool = false
 
-var usePrivateEndpoint = enablePrivateEndpoint && !empty(privateEndpointsSubnetId) && !empty(postgresPrivateDnsZoneId)
+var profile = resolveProfile(inputs.global.environment)
+var devPrivateConflict = profile.environment == 'dev' && (enablePrivateEndpoint || !empty(privateEndpointsSubnetId) || !empty(postgresPrivateDnsZoneId))
+var missingPrivateInputs = enablePrivateEndpoint && (!profile.privateNetworkingRequired || empty(privateEndpointsSubnetId) || empty(postgresPrivateDnsZoneId))
+var privateGuard = devPrivateConflict
+  ? fail('Dev profile must not create a PostgreSQL private endpoint.')
+  : missingPrivateInputs
+      ? fail('PostgreSQL private endpoint requires private profile, subnet ID and private DNS zone ID; refusing public fallback.')
+      : ''
+var guardSuffix = take(privateGuard, 0)
+var usePrivateEndpoint = profile.privateNetworkingRequired && enablePrivateEndpoint && !empty(privateEndpointsSubnetId) && !empty(postgresPrivateDnsZoneId)
 
 // Flexible Server built-in pooler on PG14+, small max_connections on a 2-vCPU B1ms, Phase 3 opening one pool per agent container
 resource server 'Microsoft.DBforPostgreSQL/flexibleServers@2025-08-01' = {
-  name: 'pg-${inputs.global.baseName}-${inputs.global.environment}'
+  name: 'pg-${inputs.global.baseName}-${inputs.global.environment}${guardSuffix}'
   location: inputs.global.location
   tags: inputs.tags
   sku: {

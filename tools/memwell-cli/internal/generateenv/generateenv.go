@@ -134,8 +134,8 @@ func resolveValues(opts Options, example string, params Params) (resolvedValues,
 	case !baseNamePattern.MatchString(values.baseName):
 		opts.Log.Error(fmt.Sprintf("Invalid --base-name '%s' (lowercase letters, digits and '-' only)", values.baseName))
 		return values, false
-	case values.environment != "dev" && values.environment != "test" && values.environment != "prod":
-		opts.Log.Error(fmt.Sprintf("Invalid --environment '%s' (expected dev, test or prod)", values.environment))
+	case values.environment != "dev" && values.environment != "staging" && values.environment != "test" && values.environment != "prod":
+		opts.Log.Error(fmt.Sprintf("Invalid --environment '%s' (expected dev, staging, prod or legacy test)", values.environment))
 		return values, false
 	case values.location == "":
 		opts.Log.Error("--location is required (no default in .env.example)")

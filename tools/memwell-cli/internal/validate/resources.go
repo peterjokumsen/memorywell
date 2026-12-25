@@ -14,6 +14,14 @@ import (
 
 // RunResources performs read-only probes of the deployed estate.
 func RunResources(ctx context.Context, opts Options) int {
+	if err := opts.Config.ValidateProfile(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if err := opts.Config.ValidateDevSyntheticUsers(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
 	if opts.HTTP == nil {
 		opts.HTTP = DefaultHTTPClient()
 	}
@@ -50,7 +58,7 @@ func RunResources(ctx context.Context, opts Options) int {
 		}
 	}
 
-	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	outputs, err := config.LoadOutputsFor(opts.Config.OutputsPath(), opts.Config)
 	if err != nil {
 		opts.Log.Warn("Could not read outputs: " + err.Error())
 	}

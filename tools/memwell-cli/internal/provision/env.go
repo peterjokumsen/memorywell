@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -67,18 +66,16 @@ func (o *Options) ensureResourceGroup(ctx context.Context) (string, int) {
 	return state, 0
 }
 
-// resourceGroupTags classify the environment for fail-closed teardown. Only
-// dev environments are disposable and contain synthetic fixtures.
+// resourceGroupTags classify the environment for fail-closed teardown. The
+// central deployment profile owns lifecycle/data-class tags; staging is
+// protected/synthetic, dev is disposable/synthetic.
 func (o *Options) resourceGroupTags() []string {
-	lifecycle, dataClass := "persistent", "family"
-	if o.Config.Environment == "dev" {
-		lifecycle, dataClass = "disposable", "synthetic"
-	}
+	tags := o.Config.ClassificationTags()
 	return []string{
-		"Environment=" + o.Config.Environment,
-		"BaseName=" + o.Config.BaseName,
-		"Lifecycle=" + lifecycle,
-		"DataClass=" + dataClass,
+		"Environment=" + tags["Environment"],
+		"BaseName=" + tags["BaseName"],
+		"Lifecycle=" + tags["Lifecycle"],
+		"DataClass=" + tags["DataClass"],
 	}
 }
 
@@ -103,15 +100,11 @@ func (o *Options) infraFingerprint(inputs ...string) string {
 }
 
 func (o *Options) envBool(name string, fallback bool) bool {
-	value := strings.TrimSpace(o.Lookup(name))
-	if value == "" {
+	value, explicit, err := o.lookupBool(name)
+	if err != nil || !explicit {
 		return fallback
 	}
-	parsed, err := strconv.ParseBool(value)
-	if err != nil {
-		return fallback
-	}
-	return parsed
+	return value
 }
 
 func (o *Options) postgresKeyName() string {
@@ -121,6 +114,70 @@ func (o *Options) postgresKeyName() string {
 	return "postgres"
 }
 
+// deploymentPrincipalObjectID resolves the explicit scoped deployment identity
+// used for staging/prod role assignments. Dev keeps interactive operator grants.
+func (o *Options) deploymentPrincipalObjectID() string {
+	if o.Lookup == nil {
+		return ""
+	}
+	return strings.TrimSpace(o.Lookup("DEPLOYMENT_SP_OBJECT_ID"))
+}
+
+func (o *Options) foundationFingerprint(enablePostgres, enablePostgresPrivateEndpoint, enableKeyVaultPrivateEndpoint bool) string {
+	inputs := append([]string{
+		strings.Join(MessagingQueues, ","),
+		fmt.Sprintf("enablePostgres=%t", enablePostgres),
+		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
+		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", enableKeyVaultPrivateEndpoint),
+	}, o.profileFingerprintInputs()...)
+	return o.infraFingerprint(inputs...)
+}
+
+func (o *Options) databasesFingerprint(outputs *config.Outputs) string {
+	inputs := append([]string{strings.Join(MessagingQueues, ",")}, o.profileFingerprintInputs()...)
+	inputs = append(inputs,
+		outputs.GetString(outputFoundationIdentityPrincipalID),
+		o.networkOutput(outputs, paramPrivateEndpointsSubnetID),
+		o.networkOutput(outputs, paramCosmosPrivateDnsZoneID),
+		o.networkOutput(outputs, paramPostgresPrivateDnsZoneID),
+		o.networkOutput(outputs, paramKeyVaultPrivateDnsZoneID),
+	)
+	return o.infraFingerprint(inputs...)
+}
+
+func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
+	inputs := append([]string{strings.Join(MessagingQueues, ",")}, o.profileFingerprintInputs()...)
+	for _, path := range []string{
+		outputEventGridDomainEndpoint,
+		outputFoundationIdentityID,
+		outputFoundationIdentityClientID,
+		"foundation.storageAccountName",
+		"foundation.deploymentContainerName",
+		"foundation.bffDeploymentContainerName",
+		outputFoundationAppInsightsConnectionString,
+		outputDatabasesCosmosAccountEndpoint,
+		outputDatabasesCosmosDatabaseName,
+		outputDatabasesKeyVaultUri,
+		paramCoreFunctionsSubnetID,
+		paramBffFunctionsSubnetID,
+	} {
+		inputs = append(inputs, o.networkOutput(outputs, path))
+	}
+	return o.infraFingerprint(inputs...)
+}
+
+func (o *Options) eventGridFingerprint(outputs *config.Outputs) string {
+	inputs := append([]string{
+		strings.Join(MessagingQueues, ","),
+		outputs.GetString(outputFoundationMessagingQueueNamesCsv),
+		outputs.GetString(outputFoundationIdentityPrincipalID),
+		outputs.GetString("foundation.storageAccountId"),
+		outputs.GetString(outputFoundationStorageAccountName),
+		outputs.GetString("foundation.dlqContainerName"),
+	}, o.profileFingerprintInputs()...)
+	return o.infraFingerprint(inputs...)
+}
+
 // ProvisionFoundation deploys the environment foundation.
 func ProvisionFoundation(ctx context.Context, opts Options) int {
 	opts.setDefaults()
@@ -128,17 +185,12 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 	enablePostgres := opts.envBool("ENABLE_POSTGRES", false)
 	enablePostgresPrivateEndpoint := opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)
 	enableKeyVaultPrivateEndpoint := opts.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)
-	if enablePostgresPrivateEndpoint && !enablePostgres {
-		opts.Log.Error("ENABLE_POSTGRES_PRIVATE_ENDPOINT=true requires ENABLE_POSTGRES=true so the PostgreSQL private DNS zone is provisioned.")
-		opts.failPhase(phaseFoundation, 1, "invalid PostgreSQL private endpoint configuration")
+	if err := opts.validateProfileOverrides(); err != nil {
+		opts.Log.Error(err.Error())
+		opts.failPhase(phaseFoundation, 1, "invalid deployment profile configuration")
 		return 1
 	}
-	fingerprint := opts.infraFingerprint(
-		strings.Join(MessagingQueues, ","),
-		fmt.Sprintf("enablePostgres=%t", enablePostgres),
-		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
-		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", enableKeyVaultPrivateEndpoint),
-	)
+	fingerprint := opts.foundationFingerprint(enablePostgres, enablePostgresPrivateEndpoint, enableKeyVaultPrivateEndpoint)
 	opts.beginPhase(phaseFoundation, "")
 	opts.declareOperation(phaseFoundation, "", opCheckResourceGroup, "Check foundation resource group")
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:foundation", fingerprint) &&
@@ -177,7 +229,7 @@ func provisionFoundationWork(
 		return rc
 	}
 	opts.succeedOperation(phaseFoundation, "", opCheckResourceGroup, "existing state: "+groupState)
-	if cfg.Environment == "dev" {
+	if cfg.Profile().Name == config.EnvironmentDev {
 		opts.startOperation(phaseFoundation, "", opGrantKeyVault, "Granting Key Vault write access")
 		opts.Log.Info("Granting Key Vault write access in " + cfg.RGName + "...")
 		opts.grantKVWriteAccess(ctx, "/subscriptions/"+cfg.SubscriptionID+"/resourceGroups/"+cfg.RGName)
@@ -192,9 +244,11 @@ func provisionFoundationWork(
 	rc = opts.withDeploymentProgress(phaseFoundation, opDeploy, func() int {
 		return opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "foundation.bicep",
 			"developerPrincipalObjectId="+cfg.DeveloperObjectID,
+			"deploymentPrincipalObjectId="+opts.deploymentPrincipalObjectID(),
 			fmt.Sprintf("enablePostgres=%t", enablePostgres),
 			fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
 			fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", enableKeyVaultPrivateEndpoint),
+			fmt.Sprintf("enableDevSyntheticUsers=%t", cfg.DevSyntheticUsersEnabled()),
 		)...)
 	})
 	if rc != 0 {
@@ -225,7 +279,13 @@ func provisionFoundationWork(
 func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-databases")
-	fingerprint := opts.infraFingerprint(strings.Join(MessagingQueues, ","), fmt.Sprintf("enablePostgres=%t", opts.Config.EnablePostgres))
+	if err := opts.validateProfileOverrides(); err != nil {
+		opts.Log.Error(err.Error())
+		opts.failPhase(phaseDatabases, 1, "invalid deployment profile configuration")
+		return 1
+	}
+	outputs := opts.loadOutputs()
+	fingerprint := opts.databasesFingerprint(outputs)
 	opts.beginPhase(phaseDatabases, "")
 	opts.declareOperation(phaseDatabases, "", opPrepare, "Validate database prerequisites")
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:databases", fingerprint) &&
@@ -253,10 +313,10 @@ func provisionDatabasesWork(ctx context.Context, opts Options, fingerprint strin
 	opts.Log.Step("Provisioning databases...")
 	depName := opts.deploymentName(ctx) + "-databases"
 	outputs := opts.loadOutputs()
-	if rc := opts.validateDatabasesWhatIf(outputs); rc != 0 {
+	if rc := opts.validateDatabasesConfig(cfg); rc != 0 {
 		return rc
 	}
-	if rc := opts.validateDatabasesConfig(cfg); rc != 0 {
+	if rc := opts.validateDatabasesPrerequisites(outputs); rc != 0 {
 		return rc
 	}
 	opts.runAzAccountSet(ctx)
@@ -272,20 +332,21 @@ func provisionDatabasesWork(ctx context.Context, opts Options, fingerprint strin
 	return opts.finishDatabasesWork(ctx, depName, fingerprint)
 }
 
-func (o *Options) validateDatabasesWhatIf(outputs *config.Outputs) int {
-	if o.Action != actionWhatIf {
+func (o *Options) validateDatabasesPrerequisites(outputs *config.Outputs) int {
+	if o.Action != actionWhatIf && !o.Config.PrivateNetworkingRequired() {
 		return 0
 	}
-	missing := o.missingWhatIfOutputs(outputs, []string{
-		outputFoundationIdentityPrincipalID,
-		paramPrivateEndpointsSubnetID,
-		paramCosmosPrivateDnsZoneID,
-	})
+	missing := o.missingWhatIfOutputs(outputs, o.requiredDatabaseOutputPaths())
 	if len(missing) == 0 {
 		return 0
 	}
+	if o.Action == actionWhatIf {
+		o.failOperation(phaseDatabases, "", opPrepare, missingDepsReason)
+		return o.reportMissingDependencies(missing)
+	}
+	o.Log.Error("Missing required foundation outputs for databases: " + strings.Join(missing, ", "))
 	o.failOperation(phaseDatabases, "", opPrepare, missingDepsReason)
-	return o.reportMissingDependencies(missing)
+	return 1
 }
 
 func (o *Options) validateDatabasesConfig(cfg config.Config) int {
@@ -325,6 +386,9 @@ func (o *Options) resolveDatabaseClientIP(ctx context.Context, cfg config.Config
 }
 
 func postgresUsesPrivateNetworking(opts *Options, outputs *config.Outputs) bool {
+	if !opts.Config.PrivateNetworkingRequired() {
+		return false
+	}
 	return opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false) &&
 		strings.TrimSpace(outputs.GetString(paramPrivateEndpointsSubnetID)) != "" &&
 		strings.TrimSpace(outputs.GetString(paramPostgresPrivateDnsZoneID)) != ""
@@ -341,27 +405,31 @@ func (o *Options) deployDatabases(ctx context.Context, depName string, outputs *
 
 func (o *Options) databasesDeploymentArgs(depName string, outputs *config.Outputs, fid, clientIP string) []string {
 	cfg := o.Config
-	return o.deploymentArgs(depName, "databases.bicep",
-		"keyVaultName="+cfg.VaultName,
-		"cosmosAccountName="+cfg.CosmosAccountName,
-		paramCosmosDatabase+cfg.CosmosDatabase,
-		"cosmosMode="+cfg.CosmosMode,
+	privateProfile := cfg.PrivateNetworkingRequired()
+	args := []string{
+		"keyVaultName=" + cfg.VaultName,
+		"cosmosAccountName=" + cfg.CosmosAccountName,
+		paramCosmosDatabase + cfg.CosmosDatabase,
+		"cosmosMode=" + cfg.CosmosMode,
 		fmt.Sprintf("enableFreeTier=%t", cfg.CosmosFreeTier),
 		fmt.Sprintf("cosmosSharedThroughput=%d", cfg.CosmosSharedThroughput),
 		fmt.Sprintf("enablePostgres=%t", cfg.EnablePostgres),
-		"postgresKeyName="+o.postgresKeyName(),
-		"postgresClientIp="+clientIP,
-		"postgresAdministratorPassword="+cfg.PostgresAdminPassword,
-		"developerPrincipalObjectId="+cfg.DeveloperObjectID,
+		"postgresKeyName=" + o.postgresKeyName(),
+		"postgresClientIp=" + clientIP,
+		"postgresAdministratorPassword=" + cfg.PostgresAdminPassword,
+		"developerPrincipalObjectId=" + cfg.DeveloperObjectID,
+		"deploymentPrincipalObjectId=" + o.deploymentPrincipalObjectID(),
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
-		"privateEndpointsSubnetId="+outputs.GetString(paramPrivateEndpointsSubnetID),
-		"cosmosPrivateDnsZoneId="+outputs.GetString(paramCosmosPrivateDnsZoneID),
-		"postgresPrivateDnsZoneId="+outputs.GetString(paramPostgresPrivateDnsZoneID),
-		"keyVaultPrivateDnsZoneId="+outputs.GetString(paramKeyVaultPrivateDnsZoneID),
-		fmt.Sprintf("disableCosmosPublicNetworkAccess=%t", o.envBool("DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS", true)),
-		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", o.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)),
-		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", o.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)),
-	)
+		"privateEndpointsSubnetId=" + o.networkOutput(outputs, paramPrivateEndpointsSubnetID),
+		"cosmosPrivateDnsZoneId=" + o.networkOutput(outputs, paramCosmosPrivateDnsZoneID),
+		"postgresPrivateDnsZoneId=" + o.networkOutput(outputs, paramPostgresPrivateDnsZoneID),
+		"keyVaultPrivateDnsZoneId=" + o.networkOutput(outputs, paramKeyVaultPrivateDnsZoneID),
+		fmt.Sprintf("disableCosmosPublicNetworkAccess=%t", o.disableCosmosPublicNetworkAccess()),
+		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", privateProfile && o.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)),
+		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", privateProfile && o.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)),
+		fmt.Sprintf("enableDevSyntheticUsers=%t", cfg.DevSyntheticUsersEnabled()),
+	}
+	return o.deploymentArgs(depName, "databases.bicep", args...)
 }
 
 func (o *Options) finishDatabasesWork(ctx context.Context, depName, fingerprint string) int {
@@ -390,12 +458,13 @@ func (o *Options) finishDatabasesWork(ctx context.Context, depName, fingerprint 
 func ProvisionFunctions(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-functions")
+	if err := opts.validateProfileOverrides(); err != nil {
+		opts.Log.Error(err.Error())
+		opts.failPhase(phaseFunctions, 1, "invalid deployment profile configuration")
+		return 1
+	}
 	outputs := opts.loadOutputs()
-	fingerprint := opts.infraFingerprint(
-		strings.Join(MessagingQueues, ","),
-		outputs.GetString(outputEventGridDomainEndpoint),
-		fmt.Sprintf("enablePostgres=%t", opts.Config.EnablePostgres),
-	)
+	fingerprint := opts.functionsFingerprint(outputs)
 	opts.beginPhase(phaseFunctions, "")
 	opts.declareOperation(phaseFunctions, "", opPrepare, "Prepare functions deployment")
 	bicepCacheHit, finished := opts.handleFunctionsCache(ctx, fingerprint)
@@ -485,24 +554,15 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 	cfg := opts.Config
 	opts.Log.Step("Provisioning functions...")
 	depName := opts.deploymentName(ctx) + "-functions"
-	if opts.Action == actionWhatIf {
-		missing := opts.missingWhatIfOutputs(outputs, []string{
-			outputFoundationIdentityID,
-			outputFoundationIdentityClientID,
-			"foundation.storageAccountName",
-			"foundation.deploymentContainerName",
-			"foundation.bffDeploymentContainerName",
-			outputFoundationAppInsightsConnectionString,
-			outputDatabasesCosmosAccountEndpoint,
-			outputDatabasesCosmosDatabaseName,
-			outputDatabasesKeyVaultUri,
-			outputEventGridDomainEndpoint,
-			paramCoreFunctionsSubnetID,
-			paramBffFunctionsSubnetID,
-		})
+	if opts.Action == actionWhatIf || cfg.PrivateNetworkingRequired() {
+		missing := opts.missingWhatIfOutputs(outputs, opts.requiredFunctionOutputPaths())
 		if len(missing) > 0 {
 			opts.failOperation(phaseFunctions, "", opPrepare, missingDepsReason)
-			return opts.reportMissingDependencies(missing)
+			if opts.Action == actionWhatIf {
+				return opts.reportMissingDependencies(missing)
+			}
+			opts.Log.Error("Missing required outputs for functions: " + strings.Join(missing, ", "))
+			return 1
 		}
 	}
 
@@ -524,8 +584,9 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 			fmt.Sprintf("enablePostgres=%t", cfg.EnablePostgres),
 			"postgresConnKey="+opts.postgresKeyName(),
 			"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
-			"coreFunctionsSubnetId="+outputs.GetString(paramCoreFunctionsSubnetID),
-			"bffFunctionsSubnetId="+outputs.GetString(paramBffFunctionsSubnetID),
+			"coreFunctionsSubnetId="+opts.networkOutput(outputs, paramCoreFunctionsSubnetID),
+			"bffFunctionsSubnetId="+opts.networkOutput(outputs, paramBffFunctionsSubnetID),
+			fmt.Sprintf("enableDevSyntheticUsers=%t", cfg.DevSyntheticUsersEnabled()),
 		)...)
 	})
 	if rc != 0 {
@@ -624,11 +685,13 @@ func (o *Options) validateMessagingQueueOutputs(outputs *config.Outputs) int {
 func ProvisionEventGrid(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-eventgrid")
+	if err := opts.Config.ValidateProfile(); err != nil {
+		opts.Log.Error(err.Error())
+		opts.failPhase(phaseEventGrid, 1, "invalid deployment profile configuration")
+		return 1
+	}
 	outputs := opts.loadOutputs()
-	fingerprint := opts.infraFingerprint(
-		strings.Join(MessagingQueues, ","),
-		outputs.GetString(outputFoundationMessagingQueueNamesCsv),
-	)
+	fingerprint := opts.eventGridFingerprint(outputs)
 	opts.beginPhase(phaseEventGrid, "")
 	opts.declareOperation(phaseEventGrid, "", opPrepare, "Prepare Event Grid deployment")
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:eventgrid", fingerprint) &&

@@ -91,6 +91,12 @@ func FileFingerprint(paths ...string) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
+// HashText returns a stable SHA-256 digest of arbitrary fingerprint text.
+func HashText(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
+}
+
 // InfraFingerprint hashes every file under infra/ plus any route/config inputs.
 // Provision steps use it instead of a single template hash so transitive module
 // changes, storage queue definitions and route inputs cannot be skipped by a

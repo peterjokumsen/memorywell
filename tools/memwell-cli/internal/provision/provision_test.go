@@ -762,7 +762,7 @@ func TestProvisionFunctionsCacheHitStillPublishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := map[string]cache.Entry{}
-	cache.Record(entries, "env:functions", opts.infraFingerprint(strings.Join(MessagingQueues, ","), "ep", "enablePostgres=false"), "")
+	cache.Record(entries, "env:functions", opts.functionsFingerprint(outputs), "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
 		t.Fatal(err)
 	}
@@ -785,16 +785,29 @@ func TestProvisionEnvCacheHitRefreshesOutputs(t *testing.T) {
 	if err := stale.Save(opts.Config.OutputsPath()); err != nil {
 		t.Fatal(err)
 	}
+	// Derive the fingerprints from the same provisioned outputs the phases
+	// would have written, using the fake deployment responses.
+	if code := opts.saveFoundationOutputs(context.Background(), "mw-d-seed-foundation", false); code != 0 {
+		t.Fatalf("seed foundation outputs code = %d", code)
+	}
+	databasesFP := opts.databasesFingerprint(opts.loadOutputs())
+	eventGridFP := opts.eventGridFingerprint(opts.loadOutputs())
+	if code := opts.saveDatabasesOutputs(context.Background(), "mw-d-seed-databases", false); code != 0 {
+		t.Fatalf("seed database outputs code = %d", code)
+	}
+	if code := opts.saveEventGridOutputs(context.Background(), "mw-d-seed-eventgrid", false); code != 0 {
+		t.Fatalf("seed eventgrid outputs code = %d", code)
+	}
+	functionsFP := opts.functionsFingerprint(opts.loadOutputs())
 	entries := map[string]cache.Entry{}
-	queues := strings.Join(MessagingQueues, ",")
 	for _, unit := range []struct {
 		name string
 		fp   string
 	}{
-		{"env:foundation", cache.InfraFingerprint(opts.Config.Root, queues, "enablePostgres=false", "enablePostgresPrivateEndpoint=false", "enableKeyVaultPrivateEndpoint=false")},
-		{"env:databases", cache.InfraFingerprint(opts.Config.Root, queues, "enablePostgres=false")},
-		{"env:eventgrid", cache.InfraFingerprint(opts.Config.Root, queues, queues)},
-		{"env:functions", cache.InfraFingerprint(opts.Config.Root, queues, "out-1", "enablePostgres=false")},
+		{"env:foundation", opts.foundationFingerprint(false, false, false)},
+		{"env:databases", databasesFP},
+		{"env:eventgrid", eventGridFP},
+		{"env:functions", functionsFP},
 	} {
 		cache.Record(entries, unit.name, unit.fp, "")
 	}
@@ -847,6 +860,10 @@ func TestProvisionFoundationConditionalNetworkFlags(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			opts, _, rec := newProvisionOptions(t)
+			if tt.name == "enabled" {
+				opts.Config.Environment = "staging"
+				opts.Config.RGName = "rg-mw-staging"
+			}
 			opts.Lookup = func(name string) string { return tt.env[name] }
 			opts.SkipVerify = true
 			if code := ProvisionFoundation(context.Background(), opts); code != 0 {
@@ -886,6 +903,16 @@ func TestProvisionFoundationRejectsPostgresPrivateEndpointWithoutPostgres(t *tes
 
 func TestProvisionFoundationCacheIncludesConditionalNetworkFlags(t *testing.T) {
 	opts, _, rec := newProvisionOptions(t)
+	opts.Config.Environment = "staging"
+	opts.Config.RGName = "rg-mw-staging"
+	fake := opts.Az.(*az.Fake)
+	fake.Handler = func(cmd az.Command) az.Result {
+		result := provisioningHandler(cmd)
+		if strings.Contains(strings.Join(cmd.Args, " "), "deployment sub list") {
+			result.Stdout = strings.ReplaceAll(result.Stdout, `"env":"dev"`, `"env":"staging"`)
+		}
+		return result
+	}
 	opts.SkipVerify = true
 	env := map[string]string{"ENABLE_POSTGRES": "false"}
 	opts.Lookup = func(name string) string { return env[name] }
@@ -926,7 +953,7 @@ func TestProvisionFunctionsCacheHitWithoutMatchingDeploymentRedeploys(t *testing
 		result := provisioningHandler(cmd)
 		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
 	}
-	fp := cache.InfraFingerprint(opts.Config.Root, strings.Join(MessagingQueues, ","), "", "enablePostgres=false")
+	fp := opts.functionsFingerprint(&config.Outputs{})
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "env:functions", fp, "")
 	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
@@ -1296,6 +1323,9 @@ func TestCurlClientIPRejectsInvalid(t *testing.T) {
 func TestLoadOutputsPreservesCorruptFile(t *testing.T) {
 	opts, _, _ := newProvisionOptions(t)
 	path := opts.Config.OutputsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}

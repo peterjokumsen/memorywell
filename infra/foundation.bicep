@@ -1,4 +1,4 @@
-import { GlobalInputs, EnvironmentType } from './_types.bicep'
+import { GlobalInputs, EnvironmentType, classificationTags, resolveProfile } from './_types.bicep'
 import { ResourceGroupInputs } from './modules/_types.bicep'
 
 targetScope = 'subscription'
@@ -8,9 +8,24 @@ param baseName string
 param environment EnvironmentType
 param resourceGroupName string
 param developerPrincipalObjectId string
+param deploymentPrincipalObjectId string = ''
 param enablePostgres bool = false
 param enablePostgresPrivateEndpoint bool = false
 param enableKeyVaultPrivateEndpoint bool = false
+param enableDevSyntheticUsers bool = false
+
+var profile = resolveProfile(environment)
+var devSyntheticGuard = enableDevSyntheticUsers && environment != 'dev'
+  ? fail('enableDevSyntheticUsers is only allowed for the dev disposable/synthetic profile.')
+  : ''
+var devSyntheticSuffix = take(devSyntheticGuard, 0)
+var devPrivateFlag = environment == 'dev' && (enablePostgresPrivateEndpoint || enableKeyVaultPrivateEndpoint)
+var postgresPrivateEndpointWithoutPostgres = enablePostgresPrivateEndpoint && !enablePostgres
+var profileGuard = devPrivateFlag
+  ? fail('The dev profile disables VNet/private endpoints; remove private endpoint overrides or select staging/prod.')
+  : postgresPrivateEndpointWithoutPostgres ? fail('enablePostgresPrivateEndpoint requires enablePostgres.') : ''
+// Consume the guard without changing deployment names so lint sees it used.
+var guardSuffix = take(profileGuard, 0)
 
 var globalInputs GlobalInputs = {
   cosmosAccountName: ''
@@ -24,18 +39,13 @@ var globalInputs GlobalInputs = {
   keys: { postgres: '' }
 }
 
-var tags = {
-  Environment: environment
-  BaseName: baseName
-  Lifecycle: environment == 'dev' ? 'disposable' : 'persistent'
-  DataClass: environment == 'dev' ? 'synthetic' : 'family'
-}
+var tags = classificationTags(baseName, environment)
 var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: resourceGroupName, tags: tags }
 
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }
 
-module network './modules/network.bicep' = {
-  name: '${deployment().name}-network'
+module network './modules/network.bicep' = if (profile.networkEnabled) {
+  name: '${deployment().name}${guardSuffix}-network'
   scope: rg
   params: {
     inputs: inputs
@@ -46,7 +56,7 @@ module network './modules/network.bicep' = {
 }
 
 module identity './modules/identity.bicep' = {
-  name: '${deployment().name}-identity'
+  name: '${deployment().name}${devSyntheticSuffix}-identity'
   scope: rg
   params: { inputs: inputs }
 }
@@ -56,10 +66,11 @@ module storage './modules/storage.bicep' = {
   scope: rg
   params: {
     inputs: inputs
-    softDeleteRetentionDays: 30
-    derivedCoolAfterDays: environment == 'dev' ? 7 : 30
-    derivedColdAfterDays: environment == 'dev' ? 30 : 180
-    tempUploadsRetentionDays: environment == 'dev' ? 1 : 7
+    deploymentPrincipalObjectId: environment != 'dev' ? deploymentPrincipalObjectId : ''
+    softDeleteRetentionDays: profile.storageSoftDeleteRetentionDays
+    derivedCoolAfterDays: profile.derivedCoolAfterDays
+    derivedColdAfterDays: profile.derivedColdAfterDays
+    tempUploadsRetentionDays: profile.tempUploadsRetentionDays
   }
 }
 
@@ -69,7 +80,7 @@ module monitoring './modules/monitor.bicep' = {
   params: {
     inputs: inputs
     dailyIngestionCapGb: 1
-    retentionInDays: environment == 'dev' ? 30 : 90
+    retentionInDays: profile.monitoringRetentionDays
   }
 }
 
@@ -101,11 +112,13 @@ output monitorApiVersion string = monitoring.outputs.apiVersion
 output appInsightsConnectionString string = appInsights.outputs.connectionString
 output appInsightsId string = appInsights.outputs.id
 output workbookId string = workbook.outputs.id
-output vnetId string = network.outputs.vnetId
-output vnetName string = network.outputs.vnetName
-output privateEndpointsSubnetId string = network.outputs.privateEndpointsSubnetId
-output coreFunctionsSubnetId string = network.outputs.coreFunctionsSubnetId
-output bffFunctionsSubnetId string = network.outputs.bffFunctionsSubnetId
-output cosmosPrivateDnsZoneId string = network.outputs.cosmosPrivateDnsZoneId
-output postgresPrivateDnsZoneId string = network.outputs.postgresPrivateDnsZoneId
-output keyVaultPrivateDnsZoneId string = network.outputs.keyVaultPrivateDnsZoneId
+// The dev profile still emits these output keys explicitly as empty strings so
+// dependent templates and the CLI can treat absence/empty consistently.
+output vnetId string = profile.networkEnabled ? network!.outputs.vnetId : ''
+output vnetName string = profile.networkEnabled ? network!.outputs.vnetName : ''
+output privateEndpointsSubnetId string = profile.networkEnabled ? network!.outputs.privateEndpointsSubnetId : ''
+output coreFunctionsSubnetId string = profile.networkEnabled ? network!.outputs.coreFunctionsSubnetId : ''
+output bffFunctionsSubnetId string = profile.networkEnabled ? network!.outputs.bffFunctionsSubnetId : ''
+output cosmosPrivateDnsZoneId string = profile.networkEnabled ? network!.outputs.cosmosPrivateDnsZoneId : ''
+output postgresPrivateDnsZoneId string = profile.networkEnabled ? network!.outputs.postgresPrivateDnsZoneId : ''
+output keyVaultPrivateDnsZoneId string = profile.networkEnabled ? network!.outputs.keyVaultPrivateDnsZoneId : ''

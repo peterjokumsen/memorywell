@@ -200,7 +200,9 @@ func (o *Options) saveOutputUnits(
 		outputs.SetUnit(unit.name, outputMap(unit.fields, unitValues))
 		offset += len(unit.fields)
 	}
-	o.saveOutputs(outputs)
+	if err := o.saveOutputs(outputs); err != nil {
+		return 1
+	}
 	return 0
 }
 
@@ -234,17 +236,22 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 	); code != 0 {
 		return code
 	}
-	networkFields := append(sameFields(
+	networkNames := []string{
 		"vnetId",
 		"vnetName",
 		"privateEndpointsSubnetId",
 		"coreFunctionsSubnetId",
 		"bffFunctionsSubnetId",
 		"cosmosPrivateDnsZoneId",
-	), optionalFields(
 		"postgresPrivateDnsZoneId",
 		"keyVaultPrivateDnsZoneId",
-	)...)
+	}
+	// Network outputs are empty by design in dev; private profiles require them
+	// non-empty so stale/missing foundation networking fails closed.
+	networkFields := make([]outputField, len(networkNames))
+	for i, name := range networkNames {
+		networkFields[i] = outputField{key: name, source: name, optional: !o.Config.NetworkEnabled()}
+	}
 	values, err := o.fetchOutputFields(ctx, depName, existingOnly, networkFields)
 	if err != nil {
 		return 1
@@ -256,7 +263,9 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 	for i, field := range networkFields {
 		outputs.Foundation[field.key] = values[i]
 	}
-	o.saveOutputs(outputs)
+	if err := o.saveOutputs(outputs); err != nil {
+		return 1
+	}
 	return 0
 }
 
@@ -280,7 +289,9 @@ func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, exis
 	}
 	outputs := o.loadOutputs()
 	outputs.SetUnit("databases", saved)
-	o.saveOutputs(outputs)
+	if err := o.saveOutputs(outputs); err != nil {
+		return 1
+	}
 	return 0
 }
 
@@ -314,6 +325,8 @@ func (o *Options) saveEventGridOutputs(ctx context.Context, depName string, exis
 func (o *Options) saveSharedOutputs(_ context.Context, _ string, _ bool) int {
 	outputs := o.loadOutputs()
 	outputs.SetUnit("shared", map[string]any{})
-	o.saveOutputs(outputs)
+	if err := o.saveOutputs(outputs); err != nil {
+		return 1
+	}
 	return 0
 }

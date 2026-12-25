@@ -330,7 +330,10 @@ func TestClearCacheCommand(t *testing.T) {
 	if err := os.WriteFile(provision, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	publishPath := filepath.Join(rc.Config.Root, ".publish-cache.json")
+	publishPath := rc.Config.PublishCachePath()
+	if err := os.MkdirAll(filepath.Dir(publishPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(publishPath, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -572,6 +575,9 @@ func TestAdapters(t *testing.T) {
 			strings.Contains(joined, "functionapp config appsettings") ||
 			strings.Contains(joined, "workspace show") {
 			return az.Result{ExitCode: 1}
+		}
+		if strings.Contains(joined, "staticwebapp secrets") {
+			return az.Result{Stdout: "token-123\n"}
 		}
 		return az.Result{}
 	}}

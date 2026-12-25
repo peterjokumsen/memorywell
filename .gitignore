@@ -243,6 +243,7 @@ logs/
 .provision-outputs.json
 .provision-cache.json
 .publish-cache.json
+.memwell/
 
 
 .angular

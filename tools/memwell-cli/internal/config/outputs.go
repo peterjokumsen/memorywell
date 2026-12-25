@@ -8,9 +8,42 @@ import (
 	"strings"
 )
 
-// Outputs is the typed schema of .provision-outputs.json. Units are kept as
-// maps so unknown values written by Bicep are preserved on round-trip.
+// Provenance identifies the subscription, base, environment and profile that
+// produced an outputs or cache file. It prevents an environment from consuming
+// another environment's outputs or artifacts.
+type Provenance struct {
+	SubscriptionID string `json:"subscriptionId,omitempty"`
+	BaseName       string `json:"baseName,omitempty"`
+	Environment    string `json:"environment,omitempty"`
+	Profile        string `json:"profile,omitempty"`
+}
+
+// ProvenanceFor resolves provenance for cfg.
+func ProvenanceFor(cfg Config) *Provenance {
+	return &Provenance{
+		SubscriptionID: cfg.SubscriptionID,
+		BaseName:       cfg.BaseName,
+		Environment:    cfg.Environment,
+		Profile:        cfg.Profile().Name,
+	}
+}
+
+// Matches reports whether this provenance matches cfg.
+func (p *Provenance) Matches(cfg Config) bool {
+	if p == nil {
+		return false
+	}
+	expected := ProvenanceFor(cfg)
+	return p.SubscriptionID == expected.SubscriptionID &&
+		p.BaseName == expected.BaseName &&
+		p.Environment == expected.Environment &&
+		p.Profile == expected.Profile
+}
+
+// Outputs is the typed schema of isolated provisioning outputs. Units are kept
+// as maps so unknown values written by Bicep are preserved on round-trip.
 type Outputs struct {
+	Provenance *Provenance    `json:"provenance,omitempty"`
 	Foundation map[string]any `json:"foundation,omitempty"`
 	Databases  map[string]any `json:"databases,omitempty"`
 	Functions  map[string]any `json:"functions,omitempty"`
@@ -18,6 +51,47 @@ type Outputs struct {
 	EventGrid  map[string]any `json:"eventgrid,omitempty"`
 	Shared     map[string]any `json:"shared,omitempty"`
 	Storage    map[string]any `json:"storage,omitempty"`
+}
+
+// SetProvenance stamps the outputs with the producing configuration.
+func (o *Outputs) SetProvenance(cfg Config) {
+	o.Provenance = ProvenanceFor(cfg)
+}
+
+// ValidateProvenance rejects outputs from another subscription/base/environment
+// profile. A missing provenance record is accepted only for the default
+// isolated outputs path; explicit override paths and legacy files must carry
+// matching provenance.
+func (o *Outputs) ValidateProvenance(cfg Config, path string) error {
+	if o.Provenance != nil {
+		if !o.Provenance.Matches(cfg) {
+			return fmt.Errorf(
+				"outputs provenance mismatch: file is %s/%s/%s (%s), expected %s/%s/%s (%s)",
+				o.Provenance.SubscriptionID, o.Provenance.BaseName, o.Provenance.Environment, o.Provenance.Profile,
+				cfg.SubscriptionID, cfg.BaseName, cfg.Environment, cfg.Profile().Name,
+			)
+		}
+		return nil
+	}
+	if path != "" && cfg.IsDefaultOutputsPath(path) {
+		return nil
+	}
+	if filepath.Clean(path) == filepath.Clean(cfg.LegacyOutputsPath()) {
+		return fmt.Errorf("legacy outputs file %s has no provenance; re-run provision to write the isolated outputs file", path)
+	}
+	return fmt.Errorf("outputs file %s has no provenance; refusing to reuse it across environments or override paths", path)
+}
+
+// LoadOutputsFor reads path and enforces provenance against cfg.
+func LoadOutputsFor(path string, cfg Config) (*Outputs, error) {
+	outputs, err := LoadOutputs(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := outputs.ValidateProvenance(cfg, path); err != nil {
+		return nil, err
+	}
+	return outputs, nil
 }
 
 // LoadOutputs reads path. A missing file yields empty outputs; malformed JSON

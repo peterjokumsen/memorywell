@@ -1,4 +1,4 @@
-import { GlobalInputs, EnvironmentType } from './_types.bicep'
+import { GlobalInputs, EnvironmentType, classificationTags } from './_types.bicep'
 import { ResourceGroupInputs } from './modules/_types.bicep'
 
 targetScope = 'subscription'
@@ -23,12 +23,7 @@ var globalInputs GlobalInputs = {
   developerPrincipalObjectId: ''
   keys: { postgres: '' }
 }
-var tags = {
-  Environment: environment
-  BaseName: baseName
-  Lifecycle: environment == 'dev' ? 'disposable' : 'persistent'
-  DataClass: environment == 'dev' ? 'synthetic' : 'family'
-}
+var tags = classificationTags(baseName, environment)
 var inputs ResourceGroupInputs = { global: globalInputs, resourceGroupName: resourceGroupName, tags: tags }
 
 resource rg 'Microsoft.Resources/resourceGroups@2025-04-01' existing = { name: resourceGroupName }

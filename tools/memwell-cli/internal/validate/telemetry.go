@@ -246,9 +246,17 @@ func telemetryProbes(opts Options, outputs *config.Outputs) []Probe {
 // RunTelemetry runs read-only Application Insights configuration and recent
 // ingestion probes.
 func RunTelemetry(ctx context.Context, opts Options) int {
+	if err := opts.Config.ValidateProfile(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if err := opts.Config.ValidateDevSyntheticUsers(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
 	opts.Log.InitCommandLog("validate-telemetry")
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
-	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	outputs, err := config.LoadOutputsFor(opts.Config.OutputsPath(), opts.Config)
 	if err != nil {
 		opts.Log.Warn("Could not read outputs: " + err.Error())
 	}
