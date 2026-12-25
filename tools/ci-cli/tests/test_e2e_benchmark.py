@@ -112,12 +112,53 @@ class E2eBenchmarkTests(unittest.TestCase):
         self.assertEqual(summary["billedMinutesEstimate"], 3)
         self.assertEqual(summary["jobsWallSeconds"], 61.0)
         self.assertEqual(summary["queueSeconds"], 5.0)
+        self.assertEqual(summary["dispatchQueueSeconds"], 5.0)
         self.assertEqual(summary["runWallSeconds"], 60.0)
         self.assertTrue(summary["allJobsComplete"])
         self.assertEqual(
             summary["run"]["runUrl"],
             f"https://github.com/{REPOSITORY}/actions/runs/100",
         )
+
+    def test_skipped_jobs_with_inverted_timestamps_are_excluded(self):
+        payload = jobs_payload(
+            [
+                job("Web E2E and screenshots", "2026-12-25T00:00:05Z", "2026-12-25T00:01:11Z"),
+                {
+                    **job(
+                        "Web E2E and screenshots (parallel)",
+                        "2026-12-25T00:00:09Z",
+                        "2026-12-25T00:00:08Z",
+                    ),
+                    "status": "completed",
+                    "conclusion": "skipped",
+                },
+                {
+                    "id": 3,
+                    "name": "Web E2E tests",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "created_at": "2026-12-25T00:05:00Z",
+                    "started_at": "2026-12-25T00:05:00Z",
+                    "completed_at": "2026-12-25T00:05:01Z",
+                    "runner_name": None,
+                    "steps": [],
+                },
+            ]
+        )
+        summary = e2e_benchmark.summarize_run(
+            payload, repository=REPOSITORY, run_id="100"
+        )
+        self.assertTrue(summary["allJobsComplete"])
+        self.assertEqual(summary["jobCount"], 3)
+        self.assertEqual(summary["activeJobCount"], 1)
+        self.assertEqual(summary["skippedJobCount"], 1)
+        self.assertEqual(summary["externalCheckJobCount"], 1)
+        self.assertEqual(summary["summedJobSeconds"], 66.0)
+        self.assertEqual(summary["billedMinutesEstimate"], 2)
+        self.assertIsNone(summary["jobs"][1]["durationSeconds"])
+        self.assertIsNone(summary["jobs"][1]["billedMinutesEstimate"])
+        self.assertTrue(summary["jobs"][2]["externalCheck"])
 
     def test_incomplete_or_failed_jobs_are_not_a_clean_comparison(self):
         incomplete = jobs_payload(
@@ -170,8 +211,9 @@ class E2eBenchmarkTests(unittest.TestCase):
         )
         unavailable = e2e_benchmark.compare_runs(serial, parallel)
         self.assertTrue(unavailable["comparison"]["comparable"])
-        self.assertEqual(unavailable["comparison"]["deltaWallSeconds"], 20.0)
-        self.assertEqual(unavailable["comparison"]["deltaWallPercent"], 33.33)
+        self.assertEqual(unavailable["comparison"]["deltaWallSeconds"], 14.0)
+        self.assertEqual(unavailable["comparison"]["deltaWallPercent"], 22.95)
+        self.assertEqual(unavailable["comparison"]["deltaRunWallSeconds"], 20.0)
         self.assertEqual(unavailable["comparison"]["deltaSummedJobSeconds"], 21.0)
         self.assertEqual(unavailable["comparison"]["deltaBilledMinutesEstimate"], 0)
         self.assertEqual(unavailable["comparison"]["cost"]["status"], "unavailable")
