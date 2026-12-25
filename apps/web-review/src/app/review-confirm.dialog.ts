@@ -12,6 +12,7 @@ export interface ConfirmDialogData {
   title: string;
   message: string;
   confirmLabel: string;
+  tone?: 'default' | 'danger';
 }
 
 /** Open the shared confirmation dialog and resolve to the user's choice. */
@@ -35,7 +36,14 @@ export async function openConfirm(dialog: MatDialog, data: ConfirmDialogData): P
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button type="button" (click)="close(false)">Cancel</button>
-      <button mat-flat-button color="warn" type="button" (click)="close(true)">
+      <button
+        mat-flat-button
+        [color]="data.tone === 'danger' ? 'warn' : 'primary'"
+        [class.mw-confirm-danger]="data.tone === 'danger'"
+        [class.mw-confirm-default]="data.tone !== 'danger'"
+        type="button"
+        (click)="close(true)"
+      >
         {{ data.confirmLabel }}
       </button>
     </mat-dialog-actions>

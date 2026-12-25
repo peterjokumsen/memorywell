@@ -56,8 +56,16 @@ with follow-up questions for useful missing detail.
 
 Owners have a review queue for memories that need attention. They can review
 the reason, then approve, edit, hide, or dismiss the item as appropriate.
-Alias changes requested by a contributor should be validated and either
-applied or presented for owner review.
+Queue actions are pessimistic: the card and its pending status remain visible
+with a busy state until the server confirms the change, then the card is
+removed. If a request fails, the exact prior queue state is restored and a
+friendly error is announced, allowing a safe retry without optimistic state.
+Hide and dismiss are confirmed with different consequences and styling: Hide
+memory is destructive and removes the memory from family views, while Dismiss
+flag only closes the flag and leaves the memory visible. Alias changes
+requested by a contributor are validated and either applied atomically or
+presented for owner review; rejecting an alias request confirms the
+contributor keeps their current alias.
 
 ### Revisit the chronicle
 

@@ -53,4 +53,32 @@ describe('ReviewConfirmDialog', () => {
     component.close(false);
     expect(close).toHaveBeenCalledTimes(2);
   });
+
+  it('styles destructive confirmations distinctly from default confirmations', () => {
+    const confirm = button('Hide');
+    expect(confirm.classList.contains('mw-confirm-default')).toBe(true);
+    expect(confirm.classList.contains('mw-confirm-danger')).toBe(false);
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [ReviewConfirmDialog],
+      providers: [
+        {
+          provide: MAT_DIALOG_DATA,
+          useValue: {
+            title: 'Hide this memory?',
+            message: 'It will be hidden.',
+            confirmLabel: 'Hide memory',
+            tone: 'danger',
+          },
+        },
+        { provide: MatDialogRef, useValue: { close } },
+      ],
+    });
+    fixture = TestBed.createComponent(ReviewConfirmDialog);
+    fixture.detectChanges();
+    const danger = button('Hide memory');
+    expect(danger.classList.contains('mw-confirm-danger')).toBe(true);
+    expect(danger.classList.contains('mw-confirm-default')).toBe(false);
+  });
 });

@@ -11,7 +11,7 @@ import { canApplyAlias, flagStatusLabel, ReviewFlagDocument } from './review-fla
   imports: [MatButtonModule, MatCardModule, MatChipsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <mat-card appearance="outlined" class="flag-card">
+    <mat-card appearance="outlined" class="flag-card" [attr.aria-busy]="busy()">
       <mat-card-header>
         <h2 mat-card-title class="flag-title">
           {{ flag().type === 'alias' ? 'Alias Request' : 'Memory Flag' }} ·
@@ -33,7 +33,9 @@ import { canApplyAlias, flagStatusLabel, ReviewFlagDocument } from './review-fla
             Requested alias: <strong>{{ flag().requestedAlias }}</strong>
           </p>
         }
-        <mat-chip [attr.aria-label]="'Status: ' + statusLabel()">{{ statusLabel() }}</mat-chip>
+        <mat-chip [attr.aria-label]="'Status: ' + (busy() ? 'Working' : statusLabel())">
+          {{ busy() ? 'Working…' : statusLabel() }}
+        </mat-chip>
       </mat-card-content>
       <mat-card-actions>
         @if (flag().type === 'alias') {
