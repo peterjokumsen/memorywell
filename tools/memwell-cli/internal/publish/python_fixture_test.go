@@ -18,7 +18,7 @@ func seedPythonPublishFixture(t *testing.T, root string) {
 		writeFile(t, filepath.Join(root, "backends", host, "function_app.py"), "def app():\n    return None\n")
 		writeFile(t, filepath.Join(root, "backends", host, "host.json"), "{\"version\": \"2.0\"}\n")
 		writeFile(t, filepath.Join(root, "backends", host, "requirements.txt"), "azure-functions==1.26.0\nazure-cosmos==4.17.2\n")
-		writeFile(t, filepath.Join(root, "backends", host, ".funcignore"), "bin/\nobj/\ntests/\nlocal.settings.json\n")
+		writeFile(t, filepath.Join(root, "backends", host, ".funcignore"), "tests/\nlocal.settings.json\n.venv/\n__pycache__/\n")
 		module := "memorywell_bff"
 		if host == "workers" {
 			module = "memorywell_workers"

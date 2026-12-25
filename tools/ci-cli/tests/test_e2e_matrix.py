@@ -101,11 +101,11 @@ class E2eMatrixTests(unittest.TestCase):
             [],
         )
 
-    def test_bff_matrix_uses_minimal_dotnet_functions_toolchain(self):
+    def test_bff_matrix_uses_minimal_python_functions_toolchain(self):
         bundle = e2e_matrix.matrix_from_outcome(
-            outcome(["backends-bff"], platform="dotnet"),
+            outcome(["backends-bff"], platform="python"),
             suite="bff",
-            platform="dotnet",
+            platform="python",
             mode="full",
             base="",
             head=HEAD,
@@ -118,15 +118,15 @@ class E2eMatrixTests(unittest.TestCase):
             [
                 "node",
                 "install-node-deps",
-                "dotnet",
-                "restore-dotnet",
+                "python",
+                "python-backend",
                 "go",
                 "functions",
             ],
         )
         self.assertEqual(
             bundle.matrix["include"][0]["toolchain"],
-            "node,install-node-deps,dotnet,restore-dotnet,go,functions",
+            "node,install-node-deps,python,python-backend,go,functions",
         )
 
     def test_empty_and_conservative_plans_never_schedule_dummy_projects(self):
@@ -189,7 +189,7 @@ class E2eMatrixTests(unittest.TestCase):
         self.assertEqual(bad_name.matrix["include"], [])
 
         wrong_platform = e2e_matrix.matrix_from_outcome(
-            outcome(["backends-bff"], platform="dotnet"),
+            outcome(["backends-bff"], platform="python"),
             suite="web",
             platform="angular",
             mode="affected",
@@ -662,9 +662,9 @@ class E2eMatrixTests(unittest.TestCase):
                 "web": {"manifest": manifest.manifest, "matrix": manifest.matrix},
                 "bff": {
                     "manifest": e2e_matrix.matrix_from_outcome(
-                        outcome(["backends-bff"], platform="dotnet"),
+                        outcome(["backends-bff"], platform="python"),
                         suite="bff",
-                        platform="dotnet",
+                        platform="python",
                         mode="full",
                         base="",
                         head=HEAD,
@@ -744,7 +744,7 @@ class E2eMatrixTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             e2e_matrix.project_evidence_document(
                 suite="web",
-                platform="dotnet",
+                platform="python",
                 project="web-dashboard",
                 candidate=HEAD,
                 run_id=RUN_ID,
@@ -840,9 +840,9 @@ class E2eMatrixTests(unittest.TestCase):
 
     def test_validate_results_accepts_bff_output_directory_not_matching_project_name(self):
         bundle = e2e_matrix.matrix_from_outcome(
-            outcome(["backends-bff"], platform="dotnet"),
+            outcome(["backends-bff"], platform="python"),
             suite="bff",
-            platform="dotnet",
+            platform="python",
             mode="full",
             base="",
             head=HEAD,
@@ -861,7 +861,7 @@ class E2eMatrixTests(unittest.TestCase):
             junit.write_text("<testsuites/>", encoding="utf-8")
             evidence = e2e_matrix.project_evidence_document(
                 suite="bff",
-                platform="dotnet",
+                platform="python",
                 project="backends-bff",
                 candidate=HEAD,
                 run_id=RUN_ID,
@@ -882,7 +882,7 @@ class E2eMatrixTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 e2e_matrix.project_evidence_document(
                     suite="bff",
-                    platform="dotnet",
+                    platform="python",
                     project="backends-bff",
                     candidate=HEAD,
                     run_id=RUN_ID,
@@ -899,7 +899,7 @@ class E2eMatrixTests(unittest.TestCase):
                 ("web-dashboard", "e2e"),
                 ("web-shell", "build"),
             ],
-            dotnet_tasks=[("backends-bff", "e2e")],
+            python_tasks=[("backends-bff", "e2e")],
         )
 
         def compatible_runner(command, env, timeout):

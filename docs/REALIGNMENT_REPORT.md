@@ -1,5 +1,8 @@
 # Realignment report (Phase 10)
 
+> Historical audit snapshot. The repository-owned .NET backend runtime was
+> later migrated to Python 3.11 by ADR 0007 (#487–#493).
+
 ## Inventory
 
 - Frontends: `apps/web`, `apps/web-angular`

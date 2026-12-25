@@ -9,4 +9,4 @@ azurite --silent --location /tmp/azurite >/tmp/azurite/azurite.log 2>&1 &
 AZURITE_PID=$!
 trap 'kill $AZURITE_PID 2>/dev/null' EXIT
 
-func start
+uv run --project .. --frozen --all-packages --group dev --no-build func start

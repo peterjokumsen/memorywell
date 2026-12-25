@@ -4,7 +4,7 @@ name: nightly-e2e
 # ownership. Scheduled and manual runs always execute the full flow; main
 # pushes run it only when Nx verifies screenshot-report is affected over the
 # exact pushed commit range. Web screenshots are captured, compared and
-# published while the complete BFF/.NET E2E suite runs in parallel.
+# published while the complete Python BFF E2E suite runs in parallel.
 on:
   push:
     branches: [main]
@@ -125,7 +125,6 @@ jobs:
       NX_NO_CLOUD: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'false' || 'true' }}
       NX_PARALLEL: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '4' }}
       # Nightly screenshots only build/run Angular web projects.
-      NX_DOTNET_DISABLE: 'true'
 
     steps:
       - name: Check out repo
@@ -305,9 +304,9 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
-          restore-dotnet: 'true'
           go: 'true'
+          python: 'true'
+          python-backend: 'true'
           functions: 'true'
 
       - name: Restore Nx local cache
@@ -320,7 +319,7 @@ jobs:
         id: bff-e2e
         run: |
           set -euo pipefail
-          pnpm exec nx run-many -t e2e --projects=tag:platform:dotnet --parallel=1
+          pnpm exec nx run-many -t e2e --projects=tag:platform:python --parallel=1
 
       - name: Upload BFF Playwright report artifacts
         if: always()
@@ -417,7 +416,6 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
           go: 'true'
           python: 'true'
 
@@ -513,7 +511,7 @@ jobs:
     uses: ./.github/workflows/e2e.yml
     with:
       suite: bff
-      platform: dotnet
+      platform: python
       matrix: ${{ needs.e2e-plan.outputs.bff_e2e_matrix }}
       manifest: ${{ needs.e2e-plan.outputs.bff_e2e_manifest }}
       execution-mode: ${{ needs.gate.outputs.e2e_execution_mode }}
@@ -566,7 +564,6 @@ jobs:
       pages: write
       id-token: write
     env:
-      NX_DOTNET_DISABLE: 'true'
       NX_NO_CLOUD: 'true'
       NX_CLOUD_ENABLED: 'false'
     environment:

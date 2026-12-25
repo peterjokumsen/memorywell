@@ -1,6 +1,6 @@
 # Event and message catalog
 
-This catalog describes the current Bicep templates, shared `MemoryWell.Core`
+This catalog describes the current Bicep templates, shared `memorywell_core`
 publishing/adaptation, and Functions queue consumers. The active messaging
 decision is [`adr/0005-direct-storage-queue-delivery.md`](adr/0005-direct-storage-queue-delivery.md)
 (superseding historical [`adr/0002-messaging-topology.md`](adr/0002-messaging-topology.md)).
@@ -56,7 +56,7 @@ SAS tokens are used in this delivery path.
 
 ## Delivery envelope, encoding and limits
 
-`MemoryWell.Core.Events.EventGridEnvelopeAdapter` normalizes actual Storage
+`memorywell_core.events.envelope.EventGridEnvelopeAdapter` normalizes actual Storage
 Queue deliveries before handlers run:
 
 - Accepts plain JSON or base64-encoded UTF-8 JSON, and either one Event Grid
@@ -98,8 +98,8 @@ Queue deliveries before handlers run:
 
 ## Publishing and authentication
 
-The shared `EventGridEventPublisher` uses `Azure.Messaging.EventGrid` with a
-managed identity (`Azure.Identity`) against `EVENT_GRID_DOMAIN_ENDPOINT`; no
+The shared `memorywell_core.events.domain.EventGridEventPublisher` uses the
+`azure-eventgrid` SDK with managed identity (`azure-identity`) against `EVENT_GRID_DOMAIN_ENDPOINT`; no
 Event Grid keys are stored in settings. It rejects event types without a
 provisioned domain topic. The Workers Function App and BFF both receive the
 domain endpoint and shared user-assigned identity client ID

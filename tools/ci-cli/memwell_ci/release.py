@@ -6,14 +6,7 @@ import json
 import subprocess
 from typing import Callable
 
-TEST_PROJECTS = frozenset(
-    {
-        "backends-bff-tests",
-        "backends-workers-tests",
-        "backends-core-tests",
-    }
-)
-NON_RELEASABLE_PROJECTS = TEST_PROJECTS | frozenset({"infra"})
+NON_RELEASABLE_PROJECTS = frozenset({"infra"})
 LEGACY_TAG_PREFIXES = {
     "backends-bff": "MemoryWell.WebBff",
     "backends-workers": "MemoryWell.Functions",
@@ -22,7 +15,7 @@ LEGACY_TAG_PREFIXES = {
 
 
 def _is_non_releasable_project(name: str) -> bool:
-    return name in NON_RELEASABLE_PROJECTS or name.endswith(".Tests")
+    return name in NON_RELEASABLE_PROJECTS
 
 
 def _has_release_tags(project: str, run: Callable[[list[str]], str]) -> bool:

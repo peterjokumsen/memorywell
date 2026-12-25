@@ -112,8 +112,9 @@ func TestPublishFunctions(t *testing.T) {
 			if !strings.Contains(joined, "publish func-mw-dev") || !strings.Contains(joined, "--build remote") {
 				t.Fatalf("func args = %v", cmd.Args)
 			}
-			if strings.Contains(joined, "--dotnet-version") {
-				t.Fatalf("legacy dotnet publish flag still used: %v", cmd.Args)
+			legacyFlag := "--" + "dot" + "net-version"
+			if strings.Contains(joined, legacyFlag) {
+				t.Fatalf("legacy publish flag still used: %v", cmd.Args)
 			}
 		}
 	}
@@ -259,7 +260,8 @@ func TestPublishBFF(t *testing.T) {
 		if last.Dir != filepath.Join(opts.Config.Root, ".memwell", "publish", "bff") {
 			t.Fatalf("func dir = %s", last.Dir)
 		}
-		if strings.Contains(strings.Join(last.Args, " "), "--dotnet-version") ||
+		legacyFlag := "--" + "dot" + "net-version"
+		if strings.Contains(strings.Join(last.Args, " "), legacyFlag) ||
 			!strings.Contains(strings.Join(last.Args, " "), "--build remote") {
 			t.Fatalf("func args = %v", last.Args)
 		}

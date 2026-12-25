@@ -39,8 +39,9 @@ class PlanOutcome:
     targets: tuple[str, ...] = ()
     e2e_projects: tuple[str, ...] = ()
     project_platforms: tuple[tuple[str, str], ...] = ()
-    has_dotnet_tasks: bool = False
+    has_python_tasks: bool = False
     has_bicep_tasks: bool = False
+    needs_python_backend: bool = False
     needs_python_coverage: bool = False
     needs_python_lint: bool = False
     diagnostic: str = ""
@@ -123,8 +124,9 @@ class _TaskSummary:
     targets: set[str] = dataclasses.field(default_factory=set)
     e2e_projects: set[str] = dataclasses.field(default_factory=set)
     project_platforms: dict[str, set[str]] = dataclasses.field(default_factory=dict)
-    has_dotnet: bool = False
+    has_python: bool = False
     has_bicep: bool = False
+    needs_python_backend: bool = False
     needs_python_coverage: bool = False
     needs_python_lint: bool = False
 
@@ -141,12 +143,17 @@ class _TaskSummary:
         )
         if target_name == "e2e":
             self.e2e_projects.add(project)
-        self.has_dotnet = self.has_dotnet or "platform:dotnet" in tags
+        is_python_backend = "platform:python" in tags
+        is_python_tool = project == "ci-cli"
+        self.has_python = self.has_python or is_python_backend
         self.has_bicep = self.has_bicep or "platform:bicep" in tags
-        if project == "ci-cli" and target_name == "test:coverage":
-            self.needs_python_coverage = True
-        if project == "ci-cli" and target_name == "lint":
-            self.needs_python_lint = True
+        if is_python_backend:
+            self.needs_python_backend = True
+        if is_python_backend or is_python_tool:
+            if target_name == "test:coverage":
+                self.needs_python_coverage = True
+            if target_name == "lint":
+                self.needs_python_lint = True
 
 
 def _project_platform_entries(
@@ -235,8 +242,9 @@ def summarize_task_graph(
         project_platforms=_project_platform_entries(
             summary.e2e_projects, summary.project_platforms
         ),
-        has_dotnet_tasks=summary.has_dotnet,
+        has_python_tasks=summary.has_python,
         has_bicep_tasks=summary.has_bicep,
+        needs_python_backend=summary.needs_python_backend,
         needs_python_coverage=summary.needs_python_coverage,
         needs_python_lint=summary.needs_python_lint,
     )
@@ -254,8 +262,9 @@ def _conservative_outcome(
         projects=(),
         platforms=(),
         targets=(),
-        has_dotnet_tasks=True,
+        has_python_tasks=True,
         has_bicep_tasks=True,
+        needs_python_backend=True,
         needs_python_coverage=True,
         needs_python_lint=True,
         diagnostic=sanitize_text(diagnostic, 500),
@@ -331,8 +340,9 @@ def output_lines(outcome: PlanOutcome) -> list[str]:
         f"projects={','.join(outcome.projects)}",
         f"platforms={','.join(outcome.platforms)}",
         f"targets={','.join(outcome.targets)}",
-        f"has_dotnet_tasks={'true' if outcome.has_dotnet_tasks else 'false'}",
+        f"has_python_tasks={'true' if outcome.has_python_tasks else 'false'}",
         f"has_bicep_tasks={'true' if outcome.has_bicep_tasks else 'false'}",
+        f"needs_python_backend={'true' if outcome.needs_python_backend else 'false'}",
         f"needs_python_coverage={'true' if outcome.needs_python_coverage else 'false'}",
         f"needs_python_lint={'true' if outcome.needs_python_lint else 'false'}",
     ]

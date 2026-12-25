@@ -42,6 +42,46 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(len(messages), 1)
             self.assertIn("web: verified", messages[0])
 
+
+    def test_verify_coverage_covers_python_backend_projects_and_xml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            projects = ["backends-core", "backends-bff", "backends-workers"]
+            for project in projects:
+                short = project.removeprefix("backends-")
+                report = root / "coverage" / "backends" / short / "coverage.xml"
+                report.parent.mkdir(parents=True)
+                report.write_text(
+                    '<coverage><sources><source>backends/'
+                    f'{short}/memorywell_{short}</source></sources></coverage>\n'
+                )
+
+            def runner(args: list[str]) -> tuple[int, str, str]:
+                if args[:2] == ["show", "projects"]:
+                    return 0, json.dumps(projects), ""
+                if args[:2] == ["show", "project"]:
+                    name = args[2]
+                    short = name.removeprefix("backends-")
+                    payload = {
+                        "name": name,
+                        "targets": {
+                            "test:coverage": {
+                                "executor": "nx:run-commands",
+                                "outputs": [f"{{workspaceRoot}}/coverage/backends/{short}"],
+                            }
+                        },
+                    }
+                    return 0, json.dumps(payload), ""
+                return 1, "", "unexpected"
+
+            messages = coverage.verify_coverage("full", root=root, runner=runner)
+            self.assertEqual(len(messages), 3)
+            for project in projects:
+                self.assertTrue(
+                    any(message.startswith(f"{project}: verified") for message in messages),
+                    messages,
+                )
+
     def test_verify_coverage_fails_missing_or_undeclared_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

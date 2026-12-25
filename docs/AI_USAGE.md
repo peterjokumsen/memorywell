@@ -107,7 +107,7 @@ logs and `memwell cost` before/after a representative window.
 
 ## Verification
 
-Tests in `backends/core/tests/AiUsageTests.cs` cover pricing version,
+Tests in `backends/core/tests/test_ai_usage.py` and `backends/core/tests/test_ai_usage.py` (client/usage parity) cover pricing version,
 pseudonymous/agent records, quota/reset/per-agent/concurrency, failed-call
 release, client token usage/quota enforcement, embedding/transcription cache
 dedupe/failure/invalidation/household isolation, and memory capture fallback

@@ -9,13 +9,13 @@ import (
 	"testing"
 )
 
-func TestParseProjectsExcludesTestProjectSuffixOnly(t *testing.T) {
+func TestParseProjectsExcludesInfraOnly(t *testing.T) {
 	graph := []byte(`{
 		"graph": {
 			"nodes": {
 				"backends-bff": {"data": {"root": "backends/bff"}},
-				"backends-bff-tests": {"data": {"root": "backends/bff/tests"}},
-				"MemoryWell.TestsShared": {"data": {"root": "libs/tests-shared"}}
+				"backends-core": {"data": {"root": "backends/core"}},
+				"infra": {"data": {"root": "infra"}}
 			}
 		}
 	}`)
@@ -24,8 +24,8 @@ func TestParseProjectsExcludesTestProjectSuffixOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0] != (Project{Name: "MemoryWell.TestsShared", Root: "libs/tests-shared"}) ||
-		got[1] != (Project{Name: "backends-bff", Root: "backends/bff"}) {
+	if len(got) != 2 || got[0] != (Project{Name: "backends-bff", Root: "backends/bff"}) ||
+		got[1] != (Project{Name: "backends-core", Root: "backends/core"}) {
 		t.Fatalf("projects = %#v", got)
 	}
 }

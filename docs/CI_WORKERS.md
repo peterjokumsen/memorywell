@@ -12,15 +12,15 @@ remain on GitHub Actions.
   `memorywell-polyglot`:
   - Nx base image `ubuntu24.04-node24.22-v3`, `docker_linux_amd64/medium`;
     its Node major is checked against `.github/toolchains/node-version` (24)
-  - pnpm, Python, coverage, Ruff/complexipy (hash-locked
-    `tools/ci-cli/requirements-dev.txt`), Go, .NET and Bicep versions read from
-    the same checked-out `.github/toolchains/*` pin files used by native
-    runners;
-    `.NET 10`, Python 3.11, compatible Go 1.27.x (>=1.27.4), Bicep 0.48.1 verified against its
-    checksum; worker toolchain identity stays aligned without forwarding a
-    workspace-image variable
-  - checkout, toolchain install, `install-node-modules`, `dotnet restore` and
-    Go module download init steps
+  - pnpm, Python, `uv`, coverage, Ruff/complexipy (hash-locked
+    `tools/ci-cli/requirements-dev.txt`), Go and Bicep versions read from the
+    same checked-out `.github/toolchains/*` pin files used by native runners;
+    Python 3.11, `uv` 0.13.0, compatible Go 1.27.x (>=1.27.4), Bicep 0.48.1
+    verified against its checksum; worker toolchain identity stays aligned
+    without forwarding a workspace-image variable
+  - checkout, toolchain install, `install-node-modules`, locked Python backend
+    workspace sync (`uv sync --frozen --all-packages --all-groups --no-build`) and Go
+    module download init steps
 - Worker templates:
   - `pilot` (dynamic): `small: 1`, `medium: 2`, `large: 3` medium polyglot
     workers. Dynamic task packing is enabled at the workspace level and is
@@ -93,7 +93,8 @@ Known failure handling (never swallows a task failure):
 - If `start-workers` fails, or a distributed invocation fails with no recorded
   task failure and a confirmed Cloud infrastructure/auth/quota/worker-startup
   classification, workers are stopped/cleaned, generated outputs are removed
-  (`coverage`, `dist`, `.cache/native-federation`, .NET `bin`/`obj`), and a
+  (`coverage`, `dist`, `.cache/native-federation`, backend Python caches and
+  build metadata), and a
   bounded clean coordinator-local run of the same intended scope/targets runs
   with `NX_NO_CLOUD=true --skip-nx-cache`. A failing fallback still fails the
   job.

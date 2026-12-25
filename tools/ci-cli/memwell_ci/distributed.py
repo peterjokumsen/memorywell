@@ -112,7 +112,7 @@ def _remove_relative_tree(root: Path, relative: str, removed: list[str]) -> None
     removed.append(relative)
 
 
-def _remove_dotnet_outputs_in_dir(directory: Path, root: Path, removed: list[str]) -> None:
+def _remove_python_cache_in_dir(directory: Path, root: Path, removed: list[str]) -> None:
     target = Path(directory)
     shutil.rmtree(target, ignore_errors=True)
     try:
@@ -121,24 +121,24 @@ def _remove_dotnet_outputs_in_dir(directory: Path, root: Path, removed: list[str
         removed.append(str(target))
 
 
-def _dotnet_output_dirs(base: Path) -> list[Path]:
+def _python_cache_dirs(base: Path) -> list[Path]:
     outputs: list[Path] = []
-    skipped = {"bin", "obj", "node_modules"}
+    skipped = {"node_modules", ".venv", ".git"}
+    cache_names = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
     for dirpath, dirnames, _ in os.walk(base):
         outputs.extend(
-            Path(dirpath) / name for name in dirnames if name in {"bin", "obj"}
+            Path(dirpath) / name for name in dirnames if name in cache_names
         )
         dirnames[:] = [name for name in dirnames if name not in skipped]
     return outputs
 
 
-def _remove_dotnet_outputs(root: Path, removed: list[str]) -> None:
-    for base_name in ("backends", "bffs"):
-        base = root / base_name
-        if not base.is_dir():
-            continue
-        for target in _dotnet_output_dirs(base):
-            _remove_dotnet_outputs_in_dir(target, root, removed)
+def _remove_python_caches(root: Path, removed: list[str]) -> None:
+    base = root / "backends"
+    if not base.is_dir():
+        return
+    for target in _python_cache_dirs(base):
+        _remove_python_cache_in_dir(target, root, removed)
 
 
 def clean_generated_outputs(root: Path) -> list[str]:
@@ -146,7 +146,7 @@ def clean_generated_outputs(root: Path) -> list[str]:
     removed: list[str] = []
     for relative in ("coverage", "dist", ".cache/native-federation"):
         _remove_relative_tree(root, relative, removed)
-    _remove_dotnet_outputs(root, removed)
+    _remove_python_caches(root, removed)
     return sorted(removed)
 
 

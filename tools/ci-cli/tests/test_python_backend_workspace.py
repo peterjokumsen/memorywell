@@ -58,6 +58,57 @@ class PythonBackendWorkspaceTests(unittest.TestCase):
         self.assertIn("uv sync --frozen --all-packages --all-groups", action)
         self.assertIn("backends/uv.lock", action)
 
+
+    def test_retired_backend_files_removed_and_sonar_imports_python_coverage(self):
+        for relative in (
+            "MemoryWell.slnx",
+            "Directory.Build.props",
+            "global.json",
+            ".config/dotnet-tools.json",
+            ".csharpierrc.json",
+            ".csharpierignore",
+            ".github/toolchains/dotnet-version",
+            "backends/workspace/project.json",
+            "backends/bff/MemoryWell.Bff.csproj",
+            "backends/core/MemoryWell.Core.csproj",
+            "backends/workers/MemoryWell.Workers.csproj",
+        ):
+            self.assertFalse((ROOT / relative).exists(), relative)
+        for child in BACKENDS.rglob("*"):
+            if ".venv" in child.parts or "__pycache__" in child.parts:
+                continue
+            if child.suffix in {".cs", ".csproj", ".slnx"}:
+                self.fail(f"retired backend file remains: {child}")
+        package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+        dev_dependencies = package.get("devDependencies", {})
+        self.assertNotIn("@nx/" + "dotnet", dev_dependencies)
+        properties = (ROOT / "sonar-project.properties").read_text(encoding="utf-8")
+        self.assertNotIn("sonar.cs.", properties)
+        self.assertIn(
+            "sonar.python.coverage.reportPaths=coverage/backends/core/coverage.xml,"
+            "coverage/backends/bff/coverage.xml,coverage/backends/workers/coverage.xml,"
+            "coverage/tools/ci-cli/coverage.xml",
+            properties,
+        )
+        self.assertIn("sonar.javascript.lcov.reportPaths=coverage/**/lcov.info", properties)
+        self.assertIn(
+            "sonar.go.coverage.reportPaths=coverage/tools/memwell-cli/coverage.out",
+            properties,
+        )
+        self.assertIn("sonar.python.version=3.11", properties)
+        self.assertEqual(
+            (ROOT / ".github" / "toolchains" / "sonarscanner-version")
+            .read_text(encoding="utf-8")
+            .strip(),
+            "8.5.0.16571",
+        )
+        self.assertRegex(
+            (ROOT / ".github" / "toolchains" / "sonarscanner-sha256")
+            .read_text(encoding="utf-8")
+            .strip(),
+            r"^[0-9a-f]{64}$",
+        )
+
     def test_docs_record_adr_inventory_and_parity_manifest(self):
         adr = (ROOT / "docs" / "adr" / "0007-python-backend-migration.md").read_text(encoding="utf-8")
         self.assertIn("Python 3.11", adr)

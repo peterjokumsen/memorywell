@@ -42,20 +42,20 @@ func TestFileFingerprint(t *testing.T) {
 
 func TestDirFingerprintIgnoresBuildArtifacts(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "src", "main.cs"), "code")
-	writeFile(t, filepath.Join(root, "bin", "main.dll"), "binary")
+	writeFile(t, filepath.Join(root, "src", "main.py"), "code")
+	writeFile(t, filepath.Join(root, "__pycache__", "main.pyc"), "binary")
 	writeFile(t, filepath.Join(root, "node_modules", "x.ts"), "dep")
 	writeFile(t, filepath.Join(root, "README.md"), "docs")
 
 	first := DirFingerprint(root)
-	writeFile(t, filepath.Join(root, "bin", "main.dll"), "changed")
+	writeFile(t, filepath.Join(root, "__pycache__", "main.pyc"), "changed")
 	writeFile(t, filepath.Join(root, "node_modules", "x.ts"), "changed")
 	writeFile(t, filepath.Join(root, "README.md"), "changed")
 	if DirFingerprint(root) != first {
 		t.Fatal("ignored paths should not affect the fingerprint")
 	}
 
-	writeFile(t, filepath.Join(root, "src", "main.cs"), "changed")
+	writeFile(t, filepath.Join(root, "src", "main.py"), "changed")
 	if DirFingerprint(root) == first {
 		t.Fatal("source change should affect the fingerprint")
 	}

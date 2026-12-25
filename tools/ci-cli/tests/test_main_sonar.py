@@ -17,17 +17,18 @@ def _write_reports(root: Path) -> None:
         "\n".join(
             [
                 "sonar.sourceEncoding=UTF-8",
-                "sonar.cs.cobertura.reportsPaths=coverage/backends/*/tests/**/coverage.cobertura.xml",
                 "sonar.javascript.lcov.reportPaths=coverage/**/lcov.info",
                 "sonar.go.coverage.reportPaths=coverage/tools/memwell-cli/coverage.out",
-                "sonar.python.coverage.reportPaths=coverage/tools/ci-cli/coverage.xml",
+                "sonar.python.coverage.reportPaths=coverage/backends/core/coverage.xml,coverage/backends/bff/coverage.xml,coverage/backends/workers/coverage.xml,coverage/tools/ci-cli/coverage.xml",
             ]
         )
         + "\n",
         encoding="utf-8",
     )
     files = [
-        "coverage/backends/bff/tests/coverage.cobertura.xml",
+        "coverage/backends/core/coverage.xml",
+        "coverage/backends/bff/coverage.xml",
+        "coverage/backends/workers/coverage.xml",
         "coverage/apps/web/lcov.info",
         "coverage/tools/memwell-cli/coverage.out",
         "coverage/tools/ci-cli/coverage.xml",
@@ -71,10 +72,10 @@ class MainSonarProvenanceTests(unittest.TestCase):
             self.assertEqual(payload["selection"], "full")
             self.assertEqual(payload["scopeMode"], "full")
             self.assertEqual(payload["candidateSha"], SHA)
-            self.assertEqual(len(payload["coveragePatterns"]), 4)
+            self.assertEqual(len(payload["coveragePatterns"]), 6)
             summary = self._verify(root, payload)
-            self.assertEqual(summary["patternCount"], 4)
-            self.assertEqual(summary["fileCount"], 4)
+            self.assertEqual(summary["patternCount"], 6)
+            self.assertEqual(summary["fileCount"], 6)
 
     def test_missing_empty_partial_and_stale_coverage_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -29,7 +29,7 @@ requires the specialized SonarScanner for .NET.
 3. **Dependency management:** A locked `uv` workspace at `backends/` with
    members `memorywell-core`, `memorywell-bff` and `memorywell-workers`.
    `backends/uv.lock` is committed; local and CI installs use
-   `uv sync --frozen --all-packages --all-groups`. Runtime SDKs are minimal:
+   `uv sync --frozen --all-packages --all-groups --no-build`. Runtime SDKs are minimal:
    `azure-identity`, `azure-cosmos`, `azure-eventgrid`, `psycopg`,
    OpenTelemetry/Azure Monitor exporters, `azure-functions` and
    `azure-storage-queue`. Standard library JSON/UUID/hash/crypto replace
@@ -67,3 +67,12 @@ requires the specialized SonarScanner for .NET.
 - Rollback before retirement keeps the already-deployed .NET release artifact
   and runtime configuration immutable; after retirement the previous artifact
   remains deployable until the Python cutover is verified.
+
+## Outcome (#493)
+
+All seven decisions are implemented: `.NET` source/project/solution/MSBuild/
+CSharpier files and SDK/NuGet hooks are removed, canonical Nx targets are Python
+Ruff/Pyright/build/package/test/coverage/format targets on `platform:python`
+projects, and SonarCloud uses the checksum-pinned generic SonarScanner CLI with
+Java 21. Live staging smoke/what-if/cutover and hosted cold/warm measurements
+remain owner-approved operational follow-ups, not claimed as executed here.

@@ -190,8 +190,7 @@ class ConfigurableEventPublisher:
         environment = (
             config.first_non_empty(
                 "DEPLOYMENT_ENVIRONMENT",
-                "DOTNET_ENVIRONMENT",
-                "ASPNETCORE_ENVIRONMENT",
+                "AZURE_FUNCTIONS_ENVIRONMENT",
             )
             or "dev"
         )

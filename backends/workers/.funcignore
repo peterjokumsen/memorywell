@@ -1,10 +1,11 @@
-# Keep local-only and build-only files out of the package published to Azure.
-bin/
-obj/
 tests/
 local.settings.json
 .funcignore
-.git/
-.vscode/
+.venv/
+__pycache__/
 .pytest_cache/
 .ruff_cache/
+dist/
+*.egg-info/
+.git/
+.vscode/

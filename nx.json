@@ -35,7 +35,6 @@
     }
   },
   "plugins": [
-    "@nx/dotnet",
     {
       "plugin": "@nx/eslint/plugin",
       "options": {
@@ -60,22 +59,6 @@
     ],
     "webTooling": ["{workspaceRoot}/tools/web-plugin/**/*"],
     "apiTooling": ["{workspaceRoot}/tools/api-plugin/**/*"],
-    "dotnetShared": [
-      "nativeToolchain",
-      "apiTooling",
-      "{workspaceRoot}/Directory.Build.props",
-      "{workspaceRoot}/.editorconfig",
-      "{workspaceRoot}/MemoryWell.slnx",
-      "{workspaceRoot}/.github/toolchains/dotnet-version",
-      "{workspaceRoot}/global.json"
-    ],
-    "dotnetFormatting": [
-      "{workspaceRoot}/.config/dotnet-tools.json",
-      "{workspaceRoot}/.csharpierrc.json",
-      "{workspaceRoot}/.csharpierignore",
-      "{workspaceRoot}/.gitignore",
-      "{projectRoot}/.gitignore"
-    ],
     "goShared": [
       "nativeToolchain",
       "{workspaceRoot}/.github/toolchains/go-version",
@@ -148,8 +131,8 @@
               "onlyDependOnProjectsWithTags": ["platform:tools", "platform:agnostic"]
             },
             {
-              "sourceTag": "platform:dotnet",
-              "onlyDependOnProjectsWithTags": ["platform:dotnet"]
+              "sourceTag": "platform:python",
+              "onlyDependOnProjectsWithTags": ["platform:python", "platform:agnostic"]
             },
             {
               "sourceTag": "platform:bicep",
@@ -165,14 +148,7 @@
   },
   "analytics": true,
   "release": {
-    "projects": [
-      "*",
-      "!backends-bff-tests",
-      "!backends-workers-tests",
-      "!backends-core-tests",
-      "!dotnet-workspace",
-      "!infra"
-    ],
+    "projects": ["*", "!infra"],
     "projectsRelationship": "independent",
     "git": {
       "commit": true,

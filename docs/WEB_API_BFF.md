@@ -1,8 +1,8 @@
 # Web API (BFF)
 
-The web backend-for-frontend is the .NET 10 Azure Functions isolated-worker app
-in `backends/bff` (`MemoryWell.Bff`). It is the authoritative product HTTP
-surface: CRUD, invite claim, review, prompt generation, upload metadata/event,
+The web backend-for-frontend is the Python 3.11 Azure Functions v2 app in
+`backends/bff` (`function_app.py` + `memorywell_bff`). It is the authoritative
+product HTTP surface: CRUD, invite claim, review, prompt generation, upload metadata/event,
 legacy-shape memory compatibility, health and OpenAPI. Its HTTP Functions
 preserve the existing CRUD routes, Cosmos document shape, and OpenAPI contract.
 
@@ -78,7 +78,7 @@ all chronicles in that household in one request, with optional `limit`,
 `offset`, and `since` (ISO date/timestamp) parameters for recent-activity
 pagination. `OPTIONS` is supported for CORS. Deleted records are excluded
 unless `includeDeleted=true`. The implementation uses Cosmos DB through
-`backends/bff/Services/CosmosEntityStore.cs`. Responses are raw Cosmos
+`backends/bff/memorywell_bff/store.py`. Responses are raw Cosmos
 documents, so the typed web client (`libs/ts-lib-api-client`) normalises
 untyped fields on read, including legacy plain-string contributor
 `displayAlias` values to the canonical per-chronicle map.
@@ -102,9 +102,9 @@ Do not edit generated files by hand.
   (`function_app.py` + `memorywell_bff`) and requires the locked `uv`
   workspace environment plus Azure Functions Core Tools v4. Copy
   `local.settings.json.template` to the ignored `local.settings.json` for local
-  Cosmos emulator settings. During the transition the legacy .NET host remains
-  available via `func start --dotnet-isolated`; set `BFF_PYTHON_HOST=1` to run
-  Playwright against the Python host.
+  Cosmos emulator settings. Run the Python host with `pnpm dev:bff` (`uv run --project .. --frozen
+--all-packages --group dev func start --port 7071`; Playwright uses the same
+  default and sets `FUNCTIONS_WORKER_RUNTIME=python`).
 - Start the web/SWA proxy after the BFF is responding:
   `pnpm dev:web`.
 - Start Cosmos emulator, Azurite, BFF, and web together:

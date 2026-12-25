@@ -12,9 +12,26 @@ function makeTempDir() {
   return dir;
 }
 
+function writeValidator(root: string, output: string[]) {
+  mkdirSync(join(root, 'backends/bff/memorywell_bff'), { recursive: true });
+  writeFileSync(join(root, 'backends/bff/memorywell_bff/__init__.py'), '');
+  writeFileSync(
+    join(root, 'backends/bff/memorywell_bff/routes.py'),
+    [
+      'import argparse, json, sys',
+      'parser = argparse.ArgumentParser()',
+      'parser.add_argument("--root")',
+      'parser.add_argument("--json", action="store_true")',
+      'parser.parse_args()',
+      `print(json.dumps(${JSON.stringify(output)}))`,
+      `sys.exit(${output.length > 0 ? 1 : 0})`,
+    ].join('\n'),
+  );
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop(), { recursive: true, force: true });
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
 });
 
@@ -32,95 +49,33 @@ describe('isKebabCaseRoute', () => {
 });
 
 describe('findApiRouteViolations', () => {
-  it('returns no violations for a clean workspace', () => {
+  it('fails closed when the Python route validator is missing', () => {
     const root = makeTempDir();
-    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
-    mkdirSync(join(root, 'libs/ts-lib-api-client/src'), { recursive: true });
+    expect(findApiRouteViolations(root)).toEqual([
+      'backends/bff/memorywell_bff/routes.py: missing fail-closed Python route validator',
+    ]);
+  });
 
-    writeFileSync(
-      join(root, 'backends/bff/Functions/BffFunctions.cs'),
-      'Route = "alias-history"\nRoute = "households/{id}"\n',
-    );
-    writeFileSync(
-      join(root, 'libs/ts-lib-api-client/src/bff-client.ts'),
-      "export const BFF_ENTITIES = [\n  'households',\n  'alias-history',\n] as const;\n",
-    );
-
+  it('returns no violations when the Python validator passes', () => {
+    const root = makeTempDir();
+    writeValidator(root, []);
     expect(findApiRouteViolations(root)).toEqual([]);
   });
 
-  it('validates multiple BFF route files in deterministic sorted order', () => {
+  it('returns validator diagnostics and fails closed on violations', () => {
     const root = makeTempDir();
-    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
-    writeFileSync(
-      join(root, 'backends/bff/Functions/ZetaFunctions.cs'),
-      'Route = "timeline/{id}"\n',
-    );
-    writeFileSync(
-      join(root, 'backends/bff/Functions/AlphaFunctions.cs'),
-      'Route = "alias-history"\n',
-    );
-
-    expect(findApiRouteViolations(root)).toEqual([]);
+    writeValidator(root, ['route violation from Python validator']);
+    expect(findApiRouteViolations(root)).toEqual(['route violation from Python validator']);
   });
 
-  it('reports camelCase route violations', () => {
-    const root = makeTempDir();
-    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
-    writeFileSync(join(root, 'backends/bff/Functions/BffFunctions.cs'), 'Route = "aliasHistory"\n');
-
-    expect(findApiRouteViolations(root)).toContain(
-      'backends/bff/Functions/BffFunctions.cs: Route "aliasHistory" is not kebab-case',
-    );
-  });
-
-  it('accepts nested kebab-case routes with parameters', () => {
-    const root = makeTempDir();
-    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
-    writeFileSync(
-      join(root, 'backends/bff/Functions/BffFunctions.cs'),
-      'Route = "review/alias/{flagId}/apply"\n',
-    );
-
-    expect(findApiRouteViolations(root)).toEqual([]);
-  });
-
-  it('rejects nested routes containing a non-kebab-case segment', () => {
-    const root = makeTempDir();
-    mkdirSync(join(root, 'backends/bff/Functions'), { recursive: true });
-    writeFileSync(
-      join(root, 'backends/bff/Functions/BffFunctions.cs'),
-      'Route = "review/alias/{flagId}/applyAlias"\n',
-    );
-
-    expect(findApiRouteViolations(root)).toContain(
-      'backends/bff/Functions/BffFunctions.cs: Route "review/alias/{flagId}/applyAlias" is not kebab-case',
-    );
-  });
-
-  it('fails closed when route sources are missing entirely', () => {
-    const root = makeTempDir();
-    expect(findApiRouteViolations(root)).toContain(
-      'backends/bff/Functions: route source directory is missing',
-    );
-  });
-
-  it('delegates to the Python route validator when present', () => {
+  it('fails closed when the validator cannot produce valid JSON', () => {
     const root = makeTempDir();
     mkdirSync(join(root, 'backends/bff/memorywell_bff'), { recursive: true });
     writeFileSync(join(root, 'backends/bff/memorywell_bff/__init__.py'), '');
     writeFileSync(
       join(root, 'backends/bff/memorywell_bff/routes.py'),
-      [
-        'import argparse, json, sys',
-        'parser = argparse.ArgumentParser()',
-        'parser.add_argument("--root")',
-        'parser.add_argument("--json", action="store_true")',
-        'parser.parse_args()',
-        'print(json.dumps(["fake violation"]))',
-        'sys.exit(1)',
-      ].join('\n'),
+      'import sys\nprint("not-json")\nsys.exit(0)\n',
     );
-    expect(findApiRouteViolations(root)).toEqual(['fake violation']);
+    expect(findApiRouteViolations(root)[0]).toContain('Python BFF route validator failed');
   });
 });

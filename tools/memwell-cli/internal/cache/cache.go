@@ -131,13 +131,13 @@ func InfraFingerprint(root string, inputs ...string) string {
 }
 
 var publishSkipDirs = map[string]bool{
-	".git": true, "bin": true, "obj": true, "node_modules": true,
-	"__pycache__": true, "dist": true, "out": true,
+	".git": true, "node_modules": true, "__pycache__": true,
+	".pytest_cache": true, ".ruff_cache": true, ".venv": true,
+	"dist": true, "out": true,
 }
 
 var publishSourceSuffixes = map[string]bool{
-	".cs": true, ".csproj": true, ".json": true, ".config": true, ".xml": true,
-	".props": true, ".targets": true, ".razor": true, ".html": true, ".ts": true, ".js": true,
+	".json": true, ".html": true, ".ts": true, ".js": true,
 	".py": true, ".toml": true, ".txt": true,
 }
 

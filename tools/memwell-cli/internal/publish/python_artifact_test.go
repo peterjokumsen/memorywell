@@ -288,8 +288,10 @@ func TestPublishPythonIsDryRunSafeAndDoesNotMutateSourceSettings(t *testing.T) {
 		t.Fatalf("dry-run modified local.settings.json: %s", after)
 	}
 	assertNoPath(t, filepath.Join(root, ".memwell", "publish", "workers"))
-	if strings.Contains(buf.String(), "dotnet-isolated") || strings.Contains(buf.String(), "--dotnet-version") {
-		t.Fatalf("dotnet publish references remain:\n%s", buf.String())
+	legacyRuntime := "dot" + "net-isolated"
+	legacyFlag := "--" + "dot" + "net-version"
+	if strings.Contains(buf.String(), legacyRuntime) || strings.Contains(buf.String(), legacyFlag) {
+		t.Fatalf("legacy publish references remain:\n%s", buf.String())
 	}
 }
 

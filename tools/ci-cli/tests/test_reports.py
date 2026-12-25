@@ -73,7 +73,7 @@ def validation_env(**overrides: str) -> dict[str, str]:
         "CONFORMANCE_OUTCOME": "success",
         "DOCS_DUP_OUTCOME": "success",
         "VERIFY_COVERAGE_OUTCOME": "success",
-        "COVERAGE_DOTNET_OUTCOME": "success",
+        "COVERAGE_PYTHON_BACKEND_OUTCOME": "success",
         "COVERAGE_WEB_OUTCOME": "success",
         "COVERAGE_TOOLS_OUTCOME": "success",
         "NX_COMMAND": "nx affected -t lint build format:check test:coverage",
@@ -112,7 +112,7 @@ def _default_validation(
     projects: list[str],
     targets: list[str],
     task_count: int,
-    has_dotnet: bool,
+    has_python: bool,
     needs_coverage: bool,
 ) -> dict:
     return {
@@ -124,8 +124,9 @@ def _default_validation(
         "projects": projects,
         "platforms": [],
         "targets": targets,
-        "hasDotnetTasks": has_dotnet,
+        "hasPythonTasks": has_python,
         "hasBicepTasks": False,
+        "needsPythonBackend": has_python,
         "needsPythonCoverage": needs_coverage,
         "needsPythonLint": False,
         "diagnostic": "",
@@ -210,7 +211,7 @@ def dual_plan_payload(
             projects=inc_projects,
             targets=["lint", "build", "format:check"],
             task_count=3,
-            has_dotnet=False,
+            has_python=False,
             needs_coverage=False,
         ),
     )
@@ -221,7 +222,7 @@ def dual_plan_payload(
             projects=cum_projects,
             targets=["test:coverage"],
             task_count=2,
-            has_dotnet=True,
+            has_python=True,
             needs_coverage=True,
         ),
     )
@@ -263,7 +264,7 @@ def dual_plan_payload(
             "affectedProjectsKnown": cum_known,
             "targets": cumulative_targets,
             "validation": cum_validation,
-            "hasDotnetTasks": bool(cum_validation.get("hasDotnetTasks")),
+            "hasPythonTasks": bool(cum_validation.get("hasPythonTasks")),
         },
         "comparison": _comparison_payload(
             inc_projects, cum_projects, inc_known and cum_known
@@ -434,7 +435,7 @@ class ProducerBuilderTests(unittest.TestCase):
         self.assertEqual(nx["resourceUsage"]["credits"]["estimate"]["credits"], 510)
         self.assertEqual(nx["resourceUsage"]["credits"]["estimate"]["kind"], "estimate")
         checks = {item["id"]: item for item in report["checks"]}
-        for removed in ("bicep-build", "bicep-format", "format-dotnet"):
+        for removed in ("bicep-build", "bicep-format", "format-python"):
             self.assertNotIn(removed, checks)
         self.assertEqual(checks["coverage-summary-web"]["required"], False)
         coverage = report["evidence"]["coverage"]
@@ -668,11 +669,11 @@ class ProducerBuilderTests(unittest.TestCase):
             report_dir.mkdir()
             empty = {
                 "schemaVersion": 1,
-                "label": ".NET",
+                "label": "Python backend",
                 "reports": [],
                 "totals": {"linesCovered": 0, "linesTotal": 0},
             }
-            write_json(report_dir / "coverage-dotnet.json", empty)
+            write_json(report_dir / "coverage-python-backend.json", empty)
             with chdir(root):
                 report = reports.build_validate_report(
                     report_dir, validation_env(), auto_discover_nx=False
@@ -680,8 +681,8 @@ class ProducerBuilderTests(unittest.TestCase):
             groups = {
                 item["id"]: item for item in report["evidence"]["coverage"]["groups"]
             }
-            self.assertEqual(groups["dotnet"]["status"], "unavailable")
-            self.assertIn("no report entries", groups["dotnet"]["reason"])
+            self.assertEqual(groups["python-backend"]["status"], "unavailable")
+            self.assertIn("no report entries", groups["python-backend"]["reason"])
 
             (report_dir / "coverage-verify.log").write_text(
                 "No test:coverage projects in scope; no coverage reports required.\n"
@@ -698,7 +699,7 @@ class ProducerBuilderTests(unittest.TestCase):
                 item["id"]: item
                 for item in no_projects["evidence"]["coverage"]["groups"]
             }
-            self.assertEqual(no_project_groups["dotnet"]["status"], "not-applicable")
+            self.assertEqual(no_project_groups["python-backend"]["status"], "not-applicable")
             self.assertEqual(reports.validate_producer_report(no_projects), [])
 
     def test_validate_report_handles_missing_and_failure_evidence(self):
@@ -1103,15 +1104,12 @@ class ProducerBuilderTests(unittest.TestCase):
         return {
             **BASE_ENV,
             "SONAR_REPORT_PATH": str(sonar_path),
-            "SONAR_BEGIN_OUTCOME": "success",
-            "SONAR_BUILD_OUTCOME": "success",
-            "SONAR_END_OUTCOME": "success",
+            "SONAR_SCANNER_INSTALL_OUTCOME": "success",
+            "SONAR_SCAN_OUTCOME": "success",
             "SONAR_VERIFY_OUTCOME": "success",
             "SONAR_PREPARE_MS": "24000",
             "SONAR_SCANNER_INSTALL_MS": "2500",
-            "SONAR_BEGIN_MS": "7000",
-            "SONAR_BUILD_MS": "33000",
-            "SONAR_END_MS": "79000",
+            "SONAR_SCAN_MS": "119000",
             "SONAR_VERIFY_MS": "1800",
             "SONAR_TOTAL_MS": "147300",
         }
@@ -1129,16 +1127,15 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(timings["totalSeconds"], 147.3)
             self.assertEqual(
                 [item["id"] for item in timings["phases"]],
-                ["prepare", "scanner-install", "begin", "build", "end", "verify"],
+                ["prepare", "scanner-install", "scan", "verify"],
             )
             self.assertEqual(timings["phases"][0]["durationSeconds"], 24.0)
             self.assertEqual(sonar["verifierTimings"]["ceTaskWaitSeconds"], 5.5)
             self.assertEqual(sonar["verifierTimings"]["pollCount"], 2)
             self.assertEqual(sonar["verifierTimings"]["gateQuerySeconds"], 0.4)
             checks = {item["id"]: item for item in report["checks"]}
-            self.assertEqual(checks["sonar-begin"]["durationSeconds"], 7.0)
-            self.assertEqual(checks["sonar-build"]["durationSeconds"], 33.0)
-            self.assertEqual(checks["sonar-end"]["durationSeconds"], 79.0)
+            self.assertEqual(checks["sonar-install"]["durationSeconds"], 2.5)
+            self.assertEqual(checks["sonar-scan"]["durationSeconds"], 119.0)
             self.assertEqual(checks["sonar-gate"]["durationSeconds"], 1.8)
 
             legacy_env = {
@@ -1160,9 +1157,7 @@ class ProducerBuilderTests(unittest.TestCase):
             partial_env = {
                 **base_env,
                 "SONAR_PREPARE_MS": "abc",
-                "SONAR_BEGIN_MS": "-5",
-                "SONAR_BUILD_MS": "999999999999",
-                "SONAR_END_MS": "NaN",
+                "SONAR_SCAN_MS": "-5",
                 "SONAR_TOTAL_MS": "1e3",
             }
             partial = reports.build_sonar_report(partial_env)
@@ -1181,9 +1176,7 @@ class ProducerBuilderTests(unittest.TestCase):
                     **base_env,
                     "SONAR_PREPARE_MS": "not-a-number",
                     "SONAR_SCANNER_INSTALL_MS": "",
-                    "SONAR_BEGIN_MS": "0x10",
-                    "SONAR_BUILD_MS": "Infinity",
-                    "SONAR_END_MS": "1e9",
+                    "SONAR_SCAN_MS": "0x10",
                     "SONAR_VERIFY_MS": "-1",
                     "SONAR_TOTAL_MS": "bad",
                 }
@@ -1280,45 +1273,20 @@ class ProducerBuilderTests(unittest.TestCase):
         return {
             **BASE_ENV,
             "SONAR_REPORT_PATH": str(sonar_path),
-            "SONAR_BEGIN_OUTCOME": "success",
-            "SONAR_BUILD_OUTCOME": "success",
-            "SONAR_END_OUTCOME": "success",
+            "SONAR_SCANNER_INSTALL_OUTCOME": "success",
+            "SONAR_SCAN_OUTCOME": "success",
             "SONAR_VERIFY_OUTCOME": "success",
-            "SONAR_SCANNER_MODE": "full-dotnet-scanner-build",
-            "SONAR_SCANNER_CLASSIFICATION": "no-dotnet-impact",
-            "SONAR_SCANNER_REASON": "no-dotnet-impact-verified",
-            "SONAR_SCANNER_FALLBACK_REASON": "build-free-equivalent-not-proven",
-            "SONAR_SCANNER_BUILD_REQUIRED": "true",
-            "SONAR_SCANNER_BUILD_FREE_ELIGIBLE": "true",
-            "SONAR_SCANNER_PROOF": json.dumps(
-                {
-                    "candidatePlan": {
-                        "status": "planned",
-                        "scopeMode": "affected",
-                        "validationMode": "affected",
-                        "validationStatus": "planned",
-                        "validationConservative": False,
-                        "hasDotnetTasks": False,
-                        "affectedProjectsKnown": True,
-                        "cumulativeBase": BASE,
-                        "head": SHA,
-                    },
-                    "changedFiles": {
-                        "status": "available",
-                        "count": 1,
-                        "matchedInputs": [],
-                        "matchedInputsTruncated": False,
-                        "categories": [],
-                        "reason": None,
-                    },
-                    "vendorConstraints": {
-                        "generalCliSupportsDotnet": False,
-                        "dotnetScannerRequiresBuild": True,
-                        "buildFreeEquivalentProven": False,
-                        "supportedIncrementalCacheDefault": True,
-                    },
-                }
-            ),
+            "SONAR_SCANNER_TOOL": "sonarscanner-cli",
+            "SONAR_SCANNER_VERSION": "8.5.0.16571",
+            "SONAR_SCANNER_MODE": "full-sonarscanner-cli",
+            "SONAR_SCANNER_CLASSIFICATION": "full-scope",
+            "SONAR_SCANNER_REASON": "pinned-sonarscanner-cli-full-scope",
+            "SONAR_SCANNER_METADATA_PATH": ".sonarqube/report-task.txt",
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_REF": "refs/pull/392/merge",
+            "CANDIDATE_SHA": SHA,
+            "BASE_SHA": BASE,
+            "PR_NUMBER": "392",
         }
 
     def test_sonar_scanner_evidence_is_normalized(self):
@@ -1330,14 +1298,12 @@ class ProducerBuilderTests(unittest.TestCase):
             self.assertEqual(sonar["evidence"]["sonar"]["status"], "success")
             self.assertEqual(sonar["evidence"]["sonar"]["analysisId"], "A1")
             scanner = sonar["evidence"]["sonar"]["scanner"]
-            self.assertEqual(scanner["mode"], "full-dotnet-scanner-build")
-            self.assertEqual(scanner["classification"], "no-dotnet-impact")
-            self.assertTrue(scanner["buildRequired"])
-            self.assertTrue(scanner["buildFreeEligible"])
-            self.assertEqual(
-                scanner["proof"]["vendorConstraints"]["buildFreeEquivalentProven"],
-                False,
-            )
+            self.assertEqual(scanner["mode"], "full-sonarscanner-cli")
+            self.assertEqual(scanner["classification"], "full-scope")
+            self.assertEqual(scanner["scannerTool"], "sonarscanner-cli")
+            self.assertEqual(scanner["scannerVersion"], "8.5.0.16571")
+            self.assertEqual(scanner["metadataPath"], ".sonarqube/report-task.txt")
+            self.assertEqual(scanner["proof"]["candidateSha"], SHA)
             self.assertIn("sonarcloud.io", sonar["links"][1]["url"])
 
             unknown_scanner = reports.build_sonar_report(
@@ -1347,12 +1313,11 @@ class ProducerBuilderTests(unittest.TestCase):
                     if not key.startswith("SONAR_SCANNER_")
                 }
             )
-            self.assertTrue(unknown_scanner["evidence"]["sonar"]["scanner"]["buildRequired"])
-            self.assertFalse(
-                unknown_scanner["evidence"]["sonar"]["scanner"]["buildFreeEligible"]
-            )
             self.assertEqual(
                 unknown_scanner["evidence"]["sonar"]["scanner"]["mode"], "unknown"
+            )
+            self.assertEqual(
+                unknown_scanner["evidence"]["sonar"]["scanner"]["scannerTool"], "unknown"
             )
             self.assertEqual(reports.validate_producer_report(unknown_scanner), [])
             invalid_scanner = json.loads(json.dumps(sonar))
@@ -2160,7 +2125,7 @@ class PreflightReportTests(unittest.TestCase):
         self.assertEqual(plan["incremental"]["affectedProjects"], ["web-dashboard"])
         self.assertEqual(plan["cumulative"]["affectedProjects"], ["web-dashboard"])
         self.assertTrue(plan["incremental"]["affectedProjectsKnown"])
-        self.assertTrue(plan["cumulative"]["hasDotnetTasks"])
+        self.assertTrue(plan["cumulative"]["hasPythonTasks"])
         self.assertEqual(plan["policy"], "default")
         self.assertEqual(
             plan["incremental"]["e2e"]["web"]["status"], "not-applicable-no-tasks"
@@ -2712,7 +2677,7 @@ class PreflightAggregationTests(unittest.TestCase):
         incremental_base = "3" * 40
         plan = dual_plan_payload(
             incrementalProjects=[],
-            cumulativeProjects=["backends-bff-tests"],
+            cumulativeProjects=["backends-bff"],
             incrementalBase=incremental_base,
             cumulativeBase=BASE,
             incrementalStatus="empty",
@@ -2771,9 +2736,9 @@ class PreflightAggregationTests(unittest.TestCase):
         self.assertEqual(evidence_plan["incremental"]["affectedProjectCount"], 0)
         self.assertEqual(evidence_plan["cumulative"]["affectedProjectCount"], 1)
         self.assertEqual(
-            evidence_plan["cumulative"]["affectedProjects"], ["backends-bff-tests"]
+            evidence_plan["cumulative"]["affectedProjects"], ["backends-bff"]
         )
-        self.assertTrue(evidence_plan["cumulative"]["hasDotnetTasks"])
+        self.assertTrue(evidence_plan["cumulative"]["hasPythonTasks"])
         self.assertEqual(evidence_plan["scope"]["incremental"]["base"], incremental_base)
         self.assertEqual(evidence_plan["scope"]["cumulative"]["base"], BASE)
         self.assertEqual(aggregate["scope"]["incremental"]["base"], incremental_base)

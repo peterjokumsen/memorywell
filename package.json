@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0",
   "scripts": {
-    "dev:bff": "cd backends/bff && func start --port 7071",
+    "dev:bff": "cd backends/bff && uv run --project .. --frozen --all-packages --group dev --no-build func start --port 7071",
     "dev:cosmos": "bash scripts/run-cosmos-emulator.sh",
     "dev:azurite": "npx --yes azurite --silent --location /tmp/opencode/azurite",
     "dev:shell": "pnpm exec nx serve web-shell",
@@ -46,7 +46,6 @@
     "@nx/angular": "24.1.1",
     "@nx/conformance": "^24.1.1",
     "@nx/devkit": "24.1.1",
-    "@nx/dotnet": "24.1.1",
     "@nx/eslint": "^24.1.1",
     "@nx/eslint-plugin": "^24.1.1",
     "@nx/js": "24.1.1",

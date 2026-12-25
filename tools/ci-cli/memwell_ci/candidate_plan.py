@@ -266,8 +266,9 @@ def _validation_section(outcome: preflight.PlanOutcome, mode: str) -> dict[str, 
         "projects": _bounded(outcome.projects),
         "platforms": _bounded(outcome.platforms),
         "targets": _bounded(outcome.targets),
-        "hasDotnetTasks": outcome.has_dotnet_tasks,
+        "hasPythonTasks": outcome.has_python_tasks,
         "hasBicepTasks": outcome.has_bicep_tasks,
+        "needsPythonBackend": outcome.needs_python_backend,
         "needsPythonCoverage": outcome.needs_python_coverage,
         "needsPythonLint": outcome.needs_python_lint,
         "diagnostic": sanitize_text(outcome.diagnostic, MAX_OUTPUT_CHARS),
@@ -432,8 +433,9 @@ def _conservative_validation_section(diagnostic: str) -> dict[str, Any]:
         "projects": [],
         "platforms": [],
         "targets": [],
-        "hasDotnetTasks": True,
+        "hasPythonTasks": True,
         "hasBicepTasks": True,
+        "needsPythonBackend": True,
         "needsPythonCoverage": True,
         "needsPythonLint": True,
         "diagnostic": sanitize_text(diagnostic, MAX_OUTPUT_CHARS),
@@ -534,7 +536,7 @@ def _e2e_matrix_contexts(
             run_attempt=run_attempt,
             capture_screenshots=capture_screenshots,
         )
-        for suite, platform in (("web", "angular"), ("bff", "dotnet"))
+        for suite, platform in (("web", "angular"), ("bff", "python"))
     }
 
 
@@ -576,7 +578,7 @@ def _e2e_sections_for_incremental(
             mode=mode,
             base=base,
             head=head,
-            platform="dotnet",
+            platform="python",
             timeout=timeout,
             runner=runner,
         ),
@@ -799,8 +801,7 @@ def _assemble_candidate_plan(
         "affectedProjectsKnown": cumulative_known,
         "targets": list(cumulative_targets),
         "validation": cumulative_validation,
-        # Explicit cumulative .NET applicability for follow-up #395.
-        "hasDotnetTasks": cumulative_validation["hasDotnetTasks"],
+        "hasPythonTasks": cumulative_validation["hasPythonTasks"],
     }
     plan: dict[str, Any] = {
         "schemaVersion": PLAN_SCHEMA_VERSION,
@@ -971,7 +972,7 @@ class _EvaluatorQueryBatch:
         if incremental_scope["mode"] not in {"affected", "full"}:
             return
         self._add_e2e("web", "angular", incremental_scope)
-        self._add_e2e("bff", "dotnet", incremental_scope)
+        self._add_e2e("bff", "python", incremental_scope)
 
 
 def _evaluator_response_for_queries(
@@ -1147,9 +1148,9 @@ def _evaluator_e2e_sections(
         _evaluator_e2e_section(
             results,
             batch.e2e_ids["bff"],
-            "incremental .NET E2E",
+            "incremental Python E2E",
             mode,
-            platform="dotnet",
+            platform="python",
             matrix_context=matrix_contexts["bff"],
         ),
     )
@@ -1451,8 +1452,9 @@ def _scope_output_values(
         f"{prefix}_validation_has_tasks": _bool(validation["hasTasks"]),
         f"{prefix}_validation_task_count": str(validation["taskCount"]),
         f"{prefix}_validation_targets": ",".join(section["targets"]),
-        f"{prefix}_has_dotnet_tasks": _bool(validation["hasDotnetTasks"]),
+        f"{prefix}_has_python_tasks": _bool(validation["hasPythonTasks"]),
         f"{prefix}_has_bicep_tasks": _bool(validation["hasBicepTasks"]),
+        f"{prefix}_needs_python_backend": _bool(validation["needsPythonBackend"]),
         f"{prefix}_needs_python_coverage": _bool(validation["needsPythonCoverage"]),
         f"{prefix}_needs_python_lint": _bool(validation["needsPythonLint"]),
     }
@@ -1513,13 +1515,17 @@ def job_output_lines(
             "bff_e2e_reason": bff["reason"],
             "bff_e2e_task_count": str(bff["taskCount"]),
             # Aggregated toolchain flags conservatively cover both scopes.
-            "has_dotnet_tasks": _bool(
-                inc_validation["hasDotnetTasks"]
-                or cum_validation["hasDotnetTasks"]
+            "has_python_tasks": _bool(
+                inc_validation["hasPythonTasks"]
+                or cum_validation["hasPythonTasks"]
             ),
             "has_bicep_tasks": _bool(
                 inc_validation["hasBicepTasks"]
                 or cum_validation["hasBicepTasks"]
+            ),
+            "needs_python_backend": _bool(
+                inc_validation["needsPythonBackend"]
+                or cum_validation["needsPythonBackend"]
             ),
             "needs_python_coverage": _bool(
                 inc_validation["needsPythonCoverage"]

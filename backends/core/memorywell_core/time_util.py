@@ -1,4 +1,4 @@
-"""UTC time and ISO timestamp helpers matching C# DateTimeOffset output."""
+"""UTC time helpers preserving the established ISO timestamp contract."""
 
 from __future__ import annotations
 

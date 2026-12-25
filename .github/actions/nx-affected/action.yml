@@ -6,7 +6,7 @@ inputs:
     description: Nx target(s) to run (e.g. "lint build", "test", "test:coverage")
     required: true
   platform:
-    description: Platform tag (dotnet, angular, agnostic, tools)
+    description: Platform tag (python, angular, agnostic, tools)
     required: true
   base-sha:
     description: Immediate base commit SHA (PR base or push event.before)

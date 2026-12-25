@@ -79,7 +79,7 @@ for historical context:
 | 8 - skipped | Productization               | Multi-household invites, milestone grouping polish, digest generation, JSON export / physical-book stub; freemium noted as future, out of scope                                                                                                              |
 | 9           | Low-cost hosting             | SWA for web; scale-to-zero Container App; Flex Consumption Functions; Log Analytics cap and budget controls. Redis is not in the current Bicep deployment.                                                                                                   |
 | 10          | Review & realignment         | Audit functionality and processes, reconcile documentation with code, and capture follow-ups.                                                                                                                                                                |
-| 11          | Python API migration to .NET | Migrate the FastAPI backend, Python BFF, and Python Functions APIs to .NET using REPR endpoints; preserve contracts and update CI/deployment.                                                                                                                |
+| 11          | Python API migration to .NET | Migrate the FastAPI backend, Python BFF, and Python Functions APIs to .NET using REPR endpoints; preserve contracts and update CI/deployment. Historical; backend ownership returned to Python 3.11 under ADR 0007 (#487–#493).                              |
 
 ---
 

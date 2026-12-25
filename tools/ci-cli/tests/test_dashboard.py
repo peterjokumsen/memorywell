@@ -23,7 +23,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from memwell_ci import cli, dashboard, reports, sonar_plan
+from memwell_ci import cli, dashboard, reports, sonar_scanner
 
 ROOT = Path(__file__).resolve().parents[3]
 REPORT_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "reports"
@@ -647,11 +647,15 @@ class DashboardGoldenTests(unittest.TestCase):
                 "affectedProjectCount": 3,
                 "affectedProjectsKnown": True,
                 "targets": ["test:coverage"],
-                "hasDotnetTasks": True,
+                "hasPythonTasks": True,
                 "validation": {
                     "status": "planned", "reason": "", "conservative": False,
                     "hasTasks": True, "taskCount": 3, "targets": ["test:coverage"],
-                    "hasDotnetTasks": True,
+                    "hasPythonTasks": True,
+                    "needsPythonBackend": True,
+                    "needsPythonCoverage": True,
+                    "needsPythonLint": False,
+                    "hasBicepTasks": False,
                 },
             },
             "comparison": {
@@ -986,60 +990,33 @@ class DashboardGoldenTests(unittest.TestCase):
         self.assertNotIn("Compared screenshots", rendered)
         self.assertNotIn("changed 38", rendered)
 
-    def test_sonar_scanner_mode_and_fallback_proof_are_rendered(self):
+    def test_sonar_scanner_cli_evidence_is_rendered(self):
         report = reference_report()
-        report["evidence"]["sonar"]["scanner"] = sonar_plan.scanner_evidence({})
-        report["evidence"]["sonar"]["scanner"].update(
+        report["evidence"]["sonar"]["scanner"] = sonar_scanner.scanner_evidence(
             {
-                "mode": "full-dotnet-scanner-build",
-                "classification": "dotnet-impact",
-                "reason": "shared-dotnet-input",
-                "fallbackReason": "shared-dotnet-input",
-                "buildRequired": True,
-                "buildFreeEligible": False,
-                "proof": sonar_plan.normalize_proof(
-                    json.dumps(
-                        {
-                            "candidatePlan": {
-                                "status": "planned",
-                                "scopeMode": "affected",
-                                "validationMode": "affected",
-                                "validationStatus": "planned",
-                                "validationConservative": False,
-                                "hasDotnetTasks": False,
-                                "affectedProjectsKnown": True,
-                                "cumulativeBase": "1" * 40,
-                                "head": SHA,
-                            },
-                            "changedFiles": {
-                                "status": "available",
-                                "count": 3,
-                                "matchedInputs": ["backends/core/Service.cs"],
-                                "matchedInputsTruncated": False,
-                                "categories": ["dotnet-tree"],
-                                "reason": None,
-                            },
-                            "vendorConstraints": {
-                                "generalCliSupportsDotnet": False,
-                                "dotnetScannerRequiresBuild": True,
-                                "buildFreeEquivalentProven": False,
-                                "supportedIncrementalCacheDefault": True,
-                            },
-                        }
-                    )
-                ),
+                "SONAR_SCANNER_TOOL": "sonarscanner-cli",
+                "SONAR_SCANNER_VERSION": "8.5.0.16571",
+                "SONAR_SCANNER_MODE": "full-sonarscanner-cli",
+                "SONAR_SCANNER_CLASSIFICATION": "full-scope",
+                "SONAR_SCANNER_REASON": "pinned-sonarscanner-cli-full-scope",
+                "SONAR_SCANNER_METADATA_PATH": ".sonarqube/report-task.txt",
+                "GITHUB_EVENT_NAME": "pull_request",
+                "GITHUB_REF": "refs/pull/343/merge",
+                "CANDIDATE_SHA": SHA,
+                "BASE_SHA": "1" * 40,
+                "PR_NUMBER": "343",
             }
         )
         self.assertEqual(reports.validate_workflow_report(report), [])
         rendered = dashboard.render_workflow_report(report)
         self.assertIn(
-            "Scanner mode: full-dotnet-scanner-build · classification dotnet-impact",
+            "Scanner: sonarscanner-cli 8.5.0.16571 · mode full-sonarscanner-cli · classification full-scope",
             rendered,
         )
-        self.assertIn(".NET build required yes · build-free eligible no", rendered)
-        self.assertIn("fallback shared-dotnet-input", rendered)
-        self.assertIn("3 cumulative", rendered)
-        self.assertIn("backends/core/Service.cs", rendered)
+        self.assertIn("metadata `.sonarqube/report-task.txt`", rendered)
+        self.assertIn("pinned-sonarscanner-cli-full-scope", rendered)
+        self.assertIn("Provenance: event pull_request", rendered)
+        self.assertIn(f"candidate `{SHA}`", rendered)
 
     def test_sonar_phase_and_verifier_timings_are_rendered(self):
         report = reference_report()
@@ -1049,9 +1026,7 @@ class DashboardGoldenTests(unittest.TestCase):
             "phases": [
                 {"id": "prepare", "label": "Preparation", "durationSeconds": 24},
                 {"id": "scanner-install", "label": "Install", "durationSeconds": 3},
-                {"id": "begin", "label": "Begin", "durationSeconds": 7},
-                {"id": "build", "label": "Build", "durationSeconds": 33},
-                {"id": "end", "label": "End", "durationSeconds": 79},
+                {"id": "scan", "label": "Scan", "durationSeconds": 119},
                 {"id": "verify", "label": "Verify", "durationSeconds": 2},
             ],
             "totalSeconds": 148,
@@ -1065,8 +1040,8 @@ class DashboardGoldenTests(unittest.TestCase):
         self.assertEqual(reports.validate_workflow_report(report), [])
         rendered = dashboard.render_workflow_report(report)
         self.assertIn(
-            "Phase timings (measured): prepare 24s · scanner-install 3s · begin 7s · "
-            "build 33s · end 1m 19s · verify 2s · total 2m 28s",
+            "Phase timings (measured): prepare 24s · scanner-install 3s · scan 1m 59s · "
+            "verify 2s · total 2m 28s",
             rendered,
         )
         self.assertIn(
@@ -1081,7 +1056,7 @@ class DashboardGoldenTests(unittest.TestCase):
                 "status": "partial",
                 "reason": "Some <partial> timings were invalid",
                 "phases": [
-                    {"id": "build", "label": "Build", "durationSeconds": 33}
+                    {"id": "scan", "label": "Scan", "durationSeconds": 33}
                 ],
                 "totalSeconds": None,
             }
@@ -1089,7 +1064,7 @@ class DashboardGoldenTests(unittest.TestCase):
         partial["evidence"]["sonar"]["verifierTimings"] = None
         rendered_partial = dashboard.render_workflow_report(partial)
         self.assertIn(
-            "Phase timings (measured): build 33s · incomplete: Some &lt;partial&gt; timings were invalid",
+            "Phase timings (measured): scan 33s · incomplete: Some &lt;partial&gt; timings were invalid",
             rendered_partial,
         )
         self.assertNotIn("Verify timing (measured)", rendered_partial)

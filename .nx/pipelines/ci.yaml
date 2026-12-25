@@ -9,8 +9,6 @@ launch-templates:
     resource-class: docker_linux_amd64/medium
     image: ubuntu24.04-node24.22-v3
     env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-      DOTNET_NOLOGO: '1'
       NX_SKIP_ATOMIZER_VALIDATION: 'false'
     init-steps:
       - name: Checkout
@@ -24,14 +22,13 @@ launch-templates:
           PYTHON_VERSION="$(tr -d '[:space:]' < .github/toolchains/python-version)"
           BICEP_VERSION="$(tr -d '[:space:]' < .github/toolchains/bicep-version)"
           GO_VERSION="$(tr -d '[:space:]' < .github/toolchains/go-version)"
-          DOTNET_CHANNEL="$(tr -d '[:space:]' < .github/toolchains/dotnet-version)"
-          DOTNET_CHANNEL="${DOTNET_CHANNEL%.*}"
+          UV_VERSION="$(tr -d '[:space:]' < .github/toolchains/uv-version)"
           : "${NODE_MAJOR:?node version missing}"
           : "${PNPM_VERSION:?pnpm version missing}"
           : "${PYTHON_VERSION:?python version missing}"
           : "${BICEP_VERSION:?bicep version missing}"
           : "${GO_VERSION:?go version missing}"
-          : "${DOTNET_CHANNEL:?dotnet channel missing}"
+          : "${UV_VERSION:?uv version missing}"
           test "$(node -p 'process.versions.node.split(".")[0]')" = "${NODE_MAJOR}"
 
           # pnpm pinned to the checked-out toolchain file.
@@ -60,6 +57,9 @@ launch-templates:
             --disable-pip-version-check --no-warn-script-location \
             --require-hashes --no-deps --only-binary=:all: \
             -r tools/ci-cli/requirements-dev.txt
+          "python${PYTHON_VERSION}" -m pip install --user --break-system-packages \
+            --disable-pip-version-check --no-warn-script-location \
+            --only-binary=:all: "uv==${UV_VERSION}"
 
           # Exact Go toolchain version from the checked-out toolchain file.
           GO_ROOT="$HOME/.local/go${GO_VERSION}"
@@ -70,14 +70,6 @@ launch-templates:
             mkdir -p "$GO_ROOT"
             tar -C "$GO_ROOT" --strip-components=1 -xzf /tmp/go.tgz
             rm -f /tmp/go.tgz
-          fi
-
-          # .NET SDK channel from the checked-out toolchain file (restore runs
-          # in the next init step).
-          if [[ ! -x "$HOME/.dotnet/dotnet" ]]; then
-            curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-            bash /tmp/dotnet-install.sh --channel "${DOTNET_CHANNEL}" --install-dir "$HOME/.dotnet"
-            rm -f /tmp/dotnet-install.sh
           fi
 
           # Bicep pinned to the checked-out toolchain version and checksum for
@@ -93,14 +85,13 @@ launch-templates:
           fi
 
           {
-            echo "PATH=${GO_ROOT}/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}"
-            echo "DOTNET_ROOT=${HOME}/.dotnet"
+            echo "PATH=${GO_ROOT}/bin:${HOME}/.local/bin:${PATH}"
             echo "GOTOOLCHAIN=local"
           } >> "$NX_CLOUD_ENV"
           test "$(pnpm --version)" = "${PNPM_VERSION}"
           "${GO_ROOT}/bin/go" version | grep -Fq "go${GO_VERSION}"
-          "$HOME/.dotnet/dotnet" --version | grep -Eq '^10\.'
           "python${PYTHON_VERSION}" --version | grep -Fq "Python ${PYTHON_VERSION}"
+          uv --version | grep -Fq "${UV_VERSION}"
           "python${PYTHON_VERSION}" -m coverage --version >/dev/null
           "$HOME/.local/bin/ruff" --version | grep -Fq "${RUFF_VERSION}"
           "$HOME/.local/bin/complexipy" --version | grep -Fq "${COMPLEXIPY_VERSION}"
@@ -109,10 +100,10 @@ launch-templates:
       - name: Install node modules
         uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml
 
-      - name: Restore .NET solution and Go modules
+      - name: Restore Python backend workspace and Go modules
         script: |
           set -euo pipefail
-          dotnet restore MemoryWell.slnx
+          (cd backends && uv sync --frozen --all-packages --all-groups --no-build)
           (cd tools/memwell-cli && go mod download)
 
 worker-templates:
