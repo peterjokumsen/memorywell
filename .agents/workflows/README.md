@@ -12,13 +12,15 @@ follow a playbook directly by reading its path (see
 
 ## Playbook index
 
-| Operation | Canonical playbook             | OpenCode command           | Default mode                                                     |
-| --------- | ------------------------------ | -------------------------- | ---------------------------------------------------------------- |
-| Plan      | [`plan.md`](plan.md)           | `/plan #issue`             | Read-only; publish an issue plan comment only when authorized    |
-| Implement | [`implement.md`](implement.md) | `/implement #issue`        | Write code/branches/PRs within issue scope; no merges            |
-| Validate  | [`validate.md`](validate.md)   | `/validate [scope]`        | Read-only; formatting/fixes require an explicit request          |
-| Review    | [`review.md`](review.md)       | `/review #PR` or `#issue`  | Read-only; post reviews/update tracker only when requested       |
-| Resolve   | [`resolve.md`](resolve.md)     | `/resolve #PR` or `#issue` | Fix authorized findings; restack/revalidate within 3-attempt cap |
+| Operation    | Canonical playbook                   | OpenCode command           | Default mode                                                       |
+| ------------ | ------------------------------------ | -------------------------- | ------------------------------------------------------------------ |
+| Plan         | [`plan.md`](plan.md)                 | `/plan #issue`             | Read-only; publish an issue plan comment only when authorized      |
+| Implement    | [`implement.md`](implement.md)       | `/implement #issue`        | Write code/branches/PRs within issue scope; no merges              |
+| Validate     | [`validate.md`](validate.md)         | `/validate [scope]`        | Read-only; formatting/fixes require an explicit request            |
+| Review       | [`review.md`](review.md)             | `/review #PR` or `#issue`  | Read-only; post reviews/update tracker only when requested         |
+| Resolve      | [`resolve.md`](resolve.md)           | `/resolve #PR` or `#issue` | Fix authorized findings; restack/revalidate within 3-attempt cap   |
+| Housekeeping | [`housekeeping.md`](housekeeping.md) | `/housekeeping [targets]`  | Read-only dry-run; `apply` explicitly authorizes verified updates  |
+| Next         | [`next.md`](next.md)                 | `/next [--implement]`      | Read-only ranking; implementation only with explicit `--implement` |
 
 Authoritative references (do not duplicate or override them):
 
@@ -107,12 +109,48 @@ Authoritative references (do not duplicate or override them):
 
 ## Portable invocation
 
-Use the OpenCode command adapter when available. Otherwise, open the canonical
-playbook directly and give the target in plain language:
+### OpenCode
+
+OpenCode discovers the adapters in `.opencode/commands/*.md` as slash commands.
+Each adapter expands `$ARGUMENTS` (and positional placeholders such as `$1`)
+before submitting the playbook reference to the model. Invoke them in the TUI
+or directly through the CLI from the repository root:
+
+```sh
+opencode run "/plan #477"
+opencode run "/validate"
+```
+
+The installed OpenCode 2.5.1 discovery/argument behavior was verified against
+the repository and in an isolated temporary project; see
+[`verification.md`](verification.md).
+
+### Other coding agents and adoption
+
+Other coding agents should use the canonical playbook path directly in plain
+language with the target argument. For example:
 
 ```text
 Read .agents/workflows/plan.md and follow it for #477.
+Read .agents/workflows/housekeeping.md and follow it for #278.
 ```
 
-Document agent-specific fallbacks only after verifying them; do not claim
-slash-command support that an agent has not demonstrated.
+Do not assume `/plan`, `/implement`, or other slash commands exist outside
+OpenCode unless that agent has a verified adapter. Codex CLI was not installed
+in this environment, so Codex behavior is explicitly unverified; use the
+plain-language path prompt above and confirm discovery in the first Codex
+session rather than claiming unsupported slash-command support.
+
+When adopting these workflows in another agent:
+
+1. Keep `.agents/workflows/*.md` as the single canonical source and link it
+   from that agent's project instruction entry point (this repository uses
+   `AGENTS.md`).
+2. If the agent supports project commands, add thin adapters that pass the
+   target through to the canonical playbook path; do not copy playbook bodies
+   or repository policy.
+3. Preserve existing skills, sub-agents, and their provenance/lockfiles; reuse
+   them instead of creating a parallel framework.
+4. Verify command discovery, argument expansion, and read-only/write defaults
+   in a non-destructive local session before documenting the adapter as
+   supported.

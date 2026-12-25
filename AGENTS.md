@@ -38,18 +38,25 @@ skills, sub-agents, and authoritative documents linked there remain the source
 of their concerns. Thin OpenCode adapters under `.opencode/commands/` expand
 arguments and point to these playbooks rather than duplicating instructions.
 
-| Operation | OpenCode command           | Playbook                                                           |
-| --------- | -------------------------- | ------------------------------------------------------------------ |
-| Plan      | `/plan #issue`             | [`.agents/workflows/plan.md`](.agents/workflows/plan.md)           |
-| Implement | `/implement #issue`        | [`.agents/workflows/implement.md`](.agents/workflows/implement.md) |
-| Validate  | `/validate [scope]`        | [`.agents/workflows/validate.md`](.agents/workflows/validate.md)   |
-| Review    | `/review #PR` or `#issue`  | [`.agents/workflows/review.md`](.agents/workflows/review.md)       |
-| Resolve   | `/resolve #PR` or `#issue` | [`.agents/workflows/resolve.md`](.agents/workflows/resolve.md)     |
+| Operation    | OpenCode command           | Playbook                                                                 |
+| ------------ | -------------------------- | ------------------------------------------------------------------------ |
+| Plan         | `/plan #issue`             | [`.agents/workflows/plan.md`](.agents/workflows/plan.md)                 |
+| Implement    | `/implement #issue`        | [`.agents/workflows/implement.md`](.agents/workflows/implement.md)       |
+| Validate     | `/validate [scope]`        | [`.agents/workflows/validate.md`](.agents/workflows/validate.md)         |
+| Review       | `/review #PR` or `#issue`  | [`.agents/workflows/review.md`](.agents/workflows/review.md)             |
+| Resolve      | `/resolve #PR` or `#issue` | [`.agents/workflows/resolve.md`](.agents/workflows/resolve.md)           |
+| Housekeeping | `/housekeeping [targets]`  | [`.agents/workflows/housekeeping.md`](.agents/workflows/housekeeping.md) |
+| Next         | `/next [--implement]`      | [`.agents/workflows/next.md`](.agents/workflows/next.md)                 |
 
 Use `/resolve` and the existing `ci_pr-watch`/`ci_pr-diagnose`/`ci_attempts`
 shims for authoritative current-candidate validation and remediation.
 `/monitor-ci` remains Nx Cloud-specific observation/self-healing and cannot
 bypass those gates, the three-attempt cap, or no-cloud behavior.
+
+Other coding agents (including Codex) use the plain-language path fallback
+documented in [`.agents/workflows/README.md`](.agents/workflows/README.md),
+for example `Read .agents/workflows/plan.md and follow it for #477.` Codex
+slash-command support is not verified; do not claim it without testing.
 
 ## Issue Traceability & Session Accountability
 

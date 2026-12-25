@@ -21,6 +21,8 @@ latest nightly visual report and recent eligible pull request CI dashboards.
   `docs/FRONTEND.md`, `docs/VOICE_PHOTO_PIPELINE.md`, `docs/OBSERVABILITY.md`,
   and `docs/HOSTING.md`
 - [`AGENTS.md`](AGENTS.md) — agent commands and repository guardrails
+- [`.agents/workflows/README.md`](.agents/workflows/README.md) — canonical
+  issue-driven playbooks, OpenCode commands, and portable invocation guide
 
 ## Local development
 

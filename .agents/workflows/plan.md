@@ -11,8 +11,9 @@ changing code.
 
 ## Steps
 
-1. Read `.agents/workflows/README.md`, root `AGENTS.md`, and the authoritative
-   documents linked for the target scope.
+1. Read `.agents/workflows/README.md`, root `AGENTS.md`, `docs/PLAN.md`,
+   `docs/STACKED_PRS.md`, and the other authoritative documents linked for the
+   target scope.
 2. Refresh the issue, its comments, related delivery epic, dependencies, and
    linked open/closed PRs or stacks when GitHub access is available. Check
    whether the work is already implemented, blocked, or owned elsewhere.
