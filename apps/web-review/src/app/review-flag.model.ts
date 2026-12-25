@@ -11,6 +11,13 @@ export interface ReviewFlagDocument extends ReviewFlag {
   chronicleId?: string;
   householdId?: string;
   contributorId?: string;
+  /** Authorized comparison memory supplied with the flag, when available. */
+  duplicateCandidate?: {
+    id?: string;
+    authorAlias?: string;
+    date?: string;
+    text?: string;
+  };
 }
 
 /** Contributor document shape relevant to an alias apply. */
@@ -41,11 +48,19 @@ export function flagStatusLabel(flag: Pick<ReviewFlag, 'status' | 'type'>): stri
     case 'hidden':
       return 'Hidden';
     default:
-      return 'Pending';
+      return 'Pending review';
   }
 }
 
 /** Whether an alias request carries everything an apply needs. */
 export function canApplyAlias(flag: ReviewFlagDocument): boolean {
   return Boolean(flag.contributorId) && Boolean(flag.requestedAlias);
+}
+
+/** Whether a memory flag is presenting a possible duplicate for comparison. */
+export function isPotentialDuplicate(flag: ReviewFlagDocument): boolean {
+  return (
+    flag.type === 'memory' &&
+    (flag.reason.toLowerCase().includes('duplicate') || Boolean(flag.duplicateCandidate))
+  );
 }

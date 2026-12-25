@@ -30,6 +30,62 @@ test.describe('review screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-review', 'pending-dark');
   });
 
+  test('duplicate context', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page, {
+      flags: [
+        {
+          id: 'flag-1',
+          type: 'memory',
+          status: 'pending',
+          reason: 'Possible duplicate',
+          score: 0.4,
+          authorAlias: 'Grandma June',
+          contentPreview: 'First day at the lake',
+          timestamp: '2026-12-01T10:00:00.000Z',
+          duplicateCandidate: {
+            id: 'memory-2',
+            authorAlias: 'Grandpa Pete',
+            date: '2026-11-29',
+            text: 'Baked cookies together',
+          },
+        },
+      ],
+    });
+    await openAppFromShell(page, 'Review');
+    await expect(page.getByText('Possible match')).toBeVisible();
+    await expect(page.getByText('Baked cookies together')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-review', 'duplicate-context');
+  });
+
+  test('duplicate context dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page, {
+      flags: [
+        {
+          id: 'flag-1',
+          type: 'memory',
+          status: 'pending',
+          reason: 'Possible duplicate',
+          score: 0.4,
+          authorAlias: 'Grandma June',
+          contentPreview: 'First day at the lake',
+          timestamp: '2026-12-01T10:00:00.000Z',
+          duplicateCandidate: {
+            id: 'memory-2',
+            authorAlias: 'Grandpa Pete',
+            date: '2026-11-29',
+            text: 'Baked cookies together',
+          },
+        },
+      ],
+    });
+    await openAppFromShell(page, 'Review');
+    await expect(page.getByText('Possible match')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-review', 'duplicate-context-dark');
+  });
+
   test('all clear', async ({ page }, testInfo) => {
     await stubSession(page);
     await mockBff(page, { flags: [] });
