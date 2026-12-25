@@ -1,4 +1,5 @@
 import {
+  SAMPLE_CHRONICLE,
   captureScreenshot,
   mockBff,
   openAppFromShell,
@@ -66,11 +67,32 @@ test.describe('shell screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-shell', 'mobile-overflow-open-dark');
   });
 
+  test('chronicle switcher open', async ({ page }, testInfo) => {
+    await stubSession(page);
+    await mockBff(page, {
+      chronicles: [
+        SAMPLE_CHRONICLE,
+        {
+          ...SAMPLE_CHRONICLE,
+          id: 'chronicle-2',
+          name: 'Theo',
+          age: '1 year',
+          memoryCount: 1,
+          lastActivity: '2026-12-02',
+        },
+      ],
+    });
+    await openAppFromShell(page, 'Dashboard');
+    await page.locator('button.chronicle-switch').click();
+    await expect(page.getByRole('menuitem', { name: /Theo/ })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'chronicle-switcher-open');
+  });
+
   test('remote unavailable', async ({ page }, testInfo) => {
     await stubSession(page);
     await page.route('http://localhost:4202/**', (route) => route.abort());
     await openAppFromShell(page, 'Timeline');
-    await expect(page.getByText(/temporarily unavailable/i)).toBeVisible();
+    await expect(page.getByText('This page could not load')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-shell', 'remote-unavailable');
   });
 });

@@ -107,6 +107,17 @@ test.describe('shell', () => {
     await expect(page).toHaveURL('/locked');
   });
 
+  test('authenticated navigation without loaded chronicles shows a meaningful no-selection state', async ({
+    page,
+  }) => {
+    await stubSession(page);
+    await page.goto('/');
+    await expect(page.locator('.chronicle-context')).toContainText('No chronicle selected');
+    await expect(
+      page.locator('.chronicle-context').getByRole('link', { name: 'Choose' }),
+    ).toBeVisible();
+  });
+
   test('active route and current chronicle are clear after opening the dashboard', async ({
     page,
   }) => {
@@ -146,7 +157,7 @@ test.describe('shell', () => {
     await page.route('http://localhost:4202/**', (route) => route.abort());
     await openAppFromShell(page, 'Timeline');
 
-    await expect(page.getByText(/temporarily unavailable/i)).toBeVisible();
+    await expect(page.getByText('This page could not load')).toBeVisible();
   });
 
   test('unassigned signed-in member sees awaiting invitation without navigation', async ({

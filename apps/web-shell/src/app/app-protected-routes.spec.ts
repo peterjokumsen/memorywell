@@ -251,6 +251,51 @@ describe('App protected route revalidation', () => {
     expect(fixture.nativeElement.querySelector('[data-probe]')).not.toBeNull();
   });
 
+  it('reloads mounted scoped content when the active chronicle changes', async () => {
+    await auth.loadSession(
+      sessionFetch(
+        createSessionResponse({
+          status: 'ready',
+          role: 'Owner',
+          userId: 'route-user-1',
+          householdId: 'h1',
+          contributorId: 'c1',
+        }),
+      ),
+    );
+    session.setChronicles([
+      {
+        id: 'c1',
+        name: 'Mila',
+        age: '3 years',
+        avatar: '',
+        memoryCount: 2,
+        lastActivity: 'today',
+      },
+      {
+        id: 'c2',
+        name: 'Theo',
+        age: '1 year',
+        avatar: '',
+        memoryCount: 1,
+        lastActivity: 'yesterday',
+      },
+    ]);
+    await router.navigateByUrl('/dashboard');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(pendingDataResolvers).toHaveLength(1);
+
+    session.selectChronicle('c2');
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(pendingDataResolvers).toHaveLength(2));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(router.url).toBe('/dashboard');
+    expect(fixture.nativeElement.querySelector('[data-probe]')).not.toBeNull();
+  });
+
   it('keeps the locked-recipient path available and redirects it if the role changes', async () => {
     const mounted = await mountAs('Recipient', '/locked');
     expect(mounted).not.toBeNull();
