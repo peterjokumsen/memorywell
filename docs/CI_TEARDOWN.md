@@ -8,18 +8,26 @@ Vault so the next `provision env` can recreate it under the same name.
 Teardown is **fail-closed and classification-gated**:
 
 - The environment must be in `TEARDOWN_ALLOWED_ENVIRONMENTS` (default `dev`;
-  only `dev*` entries are valid). Production and unknown selectors are rejected
-  before any Azure mutation or Key Vault purge.
+  only `dev*` entries and an explicit `staging` entry are valid). Production,
+  legacy `test` and unknown selectors are rejected before any Azure mutation or
+  Key Vault purge.
 - The resource group and its resources must all carry
-  `Environment=<env>`, `BaseName=<base>`, `Lifecycle=disposable` and
-  `DataClass=synthetic`. Missing, mixed or persistent tags abort teardown
-  without deleting anything. Provisioning applies these tags to dev resources;
-  non-dev environments are tagged `Lifecycle=persistent` / `DataClass=family`.
-  For legacy Container Apps resources created before `Lifecycle`/`DataClass`
-  tags were added, matching `Environment`/`BaseName` tags on
-  `Microsoft.App/managedEnvironments` and `Microsoft.App/containerApps` are
-  accepted when no conflicting classification tags are present; other
-  partially tagged or tagless resources still fail closed.
+  `Environment=<env>`, `BaseName=<base>` and the profile's classification:
+  dev `Lifecycle=disposable` / `DataClass=synthetic`; staging
+  `Lifecycle=protected` / `DataClass=synthetic`; prod/persistent
+  `Lifecycle=persistent` / `DataClass=family`. Missing, mixed or conflicting
+  tags abort teardown without deleting anything. Provisioning applies these
+  tags centrally; legacy `test` resources remain persistent/family and are
+  never auto-reclassified. For legacy Container Apps resources created before
+  `Lifecycle`/`DataClass` tags were added, matching `Environment`/`BaseName`
+  tags on `Microsoft.App/managedEnvironments` and
+  `Microsoft.App/containerApps` are accepted only in dev when no conflicting
+  classification tags are present; other partially tagged or tagless resources
+  still fail closed.
+- Staging deletion additionally requires manual dispatch, the explicit
+  `staging` entry in `TEARDOWN_ALLOWED_ENVIRONMENTS`, a protected/scoped
+  operator identity limited to staging resources, and review of the dry-run
+  inventory. Scheduled nightly runs only ever target dev.
 - Destructive runs require `--yes` (the workflow passes it after the dry-run
   review); non-interactive runs without `--yes` fail closed. Manual interactive
   runs prompt for confirmation.
@@ -30,6 +38,31 @@ Teardown is **fail-closed and classification-gated**:
 
 The shared resource group (`rg-<base>-shared`, holding shared dependencies) is
 **kept** by default — see [Shared RG lock](#shared-rg-lock).
+
+## Staging lifecycle (on demand)
+
+`.github/workflows/staging-lifecycle.yml` is a manual, protected path for the
+synthetic `staging` profile (#394). It never runs on a schedule and refuses any
+selector other than `staging`; mutation requires `confirm_staging=true`.
+
+- `dry-run-inventory` runs `./tools/shims/teardown --dry-run --purge-vault`
+  with `ENVIRONMENT=staging` and `TEARDOWN_ALLOWED_ENVIRONMENTS=staging`.
+- `provision` runs `./tools/shims/provision all --yes` (or add the `dry_run`
+  input) with `ENABLE_DEV_SYNTHETIC_USERS=false` and profile-owned private
+  networking. Staging refuses public Cosmos fallback and missing network
+  outputs.
+- `teardown` runs the dry-run inventory, then deletes only when the explicit
+  `staging` allowlist, `Lifecycle=protected` / `DataClass=synthetic` tags and
+  protected identity checks pass.
+
+The workflow uses the protected `azure` GitHub environment and OIDC. Add a
+`DEPLOYMENT_SP_OBJECT_ID` secret for the scoped staging deployment identity
+(also used for scoped storage/Key Vault role assignments) and, when PostgreSQL
+is enabled, `STAGING_POSTGRES_ADMIN_PASSWORD`. Restrict that identity's Azure
+role assignments to `rg-<base>-staging` and its staging storage/vault/key
+resources only; never grant it production delete permissions. Optional
+variables: `STAGING_ENABLE_POSTGRES`, `STAGING_ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
+`STAGING_ENABLE_POSTGRES_PRIVATE_ENDPOINT`, and `CORS_ALLOWED_ORIGINS`.
 
 Setup is one-time and manual: Azure app registration + RBAC, then GitHub
 environment/secrets/variables.

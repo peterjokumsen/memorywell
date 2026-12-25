@@ -26,6 +26,16 @@ Common flags include `--dry-run`, `--yes`/`-y`/`--non-interactive`/`--ci`,
 and `--clear-cache`. Publish adds `--outputs`, `--ignore-cache`, and
 `--clear-cache`.
 
+`ENVIRONMENT` selects the deployment profile (`dev`, `staging`, `prod`; legacy
+`test` is compatibility-only and persistent). Dev is networkless and
+disposable/synthetic; staging/prod require private networking and fail closed
+on missing network outputs. Unsupported environments fail before mutation.
+`generate-env --environment` accepts `dev`, `staging`, `prod` or legacy `test`.
+State is isolated per subscription/base/environment in
+`.memwell/<subscription>/<base>/<environment>/` with provenance-checked
+outputs; use `ENABLE_DEV_SYNTHETIC_USERS=true` only for the separately
+implemented #393 dev capability.
+
 ## Initial-owner bootstrap and recovery
 
 The BFF authorization model is membership-only: Easy Auth/SWA supplies the

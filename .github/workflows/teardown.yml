@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: Environment suffix to tear down (rg-<base>-<environment>)
+        description: Environment suffix to tear down (rg-<base>-<environment>; dev* or explicitly approved staging)
         required: false
         default: dev
       delete_shared:
@@ -95,22 +95,23 @@ jobs:
           allowed="${VAR_TEARDOWN_ALLOWED_ENVIRONMENTS:-dev}"
 
           # Scheduled runs may only target the default dev allowlist; a manual
-          # dispatch may select another explicitly allowlisted dev environment.
-          # Production or persistent selectors fail closed before login.
+          # dispatch may select another explicitly allowlisted dev* environment
+          # or explicitly approved staging. Production/test selectors fail closed
+          # before login.
           if [[ "$EVENT_NAME" == "schedule" && "$environment" != "dev" ]]; then
             echo "::error::Scheduled teardown may only target dev (requested: $environment)."
             exit 1
           fi
-          if [[ "$environment" == *prod* ]]; then
-            echo "::error::Refusing production teardown selector: $environment."
+          if [[ "$environment" == *prod* || "$environment" == "test" || "$environment" != "dev" && "$environment" != dev-* && "$environment" != "staging" ]]; then
+            echo "::error::Refusing unsupported teardown selector: $environment."
             exit 1
           fi
           allowed_match=0
           IFS=',' read -ra allowed_entries <<< "$allowed"
           for entry in "${allowed_entries[@]}"; do
             trimmed="$(echo "$entry" | xargs)"
-            if [[ "$trimmed" == *prod* || "$trimmed" != dev* ]]; then
-              echo "::error::Invalid disposable allowlist entry '$trimmed'; only dev* environments are allowed."
+            if [[ -n "$trimmed" && ! "$trimmed" =~ ^dev(-[a-z0-9-]+)?$ && "$trimmed" != "staging" ]]; then
+              echo "::error::Invalid teardown allowlist entry '$trimmed'; only dev* and explicitly approved staging are allowed."
               exit 1
             fi
             if [[ "$trimmed" == "$environment" ]]; then
