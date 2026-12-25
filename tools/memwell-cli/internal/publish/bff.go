@@ -75,7 +75,12 @@ func resolveBFFPublishTarget(opts Options) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	bffAppName := loadOutputs(opts, outputsPath).GetString("bff.functionAppName")
+	outputs, err := loadOutputs(opts, outputsPath)
+	if err != nil {
+		opts.Log.Error("Could not load provisioning outputs: " + err.Error())
+		return "", false
+	}
+	bffAppName := outputs.GetString("bff.functionAppName")
 	if bffAppName == "" {
 		bffAppName = os.Getenv("BFF_FUNCTION_APP_NAME")
 	}
