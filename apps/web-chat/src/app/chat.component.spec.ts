@@ -83,7 +83,7 @@ describe('ChatComponent', () => {
     expect(comp.messages()[0].text).toContain('What is a small moment from this week');
     expect(comp.showStarters()).toBe(true);
     const buttons = fixture.nativeElement.querySelectorAll('.starter-list button');
-    expect(buttons.length).toBe(3);
+    expect(buttons).toHaveLength(3);
     buttons[0].click();
     expect(comp.draft).toContain('A small moment from this week');
   });
