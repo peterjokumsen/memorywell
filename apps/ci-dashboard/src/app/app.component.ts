@@ -11,7 +11,9 @@ import { AppShellComponent, type DashboardSection } from './app-shell.component'
 import { ComparisonViewerComponent } from './comparison-viewer.component';
 import { DashboardAffectedComponent } from './dashboard/dashboard-affected.component';
 import { DashboardDataService } from './dashboard/dashboard-data.service';
+import { DashboardNxComponent } from './dashboard/dashboard-nx.component';
 import { DashboardOverviewComponent } from './dashboard/dashboard-overview.component';
+import { DashboardQualityComponent } from './dashboard/dashboard-quality.component';
 import type { DashboardReport } from './dashboard/dashboard-report';
 import { ReportFilterToolbarComponent } from './report-filter-toolbar.component';
 import type { FilterField } from './report-filters';
@@ -33,7 +35,9 @@ type DashboardLoadState = 'loading' | 'loaded' | 'missing' | 'error';
     AppShellComponent,
     ComparisonViewerComponent,
     DashboardAffectedComponent,
+    DashboardNxComponent,
     DashboardOverviewComponent,
+    DashboardQualityComponent,
     ReportFilterToolbarComponent,
     ReportGalleryComponent,
     ReportHeaderComponent,

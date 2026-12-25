@@ -21,7 +21,8 @@ export function formatPercent(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     return 'unavailable';
   }
-  return `${value.toFixed(value < 10 ? 2 : 1)}%`;
+  const fixed = value.toFixed(2);
+  return `${fixed.replace(/\.?0+$/, '')}%`;
 }
 
 export function safeHttpUrl(value: string | null | undefined): string | null {

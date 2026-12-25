@@ -1,0 +1,25 @@
+:host {
+  display: block;
+}
+
+h3 {
+  margin: var(--report-space-5) 0 var(--report-space-2);
+  font-size: var(--report-font-size-base);
+}
+
+h4 {
+  margin: 0 0 var(--report-space-2);
+  font-size: var(--report-font-size-sm);
+}
+
+.coverage-group {
+  margin: var(--report-space-2) 0;
+  padding: var(--report-space-3);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-sm);
+  background: var(--report-surface-variant);
+}
+
+.coverage-group p {
+  margin: var(--report-space-2) 0;
+}
