@@ -325,6 +325,7 @@ class E2eMatrixTests(unittest.TestCase):
                 run_id=RUN_ID,
                 run_attempt=RUN_ATTEMPT,
                 status="success",
+                junit_files=("dist/.playwright/apps/web-dashboard/junit.xml",),
             )
             evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
             junit = root / "dist/.playwright/apps/web-dashboard/junit.xml"
@@ -542,6 +543,9 @@ class E2eMatrixTests(unittest.TestCase):
             manifest_path = root / "manifest.json"
             manifest_path.write_text(json.dumps(bundle.manifest), encoding="utf-8")
             evidence_path = root / "ci-reports/e2e-evidence/web/web-dashboard.json"
+            junit = root / "dist/.playwright/apps/web-dashboard/junit.xml"
+            junit.parent.mkdir(parents=True)
+            junit.write_text("<testsuites/>", encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()):
                 code = cli.main(
                     [
@@ -561,14 +565,18 @@ class E2eMatrixTests(unittest.TestCase):
                         RUN_ATTEMPT,
                         "--status",
                         "success",
+                        "--root",
+                        str(root),
                         "--output",
                         str(evidence_path),
                     ]
                 )
             self.assertEqual(code, 0)
+            evidence_json = json.loads(evidence_path.read_text(encoding="utf-8"))
+            self.assertEqual(evidence_json["project"], "web-dashboard")
             self.assertEqual(
-                json.loads(evidence_path.read_text(encoding="utf-8"))["project"],
-                "web-dashboard",
+                evidence_json["junitFiles"],
+                ["dist/.playwright/apps/web-dashboard/junit.xml"],
             )
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(
@@ -596,9 +604,6 @@ class E2eMatrixTests(unittest.TestCase):
                     ),
                     1,
                 )
-            junit = root / "dist/.playwright/apps/web-dashboard/junit.xml"
-            junit.parent.mkdir(parents=True)
-            junit.write_text("<testsuites/>", encoding="utf-8")
             output = root / "results-output.txt"
             with contextlib.redirect_stdout(io.StringIO()):
                 code = cli.main(
@@ -806,6 +811,7 @@ class E2eMatrixTests(unittest.TestCase):
                 run_id=RUN_ID,
                 run_attempt=RUN_ATTEMPT,
                 status="failure",
+                junit_files=("dist/.playwright/apps/web-dashboard/junit.xml",),
             )
             evidence["status"] = "failed"
             (suite_dir / "web-dashboard.json").write_text(
@@ -831,6 +837,59 @@ class E2eMatrixTests(unittest.TestCase):
             self.assertFalse(result["valid"])
             self.assertTrue(any("unreadable" in e for e in errors))
             self.assertTrue(any("invalid-projects-result" in e for e in errors))
+
+    def test_validate_results_accepts_bff_output_directory_not_matching_project_name(self):
+        bundle = e2e_matrix.matrix_from_outcome(
+            outcome(["backends-bff"], platform="dotnet"),
+            suite="bff",
+            platform="dotnet",
+            mode="full",
+            base="",
+            head=HEAD,
+            reason="nightly-full-inventory",
+            run_id=RUN_ID,
+            run_attempt=RUN_ATTEMPT,
+            caller="nightly",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence_dir = root / "ci-reports/e2e-evidence"
+            evidence_path = evidence_dir / "bff" / "backends-bff.json"
+            evidence_path.parent.mkdir(parents=True)
+            junit = root / "dist/.playwright/backends/bff/junit.xml"
+            junit.parent.mkdir(parents=True)
+            junit.write_text("<testsuites/>", encoding="utf-8")
+            evidence = e2e_matrix.project_evidence_document(
+                suite="bff",
+                platform="dotnet",
+                project="backends-bff",
+                candidate=HEAD,
+                run_id=RUN_ID,
+                run_attempt=RUN_ATTEMPT,
+                status="success",
+                junit_files=("dist/.playwright/backends/bff/junit.xml",),
+            )
+            evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
+            result, errors = e2e_matrix.validate_results(
+                manifest=bundle.manifest,
+                evidence_dir=evidence_dir,
+                root=root,
+                projects_status="success",
+            )
+            self.assertEqual(errors, [])
+            self.assertTrue(result["valid"])
+            self.assertEqual(result["captureOutcome"], "success")
+            with self.assertRaises(ValueError):
+                e2e_matrix.project_evidence_document(
+                    suite="bff",
+                    platform="dotnet",
+                    project="backends-bff",
+                    candidate=HEAD,
+                    run_id=RUN_ID,
+                    run_attempt=RUN_ATTEMPT,
+                    status="success",
+                    junit_files=("../outside/junit.xml",),
+                )
 
     def test_nightly_inventory_uses_full_graph_selection(self):
         runner = FakePlanNx(

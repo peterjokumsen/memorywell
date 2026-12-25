@@ -2156,6 +2156,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("E2E_PLATFORM: ${{ inputs.platform }}", reusable)
         self.assertNotRegex(reusable, r"(?m)^\s+PLATFORM:")
         self.assertNotIn("$PLATFORM", reusable)
+        self.assertIn("--root .", reusable)
+        self.assertIn("dist/.playwright/backends/*/junit.xml", reusable)
+        self.assertNotIn("backends/${{ matrix.project }}", reusable)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [
