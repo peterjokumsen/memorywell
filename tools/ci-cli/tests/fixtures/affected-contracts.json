@@ -16,7 +16,7 @@
       "forbiddenProjects": [
         "web-shell",
         "web-dashboard",
-        "screenshot-report",
+        "ci-dashboard",
         "ci-cli",
         "memwell-cli",
         "infra"
@@ -98,7 +98,7 @@
         "backends-core",
         "web-shell",
         "web-timeline",
-        "screenshot-report",
+        "ci-dashboard",
         "infra"
       ],
       "requiredTasks": [
@@ -110,8 +110,8 @@
     {
       "id": "screenshot-report-source-selects-report-only",
       "description": "A report app source change selects screenshot-report with its build and coverage tasks without selecting unrelated hosts or tooling.",
-      "files": ["apps/screenshot-report/src/app/comparison-viewer.component.html"],
-      "requiredProjects": ["screenshot-report"],
+      "files": ["apps/ci-dashboard/src/app/comparison-viewer.component.html"],
+      "requiredProjects": ["ci-dashboard"],
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
@@ -123,15 +123,15 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "screenshot-report", "target": "build" },
-        { "project": "screenshot-report", "target": "test:coverage" }
+        { "project": "ci-dashboard", "target": "build" },
+        { "project": "ci-dashboard", "target": "test:coverage" }
       ]
     },
     {
       "id": "shared-screenshot-theme-selects-report",
       "description": "A shared theme asset change selects the screenshot report and its owner tooling without selecting unrelated apps.",
       "files": ["tools/memwell-cli/internal/screenshotreport/assets/report-theme.css"],
-      "requiredProjects": ["memwell-cli", "screenshot-report"],
+      "requiredProjects": ["memwell-cli", "ci-dashboard"],
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
@@ -142,14 +142,14 @@
       ],
       "requiredTasks": [
         { "project": "memwell-cli", "target": "build" },
-        { "project": "screenshot-report", "target": "build" }
+        { "project": "ci-dashboard", "target": "build" }
       ]
     },
     {
       "id": "screenshot-report-generator-selects-report",
       "description": "A screenshot report generator change selects the report and CLI tooling for rebuild verification.",
       "files": ["tools/memwell-cli/internal/screenshotreport/report.go"],
-      "requiredProjects": ["memwell-cli", "screenshot-report"],
+      "requiredProjects": ["memwell-cli", "ci-dashboard"],
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
@@ -160,14 +160,14 @@
       ],
       "requiredTasks": [
         { "project": "memwell-cli", "target": "build" },
-        { "project": "screenshot-report", "target": "build" }
+        { "project": "ci-dashboard", "target": "build" }
       ]
     },
     {
       "id": "screenshot-report-publication-action-selects-report",
       "description": "A report-specific publication action change selects screenshot-report without selecting unrelated projects.",
       "files": [".github/actions/publish-screenshot-report/action.yml"],
-      "requiredProjects": ["screenshot-report"],
+      "requiredProjects": ["ci-dashboard"],
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
@@ -179,8 +179,8 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "screenshot-report", "target": "build" },
-        { "project": "screenshot-report", "target": "test:coverage" }
+        { "project": "ci-dashboard", "target": "build" },
+        { "project": "ci-dashboard", "target": "test:coverage" }
       ]
     },
     {
@@ -235,7 +235,7 @@
       "files": ["tools/web-plugin/src/index.ts"],
       "requiredProjects": [
         "@memorywell/web-plugin",
-        "screenshot-report",
+        "ci-dashboard",
         "web-lib-auth",
         "web-lib-ui",
         "web-shell",
@@ -287,7 +287,7 @@
         "ts-lib-api-client",
         "ts-lib-domain",
         "@memorywell/web-plugin",
-        "screenshot-report"
+        "ci-dashboard"
       ],
       "forbiddenProjects": [
         "backends-bff",

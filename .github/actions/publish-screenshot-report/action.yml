@@ -39,7 +39,7 @@ runs:
 
     - name: Build screenshot report app
       shell: bash
-      run: pnpm exec nx build screenshot-report
+      run: pnpm exec nx build ci-dashboard
 
     - name: Generate screenshot report manifest and assets
       shell: bash
@@ -53,7 +53,7 @@ runs:
           --current dist/.playwright/screenshots \
           --diff-dir dist/.playwright/visual-diff \
           --results dist/.playwright/visual-diff/results.json \
-          --app-dir dist/apps/screenshot-report/browser \
+          --app-dir dist/apps/ci-dashboard/browser \
           --output dist/screenshot-report/report \
           "${metadata_args[@]}"
 

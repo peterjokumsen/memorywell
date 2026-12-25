@@ -6,7 +6,7 @@
     "analytics": false
   },
   "projects": {
-    "screenshot-report": {
+    "ci-dashboard": {
       "projectType": "application",
       "schematics": {
         "@schematics/angular:component": {
@@ -20,7 +20,7 @@
         "build": {
           "builder": "@angular/build:application",
           "options": {
-            "outputPath": "../../dist/apps/screenshot-report",
+            "outputPath": "../../dist/apps/ci-dashboard",
             "browser": "src/main.ts",
             "tsConfig": "tsconfig.app.json",
             "inlineStyleLanguage": "scss",
@@ -60,10 +60,10 @@
           "builder": "@angular/build:dev-server",
           "configurations": {
             "production": {
-              "buildTarget": "screenshot-report:build:production"
+              "buildTarget": "ci-dashboard:build:production"
             },
             "development": {
-              "buildTarget": "screenshot-report:build:development"
+              "buildTarget": "ci-dashboard:build:development"
             }
           },
           "defaultConfiguration": "development"
@@ -71,7 +71,7 @@
         "test": {
           "builder": "@angular/build:unit-test",
           "options": {
-            "buildTarget": "screenshot-report:build:development"
+            "buildTarget": "ci-dashboard:build:development"
           }
         }
       }

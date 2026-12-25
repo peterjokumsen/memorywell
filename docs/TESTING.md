@@ -190,7 +190,7 @@ Screenshot capture runs on affected PR web E2E runs (`WEB_E2E_SCREENSHOTS=1`)
 and on `.github/workflows/nightly-e2e.yml`, whose display name is `nightly-e2e`.
 Scheduled and authorized manual-dispatch runs always execute the full Web/BFF
 E2E flow, while a `main` push executes it only when the lightweight read-only,
-no-cloud gate (`ci nightly-gate`) verifies that Nx selects `screenshot-report`
+no-cloud gate (`ci nightly-gate`) verifies that Nx selects `ci-dashboard`
 as affected over the exact pushed `before` → `after` commit range. Verified
 unaffected main pushes skip all heavy jobs and Pages deployment before runner
 setup; missing/invalid ranges, graph failures and malformed output fail the
@@ -198,7 +198,7 @@ gate closed with range/selection evidence in the workflow summary. Normal
 `main` push and `workflow_dispatch` CI explicitly skips both complete E2E jobs
 by policy and does not upload screenshot artifacts; PR/stacked PR runs capture
 affected valid E2E screenshots only when their Nx graph requests them. Nx
-inputs for `screenshot-report` cover the Angular app, shared theme/generator
+inputs for `ci-dashboard` cover the Angular app, shared theme/generator
 assets (`tools/memwell-cli/internal/screenshotreport`), transitive `visualdiff`,
 CLI wiring and Go module files, plus the report-specific
 publication/provenance/baseline actions. `tools/ci-cli/tests/test_nightly_gate.py`
@@ -281,9 +281,9 @@ differences are informational only—they never fail the build.
 
 ### Screenshot report gallery
 
-`apps/screenshot-report` is a standalone Angular app that renders a filterable
+`apps/ci-dashboard` is a standalone Angular app that renders a filterable
 screenshot gallery from `manifest.json`. It has no backend or Native Federation
-dependency, builds to `dist/apps/screenshot-report/browser`, and uses relative
+dependency, builds to `dist/apps/ci-dashboard/browser`, and uses relative
 asset URLs so it works under any GitHub Pages subpath.
 
 The platform-agnostic manifest contract (validated by the Go adapter and by the
@@ -336,7 +336,7 @@ Gallery behavior:
   themes. Canonical theme tokens and the browser-compatible theme controller
   live in `tools/memwell-cli/internal/screenshotreport/assets/report-theme.css`
   and `report-theme.js`; the Angular app consumes synced copies under
-  `apps/screenshot-report/src/report-theme.*` and bundles them, while the Go CLI
+  `apps/ci-dashboard/src/report-theme.*` and bundles them, while the Go CLI
   embeds and publishes them as relative root assets. A Go test verifies those
   copies stay byte-identical to the canonical assets. A System/Light/Dark
   **Report theme** control honors the OS `prefers-color-scheme` initially,
@@ -348,7 +348,7 @@ Gallery behavior:
   screenshot-content theme filter. Status badges and matrix cells include both
   text and shape icons in addition to color. Cards are compact, responsive and
   preserve image aspect ratio, with thumbnails lazy-loaded.
-- The screenshot-report Angular app is decomposed into standalone OnPush
+- The ci-dashboard Angular app is decomposed into standalone OnPush
   components: report shell orchestration, header/theme selector, run overview
   and notices, filter toolbar and reusable multi-select menu, gallery/card and
   Changes summary (shared by Gallery and Changes), matrix, and comparison
@@ -405,8 +405,8 @@ Gallery behavior:
   strip above the independently scrolling image stage, so it stays visible on
   desktop, short/narrow mobile viewports and full-screen; dragging or touching
   it never starts image pan, navigation or dialog dismissal.
-- `apps/screenshot-report/e2e/comparison-viewer.spec.mts` (the inferred
-  `screenshot-report:e2e` Playwright target, run by affected PR web E2E and the
+- `apps/ci-dashboard/e2e/comparison-viewer.spec.mts` (the inferred
+  `ci-dashboard:e2e` Playwright target, run by affected PR web E2E and the
   nightly full Angular E2E suite) uses synthetic tall/wide screenshots to verify
   the pinned slider across stage scroll positions, zoom, actual size, narrow and
   short viewports, keyboard focus/range input, pointer and touch dragging,
@@ -494,12 +494,12 @@ Generate and view a local report after capturing screenshots and running
 `visual-diff compare`:
 
 ```sh
-pnpm exec nx build screenshot-report
+pnpm exec nx build ci-dashboard
 ./tools/shims/memwell screenshot-report build \
   --current dist/.playwright/screenshots \
   --diff-dir dist/.playwright/visual-diff \
   --results dist/.playwright/visual-diff/results.json \
-  --app-dir dist/apps/screenshot-report/browser \
+  --app-dir dist/apps/ci-dashboard/browser \
   --output dist/screenshot-report/local
 python3 -m http.server 8080 --directory dist/screenshot-report/local
 ```

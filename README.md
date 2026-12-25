@@ -7,8 +7,8 @@
 MemoryWell is a family chronicle for preserving text, photos, and voice notes
 for children to revisit later.
 
-Browse [Screenshot reports](https://peterjokumsen.github.io/memorywell/) for the
-latest nightly visual regression report and recent pull request reports.
+Browse the [MemoryWell CI Dashboard](https://peterjokumsen.github.io/memorywell/) for the
+latest nightly visual report and recent eligible pull request CI dashboards.
 
 ## Documentation
 
@@ -42,7 +42,7 @@ documentation duplication checks.
 `.github/workflows/nightly-e2e.yml` runs the full Web and BFF E2E suites with
 screenshot capture, comparison and report publication. It runs on its nightly
 schedule and manual dispatch, and on main pushes only when Nx reports the
-screenshot-report project as affected.
+ci-dashboard project as affected.
 
 `.github/workflows/release.yml` automates semantic versioning and GitHub releases
 with Nx Release on push to `main` (and via manual dispatch); see

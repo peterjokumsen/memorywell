@@ -1,0 +1,39 @@
+<header class="app-shell">
+  <div class="app-shell__intro">
+    <p class="eyebrow">MemoryWell</p>
+    <div class="shell-title">CI Dashboard</div>
+    <p class="shell-subtitle">
+      @if (dashboardAvailable()) {
+        Structured candidate report, execution metrics and PR insights
+      } @else if (screenshotsAvailable()) {
+        Legacy screenshot report (structured CI report not published)
+      } @else {
+        Waiting for report data
+      }
+    </p>
+  </div>
+  @if (showThemeControl()) {
+    <mw-report-theme-selector
+      [preference]="themePreference()"
+      (preferenceChange)="themePreferenceChange.emit($event)"
+    />
+  }
+  <nav class="shell-nav" aria-label="CI dashboard sections">
+    @for (section of sections; track section.id) {
+      <button
+        type="button"
+        class="shell-nav__item"
+        [class.is-active]="activeSection() === section.id"
+        [attr.aria-current]="activeSection() === section.id ? 'page' : null"
+        [attr.data-testid]="'nav-' + section.id"
+        (click)="selectSection(section.id)"
+      >
+        {{ section.label }}
+        @if (!sectionAvailable(section.id)) {
+          <span class="shell-nav__state">unavailable</span>
+        }
+      </button>
+    }
+  </nav>
+</header>
+<ng-content />

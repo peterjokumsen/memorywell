@@ -2,7 +2,7 @@
 
 Scheduled and authorized manual runs always qualify. Main pushes are resolved
 against the exact ``before`` -> ``after`` commit range and only qualify when
-Nx selects the ``screenshot-report`` project as affected. Invalid ranges,
+Nx selects the ``ci-dashboard`` project as affected. Invalid ranges,
 graph failures and malformed responses fail closed instead of silently
 skipping the refresh.
 """
@@ -24,7 +24,7 @@ from .validation import sanitize_text
 DEFAULT_TIMEOUT = 300
 MAX_DETAIL_CHARS = 500
 MAX_PROJECT_ITEMS = 50
-TARGET_PROJECT = "screenshot-report"
+TARGET_PROJECT = "ci-dashboard"
 GATE_QUERY_ID = "nightly-gate"
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 ZERO_SHA = "0" * 40
@@ -91,8 +91,8 @@ class GateResult:
         lines.append(f"- Eligible: **{_bool(self.eligible)}**")
         lines.append(f"- Reason: `{self.reason}`")
         if self.affected_projects or self.reason in {
-            "screenshot-report-affected",
-            "screenshot-report-not-affected",
+            "ci-dashboard-affected",
+            "ci-dashboard-not-affected",
         }:
             lines.append(
                 f"- Affected projects ({len(self.affected_projects)}): {_summary_projects(self.affected_projects)}"
@@ -320,23 +320,23 @@ def _evaluate_push_scope(
     if TARGET_PROJECT in projects:
         return GateResult(
             eligible=True,
-            reason="screenshot-report-affected",
+            reason="ci-dashboard-affected",
             event_name=event_name,
             ref=ref,
             base=base,
             head=head,
             affected_projects=projects,
-            policy="main push qualifies when Nx selects screenshot-report",
+            policy="main push qualifies when Nx selects ci-dashboard",
         )
     return GateResult(
         eligible=False,
-        reason="screenshot-report-not-affected",
+        reason="ci-dashboard-not-affected",
         event_name=event_name,
         ref=ref,
         base=base,
         head=head,
         affected_projects=projects,
-        policy="main push qualifies when Nx selects screenshot-report",
+        policy="main push qualifies when Nx selects ci-dashboard",
     )
 
 

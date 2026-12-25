@@ -28,6 +28,32 @@
   margin-top: 0;
 }
 
+.dashboard-section {
+  display: block;
+  margin: 0 0 var(--report-space-4);
+  padding: var(--report-space-5);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-md);
+  background: var(--report-surface);
+}
+
+.dashboard-section h2 {
+  margin-top: 0;
+}
+
+.status-line {
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-section code {
+  padding: 0.1rem 0.3rem;
+  border-radius: var(--report-radius-sm);
+  background: var(--report-surface-variant);
+  font-family: var(--report-font-mono);
+  font-size: var(--report-font-size-xs);
+  overflow-wrap: anywhere;
+}
+
 .url-notices {
   display: grid;
   gap: 0.4rem;
