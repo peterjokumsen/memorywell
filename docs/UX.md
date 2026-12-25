@@ -97,6 +97,23 @@ the reason, then approve, edit, hide, or dismiss the item as appropriate.
 Alias changes requested by a contributor should be validated and either
 applied or presented for owner review.
 
+### Talk with Prompter
+
+Prompter is presented as a gentle storytelling companion for the active
+child's chronicle. The conversation uses distinct, sender-labelled bubbles
+with timestamps and helpful starters that fill the composer without sending
+automatically. When the contributor's loaded cadence preference is paused
+(`none`), proactive starters and the scheduled prompt greeting are suppressed,
+while follow-ups remain available.
+
+The multiline composer supports Enter to send and Shift+Enter for a new line,
+stays reachable above the fixed mobile navigation, and preserves the user's
+message and a retry action when a send fails without duplicating the user's
+history. A reply with a confirmed `savedMemoryId` shows saved feedback; an
+unsaved reply offers "Save as memory" using the shared capture save flow,
+confirms only after persistence succeeds, and blocks duplicate saves while
+pending or saved. Saving a reply never pretends a reply was persisted.
+
 ### Revisit the chronicle
 
 The archive is a chronological timeline for each child. It should support
