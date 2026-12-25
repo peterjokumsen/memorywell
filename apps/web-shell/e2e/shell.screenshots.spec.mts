@@ -20,6 +20,15 @@ test.describe('shell screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-shell', 'guest-landing');
   });
 
+  test('guest landing dark', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubGuest(page);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'MemoryWell' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sign in with Microsoft' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-shell', 'guest-landing-dark');
+  });
+
   test('signed-in landing', async ({ page }, testInfo) => {
     await stubSession(page);
     await page.goto('/');
