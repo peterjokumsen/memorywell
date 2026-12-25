@@ -251,7 +251,7 @@ describe('App protected route revalidation', () => {
     expect(fixture.nativeElement.querySelector('[data-probe]')).not.toBeNull();
   });
 
-  it('reloads mounted scoped content when the active chronicle changes', async () => {
+  it('updates chronicle context without remounting the mounted route', async () => {
     await auth.loadSession(
       sessionFetch(
         createSessionResponse({
@@ -289,11 +289,12 @@ describe('App protected route revalidation', () => {
 
     session.selectChronicle('c2');
     fixture.detectChanges();
-    await vi.waitFor(() => expect(pendingDataResolvers).toHaveLength(2));
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(router.url).toBe('/dashboard');
-    expect(fixture.nativeElement.querySelector('[data-probe]')).not.toBeNull();
+    expect(pendingDataResolvers).toHaveLength(1);
+    expect(fixture.nativeElement.querySelector('.chronicle-context')?.textContent).toContain(
+      'Theo',
+    );
   });
 
   it('keeps the locked-recipient path available and redirects it if the role changes', async () => {

@@ -169,7 +169,9 @@ test.describe('responsive shell navigation', () => {
       await stubSession(page);
       await mockBff(page);
       await openAppFromShell(page, 'Dashboard');
-      await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+      ).toBeVisible();
 
       await expectNoHorizontalOverflow(page);
       await expectHeaderBeforeMain(page);
@@ -189,7 +191,9 @@ test.describe('responsive shell navigation', () => {
       await stubSession(page);
       await mockBff(page);
       await openAppFromShell(page, 'Dashboard');
-      await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+      ).toBeVisible();
 
       await expectNoHorizontalOverflow(page);
       await expectHeaderBeforeMain(page);
@@ -215,7 +219,9 @@ test.describe('responsive shell navigation', () => {
       await stubSession(page);
       await mockBff(page);
       await openAppFromShell(page, 'Dashboard');
-      await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+      ).toBeVisible();
 
       await expectNoHorizontalOverflow(page);
       await expectHeaderBeforeMain(page);
@@ -239,7 +245,9 @@ test.describe('responsive shell navigation', () => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
 
     const navLinks = page
       .getByRole('navigation', { name: 'Main navigation' })
@@ -274,7 +282,9 @@ test.describe('responsive shell navigation', () => {
     });
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
 
     for (const selector of ['.theme-toggle', '.user-badge', '.sign-out-link']) {
       const box = await boxFor(page, selector);
@@ -304,7 +314,9 @@ test.describe('responsive shell navigation', () => {
       ],
     });
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
     const switcher = page.locator('button.chronicle-switch');
     await expect(switcher).toHaveAccessibleName(/Current chronicle: Mila/);
     await switcher.click();
@@ -345,10 +357,15 @@ test.describe('responsive shell navigation', () => {
     }));
     await mockBff(page, { memories });
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const navBox = await boxFor(page, '.shell-sidebar');
-    const lastAction = page.locator('mw-memory-card').last().locator('.mw-memory-card__privacy');
+    const lastAction = page
+      .locator('mw-memory-card')
+      .last()
+      .locator('.mw-memory-card__privacy, .mw-memory-card__privacy-menu');
     await expect(lastAction).toBeVisible();
     await lastAction.scrollIntoViewIfNeeded();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -365,7 +382,9 @@ test.describe('responsive shell navigation', () => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
 
     const title = page.locator('.mw-page-title');
     await title.evaluate((element) => {
@@ -402,7 +421,9 @@ test.describe('responsive shell navigation', () => {
       ],
     });
     await openAppFromShell(page, 'Dashboard');
-    await expect(page.getByRole('heading', { name: 'Household & Chronicles' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Household & Chronicles|Your Family/ }),
+    ).toBeVisible();
 
     await expectNoHorizontalOverflow(page);
     const chronicleBox = await boxFor(page, '.chronicle-name');

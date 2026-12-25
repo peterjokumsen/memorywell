@@ -390,7 +390,6 @@ export class App {
       this.session.activeHouseholdId() ?? '',
       membership?.contributorId ?? '',
       membership?.role ?? '',
-      this.session.activeChronicleId() ?? '',
     ].join('|');
   }
 
