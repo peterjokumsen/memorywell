@@ -431,4 +431,90 @@ describe('InviteClaimComponent', () => {
       'Something went wrong on our end. Please try again in a moment.',
     );
   });
+
+  it('maps plain status objects and unknown errors without throwing', async () => {
+    const claim = vi
+      .spyOn(defaultBffClient, 'claimInvite')
+      .mockRejectedValueOnce({ status: 410 })
+      .mockRejectedValueOnce('unexpected failure');
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    expect(comp.statusMessage()).toContain('expired or was revoked');
+    await comp.claim();
+    expect(comp.statusMessage()).toBe(
+      'We could not claim this invite. Please check the code and try again.',
+    );
+    expect(claim).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires authentication before calling the claim endpoint', async () => {
+    await auth.loadSession(sessionFetch(null));
+    const claim = vi.spyOn(defaultBffClient, 'claimInvite');
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    expect(claim).not.toHaveBeenCalled();
+    expect(comp.statusMessage()).toBe('Sign in before claiming an invitation.');
+  });
+
+  it('handles a claim response when no principal is available for confirmation', async () => {
+    vi.spyOn(defaultBffClient, 'claimInvite').mockResolvedValue({
+      id: 'invite-1',
+      householdId: 'h2',
+      role: 'Full Contributor',
+      canonicalRelation: 'Cousin',
+      status: 'claimed',
+    });
+    vi.spyOn(auth, 'isAuthenticated').mockReturnValue(true);
+    auth.signOut();
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    expect(comp.statusMessage()).toContain('could not verify your account');
+  });
+
+  it('wires the pending Retry session button and clears pending on account change', async () => {
+    vi.spyOn(defaultBffClient, 'claimInvite').mockResolvedValue({
+      id: 'invite-1',
+      householdId: 'h2',
+      role: 'Full Contributor',
+      canonicalRelation: 'Cousin',
+      status: 'claimed',
+    });
+    const originalLoad = auth.loadSession.bind(auth);
+    vi.spyOn(auth, 'loadSession').mockImplementation(() => originalLoad(sessionFetch(503)));
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    fixture.detectChanges();
+    const retry = vi.spyOn(comp, 'retrySession').mockResolvedValue();
+    const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+    button.click();
+    expect(retry).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(auth, 'loadSession').mockImplementation(() =>
+      originalLoad(
+        sessionFetch(
+          createSessionResponse({
+            status: 'ready',
+            userId: 'different-account',
+            memberships: [{ householdId: 'h2', contributorId: 'c2', role: 'Full Contributor' }],
+          }),
+        ),
+      ),
+    );
+    await auth.loadSession();
+    fixture.detectChanges();
+    expect(comp.pendingClaim()).toBeNull();
+    expect(comp.statusMessage()).toContain('signed-in account changed');
+  });
 });
