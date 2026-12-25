@@ -82,7 +82,7 @@ describe('InviteClaimComponent', () => {
     comp.displayAlias = 'Nana';
     await comp.claim();
     expect(comp.statusMessage()).toBe(
-      'That change conflicts with existing information. Please refresh and try again.',
+      'This invitation was already claimed or conflicts with an existing alias. Ask the household owner for a new invitation if you still need access.',
     );
     expect(comp.statusMessage()).not.toMatch(/BFF request failed|409|\/api\/invites/);
   });
@@ -294,5 +294,227 @@ describe('InviteClaimComponent', () => {
 
     await comp.claim();
     expect(claim).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [400, 'Some invitation details are missing or look invalid.'],
+    [401, 'Your session expired before the invitation could be claimed.'],
+    [403, 'This account does not have permission to claim this invitation.'],
+    [404, 'We could not find an invitation with that code.'],
+    [410, 'This invitation has expired or was revoked.'],
+    [429, 'Too many claim attempts.'],
+  ])('shows actionable claim copy for HTTP %i', async (status, expected) => {
+    vi.spyOn(defaultBffClient, 'claimInvite').mockRejectedValue(
+      new ApiError(status, friendlyMessageForStatus(status), undefined, {
+        path: '/api/invites/claim',
+        technicalMessage: `BFF request failed (${status}): /api/invites/claim`,
+      }),
+    );
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-SECRET-123';
+    comp.displayAlias = 'Nana';
+
+    await comp.claim();
+
+    expect(comp.statusTone()).toBe('error');
+    expect(comp.statusMessage()).toContain(expected);
+    expect(comp.statusMessage()).not.toContain('FAMILY-SECRET-123');
+    expect(comp.requiresSignIn()).toBe(status === 401);
+  });
+
+  it('explains the claim journey and accessible field guidance', () => {
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    const text = element.textContent as string;
+    expect(element.querySelector('[aria-label="How claiming works"]')).not.toBeNull();
+    expect(text).toContain('Enter your invitation code');
+    expect(text).toContain('Ask the household owner for your one-time code');
+    expect(text).toContain('This is how your name appears on memories');
+    expect(
+      element.querySelector('label[for]') ?? element.querySelector('mat-label'),
+    ).not.toBeNull();
+  });
+
+  it('renders the checking-session loading state', async () => {
+    let resolveLoad: (response: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      resolveLoad = resolve;
+    });
+    const loading = auth.loadSession(() => pending);
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Checking your session');
+    resolveLoad(
+      new Response(
+        JSON.stringify(createSessionResponse({ status: 'unassigned', userId: 'invitee-1' })),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await loading;
+  });
+
+  it('offers sign-in recovery after a 401 claim response', async () => {
+    vi.spyOn(defaultBffClient, 'claimInvite').mockRejectedValue(
+      new ApiError(401, friendlyMessageForStatus(401), undefined, {
+        path: '/api/invites/claim',
+        technicalMessage: 'BFF request failed (401): /api/invites/claim',
+      }),
+    );
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    fixture.detectChanges();
+    const link = fixture.nativeElement.querySelector(
+      '.invite-recovery a',
+    ) as HTMLAnchorElement | null;
+    expect(link?.textContent).toContain('Sign in again');
+    expect(link?.getAttribute('href')).toContain('/.auth/login/aad');
+  });
+
+  it('shows a sign-in action when a pending claim session is signed out', async () => {
+    vi.spyOn(defaultBffClient, 'claimInvite').mockResolvedValue({
+      id: 'invite-1',
+      householdId: 'h2',
+      role: 'Full Contributor',
+      canonicalRelation: 'Cousin',
+      status: 'claimed',
+    });
+    const originalLoad = auth.loadSession.bind(auth);
+    vi.spyOn(auth, 'loadSession').mockImplementation(() => originalLoad(sessionFetch(503)));
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    auth.signOut();
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Confirm household access');
+    expect(fixture.nativeElement.querySelector('a[href^="/.auth/login/aad"]')).not.toBeNull();
+  });
+
+  it('reports a claimed invite without a household id without replaying the invite', async () => {
+    const claim = vi.spyOn(defaultBffClient, 'claimInvite').mockResolvedValue({
+      id: 'invite-1',
+      householdId: '',
+      role: 'Full Contributor',
+      canonicalRelation: 'Cousin',
+      status: 'claimed',
+    });
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    expect(comp.statusMessage()).toContain('no household was returned');
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(comp.pendingClaim()).toBeNull();
+  });
+
+  it('uses a friendly fallback for an unexpected claim status', async () => {
+    vi.spyOn(defaultBffClient, 'claimInvite').mockRejectedValue(
+      new ApiError(503, friendlyMessageForStatus(503), undefined, {
+        path: '/api/invites/claim',
+        technicalMessage: 'BFF request failed (503): /api/invites/claim',
+      }),
+    );
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    expect(comp.statusMessage()).toBe(
+      'Something went wrong on our end. Please try again in a moment.',
+    );
+  });
+
+  it('maps plain status objects and unknown errors without throwing', async () => {
+    const claim = vi
+      .spyOn(defaultBffClient, 'claimInvite')
+      .mockRejectedValueOnce({ status: 410 })
+      .mockRejectedValueOnce('unexpected failure');
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    expect(comp.statusMessage()).toContain('expired or was revoked');
+    await comp.claim();
+    expect(comp.statusMessage()).toBe(
+      'We could not claim this invite. Please check the code and try again.',
+    );
+    expect(claim).toHaveBeenCalledTimes(2);
+  });
+
+  it('requires authentication before calling the claim endpoint', async () => {
+    await auth.loadSession(sessionFetch(null));
+    const claim = vi.spyOn(defaultBffClient, 'claimInvite');
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    expect(claim).not.toHaveBeenCalled();
+    expect(comp.statusMessage()).toBe('Sign in before claiming an invitation.');
+  });
+
+  it('handles a claim response when no principal is available for confirmation', async () => {
+    vi.spyOn(defaultBffClient, 'claimInvite').mockResolvedValue({
+      id: 'invite-1',
+      householdId: 'h2',
+      role: 'Full Contributor',
+      canonicalRelation: 'Cousin',
+      status: 'claimed',
+    });
+    vi.spyOn(auth, 'isAuthenticated').mockReturnValue(true);
+    auth.signOut();
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    expect(comp.statusMessage()).toContain('could not verify your account');
+  });
+
+  it('wires the pending Retry session button and clears pending on account change', async () => {
+    vi.spyOn(defaultBffClient, 'claimInvite').mockResolvedValue({
+      id: 'invite-1',
+      householdId: 'h2',
+      role: 'Full Contributor',
+      canonicalRelation: 'Cousin',
+      status: 'claimed',
+    });
+    const originalLoad = auth.loadSession.bind(auth);
+    vi.spyOn(auth, 'loadSession').mockImplementation(() => originalLoad(sessionFetch(503)));
+    const fixture = TestBed.createComponent(InviteClaimComponent);
+    const comp = fixture.componentInstance;
+    comp.code = 'FAMILY-123';
+    comp.displayAlias = 'Nana';
+    await comp.claim();
+    fixture.detectChanges();
+    const retry = vi.spyOn(comp, 'retrySession').mockResolvedValue();
+    const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+    button.click();
+    expect(retry).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(auth, 'loadSession').mockImplementation(() =>
+      originalLoad(
+        sessionFetch(
+          createSessionResponse({
+            status: 'ready',
+            userId: 'different-account',
+            memberships: [{ householdId: 'h2', contributorId: 'c2', role: 'Full Contributor' }],
+          }),
+        ),
+      ),
+    );
+    await auth.loadSession();
+    fixture.detectChanges();
+    expect(comp.pendingClaim()).toBeNull();
+    expect(comp.statusMessage()).toContain('signed-in account changed');
   });
 });

@@ -55,6 +55,36 @@ test.describe('invite claim screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-admin-invite-claim', 'claimed');
   });
 
+  test('pending confirmation', async ({ page }, testInfo) => {
+    await mockBff(page);
+    await stubSession(page, UNASSIGNED_PRINCIPAL);
+    let claimedPending = false;
+    await page.route('**/api/invites/claim', (route) => {
+      claimedPending = true;
+      return route.fulfill({
+        json: {
+          id: 'invite-pending',
+          householdId: 'household-1',
+          contributorId: 'contributor-1',
+          role: 'Full Contributor',
+          canonicalRelation: 'Cousin',
+          status: 'claimed',
+        },
+      });
+    });
+    await page.route('**/api/session', (route) =>
+      claimedPending
+        ? route.fulfill({ status: 503, json: { detail: 'Unavailable' } })
+        : route.fulfill({ status: 200, json: sessionBody(UNASSIGNED_PRINCIPAL) }),
+    );
+    await page.goto('/invite');
+    await page.locator('input[name="code"]').fill('FAMILY-123');
+    await page.locator('input[name="displayAlias"]').fill('Nana');
+    await page.getByRole('button', { name: 'Join Circle of Care' }).click();
+    await expect(page.getByRole('heading', { name: 'Confirm household access' })).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-admin-invite-claim', 'pending-confirmation');
+  });
+
   test('validation', async ({ page }, testInfo) => {
     await stubSession(page, UNASSIGNED_PRINCIPAL);
     await mockBff(page);

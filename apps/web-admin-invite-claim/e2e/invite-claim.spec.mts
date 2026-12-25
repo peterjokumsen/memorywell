@@ -45,6 +45,8 @@ test.describe('invite claim', () => {
     await page.goto('/invite');
 
     await expect(page.getByRole('heading', { name: 'Claim Your Family Invite' })).toBeVisible();
+    await expect(page.locator('[aria-label="How claiming works"]')).toBeVisible();
+    await expect(page.getByText('Ask the household owner for your one-time code')).toBeVisible();
     await page.locator('input[name="code"]').fill('FAMILY-123');
     await page.locator('input[name="displayAlias"]').fill('Nana');
     await page.getByRole('button', { name: 'Join Circle of Care' }).click();
@@ -118,9 +120,38 @@ test.describe('invite claim', () => {
 
     const banner = page.locator('.mw-banner--error');
     await expect(banner).toContainText(
-      'That change conflicts with existing information. Please refresh and try again.',
+      'This invitation was already claimed or conflicts with an existing alias.',
     );
     await expectNoTechnicalErrorDetails(banner);
+  });
+
+  test('shows actionable expired and rate-limited claim feedback without leaking the code', async ({
+    page,
+  }) => {
+    await stubSession(page, UNASSIGNED_PRINCIPAL);
+    await mockBff(page);
+    let status = 410;
+    await page.route('**/api/invites/claim', (route) =>
+      route.fulfill({ status, json: { error: 'Invite unavailable' } }),
+    );
+    await page.goto('/invite');
+    await page.locator('input[name="code"]').fill('FAMILY-SECRET-123');
+    await page.locator('input[name="displayAlias"]').fill('Nana');
+    await page.getByRole('button', { name: 'Join Circle of Care' }).click();
+    await expect(page.locator('.mw-banner--error')).toContainText(
+      'This invitation has expired or was revoked. Ask the household owner for a new invitation.',
+    );
+    await expect(page.locator('body')).not.toContainText('FAMILY-SECRET-123');
+
+    status = 429;
+    await page.getByRole('button', { name: 'Join Circle of Care' }).click();
+    await expect(page.locator('.mw-banner--error')).toContainText(
+      'Too many claim attempts. Wait a minute, then try again.',
+    );
+    const stored = await page.evaluate(() =>
+      JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }),
+    );
+    expect(stored).not.toContain('FAMILY-SECRET-123');
   });
 
   test('pending invite confirmation survives session failure and retries only session until exact membership matches', async ({
