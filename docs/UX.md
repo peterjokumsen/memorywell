@@ -65,7 +65,24 @@ contributor. The contributor chooses the display alias used for their
 chronicle-specific contributions. The Prompter's responses are text; memories
 may be submitted as text, photos, or voice notes.
 
-### Receive prompts
+### Capture a memory
+
+Capture opens on a single-column writing surface: the active child's
+chronicle and the contributor's current alias are shown as context chips,
+the memory text is the primary field, and an optional starting idea can fill
+an empty editor. Tags and the privacy toggle (private hides from Observers and
+other contributors, while Owners can still see it for care) live in optional
+details. Display alias and prompt cadence live in accessible contributor
+preferences; cadence stays per-contributor/per-chronicle and is not altered by
+saving a memory.
+
+Validation is field-specific, double submits are blocked while saving, failures
+keep the text and alias for retry, and a confirmed save clears only the memory
+field's dirty/touched state while preserving the alias, preferences and
+context. Unfinished drafts are stored only in tab-scoped `sessionStorage`
+keyed by authenticated identity, household and chronicle, restored when you
+return, and cleared after a confirmed save, sign-out, revocation or session
+loss.
 
 Prompts help contributors who are unsure what to write. Cadence is selected per
 chronicle and contributor: none, special occasions, monthly, or weekly. A
