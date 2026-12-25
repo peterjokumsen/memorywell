@@ -36,10 +36,24 @@ describe('LandingPageComponent', () => {
     return fixture.nativeElement as HTMLElement;
   }
 
-  it('shows sign in options to guests', () => {
-    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Sign in with Microsoft');
-    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain(
-      'Continue as Dev Owner',
+  it('shows a warm keepsake hero, how-it-works and privacy explanation to guests', () => {
+    const element = fixture.nativeElement as HTMLElement;
+    const text = element.textContent as string;
+    expect(text).toContain('MemoryWell');
+    expect(text).toContain('A family keepsake for every chapter');
+    expect(text).toContain('How it works');
+    expect(text).toContain('Private by design, shared with care');
+    expect(text).toContain('Your family circle only');
+    expect(text).toContain('Recipient access remains locked');
+    expect(text).toContain('Sign in with Microsoft');
+    expect(text).not.toContain('Continue as Dev Owner');
+    expect(element.querySelector('a[href="/invite"]')?.textContent).toContain(
+      'Have an invitation? Claim it',
+    );
+    expect(element.querySelectorAll('a[href^="/.auth/login/aad"]')).toHaveLength(1);
+    expect(element.querySelector('.hero-art')?.getAttribute('role')).toBe('img');
+    expect(element.querySelector('.hero-art')?.getAttribute('aria-label')).toContain(
+      'family scrapbook',
     );
   });
 

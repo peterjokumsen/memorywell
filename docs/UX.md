@@ -12,6 +12,15 @@ text, photos, and voice notes for a child to revisit later. The experience
 should make contributing feel simple and personal, including for relatives who
 are not frequent app users.
 
+### Public landing
+
+Signed-out visitors see a warm, responsive family-keepsake hero with an original
+inline scrapbook illustration, a concise how-it-works explanation and an
+accurate privacy/role summary. Sign in with Microsoft is the single primary
+action and an obvious invitation path opens the invite-claim journey. No real
+family data appears publicly, and the landing adapts to narrow screens, tablet,
+desktop and light/dark themes.
+
 ## Roles
 
 - **Owner:** Creates and curates a household's chronicles, manages invitations,

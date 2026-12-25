@@ -13,13 +13,14 @@ esbuild application builder and runtime `federation.manifest.json`.
   overflow menu and safe-area padding), explicit chronicle context with an
   authorized chronicle switcher/no-selection state, compact grouped
   theme/account/sign-out controls, owner-only pending-review badge backed by an
-  authorized household flag request, `LandingPage`, Easy Auth session bootstrap,
-  runtime manifest loader, lazy remote routing, a locked Recipient view, and
-  human-readable remote error fallbacks with reload/home navigation. Navigation
-  and route guards enforce Owner, Full Contributor, Observer, and locked
-  Recipient permissions; direct-route authorization is applied in
-  `@memorywell/web-lib-auth` and chronicle/context switches remount scoped
-  content.
+  authorized household flag request, a responsive family-keepsake `LandingPage`
+  with original synthetic illustration, how-it-works and privacy guidance, Easy
+  Auth session bootstrap, runtime manifest loader, lazy remote routing, a locked
+  Recipient view, and human-readable remote error fallbacks with reload/home
+  navigation. Navigation and route guards enforce Owner, Full Contributor,
+  Observer, and locked Recipient permissions; direct-route authorization is
+  applied in `@memorywell/web-lib-auth` and household/role context switches
+  remount scoped content.
 - **`apps/web-dashboard`** _(Remote, port 4201)_ — Family chronicle hub with a
   responsive chronicle-first grid, recent household moments (content-first with
   readable dates), primary Capture Memory action for contributors, role-gated

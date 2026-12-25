@@ -129,7 +129,7 @@ test.describe('responsive shell navigation', () => {
 
     await more.click();
     await expect(panel).toBeVisible();
-    await page.locator('main').click({ position: { x: 8, y: 8 } });
+    await page.locator('main').click({ position: { x: 8, y: 120 } });
     await expect(panel).toHaveCount(0);
   });
 
