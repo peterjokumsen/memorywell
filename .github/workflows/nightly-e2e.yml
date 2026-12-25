@@ -22,6 +22,16 @@ on:
         required: false
         type: string
         default: ''
+      e2e-execution-mode:
+        description: 'E2E execution mode (serial default/rollback; parallel uses validated per-project jobs)'
+        required: false
+        type: string
+        default: ''
+      skip-report-publication:
+        description: 'Benchmark/pilot only: skip Pages screenshot report publication'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: nightly-e2e
@@ -51,6 +61,8 @@ jobs:
     outputs:
       eligible: ${{ steps.gate.outputs.eligible }}
       reason: ${{ steps.gate.outputs.reason }}
+      e2e_execution_mode: ${{ steps.e2e-config.outputs.e2e_execution_mode }}
+      e2e_max_parallel: ${{ steps.e2e-config.outputs.e2e_max_parallel }}
     env:
       NX_NO_CLOUD: 'true'
       NX_CLOUD_ENABLED: 'false'
@@ -66,6 +78,18 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
+
+      - name: Validate E2E execution configuration
+        id: e2e-config
+        env:
+          E2E_MODE: ${{ inputs['e2e-execution-mode'] || vars.E2E_EXECUTION_MODE || 'serial' }}
+          E2E_MAX_PARALLEL: ${{ vars.E2E_MAX_PARALLEL || '3' }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci e2e-config \
+            --mode "$E2E_MODE" \
+            --max-parallel "$E2E_MAX_PARALLEL" \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: Resolve nightly E2E eligibility
         id: gate
@@ -88,7 +112,7 @@ jobs:
     name: Web E2E and screenshots
     runs-on: ubuntu-24.04
     needs: gate
-    if: ${{ needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' }}
+    if: ${{ needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' && needs.gate.outputs.e2e_execution_mode == 'serial' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -259,7 +283,7 @@ jobs:
     name: E2E (BFF, full)
     runs-on: ubuntu-24.04
     needs: gate
-    if: ${{ needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' }}
+    if: ${{ needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' && needs.gate.outputs.e2e_execution_mode == 'serial' }}
     timeout-minutes: 25
     permissions:
       contents: read
@@ -358,12 +382,183 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  e2e-plan:
+    name: Resolve full E2E project inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: gate
+    if: >-
+      ${{ needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' &&
+      needs.gate.outputs.e2e_execution_mode == 'parallel' }}
+    permissions:
+      contents: read
+    outputs:
+      has_web_e2e: ${{ steps.plan.outputs.has_web_e2e }}
+      web_e2e_status: ${{ steps.plan.outputs.web_e2e_status }}
+      web_e2e_reason: ${{ steps.plan.outputs.web_e2e_reason }}
+      web_e2e_project_count: ${{ steps.plan.outputs.web_e2e_project_count }}
+      web_e2e_matrix: ${{ steps.plan.outputs.web_e2e_matrix }}
+      web_e2e_manifest: ${{ steps.plan.outputs.web_e2e_manifest }}
+      has_bff_e2e: ${{ steps.plan.outputs.has_bff_e2e }}
+      bff_e2e_status: ${{ steps.plan.outputs.bff_e2e_status }}
+      bff_e2e_reason: ${{ steps.plan.outputs.bff_e2e_reason }}
+      bff_e2e_project_count: ${{ steps.plan.outputs.bff_e2e_project_count }}
+      bff_e2e_matrix: ${{ steps.plan.outputs.bff_e2e_matrix }}
+      bff_e2e_manifest: ${{ steps.plan.outputs.bff_e2e_manifest }}
+    env:
+      NX_NO_CLOUD: 'true'
+      NX_CLOUD_ENABLED: 'false'
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up native E2E planning toolchain
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          node: 'true'
+          install-node-deps: 'true'
+          dotnet: 'true'
+          go: 'true'
+          python: 'true'
+
+      - name: Plan full E2E project inventory
+        id: plan
+        env:
+          HEAD_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          ./tools/shims/ci e2e-plan \
+            --head "$HEAD_SHA" \
+            --suite all \
+            --reason nightly-full-inventory \
+            --caller nightly \
+            --capture-screenshots true \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --output ci-reports/nightly-e2e-plan.json \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Upload nightly E2E project plan
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: nightly-e2e-plan
+          if-no-files-found: error
+          path: ci-reports/nightly-e2e-plan.json
+
+  web-screenshots-parallel:
+    name: Web E2E and screenshots (parallel)
+    needs: [gate, e2e-plan]
+    if: >-
+      ${{ needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' &&
+      needs.gate.outputs.e2e_execution_mode == 'parallel' &&
+      needs.e2e-plan.result == 'success' && needs.e2e-plan.outputs.has_web_e2e != 'false' }}
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    uses: ./.github/workflows/e2e.yml
+    with:
+      suite: web
+      platform: angular
+      matrix: ${{ needs.e2e-plan.outputs.web_e2e_matrix }}
+      manifest: ${{ needs.e2e-plan.outputs.web_e2e_manifest }}
+      execution-mode: ${{ needs.gate.outputs.e2e_execution_mode }}
+      max-parallel: ${{ needs.gate.outputs.e2e_max_parallel }}
+      candidate-sha: ${{ github.sha }}
+      base-sha: ''
+      scope-mode: full
+      scope-base: ''
+      scope-head: ${{ github.sha }}
+      scope-reason: nightly-full-inventory
+      scope-incremental-base: ''
+      scope-cumulative-base: ''
+      incremental-mode: full
+      incremental-base: ''
+      incremental-reason: nightly-full-inventory
+      incremental-status: full
+      cumulative-mode: full
+      cumulative-base: ''
+      cumulative-reason: nightly-full-inventory
+      cumulative-status: full
+      capture-screenshots: true
+      structured-report: false
+      visual-comparison: true
+      visual-scope: full
+      write-visual-summary: true
+      write-test-summary: true
+      fresh-validation: false
+      nx-parallel: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '4' }}
+      nx-cloud-enabled: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'true' || 'false' }}
+      nx-no-cloud: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'false' || 'true' }}
+      distribute-workers: false
+      worker-template: pilot
+    secrets:
+      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+      NX_CLOUD_READ_TOKEN: ${{ secrets.NX_CLOUD_READ_TOKEN }}
+
+  bff-e2e-parallel:
+    name: E2E (BFF, full, parallel)
+    needs: [gate, e2e-plan]
+    if: >-
+      ${{ needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' &&
+      needs.gate.outputs.e2e_execution_mode == 'parallel' &&
+      needs.e2e-plan.result == 'success' && needs.e2e-plan.outputs.has_bff_e2e != 'false' }}
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    uses: ./.github/workflows/e2e.yml
+    with:
+      suite: bff
+      platform: dotnet
+      matrix: ${{ needs.e2e-plan.outputs.bff_e2e_matrix }}
+      manifest: ${{ needs.e2e-plan.outputs.bff_e2e_manifest }}
+      execution-mode: ${{ needs.gate.outputs.e2e_execution_mode }}
+      max-parallel: ${{ needs.gate.outputs.e2e_max_parallel }}
+      candidate-sha: ${{ github.sha }}
+      base-sha: ''
+      scope-mode: full
+      scope-base: ''
+      scope-head: ${{ github.sha }}
+      scope-reason: nightly-full-inventory
+      scope-incremental-base: ''
+      scope-cumulative-base: ''
+      incremental-mode: full
+      incremental-base: ''
+      incremental-reason: nightly-full-inventory
+      incremental-status: full
+      cumulative-mode: full
+      cumulative-base: ''
+      cumulative-reason: nightly-full-inventory
+      cumulative-status: full
+      capture-screenshots: false
+      structured-report: false
+      visual-comparison: false
+      visual-scope: full
+      write-visual-summary: false
+      write-test-summary: true
+      fresh-validation: false
+      nx-parallel: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '4' }}
+      nx-cloud-enabled: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'true' || 'false' }}
+      nx-no-cloud: ${{ (inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && vars.NX_NO_CLOUD != 'true' && 'false' || 'true' }}
+      distribute-workers: false
+      worker-template: pilot
+    secrets:
+      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
+      NX_CLOUD_READ_TOKEN: ${{ secrets.NX_CLOUD_READ_TOKEN }}
+
   screenshot-report:
     name: Publish screenshot report
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    needs: [gate, web-screenshots]
-    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.eligible == 'true' }}
+    needs: [gate, e2e-plan, web-screenshots, web-screenshots-parallel]
+    if: >-
+      ${{ !cancelled() && needs.gate.result == 'success' &&
+      needs.gate.outputs.eligible == 'true' &&
+      inputs['skip-report-publication'] != true }}
     continue-on-error: true
     permissions:
       contents: read

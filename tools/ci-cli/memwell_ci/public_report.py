@@ -581,10 +581,23 @@ def _project_nx(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _project_test(item: Any) -> dict[str, Any] | None:
+def _project_test_project(item: Any) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
     return {
+        "project": _nonempty(item.get("project"), 100),
+        "status": _nonempty(item.get("status"), 50),
+        "total": _count_or_none(item.get("total")),
+        "passed": _count_or_none(item.get("passed")),
+        "failed": _count_or_none(item.get("failed")),
+        "skipped": _count_or_none(item.get("skipped")),
+    }
+
+
+def _project_test(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict):
+        return None
+    result = {
         "id": _nonempty(item.get("id"), 100),
         "label": _nonempty(item.get("label"), 200),
         "platform": _nonempty(item.get("platform"), 100),
@@ -596,6 +609,11 @@ def _project_test(item: Any) -> dict[str, Any] | None:
         "skipped": _count_or_none(item.get("skipped")),
         "reason": _nullable_text(item.get("reason"), 500),
     }
+    if isinstance(item.get("projects"), list):
+        result["projects"] = _bounded_items(
+            item.get("projects"), 50, _project_test_project
+        )
+    return result
 
 
 def _coverage_totals(raw: Any) -> dict[str, Any] | None:

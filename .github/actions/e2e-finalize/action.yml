@@ -1,0 +1,321 @@
+name: Finalize E2E evidence
+description: >-
+  Publish canonical E2E test/Playwright/screenshot artifacts, visual diff and
+  provenance, structured producer reports and optional job summaries from the
+  execution or fan-in workspace. Preserves existing artifact names and never
+  invents passing results.
+
+inputs:
+  suite:
+    description: E2E suite identity (web or bff)
+    required: true
+  candidate-sha:
+    description: Exact candidate commit SHA
+    required: true
+  capture-outcome:
+    description: Effective capture/execution outcome (success, failure, cancelled)
+    required: true
+  capture-screenshots:
+    description: Whether web screenshots were captured ('true' or 'false')
+    required: false
+    default: 'false'
+  visual-comparison:
+    description: Whether web baseline comparison/provenance applies
+    required: false
+    default: 'false'
+  visual-scope:
+    description: Visual capture scope (affected or full)
+    required: false
+    default: affected
+  structured-report:
+    description: Collect/upload the canonical ci-report-<suite>-e2e artifact
+    required: false
+    default: 'false'
+  write-test-summary:
+    description: Append the nightly E2E test summary to the job summary
+    required: false
+    default: 'false'
+  write-visual-summary:
+    description: Append the nightly visual diff summary to the job summary
+    required: false
+    default: 'false'
+  scope-head:
+    description: Resolved candidate head SHA for structured reports
+    required: false
+    default: ''
+  incremental-mode:
+    description: Structured report incremental scope mode
+    required: false
+    default: affected
+  incremental-base:
+    description: Structured report incremental base SHA
+    required: false
+    default: ''
+  incremental-reason:
+    description: Structured report incremental scope reason
+    required: false
+    default: ''
+  incremental-status:
+    description: Structured report incremental scope status
+    required: false
+    default: ''
+  cumulative-mode:
+    description: Structured report cumulative scope mode
+    required: false
+    default: affected
+  cumulative-base:
+    description: Structured report cumulative base SHA
+    required: false
+    default: ''
+  cumulative-reason:
+    description: Structured report cumulative scope reason
+    required: false
+    default: ''
+  cumulative-status:
+    description: Structured report cumulative scope status
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Upload Playwright report artifacts
+      id: upload-playwright-report
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: playwright-report-${{ inputs.suite }}
+        if-no-files-found: ignore
+        path: |
+          dist/.playwright/apps/*/playwright-report
+          dist/.playwright/apps/*/junit.xml
+          dist/.playwright/apps/*/blob-report
+          dist/.playwright/backends/*/playwright-report
+          dist/.playwright/backends/*/junit.xml
+          dist/.playwright/backends/*/blob-report
+
+    - name: Upload Playwright test output artifacts
+      id: upload-playwright-output
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: playwright-test-output-${{ inputs.suite }}
+        if-no-files-found: ignore
+        path: |
+          dist/.playwright/apps/*/test-output
+          dist/.playwright/backends/*/test-output
+
+    - name: Upload web screenshot artifacts
+      id: upload-web-screenshots
+      if: ${{ !cancelled() && inputs.suite == 'web' && inputs.capture-screenshots == 'true' }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: web-screenshots
+        if-no-files-found: ignore
+        path: dist/.playwright/screenshots
+
+    - name: Publish E2E test results
+      id: e2e-results
+      if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
+      with:
+        name: ${{ inputs.suite == 'web' && 'Web E2E tests' || 'BFF E2E tests' }}
+        path: ${{ inputs.suite == 'web' && 'dist/.playwright/apps/*/junit.xml' || 'dist/.playwright/backends/*/junit.xml' }}
+        reporter: java-junit
+        fail-on-error: 'true'
+        fail-on-empty: 'false'
+        only-summary: 'true'
+        list-files: 'failed'
+        max-annotations: '10'
+        use-actions-summary: 'false'
+
+    - name: Download screenshot baseline
+      id: screenshot-baseline
+      if: ${{ !cancelled() && inputs.suite == 'web' && inputs.visual-comparison == 'true' }}
+      uses: ./.github/actions/download-screenshot-baseline
+
+    - name: Compare web screenshots with baseline
+      id: visual-diff-compare
+      if: ${{ !cancelled() && inputs.suite == 'web' && inputs.visual-comparison == 'true' }}
+      env:
+        BASELINE_LABEL: ${{ steps.screenshot-baseline.outputs.source }}
+      run: |
+        set -euo pipefail
+        ./tools/shims/memwell visual-diff compare \
+          --current dist/.playwright/screenshots \
+          --baseline dist/.playwright/baseline-screenshots \
+          --output dist/.playwright/visual-diff \
+          --results dist/.playwright/visual-diff/results.json \
+          --baseline-label "$BASELINE_LABEL"
+
+    - name: Write screenshot report provenance
+      id: visual-provenance
+      if: ${{ !cancelled() && inputs.suite == 'web' && inputs.visual-comparison == 'true' }}
+      uses: ./.github/actions/write-screenshot-provenance
+      with:
+        capture-outcome: ${{ inputs.capture-outcome }}
+        baseline-status: ${{ steps.screenshot-baseline.outputs.status }}
+        baseline-label: ${{ steps.screenshot-baseline.outputs.source }}
+        baseline-metadata: ${{ steps.screenshot-baseline.outputs.metadata }}
+        comparison-outcome: ${{ steps.visual-diff-compare.outcome }}
+        scope: ${{ inputs.visual-scope }}
+        commit: ${{ inputs.candidate-sha }}
+        branch: ${{ github.event.pull_request.head.ref || github.ref_name }}
+        pull-request: ${{ github.event.pull_request.number || '' }}
+
+    - name: Upload web visual diff artifacts
+      id: upload-visual-diff
+      if: ${{ !cancelled() && inputs.suite == 'web' && inputs.visual-comparison == 'true' }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: web-screenshot-diff
+        if-no-files-found: ignore
+        path: dist/.playwright/visual-diff
+
+    - name: Collect structured web E2E report
+      if: ${{ !cancelled() && inputs.suite == 'web' && inputs.structured-report == 'true' }}
+      env:
+        RUN_REPOSITORY: ${{ github.repository }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        RUN_EVENT: ${{ github.event_name }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        CANDIDATE_SHA: ${{ inputs.candidate-sha }}
+        CANDIDATE_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+        HEAD: ${{ inputs.scope-head }}
+        INCREMENTAL_MODE: ${{ inputs.incremental-mode }}
+        INCREMENTAL_BASE: ${{ inputs.incremental-base }}
+        INCREMENTAL_REASON: ${{ inputs.incremental-reason }}
+        INCREMENTAL_STATUS: ${{ inputs.incremental-status }}
+        CUMULATIVE_MODE: ${{ inputs.cumulative-mode }}
+        CUMULATIVE_BASE: ${{ inputs.cumulative-base }}
+        CUMULATIVE_REASON: ${{ inputs.cumulative-reason }}
+        CUMULATIVE_STATUS: ${{ inputs.cumulative-status }}
+        CAPTURE_OUTCOME: ${{ inputs.capture-outcome }}
+        BASELINE_OUTCOME: ${{ steps.screenshot-baseline.outcome }}
+        BASELINE_STATUS: ${{ steps.screenshot-baseline.outputs.status }}
+        BASELINE_REASON: ${{ steps.screenshot-baseline.outputs.reason }}
+        BASELINE_LABEL: ${{ steps.screenshot-baseline.outputs.source }}
+        BASELINE_RUN_ID: ${{ steps.screenshot-baseline.outputs['run-id'] }}
+        BASELINE_RUN_URL: ${{ steps.screenshot-baseline.outputs['run-url'] }}
+        BASELINE_COMMIT: ${{ steps.screenshot-baseline.outputs.commit }}
+        BASELINE_BRANCH: ${{ steps.screenshot-baseline.outputs.branch }}
+        BASELINE_CAPTURED_AT: ${{ steps.screenshot-baseline.outputs['captured-at'] }}
+        COMPARISON_OUTCOME: ${{ steps.visual-diff-compare.outcome }}
+        PROVENANCE_OUTCOME: ${{ steps.visual-provenance.outcome }}
+        VISUAL_ARTIFACT_OUTCOME: ${{ steps.upload-visual-diff.outcome }}
+        TEST_PUBLISH_OUTCOME: ${{ steps.e2e-results.outcome }}
+        TEST_REPORT_URL: ${{ steps.e2e-results.outputs.url_html }}
+        VISUAL_ARTIFACT_URL: ${{ steps.upload-visual-diff.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-visual-diff.outputs.artifact-id) || '' }}
+        SCREENSHOTS_ARTIFACT_URL: ${{ steps.upload-web-screenshots.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-web-screenshots.outputs.artifact-id) || '' }}
+        PLAYWRIGHT_REPORT_URL: ${{ steps.upload-playwright-report.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-playwright-report.outputs.artifact-id) || '' }}
+        GALLERY_URL: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && format('https://{0}.github.io/{1}/pr/{2}/', github.repository_owner, github.event.repository.name, github.event.pull_request.number) || '' }}
+        VISUAL_APPLICABLE: ${{ inputs.visual-comparison }}
+        VISUAL_SCOPE: ${{ inputs.visual-scope }}
+        JOB_STATUS: ${{ job.status }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$CI_REPORT_DIR"
+        ./tools/shims/ci report collect web-e2e \
+          --report-dir "$CI_REPORT_DIR" \
+          --output "$CI_REPORT_DIR/web-e2e.json"
+
+    - name: Collect structured BFF E2E report
+      if: ${{ !cancelled() && inputs.suite == 'bff' && inputs.structured-report == 'true' }}
+      env:
+        RUN_REPOSITORY: ${{ github.repository }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        RUN_EVENT: ${{ github.event_name }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        CANDIDATE_SHA: ${{ inputs.candidate-sha }}
+        CANDIDATE_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+        HEAD: ${{ inputs.scope-head }}
+        INCREMENTAL_MODE: ${{ inputs.incremental-mode }}
+        INCREMENTAL_BASE: ${{ inputs.incremental-base }}
+        INCREMENTAL_REASON: ${{ inputs.incremental-reason }}
+        INCREMENTAL_STATUS: ${{ inputs.incremental-status }}
+        CUMULATIVE_MODE: ${{ inputs.cumulative-mode }}
+        CUMULATIVE_BASE: ${{ inputs.cumulative-base }}
+        CUMULATIVE_REASON: ${{ inputs.cumulative-reason }}
+        CUMULATIVE_STATUS: ${{ inputs.cumulative-status }}
+        E2E_OUTCOME: ${{ inputs.capture-outcome }}
+        TEST_PUBLISH_OUTCOME: ${{ steps.e2e-results.outcome }}
+        TEST_REPORT_URL: ${{ steps.e2e-results.outputs.url_html }}
+        PLAYWRIGHT_REPORT_URL: ${{ steps.upload-playwright-report.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-playwright-report.outputs.artifact-id) || '' }}
+        PLAYWRIGHT_OUTPUT_URL: ${{ steps.upload-playwright-output.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-playwright-output.outputs.artifact-id) || '' }}
+        JOB_STATUS: ${{ job.status }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$CI_REPORT_DIR"
+        ./tools/shims/ci report collect bff-e2e \
+          --report-dir "$CI_REPORT_DIR" \
+          --output "$CI_REPORT_DIR/bff-e2e.json"
+
+    - name: Upload structured web E2E report
+      if: ${{ !cancelled() && inputs.suite == 'web' && inputs.structured-report == 'true' }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: ci-report-web-e2e
+        if-no-files-found: error
+        path: ci-reports/web-e2e.json
+
+    - name: Upload structured BFF E2E report
+      if: ${{ !cancelled() && inputs.suite == 'bff' && inputs.structured-report == 'true' }}
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: ci-report-bff-e2e
+        if-no-files-found: error
+        path: ci-reports/bff-e2e.json
+
+    - name: Summarize E2E results
+      if: ${{ !cancelled() && inputs.write-test-summary == 'true' }}
+      env:
+        SUITE: ${{ inputs.suite }}
+        E2E_OUTCOME: ${{ steps.e2e-results.outcome }}
+        E2E_CONCLUSION: ${{ steps.e2e-results.outputs.conclusion }}
+        E2E_PASSED: ${{ steps.e2e-results.outputs.passed }}
+        E2E_FAILED: ${{ steps.e2e-results.outputs.failed }}
+        E2E_SKIPPED: ${{ steps.e2e-results.outputs.skipped }}
+        E2E_URL: ${{ steps.e2e-results.outputs.url_html }}
+      run: |
+        set -euo pipefail
+        label="Web E2E tests"
+        if [[ "$SUITE" == "bff" ]]; then
+          label="BFF E2E tests"
+        fi
+        {
+          echo "### ${label}"
+          if [[ -n "${E2E_CONCLUSION:-}" ]]; then
+            echo "- Result: **${E2E_CONCLUSION}**"
+            echo "- Passed: ${E2E_PASSED:-0}"
+            echo "- Failed: ${E2E_FAILED:-0}"
+            echo "- Skipped: ${E2E_SKIPPED:-0}"
+            if [[ -n "${E2E_URL:-}" ]]; then
+              echo "- [Test report](${E2E_URL})"
+            fi
+          else
+            echo "- Result: no published test results (${E2E_OUTCOME:-unavailable})"
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Summarize web visual changes
+      if: ${{ !cancelled() && inputs.suite == 'web' && inputs.write-visual-summary == 'true' && inputs.visual-comparison == 'true' }}
+      env:
+        REPORT_URL: ${{ steps.upload-visual-diff.outputs.artifact-id != '' && format('{0}/{1}/actions/runs/{2}/artifacts/{3}', github.server_url, github.repository, github.run_id, steps.upload-visual-diff.outputs.artifact-id) || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+        GALLERY_URL: ${{ format('https://{0}.github.io/{1}/nightly/', github.repository_owner, github.event.repository.name) }}
+      run: |
+        set -euo pipefail
+        if [[ -f dist/.playwright/visual-diff/results.json ]]; then
+          ./tools/shims/memwell visual-diff summary \
+            --results dist/.playwright/visual-diff/results.json \
+            --report-url "$REPORT_URL" \
+            --gallery-url "$GALLERY_URL" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+        fi

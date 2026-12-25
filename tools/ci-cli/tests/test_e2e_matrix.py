@@ -371,6 +371,42 @@ class E2eMatrixTests(unittest.TestCase):
             e2e_matrix._validate_config("parallel", "0")
         with self.assertRaises(ValueError):
             e2e_matrix._validate_config("parallel", "11")
+        planned = {"status": "planned"}
+        self.assertEqual(e2e_matrix.resolve_run_mode(planned, "serial"), "serial")
+        self.assertEqual(e2e_matrix.resolve_run_mode(planned, "parallel"), "parallel")
+        self.assertEqual(
+            e2e_matrix.resolve_run_mode({"status": "conservative"}, "parallel"),
+            "serial",
+        )
+        self.assertEqual(
+            e2e_matrix.resolve_run_mode({"status": "empty"}, "parallel"), "skip"
+        )
+        self.assertEqual(
+            e2e_matrix.resolve_run_mode({"status": "invalid"}, "parallel"), "invalid"
+        )
+
+    def test_run_mode_serial_fallback_for_conservative_manifest(self):
+        bundle = e2e_matrix.matrix_from_outcome(
+            preflight.PlanOutcome(
+                mode="full",
+                has_tasks=True,
+                conservative=True,
+                reason="plan-failed",
+                task_count=0,
+            ),
+            suite="web",
+            platform="angular",
+            mode="full",
+            base="",
+            head=HEAD,
+            reason="nightly-full-inventory",
+            caller="nightly",
+        )
+        data = e2e_matrix.validate_matrix_payload(bundle.manifest, bundle.matrix)
+        self.assertEqual(data, [])
+        self.assertEqual(
+            e2e_matrix.resolve_run_mode(bundle.manifest, "parallel"), "serial"
+        )
 
     def test_candidate_plan_emits_validated_matrix_and_manifest_outputs(self):
         runner = FakePlanNx()

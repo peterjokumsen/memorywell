@@ -236,6 +236,15 @@ export interface DashboardNx {
   };
 }
 
+export interface DashboardTestProjectCount {
+  project: string;
+  status: string;
+  total: number | null;
+  passed: number | null;
+  failed: number | null;
+  skipped: number | null;
+}
+
 export interface DashboardTestRecord {
   id: string;
   label: string;
@@ -247,6 +256,7 @@ export interface DashboardTestRecord {
   failed: number | null;
   skipped: number | null;
   reason: string | null;
+  projects?: DashboardTestProjectCount[];
 }
 
 export interface DashboardCoverageTotals {
@@ -1025,6 +1035,35 @@ function validateTests(value: unknown, errors: string[]): void {
         errors.push(`${prefix}.${key} must be a non-negative integer or null`);
     }
     checkNullableString(item['reason'], `${prefix}.reason`, errors, 500);
+    if (item['projects'] !== undefined) {
+      validateTestProjects(item['projects'], `${prefix}.projects`, errors);
+    }
+  });
+}
+
+function validateTestProjects(value: unknown, prefix: string, errors: string[]): void {
+  if (!Array.isArray(value) || value.length > 50) {
+    errors.push(`${prefix} must be a bounded array`);
+    return;
+  }
+  value.forEach((item, index) => {
+    const itemPrefix = `${prefix}[${index}]`;
+    if (!isRecord(item)) {
+      errors.push(`${itemPrefix} must be an object`);
+      return;
+    }
+    requireKeys(
+      item,
+      ['project', 'status', 'total', 'passed', 'failed', 'skipped'],
+      itemPrefix,
+      errors,
+    );
+    checkString(item['project'], `${itemPrefix}.project`, errors, 100);
+    checkString(item['status'], `${itemPrefix}.status`, errors, 50);
+    for (const key of ['total', 'passed', 'failed', 'skipped'] as const) {
+      if (!isCountOrNull(item[key]))
+        errors.push(`${itemPrefix}.${key} must be a non-negative integer or null`);
+    }
   });
 }
 

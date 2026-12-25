@@ -271,6 +271,16 @@ function dashboardBase(): DashboardReport {
         failed: 0,
         skipped: 4,
         reason: null,
+        projects: [
+          {
+            project: 'web-dashboard',
+            status: 'passed',
+            total: 42,
+            passed: 42,
+            failed: 0,
+            skipped: 0,
+          },
+        ],
       },
       {
         id: 'bff-e2e',
