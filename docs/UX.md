@@ -116,9 +116,15 @@ pending or saved. Saving a reply never pretends a reply was persisted.
 
 ### Revisit the chronicle
 
-The archive is a chronological timeline for each child. It should support
-finding memories by contributor and milestone, and playing voice notes. The
-child's future experience is a read-only archive unlocked at a milestone.
+The archive is a chronological, memory-first timeline titled with the child's
+name ("Mila's Story"). Memories are grouped by readable month/year, milestones
+carry labelled text and a non-color marker, and only authorized media indicators
+are rendered until real playback/retrieval is supported. Search filters by
+text, alias, tags or milestone; accessible selects filter by contributor, month,
+milestone and supported memory type with a result count and a clear reset.
+Contributors see only their own permitted memories, observers see non-private
+memories, and switching chronicles or households clears stale results. The
+child's future experience remains a read-only archive unlocked at a milestone.
 
 ### Family dashboard
 
