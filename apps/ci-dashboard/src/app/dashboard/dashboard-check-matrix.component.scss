@@ -1,0 +1,22 @@
+:host {
+  display: block;
+}
+
+.dashboard-muted {
+  margin: var(--report-space-2) 0;
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-sm);
+}
+
+h3 {
+  margin: var(--report-space-5) 0 var(--report-space-2);
+  font-size: var(--report-font-size-base);
+}
+
+caption {
+  caption-side: top;
+  padding-bottom: var(--report-space-2);
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  text-align: left;
+}

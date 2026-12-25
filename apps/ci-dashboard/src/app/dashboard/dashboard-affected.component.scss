@@ -1,0 +1,57 @@
+:host {
+  display: block;
+}
+
+.scope-grid {
+  display: grid;
+  gap: var(--report-space-3);
+  margin-top: var(--report-space-3);
+}
+
+.scope-card {
+  padding: var(--report-space-4);
+  border: var(--report-border-width) solid var(--report-border);
+  border-radius: var(--report-radius-sm);
+  background: var(--report-surface-variant);
+  min-width: 0;
+}
+
+.scope-card h3 {
+  margin: 0 0 var(--report-space-3);
+  font-size: var(--report-font-size-base);
+}
+
+.scope-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--report-space-2);
+  margin: 0;
+}
+
+.scope-facts dt {
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.scope-facts dd {
+  margin: 0.2rem 0 0;
+  overflow-wrap: anywhere;
+  font-size: var(--report-font-size-sm);
+}
+
+.scope-facts code {
+  font-family: var(--report-font-mono);
+  font-size: var(--report-font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.scope-count {
+  margin: var(--report-space-3) 0 0;
+  font-weight: 600;
+}
+
+.project-chip + .project-chip {
+  margin-left: var(--report-space-1);
+}

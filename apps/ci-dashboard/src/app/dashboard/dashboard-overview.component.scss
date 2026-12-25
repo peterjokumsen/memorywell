@@ -1,0 +1,21 @@
+:host {
+  display: block;
+}
+
+.overview-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--report-space-2);
+  margin: 0 0 var(--report-space-3);
+}
+
+.dashboard-muted {
+  color: var(--report-text-muted);
+  font-size: var(--report-font-size-sm);
+}
+
+h3 {
+  margin: var(--report-space-4) 0 var(--report-space-2);
+  font-size: var(--report-font-size-base);
+}
