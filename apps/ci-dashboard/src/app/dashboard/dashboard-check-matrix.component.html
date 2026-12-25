@@ -1,0 +1,90 @@
+<section class="dashboard-panel" aria-labelledby="dashboard-check-matrix-title">
+  <h2 id="dashboard-check-matrix-title">Check matrix</h2>
+  <p class="dashboard-muted">
+    Authoritative gate:
+    <span [class]="'dashboard-pill ' + statusClass(report().gate.status)">
+      {{ statusLabel(report().gate.status) }}
+    </span>
+    · Required must pass for merge readiness; informational results are reported separately.
+  </p>
+
+  @if (gateResults().length === 0) {
+    <output class="dashboard-notice is-warning">
+      Required dependency results are unavailable in this report; do not treat the run as validated.
+    </output>
+  } @else {
+    <div class="dashboard-table-wrap">
+      <table class="dashboard-table">
+        <caption>
+          Required gate dependency outcomes
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Gate dependency</th>
+            <th scope="col">Requirement</th>
+            <th scope="col">Status</th>
+            <th scope="col">Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (result of gateResults(); track result.job + result.result) {
+            <tr>
+              <th scope="row">{{ result.job }}</th>
+              <td>{{ requirementLabel(result) }}</td>
+              <td>
+                <span [class]="'dashboard-pill ' + statusClass(result.status)">
+                  {{ statusLabel(result.status) }}
+                </span>
+              </td>
+              <td>
+                {{ result.reason || result.result || 'No additional reason recorded.' }}
+                @if (jobUrl(result.job); as url) {
+                  · <a [href]="url" target="_blank" rel="noopener noreferrer">Open job</a>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+
+  @if (checks().length === 0) {
+    <p class="dashboard-muted">No individual check rows were recorded in the workflow report.</p>
+  } @else {
+    <h3>Recorded checks ({{ checks().length }})</h3>
+    <div class="dashboard-table-wrap">
+      <table class="dashboard-table">
+        <caption>
+          Individual structured check results, non-success and required checks first
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">Check</th>
+            <th scope="col">Producer</th>
+            <th scope="col">Requirement</th>
+            <th scope="col">Status</th>
+            <th scope="col">Duration</th>
+            <th scope="col">Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (check of checks(); track check.producer + ':' + check.id + ':' + check.label) {
+            <tr>
+              <th scope="row">{{ check.label }}</th>
+              <td>{{ check.producer }}</td>
+              <td>{{ check.required ? 'required' : 'informational' }}</td>
+              <td>
+                <span [class]="'dashboard-pill ' + statusClass(check.status)">
+                  {{ statusLabel(check.status) }}
+                </span>
+              </td>
+              <td>{{ formatDuration(check.durationSeconds) }}</td>
+              <td>{{ check.reason || '—' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</section>

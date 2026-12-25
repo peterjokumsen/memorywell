@@ -1,0 +1,148 @@
+<section
+  class="dashboard-panel"
+  [class.dashboard-panel__alert]="overallFailed()"
+  aria-labelledby="dashboard-overview-title"
+>
+  <h2 id="dashboard-overview-title">Overview — {{ statusLabel(report().gate.status) }}</h2>
+  <output class="overview-status">
+    <span [class]="'dashboard-pill ' + statusClass(report().status)">
+      {{ statusLabel(report().status) }}
+    </span>
+    <span [class]="'dashboard-pill ' + statusClass(report().gate.status)">
+      Required gate: {{ statusLabel(report().gate.status) }}
+    </span>
+    <span class="dashboard-muted">
+      Reporting {{ report().reportingStatus }} · generated {{ report().generatedAt }}
+    </span>
+  </output>
+
+  @if (report().gate.status === 'cancelled' || report().status === 'cancelled') {
+    <div class="dashboard-notice is-failure" role="alert">
+      This run was cancelled. It did not establish validation evidence for the candidate and must
+      not be treated as passing.
+    </div>
+  } @else if (overallFailed()) {
+    <div class="dashboard-notice is-failure" role="alert">
+      <strong>Required gate failed.</strong>
+      @if (report().gate.failedJobs.length > 0) {
+        Failed jobs: {{ report().gate.failedJobs.join(', ') }}.
+      }
+      Failure-first evidence is listed below; the authoritative checks in GitHub Actions remain
+      unchanged.
+    </div>
+  } @else if (report().gate.status !== 'success') {
+    <div class="dashboard-notice is-warning" role="alert">
+      Gate status is {{ statusLabel(report().gate.status) }}. Missing or inconclusive reporting is
+      not success; verify Required and exact SonarCloud Code Analysis in GitHub Actions.
+    </div>
+  }
+
+  @if (failedChecks().length > 0) {
+    <h3>Failed or blocked required checks</h3>
+    <ul class="dashboard-list">
+      @for (check of failedChecks(); track check.producer + ':' + check.id + ':' + check.label) {
+        <li>
+          <strong>{{ check.label }}</strong>
+          <span [class]="'dashboard-pill ' + statusClass(check.status)">
+            {{ statusLabel(check.status) }}
+          </span>
+          — {{ check.reason || 'No reason recorded.' }}
+        </li>
+      }
+    </ul>
+  }
+
+  @if (errorDiagnostics().length > 0 || warningDiagnostics().length > 0) {
+    <h3>Reporting attention</h3>
+    <ul class="dashboard-list">
+      @for (diag of errorDiagnostics(); track diag.code + diag.message) {
+        <li>
+          <strong>{{ diag.code }}</strong> — {{ diag.message }}
+          @if (safeUrl(diag.url); as url) {
+            <a [href]="url" target="_blank" rel="noopener noreferrer">details</a>
+          }
+        </li>
+      }
+      @for (diag of warningDiagnostics(); track diag.code + diag.message) {
+        <li>
+          <strong>{{ diag.code }}</strong> (warning) — {{ diag.message }}
+          @if (safeUrl(diag.url); as url) {
+            <a [href]="url" target="_blank" rel="noopener noreferrer">details</a>
+          }
+        </li>
+      }
+    </ul>
+  }
+
+  <h3>Run and candidate context</h3>
+  <dl class="dashboard-grid">
+    <div class="dashboard-fact">
+      <dt>Workflow run</dt>
+      <dd>
+        @if (safeUrl(report().run.url); as url) {
+          <a [href]="url" target="_blank" rel="noopener noreferrer">
+            {{ report().run.workflow }} #{{ report().run.id ?? 'unknown' }} · attempt
+            {{ report().run.attempt }}
+          </a>
+        } @else {
+          {{ report().run.workflow }} #{{ report().run.id ?? 'unknown' }} · attempt
+          {{ report().run.attempt }}
+        }
+        <br />
+        event <code>{{ report().run.event || 'unknown' }}</code>
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Candidate</dt>
+      <dd>
+        <code>{{ report().candidate.sha || 'unavailable' }}</code>
+        <br />
+        ref <code>{{ report().candidate.ref || 'unavailable' }}</code>
+        @if (prUrl(); as url) {
+          <br />
+          <a [href]="url" target="_blank" rel="noopener noreferrer">
+            PR #{{ report().candidate.pullRequest }}
+          </a>
+        }
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Base / stack context</dt>
+      <dd>
+        <code>{{ report().candidate.baseSha || 'unavailable' }}</code>
+        <br />
+        ref <code>{{ report().candidate.baseRef || 'unavailable' }}</code>
+        <br />
+        {{ stackContext() }}
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Scope</dt>
+      <dd>
+        {{ scopeSummary() }}
+        <br />
+        incremental base <code>{{ report().scope.incrementalBase || 'unavailable' }}</code>
+        <br />
+        cumulative base <code>{{ report().scope.cumulativeBase || 'unavailable' }}</code>
+      </dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>No affected tasks</dt>
+      <dd>{{ noAffectedLabel() }}</dd>
+    </div>
+    <div class="dashboard-fact">
+      <dt>Elapsed time</dt>
+      <dd>{{ elapsedLabel() }}</dd>
+    </div>
+  </dl>
+
+  @if (runLinks().length > 0) {
+    <nav class="dashboard-links" aria-label="Run links and artifacts">
+      @for (link of runLinks(); track link.kind + link.url) {
+        <a [href]="link.safeUrl" target="_blank" rel="noopener noreferrer">{{ link.label }}</a>
+      }
+    </nav>
+  }
+</section>
+
+<mw-dashboard-check-matrix [report]="report()" />

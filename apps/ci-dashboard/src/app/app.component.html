@@ -155,30 +155,10 @@
     } @else if (dashboardReport(); as report) {
       @switch (activeSection()) {
         @case ('overview') {
-          <section class="dashboard-section" aria-labelledby="dashboard-overview-title">
-            <h2 id="dashboard-overview-title">CI overview</h2>
-            <p class="status-line">
-              Gate status: <strong>{{ report.gate.status }}</strong> · Run
-              <strong>{{ report.run.conclusion || 'unknown' }}</strong>
-              @if (report.candidate.pullRequest) {
-                · PR #{{ report.candidate.pullRequest }}
-              }
-            </p>
-            <p>
-              Candidate <code>{{ report.candidate.sha || 'unavailable' }}</code> · scope
-              <strong>{{ report.scope.mode }}</strong> ({{ report.scope.reason }})
-            </p>
-          </section>
+          <mw-dashboard-overview [report]="report" />
         }
         @case ('affected') {
-          <section class="state-message dashboard-section">
-            <h2>Affected projects</h2>
-            <p>
-              Incremental:
-              {{ report.scope.incremental.affectedProjects.join(', ') || 'none known' }} ·
-              Cumulative: {{ report.scope.cumulative.affectedProjects.join(', ') || 'none known' }}
-            </p>
-          </section>
+          <mw-dashboard-affected [report]="report" />
         }
         @case ('nx') {
           <section class="state-message dashboard-section">

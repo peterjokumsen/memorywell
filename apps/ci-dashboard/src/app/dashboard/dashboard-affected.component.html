@@ -1,0 +1,150 @@
+<section class="dashboard-panel" aria-labelledby="dashboard-affected-title">
+  <h2 id="dashboard-affected-title">Affected projects</h2>
+
+  @if (report().noAffected === true) {
+    <output class="dashboard-notice">
+      Verified no-affected run: the candidate plan recorded an empty task graph for the selected
+      scope. This is not a failed detection.
+    </output>
+  } @else if (report().noAffected === null) {
+    <output class="dashboard-notice is-warning">
+      No-affected status is unknown because complete, trustworthy Nx task metadata was not
+      available.
+    </output>
+  }
+
+  @if (report().scope.mode === 'full') {
+    <output class="dashboard-notice is-warning">
+      Full-scope validation fallback: {{ report().scope.reason || 'full validation was selected' }}.
+      Affected project lists describe the full workspace plan.
+    </output>
+  }
+
+  <div class="dashboard-toolbar">
+    <label class="dashboard-field">
+      Search projects
+      <input
+        type="search"
+        data-testid="affected-search"
+        [value]="search()"
+        (input)="updateSearch($any($event.target).value)"
+        placeholder="project name"
+      />
+    </label>
+    <label class="dashboard-field">
+      Target filter
+      <select
+        data-testid="affected-target"
+        [value]="target()"
+        (change)="updateTarget($any($event.target).value)"
+      >
+        <option value="">All planned targets</option>
+        @for (item of allTargets(); track item) {
+          <option [value]="item">{{ item }}</option>
+        }
+      </select>
+    </label>
+    <label class="dashboard-field">
+      Scope
+      <select
+        data-testid="affected-scope"
+        [value]="scopeSelection()"
+        (change)="updateScope($any($event.target).value)"
+      >
+        <option value="both">Both scopes</option>
+        <option value="incremental">Incremental</option>
+        <option value="cumulative">Cumulative</option>
+      </select>
+    </label>
+    @if (identicalScopes()) {
+      <button type="button" class="reset-button" (click)="toggleIdenticalScopes()">
+        {{ showBothIdentical() ? 'Collapse identical scopes' : 'Show both scopes separately' }}
+      </button>
+    }
+  </div>
+
+  <div class="scope-grid">
+    @for (view of scopeViews(); track view.id + $index) {
+      <article class="scope-card" [attr.data-scope]="view.id">
+        <h3>{{ view.label }}</h3>
+        <dl class="scope-facts">
+          <div>
+            <dt>Mode</dt>
+            <dd>{{ view.side.mode }} ({{ view.side.reason || 'no reason' }})</dd>
+          </div>
+          <div>
+            <dt>Plan status</dt>
+            <dd>{{ view.side.planStatus }} / scope {{ view.side.status }}</dd>
+          </div>
+          <div>
+            <dt>Range</dt>
+            <dd>
+              <code>{{ view.side.base || 'unavailable' }}</code> →
+              <code>{{ view.side.head || 'unavailable' }}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>Planned targets</dt>
+            <dd>
+              @if (view.side.targets.length > 0) {
+                @for (item of view.side.targets; track item) {
+                  <span class="project-chip">{{ item }}</span>
+                }
+              } @else {
+                none recorded
+              }
+            </dd>
+          </div>
+          <div>
+            <dt>Plan tasks</dt>
+            <dd>{{ formatCount(view.side.taskCount) }}</dd>
+          </div>
+          @if (view.id === 'incremental') {
+            <div>
+              <dt>E2E applicability</dt>
+              <dd>
+                Web: {{ view.side.e2eWebStatus ?? 'not-applicable/not-recorded' }} · BFF:
+                {{ view.side.e2eBffStatus ?? 'not-applicable/not-recorded' }}
+              </dd>
+            </div>
+          }
+        </dl>
+
+        <p class="scope-count">{{ countLabel(view) }}</p>
+
+        @if (!view.side.affectedProjectsKnown) {
+          <output class="dashboard-notice is-warning">
+            Project names are unknown or partial; do not treat this list as complete scope.
+          </output>
+        }
+        @if (view.side.affectedProjectsTruncated) {
+          <output class="dashboard-notice is-warning">
+            The affected project list was truncated in structured evidence ({{
+              view.side.affectedProjects.length
+            }}
+            names retained).
+          </output>
+        }
+        @if (hasListMismatch(view.side)) {
+          <output class="dashboard-notice is-warning">
+            Recorded count {{ formatCount(view.side.affectedProjectCount) }} differs from the
+            retained name list ({{ view.side.affectedProjects.length }}); list completeness is
+            unverified.
+          </output>
+        }
+
+        @if (view.projects.length > 0) {
+          <ul class="dashboard-project-list" aria-label="Affected project names">
+            @for (project of view.projects; track project) {
+              <li class="project-chip">{{ project }}</li>
+            }
+          </ul>
+        } @else if (view.side.affectedProjectsKnown && view.side.affectedProjects.length > 0) {
+          <output class="dashboard-notice">
+            No affected projects match the current search or target filter.
+          </output>
+        }
+      </article>
+    }
+  </div>
+</section>

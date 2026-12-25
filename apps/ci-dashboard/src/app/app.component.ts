@@ -9,7 +9,9 @@ import {
 } from '@angular/core';
 import { AppShellComponent, type DashboardSection } from './app-shell.component';
 import { ComparisonViewerComponent } from './comparison-viewer.component';
+import { DashboardAffectedComponent } from './dashboard/dashboard-affected.component';
 import { DashboardDataService } from './dashboard/dashboard-data.service';
+import { DashboardOverviewComponent } from './dashboard/dashboard-overview.component';
 import type { DashboardReport } from './dashboard/dashboard-report';
 import { ReportFilterToolbarComponent } from './report-filter-toolbar.component';
 import type { FilterField } from './report-filters';
@@ -30,6 +32,8 @@ type DashboardLoadState = 'loading' | 'loaded' | 'missing' | 'error';
   imports: [
     AppShellComponent,
     ComparisonViewerComponent,
+    DashboardAffectedComponent,
+    DashboardOverviewComponent,
     ReportFilterToolbarComponent,
     ReportGalleryComponent,
     ReportHeaderComponent,
