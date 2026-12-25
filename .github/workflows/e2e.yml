@@ -296,6 +296,8 @@ jobs:
           playwright: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
           dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
           restore-dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          python: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          python-backend: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
           functions: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
 
       - name: Restore Nx local cache
@@ -401,6 +403,8 @@ jobs:
           playwright: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
           dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
           restore-dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          python: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          python-backend: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
           functions: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
 
       - name: Restore Nx local cache

@@ -119,6 +119,14 @@
       "!{projectRoot}/**/obj/**/*",
       "!{projectRoot}/.eslintrc.json",
       "!{projectRoot}/eslint.config.mjs"
+    ],
+    "pythonBackend": [
+      "pythonShared",
+      "{workspaceRoot}/backends/pyproject.toml",
+      "{workspaceRoot}/backends/uv.lock",
+      "{workspaceRoot}/backends/ruff.toml",
+      "{workspaceRoot}/backends/pyrightconfig.json",
+      "{workspaceRoot}/.github/toolchains/uv-version"
     ]
   },
   "conformance": {

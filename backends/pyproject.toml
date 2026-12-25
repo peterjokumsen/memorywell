@@ -1,0 +1,40 @@
+[project]
+name = "memorywell-backends"
+version = "0.0.0"
+description = "Locked Python workspace for MemoryWell shared Core, BFF and Workers"
+requires-python = ">=3.11,<3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "pytest==8.4.2",
+  "pytest-asyncio==1.2.0",
+  "pytest-cov==7.0.0",
+  "ruff==0.12.3",
+  "complexipy==9.0.0",
+  "pyright==1.1.405",
+]
+
+[tool.uv.workspace]
+members = ["core", "bff", "workers"]
+
+[tool.uv]
+required-version = ">=0.13,<0.14"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["core/tests", "bff/tests", "workers/tests"]
+addopts = "--strict-markers --strict-config --import-mode=importlib"
+
+[tool.coverage.run]
+branch = true
+source = ["backends/core/memorywell_core", "backends/bff/memorywell_bff", "backends/workers/memorywell_workers"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+  "pragma: no cover",
+  "if TYPE_CHECKING:",
+  "if __name__ == .__main__.:",
+]

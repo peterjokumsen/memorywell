@@ -62,6 +62,7 @@ class NxInputBoundaryTests(unittest.TestCase):
         dotnet = set(named_inputs(self.nx, "dotnetShared"))
         go = set(named_inputs(self.nx, "goShared"))
         python = set(named_inputs(self.nx, "pythonShared"))
+        python_backend = set(named_inputs(self.nx, "pythonBackend"))
         self.assertIn("{workspaceRoot}/pnpm-lock.yaml", node)
         self.assertIn("{workspaceRoot}/.github/toolchains/node-version", node)
         self.assertIn("{workspaceRoot}/.github/toolchains/pnpm-version", node)
@@ -90,6 +91,44 @@ class NxInputBoundaryTests(unittest.TestCase):
             self.assertIn(
                 "{workspaceRoot}/.github/actions/setup-native-toolchain/action.yml",
                 shared,
+            )
+        for expected in [
+            "{workspaceRoot}/tools/ci-cli/requirements-dev.txt",
+            "{workspaceRoot}/backends/pyproject.toml",
+            "{workspaceRoot}/backends/uv.lock",
+            "{workspaceRoot}/backends/ruff.toml",
+            "{workspaceRoot}/backends/pyrightconfig.json",
+            "{workspaceRoot}/.github/toolchains/uv-version",
+        ]:
+            self.assertIn(expected, python_backend)
+
+    def test_backend_python_targets_own_sources_and_preserve_dotnet_gates(self):
+        for relative, package in [
+            ("backends/core", "memorywell_core"),
+            ("backends/bff", "memorywell_bff"),
+            ("backends/workers", "memorywell_workers"),
+        ]:
+            project = load_json(ROOT / relative / "project.json")
+            self.assertIn("platform:dotnet", project["tags"], relative)
+            for dotnet_target in ("build", "lint", "format:check", "format"):
+                self.assertIn(dotnet_target, project["targets"], f"{relative}:{dotnet_target}")
+            for python_target in (
+                "python:lint",
+                "python:format:check",
+                "python:format",
+                "python:typecheck",
+                "python:test",
+                "python:test:coverage",
+                "python:build",
+                "python:package",
+            ):
+                target = project["targets"].get(python_target)
+                self.assertIsNotNone(target, f"{relative}:{python_target}")
+                self.assertIn("pythonBackend", target["inputs"], f"{relative}:{python_target}")
+                self.assertIn("default", target["inputs"], f"{relative}:{python_target}")
+            self.assertIn(
+                f'pytest -q {relative.removeprefix("backends/")}/tests',
+                project["targets"]["python:test"]["options"]["command"],
             )
 
     def test_dotnet_formatting_inputs_and_targets_cover_tool_config_and_sources(self):

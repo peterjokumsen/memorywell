@@ -1,0 +1,15 @@
+{
+  "include": ["core/memorywell_core", "bff/memorywell_bff", "workers/memorywell_workers"],
+  "exclude": ["**/__pycache__", "**/.venv", "**/dist", "**/build"],
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "strict",
+  "reportMissingTypeStubs": false,
+  "reportUnknownMemberType": false,
+  "reportUnknownArgumentType": false,
+  "reportUnknownVariableType": false,
+  "reportUnknownParameterType": false,
+  "reportMissingParameterType": false,
+  "reportMissingTypeArgument": false,
+  "reportUnusedImport": "error",
+  "reportUnnecessaryTypeIgnoreComment": "error"
+}

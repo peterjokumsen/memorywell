@@ -1,0 +1,20 @@
+[project]
+name = "memorywell-bff"
+version = "0.1.0"
+description = "MemoryWell Azure Functions v2 Python BFF host"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "memorywell-core",
+  "azure-functions>=1.20.0,<2",
+  "azure-storage-queue>=12.12.0,<13",
+]
+
+[build-system]
+requires = ["hatchling>=1.25,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["memorywell_bff"]
+
+[tool.uv.sources]
+memorywell-core = { workspace = true }
