@@ -42,6 +42,7 @@ export async function captureScreenshot(
 ): Promise<string> {
   await page.waitForLoadState('networkidle');
   await page.evaluate(async () => {
+    window.scrollTo(0, 0);
     await document.fonts.ready;
   });
   await expectScreenshotLayout(page);

@@ -5,6 +5,8 @@ import {
   canManageCircle,
   canReviewFlags,
   canViewMemory,
+  clearMemoryDraft,
+  clearMemoryDraftsForIdentity,
   displayAliasLabel,
   filterVisibleMemories,
   formatCadenceLabel,
@@ -12,10 +14,14 @@ import {
   isRecipientRole,
   isValidAlias,
   LEGACY_DISPLAY_ALIAS_KEY,
+  loadMemoryDraft,
+  memoryDraftKey,
   normalizeContributor,
   normalizeDisplayAlias,
   resolveDisplayAlias,
+  saveMemoryDraft,
   withAlias,
+  type DraftStorage,
 } from './index';
 
 describe('domain permissions', () => {
@@ -125,5 +131,88 @@ describe('display alias helpers', () => {
     expect(resolveDisplayAlias({ c1: 'Gaga', c2: 'Granny' })).toBe('Gaga');
     expect(displayAliasLabel({ c1: 'Gaga', c2: 'Granny' })).toBe('Gaga, Granny');
     expect(displayAliasLabel({ c1: 'Gaga', c2: 'Granny' }, 'c2')).toBe('Granny');
+  });
+});
+
+describe('session-scoped memory drafts', () => {
+  function memoryStorage(): DraftStorage {
+    const entries = new Map<string, string>();
+    return {
+      get length() {
+        return entries.size;
+      },
+      key: (index: number) => [...entries.keys()][index] ?? null,
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => void entries.set(key, value),
+      removeItem: (key: string) => void entries.delete(key),
+    };
+  }
+
+  it('scopes keys by authenticated identity, household and chronicle', () => {
+    expect(memoryDraftKey({ userId: 'u1', householdId: 'h1', chronicleId: 'c1' })).toBe(
+      'mw-memory-draft:u1:h1:c1',
+    );
+    expect(memoryDraftKey({ userId: 'u1', householdId: 'h1', chronicleId: null })).toBeNull();
+    expect(memoryDraftKey({ userId: null, householdId: 'h1', chronicleId: 'c1' })).toBeNull();
+  });
+
+  it('saves, loads and clears a draft safely for one scope', () => {
+    const storage = memoryStorage();
+    const scope = { userId: 'u1', householdId: 'h1', chronicleId: 'c1' };
+    saveMemoryDraft(
+      scope,
+      { text: ' A memory ', alias: 'Nana', tags: 'beach', isPrivate: true, cadence: 'weekly' },
+      storage,
+    );
+    expect(loadMemoryDraft(scope, storage)).toEqual({
+      text: ' A memory ',
+      alias: 'Nana',
+      tags: 'beach',
+      isPrivate: true,
+      cadence: 'weekly',
+    });
+    expect(loadMemoryDraft({ ...scope, chronicleId: 'c2' }, storage)).toBeNull();
+    clearMemoryDraft(scope, storage);
+    expect(loadMemoryDraft(scope, storage)).toBeNull();
+  });
+
+  it('handles malformed payloads and unavailable storage without throwing', () => {
+    const storage = memoryStorage();
+    storage.setItem('mw-memory-draft:u1:h1:c1', 'not json');
+    expect(
+      loadMemoryDraft({ userId: 'u1', householdId: 'h1', chronicleId: 'c1' }, storage),
+    ).toBeNull();
+    expect(
+      loadMemoryDraft({ userId: 'u1', householdId: 'h1', chronicleId: 'c1' }, null),
+    ).toBeNull();
+  });
+
+  it('clears every draft for one identity on sign-out or revocation', () => {
+    const storage = memoryStorage();
+    saveMemoryDraft(
+      { userId: 'u1', householdId: 'h1', chronicleId: 'c1' },
+      { text: 'One', alias: 'Nana', tags: '', isPrivate: false },
+      storage,
+    );
+    saveMemoryDraft(
+      { userId: 'u1', householdId: 'h2', chronicleId: 'c2' },
+      { text: 'Two', alias: 'Nana', tags: '', isPrivate: false },
+      storage,
+    );
+    saveMemoryDraft(
+      { userId: 'u2', householdId: 'h1', chronicleId: 'c1' },
+      { text: 'Other', alias: 'Pop', tags: '', isPrivate: false },
+      storage,
+    );
+
+    clearMemoryDraftsForIdentity('u1', storage);
+
+    expect(
+      loadMemoryDraft({ userId: 'u1', householdId: 'h1', chronicleId: 'c1' }, storage),
+    ).toBeNull();
+    expect(
+      loadMemoryDraft({ userId: 'u2', householdId: 'h1', chronicleId: 'c1' }, storage),
+    ).not.toBeNull();
+    expect(storage.length).toBe(1);
   });
 });

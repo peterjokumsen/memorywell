@@ -1,5 +1,5 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { isOwnerRole, type Role } from '@memorywell/ts-lib-domain';
+import { clearMemoryDraftsForIdentity, isOwnerRole, type Role } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from './session-context.service';
 
 export type SessionStatus = 'ready' | 'setup_required' | 'unassigned';
@@ -139,6 +139,7 @@ export class AuthService {
   private readonly _canInitializeHousehold = signal(false);
   private readonly _errorMessage = signal<string | null>(null);
   private loadSequence = 0;
+  private lastIdentityId: string | null = null;
 
   readonly principal = this._principal.asReadonly();
   readonly memberships = this._memberships.asReadonly();
@@ -219,6 +220,9 @@ export class AuthService {
 
   private beginLoading(): void {
     this._state.set('loading');
+    if (this._principal()?.userId) {
+      this.lastIdentityId = this._principal()?.userId ?? null;
+    }
     this._principal.set(null);
     this._memberships.set([]);
     this._canInitializeHousehold.set(false);
@@ -231,6 +235,7 @@ export class AuthService {
   }
 
   private applySignedOut(): void {
+    this.clearRememberedDrafts();
     this._principal.set(null);
     this._memberships.set([]);
     this._canInitializeHousehold.set(false);
@@ -240,6 +245,7 @@ export class AuthService {
   }
 
   private applyError(): void {
+    this.clearRememberedDrafts();
     this._principal.set(null);
     this._memberships.set([]);
     this._canInitializeHousehold.set(false);
@@ -249,6 +255,13 @@ export class AuthService {
   }
 
   private applySession(session: SessionResponse): void {
+    if (this.lastIdentityId && this.lastIdentityId !== session.user.userId) {
+      clearMemoryDraftsForIdentity(this.lastIdentityId);
+    }
+    if (session.status !== 'ready') {
+      clearMemoryDraftsForIdentity(session.user.userId);
+    }
+    this.lastIdentityId = session.user.userId;
     this._principal.set({
       userId: session.user.userId,
       userDetails: session.user.displayName,
@@ -262,5 +275,12 @@ export class AuthService {
       this.sessionContext.selectHousehold(session.memberships[0].householdId);
     }
     this._state.set(session.status);
+  }
+
+  private clearRememberedDrafts(): void {
+    if (this.lastIdentityId) {
+      clearMemoryDraftsForIdentity(this.lastIdentityId);
+    }
+    this.lastIdentityId = null;
   }
 }

@@ -15,12 +15,17 @@ test.describe('capture', () => {
     await openAppFromShell(page, 'Capture', { viaDashboard: true });
 
     await expect(page.getByRole('heading', { name: 'Capture a Memory' })).toBeVisible();
+    await expect(page.locator('.capture-context')).toContainText('Mila');
     await page.locator('input[name="alias"]').fill('Nana');
+    await expect(page.locator('.capture-context')).toContainText('Nana');
     await page.locator('textarea[name="text"]').fill('We flew kites at the beach.');
     await page.getByRole('button', { name: 'Save Memory' }).click();
 
     await expect(page.getByText('Memory saved to chronicle.')).toBeVisible();
     await expect(page.locator('textarea[name="text"]')).toHaveValue('');
+    await expect(page.locator('input[name="alias"]')).toHaveValue('Nana');
+    await expect(page.locator('textarea[name="text"]')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('.field-error')).toHaveCount(0);
     const createRequest = requests.find(
       (request) => request.method === 'POST' && request.path === '/api/memories',
     );
@@ -32,17 +37,55 @@ test.describe('capture', () => {
     });
   });
 
-  test('blank memory is rejected without calling the BFF', async ({ page }) => {
+  test('blank memory is rejected with field-specific feedback without calling the BFF', async ({
+    page,
+  }) => {
     await stubSession(page);
     const { requests } = await mockBff(page);
     await openAppFromShell(page, 'Capture', { viaDashboard: true });
 
     await page.getByRole('button', { name: 'Save Memory' }).click();
 
-    await expect(page.getByText('Please enter a valid alias and memory text.')).toBeVisible();
+    await expect(page.getByText('Please fix the highlighted fields.')).toBeVisible();
+    await expect(page.getByText('Write a few words to save this memory.')).toBeVisible();
+    await expect(page.getByText('Enter a display alias')).toHaveCount(0);
     expect(
       requests.some((request) => request.method === 'POST' && request.path === '/api/memories'),
     ).toBe(false);
+  });
+
+  test('allows a second capture after a confirmed save without a stale error', async ({ page }) => {
+    await stubSession(page);
+    const { requests } = await mockBff(page);
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+
+    await page.locator('input[name="alias"]').fill('Nana');
+    await page.locator('textarea[name="text"]').fill('First saved memory.');
+    await page.getByRole('button', { name: 'Save Memory' }).click();
+    await expect(page.getByText('Memory saved to chronicle.')).toBeVisible();
+    await page.locator('textarea[name="text"]').fill('Second saved memory.');
+    await page.getByRole('button', { name: 'Save Memory' }).click();
+    await expect(page.getByText('Memory saved to chronicle.')).toBeVisible();
+    await expect(page.locator('textarea[name="text"]')).toHaveValue('');
+    expect(
+      requests.filter((request) => request.method === 'POST' && request.path === '/api/memories'),
+    ).toHaveLength(2);
+  });
+
+  test('preserves an unfinished draft across navigation until sign-out', async ({ page }) => {
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+
+    await page.locator('textarea[name="text"]').fill('Remember the kite string tangle.');
+    await page.locator('nav a[href="/dashboard"]').first().click();
+    await page.getByRole('link', { name: 'Capture Memory' }).click();
+    await expect(page.locator('textarea[name="text"]')).toHaveValue(
+      'Remember the kite string tangle.',
+    );
+
+    const draftKeys = await page.evaluate(() => Object.keys(sessionStorage));
+    expect(draftKeys.some((key) => key.startsWith('mw-memory-draft:'))).toBe(true);
   });
 
   test('capture layout does not overflow at 320px', async ({ page }) => {

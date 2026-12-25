@@ -39,12 +39,25 @@ test.describe('capture screenshots', () => {
     await captureScreenshot(page, testInfo, 'web-capture', 'saved');
   });
 
+  test('saved dark mode', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await stubSession(page);
+    await mockBff(page);
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+    await page.locator('input[name="alias"]').fill('Nana');
+    await page.locator('textarea[name="text"]').fill('We flew kites at the beach.');
+    await page.getByRole('button', { name: 'Save Memory' }).click();
+    await expect(page.getByText('Memory saved to chronicle.')).toBeVisible();
+    await captureScreenshot(page, testInfo, 'web-capture', 'saved-dark');
+  });
+
   test('validation', async ({ page }, testInfo) => {
     await stubSession(page);
     await mockBff(page);
     await openAppFromShell(page, 'Capture', { viaDashboard: true });
     await page.getByRole('button', { name: 'Save Memory' }).click();
-    await expect(page.getByText('Please enter a valid alias and memory text.')).toBeVisible();
+    await expect(page.getByText('Please fix the highlighted fields.')).toBeVisible();
+    await expect(page.getByText('Write a few words to save this memory.')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-capture', 'validation');
   });
 

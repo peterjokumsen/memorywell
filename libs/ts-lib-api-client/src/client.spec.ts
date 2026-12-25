@@ -55,6 +55,15 @@ describe('toUserFacingMessage', () => {
     );
   });
 
+  it('recognises safe user-facing errors across bundle boundaries', () => {
+    const crossBundle = new Error('Something went wrong on our end.');
+    crossBundle.name = 'ApiError';
+    expect(toUserFacingMessage(crossBundle, 'Fallback')).toBe('Something went wrong on our end.');
+    const rawNamed = new Error('BFF request failed (503): /api/households');
+    rawNamed.name = 'TypeError';
+    expect(toUserFacingMessage(rawNamed, 'Fallback')).toBe('Fallback');
+  });
+
   it('never exposes raw error messages', () => {
     expect(
       toUserFacingMessage(new Error('BFF request failed (503): /api/households'), 'Fallback'),

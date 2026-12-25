@@ -70,6 +70,15 @@ export function toUserFacingMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError || err instanceof UserFacingError) {
     return err.message || fallback;
   }
+  // Bundle boundaries can produce a second copy of the error classes, so
+  // recognise their explicit safe names without trusting arbitrary Errors.
+  if (
+    err instanceof Error &&
+    (err.name === 'ApiError' || err.name === 'UserFacingError') &&
+    err.message
+  ) {
+    return err.message;
+  }
   return fallback;
 }
 
