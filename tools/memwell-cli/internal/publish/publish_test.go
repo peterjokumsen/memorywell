@@ -94,19 +94,26 @@ func TestPublishFunctions(t *testing.T) {
 		return az.Result{}
 	})
 	root := opts.Config.Root
-	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
-	writeFile(t, filepath.Join(root, "backends", "workers", "local.settings.json"), `{"IsEncrypted":false,"Values":{"FUNCTIONS_WORKER_RUNTIME":"dotnet-isolated"}}`)
+	seedPythonPublishFixture(t, root)
 	writeFile(t, filepath.Join(root, "bruno", "environments", "dev.yml"), "vars:\n  - name: fns_url\n    value: old\n")
 
 	if code := PublishFunctions(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
+	staging := filepath.Join(root, ".memwell", "publish", "workers")
 	var published bool
 	for _, cmd := range opts.Az.(*az.Fake).Ran() {
 		if cmd.Name == "func" && cmd.Args[0] == "azure" {
 			published = true
-			if cmd.Dir != filepath.Join(root, "backends", "workers") {
-				t.Fatalf("func dir = %s", cmd.Dir)
+			if cmd.Dir != staging {
+				t.Fatalf("func dir = %s, want %s", cmd.Dir, staging)
+			}
+			joined := strings.Join(cmd.Args, " ")
+			if !strings.Contains(joined, "publish func-mw-dev") || !strings.Contains(joined, "--build remote") {
+				t.Fatalf("func args = %v", cmd.Args)
+			}
+			if strings.Contains(joined, "--dotnet-version") {
+				t.Fatalf("legacy dotnet publish flag still used: %v", cmd.Args)
 			}
 		}
 	}
@@ -125,8 +132,8 @@ func TestPublishFunctions(t *testing.T) {
 func TestPublishFunctionsCacheHit(t *testing.T) {
 	opts, buf := newPublishOptions(t, nil)
 	root := opts.Config.Root
-	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
-	fingerprint := cache.DirFingerprint(filepath.Join(root, "backends", "workers"))
+	seedPythonPublishFixture(t, root)
+	fingerprint := pythonArtifactFingerprint(root, "workers")
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "publish:functions", scopedFingerprint(opts.Config, fingerprint), "")
 	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
@@ -143,7 +150,7 @@ func TestPublishFunctionsCacheHit(t *testing.T) {
 func TestPublishFunctionsMissingFunc(t *testing.T) {
 	opts, _ := newPublishOptions(t, nil)
 	opts.LookPath = func(string) bool { return false }
-	writeFile(t, filepath.Join(opts.Config.Root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
+	seedPythonPublishFixture(t, opts.Config.Root)
 	if code := PublishFunctions(context.Background(), opts); code != 1 {
 		t.Fatalf("code = %d", code)
 	}
@@ -175,8 +182,7 @@ func TestPublishFunctionsPrerequisiteFailures(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			opts, _ := newPublishOptions(t, tt.handler)
 			root := opts.Config.Root
-			writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
-			writeFile(t, filepath.Join(root, "backends", "workers", "local.settings.json"), "{}")
+			seedPythonPublishFixture(t, root)
 			if code := PublishFunctions(context.Background(), opts); code != 1 {
 				t.Fatalf("code = %d", code)
 			}
@@ -184,7 +190,7 @@ func TestPublishFunctionsPrerequisiteFailures(t *testing.T) {
 	}
 }
 
-func TestPublishFunctionsMissingCsproj(t *testing.T) {
+func TestPublishFunctionsMissingFunctionApp(t *testing.T) {
 	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
 		joined := strings.Join(cmd.Args, " ")
 		if strings.Contains(joined, "group show") {
@@ -195,7 +201,8 @@ func TestPublishFunctionsMissingCsproj(t *testing.T) {
 		}
 		return az.Result{}
 	})
-	writeFile(t, filepath.Join(opts.Config.Root, "backends", "workers", "local.settings.json"), "{}")
+	seedPythonPublishFixture(t, opts.Config.Root)
+	_ = os.Remove(filepath.Join(opts.Config.Root, "backends", "workers", "function_app.py"))
 	if code := PublishFunctions(context.Background(), opts); code != 1 {
 		t.Fatalf("code = %d", code)
 	}
@@ -215,8 +222,8 @@ func TestPublishFunctionsDryRunDoesNotWrite(t *testing.T) {
 		return az.Result{}
 	})
 	root := opts.Config.Root
-	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
-	settings := `{"IsEncrypted":false,"Values":{"FUNCTIONS_WORKER_RUNTIME":"dotnet-isolated"}}`
+	seedPythonPublishFixture(t, root)
+	settings := `{"IsEncrypted":false,"Values":{"FUNCTIONS_WORKER_RUNTIME":"python","sentinel":"keep"}}`
 	writeFile(t, filepath.Join(root, "backends", "workers", "local.settings.json"), settings)
 	bruno := "vars:\n  - name: fns_url\n    value: original\n"
 	writeFile(t, filepath.Join(root, "bruno", "environments", "dev.yml"), bruno)
@@ -240,7 +247,7 @@ func TestPublishBFF(t *testing.T) {
 		if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
+		seedPythonPublishFixture(t, opts.Config.Root)
 		if code := PublishBFF(context.Background(), opts); code != 0 {
 			t.Fatalf("code = %d", code)
 		}
@@ -248,12 +255,20 @@ func TestPublishBFF(t *testing.T) {
 		if len(ran) == 0 || ran[len(ran)-1].Name != "func" {
 			t.Fatalf("ran = %+v", ran)
 		}
+		last := ran[len(ran)-1]
+		if last.Dir != filepath.Join(opts.Config.Root, ".memwell", "publish", "bff") {
+			t.Fatalf("func dir = %s", last.Dir)
+		}
+		if strings.Contains(strings.Join(last.Args, " "), "--dotnet-version") ||
+			!strings.Contains(strings.Join(last.Args, " "), "--build remote") {
+			t.Fatalf("func args = %v", last.Args)
+		}
 	})
 
 	t.Run("env fallback", func(t *testing.T) {
 		opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
 		t.Setenv("BFF_FUNCTION_APP_NAME", "bff-env")
-		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
+		seedPythonPublishFixture(t, opts.Config.Root)
 		if code := PublishBFF(context.Background(), opts); code != 0 {
 			t.Fatalf("code = %d", code)
 		}
@@ -261,7 +276,7 @@ func TestPublishBFF(t *testing.T) {
 
 	t.Run("missing app name", func(t *testing.T) {
 		opts, buf := newPublishOptions(t, nil)
-		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
+		seedPythonPublishFixture(t, opts.Config.Root)
 		if code := PublishBFF(context.Background(), opts); code != 1 {
 			t.Fatalf("code = %d", code)
 		}
@@ -273,7 +288,7 @@ func TestPublishBFF(t *testing.T) {
 	t.Run("outputs outside root", func(t *testing.T) {
 		opts, _ := newPublishOptions(t, nil)
 		opts.OutputsPath = "/etc/passwd"
-		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
+		seedPythonPublishFixture(t, opts.Config.Root)
 		if code := PublishBFF(context.Background(), opts); code != 1 {
 			t.Fatalf("code = %d", code)
 		}
@@ -286,7 +301,7 @@ func TestPublishBFF(t *testing.T) {
 		if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
+		seedPythonPublishFixture(t, opts.Config.Root)
 		if code := PublishBFF(context.Background(), opts); code != 1 {
 			t.Fatalf("code = %d", code)
 		}
@@ -384,15 +399,14 @@ func TestPublishAllFlow(t *testing.T) {
 		return az.Result{}
 	})
 	root := opts.Config.Root
-	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
-	writeFile(t, filepath.Join(root, "backends", "bff", "local.settings.json"), "{}")
+	seedPythonPublishFixture(t, root)
 	outputs := &config.Outputs{BFF: map[string]any{"functionAppName": "bff-mw-dev"}}
 	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
 		t.Fatal(err)
 	}
 	entries := map[string]cache.Entry{}
-	cache.Record(entries, "publish:functions", scopedFingerprint(opts.Config, cache.DirFingerprint(filepath.Join(root, "backends", "workers"))), "")
-	cache.Record(entries, "publish:bff", scopedFingerprint(opts.Config, cache.DirFingerprint(filepath.Join(root, "backends", "bff"))), "")
+	cache.Record(entries, "publish:functions", scopedFingerprint(opts.Config, pythonArtifactFingerprint(root, "workers")), "")
+	cache.Record(entries, "publish:bff", scopedFingerprint(opts.Config, pythonArtifactFingerprint(root, "bff")), "")
 	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
 		t.Fatal(err)
 	}

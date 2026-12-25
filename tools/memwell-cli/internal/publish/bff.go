@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
-	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
@@ -16,12 +14,12 @@ const (
 	preparePublishStep = "prepare-publish"
 )
 
-// PublishBFF deploys the .NET isolated BFF.
+// PublishBFF deploys the Python BFF artifact with Azure remote build.
 func PublishBFF(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	start := opts.Now()
 	opts.Log.InitCommandLog(publishBFFCommand)
-	fingerprint := cache.DirFingerprint(filepath.Join(opts.Config.Root, "backends", "bff"))
+	fingerprint := pythonArtifactFingerprint(opts.Config.Root, "bff")
 	if opts.shouldSkip("publish:bff", fingerprint) {
 		opts.Log.ProgressSteps(1, "Publishing BFF", func(p *log.Progress) {
 			p.Skip("cache-hit")
@@ -29,7 +27,6 @@ func PublishBFF(ctx context.Context, opts Options) int {
 		opts.Log.Success("Skipping publish-bff: code unchanged [cache-hit].")
 		return 0
 	}
-	ensureDotnetRuntime(opts, filepath.Join(opts.Config.Root, "backends", "bff"))
 	rc, failedStep, completed := runBFFPublish(ctx, opts, fingerprint)
 	if rc != 0 {
 		if !opts.nested {
@@ -52,10 +49,23 @@ func runBFFPublish(ctx context.Context, opts Options, fingerprint string) (int, 
 			rc = 1
 			return
 		}
+		artifact, err := preparePythonArtifact(opts, "bff")
+		if err != nil {
+			opts.Log.Error("Could not package Python BFF artifact: " + err.Error())
+			failedStep = preparePublishStep
+			p.Fail()
+			rc = 1
+			return
+		}
+		if opts.Log.DryRun() {
+			opts.Log.Info("  (dry-run) package Python BFF artifact for " + bffAppName)
+		} else {
+			opts.Log.Info("  " + stagedArtifactSummary(artifact))
+		}
 		p.Advance()
 		completed = append(completed, preparePublishStep)
 
-		code, err := publishBFFCode(ctx, opts, bffAppName)
+		code, err := publishBFFCode(ctx, opts, bffAppName, artifact)
 		rc = code
 		if err != nil {
 			failedStep = publishBFFCommand
@@ -64,7 +74,7 @@ func runBFFPublish(ctx context.Context, opts Options, fingerprint string) (int, 
 		}
 		p.Advance()
 		completed = append(completed, publishBFFCommand)
-		opts.Log.Success("Published .NET isolated BFF")
+		opts.Log.Success("Published Python BFF")
 		opts.recordSuccess("publish:bff", fingerprint)
 	})
 	return rc, failedStep, completed
@@ -98,12 +108,12 @@ func resolveBFFPublishTarget(opts Options) (string, bool) {
 	return bffAppName, true
 }
 
-func publishBFFCode(ctx context.Context, opts Options, bffAppName string) (int, error) {
+func publishBFFCode(ctx context.Context, opts Options, bffAppName string, artifact pythonArtifact) (int, error) {
 	rc := 0
-	err := opts.Log.Action("Publishing .NET isolated BFF to "+bffAppName+"...", func() error {
+	err := opts.Log.Action("Publishing Python BFF to "+bffAppName+"...", func() error {
 		rc = opts.Az.Run(ctx, az.Cmd(
-			"func", "azure", "functionapp", "publish", bffAppName, "--dotnet-version", "10.0",
-		).WithDir(filepath.Join(opts.Config.Root, "backends", "bff"))).ExitCode
+			"func", "azure", "functionapp", "publish", bffAppName, "--build", "remote",
+		).WithDir(artifact.StagingDir)).ExitCode
 		if rc != 0 {
 			return fmt.Errorf("exit %d", rc)
 		}

@@ -165,11 +165,15 @@ runtime registry) and then the environment. Deployment modes are `all` and
 `databases`. No Docker build, GHCR/ACR token or API container image is
 required.
 
-The background Workers app and BFF run on the .NET 10 isolated worker from
-`backends/workers` and `backends/bff`; shared logic lives in `backends/core`.
-Their Flex Consumption runtime is declared as `dotnet-isolated` in the
-corresponding Bicep modules; `./tools/shims/memwell publish functions` and
-`./tools/shims/memwell publish bff` publish the matching .NET projects.
+The background Workers app and BFF run on the Python 3.11 Functions v2 runtime
+from `backends/workers` and `backends/bff`; shared logic lives in the
+`memorywell-core` Python wheel built from `backends/core`. Their Flex
+Consumption runtime is declared as `python` `3.11` in the corresponding Bicep
+modules. `./tools/shims/memwell publish functions` and
+`./tools/shims/memwell publish bff` produce clean Linux staging artifacts
+(pinned `requirements.txt`, shared Core wheel and package manifest) and publish
+with Core Tools remote build (`--build remote`), preserving the existing FC1
+profiles, identities, VNet and Easy Auth boundary.
 
 ### Direct messaging provisioning
 

@@ -98,9 +98,13 @@ Do not edit generated files by hand.
 ## Local development
 
 - Start the BFF: `pnpm dev:bff` (Functions host on port `7071`).
-- The app uses the .NET isolated worker and requires the .NET 10 SDK plus Azure
-  Functions Core Tools v4. Copy `local.settings.json.template` to the ignored
-  `local.settings.json` for local Cosmos emulator settings.
+- The app uses the Python 3.11 Azure Functions v2 programming model
+  (`function_app.py` + `memorywell_bff`) and requires the locked `uv`
+  workspace environment plus Azure Functions Core Tools v4. Copy
+  `local.settings.json.template` to the ignored `local.settings.json` for local
+  Cosmos emulator settings. During the transition the legacy .NET host remains
+  available via `func start --dotnet-isolated`; set `BFF_PYTHON_HOST=1` to run
+  Playwright against the Python host.
 - Start the web/SWA proxy after the BFF is responding:
   `pnpm dev:web`.
 - Start Cosmos emulator, Azurite, BFF, and web together:

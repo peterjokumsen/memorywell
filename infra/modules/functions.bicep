@@ -40,6 +40,7 @@ var baseAppSettings = [
   { name: 'CosmosDBConnection__clientId', value: identityClientId }
   { name: 'CosmosDB_name', value: cosmosDatabase }
   { name: 'AZURE_CLIENT_ID', value: identityClientId }
+  { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'python' }
   { name: 'OTEL_SERVICE_NAME', value: 'memorywell-functions' }
   { name: 'DEPLOYMENT_ENVIRONMENT', value: inputs.global.environment }
   { name: 'OTEL_TRACES_SAMPLER_ARG', value: inputs.global.environment == 'dev' ? '1.0' : '0.25' }
@@ -186,8 +187,8 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
     }
     functionAppConfig: {
       runtime: {
-        name: 'dotnet-isolated'
-        version: '10.0'
+        name: 'python'
+        version: '3.11'
       }
       scaleAndConcurrency: {
         instanceMemoryMB: 2048
