@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
@@ -206,5 +207,189 @@ func TestPublishRejectsCrossEnvironmentOutputsProvenance(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "provenance mismatch") {
 		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestPublishWebPreflightFailurePaths(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		setup func(t *testing.T, opts Options)
+	}{
+		{
+			name: "outputs outside root",
+			setup: func(_ *testing.T, opts Options) {
+				opts.OutputsPath = "/etc/passwd"
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, buf := newPublishOptions(t, nil)
+			tt.setup(t, opts)
+			if code := PublishWeb(context.Background(), opts); code != 1 {
+				t.Fatalf("code = %d, want 1", code)
+			}
+			if !strings.Contains(buf.String(), "Publishing failed") {
+				t.Fatalf("output = %q", buf.String())
+			}
+		})
+	}
+	t.Run("malformed outputs", func(t *testing.T) {
+		opts, buf := newPublishOptions(t, nil)
+		writeFile(t, opts.Config.OutputsPath(), "{not-json")
+		if code := PublishWeb(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(buf.String(), "Could not load provisioning outputs") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
+	t.Run("nested preflight failure suppresses summary", func(t *testing.T) {
+		opts, buf := newPublishOptions(t, nil)
+		opts.OutputsPath = "/etc/passwd"
+		opts.nested = true
+		if code := PublishWeb(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if strings.Contains(buf.String(), "Publishing failed") {
+			t.Fatalf("nested output = %q", buf.String())
+		}
+	})
+}
+
+func TestProdProfileAndLegacySWAFallback(t *testing.T) {
+	cfg := config.FromEnv(t.TempDir(), map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "prod", "SUBSCRIPTION_ID": "sub"})
+	if !isProdProfile(cfg) || isDevProfile(cfg) {
+		t.Fatal("prod profile predicates incorrect")
+	}
+	opts, buf := newPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		switch {
+		case strings.Contains(joined, "staticwebapp secrets"):
+			return az.Result{Stdout: "token-123\n"}
+		case strings.Contains(joined, "staticwebapp show"):
+			if strings.Contains(joined, "web-mw-prod") {
+				return az.Result{ExitCode: 1}
+			}
+			return az.Result{Stdout: "westeurope\n"}
+		}
+		return az.Result{}
+	})
+	opts.Config.Environment = "prod"
+	opts.Config.RGName = "rg-mw-prod"
+	t.Setenv("MFE_STORAGE_ACCOUNT", "stmock")
+	t.Setenv("REMOTES_BASE_URL", "https://cdn.example/remotes")
+	t.Setenv("PUBLISH_APPS", "web-shell")
+	writeFile(t, filepath.Join(opts.Config.Root, "dist", "apps", "web-shell", "browser", "federation.manifest.prod.json"), `{"mfe1":"__REMOTES_BASE_URL__/mfe1"}`)
+	outputs := &config.Outputs{BFF: map[string]any{"functionAppName": "bff-mw-prod"}}
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if code := PublishWeb(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if !strings.Contains(buf.String(), "Using legacy Static Web App name web-mw") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestPublishWebDevStorageFailure(t *testing.T) {
+	opts, buf := newPublishOptions(t, func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "container list") {
+			return az.Result{ExitCode: 1}
+		}
+		return az.Result{}
+	})
+	t.Setenv("MFE_STORAGE_ACCOUNT", "stmock")
+	t.Setenv("PUBLISH_APPS", "web-shell")
+	opts.Sleep = func(time.Duration) {}
+	if code := PublishWeb(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1", code)
+	}
+	if !strings.Contains(buf.String(), "Storage data access unavailable") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}
+
+func TestDeployWebShellFailureBranches(t *testing.T) {
+	t.Run("missing token", func(t *testing.T) {
+		opts, buf := newPublishOptions(t, func(cmd az.Command) az.Result {
+			if strings.Contains(strings.Join(cmd.Args, " "), "staticwebapp show") {
+				return az.Result{Stdout: "westeurope\n"}
+			}
+			return az.Result{}
+		})
+		opts.setDefaults()
+		if code := deployWebShell(context.Background(), opts, "", &config.Outputs{}); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(buf.String(), "Could not read Static Web App deployment token") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
+	t.Run("missing SWA", func(t *testing.T) {
+		opts, buf := newPublishOptions(t, func(az.Command) az.Result { return az.Result{ExitCode: 1} })
+		opts.setDefaults()
+		if code := deployWebShell(context.Background(), opts, "", &config.Outputs{}); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(buf.String(), "legacy fallback") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
+	t.Run("staging missing BFF app", func(t *testing.T) {
+		opts, buf := newStagingPublishOptions(t, func(cmd az.Command) az.Result {
+			joined := strings.Join(cmd.Args, " ")
+			switch {
+			case strings.Contains(joined, "staticwebapp secrets"):
+				return az.Result{Stdout: "token-123\n"}
+			case strings.Contains(joined, "staticwebapp show"):
+				return az.Result{Stdout: "westeurope\n"}
+			}
+			return az.Result{}
+		})
+		opts.setDefaults()
+		shellDist := filepath.Join(opts.Config.Root, "dist", "apps", "web-shell", "browser")
+		writeFile(t, filepath.Join(shellDist, "federation.manifest.prod.json"), `{"mfe1":"__REMOTES_BASE_URL__/mfe1"}`)
+		if code := deployWebShell(context.Background(), opts, "https://cdn.example/remotes", &config.Outputs{}); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(buf.String(), "BFF function app name is required") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
+}
+
+func TestManifestAndStorageHelperBranches(t *testing.T) {
+	opts, _ := newPublishOptions(t, nil)
+	opts.setDefaults()
+	shellDist := filepath.Join(opts.Config.Root, "dist", "apps", "web-shell", "browser")
+	writeFile(t, filepath.Join(shellDist, "federation.manifest.prod.json"), "{not-json")
+	if err := prepareRemoteManifest(opts, shellDist, ""); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
+		t.Fatalf("invalid JSON err = %v", err)
+	}
+	opts.Log.SetDryRun(true)
+	writeFile(t, filepath.Join(shellDist, "federation.manifest.prod.json"), `{"a":"b"}`)
+	if err := prepareRemoteManifest(opts, shellDist, ""); err != nil {
+		t.Fatalf("dry-run prepareRemoteManifest: %v", err)
+	}
+	opts.Log.SetDryRun(false)
+
+	opts.Az = &az.Fake{Handler: func(az.Command) az.Result { return az.Result{ExitCode: 1} }}
+	if code := linkBFF(context.Background(), opts, "web-mw-dev", "bff-missing"); code != 1 {
+		t.Fatalf("linkBFF code = %d, want 1", code)
+	}
+	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "storage account show") {
+			return az.Result{Stdout: "/scope\n"}
+		}
+		return az.Result{}
+	}}
+	ensureStorageAccess(context.Background(), opts, "stmock")
+	if got := resolveRemotesBaseURL(context.Background(), opts, "", "https://existing"); got != "https://existing" {
+		t.Fatalf("resolveRemotesBaseURL = %q", got)
+	}
+	opts.Az = &az.Fake{Handler: func(az.Command) az.Result { return az.Result{} }}
+	if got := resolveRemotesBaseURL(context.Background(), opts, "stmock", ""); got != "" {
+		t.Fatalf("resolveRemotesBaseURL missing endpoint = %q", got)
 	}
 }
