@@ -180,8 +180,12 @@ resource containersLoop 'Microsoft.DocumentDB/databaseAccounts/sqlDatabases/cont
 // Scoped to the database rather than the account so a future second database
 // is not implicitly readable.
 
+var dataRolePrincipalIds = empty(inputs.global.developerPrincipalObjectId)
+  ? identityPrincipalIds
+  : union(identityPrincipalIds, [inputs.global.developerPrincipalObjectId])
+
 resource dataRoles 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2025-10-15' = [
-  for principal in identityPrincipalIds: {
+  for principal in dataRolePrincipalIds: {
     parent: account
     name: guid(database.id, principal, cosmosDataContributorRoleId)
     properties: {

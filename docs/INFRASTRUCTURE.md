@@ -28,7 +28,9 @@ it as an existing group.
   overrides. Public endpoints still use managed identity, Cosmos
   `disableLocalAuth: true`, least-privilege data-plane RBAC, TLS, no anonymous
   blob access, explicit application CORS and authenticated BFF/owner
-  authorization. Synthetic/disposable tags apply.
+  authorization. Dev grants the configured `DEVELOPER_OBJECT_ID` scoped Cosmos
+  DB Data Contributor access for operator tooling; staging/test/prod do not.
+  Synthetic/disposable tags apply.
 - `staging` — production-parity private networking with synthetic
   `protected`/`synthetic` tags and on-demand lifecycle. Cosmos public access is
   disabled and missing/invalid private outputs fail closed, never falling back
