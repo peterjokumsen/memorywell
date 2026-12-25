@@ -613,7 +613,7 @@ rm -rf dist/.playwright
 # shared shell port 4200 collision noted below.
 rm -rf dist/.playwright
 env WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec nx run-many -t e2e \
-  --projects=web-dashboard,web-shell,web-chat,screenshot-report \
+  --projects=web-dashboard,web-shell,web-chat,ci-dashboard \
   --parallel=1 --skip-nx-cache --output-style=stream
 rm -rf dist/.playwright
 env WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec nx run-many -t e2e \
@@ -635,7 +635,7 @@ WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec nx run web-capture:e2e-ci \
 ### Measured local results
 
 Unsharded full web scope (`tag:platform:angular`, 9 projects including
-`screenshot-report`):
+`ci-dashboard`):
 
 | Run                              | Wall time           | Nx duration | Tests (passed/skipped) | Screenshots | Peak RSS |
 | -------------------------------- | ------------------- | ----------- | ---------------------- | ----------- | -------- |

@@ -30,12 +30,12 @@ class NxInputBoundaryTests(unittest.TestCase):
         self.nx = load_json(NX_JSON)
 
     def test_screenshot_report_inputs_cover_generator_cli_and_report_actions(self):
-        project = load_json(ROOT / "apps" / "screenshot-report" / "project.json")
+        project = load_json(ROOT / "apps" / "ci-dashboard" / "project.json")
         self.assertNotIn("implicitDependencies", project)
         for target_name in ("build", "test", "test:coverage"):
             inputs = project["targets"][target_name]["inputs"]
-            self.assertIn("screenshotReport", inputs, target_name)
-        report_inputs = set(named_inputs(self.nx, "screenshotReport"))
+            self.assertIn("ciDashboard", inputs, target_name)
+        report_inputs = set(named_inputs(self.nx, "ciDashboard"))
         for expected in [
             "{workspaceRoot}/tools/memwell-cli/internal/screenshotreport/**/*",
             "{workspaceRoot}/tools/memwell-cli/internal/visualdiff/*.go",

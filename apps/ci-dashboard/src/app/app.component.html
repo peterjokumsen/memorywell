@@ -1,0 +1,211 @@
+<div class="report-shell">
+  <mw-app-shell
+    [activeSection]="activeSection()"
+    [dashboardAvailable]="dashboardState() === 'loaded'"
+    [screenshotsAvailable]="!!manifest()"
+    [showThemeControl]="showShellThemeControl()"
+    [themePreference]="themePreference()"
+    (sectionChange)="selectSection($event)"
+    (themePreferenceChange)="setThemePreference($event)"
+  />
+
+  @if (activeSection() === 'screenshots') {
+    <mw-report-header
+      [baselineLabel]="manifest()?.baseline?.label ?? null"
+      [summary]="manifest() ? summary() : null"
+      [themePreference]="themePreference()"
+      [selectedStatuses]="filters().statuses"
+      (themePreferenceChange)="setThemePreference($event)"
+      (statusToggle)="state.toggleStatusFilter($event)"
+      (totalSelect)="state.selectTotalFilter()"
+    />
+
+    <mw-report-overview [manifest]="manifest()" />
+
+    @if (state.urlNotices().length > 0) {
+      <output class="url-notices" aria-live="polite" aria-label="URL restoration notices">
+        @for (notice of state.urlNotices(); track notice) {
+          <span class="url-notice">{{ notice }}</span>
+        }
+      </output>
+    }
+
+    @if (loading()) {
+      <output class="state-message">Loading screenshot report…</output>
+    } @else if (error()) {
+      <div class="state-message error-message" role="alert">
+        <h2>Unable to load the screenshot report</h2>
+        <p>{{ error() }}</p>
+      </div>
+    } @else if (!manifest()) {
+      <section class="state-message report-empty" aria-label="Screenshot report unavailable">
+        <h2>Screenshots are not available for this report</h2>
+        <p>
+          This published CI report does not include a screenshot capture or comparison manifest.
+          Review the Overview and Affected projects sections for the candidate's CI evidence.
+        </p>
+      </section>
+    } @else if (state.entries().length === 0) {
+      <section class="state-message report-empty">
+        <h2>
+          {{
+            state.overview()?.captureStatus === 'failed'
+              ? 'Capture failed'
+              : 'No screenshots in this report'
+          }}
+        </h2>
+        <p>
+          {{
+            state.overview()?.captureStatus === 'failed'
+              ? 'The capture job failed and produced zero screenshots. Check the source run before treating this as an empty capture.'
+              : 'This manifest has zero screenshot entries. Review the capture and comparison status above for the recorded outcome.'
+          }}
+        </p>
+      </section>
+    } @else {
+      <mw-report-filter-toolbar
+        [entriesCount]="state.entries().length"
+        [displayedCount]="state.displayedCount()"
+        [options]="state.options()"
+        [filters]="filters()"
+        [appCounts]="state.appCounts()"
+        [activeChips]="state.activeChips()"
+        [hasActiveFilters]="state.hasActiveFilters()"
+        [sortKey]="sortKey()"
+        [reportView]="reportView()"
+        [runContextLabel]="state.runContextLabel()"
+        [copyStatus]="copyStatus()"
+        [copyFallbackUrl]="copyFallbackUrl()"
+        [viewerOpen]="!!viewerEntry()"
+        (viewChange)="state.updateView($event)"
+        (sortChange)="state.updateSort($event)"
+        (searchChange)="state.updateSearch($event)"
+        (filterToggle)="state.toggleFilter($event.field, $event.value)"
+        (chipRemove)="state.removeActiveFilter($event)"
+        (resetFilters)="state.resetFilters()"
+        (copyViewLink)="state.copyFilteredViewLink()"
+      />
+
+      @if (state.filteredEntries().length === 0) {
+        <section class="state-message filter-empty" data-testid="filter-empty">
+          <h2>No screenshots match the current search and filters</h2>
+          <p>Adjust the search or clear all filters to see screenshots again.</p>
+          <button type="button" class="reset-button" (click)="state.resetFilters()">
+            Clear all filters
+          </button>
+        </section>
+      } @else if (reportView() === 'matrix') {
+        @if (state.matrixGroups().length === 0) {
+          <section class="state-message filter-empty">
+            <h2>No screenshots or expected coverage match the current search and filters.</h2>
+            <button type="button" class="reset-button" (click)="state.resetFilters()">
+              Clear all filters
+            </button>
+          </section>
+        } @else {
+          <mw-report-matrix
+            [groups]="state.matrixGroups()"
+            [collapsedGroups]="state.collapsedGroups()"
+            (groupToggle)="state.toggleGroup($event.platform, $event.app)"
+            (openEntry)="state.openEntry($event)"
+          />
+        }
+      } @else {
+        <mw-report-gallery
+          [groups]="state.galleryGroups()"
+          [collapsedGroups]="state.collapsedGroups()"
+          [reportView]="reportView()"
+          [changeCount]="state.changeEntries().length"
+          [unchangedCount]="state.unchangedEntries().length"
+          [showUnchangedInChanges]="state.showUnchangedInChanges()"
+          (toggleUnchanged)="state.toggleUnchangedInChanges()"
+          (groupToggle)="state.toggleGroup($event.platform, $event.app)"
+          (openEntry)="state.openEntry($event.entry, $event.mode)"
+        />
+      }
+    }
+
+    @if (viewerEntry(); as entry) {
+      <mw-comparison-viewer
+        [entry]="entry"
+        [entries]="state.viewerEntries()"
+        [viewerIndex]="state.viewerIndex()"
+        [mode]="viewerMode()"
+        [reducedMotion]="reducedMotion()"
+        [copyStatus]="copyStatus()"
+        [copyFallbackUrl]="copyFallbackUrl()"
+        [runContextLabel]="state.runContextLabel()"
+        (modeChange)="state.setViewerMode($event)"
+        (viewerClose)="state.closeViewer()"
+        (step)="state.stepViewer($event)"
+        (copyScreenshotLink)="state.copyScreenshotLink()"
+      />
+    }
+  } @else {
+    @if (dashboardState() === 'loading') {
+      <output class="state-message">Loading CI dashboard report…</output>
+    } @else if (dashboardState() === 'error') {
+      <div class="state-message error-message" role="alert">
+        <h2>Unable to load the CI dashboard report</h2>
+        <p>{{ dashboardError() }}</p>
+        @if (manifest()) {
+          <p>The legacy screenshot report remains available in the Screenshots section.</p>
+        }
+      </div>
+    } @else if (dashboardReport(); as report) {
+      @switch (activeSection()) {
+        @case ('overview') {
+          <section class="dashboard-section" aria-labelledby="dashboard-overview-title">
+            <h2 id="dashboard-overview-title">CI overview</h2>
+            <p class="status-line">
+              Gate status: <strong>{{ report.gate.status }}</strong> · Run
+              <strong>{{ report.run.conclusion || 'unknown' }}</strong>
+              @if (report.candidate.pullRequest) {
+                · PR #{{ report.candidate.pullRequest }}
+              }
+            </p>
+            <p>
+              Candidate <code>{{ report.candidate.sha || 'unavailable' }}</code> · scope
+              <strong>{{ report.scope.mode }}</strong> ({{ report.scope.reason }})
+            </p>
+          </section>
+        }
+        @case ('affected') {
+          <section class="state-message dashboard-section">
+            <h2>Affected projects</h2>
+            <p>
+              Incremental:
+              {{ report.scope.incremental.affectedProjects.join(', ') || 'none known' }} ·
+              Cumulative: {{ report.scope.cumulative.affectedProjects.join(', ') || 'none known' }}
+            </p>
+          </section>
+        }
+        @case ('nx') {
+          <section class="state-message dashboard-section">
+            <h2>Nx execution</h2>
+            <p>Execution mode: {{ report.nx.executionMode }} · {{ report.nx.executionReason }}</p>
+          </section>
+        }
+        @case ('quality') {
+          <section class="state-message dashboard-section">
+            <h2>Tests and quality</h2>
+            <p>SonarCloud gate: {{ report.sonar.gateStatus || report.sonar.status }}</p>
+          </section>
+        }
+      }
+    } @else {
+      <section class="state-message report-empty" aria-label="CI dashboard unavailable">
+        <h2>Structured CI dashboard report unavailable</h2>
+        <p>
+          This published report was produced without a structured CI workflow report. The
+          authoritative check result and logs remain in the linked GitHub Actions run.
+        </p>
+        @if (manifest()) {
+          <button type="button" class="reset-button" (click)="selectSection('screenshots')">
+            Open screenshot report
+          </button>
+        }
+      </section>
+    }
+  }
+</div>

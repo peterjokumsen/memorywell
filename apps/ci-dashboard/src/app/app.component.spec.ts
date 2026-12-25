@@ -3,6 +3,7 @@ import { By } from '@angular/platform-browser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from './app.component';
 import { ComparisonViewerComponent } from './comparison-viewer.component';
+import { DashboardDataService } from './dashboard/dashboard-data.service';
 import {
   summarizeEntries,
   type ScreenshotManifest,
@@ -71,7 +72,13 @@ async function render(
 ): Promise<ComponentFixture<AppComponent>> {
   await TestBed.configureTestingModule({
     imports: [AppComponent],
-    providers: [{ provide: ReportDataService, useValue: { load: vi.fn(load) } }],
+    providers: [
+      { provide: ReportDataService, useValue: { load: vi.fn(load) } },
+      {
+        provide: DashboardDataService,
+        useValue: { load: vi.fn(async () => ({ status: 'missing' as const })) },
+      },
+    ],
   }).compileComponents();
   const fixture = TestBed.createComponent(AppComponent);
   fixture.detectChanges();

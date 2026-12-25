@@ -108,7 +108,7 @@ def output_map(result: nightly_gate.GateResult) -> dict[str, str]:
 
 class NightlyGateEvaluationTests(unittest.TestCase):
     def test_schedule_and_manual_dispatch_always_qualify_full(self):
-        evaluator = FakeEvaluator(response_for(["screenshot-report"]))
+        evaluator = FakeEvaluator(response_for(["ci-dashboard"]))
         for event_name, reason in [
             ("schedule", "schedule-full"),
             ("workflow_dispatch", "workflow-dispatch-full"),
@@ -130,7 +130,7 @@ class NightlyGateEvaluationTests(unittest.TestCase):
                 self.assertIn(reason, summary)
 
     def test_main_push_qualifies_only_when_screenshot_report_is_affected(self):
-        affected = FakeEvaluator(response_for(["memwell-cli", "screenshot-report"]))
+        affected = FakeEvaluator(response_for(["memwell-cli", "ci-dashboard"]))
         result = nightly_gate.evaluate_gate(
             "push",
             "refs/heads/main",
@@ -141,8 +141,8 @@ class NightlyGateEvaluationTests(unittest.TestCase):
         )
         self.assertTrue(result.eligible)
         self.assertFalse(result.failed)
-        self.assertEqual(result.reason, "screenshot-report-affected")
-        self.assertEqual(result.affected_projects, ("memwell-cli", "screenshot-report"))
+        self.assertEqual(result.reason, "ci-dashboard-affected")
+        self.assertEqual(result.affected_projects, ("ci-dashboard", "memwell-cli"))
         self.assertEqual(len(affected.calls), 1)
         operations, kwargs = affected.calls[0]
         self.assertEqual(
@@ -165,11 +165,11 @@ class NightlyGateEvaluationTests(unittest.TestCase):
         summary = result.summary_markdown()
         self.assertIn(BASE, summary)
         self.assertIn(HEAD, summary)
-        self.assertIn("screenshot-report", summary)
+        self.assertIn("ci-dashboard", summary)
         self.assertIn("will run", summary)
         outputs = output_map(result)
         self.assertEqual(outputs["eligible"], "true")
-        self.assertEqual(outputs["affected_projects"], '["memwell-cli", "screenshot-report"]')
+        self.assertEqual(outputs["affected_projects"], '["ci-dashboard", "memwell-cli"]')
         self.assertFalse(result.document()["failed"])
 
         unaffected = FakeEvaluator(response_for(["ci-cli"]))
@@ -183,7 +183,7 @@ class NightlyGateEvaluationTests(unittest.TestCase):
         )
         self.assertFalse(skipped.eligible)
         self.assertFalse(skipped.failed)
-        self.assertEqual(skipped.reason, "screenshot-report-not-affected")
+        self.assertEqual(skipped.reason, "ci-dashboard-not-affected")
         outputs = output_map(skipped)
         self.assertEqual(outputs["eligible"], "false")
         self.assertEqual(outputs["affected_project_count"], "1")
@@ -192,7 +192,7 @@ class NightlyGateEvaluationTests(unittest.TestCase):
         self.assertIn("skipped", summary)
 
     def test_large_affected_project_output_is_bounded_valid_json(self):
-        projects = ["screenshot-report", *[f"project-with-a-long-name-{index:02d}" for index in range(60)]]
+        projects = ["ci-dashboard", *[f"project-with-a-long-name-{index:02d}" for index in range(60)]]
         result = nightly_gate.evaluate_gate(
             "push",
             "refs/heads/main",
@@ -212,7 +212,7 @@ class NightlyGateEvaluationTests(unittest.TestCase):
         self.assertIn("… (+", result.summary_markdown())
 
     def test_invalid_push_range_ref_and_event_fail_closed(self):
-        evaluator = FakeEvaluator(response_for(["screenshot-report"]))
+        evaluator = FakeEvaluator(response_for(["ci-dashboard"]))
         cases = [
             (
                 "missing base",
@@ -297,7 +297,7 @@ class NightlyGateEvaluationTests(unittest.TestCase):
         ]
         for expected_detail, merge_base in cases:
             with self.subTest(detail=expected_detail):
-                evaluator = FakeEvaluator(response_for(["screenshot-report"]))
+                evaluator = FakeEvaluator(response_for(["ci-dashboard"]))
                 result = nightly_gate.evaluate_gate(
                     "push",
                     "refs/heads/main",
@@ -366,7 +366,7 @@ class NightlyGateEvaluationTests(unittest.TestCase):
             ),
             (
                 "malformed projects",
-                response_for("screenshot-report"),
+                response_for("ci-dashboard"),
                 "malformed-evaluator-response",
                 "list of project names",
             ),
@@ -398,7 +398,7 @@ class NightlyGateEvaluationTests(unittest.TestCase):
         )
         self.assertFalse(result.failed)
         self.assertFalse(result.eligible)
-        self.assertEqual(result.reason, "screenshot-report-not-affected")
+        self.assertEqual(result.reason, "ci-dashboard-not-affected")
         self.assertEqual(result.affected_projects, ())
         self.assertIn("none", result.summary_markdown())
 
@@ -443,7 +443,7 @@ class NightlyGateGitRangeTests(unittest.TestCase):
             os.chdir(repo)
             try:
                 for base, head in [(first, multi_head), (previous_main, merge_head)]:
-                    evaluator = FakeEvaluator(response_for(["screenshot-report"]))
+                    evaluator = FakeEvaluator(response_for(["ci-dashboard"]))
                     result = nightly_gate.evaluate_gate(
                         "push",
                         "refs/heads/main",
@@ -466,7 +466,7 @@ class NightlyGateCliTests(unittest.TestCase):
     def test_cli_writes_outputs_summary_document_and_exit_codes(self):
         unaffected = nightly_gate.GateResult(
             eligible=False,
-            reason="screenshot-report-not-affected",
+            reason="ci-dashboard-not-affected",
             event_name="push",
             ref="refs/heads/main",
             base=BASE,
@@ -509,11 +509,11 @@ class NightlyGateCliTests(unittest.TestCase):
             )
             self.assertEqual(outputs["eligible"], "false")
             self.assertEqual(outputs["failed"], "false")
-            self.assertEqual(outputs["reason"], "screenshot-report-not-affected")
+            self.assertEqual(outputs["reason"], "ci-dashboard-not-affected")
             self.assertIn("Nightly E2E eligibility gate", summary.read_text(encoding="utf-8"))
             self.assertEqual(
                 json.loads(document.read_text(encoding="utf-8"))["reason"],
-                "screenshot-report-not-affected",
+                "ci-dashboard-not-affected",
             )
             self.assertIn("eligible=false", stdout.getvalue())
 

@@ -205,6 +205,32 @@ export class ReportStateService {
     }
   }
 
+  /**
+   * Loads the screenshot manifest when present. CI dashboard-only report
+   * directories intentionally omit manifest.json; legacy screenshot reports
+   * continue to load unchanged while malformed/HTTP errors remain explicit.
+   */
+  async loadOptional(): Promise<void> {
+    this.loading.set(true);
+    this.error.set(null);
+    try {
+      const manifest = await this.reportData.load();
+      this.manifest.set(manifest);
+      this.restoreFromLocation();
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Could not load screenshot manifest.';
+      if (message.startsWith('Could not load screenshot manifest (404)')) {
+        this.manifest.set(null);
+        this.error.set(null);
+      } else {
+        this.error.set(message);
+      }
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
   updateFilter(field: FilterField, value: string): void {
     const patch = singleFilterPatch(field, value.trim());
     if (patch) {

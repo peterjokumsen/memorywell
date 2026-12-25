@@ -204,9 +204,9 @@ prefixes, changed-path matching or arbitrary web project presence:
   also triggers on `main` pushes behind a lightweight read-only, no-cloud
   `gate` job (`ci nightly-gate`, full-history checkout and pinned Node/pnpm
   setup only for push events). A push qualifies only when Nx selects
-  `screenshot-report` as affected over the exact `before` → `after` range;
+  `ci-dashboard` as affected over the exact `before` → `after` range;
   verified unaffected pushes skip `web-screenshots`, `bff-e2e` and
-  `screenshot-report` (including Pages deployment) before runner setup.
+  `ci-dashboard` (including Pages deployment) before runner setup.
   Scheduled and authorized manual-dispatch runs bypass scope selection and
   always run the full suites; invalid ranges, graph failures and malformed
   output fail closed with summary evidence. Existing workflow/Pages

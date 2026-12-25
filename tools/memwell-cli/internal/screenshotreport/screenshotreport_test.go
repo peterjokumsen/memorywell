@@ -944,7 +944,7 @@ func TestAssembleSiteAddsRootThemeAssetsToRestoredSite(t *testing.T) {
 }
 
 func TestSharedThemeAssetsMatchReportAppCopies(t *testing.T) {
-	reportAppSource := filepath.Join("..", "..", "..", "..", "apps", "screenshot-report", "src")
+	reportAppSource := filepath.Join("..", "..", "..", "..", "apps", "ci-dashboard", "src")
 	for name, expected := range map[string][]byte{
 		reportThemeCSSFileName: reportThemeCSS,
 		reportThemeJSFileName:  reportThemeJS,
@@ -955,7 +955,7 @@ func TestSharedThemeAssetsMatchReportAppCopies(t *testing.T) {
 		}
 		if !bytes.Equal(got, expected) {
 			t.Errorf(
-				"%s differs from the canonical embedded theme asset; copy tools/memwell-cli/internal/screenshotreport/assets/%s to apps/screenshot-report/src/%s",
+				"%s differs from the canonical embedded theme asset; copy tools/memwell-cli/internal/screenshotreport/assets/%s to apps/ci-dashboard/src/%s",
 				name,
 				name,
 				name,

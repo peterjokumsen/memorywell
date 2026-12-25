@@ -188,6 +188,7 @@ class WorkflowContractTests(unittest.TestCase):
                 "publish-pr-screenshot-report.yml",
                 "release.yml",
                 "sonar.yml",
+                "staging-lifecycle.yml",
                 "teardown.yml",
             ],
         )
@@ -1061,7 +1062,7 @@ class WorkflowContractTests(unittest.TestCase):
             "restore-dotnet: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
             "restore-dotnet-tools: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
             "install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}",
-            "install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' }}",
+            "install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' || needs.preflight.outputs.needs_python_coverage != 'false' }}",
         ]:
             self.assertIn(expected, validate)
         for expected in ["node: 'true'", "install-node-deps: 'true'", "go: 'true'", "playwright: 'true'"]:
@@ -1178,7 +1179,7 @@ class WorkflowContractTests(unittest.TestCase):
         all_workflows = "\n".join(
             path.read_text(encoding="utf-8") for path in WORKFLOWS.glob("*.yml")
         )
-        self.assertEqual(all_workflows.count("functions: 'true'"), 2)
+        self.assertEqual(all_workflows.count("functions: 'true'"), 3)
         self.assertIn("functions: 'true'", (WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
         action = (
             ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"

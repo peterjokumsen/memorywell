@@ -1,14 +1,14 @@
 {
-  "name": "screenshot-report",
+  "name": "ci-dashboard",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
-  "sourceRoot": "apps/screenshot-report/src",
+  "sourceRoot": "apps/ci-dashboard/src",
   "projectType": "application",
   "tags": ["scope:web", "type:report", "platform:angular"],
   "targets": {
     "build": {
       "executor": "@memorywell/web-plugin:build",
-      "outputs": ["{workspaceRoot}/dist/apps/screenshot-report"],
-      "inputs": ["default", "nodeShared", "webTooling", "^production", "screenshotReport"]
+      "outputs": ["{workspaceRoot}/dist/apps/ci-dashboard"],
+      "inputs": ["default", "nodeShared", "webTooling", "^production", "ciDashboard"]
     },
     "serve": {
       "executor": "@memorywell/web-plugin:serve",
@@ -24,9 +24,9 @@
         "nodeShared",
         "webTooling",
         "^production",
-        "screenshotReport"
+        "ciDashboard"
       ],
-      "outputs": ["{workspaceRoot}/coverage/apps/screenshot-report"],
+      "outputs": ["{workspaceRoot}/coverage/apps/ci-dashboard"],
       "configurations": {
         "coverage": {
           "coverage": true
@@ -41,9 +41,9 @@
         "nodeShared",
         "webTooling",
         "^production",
-        "screenshotReport"
+        "ciDashboard"
       ],
-      "outputs": ["{workspaceRoot}/coverage/apps/screenshot-report"],
+      "outputs": ["{workspaceRoot}/coverage/apps/ci-dashboard"],
       "options": {
         "coverage": true
       }

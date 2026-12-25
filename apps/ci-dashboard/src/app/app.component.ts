@@ -1,5 +1,16 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnDestroy,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { AppShellComponent, type DashboardSection } from './app-shell.component';
 import { ComparisonViewerComponent } from './comparison-viewer.component';
+import { DashboardDataService } from './dashboard/dashboard-data.service';
+import type { DashboardReport } from './dashboard/dashboard-report';
 import { ReportFilterToolbarComponent } from './report-filter-toolbar.component';
 import type { FilterField } from './report-filters';
 import { ReportGalleryComponent } from './report-gallery.component';
@@ -11,10 +22,13 @@ import type { ReportThemePreference } from './report-theme';
 import { ReportThemeService } from './report-theme.service';
 import type { ViewerMode } from './report-url';
 
+type DashboardLoadState = 'loading' | 'loaded' | 'missing' | 'error';
+
 @Component({
-  selector: 'mw-screenshot-report-root',
+  selector: 'mw-ci-dashboard-root',
   standalone: true,
   imports: [
+    AppShellComponent,
     ComparisonViewerComponent,
     ReportFilterToolbarComponent,
     ReportGalleryComponent,
@@ -30,6 +44,7 @@ import type { ViewerMode } from './report-url';
 export class AppComponent implements OnInit, OnDestroy {
   readonly state = inject(ReportStateService);
   readonly theme = inject(ReportThemeService);
+  private readonly dashboardData = inject(DashboardDataService);
 
   readonly manifest = this.state.manifest;
   readonly summary = this.state.summary;
@@ -46,12 +61,52 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly themePreference = this.theme.preference;
   readonly resolvedReportTheme = this.theme.resolvedTheme;
 
+  readonly selectedSection = signal<DashboardSection | null>(null);
+  readonly dashboardReport = signal<DashboardReport | null>(null);
+  readonly dashboardState = signal<DashboardLoadState>('loading');
+  readonly dashboardError = signal<string | null>(null);
+  readonly activeSection = computed<DashboardSection>(() => {
+    const selected = this.selectedSection();
+    if (selected) return selected;
+    if (this.dashboardState() === 'loaded') return 'overview';
+    if (this.dashboardState() === 'loading') return 'screenshots';
+    if (this.manifest() || this.state.error() || this.loading()) return 'screenshots';
+    return 'overview';
+  });
+
   ngOnInit(): void {
-    void this.state.load();
+    void this.loadReports();
   }
 
   ngOnDestroy(): void {
     this.state.destroy();
+  }
+
+  private async loadReports(): Promise<void> {
+    const dashboardLoad = this.dashboardData.load().then((result) => {
+      if (result.status === 'loaded') {
+        this.dashboardReport.set(result.report);
+        this.dashboardState.set('loaded');
+        this.dashboardError.set(null);
+      } else if (result.status === 'missing') {
+        this.dashboardReport.set(null);
+        this.dashboardState.set('missing');
+        this.dashboardError.set(null);
+      } else {
+        this.dashboardReport.set(null);
+        this.dashboardState.set('error');
+        this.dashboardError.set(result.error);
+      }
+    });
+    await Promise.all([dashboardLoad, this.state.loadOptional()]);
+  }
+
+  selectSection(section: DashboardSection): void {
+    this.selectedSection.set(section);
+  }
+
+  showShellThemeControl(): boolean {
+    return this.activeSection() !== 'screenshots';
   }
 
   setThemePreference(preference: ReportThemePreference): void {

@@ -17,7 +17,7 @@ export default defineConfig({
   },
   projects: [{ name: 'Desktop Chrome', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: `${JSON.stringify(process.execPath)} ${JSON.stringify(serveScript)} dist/apps/screenshot-report/browser 4208`,
+    command: `${JSON.stringify(process.execPath)} ${JSON.stringify(serveScript)} dist/apps/ci-dashboard/browser 4208`,
     url: 'http://localhost:4208',
     reuseExistingServer: process.env['E2E_REUSE_SERVER'] === '1',
     cwd: workspaceRoot,

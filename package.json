@@ -15,8 +15,8 @@
     "build:cli": "pnpm exec nx build memwell-cli",
     "test:cli": "pnpm exec nx test memwell-cli",
     "lint:cli": "pnpm exec nx lint memwell-cli",
-    "build:web": "pnpm exec nx run-many -t build -p screenshot-report,web-shell,web-dashboard,web-timeline,web-capture,web-chat,web-review,web-admin,web-admin-invite-claim",
-    "test:web": "pnpm exec nx run-many -t test -p ts-lib-domain,ts-lib-api-client,web-lib-auth,web-lib-ui,screenshot-report,web-shell,web-dashboard,web-timeline,web-capture,web-chat,web-review,web-admin,web-admin-invite-claim",
+    "build:web": "pnpm exec nx run-many -t build -p ci-dashboard,web-shell,web-dashboard,web-timeline,web-capture,web-chat,web-review,web-admin,web-admin-invite-claim",
+    "test:web": "pnpm exec nx run-many -t test -p ts-lib-domain,ts-lib-api-client,web-lib-auth,web-lib-ui,ci-dashboard,web-shell,web-dashboard,web-timeline,web-capture,web-chat,web-review,web-admin,web-admin-invite-claim",
     "check:web-deps": "pnpm exec nx run @memorywell/web-plugin:check-web-deps",
     "check:api-routes": "pnpm exec nx run @memorywell/api-plugin:check-api-routes",
     "docs:dup": "jscpd docs --min-lines 10 --min-tokens 50"

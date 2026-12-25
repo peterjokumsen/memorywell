@@ -44,8 +44,10 @@ remediation command.
   `complexipy` on `PATH`, and validates the exact pinned versions. The
   `setup-native-toolchain` `install-python-lint` input is wired in `ci.yml`
   from the preflight `needs_python_lint` plan output (conservative fallback
-  true); `sonar.yml` full coverage enables it because workspace tests exercise
-  nested `ci-cli:lint` runs. The opt-in Nx Cloud worker template installs the
+  true) and also when `needs_python_coverage` is planned, because cumulative
+  `ci-cli:test:coverage` runs exercise pinned-tool behavior even on stacked PRs
+  whose incremental scope has no Python lint target; `sonar.yml` full coverage
+  enables it for the same nested-tool reason. The opt-in Nx Cloud worker template installs the
   same hash-locked requirements and verifies the pinned versions; distributed
   worker execution was not dispatched/verified in this session (pilot remains
   opt-in/off by default).

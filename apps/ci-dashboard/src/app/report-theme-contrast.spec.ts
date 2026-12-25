@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 const sharedThemePath = [
   resolve(process.cwd(), 'src/report-theme.css'),
-  resolve(process.cwd(), 'apps/screenshot-report/src/report-theme.css'),
+  resolve(process.cwd(), 'apps/ci-dashboard/src/report-theme.css'),
   resolve(
     process.cwd(),
     '../../tools/memwell-cli/internal/screenshotreport/assets/report-theme.css',
@@ -12,7 +12,7 @@ const sharedThemePath = [
 ].find(existsSync);
 const globalStylesPath = [
   resolve(process.cwd(), 'src/styles.scss'),
-  resolve(process.cwd(), 'apps/screenshot-report/src/styles.scss'),
+  resolve(process.cwd(), 'apps/ci-dashboard/src/styles.scss'),
 ].find(existsSync);
 if (!sharedThemePath) throw new Error('Could not locate shared report theme stylesheet');
 if (!globalStylesPath) throw new Error('Could not locate screenshot-report styles.scss');
