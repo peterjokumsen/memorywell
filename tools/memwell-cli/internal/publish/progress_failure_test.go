@@ -33,7 +33,7 @@ func TestPublishFunctionsCacheHitSkipsProgressAndSummary(t *testing.T) {
 	opts = withTTYLogger(opts, buf)
 	fp := cache.DirFingerprint(filepath.Join(opts.Config.Root, "backends", "workers"))
 	entries := map[string]cache.Entry{}
-	cache.Record(entries, "publish:functions", fp, "")
+	cache.Record(entries, "publish:functions", scopedFingerprint(opts.Config, fp), "")
 	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
 		t.Fatal(err)
 	}

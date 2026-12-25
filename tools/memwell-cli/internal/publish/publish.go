@@ -156,12 +156,15 @@ func deployDuration(d time.Duration) string {
 	return d.Round(time.Millisecond).String()
 }
 
-func loadOutputs(opts Options, path string) *config.Outputs {
+func loadOutputs(opts Options, path string) (*config.Outputs, error) {
 	outputs, err := config.LoadOutputs(path)
 	if err != nil {
-		return &config.Outputs{}
+		return nil, err
 	}
-	return outputs
+	if err := outputs.ValidateProvenance(opts.Config, path); err != nil {
+		return nil, err
+	}
+	return outputs, nil
 }
 
 // resolveOutputsPath validates --outputs: it must stay inside the repository.
@@ -236,16 +239,23 @@ func (o Options) shouldSkip(unit, fingerprint string) bool {
 	if o.IgnoreCache || o.Log.DryRun() {
 		return false
 	}
-	return cache.Skip(cache.Load(o.Config.PublishCachePath()), unit, fingerprint, false)
+	return cache.Skip(cache.Load(o.Config.PublishCachePath()), unit, scopedFingerprint(o.Config, fingerprint), false)
+}
+
+func scopedFingerprint(cfg config.Config, fingerprint string) string {
+	return cache.HashText(cfg.SubscriptionID + "\x00" + cfg.BaseName + "\x00" + cfg.Environment + "\x00" + cfg.Profile().Name + "\x00" + fingerprint)
 }
 
 func (o Options) recordSuccess(unit, fingerprint string) {
 	if o.Log.DryRun() {
 		return
 	}
-	entries := cache.Load(o.Config.PublishCachePath())
-	cache.Record(entries, unit, fingerprint, "")
-	_ = cache.Save(o.Config.PublishCachePath(), entries)
+	path := o.Config.PublishCachePath()
+	entries := cache.Load(path)
+	cache.Record(entries, unit, scopedFingerprint(o.Config, fingerprint), "")
+	if err := cache.Save(path, entries); err != nil {
+		o.Log.Warn("Could not save publish cache; success was not recorded: " + err.Error())
+	}
 }
 
 // waitForHealth polls an HTTPS endpoint until it responds with 2xx/3xx.

@@ -128,7 +128,7 @@ func TestPublishFunctionsCacheHit(t *testing.T) {
 	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
 	fingerprint := cache.DirFingerprint(filepath.Join(root, "backends", "workers"))
 	entries := map[string]cache.Entry{}
-	cache.Record(entries, "publish:functions", fingerprint, "")
+	cache.Record(entries, "publish:functions", scopedFingerprint(opts.Config, fingerprint), "")
 	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,12 @@ func TestRunDispatch(t *testing.T) {
 }
 
 func TestPublishAllFlow(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(az.Command) az.Result { return az.Result{} })
+	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "staticwebapp secrets") {
+			return az.Result{Stdout: "token-123\n"}
+		}
+		return az.Result{}
+	})
 	root := opts.Config.Root
 	writeFile(t, filepath.Join(root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
 	writeFile(t, filepath.Join(root, "backends", "bff", "local.settings.json"), "{}")
@@ -386,8 +391,8 @@ func TestPublishAllFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := map[string]cache.Entry{}
-	cache.Record(entries, "publish:functions", cache.DirFingerprint(filepath.Join(root, "backends", "workers")), "")
-	cache.Record(entries, "publish:bff", cache.DirFingerprint(filepath.Join(root, "backends", "bff")), "")
+	cache.Record(entries, "publish:functions", scopedFingerprint(opts.Config, cache.DirFingerprint(filepath.Join(root, "backends", "workers"))), "")
+	cache.Record(entries, "publish:bff", scopedFingerprint(opts.Config, cache.DirFingerprint(filepath.Join(root, "backends", "bff"))), "")
 	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
 		t.Fatal(err)
 	}
