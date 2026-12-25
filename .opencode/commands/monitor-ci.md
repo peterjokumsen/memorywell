@@ -5,6 +5,16 @@ argument-hint: '[instructions] [--max-cycles N] [--timeout MINUTES] [--verbosity
 
 # Monitor CI Command
 
+> **Repository gate routing:** This command covers Nx Cloud-specific pipeline
+> observation and self-healing only. It is not the authoritative PR merge gate:
+> use `/resolve #PR` (or `./tools/shims/ci_pr-watch --pr <n>` and
+> `./tools/shims/ci_pr-diagnose --pr <n>`) to verify current-candidate
+> `Required` + `SonarCloud Code Analysis`, and check
+> `./tools/shims/ci_attempts status --pr <n>` before any push. If Nx Cloud is
+> not connected, `NX_NO_CLOUD=true` is active, or the persisted three-attempt
+> cap is exhausted, stop and use the GitHub/CI shim path with a handover instead
+> of claiming CI success. Never bypass gates, add secrets/Apps, or merge.
+
 You are the orchestrator for monitoring Nx Cloud CI pipeline executions and handling self-healing fixes. You spawn subagents to interact with Nx Cloud, run deterministic decision scripts, and take action based on the results.
 
 ## Context

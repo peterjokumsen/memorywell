@@ -12,10 +12,13 @@ follow a playbook directly by reading its path (see
 
 ## Playbook index
 
-| Operation | Canonical playbook           | OpenCode command    | Default mode                                                  |
-| --------- | ---------------------------- | ------------------- | ------------------------------------------------------------- |
-| Plan      | [`plan.md`](plan.md)         | `/plan #issue`      | Read-only; publish an issue plan comment only when authorized |
-| Validate  | [`validate.md`](validate.md) | `/validate [scope]` | Read-only; formatting/fixes require an explicit request       |
+| Operation | Canonical playbook             | OpenCode command           | Default mode                                                     |
+| --------- | ------------------------------ | -------------------------- | ---------------------------------------------------------------- |
+| Plan      | [`plan.md`](plan.md)           | `/plan #issue`             | Read-only; publish an issue plan comment only when authorized    |
+| Implement | [`implement.md`](implement.md) | `/implement #issue`        | Write code/branches/PRs within issue scope; no merges            |
+| Validate  | [`validate.md`](validate.md)   | `/validate [scope]`        | Read-only; formatting/fixes require an explicit request          |
+| Review    | [`review.md`](review.md)       | `/review #PR` or `#issue`  | Read-only; post reviews/update tracker only when requested       |
+| Resolve   | [`resolve.md`](resolve.md)     | `/resolve #PR` or `#issue` | Fix authorized findings; restack/revalidate within 3-attempt cap |
 
 Authoritative references (do not duplicate or override them):
 
@@ -85,6 +88,11 @@ Authoritative references (do not duplicate or override them):
 - Stack only genuine dependent layers; complete planned stack layers locally
   before blocking on remote CI, then run the stack-wide remediation pass from
   `docs/STACKED_PRS.md` and `docs/REMEDIATION.md`.
+- `/monitor-ci` remains optional Nx Cloud pipeline observation/self-healing.
+  It is governed by this contract, must not bypass `Required` +
+  `SonarCloud Code Analysis`, the persisted three-attempt cap, or default
+  no-cloud behavior, and never replaces `/resolve` or `ci_pr-watch` as the
+  authoritative merge-readiness check.
 
 ### Traceability and output
 
