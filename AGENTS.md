@@ -38,10 +38,18 @@ skills, sub-agents, and authoritative documents linked there remain the source
 of their concerns. Thin OpenCode adapters under `.opencode/commands/` expand
 arguments and point to these playbooks rather than duplicating instructions.
 
-| Operation | OpenCode command    | Playbook                                                         |
-| --------- | ------------------- | ---------------------------------------------------------------- |
-| Plan      | `/plan #issue`      | [`.agents/workflows/plan.md`](.agents/workflows/plan.md)         |
-| Validate  | `/validate [scope]` | [`.agents/workflows/validate.md`](.agents/workflows/validate.md) |
+| Operation | OpenCode command           | Playbook                                                           |
+| --------- | -------------------------- | ------------------------------------------------------------------ |
+| Plan      | `/plan #issue`             | [`.agents/workflows/plan.md`](.agents/workflows/plan.md)           |
+| Implement | `/implement #issue`        | [`.agents/workflows/implement.md`](.agents/workflows/implement.md) |
+| Validate  | `/validate [scope]`        | [`.agents/workflows/validate.md`](.agents/workflows/validate.md)   |
+| Review    | `/review #PR` or `#issue`  | [`.agents/workflows/review.md`](.agents/workflows/review.md)       |
+| Resolve   | `/resolve #PR` or `#issue` | [`.agents/workflows/resolve.md`](.agents/workflows/resolve.md)     |
+
+Use `/resolve` and the existing `ci_pr-watch`/`ci_pr-diagnose`/`ci_attempts`
+shims for authoritative current-candidate validation and remediation.
+`/monitor-ci` remains Nx Cloud-specific observation/self-healing and cannot
+bypass those gates, the three-attempt cap, or no-cloud behavior.
 
 ## Issue Traceability & Session Accountability
 
