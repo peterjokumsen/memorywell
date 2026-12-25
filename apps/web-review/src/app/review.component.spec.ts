@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
+import { By } from '@angular/platform-browser';
 import {
   ApiError,
   defaultBffClient,
@@ -10,6 +11,7 @@ import type { ReviewFlag } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from '@memorywell/web-lib-auth';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
+import { ReviewFlagCardComponent } from './review-flag-card.component';
 import { ReviewQueueService } from './review-queue.service';
 import { ReviewComponent } from './review.component';
 
@@ -471,6 +473,51 @@ describe('ReviewComponent', () => {
       refresh.click();
       await fixture.whenStable();
       expect(listFlags.mock.calls.length).toBeGreaterThan(callsBeforeRefresh);
+    });
+  });
+
+  describe('focus management', () => {
+    afterEach(() => {
+      fixture.nativeElement.remove();
+    });
+
+    it('moves focus to the next card primary action after removing an item', async () => {
+      const second = { ...memoryFlag, id: 'f2', authorAlias: 'Grandpa' };
+      mockLoad([memoryFlag, second]);
+      await render();
+      document.body.appendChild(fixture.nativeElement);
+      const cards = fixture.debugElement.queryAll(By.directive(ReviewFlagCardComponent));
+      expect(cards).toHaveLength(2);
+      vi.spyOn(defaultBffClient, 'updateFlagStatus').mockResolvedValue({
+        ...memoryFlag,
+        status: 'approved',
+      });
+
+      await component.resolveMemory(component.flags()[0], 'approved');
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const active = document.activeElement as HTMLElement | null;
+      expect(active?.getAttribute('aria-label')).toBe('Approve memory flag from Grandpa');
+    });
+
+    it('moves focus to the queue anchor when the last item is removed', async () => {
+      mockLoad([memoryFlag]);
+      await render();
+      document.body.appendChild(fixture.nativeElement);
+      vi.spyOn(defaultBffClient, 'updateFlagStatus').mockResolvedValue({
+        ...memoryFlag,
+        status: 'approved',
+      });
+
+      await component.resolveMemory(component.flags()[0], 'approved');
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const anchor = fixture.nativeElement.querySelector('.review-focus-anchor');
+      expect(anchor).not.toBeNull();
+      expect(document.activeElement).toBe(anchor);
     });
   });
 });
