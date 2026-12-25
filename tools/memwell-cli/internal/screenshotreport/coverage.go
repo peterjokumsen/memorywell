@@ -16,6 +16,8 @@ type ExpectedScenario struct {
 const (
 	webShellApp      = "web-shell"
 	populatedDark    = "populated-dark"
+	errorDark        = "error-dark"
+	readyDark        = "ready-dark"
 	pixelSevenDevice = "pixel-7"
 )
 
@@ -51,7 +53,7 @@ var expectedAppStates = map[string][]string{
 		"long-content-dark",
 		"privacy-menu-open",
 		"error",
-		"error-dark",
+		errorDark,
 		"activity-error",
 		"activity-error-dark",
 	},
@@ -64,25 +66,25 @@ var expectedAppStates = map[string][]string{
 		"filters-active",
 		"no-match",
 		"error",
-		"error-dark",
+		errorDark,
 	},
 	"web-capture": {
 		"ready",
-		"ready-dark",
+		readyDark,
 		"saved",
 		"saved-dark",
 		"validation",
 		"validation-dark",
 		"error",
-		"error-dark",
+		errorDark,
 	},
 	"web-chat": {
 		"ready",
-		"ready-dark",
+		readyDark,
 		"conversation",
 		"conversation-dark",
 		"error",
-		"error-dark",
+		errorDark,
 	},
 	"web-review": {
 		"pending",
@@ -92,7 +94,7 @@ var expectedAppStates = map[string][]string{
 		"all-clear",
 		"all-clear-dark",
 		"error",
-		"error-dark",
+		errorDark,
 	},
 	"web-admin": {
 		"populated",
@@ -106,13 +108,13 @@ var expectedAppStates = map[string][]string{
 	},
 	"web-admin-invite-claim": {
 		"ready",
-		"ready-dark",
+		readyDark,
 		"claimed",
 		"pending-confirmation",
 		"validation",
 		"validation-dark",
 		"error",
-		"error-dark",
+		errorDark,
 	},
 }
 
