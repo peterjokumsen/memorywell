@@ -792,27 +792,74 @@ def _validate_evidence_payload(
     return errors
 
 
-def _discover_junit_projects(root: Path, suite: str) -> set[str]:
+JUNIT_PATH_RE = re.compile(
+    r"^dist/\.playwright/(apps|backends)/[A-Za-z0-9][A-Za-z0-9._-]{0,99}/junit\.xml$"
+)
+
+
+def _discover_junit_files(root: Path, suite: str) -> tuple[str, ...]:
+    if suite not in SUITE_PLATFORMS:
+        return ()
     subdir = "apps" if suite == "web" else "backends"
     base = root / "dist" / ".playwright" / subdir
     if not base.is_dir():
-        return set()
-    return {
-        path.parent.name
-        for path in base.glob("*/junit.xml")
-        if path.is_file() and path.stat().st_size > 0
-    }
+        return ()
+    resolved_root = root.resolve()
+    files: list[str] = []
+    for path in sorted(base.glob("*/junit.xml")):
+        try:
+            resolved = path.resolve()
+            relative = resolved.relative_to(resolved_root).as_posix()
+        except (OSError, ValueError):
+            continue
+        if not resolved.is_file() or resolved.stat().st_size <= 0:
+            continue
+        if not JUNIT_PATH_RE.fullmatch(relative):
+            continue
+        files.append(relative)
+    return tuple(files)
 
 
-def _validate_project_junit(
-    root: Path, manifest: dict[str, Any], project: str
+def _junit_assignment_errors(
+    raw: dict[str, Any], project: str, discovered: set[str]
 ) -> list[str]:
-    suite = str(manifest.get("suite") or "")
-    if suite not in SUITE_PLATFORMS:
+    raw_files = raw.get("junitFiles")
+    if not isinstance(raw_files, list) or not raw_files:
         return [f"missing-junit:{project}"]
-    if project not in _discover_junit_projects(root, suite):
+    if len(raw_files) > 10 or not all(isinstance(item, str) for item in raw_files):
+        return [f"invalid-junit-files:{project}"]
+    if len(set(raw_files)) != len(raw_files) or any(
+        not JUNIT_PATH_RE.fullmatch(item) for item in raw_files
+    ):
+        return [f"invalid-junit-files:{project}"]
+    if any(item not in discovered for item in raw_files):
         return [f"missing-junit:{project}"]
     return []
+
+
+def _validate_expected_junit_assignments(
+    payloads: dict[str, dict[str, Any]],
+    expected: list[str],
+    root: Path,
+    suite: str,
+) -> list[str]:
+    discovered_junit = set(_discover_junit_files(root, suite))
+    claimed_junit: set[str] = set()
+    errors: list[str] = []
+    for project in (str(item) for item in expected):
+        raw = payloads.get(project)
+        if raw is None:
+            errors.append(f"missing-junit:{project}")
+            continue
+        junit_errors = _junit_assignment_errors(raw, project, discovered_junit)
+        errors.extend(junit_errors)
+        if junit_errors:
+            continue
+        for item in raw.get("junitFiles") or []:
+            if item in claimed_junit:
+                errors.append(f"duplicate-junit:{project}")
+            claimed_junit.add(str(item))
+    return errors
 
 
 def project_evidence_document(
@@ -824,6 +871,7 @@ def project_evidence_document(
     run_id: str,
     run_attempt: str,
     status: str,
+    junit_files: tuple[str, ...] | list[str] = (),
 ) -> dict[str, Any]:
     normalized = str(status or "").strip().lower()
     if normalized not in EVIDENCE_STATUSES:
@@ -834,6 +882,11 @@ def project_evidence_document(
         raise ValueError(f"Invalid E2E project identity {project!r}.")
     if not _valid_head(candidate):
         raise ValueError("E2E project evidence requires a full candidate SHA.")
+    normalized_files = [str(item) for item in junit_files]
+    if len(normalized_files) > 10 or any(
+        not JUNIT_PATH_RE.fullmatch(item) for item in normalized_files
+    ):
+        raise ValueError("E2E project evidence contains invalid JUnit paths.")
     return {
         "schemaVersion": EVIDENCE_SCHEMA_VERSION,
         "suite": suite,
@@ -844,6 +897,7 @@ def project_evidence_document(
         "runId": str(run_id or ""),
         "runAttempt": str(run_attempt or ""),
         "status": normalized,
+        "junitFiles": normalized_files,
     }
 
 
@@ -883,7 +937,7 @@ def _collect_project_statuses(
     expected: list[str],
     evidence_dir: Path,
     suite: str,
-) -> tuple[list[str], list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str], dict[str, dict[str, Any]]]:
     payloads, errors = _load_discovered_evidence(evidence_dir, suite)
     errors.extend(_evidence_discovery_errors(list(payloads), expected))
     failed: list[str] = []
@@ -900,7 +954,7 @@ def _collect_project_statuses(
         statuses.append(status)
         if status != "success":
             failed.append(project)
-    return failed, statuses, errors
+    return failed, statuses, errors, payloads
 
 
 def _normalized_projects_result(projects_status: str, errors: list[str]) -> str:
@@ -940,12 +994,11 @@ def validate_results(
             [],
         )
     errors: list[str] = []
-    failed, statuses, project_errors = _collect_project_statuses(
+    failed, statuses, project_errors, payloads = _collect_project_statuses(
         manifest, expected, evidence_dir, suite
     )
     errors.extend(project_errors)
-    for project in expected:
-        errors.extend(_validate_project_junit(root, manifest, str(project)))
+    errors.extend(_validate_expected_junit_assignments(payloads, expected, root, suite))
     normalized_status = _normalized_projects_result(projects_status, errors)
     if normalized_status == "success" and any(
         status != "success" for status in statuses
@@ -1092,6 +1145,9 @@ def _matrix_validate_command(args: argparse.Namespace) -> int:
 
 def _matrix_project_evidence_command(args: argparse.Namespace) -> int:
     try:
+        junit_files = _discover_junit_files(
+            Path(getattr(args, "root", "") or "."), args.suite
+        )
         document = project_evidence_document(
             suite=args.suite,
             platform=args.platform,
@@ -1100,6 +1156,7 @@ def _matrix_project_evidence_command(args: argparse.Namespace) -> int:
             run_id=args.run_id,
             run_attempt=args.run_attempt,
             status=args.status,
+            junit_files=junit_files,
         )
     except ValueError as error:
         print(f"::error::{error}", file=sys.stderr)
@@ -1259,6 +1316,7 @@ def _configure_matrix_parser(subparsers: Any) -> None:
         "--output",
     ):
         evidence.add_argument(name, required=True)
+    evidence.add_argument("--root", default="")
     evidence.set_defaults(func=_matrix_project_evidence_command)
 
 

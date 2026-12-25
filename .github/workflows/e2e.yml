@@ -459,6 +459,7 @@ jobs:
             --run-id "$RUN_ID" \
             --run-attempt "$RUN_ATTEMPT" \
             --status "$status" \
+            --root . \
             --output "ci-reports/e2e-evidence/${SUITE}/${PROJECT}.json"
 
       - name: Upload per-project E2E artifact
@@ -469,14 +470,14 @@ jobs:
           if-no-files-found: error
           path: |
             ci-reports/e2e-evidence/${{ inputs.suite }}/${{ matrix.project }}.json
-            dist/.playwright/apps/${{ matrix.project }}/playwright-report
-            dist/.playwright/apps/${{ matrix.project }}/junit.xml
-            dist/.playwright/apps/${{ matrix.project }}/blob-report
-            dist/.playwright/apps/${{ matrix.project }}/test-output
-            dist/.playwright/backends/${{ matrix.project }}/playwright-report
-            dist/.playwright/backends/${{ matrix.project }}/junit.xml
-            dist/.playwright/backends/${{ matrix.project }}/blob-report
-            dist/.playwright/backends/${{ matrix.project }}/test-output
+            dist/.playwright/apps/*/playwright-report
+            dist/.playwright/apps/*/junit.xml
+            dist/.playwright/apps/*/blob-report
+            dist/.playwright/apps/*/test-output
+            dist/.playwright/backends/*/playwright-report
+            dist/.playwright/backends/*/junit.xml
+            dist/.playwright/backends/*/blob-report
+            dist/.playwright/backends/*/test-output
             dist/.playwright/screenshots
 
   finalize:

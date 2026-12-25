@@ -84,17 +84,28 @@ def _job_summary(job: Any, index: int) -> dict[str, Any]:
     name = job.get("name")
     if not isinstance(name, str) or not name.strip():
         raise ValidationError(f"jobs[{index}] is missing a job name.")
-    duration = _duration_seconds(
-        job.get("started_at"),
-        job.get("completed_at"),
-        label=f"Job {name!r}",
+    status = sanitize_text(str(job.get("status") or "unknown"), 50)
+    conclusion = sanitize_text(str(job.get("conclusion") or ""), 50) or None
+    skipped = conclusion == "skipped" or status == "skipped"
+    external_check = (
+        status == "completed" and not job.get("runner_name") and not job.get("steps")
+    )
+    duration = (
+        None
+        if skipped or external_check
+        else _duration_seconds(
+            job.get("started_at"),
+            job.get("completed_at"),
+            label=f"Job {name!r}",
+        )
     )
     return {
         "id": job.get("id") if isinstance(job.get("id"), int) else None,
         "name": sanitize_text(name, MAX_TEXT),
-        "status": sanitize_text(str(job.get("status") or "unknown"), 50),
-        "conclusion": sanitize_text(str(job.get("conclusion") or ""), 50) or None,
+        "status": status,
+        "conclusion": conclusion,
         "runnerName": sanitize_text(str(job.get("runner_name") or ""), 200) or None,
+        "externalCheck": external_check,
         "durationSeconds": duration,
         "billedMinutesEstimate": _billed_minute_estimate(duration),
     }
@@ -179,24 +190,31 @@ def _run_timing_extras(run_header: dict[str, Any]) -> dict[str, Any]:
 
 
 def _aggregate_jobs(jobs: list[dict[str, Any]]) -> dict[str, Any]:
+    active = [
+        job
+        for job in jobs
+        if job.get("conclusion") != "skipped"
+        and job.get("status") != "skipped"
+        and not job.get("externalCheck")
+    ]
     durations = [
         job["durationSeconds"]
-        for job in jobs
+        for job in active
         if isinstance(job.get("durationSeconds"), (int, float))
     ]
     billed = [
         job["billedMinutesEstimate"]
-        for job in jobs
+        for job in active
         if isinstance(job.get("billedMinutesEstimate"), int)
     ]
     failed = [
         job["name"]
-        for job in jobs
+        for job in active
         if job.get("conclusion") not in {None, "", "success", "skipped", "neutral"}
     ]
-    complete = len(durations) == len(jobs) and len(billed) == len(jobs)
-    started = [parse_timestamp(job.get("started_at")) for job in jobs]
-    completed = [parse_timestamp(job.get("completed_at")) for job in jobs]
+    complete = len(durations) == len(active) and len(billed) == len(active)
+    started = [parse_timestamp(job.get("started_at")) for job in active]
+    completed = [parse_timestamp(job.get("completed_at")) for job in active]
     known_started = [item for item in started if item is not None]
     known_completed = [item for item in completed if item is not None]
     wall = (
@@ -206,8 +224,15 @@ def _aggregate_jobs(jobs: list[dict[str, Any]]) -> dict[str, Any]:
     )
     return {
         "jobCount": len(jobs),
+        "activeJobCount": len(active),
+        "skippedJobCount": sum(
+            1
+            for job in jobs
+            if job.get("conclusion") == "skipped" or job.get("status") == "skipped"
+        ),
+        "externalCheckJobCount": sum(1 for job in jobs if job.get("externalCheck")),
         "completedJobCount": sum(
-            1 for job in jobs if job.get("conclusion") not in {None, ""}
+            1 for job in active if job.get("conclusion") not in {None, ""}
         ),
         "failedJobs": failed,
         "summedJobSeconds": round(sum(durations), 3) if complete else None,
@@ -215,6 +240,23 @@ def _aggregate_jobs(jobs: list[dict[str, Any]]) -> dict[str, Any]:
         "jobsWallSeconds": wall,
         "allJobsComplete": complete,
     }
+
+
+def _dispatch_queue_seconds(
+    run_header: dict[str, Any], jobs: list[dict[str, Any]]
+) -> float | None:
+    created = parse_timestamp(run_header.get("createdAt"))
+    starts = [
+        parse_timestamp(job.get("started_at"))
+        for job in jobs
+        if job.get("conclusion") != "skipped"
+        and job.get("status") != "skipped"
+        and not job.get("externalCheck")
+    ]
+    known = [item for item in starts if item is not None]
+    if created is None or not known:
+        return None
+    return round((min(known) - created).total_seconds(), 3)
 
 
 def summarize_run(
@@ -233,6 +275,7 @@ def summarize_run(
         jobs.append(summary_job)
     header = _run_header(run_payload, repository, run_id)
     extras = _run_timing_extras(header)
+    dispatch_queue = _dispatch_queue_seconds(header, jobs)
     summary = {
         "schemaVersion": SCHEMA_VERSION,
         "generatedAt": _utc_now(),
@@ -243,6 +286,7 @@ def summarize_run(
         ],
         "jobsReportedTotal": total if total is not None else len(raw_jobs),
         **extras,
+        "dispatchQueueSeconds": dispatch_queue,
         **_aggregate_jobs(jobs),
     }
     if run_payload is not None:
@@ -382,8 +426,18 @@ def compare_runs(
     serial_report: Any = None,
     parallel_report: Any = None,
 ) -> dict[str, Any]:
-    serial_wall = serial.get("runWallSeconds") or serial.get("jobsWallSeconds")
-    parallel_wall = parallel.get("runWallSeconds") or parallel.get("jobsWallSeconds")
+    serial_run_wall = serial.get("runWallSeconds")
+    parallel_run_wall = parallel.get("runWallSeconds")
+    serial_wall = (
+        serial.get("jobsWallSeconds")
+        if serial.get("jobsWallSeconds") is not None
+        else serial_run_wall
+    )
+    parallel_wall = (
+        parallel.get("jobsWallSeconds")
+        if parallel.get("jobsWallSeconds") is not None
+        else parallel_run_wall
+    )
     if serial_report is None or parallel_report is None:
         parity = _unavailable_parity(
             "Both --serial-report and --parallel-report are required to compare test parity."
@@ -408,6 +462,7 @@ def compare_runs(
             "parallelWallSeconds": parallel_wall,
             "deltaWallSeconds": _safe_delta(serial_wall, parallel_wall),
             "deltaWallPercent": _percent_delta(serial_wall, parallel_wall),
+            "deltaRunWallSeconds": _safe_delta(serial_run_wall, parallel_run_wall),
             "deltaSummedJobSeconds": _safe_delta(
                 serial.get("summedJobSeconds"), parallel.get("summedJobSeconds")
             ),
@@ -417,6 +472,10 @@ def compare_runs(
             ),
             "deltaQueueSeconds": _safe_delta(
                 serial.get("queueSeconds"), parallel.get("queueSeconds")
+            ),
+            "deltaDispatchQueueSeconds": _safe_delta(
+                serial.get("dispatchQueueSeconds"),
+                parallel.get("dispatchQueueSeconds"),
             ),
             "cost": _cost_summary(serial, parallel, price_per_minute),
             "testParity": parity,
@@ -530,8 +589,9 @@ def render_markdown(result: dict[str, Any]) -> str:
         "| Metric | Serial | Parallel | Delta |",
         "| --- | --- | --- | --- |",
         f"| Run | {_run_links(serial)} | {_run_links(parallel)} | — |",
-        f"| Run wall | {_format_seconds(serial.get('runWallSeconds'))} | {_format_seconds(parallel.get('runWallSeconds'))} | {_format_seconds(comparison.get('deltaWallSeconds'))} |",
-        f"| Jobs wall | {_format_seconds(serial.get('jobsWallSeconds'))} | {_format_seconds(parallel.get('jobsWallSeconds'))} | — |",
+        f"| Active wall (jobs) | {_format_seconds(serial.get('jobsWallSeconds'))} | {_format_seconds(parallel.get('jobsWallSeconds'))} | {_format_seconds(comparison.get('deltaWallSeconds'))} |",
+        f"| Run wall | {_format_seconds(serial.get('runWallSeconds'))} | {_format_seconds(parallel.get('runWallSeconds'))} | {_format_seconds(comparison.get('deltaRunWallSeconds'))} |",
+        f"| Dispatch queue | {_format_seconds(serial.get('dispatchQueueSeconds'))} | {_format_seconds(parallel.get('dispatchQueueSeconds'))} | {_format_seconds(comparison.get('deltaDispatchQueueSeconds'))} |",
         f"| Queued | {_format_seconds(serial.get('queueSeconds'))} | {_format_seconds(parallel.get('queueSeconds'))} | {_format_seconds(comparison.get('deltaQueueSeconds'))} |",
         f"| Summed job time | {_format_seconds(serial.get('summedJobSeconds'))} | {_format_seconds(parallel.get('summedJobSeconds'))} | {_format_seconds(comparison.get('deltaSummedJobSeconds'))} |",
         f"| Billed minutes estimate | {_format_minutes(serial.get('billedMinutesEstimate'))} | {_format_minutes(parallel.get('billedMinutesEstimate'))} | {comparison.get('deltaBilledMinutesEstimate') if comparison.get('deltaBilledMinutesEstimate') is not None else 'unavailable'} |",
