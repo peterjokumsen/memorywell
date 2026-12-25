@@ -3,6 +3,7 @@ import {
   aliasForChronicle,
   canApplyAlias,
   flagStatusLabel,
+  isPotentialDuplicate,
   normalizeFlag,
   ReviewFlagDocument,
   withAlias,
@@ -57,7 +58,7 @@ describe('normalizeFlag', () => {
 
 describe('flagStatusLabel', () => {
   it('labels memory statuses', () => {
-    expect(flagStatusLabel({ ...baseFlag, status: 'pending' })).toBe('Pending');
+    expect(flagStatusLabel({ ...baseFlag, status: 'pending' })).toBe('Pending review');
     expect(flagStatusLabel({ ...baseFlag, status: 'approved' })).toBe('Approved');
     expect(flagStatusLabel({ ...baseFlag, status: 'dismissed' })).toBe('Dismissed');
     expect(flagStatusLabel({ ...baseFlag, status: 'hidden' })).toBe('Hidden');
@@ -67,7 +68,7 @@ describe('flagStatusLabel', () => {
     const alias = { ...baseFlag, type: 'alias' as const };
     expect(flagStatusLabel({ ...alias, status: 'approved' })).toBe('Applied');
     expect(flagStatusLabel({ ...alias, status: 'dismissed' })).toBe('Rejected');
-    expect(flagStatusLabel({ ...alias, status: 'pending' })).toBe('Pending');
+    expect(flagStatusLabel({ ...alias, status: 'pending' })).toBe('Pending review');
   });
 });
 
@@ -76,6 +77,23 @@ describe('canApplyAlias', () => {
     expect(canApplyAlias({ ...baseFlag, contributorId: 'c1', requestedAlias: 'Aunt' })).toBe(true);
     expect(canApplyAlias({ ...baseFlag, contributorId: 'c1' })).toBe(false);
     expect(canApplyAlias({ ...baseFlag, requestedAlias: 'Aunt' })).toBe(false);
+  });
+});
+
+describe('isPotentialDuplicate', () => {
+  it('detects duplicate memory flags by reason or authorized candidate data', () => {
+    expect(isPotentialDuplicate({ ...baseFlag, reason: 'Possible duplicate' })).toBe(true);
+    expect(
+      isPotentialDuplicate({
+        ...baseFlag,
+        reason: 'Needs review',
+        duplicateCandidate: { text: 'Other memory' },
+      }),
+    ).toBe(true);
+    expect(isPotentialDuplicate({ ...baseFlag, reason: 'Sensitive detail' })).toBe(false);
+    expect(isPotentialDuplicate({ ...baseFlag, type: 'alias', reason: 'Duplicate alias' })).toBe(
+      false,
+    );
   });
 });
 

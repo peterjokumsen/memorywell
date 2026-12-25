@@ -44,8 +44,47 @@ test.describe('review queue', () => {
     await openReview(page);
 
     await expect(page.getByRole('heading', { name: 'Owner & Guardian Review' })).toBeVisible();
-    await expect(page.getByText('Grandma June')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Memory from Grandma June' })).toBeVisible();
     await expect(page.getByText('1 pending.')).toBeVisible();
+  });
+
+  test('shows side-by-side duplicate context only when authorized candidate details exist', async ({
+    page,
+  }) => {
+    await page.route('**/api/flags**', (route) =>
+      route.fulfill({
+        json: [
+          {
+            ...pendingMemoryFlag,
+            duplicateCandidate: {
+              id: 'memory-2',
+              authorAlias: 'Grandpa Pete',
+              date: '2026-11-29',
+              text: 'Baked cookies together',
+            },
+          },
+        ],
+      }),
+    );
+    await openReview(page);
+
+    const card = page.locator('mw-review-flag-card');
+    await expect(card.getByText('Memory from Grandma June')).toBeVisible();
+    await expect(card.getByText('Pending review')).toBeVisible();
+    const panel = card.locator('.duplicate-panel');
+    await expect(panel.getByText('This memory')).toBeVisible();
+    await expect(panel.getByText('Baked cookies together')).toBeVisible();
+    await expect(panel.getByText('From Grandpa Pete')).toBeVisible();
+    await expect(card.locator('details.technical-details')).not.toHaveAttribute('open', '');
+  });
+
+  test('explains missing duplicate context without inventing a match', async ({ page }) => {
+    await page.route('**/api/flags**', (route) => route.fulfill({ json: [pendingMemoryFlag] }));
+    await openReview(page);
+
+    const panel = page.locator('mw-review-flag-card .duplicate-panel');
+    await expect(panel).toContainText('Match details unavailable');
+    await expect(panel).toContainText('no match is assumed');
   });
 
   test('approving a memory flag updates the flag and clears the queue', async ({ page }) => {
@@ -86,7 +125,7 @@ test.describe('review queue', () => {
     await expect(
       page.getByRole('button', { name: 'Approve memory flag from Grandma June' }),
     ).toBeDisabled();
-    await expect(page.getByText('Grandma June')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Memory from Grandma June' })).toBeVisible();
     await expect(page.getByText('All clear')).toBeVisible();
   });
 

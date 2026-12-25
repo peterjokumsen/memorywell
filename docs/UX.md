@@ -98,9 +98,16 @@ Queue actions are pessimistic: the card and its pending status remain visible
 with a busy state until the server confirms the change, then the card is
 removed. If a request fails, the exact prior queue state is restored and a
 friendly error is announced, allowing a safe retry without optimistic state.
-Hide and dismiss are confirmed with different consequences and styling: Hide
-memory is destructive and removes the memory from family views, while Dismiss
-flag only closes the flag and leaves the memory visible. Alias changes
+Review cards lead with the contributor, a human-language reason and the pending
+state; the technical duplicate confidence score stays in a collapsed details
+disclosure. Potential duplicates show an authorized candidate memory beside the
+current memory when the flag includes candidate details; otherwise an explicit
+"match details unavailable" panel explains that no match is assumed. Approve
+(keep), Edit reason, Dismiss flag and Hide memory have distinct labels and a
+short consequence guide. Hide and dismiss are confirmed with different
+consequences and styling: Hide memory is destructive and removes the memory
+from family views, while Dismiss flag only closes the flag and leaves the
+memory visible. Alias changes
 requested by a contributor are validated and either applied atomically or
 presented for owner review; rejecting an alias request confirms the
 contributor keeps their current alias.
