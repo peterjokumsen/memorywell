@@ -126,19 +126,14 @@ intentionally not enabled: the documented assessment in
 preserve artifact/report/screenshot provenance and avoid extra runner/complexity
 without a proven end-to-end Required win; BFF E2E remains single-runner too.
 
-Reusable project-level execution (#482) is available in
-`.github/workflows/e2e.yml`, selected through validated
-`ci e2e-config`/`candidate-plan`/`e2e-plan` matrices and opt-in
-`E2E_EXECUTION_MODE=parallel` (or the `e2e-execution-mode` dispatch input).
-Serial execution remains the default and rollback path; parallel per-project
-jobs use isolated runners (`max-parallel` default 3, `fail-fast: false`) and a
-fail-closed fan-in validates exact per-project evidence/JUnit outputs before
-emitting canonical `playwright-report-*`, `playwright-test-output-*`,
-`web-screenshots`, `web-screenshot-diff`, `ci-report-*-e2e` and test result
-checks. Missing/duplicate/stale/incomplete evidence cannot yield a green
-Required check. `ci e2e-benchmark` measures hosted serial-vs-parallel run
-timings/parity with explicit unavailable states; rollout remains gated on the
-hosted threshold in [`CI_BENCHMARKS.md`](CI_BENCHMARKS.md).
+Reusable project-level execution tooling remains in
+`.github/workflows/e2e.yml`, but production callers are now serial-only after
+#504. The reusable workflow and its matrix/evidence tools are retained as
+dormant infrastructure for future benchmarked rollout; they are not selected by
+`ci.yml` or `nightly-e2e.yml`. Serial execution remains the path used by all
+callers, with rollback unchanged. `ci e2e-benchmark` still documents hosted
+serial-vs-parallel evidence; rollout remains gated on the hosted threshold in
+[`CI_BENCHMARKS.md`](CI_BENCHMARKS.md).
 
 ### Web screenshot matrix
 
