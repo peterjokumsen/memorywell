@@ -9,7 +9,7 @@ from typing import Any
 from ..agents.context import AiCallContext
 from ..agents.curator import Curator
 from ..errors import AiQuotaExceededError, InvalidOperationError
-from ..json_util import parse_object, read_string
+from ..json_util import parse_object
 from ..time_util import iso, utc_now
 from .documents import IDocumentStore
 from .memory import MemoryDocument
