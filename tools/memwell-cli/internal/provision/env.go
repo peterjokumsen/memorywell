@@ -3,6 +3,7 @@ package provision
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -121,6 +122,20 @@ func (o *Options) deploymentPrincipalObjectID() string {
 		return ""
 	}
 	return strings.TrimSpace(o.Lookup("DEPLOYMENT_SP_OBJECT_ID"))
+}
+
+// signedInPrincipalObjectID resolves the interactive signed-in user OID for
+// local (non-CI) provisioning runs. In CI/workflow runs it returns "" so the
+// Cosmos data-plane grant is left to DEPLOYMENT_SP_OBJECT_ID.
+func (o *Options) signedInPrincipalObjectID() string {
+	if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
+		return ""
+	}
+	result := o.Az.Capture(context.Background(), az.AZ("ad", "signed-in-user", "show", flagQuery, "id", "-o", "tsv"), true)
+	if result.ExitCode != 0 {
+		return ""
+	}
+	return strings.TrimSpace(result.Stdout)
 }
 
 func (o *Options) foundationFingerprint(enablePostgres, enablePostgresPrivateEndpoint, enableKeyVaultPrivateEndpoint bool) string {
@@ -419,6 +434,7 @@ func (o *Options) databasesDeploymentArgs(depName string, outputs *config.Output
 		"postgresAdministratorPassword=" + cfg.PostgresAdminPassword,
 		"developerPrincipalObjectId=" + cfg.DeveloperObjectID,
 		"deploymentPrincipalObjectId=" + o.deploymentPrincipalObjectID(),
+		"signedInPrincipalObjectId=" + o.signedInPrincipalObjectID(),
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
 		"privateEndpointsSubnetId=" + o.networkOutput(outputs, paramPrivateEndpointsSubnetID),
 		"cosmosPrivateDnsZoneId=" + o.networkOutput(outputs, paramCosmosPrivateDnsZoneID),
