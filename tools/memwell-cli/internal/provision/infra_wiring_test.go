@@ -385,6 +385,9 @@ func TestDeploymentProfileContractWiring(t *testing.T) {
 		"disableLocalAuth: true",
 		"var dataRolePrincipalIds = empty(dataRoleExtraPrincipals)",
 		"union(identityPrincipalIds, dataRoleExtraPrincipals)",
+		"var nonProdProfile = profile.environment == 'dev' || profile.environment == 'staging'",
+		"(nonProdProfile && !empty(deploymentPrincipalObjectId))",
+		"(nonProdProfile && !empty(signedInPrincipalObjectId))",
 		"for principal in dataRolePrincipalIds: {",
 	} {
 		if !strings.Contains(cosmos, want) {
