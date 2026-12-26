@@ -44,43 +44,49 @@ Total: 99 C# files (64 production, 35 test/support). Root MSBuild/formatting:
 
 ## Test parity manifest
 
-| Original C# test file                                           | Python parity target                                                 | Status         |
-| --------------------------------------------------------------- | -------------------------------------------------------------------- | -------------- |
-| `backends/core/tests/AgentParityTests.cs`                       | `backends/core/tests/test_agent_parity.py`                           | ported (#489)  |
-| `backends/core/tests/AiUsageTests.cs`                           | `backends/core/tests/test_ai_usage.py`                               | ported (#489)  |
-| `backends/core/tests/CadenceEventServiceTests.cs`               | `backends/core/tests/test_cadence_event_service.py`                  | ported (#489)  |
-| `backends/core/tests/CadencePromptTests.cs`                     | `backends/core/tests/test_cadence_prompt.py`                         | ported (#489)  |
-| `backends/core/tests/ChatCompletionClientTests.cs`              | `backends/core/tests/test_ai_usage.py`                               | ported (#489)  |
-| `backends/core/tests/ConsumerEventLedgerTests.cs`               | `backends/core/tests/test_consumer_event_ledger.py`                  | ported (#489)  |
-| `backends/core/tests/EventGridEnvelopeAdapterTests.cs`          | `backends/core/tests/test_event_grid_envelope_adapter.py`            | ported (#489)  |
-| `backends/core/tests/EventGridPublisherTests.cs`                | `backends/core/tests/test_event_grid_publisher.py`                   | ported (#489)  |
-| `backends/core/tests/InviteClaimServiceTests.cs`                | `backends/core/tests/test_invite_claim_service.py`                   | ported (#489)  |
-| `backends/core/tests/MemoryProcessingTests.cs`                  | `backends/core/tests/test_memory_processing.py`                      | ported (#489)  |
-| `backends/core/tests/MessageHandlerTests.cs`                    | `backends/core/tests/test_message_handler.py`                        | ported (#489)  |
-| `backends/core/tests/MessagingIdempotencyTests.cs`              | `backends/core/tests/test_messaging_idempotency.py`                  | ported (#489)  |
-| `backends/core/tests/PrincipalParserTests.cs`                   | `backends/core/tests/test_principal_parser.py`                       | ported (#489)  |
-| `backends/core/tests/RagRetrievalTests.cs`                      | `backends/core/tests/test_rag_retrieval.py`                          | ported (#489)  |
-| `backends/core/tests/TelemetrySafeguardsTests.cs`               | `backends/core/tests/test_telemetry_safeguards.py`                   | ported (#489)  |
-| `backends/bff/tests/BffAgentFunctionsTests.cs`                  | `backends/bff/tests/test_bff_agent_functions.py`                     | ported (#490)  |
-| `backends/bff/tests/BffAuthorizationScopeRegressionTests.cs`    | `backends/bff/tests/test_bff_authorization_scope_regression.py`      | ported (#490)  |
-| `backends/bff/tests/BffAuthorizationTests.cs`                   | `backends/bff/tests/test_bff_authorization.py`                       | ported (#490)  |
-| `backends/bff/tests/BffCoreAdaptersTests.cs`                    | `backends/bff/tests/test_bff_core_adapters.py`                       | ported (#490)  |
-| `backends/bff/tests/BffCorsPolicyTests.cs`                      | `backends/bff/tests/test_bff_cors_policy.py`                         | ported (#490)  |
-| `backends/bff/tests/BffCrudParityTests.cs`                      | `backends/bff/tests/test_bff_crud_parity.py`                         | ported (#490)  |
-| `backends/bff/tests/BffInviteClaimTests.cs`                     | `backends/bff/tests/test_bff_invite_claim.py`                        | ported (#490)  |
-| `backends/bff/tests/BffMemoryProcessingTests.cs`                | `backends/bff/tests/test_bff_memory_processing.py`                   | ported (#490)  |
-| `backends/bff/tests/BffMemoryVisibilityTests.cs`                | `backends/bff/tests/test_bff_memory_visibility.py`                   | ported (#490)  |
-| `backends/bff/tests/BffOwnerBootstrapCasTests.cs`               | `backends/bff/tests/test_bff_owner_bootstrap_cas.py`                 | ported (#490)  |
-| `backends/bff/tests/BffReviewFunctionTests.cs`                  | `backends/bff/tests/test_bff_review_function.py`                     | ported (#490)  |
-| `backends/bff/tests/BffReviewServiceTests.cs`                   | `backends/bff/tests/test_bff_review_service.py`                      | ported (#490)  |
-| `backends/bff/tests/BffSessionTests.cs`                         | `backends/bff/tests/test_bff_session.py`                             | ported (#490)  |
-| `backends/bff/tests/BffSetupFencingTests.cs`                    | `backends/bff/tests/test_bff_setup_fencing.py`                       | ported (#490)  |
-| `backends/bff/tests/BffTestHelpers.cs`                          | inline helpers in BFF tests                                          | ported (#490)  |
-| `backends/bff/tests/CosmosEntityStoreConfigTests.cs`            | `backends/bff/tests/test_cosmos_entity_store_config.py`              | ported (#490)  |
-| `backends/bff/tests/TestMemoryWriter.cs`                        | FakeMemoryWriter in test_bff_agent_functions.py                      | ported (#490)  |
-| `backends/workers/tests/FunctionHandlerTests.cs`                | `backends/workers/tests/test_functionhandlertests.py`                | pending (#491) |
-| `backends/workers/tests/StorageQueueProcessingFunctionTests.cs` | `backends/workers/tests/test_storagequeueprocessingfunctiontests.py` | pending (#491) |
-| `backends/workers/tests/StorageQueueTriggerTests.cs`            | `backends/workers/tests/test_storagequeuetriggertests.py`            | pending (#491) |
+| Original C# test file                                           | Python parity target                                               | Status        |
+| --------------------------------------------------------------- | ------------------------------------------------------------------ | ------------- |
+| `backends/core/tests/AgentParityTests.cs`                       | `backends/core/tests/test_agent_parity.py`                         | ported (#489) |
+| `backends/core/tests/AiUsageTests.cs`                           | `backends/core/tests/test_ai_usage.py`                             | ported (#489) |
+| `backends/core/tests/CadenceEventServiceTests.cs`               | `backends/core/tests/test_cadence_event_service.py`                | ported (#489) |
+| `backends/core/tests/CadencePromptTests.cs`                     | `backends/core/tests/test_cadence_prompt.py`                       | ported (#489) |
+| `backends/core/tests/ChatCompletionClientTests.cs`              | `backends/core/tests/test_ai_usage.py`                             | ported (#489) |
+| `backends/core/tests/ConsumerEventLedgerTests.cs`               | `backends/core/tests/test_consumer_event_ledger.py`                | ported (#489) |
+| `backends/core/tests/EventGridEnvelopeAdapterTests.cs`          | `backends/core/tests/test_event_grid_envelope_adapter.py`          | ported (#489) |
+| `backends/core/tests/EventGridPublisherTests.cs`                | `backends/core/tests/test_event_grid_publisher.py`                 | ported (#489) |
+| `backends/core/tests/InviteClaimServiceTests.cs`                | `backends/core/tests/test_invite_claim_service.py`                 | ported (#489) |
+| `backends/core/tests/MemoryProcessingTests.cs`                  | `backends/core/tests/test_memory_processing.py`                    | ported (#489) |
+| `backends/core/tests/MessageHandlerTests.cs`                    | `backends/core/tests/test_message_handler.py`                      | ported (#489) |
+| `backends/core/tests/MessagingIdempotencyTests.cs`              | `backends/core/tests/test_messaging_idempotency.py`                | ported (#489) |
+| `backends/core/tests/PrincipalParserTests.cs`                   | `backends/core/tests/test_principal_parser.py`                     | ported (#489) |
+| `backends/core/tests/RagRetrievalTests.cs`                      | `backends/core/tests/test_rag_retrieval.py`                        | ported (#489) |
+| `backends/core/tests/TelemetrySafeguardsTests.cs`               | `backends/core/tests/test_telemetry_safeguards.py`                 | ported (#489) |
+| `backends/bff/tests/BffAgentFunctionsTests.cs`                  | `backends/bff/tests/test_bff_agent_functions.py`                   | ported (#490) |
+| `backends/bff/tests/BffAuthorizationScopeRegressionTests.cs`    | `backends/bff/tests/test_bff_authorization_scope_regression.py`    | ported (#490) |
+| `backends/bff/tests/BffAuthorizationTests.cs`                   | `backends/bff/tests/test_bff_authorization.py`                     | ported (#490) |
+| `backends/bff/tests/BffCoreAdaptersTests.cs`                    | `backends/bff/tests/test_bff_core_adapters.py`                     | ported (#490) |
+| `backends/bff/tests/BffCorsPolicyTests.cs`                      | `backends/bff/tests/test_bff_cors_policy.py`                       | ported (#490) |
+| `backends/bff/tests/BffCrudParityTests.cs`                      | `backends/bff/tests/test_bff_crud_parity.py`                       | ported (#490) |
+| `backends/bff/tests/BffInviteClaimTests.cs`                     | `backends/bff/tests/test_bff_invite_claim.py`                      | ported (#490) |
+| `backends/bff/tests/BffMemoryProcessingTests.cs`                | `backends/bff/tests/test_bff_memory_processing.py`                 | ported (#490) |
+| `backends/bff/tests/BffMemoryVisibilityTests.cs`                | `backends/bff/tests/test_bff_memory_visibility.py`                 | ported (#490) |
+| `backends/bff/tests/BffOwnerBootstrapCasTests.cs`               | `backends/bff/tests/test_bff_owner_bootstrap_cas.py`               | ported (#490) |
+| `backends/bff/tests/BffReviewFunctionTests.cs`                  | `backends/bff/tests/test_bff_review_function.py`                   | ported (#490) |
+| `backends/bff/tests/BffReviewServiceTests.cs`                   | `backends/bff/tests/test_bff_review_service.py`                    | ported (#490) |
+| `backends/bff/tests/BffSessionTests.cs`                         | `backends/bff/tests/test_bff_session.py`                           | ported (#490) |
+| `backends/bff/tests/BffSetupFencingTests.cs`                    | `backends/bff/tests/test_bff_setup_fencing.py`                     | ported (#490) |
+| `backends/bff/tests/BffTestHelpers.cs`                          | inline helpers in BFF tests                                        | ported (#490) |
+| `backends/bff/tests/CosmosEntityStoreConfigTests.cs`            | `backends/bff/tests/test_cosmos_entity_store_config.py`            | ported (#490) |
+| `backends/bff/tests/TestMemoryWriter.cs`                        | FakeMemoryWriter in test_bff_agent_functions.py                    | ported (#490) |
+| `backends/workers/tests/FunctionHandlerTests.cs`                | `backends/workers/tests/test_function_handler.py`                  | ported (#491) |
+| `backends/workers/tests/StorageQueueProcessingFunctionTests.cs` | `backends/workers/tests/test_storage_queue_processing_function.py` | ported (#491) |
+| `backends/workers/tests/StorageQueueTriggerTests.cs`            | `backends/workers/tests/test_storage_queue_trigger.py`             | ported (#491) |
+
+## Workers parity evidence (#491)
+
+- All 5 production C# Worker files are ported under `backends/workers/memorywell_workers` with `backends/workers/function_app.py` registering 10 isolated Functions v2 bindings: `cosmos_changefeed` (`createLeaseCollectionIfNotExists=false`, `startFromBeginning=false`, lease container `leases`), `timer_cadence` (`0 0 8 * * *`, `runOnStartup=false`), and 8 Storage Queue functions preserving queue names, `AzureWebJobsStorage` identity connection and `messageEncoding=none` settings from `host.json`.
+- Shared Core wheel provides ConsumerEventLedger, envelope adaptation, handlers, Guardian/Curator/RAG and cadence logic; queue deliveries use durable per-consumer claims with duplicate suppression, retry/poison bounds and restart/out-of-order replay safety.
+- Python Worker test suite: 16 tests covering all handlers, replay/duplicate suppression, transient retry, poison cap, restart continuity, change-feed quota/restart and timer/changefeed binding metadata; coverage and lint/typecheck/build targets cover the package without excluding adapters.
 
 ## BFF parity evidence (#490)
 
