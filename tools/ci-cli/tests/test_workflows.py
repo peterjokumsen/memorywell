@@ -662,7 +662,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--worker-template \"${NX_WORKER_TEMPLATE:-pilot}\"", ci_text)
         self.assertIn("inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true'", ci_text)
         self.assertIn("inputs['no-cloud'] != true", ci_text)
-        self.assertEqual(ci_text.count("inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true'"), 5)
+        self.assertEqual(ci_text.count("inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true'"), 3)
         # Workers are only launched by the validation orchestrator.
         validate_block = ci_text.split("\n  validate:\n", 1)[1].split("\n  web-e2e:\n", 1)[0]
         web_block = ci_text.split("\n  web-e2e:\n", 1)[1].split("\n  bff-e2e:\n", 1)[0]
@@ -1145,7 +1145,7 @@ class WorkflowContractTests(unittest.TestCase):
         cleanup = release.split("\n  cleanup:\n", 1)[1].split("\n  publish:\n", 1)[0]
         self.assertNotIn(setup_ref, cleanup)
         self.assertIn("uses: actions/create-github-app-token@", cleanup)
-        self.assertEqual(nightly.count(setup_ref), 5)
+        self.assertEqual(nightly.count(setup_ref), 4)
         self.assertEqual(sonar_workflow.count(setup_ref), 2)
         self.assertIn("playwright: 'true'", nightly)
         self.assertIn("download-go-modules: 'true'", sonar_workflow)
@@ -1317,7 +1317,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("needs: [preflight]", web)
         self.assertIn("needs: [preflight]", bff)
         self.assertIn("needs: [preflight, validate]", sonar)
-        self.assertIn("needs: [preflight, validate, web-e2e, web-e2e-parallel, bff-e2e, bff-e2e-parallel, sonar]", required)
+        self.assertIn("needs: [preflight, validate, web-e2e, bff-e2e, sonar]", required)
         self.assertIn("needs.preflight.result == 'success'", web)
         self.assertIn("needs.preflight.outputs.has_web_e2e != 'false'", web)
         self.assertIn("needs.preflight.result == 'success'", bff)
@@ -1630,10 +1630,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("name: BFF E2E tests", bff)
         self.assertIn("### BFF E2E tests", bff)
         report = nightly.split("\n  screenshot-report:\n", 1)[1]
-        self.assertIn(
-            "needs: [gate, e2e-plan, web-screenshots, web-screenshots-parallel]",
-            report,
-        )
+        self.assertIn("needs: [gate, web-screenshots]", report)
         self.assertIn("uses: ./.github/actions/publish-screenshot-report", report)
         self.assertIn(
             "find dist/.playwright/screenshots -type f -name '*.png' -print -quit",
@@ -1709,10 +1706,7 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertIn("needs.gate.result == 'success'", header)
                 self.assertIn("needs.gate.outputs.eligible == 'true'", header)
         report_header = nightly.split("\n  screenshot-report:\n", 1)[1].split("steps:", 1)[0]
-        self.assertIn(
-            "needs: [gate, e2e-plan, web-screenshots, web-screenshots-parallel]",
-            report_header,
-        )
+        self.assertIn("needs: [gate, web-screenshots]", report_header)
         self.assertIn("!cancelled()", report_header)
         self.assertIn("needs.gate.result == 'success'", report_header)
         self.assertIn("needs.gate.outputs.eligible == 'true'", report_header)
@@ -1999,171 +1993,6 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("PROJECT: ${{ matrix.project }}", text)
         self.assertNotIn('nx run "${{ matrix.project', text)
         self.assertNotIn("if: always()\n        uses: actions/upload-artifact", text)
-
-    def test_parallel_e2e_ci_caller_integration_contract(self):
-        ci_text = CI.read_text(encoding="utf-8")
-        self.assertIn("e2e-execution-mode:", ci_text)
-        self.assertIn("Validate E2E execution configuration", ci_text)
-        self.assertIn("./tools/shims/ci e2e-config", ci_text)
-        for output in [
-            "web_e2e_matrix",
-            "web_e2e_manifest",
-            "bff_e2e_matrix",
-            "bff_e2e_manifest",
-            "e2e_execution_mode",
-            "e2e_max_parallel",
-        ]:
-            self.assertIn(f"      {output}: ${{{{ steps", ci_text, output)
-        preflight = ci_text.split("\n  preflight:\n", 1)[1].split(
-            "\n  validate:\n", 1
-        )[0]
-        self.assertLess(preflight.index("id: e2e-config"), preflight.index("id: plan"))
-        self.assertIn("e2e_execution_mode == 'serial'", ci_text)
-        self.assertIn("e2e_execution_mode == 'parallel'", ci_text)
-        self.assertEqual(ci_text.count("uses: ./.github/workflows/e2e.yml"), 2)
-        web_parallel = ci_text.split("\n  web-e2e-parallel:\n", 1)[1].split(
-            "\n  bff-e2e-parallel:\n", 1
-        )[0]
-        bff_parallel = ci_text.split("\n  bff-e2e-parallel:\n", 1)[1].split(
-            "\n  sonar:\n", 1
-        )[0]
-        for block, suite in ((web_parallel, "web"), (bff_parallel, "bff")):
-            self.assertIn(f"suite: {suite}", block)
-            self.assertIn("uses: ./.github/workflows/e2e.yml", block)
-            self.assertIn("checks: write", block)
-            self.assertIn("matrix: ${{ needs.preflight.outputs.", block)
-            self.assertIn("manifest: ${{ needs.preflight.outputs.", block)
-            self.assertIn("structured-report: true", block)
-            self.assertIn("NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}", block)
-            self.assertNotIn("environment:", block)
-            self.assertNotIn("steps:", block)
-        self.assertIn(
-            "capture-screenshots: ${{ github.event_name == 'pull_request' }}",
-            web_parallel,
-        )
-        self.assertIn(
-            "visual-comparison: ${{ github.event_name == 'pull_request' }}",
-            web_parallel,
-        )
-        self.assertIn("capture-screenshots: false", bff_parallel)
-        required = ci_text.split("\n  required:\n", 1)[1]
-        self.assertIn(
-            "needs: [preflight, validate, web-e2e, web-e2e-parallel, bff-e2e, bff-e2e-parallel, sonar]",
-            required,
-        )
-        combined_web = (
-            "WEB_E2E_RESULT: ${{ needs['web-e2e-parallel'].result != 'skipped' "
-            "&& needs['web-e2e-parallel'].result || needs['web-e2e'].result }}"
-        )
-        combined_bff = (
-            "BFF_E2E_RESULT: ${{ needs['bff-e2e-parallel'].result != 'skipped' "
-            "&& needs['bff-e2e-parallel'].result || needs['bff-e2e'].result }}"
-        )
-        self.assertEqual(required.count(combined_web), 2)
-        self.assertEqual(required.count(combined_bff), 2)
-
-    def test_parallel_e2e_nightly_integration_contract(self):
-        nightly = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
-        self.assertIn("e2e-execution-mode:", nightly)
-        self.assertIn("skip-report-publication:", nightly)
-        self.assertIn("Validate E2E execution configuration", nightly)
-        self.assertIn("./tools/shims/ci e2e-config", nightly)
-        self.assertEqual(nightly.count("uses: ./.github/workflows/e2e.yml"), 2)
-        nightly_gate = nightly.split("\n  gate:\n", 1)[1].split(
-            "\n  web-screenshots:\n", 1
-        )[0]
-        self.assertIn("e2e_execution_mode", nightly_gate)
-        self.assertIn("e2e_max_parallel", nightly_gate)
-        for job in ["web-screenshots", "bff-e2e"]:
-            block = nightly.split(f"\n  {job}:\n", 1)[1].split(
-                "\n  screenshot-report:\n", 1
-            )[0]
-            self.assertIn(
-                "e2e_execution_mode == 'serial'", block.split("steps:", 1)[0], job
-            )
-        plan = nightly.split("\n  e2e-plan:\n", 1)[1].split(
-            "\n  web-screenshots-parallel:\n", 1
-        )[0]
-        self.assertIn("./tools/shims/ci e2e-plan", plan)
-        self.assertIn("name: nightly-e2e-plan", plan)
-        for output in [
-            "has_web_e2e",
-            "web_e2e_matrix",
-            "web_e2e_manifest",
-            "has_bff_e2e",
-            "bff_e2e_matrix",
-            "bff_e2e_manifest",
-        ]:
-            self.assertIn(output, plan)
-        report = nightly.split("\n  screenshot-report:\n", 1)[1]
-        self.assertIn(
-            "needs: [gate, e2e-plan, web-screenshots, web-screenshots-parallel]",
-            report.split("steps:", 1)[0],
-        )
-        self.assertIn(
-            "inputs['skip-report-publication'] != true", report.split("steps:", 1)[0]
-        )
-        for expected in [
-            "pnpm exec nx run-many -t e2e --projects=tag:platform:angular --parallel=1",
-            "pnpm exec nx run-many -t e2e --projects=tag:platform:python --parallel=1",
-        ]:
-            self.assertIn(expected, nightly)
-
-    def test_parallel_e2e_fan_in_and_finalize_action_contract(self):
-        reusable = (WORKFLOWS / "e2e.yml").read_text(encoding="utf-8")
-        finalize_action = (
-            ROOT / ".github" / "actions" / "e2e-finalize" / "action.yml"
-        ).read_text(encoding="utf-8")
-        self.assertIn("\n  finalize:\n", reusable)
-        self.assertIn("needs: [prepare, execute-project]", reusable)
-        for expected in [
-            "e2e-project-${{ inputs.suite }}-*",
-            "merge-multiple: true",
-            "ci e2e-matrix validate-results",
-            '--projects-result "$PROJECTS_RESULT"',
-            "id: validate-results",
-            "continue-on-error: true",
-            "Fail on incomplete or failed E2E project results",
-            "steps.validate-results.outputs.capture_outcome",
-            "steps.execute-project",
-            "uses: ./.github/actions/e2e-finalize",
-        ]:
-            self.assertIn(expected, reusable)
-        for expected in [
-            "name: playwright-report-${{ inputs.suite }}",
-            "name: playwright-test-output-${{ inputs.suite }}",
-            "name: web-screenshots",
-            "name: web-screenshot-diff",
-            "name: ci-report-web-e2e",
-            "name: ci-report-bff-e2e",
-            "ci report collect web-e2e",
-            "ci report collect bff-e2e",
-            "uses: ./.github/actions/download-screenshot-baseline",
-            "uses: ./.github/actions/write-screenshot-provenance",
-            "uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525",
-            "Download screenshot baseline",
-            "visual-diff compare",
-            "visual-diff summary",
-            "CAPTURE_OUTCOME: ${{ inputs.capture-outcome }}",
-            "E2E_OUTCOME: ${{ inputs.capture-outcome }}",
-            "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
-        ]:
-            self.assertIn(expected, finalize_action)
-        self.assertNotIn("GITHUB_ENV", finalize_action)
-        self.assertNotIn("pull_request_target", finalize_action)
-        self.assertNotIn("secrets.", finalize_action)
-        self.assertIn(
-            "VISUAL_APPLICABLE: ${{ inputs.visual-comparison }}", finalize_action
-        )
-        self.assertNotIn("git push", finalize_action)
-        self.assertEqual(finalize_action.count("      run: |"), 5)
-        self.assertEqual(finalize_action.count("      shell: bash"), 5)
-        self.assertIn("E2E_PLATFORM: ${{ inputs.platform }}", reusable)
-        self.assertNotRegex(reusable, r"(?m)^\s+PLATFORM:")
-        self.assertNotIn("$PLATFORM", reusable)
-        self.assertIn("--root .", reusable)
-        self.assertIn("dist/.playwright/backends/*/junit.xml", reusable)
-        self.assertNotIn("backends/${{ matrix.project }}", reusable)
 
     def test_ci_cli_shims_exist_and_forward_help(self):
         shims = [

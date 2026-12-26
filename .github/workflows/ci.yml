@@ -51,11 +51,6 @@ on:
         required: false
         type: boolean
         default: false
-      e2e-execution-mode:
-        description: 'E2E execution mode (serial default/rollback; parallel uses validated per-project jobs)'
-        required: false
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -154,20 +149,10 @@ jobs:
       web_e2e_status: ${{ steps.plan.outputs.web_e2e_status }}
       web_e2e_reason: ${{ steps.plan.outputs.web_e2e_reason }}
       web_e2e_task_count: ${{ steps.plan.outputs.web_e2e_task_count }}
-      web_e2e_project_count: ${{ steps.plan.outputs.web_e2e_project_count }}
-      web_e2e_matrix_status: ${{ steps.plan.outputs.web_e2e_matrix_status }}
-      web_e2e_matrix: ${{ steps.plan.outputs.web_e2e_matrix }}
-      web_e2e_manifest: ${{ steps.plan.outputs.web_e2e_manifest }}
       has_bff_e2e: ${{ steps.plan.outputs.has_bff_e2e }}
       bff_e2e_status: ${{ steps.plan.outputs.bff_e2e_status }}
       bff_e2e_reason: ${{ steps.plan.outputs.bff_e2e_reason }}
       bff_e2e_task_count: ${{ steps.plan.outputs.bff_e2e_task_count }}
-      bff_e2e_project_count: ${{ steps.plan.outputs.bff_e2e_project_count }}
-      bff_e2e_matrix_status: ${{ steps.plan.outputs.bff_e2e_matrix_status }}
-      bff_e2e_matrix: ${{ steps.plan.outputs.bff_e2e_matrix }}
-      bff_e2e_manifest: ${{ steps.plan.outputs.bff_e2e_manifest }}
-      e2e_execution_mode: ${{ steps.e2e-config.outputs.e2e_execution_mode }}
-      e2e_max_parallel: ${{ steps.e2e-config.outputs.e2e_max_parallel }}
     env:
       NX_NO_CLOUD: 'true'
       CI_REPORT_DIR: ci-reports
@@ -177,18 +162,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 0
-
-      - name: Validate E2E execution configuration
-        id: e2e-config
-        env:
-          E2E_MODE: ${{ inputs['e2e-execution-mode'] || vars.E2E_EXECUTION_MODE || 'serial' }}
-          E2E_MAX_PARALLEL: ${{ vars.E2E_MAX_PARALLEL || '3' }}
-        run: |
-          set -euo pipefail
-          ./tools/shims/ci e2e-config \
-            --mode "$E2E_MODE" \
-            --max-parallel "$E2E_MAX_PARALLEL" \
-            --github-output "$GITHUB_OUTPUT"
 
       - name: Set up native preflight toolchain
         uses: ./.github/actions/setup-native-toolchain
@@ -678,7 +651,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: [preflight]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.has_web_e2e != 'false' && needs.preflight.outputs.e2e_execution_mode == 'serial' }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.has_web_e2e != 'false' }}
     permissions:
       contents: read
       actions: read
@@ -895,7 +868,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: [preflight]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.has_bff_e2e != 'false' && needs.preflight.outputs.e2e_execution_mode == 'serial' }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.has_bff_e2e != 'false' }}
     permissions:
       contents: read
       actions: read
@@ -1029,108 +1002,6 @@ jobs:
           name: ci-report-bff-e2e
           if-no-files-found: error
           path: ci-reports/bff-e2e.json
-
-  web-e2e-parallel:
-    name: E2E (web, parallel)
-    needs: [preflight]
-    if: >-
-      ${{ !cancelled() && needs.preflight.result == 'success' &&
-      needs.preflight.outputs.has_web_e2e != 'false' &&
-      needs.preflight.outputs.e2e_execution_mode == 'parallel' }}
-    permissions:
-      contents: read
-      actions: read
-      checks: write
-    uses: ./.github/workflows/e2e.yml
-    with:
-      suite: web
-      platform: angular
-      matrix: ${{ needs.preflight.outputs.web_e2e_matrix }}
-      manifest: ${{ needs.preflight.outputs.web_e2e_manifest }}
-      execution-mode: ${{ needs.preflight.outputs.e2e_execution_mode }}
-      max-parallel: ${{ needs.preflight.outputs.e2e_max_parallel }}
-      candidate-sha: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-      base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-      scope-mode: ${{ needs.preflight.outputs.incremental_mode }}
-      scope-base: ${{ needs.preflight.outputs.incremental_base }}
-      scope-head: ${{ needs.preflight.outputs.head }}
-      scope-reason: ${{ needs.preflight.outputs.incremental_reason }}
-      scope-incremental-base: ${{ needs.preflight.outputs.incremental_base }}
-      scope-cumulative-base: ${{ needs.preflight.outputs.cumulative_base }}
-      incremental-mode: ${{ needs.preflight.outputs.incremental_mode }}
-      incremental-base: ${{ needs.preflight.outputs.incremental_base }}
-      incremental-reason: ${{ needs.preflight.outputs.incremental_reason }}
-      incremental-status: ${{ needs.preflight.outputs.incremental_status }}
-      cumulative-mode: ${{ needs.preflight.outputs.cumulative_mode }}
-      cumulative-base: ${{ needs.preflight.outputs.cumulative_base }}
-      cumulative-reason: ${{ needs.preflight.outputs.cumulative_reason }}
-      cumulative-status: ${{ needs.preflight.outputs.cumulative_status }}
-      capture-screenshots: ${{ github.event_name == 'pull_request' }}
-      structured-report: true
-      visual-comparison: ${{ github.event_name == 'pull_request' }}
-      visual-scope: affected
-      write-visual-summary: false
-      write-test-summary: false
-      fresh-validation: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
-      nx-parallel: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '4' }}
-      nx-cloud-enabled: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
-      nx-no-cloud: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'false' || 'true' }}
-      distribute-workers: ${{ inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true' }}
-      worker-template: ${{ inputs['worker-template'] || 'pilot' }}
-    secrets:
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-      NX_CLOUD_READ_TOKEN: ${{ secrets.NX_CLOUD_READ_TOKEN }}
-
-  bff-e2e-parallel:
-    name: E2E (BFF, parallel)
-    needs: [preflight]
-    if: >-
-      ${{ !cancelled() && needs.preflight.result == 'success' &&
-      needs.preflight.outputs.has_bff_e2e != 'false' &&
-      needs.preflight.outputs.e2e_execution_mode == 'parallel' }}
-    permissions:
-      contents: read
-      actions: read
-      checks: write
-    uses: ./.github/workflows/e2e.yml
-    with:
-      suite: bff
-      platform: python
-      matrix: ${{ needs.preflight.outputs.bff_e2e_matrix }}
-      manifest: ${{ needs.preflight.outputs.bff_e2e_manifest }}
-      execution-mode: ${{ needs.preflight.outputs.e2e_execution_mode }}
-      max-parallel: ${{ needs.preflight.outputs.e2e_max_parallel }}
-      candidate-sha: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-      base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-      scope-mode: ${{ needs.preflight.outputs.incremental_mode }}
-      scope-base: ${{ needs.preflight.outputs.incremental_base }}
-      scope-head: ${{ needs.preflight.outputs.head }}
-      scope-reason: ${{ needs.preflight.outputs.incremental_reason }}
-      scope-incremental-base: ${{ needs.preflight.outputs.incremental_base }}
-      scope-cumulative-base: ${{ needs.preflight.outputs.cumulative_base }}
-      incremental-mode: ${{ needs.preflight.outputs.incremental_mode }}
-      incremental-base: ${{ needs.preflight.outputs.incremental_base }}
-      incremental-reason: ${{ needs.preflight.outputs.incremental_reason }}
-      incremental-status: ${{ needs.preflight.outputs.incremental_status }}
-      cumulative-mode: ${{ needs.preflight.outputs.cumulative_mode }}
-      cumulative-base: ${{ needs.preflight.outputs.cumulative_base }}
-      cumulative-reason: ${{ needs.preflight.outputs.cumulative_reason }}
-      cumulative-status: ${{ needs.preflight.outputs.cumulative_status }}
-      capture-screenshots: false
-      structured-report: true
-      visual-comparison: false
-      visual-scope: affected
-      write-visual-summary: false
-      write-test-summary: false
-      fresh-validation: ${{ inputs['fresh-validation'] == true || vars.FRESH_NX_VALIDATION == 'true' }}
-      nx-parallel: ${{ inputs['nx-parallel'] || vars.NX_PARALLEL || '4' }}
-      nx-cloud-enabled: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'true' || 'false' }}
-      nx-no-cloud: ${{ ((inputs['enable-nx-cloud'] == true || vars.NX_CLOUD_ENABLED == 'true') && inputs['no-cloud'] != true && vars.NX_NO_CLOUD != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) && 'false' || 'true' }}
-      distribute-workers: ${{ inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true' }}
-      worker-template: ${{ inputs['worker-template'] || 'pilot' }}
-    secrets:
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-      NX_CLOUD_READ_TOKEN: ${{ secrets.NX_CLOUD_READ_TOKEN }}
 
   sonar:
     name: SonarCloud analysis
@@ -1420,7 +1291,7 @@ jobs:
     name: Required
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [preflight, validate, web-e2e, web-e2e-parallel, bff-e2e, bff-e2e-parallel, sonar]
+    needs: [preflight, validate, web-e2e, bff-e2e, sonar]
     # Never skip: skipped required checks count as passing. Workflow cancellation
     # evaluates this false and records the native `cancelled` conclusion.
     if: ${{ !cancelled() }}
@@ -1487,8 +1358,8 @@ jobs:
           PREFLIGHT_EVENT_NAME: ${{ needs.preflight.outputs.event_name }}
           PREFLIGHT_EVENT_REF: ${{ needs.preflight.outputs.event_ref }}
           VALIDATE_RESULT: ${{ needs.validate.result }}
-          WEB_E2E_RESULT: ${{ needs['web-e2e-parallel'].result != 'skipped' && needs['web-e2e-parallel'].result || needs['web-e2e'].result }}
-          BFF_E2E_RESULT: ${{ needs['bff-e2e-parallel'].result != 'skipped' && needs['bff-e2e-parallel'].result || needs['bff-e2e'].result }}
+          WEB_E2E_RESULT: ${{ needs['web-e2e'].result }}
+          BFF_E2E_RESULT: ${{ needs['bff-e2e'].result }}
           SONAR_RESULT: ${{ needs.sonar.result }}
           FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
@@ -1546,8 +1417,8 @@ jobs:
           PREFLIGHT_EVENT_NAME: ${{ needs.preflight.outputs.event_name }}
           PREFLIGHT_EVENT_REF: ${{ needs.preflight.outputs.event_ref }}
           VALIDATE_RESULT: ${{ needs.validate.result }}
-          WEB_E2E_RESULT: ${{ needs['web-e2e-parallel'].result != 'skipped' && needs['web-e2e-parallel'].result || needs['web-e2e'].result }}
-          BFF_E2E_RESULT: ${{ needs['bff-e2e-parallel'].result != 'skipped' && needs['bff-e2e-parallel'].result || needs['bff-e2e'].result }}
+          WEB_E2E_RESULT: ${{ needs['web-e2e'].result }}
+          BFF_E2E_RESULT: ${{ needs['bff-e2e'].result }}
           SONAR_RESULT: ${{ needs.sonar.result }}
           FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
