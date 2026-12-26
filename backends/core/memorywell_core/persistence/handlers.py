@@ -9,7 +9,7 @@ from typing import Any
 from ..agents.context import AiCallContext
 from ..agents.curator import Curator
 from ..errors import AiQuotaExceededError, InvalidOperationError
-from ..json_util import parse_object, read_string
+from ..json_util import parse_object
 from ..time_util import iso, utc_now
 from .documents import IDocumentStore
 from .memory import MemoryDocument
@@ -25,17 +25,20 @@ class MemoryMessageLoader:
         message_name: str,
         logger: logging.Logger | None = None,
     ) -> MemoryDocument | None:
-        memory_id = (
-            read_string(root, "memory_id") or read_string(root, "memoryId")
-            if isinstance(root, dict)
-            else None
-        )
-        chronicle_id = (
-            read_string(root, "chronicle_id") or read_string(root, "chronicleId")
-            if isinstance(root, dict)
-            else None
-        )
-        if not memory_id or not memory_id.strip():
+        memory_id = None
+        chronicle_id = None
+        if isinstance(root, dict):
+            for key in ("memory_id", "memoryId"):
+                value = root.get(key)
+                if isinstance(value, str):
+                    memory_id = value
+                    break
+            for key in ("chronicle_id", "chronicleId"):
+                value = root.get(key)
+                if isinstance(value, str):
+                    chronicle_id = value
+                    break
+        if not isinstance(memory_id, str) or not memory_id.strip():
             raise InvalidOperationError(f"{message_name} message is missing memory_id.")
         memory = await repository.get_async(memory_id, chronicle_id)
         if memory is None and logger is not None:
