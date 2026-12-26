@@ -271,6 +271,11 @@ export class SessionGateComponent {
         'Your household was created, but we could not confirm your session. Please retry.',
       );
     } catch (err) {
+      await this.auth.loadSession();
+      if (this.auth.state() === 'ready') {
+        await this.router.navigateByUrl('/dashboard');
+        return;
+      }
       this.tone.set('error');
       this.message.set(
         toUserFacingMessage(err, 'We could not create your household. Please try again.'),

@@ -91,6 +91,29 @@ describe('SessionGateComponent', () => {
     expect(navigate).toHaveBeenCalledWith('/dashboard');
   });
 
+  it('recovers when household creation fails but session is already initialized', async () => {
+    await auth.loadSession(
+      sessionFetch(
+        createSessionResponse({ status: 'setup_required', canInitializeHousehold: true }),
+      ),
+    );
+    vi.spyOn(defaultBffClient, 'createHousehold').mockRejectedValue(new Error('conflict'));
+    const originalLoad = auth.loadSession.bind(auth);
+    const load = vi
+      .spyOn(auth, 'loadSession')
+      .mockImplementation(() =>
+        originalLoad(sessionFetch(createSessionResponse({ role: 'Owner', householdId: 'h1' }))),
+      );
+    const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    fixture.detectChanges();
+
+    fixture.componentInstance.householdName = 'Family';
+    await fixture.componentInstance.createHousehold();
+
+    expect(load).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith('/dashboard');
+  });
+
   it('shows an actionable error when household creation fails without leaking technical details', async () => {
     await auth.loadSession(
       sessionFetch(
