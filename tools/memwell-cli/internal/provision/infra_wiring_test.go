@@ -417,3 +417,51 @@ func TestDeploymentProfileContractWiring(t *testing.T) {
 		t.Error("eventgrid.bicep must use the shared classification tags")
 	}
 }
+
+func TestFunctionAppsUsePythonRuntimeOnFlexConsumptionWithoutSecurityNarrowing(t *testing.T) {
+	for _, relative := range []string{"infra/modules/functions.bicep", "infra/modules/bff-function.bicep"} {
+		text := readRepoFile(t, relative)
+		for _, want := range []string{
+			"name: 'python'",
+			"version: '3.11'",
+			"name: 'FUNCTIONS_WORKER_RUNTIME'",
+			"value: 'python'",
+			"name: 'FC1'",
+			"tier: 'FlexConsumption'",
+			"instanceMemoryMB: 2048",
+			"maximumInstanceCount: 5",
+			"type: 'UserAssignedIdentity'",
+			"name: 'AzureWebJobsStorage__credential'",
+			"value: 'managedidentity'",
+			"name: 'CosmosDBConnection__credential'",
+			"value: 'managedidentity'",
+			"httpsOnly: true",
+			"requireAuthentication: true",
+			"virtualNetworkSubnetId",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing Python Flex/security contract %q", relative, want)
+			}
+		}
+		for _, forbidden := range []string{"dotnet-isolated", "net10.0", "10.0"} {
+			if strings.Contains(text, forbidden) {
+				t.Errorf("%s still references legacy .NET runtime %q", relative, forbidden)
+			}
+		}
+	}
+	for _, relative := range []string{
+		"backends/bff/local.settings.json.template",
+		"backends/workers/local.settings.json.template",
+	} {
+		text := readRepoFile(t, relative)
+		if !strings.Contains(text, `"FUNCTIONS_WORKER_RUNTIME": "python"`) {
+			t.Errorf("%s must declare Python local worker runtime", relative)
+		}
+	}
+	playwright := readRepoFile(t, "backends/bff/playwright.config.mts")
+	for _, want := range []string{"BFF_PYTHON_HOST", "FUNCTIONS_WORKER_RUNTIME: 'python'"} {
+		if !strings.Contains(playwright, want) {
+			t.Errorf("playwright.config.mts missing opt-in Python host control %q", want)
+		}
+	}
+}

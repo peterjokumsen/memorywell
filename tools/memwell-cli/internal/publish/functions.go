@@ -2,12 +2,9 @@ package publish
 
 import (
 	"context"
-	"encoding/json"
-	"os"
 	"path/filepath"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
-	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
@@ -16,12 +13,12 @@ const (
 	publishFunctionCodeStep = "publish-function-code"
 )
 
-// PublishFunctions deploys the .NET isolated Functions app.
+// PublishFunctions deploys the Python Workers artifact with Azure remote build.
 func PublishFunctions(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	start := opts.Now()
 	opts.Log.InitCommandLog("publish-functions")
-	fingerprint := cache.DirFingerprint(filepath.Join(opts.Config.Root, "backends", "workers"))
+	fingerprint := pythonArtifactFingerprint(opts.Config.Root, "workers")
 	if opts.shouldSkip("publish:functions", fingerprint) {
 		opts.Log.ProgressSteps(1, "Publishing functions", func(p *log.Progress) {
 			p.Skip("cache-hit")
@@ -29,8 +26,6 @@ func PublishFunctions(ctx context.Context, opts Options) int {
 		opts.Log.Success("Skipping publish-functions: code unchanged [cache-hit].")
 		return 0
 	}
-	ensureDotnetRuntime(opts, filepath.Join(opts.Config.Root, "backends", "workers"))
-
 	rc := 0
 	failedStep := ""
 	completed := []string{}
@@ -52,15 +47,20 @@ func PublishFunctions(ctx context.Context, opts Options) int {
 		p.Advance()
 		completed = append(completed, checkPrerequisitesStep)
 
-		csproj := filepath.Join(opts.Config.Root, "backends", "workers", "MemoryWell.Workers.csproj")
-		if !fileExists(csproj) {
-			opts.Log.Error("Missing " + csproj)
+		artifact, err := preparePythonArtifact(opts, "workers")
+		if err != nil {
+			opts.Log.Error("Could not package Python Functions artifact: " + err.Error())
 			failedStep = publishFunctionCodeStep
 			p.Fail()
 			rc = 1
 			return
 		}
-		if rc = publishFunctionCode(ctx, opts); rc != 0 {
+		if opts.Log.DryRun() {
+			opts.Log.Info("  (dry-run) package Python Functions artifact for " + opts.Config.FunctionAppName)
+		} else {
+			opts.Log.Info("  " + stagedArtifactSummary(artifact))
+		}
+		if rc = publishFunctionCode(ctx, opts, artifact); rc != 0 {
 			failedStep = publishFunctionCodeStep
 			p.Fail()
 			return
@@ -127,12 +127,12 @@ func checkFunctionApp(ctx context.Context, opts Options) int {
 	return 0
 }
 
-func publishFunctionCode(ctx context.Context, opts Options) int {
+func publishFunctionCode(ctx context.Context, opts Options, artifact pythonArtifact) int {
 	rc := 0
-	_ = opts.Log.Action("Publishing .NET isolated Functions to "+opts.Config.FunctionAppName+"...", func() error {
+	_ = opts.Log.Action("Publishing Python Functions to "+opts.Config.FunctionAppName+"...", func() error {
 		rc = opts.Az.Run(ctx, az.Cmd(
-			"func", "azure", "functionapp", "publish", opts.Config.FunctionAppName, "--dotnet-version", "10.0",
-		).WithDir(filepath.Join(opts.Config.Root, "backends", "workers"))).ExitCode
+			"func", "azure", "functionapp", "publish", opts.Config.FunctionAppName, "--build", "remote",
+		).WithDir(artifact.StagingDir)).ExitCode
 		return nil
 	})
 	return rc
@@ -169,35 +169,5 @@ func updateFunctionsBruno(opts Options, hostname string) {
 		}
 	default:
 		opts.Log.Warn("  Bruno dev environment not found")
-	}
-}
-
-func ensureDotnetRuntime(opts Options, projectDir string) {
-	if opts.Log.DryRun() {
-		return
-	}
-	settingsPath := filepath.Join(projectDir, "local.settings.json")
-	data := map[string]any{}
-	if raw, err := os.ReadFile(settingsPath); err == nil {
-		if err := json.Unmarshal(raw, &data); err != nil {
-			opts.Log.Warn("Could not parse " + settingsPath + ": " + err.Error())
-			return
-		}
-	}
-	if _, ok := data["IsEncrypted"]; !ok {
-		data["IsEncrypted"] = false
-	}
-	values, ok := data["Values"].(map[string]any)
-	if !ok {
-		values = map[string]any{}
-		data["Values"] = values
-	}
-	values["FUNCTIONS_WORKER_RUNTIME"] = "dotnet-isolated"
-	encoded, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return
-	}
-	if err := os.WriteFile(settingsPath, append(encoded, '\n'), 0o600); err != nil {
-		opts.Log.Warn("Could not update " + settingsPath + ": " + err.Error())
 	}
 }

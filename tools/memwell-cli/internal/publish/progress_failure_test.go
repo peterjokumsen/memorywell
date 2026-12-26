@@ -31,7 +31,7 @@ func withTTYLogger(opts Options, buf *bytes.Buffer) Options {
 func TestPublishFunctionsCacheHitSkipsProgressAndSummary(t *testing.T) {
 	opts, buf := newPublishOptions(t, nil)
 	opts = withTTYLogger(opts, buf)
-	fp := cache.DirFingerprint(filepath.Join(opts.Config.Root, "backends", "workers"))
+	fp := pythonArtifactFingerprint(opts.Config.Root, "workers")
 	entries := map[string]cache.Entry{}
 	cache.Record(entries, "publish:functions", scopedFingerprint(opts.Config, fp), "")
 	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
@@ -46,7 +46,7 @@ func TestPublishFunctionsCacheHitSkipsProgressAndSummary(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "check-prerequisites") || strings.Contains(out, "Publishing .NET Functions") {
+	if strings.Contains(out, "check-prerequisites") || strings.Contains(out, "Publishing Python Functions") {
 		t.Fatalf("cache-hit created child progress/actions:\n%s", out)
 	}
 }
@@ -90,8 +90,7 @@ func TestPublishAllProgressHierarchy(t *testing.T) {
 	}
 	opts, buf := newPublishOptions(t, handler)
 	opts = withTTYLogger(opts, buf)
-	writeFile(t, filepath.Join(opts.Config.Root, "backends", "workers", "MemoryWell.Workers.csproj"), "<Project />")
-	writeFile(t, filepath.Join(opts.Config.Root, "backends", "bff", "local.settings.json"), "{}")
+	seedPythonPublishFixture(t, opts.Config.Root)
 	outputs := &config.Outputs{BFF: map[string]any{"functionAppName": "bff-mw-dev"}}
 	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
 		t.Fatal(err)

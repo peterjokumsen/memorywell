@@ -8,6 +8,8 @@ const ciReporters: ReporterDescription[] = process.env.CI
   ? [['github'], ['junit', { outputFile: join(dirname(preset.outputDir), 'junit.xml') }]]
   : [];
 
+const usePythonHost = process.env.BFF_PYTHON_HOST === '1';
+
 export default defineConfig({
   ...preset,
   reporter: [...preset.reporter, ...ciReporters],
@@ -16,11 +18,12 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'func start --port 7071 --dotnet-isolated',
+    command: usePythonHost ? 'func start --port 7071' : 'func start --port 7071 --dotnet-isolated',
     url: 'http://localhost:7071/api/households',
     cwd: resolve(projectRoot),
     reuseExistingServer: false,
     env: {
+      ...(usePythonHost ? { FUNCTIONS_WORKER_RUNTIME: 'python' } : {}),
       BFF_USE_IN_MEMORY_STORE: '1',
       BFF_E2E_INITIAL_OWNER_PROVIDER: 'aad',
       BFF_E2E_INITIAL_OWNER_USER_ID: 'e2e-owner-1',

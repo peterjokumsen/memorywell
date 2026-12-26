@@ -1,5 +1,5 @@
-// Package publish deploys MemoryWell artifacts: .NET Workers, the BFF, and the
-// web micro-frontends.
+// Package publish deploys MemoryWell artifacts: Python Workers, the Python
+// BFF, and the web micro-frontends.
 package publish
 
 import (

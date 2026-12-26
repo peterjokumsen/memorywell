@@ -138,6 +138,7 @@ var publishSkipDirs = map[string]bool{
 var publishSourceSuffixes = map[string]bool{
 	".cs": true, ".csproj": true, ".json": true, ".config": true, ".xml": true,
 	".props": true, ".targets": true, ".razor": true, ".html": true, ".ts": true, ".js": true,
+	".py": true, ".toml": true, ".txt": true,
 }
 
 // DirFingerprint hashes source/config files under root, skipping build
