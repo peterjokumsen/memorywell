@@ -51,10 +51,10 @@ class PlanCommandTests(unittest.TestCase):
             ],
         )
         full = preflight.build_plan_command(
-            "full", "", "", ("lint", "build"), "dotnet", graph
+            "full", "", "", ("lint", "build"), "python", graph
         )
         self.assertIn("run-many", full)
-        self.assertIn("--projects=tag:platform:dotnet", full)
+        self.assertIn("--projects=tag:platform:python", full)
         self.assertNotIn("affected", full)
         with self.assertRaises(preflight.PreflightError):
             preflight.build_plan_command("affected", "", "", ("e2e",), "", graph)
@@ -76,34 +76,37 @@ class TaskGraphSummaryTests(unittest.TestCase):
             {
                 "web:build": task("web", "build"),
                 "web:test:coverage": task("web", "test:coverage"),
-                "bff:build": task("bff", "build"),
+                "backends-bff:lint": task("backends-bff", "lint"),
+                "backends-bff:test:coverage": task("backends-bff", "test:coverage"),
                 "ci-cli:test:coverage": task("ci-cli", "test:coverage"),
             },
             {
                 "web": node("platform:angular", "scope:web"),
-                "bff": node("platform:dotnet"),
+                "backends-bff": node("platform:python"),
                 "ci-cli": node("platform:tools"),
             },
         )
         outcome = preflight.summarize_task_graph(payload, mode="affected")
         self.assertTrue(outcome.has_tasks)
         self.assertFalse(outcome.conservative)
-        self.assertEqual(outcome.task_count, 4)
-        self.assertEqual(outcome.projects, ("bff", "ci-cli", "web"))
+        self.assertEqual(outcome.task_count, 5)
+        self.assertEqual(outcome.projects, ("backends-bff", "ci-cli", "web"))
         self.assertEqual(
-            outcome.platforms, ("platform:angular", "platform:dotnet", "platform:tools")
+            outcome.platforms, ("platform:angular", "platform:python", "platform:tools")
         )
-        self.assertEqual(outcome.targets, ("build", "test:coverage"))
-        self.assertTrue(outcome.has_dotnet_tasks)
+        self.assertEqual(outcome.targets, ("build", "lint", "test:coverage"))
+        self.assertTrue(outcome.has_python_tasks)
         self.assertFalse(outcome.has_bicep_tasks)
+        self.assertTrue(outcome.needs_python_backend)
         self.assertTrue(outcome.needs_python_coverage)
-        self.assertFalse(outcome.needs_python_lint)
+        self.assertTrue(outcome.needs_python_lint)
         lines = dict(line.split("=", 1) for line in preflight.output_lines(outcome))
         self.assertEqual(lines["has_tasks"], "true")
-        self.assertEqual(lines["has_dotnet_tasks"], "true")
+        self.assertEqual(lines["has_python_tasks"], "true")
         self.assertEqual(lines["has_bicep_tasks"], "false")
+        self.assertEqual(lines["needs_python_backend"], "true")
         self.assertEqual(lines["needs_python_coverage"], "true")
-        self.assertEqual(lines["needs_python_lint"], "false")
+        self.assertEqual(lines["needs_python_lint"], "true")
 
     def test_python_lint_task_sets_conditional_lint_need(self):
         payload = graph_payload(
@@ -113,9 +116,27 @@ class TaskGraphSummaryTests(unittest.TestCase):
         outcome = preflight.summarize_task_graph(payload, mode="affected")
         self.assertTrue(outcome.needs_python_lint)
         self.assertFalse(outcome.needs_python_coverage)
+        self.assertFalse(outcome.needs_python_backend)
+        self.assertFalse(outcome.has_python_tasks)
         lines = dict(line.split("=", 1) for line in preflight.output_lines(outcome))
         self.assertEqual(lines["needs_python_lint"], "true")
         self.assertEqual(lines["needs_python_coverage"], "false")
+        self.assertEqual(lines["needs_python_backend"], "false")
+
+    def test_backend_python_targets_set_backend_and_tool_needs(self):
+        payload = graph_payload(
+            {
+                "backends-core:build": task("backends-core", "build"),
+                "backends-core:test:coverage": task("backends-core", "test:coverage"),
+            },
+            {"backends-core": node("platform:python")},
+        )
+        outcome = preflight.summarize_task_graph(payload, mode="affected")
+        self.assertTrue(outcome.has_python_tasks)
+        self.assertTrue(outcome.needs_python_backend)
+        self.assertTrue(outcome.needs_python_coverage)
+        self.assertFalse(outcome.needs_python_lint)
+        self.assertEqual(outcome.projects, ("backends-core",))
 
     def test_bicep_tasks_are_detected_for_conditional_setup(self):
         payload = graph_payload(
@@ -124,7 +145,8 @@ class TaskGraphSummaryTests(unittest.TestCase):
         )
         outcome = preflight.summarize_task_graph(payload, mode="affected")
         self.assertTrue(outcome.has_bicep_tasks)
-        self.assertFalse(outcome.has_dotnet_tasks)
+        self.assertFalse(outcome.has_python_tasks)
+        self.assertFalse(outcome.needs_python_backend)
         lines = dict(line.split("=", 1) for line in preflight.output_lines(outcome))
         self.assertEqual(lines["has_bicep_tasks"], "true")
         conservative = preflight._conservative_outcome("affected", "plan-failed", "x")
@@ -133,20 +155,20 @@ class TaskGraphSummaryTests(unittest.TestCase):
     def test_platform_filter_and_empty_graph(self):
         payload = graph_payload(
             {"web:build": task("web", "build")},
-            {"web": node("platform:angular"), "bff": node("platform:dotnet")},
+            {"web": node("platform:angular"), "bff": node("platform:python")},
         )
         angular = preflight.summarize_task_graph(
             payload, mode="affected", platform="angular"
         )
         self.assertTrue(angular.has_tasks)
         self.assertEqual(angular.projects, ("web",))
-        self.assertFalse(angular.has_dotnet_tasks)
+        self.assertFalse(angular.has_python_tasks)
         self.assertFalse(angular.needs_python_coverage)
-        dotnet = preflight.summarize_task_graph(
-            payload, mode="affected", platform="dotnet"
+        python = preflight.summarize_task_graph(
+            payload, mode="affected", platform="python"
         )
-        self.assertFalse(dotnet.has_tasks)
-        self.assertEqual(dotnet.reason, "no-tasks")
+        self.assertFalse(python.has_tasks)
+        self.assertEqual(python.reason, "no-tasks")
         empty = preflight.summarize_task_graph(
             graph_payload({}, {"web": node("platform:angular")}), mode="affected"
         )
@@ -158,8 +180,9 @@ class TaskGraphSummaryTests(unittest.TestCase):
             outcome = preflight.summarize_task_graph(payload, mode="affected")
             self.assertTrue(outcome.has_tasks)
             self.assertTrue(outcome.conservative)
-            self.assertTrue(outcome.has_dotnet_tasks)
+            self.assertTrue(outcome.has_python_tasks)
             self.assertTrue(outcome.has_bicep_tasks)
+            self.assertTrue(outcome.needs_python_backend)
             self.assertTrue(outcome.needs_python_coverage)
             self.assertTrue(outcome.needs_python_lint)
             self.assertIn(outcome.reason, {"invalid-graph"})

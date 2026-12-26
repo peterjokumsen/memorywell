@@ -68,7 +68,9 @@ class DistributedConfigTests(unittest.TestCase):
             "fail-after: 0",
             "self-healing" if False else "benchmark-4",
             '"${GO_ROOT}/bin/go" version',
-            'PATH=${GO_ROOT}/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}',
+            'PATH=${GO_ROOT}/bin:${HOME}/.local/bin:${PATH}',
+            ".github/toolchains/uv-version",
+            "uv sync --frozen --all-packages --all-groups",
             "test \"$(pnpm --version)\" = \"${PNPM_VERSION}\"",
             ".github/toolchains/ruff-version",
             ".github/toolchains/complexipy-version",
@@ -92,11 +94,11 @@ class DistributedConfigTests(unittest.TestCase):
                 "coverage/a.xml",
                 "dist/out.txt",
                 ".cache/native-federation/app/x",
-                "backends/api/bin/Debug/a.dll",
-                "backends/api/obj/project.assets.json",
-                "backends/api/source.cs",
-                "backends/api/node_modules/x/bin/keep.txt",
-                "bffs/web-bff/bin/x",
+                "backends/core/memorywell_core/__pycache__/x.pyc",
+                "backends/bff/.pytest_cache/v/cache/nodeids",
+                "backends/bff/memorywell_bff/__pycache__/x.pyc",
+                "backends/core/memorywell_core/source.py",
+                "backends/core/node_modules/__pycache__/keep.txt",
             ]:
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,11 +108,14 @@ class DistributedConfigTests(unittest.TestCase):
             self.assertIn("dist", removed)
             self.assertFalse((root / "coverage").exists())
             self.assertFalse((root / "dist").exists())
-            self.assertFalse((root / "backends/api/bin").exists())
-            self.assertFalse((root / "backends/api/obj").exists())
-            self.assertFalse((root / "bffs/web-bff/bin").exists())
-            self.assertTrue((root / "backends/api/source.cs").is_file())
-            self.assertTrue((root / "backends/api/node_modules/x/bin/keep.txt").is_file())
+            self.assertFalse(
+                (root / "backends/core/memorywell_core/__pycache__").exists()
+            )
+            self.assertFalse((root / "backends/bff/.pytest_cache").exists())
+            self.assertTrue((root / "backends/core/memorywell_core/source.py").is_file())
+            self.assertTrue(
+                (root / "backends/core/node_modules/__pycache__/keep.txt").is_file()
+            )
 
 
 class NxValidateTests(unittest.TestCase):

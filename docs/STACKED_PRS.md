@@ -206,8 +206,9 @@ explicit `incremental_*` / `cumulative_*` outputs plus the detailed schema-v2
 - **Cumulative PR targets:** `test:coverage` selection, required coverage
   artifact verification and Sonar analysis use cumulative mode/base/head
   (including parent-only changes). The cumulative plan carries its own
-  affected-project list, target plan/counts and explicit `.NET` applicability
-  for follow-up #395; it never substitutes for incremental E2E proof.
+  affected-project list, target plan/counts and explicit `hasPythonTasks`/
+  `needsPythonBackend` applicability; it never substitutes for incremental E2E
+  proof.
 - **Main push affected range:** for `push` on `refs/heads/main`, the resolver
   reads successful `ci.yml` runs on `main` via the read-only GitHub Actions API
   (`actions: read`) and selects the newest successful pushed/manual-dispatch
@@ -282,16 +283,16 @@ fallback live in [`CI_WORKERS.md`](CI_WORKERS.md).
 
 - Deterministic `build`, `test`, `test:coverage`, `lint` and non-mutating
   `format:check` targets may use the local and remote Nx cache. Target inputs
-  are platform-scoped named inputs (`nodeShared`, `dotnetShared`,
-  `dotnetFormatting`, `goShared`, `pythonShared`, tooling and native toolchain
-  pins) plus project files/transitive production inputs; there is no broad
-  `sharedGlobals`, Docker or `WORKSPACE_IMAGE` input. Outputs are declared
-  (including .NET `bin`/`obj` and coverage report paths). Explicit `format`
-  targets write files and are never cached.
+  are platform-scoped named inputs (`nodeShared`, `pythonShared`,
+  `pythonBackend`, `goShared`, tooling and native toolchain pins) plus project
+  files/transitive production inputs; there is no broad `sharedGlobals`, Docker
+  or `WORKSPACE_IMAGE` input. Outputs are declared (including Python backend
+  `dist` build outputs and coverage report paths). Explicit `format` targets
+  write files and are never cached.
 - E2E and Playwright atomized targets are non-cacheable because they depend on
-  browsers, local services, network and live side effects. Sonar scanning,
-  scanner begin/build/end and quality-gate verification are never Nx-cached or
-  skipped; only the existing SonarQube package download cache remains. Version
+  browsers, local services, network and live side effects. Sonar scanning and
+  quality-gate verification are never Nx-cached or skipped; only pinned scanner
+  distributions and the SonarQube package cache are downloaded. Version
   release/publish/deploy targets are never cached.
 - **Default no-cloud, explicit opt-in:** Nx-running workflows set
   `NX_NO_CLOUD=true` by default. Nx Cloud is used only when repository variable
@@ -346,7 +347,7 @@ fallback live in [`CI_WORKERS.md`](CI_WORKERS.md).
 ### Cost measurements and distribution recommendation
 
 Validate cache and consolidation changes with comparable runs for an
-Angular/.NET/Go/infra PR, a toolchain-change PR, a docs-only/no-affected PR, a
+Angular/Python backend/Go/infra PR, a toolchain-change PR, a docs-only/no-affected PR, a
 cold and warm repeated run, a stacked child PR, and a main push/manual
 full-coverage run. Record runner minutes, critical-path/setup time, Nx tasks
 executed versus restored from cache (including Nx Cloud hits), required coverage
@@ -357,7 +358,7 @@ the affected part before relying on it.
 Nx Cloud distributed execution and self-healing/fix-ci are intentionally not
 enabled: the BYO CI setup stays on the zero-cost plan budget, no paid plan
 upgrade or new runner/service is required, and host workers would need custom
-.NET/Go/Python/Bicep/browser toolchains plus cancellation/artifact validation.
+Python/Go/Bicep/browser toolchains plus cancellation/artifact validation.
 The recommendation is to defer distribution until remote-cache measurements
 demonstrate a latency improvement that outweighs its cost and complexity; #286
 agent-led bounded remediation and human merge remain unchanged.
@@ -396,11 +397,12 @@ Owner-managed repository settings (never committed to the repository):
   parameters (`sonar.pullrequest.key/branch/base`, GitHub provider/repository,
   and `sonar.scm.revision`) and read metrics from the cumulative test
   coverage artifacts.
-- `sonar`: exact analysis metadata, quality-gate outcome and explicit retained
-  full-scanner policy evidence (see [`SONAR.md`](SONAR.md)).
-  `mode=full-dotnet-scanner-build` is the only executable path; no build-free
-  scanner substitution is enabled and speculative preflight scanner planning
-  was removed after equivalence remained unproven. On ordinary main CI the
+- `sonar`: exact analysis metadata, quality-gate outcome and pinned generic
+  SonarScanner CLI evidence (`mode=full-sonarscanner-cli`,
+  `classification=full-scope`, checksum-pinned distribution; see
+  [`SONAR.md`](SONAR.md)). Historical #395/#436 retained full-scanner policy
+  evidence remains documented as superseded by #493 after Python parity and
+  cutover readiness. On ordinary main CI the
   `sonar` job is skipped and `Required` records verified `not-applicable` under
   the explicit `main-external-sonar` policy; main full coverage and analysis
   run in standalone `.github/workflows/sonar.yml` with exact-candidate

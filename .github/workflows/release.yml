@@ -80,7 +80,6 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
           go: 'true'
           python: 'true'
 
@@ -128,7 +127,6 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
           go: 'true'
           python: 'true'
 
@@ -268,7 +266,6 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
           go: 'true'
 
       - name: Restore Nx local cache

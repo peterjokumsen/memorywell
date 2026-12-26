@@ -285,7 +285,7 @@ function dashboardBase(): DashboardReport {
       {
         id: 'bff-e2e',
         label: 'BFF E2E tests',
-        platform: 'dotnet',
+        platform: 'python',
         producer: 'bff-e2e',
         status: 'passed',
         total: 6,
@@ -313,10 +313,10 @@ function dashboardBase(): DashboardReport {
       reason: null,
       groups: [
         {
-          id: 'dotnet',
-          label: '.NET',
+          id: 'python-backend',
+          label: 'Python backend',
           status: 'available',
-          source: 'ci-reports/coverage-dotnet.json',
+          source: 'ci-reports/coverage-python-backend.json',
           totals: {
             linePercent: 45.12,
             branchPercent: 36.57,
@@ -327,7 +327,7 @@ function dashboardBase(): DashboardReport {
           },
           reports: [
             {
-              name: 'MemoryWell.Core',
+              name: 'backends-core',
               linePercent: 80.3,
               branchPercent: 65.89,
               linesCovered: 2951,

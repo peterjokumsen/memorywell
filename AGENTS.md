@@ -125,10 +125,12 @@ without its conversation history.
 
 ## Stack & Layout
 
-- **Stack:** Nx 24 monorepo (`pnpm` 12.21, Node 24, `@nx/dotnet`), Angular 22
-  Native Federation MFEs, .NET 10 isolated Azure Functions (`backends/bff`,
-  `backends/workers`), shared .NET Core library (`backends/core`), Bicep
-  (`infra/`), Go 1.27 automation CLI (`tools/memwell-cli`).
+- **Stack:** Nx 24 monorepo (`pnpm` 12.21, Node 24), Angular 22 Native
+  Federation MFEs, Python 3.11 Azure Functions v2 (`backends/bff`,
+  `backends/workers`), shared Python Core package (`backends/core`) managed as
+  a locked `uv` workspace with Ruff/Pyright/pytest/pytest-cov, Bicep
+  (`infra/`), Go 1.27 automation CLI (`tools/memwell-cli`), and Python CI CLI
+  (`tools/ci-cli`).
 - **Layout:** `apps/web-shell`, `apps/web-*`, `libs/*`, `backends/bff`,
   `backends/workers`, `backends/core`, `tools/*`, `infra/`,
   `scripts/` (Cosmos emulator launcher), `bruno/`. See `docs/ARCHITECTURE.md`
@@ -198,12 +200,12 @@ changed functions during implementation, not only after a Sonar failure.
 
 ## Commands
 
-- **Install:** `pnpm install` and `dotnet restore MemoryWell.slnx`
-- **.NET:** `pnpm exec nx run-many -t build test -p "backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests"`
-- **.NET formatting:** `dotnet tool restore` once per checkout, then
-  `pnpm exec nx run-many -t format:check -p "dotnet-workspace,backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests"`
-  (non-mutating, cached); use `pnpm exec nx run <project>:format` to write.
-  Details in `docs/NX_WORKSPACE.md`.
+- **Install:** `pnpm install` and `(cd backends && uv sync --frozen --all-packages --all-groups)`
+- **Python backends:** `pnpm exec nx run-many -t lint build format:check test:coverage -p "backends-bff,backends-workers,backends-core"`
+  (individual targets: `lint`, `typecheck`, `build`, `package`, `format:check`,
+  `format`, `test`, `test:coverage`). Non-mutating formatting check is cached;
+  use `pnpm exec nx run <project>:format` to write. Details in
+  `docs/NX_WORKSPACE.md` and `docs/PYTHON_MIGRATION.md`.
 - **Web:** `pnpm build:web` / `pnpm test:web` /
   `CI=true pnpm exec nx test <project>`
 - **API Types:** `cd libs/ts-lib-api-types && npm run generate` (BFF on `:7071`)
@@ -240,12 +242,11 @@ changed functions during implementation, not only after a Sonar failure.
 - **Generated types:** Never hand-edit `libs/ts-lib-api-types/src/generated.ts`
   or `apps/web/src/api/types.generated.ts`; regenerate from BFF
   `/api/openapi.json`.
-- **Formatting:** .NET C# and selected project/solution/MSBuild XML use
-  CSharpier pinned in `.config/dotnet-tools.json` (no global install; run
-  `dotnet tool restore`, then Nx `format:check`/`format` targets); Go uses
-  gofmt; TS/JS/Markdown/JSON use Prettier (100 cols, 2-space indent, LF).
-  Legacy standalone `dotnet format` gates are retired; analyzers and
-  warnings-as-errors remain enforced by build/CI policies.
+- **Formatting:** Python backend sources use Ruff formatting/linting and
+  Pyright strict type checking through Nx `lint`/`typecheck`/`format:check`/
+  `format` targets (`uv run --frozen`); Go uses gofmt; Bicep uses
+  `nx run infra:format:check`; TS/JS/Markdown/JSON use Prettier (100 cols,
+  2-space indent, LF). See [`docs/PYTHON_QUALITY.md`](docs/PYTHON_QUALITY.md).
 - **Branching & PRs:** Never commit to `main`. Fetch the latest base branch and
   create `feat/<n>-<slug>` or `fix/<n>-<slug>` from the latest `origin/main`
   for independent work, or from the parent branch head for a genuine stack
@@ -296,7 +297,7 @@ to new sessions and agents: invoke it as `@<name>` or through the `subagent` too
 frontmatter `description` explains its specialty. When adding or removing an agent in
 `.opencode/agents/`, update this catalog.
 
-- Keep code edits (.NET, Angular, Go, Bicep) in the primary `build` agent.
+- Keep code edits (Python, Angular, Go, Bicep) in the primary `build` agent.
 - Use `@nx-explorer` only when tracing cross-project dependencies or DTO contracts across
   multiple apps/libs.
 - Use `@nx-verifier` after multi-file changes to run `nx affected` checks.
@@ -313,7 +314,7 @@ General specialists:
 
 - **Architecture & planning:** `@agent-organizer`, `@api-designer`, `@architect-reviewer`,
   `@cloud-architect`, `@microservices-architect`, `@product-manager`, `@ux-researcher`
-- **Backend & data:** `@backend-developer`, `@csharp-developer`, `@golang-pro`,
+- **Backend & data:** `@backend-developer`, `@golang-pro`,
   `@postgres-pro`, `@python-pro`, `@database-administrator`, `@security-engineer`
 - **Frontend & mobile:** `@angular-architect`, `@frontend-developer`, `@javascript-pro`,
   `@mobile-developer`, `@react-specialist`, `@typescript-pro`, `@websocket-engineer`

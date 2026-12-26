@@ -198,7 +198,7 @@ def setup_telemetry(
     version = service_version or TelemetryConventions.service_version()
     environment = TelemetryConventions.environment_name(
         _setting(config, "DEPLOYMENT_ENVIRONMENT"),
-        _setting(config, "ASPNETCORE_ENVIRONMENT"),
+        _setting(config, "AZURE_FUNCTIONS_ENVIRONMENT"),
         _setting(config, "AZURE_FUNCTIONS_ENVIRONMENT"),
     )
     ratio = TelemetryConventions.sampling_ratio(_setting(config, "OTEL_TRACES_SAMPLER_ARG"))

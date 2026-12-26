@@ -5,6 +5,19 @@ the bounded evidence gathered while implementing the three stacked PRs. It
 separates measured timings from estimates and does not invent billing or Nx
 Cloud credit figures.
 
+## Python backend cutover (#487–#493)
+
+Issues #488–#493 ported the repository-owned backends to Python 3.11 and
+removed the .NET SDK/NuGet/MSBuild/CSharpier and SonarScanner for .NET paths.
+The #395/#420/#436 measurements below are retained as historical baselines for
+the former stack (explicitly superseded by ADR 0007 and #493), not current
+performance claims. The new generic SonarScanner CLI path, Python backend Nx
+cache/build/lint/coverage behavior, and cold/warm hosted comparisons for
+frontend/backend/mixed/stacked PRs and full main/nightly need fresh hosted
+measurements from authorized post-merge CI runs; no savings are assumed here.
+Local verification did not perform live Azure mutations or fabricate timing
+samples.
+
 ## Historical container baseline (2026-12-23 audit in #379)
 
 Read-only audit of five successful runs before the native migration:

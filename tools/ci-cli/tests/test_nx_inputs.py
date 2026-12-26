@@ -59,7 +59,6 @@ class NxInputBoundaryTests(unittest.TestCase):
 
     def test_platform_named_inputs_are_narrow_and_versioned(self):
         node = set(named_inputs(self.nx, "nodeShared"))
-        dotnet = set(named_inputs(self.nx, "dotnetShared"))
         go = set(named_inputs(self.nx, "goShared"))
         python = set(named_inputs(self.nx, "pythonShared"))
         python_backend = set(named_inputs(self.nx, "pythonBackend"))
@@ -67,18 +66,10 @@ class NxInputBoundaryTests(unittest.TestCase):
         self.assertIn("{workspaceRoot}/.github/toolchains/node-version", node)
         self.assertIn("{workspaceRoot}/.github/toolchains/pnpm-version", node)
         self.assertNotIn("{workspaceRoot}/tools/memwell-cli/go.mod", node)
-        self.assertNotIn("{workspaceRoot}/Directory.Build.props", node)
-        self.assertIn("{workspaceRoot}/Directory.Build.props", dotnet)
-        self.assertIn("{workspaceRoot}/MemoryWell.slnx", dotnet)
-        self.assertIn("{workspaceRoot}/.github/toolchains/dotnet-version", dotnet)
-        self.assertIn("{workspaceRoot}/global.json", dotnet)
-        self.assertNotIn("{workspaceRoot}/pnpm-lock.yaml", dotnet)
-        self.assertNotIn("{workspaceRoot}/tools/memwell-cli/go.mod", dotnet)
         self.assertIn("{workspaceRoot}/tools/memwell-cli/go.mod", go)
         self.assertIn("{workspaceRoot}/tools/memwell-cli/go.sum", go)
         self.assertIn("{workspaceRoot}/.github/toolchains/go-version", go)
         self.assertNotIn("{workspaceRoot}/pnpm-lock.yaml", go)
-        self.assertNotIn("{workspaceRoot}/Directory.Build.props", go)
         self.assertIn("{workspaceRoot}/.github/toolchains/python-version", python)
         self.assertIn("{workspaceRoot}/.github/toolchains/coverage-version", python)
         self.assertIn("{workspaceRoot}/.github/toolchains/ruff-version", python)
@@ -87,7 +78,7 @@ class NxInputBoundaryTests(unittest.TestCase):
         self.assertIn("{workspaceRoot}/tools/ci-cli/requirements-dev.in", python)
         self.assertIn("{workspaceRoot}/tools/ci-cli/requirements-dev.txt", python)
         self.assertNotIn("{workspaceRoot}/pnpm-lock.yaml", python)
-        for shared in (node, dotnet, go, python):
+        for shared in (node, go, python):
             self.assertIn(
                 "{workspaceRoot}/.github/actions/setup-native-toolchain/action.yml",
                 shared,
@@ -102,93 +93,53 @@ class NxInputBoundaryTests(unittest.TestCase):
         ]:
             self.assertIn(expected, python_backend)
 
-    def test_backend_python_targets_own_sources_and_preserve_dotnet_gates(self):
+    def test_backend_python_targets_own_sources_and_canonical_targets(self):
         for relative, package in [
             ("backends/core", "memorywell_core"),
             ("backends/bff", "memorywell_bff"),
             ("backends/workers", "memorywell_workers"),
         ]:
             project = load_json(ROOT / relative / "project.json")
-            self.assertIn("platform:dotnet", project["tags"], relative)
-            for dotnet_target in ("build", "lint", "format:check", "format"):
-                self.assertIn(dotnet_target, project["targets"], f"{relative}:{dotnet_target}")
-            for python_target in (
-                "python:lint",
-                "python:format:check",
-                "python:format",
-                "python:typecheck",
-                "python:test",
-                "python:test:coverage",
-                "python:build",
-                "python:package",
+            self.assertIn("platform:python", project["tags"], relative)
+            for target_name in (
+                "build",
+                "package",
+                "lint",
+                "typecheck",
+                "format:check",
+                "format",
+                "test",
+                "test:coverage",
             ):
-                target = project["targets"].get(python_target)
-                self.assertIsNotNone(target, f"{relative}:{python_target}")
-                self.assertIn("pythonBackend", target["inputs"], f"{relative}:{python_target}")
-                self.assertIn("default", target["inputs"], f"{relative}:{python_target}")
+                target = project["targets"].get(target_name)
+                self.assertIsNotNone(target, f"{relative}:{target_name}")
+                self.assertIn("pythonBackend", target["inputs"], f"{relative}:{target_name}")
+                self.assertIn("default", target["inputs"], f"{relative}:{target_name}")
+            for legacy in project["targets"]:
+                self.assertFalse(legacy.startswith("python:"), f"{relative}:{legacy}")
+            self.assertIn(
+                f'uv build --package memorywell-{package.split("_")[-1]}',
+                project["targets"]["build"]["options"]["command"],
+            )
             self.assertIn(
                 f'pytest -q {relative.removeprefix("backends/")}/tests',
-                project["targets"]["python:test"]["options"]["command"],
+                project["targets"]["test"]["options"]["command"],
             )
-
-    def test_dotnet_formatting_inputs_and_targets_cover_tool_config_and_sources(self):
-        formatting = set(named_inputs(self.nx, "dotnetFormatting"))
-        for expected in [
-            "{workspaceRoot}/.config/dotnet-tools.json",
-            "{workspaceRoot}/.csharpierrc.json",
-            "{workspaceRoot}/.csharpierignore",
-            "{workspaceRoot}/.gitignore",
-            "{projectRoot}/.gitignore",
-        ]:
-            self.assertIn(expected, formatting)
-        self.assertNotIn("{workspaceRoot}/MemoryWell.slnx", formatting)
-        self.assertNotIn("nodeShared", formatting)
-        self.assertNotIn("goShared", formatting)
-
-        projects = [
-            "backends/bff",
-            "backends/bff/tests",
-            "backends/core",
-            "backends/core/tests",
-            "backends/workers",
-            "backends/workers/tests",
-        ]
-        for relative in projects:
-            targets = load_json(ROOT / relative / "project.json")["targets"]
-            for name, cache in (("format:check", True), ("format", False)):
-                self.assertIn(name, targets, relative)
-                target = targets[name]
-                self.assertEqual(target["executor"], "@memorywell/api-plugin:format")
-                self.assertIs(target["cache"], cache)
-                for expected in [
-                    "default",
-                    "!{projectRoot}/tests/**",
-                    "dotnetShared",
-                    "dotnetFormatting",
-                ]:
-                    self.assertIn(expected, target["inputs"], f"{relative}:{name}")
-                self.assertEqual(
-                    bool(target.get("options", {}).get("check", False)),
-                    name == "format:check",
-                )
-
-        workspace = load_json(ROOT / "backends" / "workspace" / "project.json")
-        self.assertEqual(workspace["name"], "dotnet-workspace")
-        self.assertIn("platform:dotnet", workspace["tags"])
-        for name, cache in (("format:check", True), ("format", False)):
-            target = workspace["targets"][name]
-            self.assertEqual(target["executor"], "@memorywell/api-plugin:format")
-            self.assertIs(target["cache"], cache)
-            for expected in ["default", "dotnetShared", "dotnetFormatting"]:
-                self.assertIn(expected, target["inputs"], f"dotnet-workspace:{name}")
+            self.assertIn(
+                "COVERAGE_RCFILE=backends/pyproject.toml",
+                project["targets"]["test:coverage"]["options"]["command"],
+            )
+            self.assertIn(
+                f'--cov=backends/{relative.removeprefix("backends/")}/{package}',
+                project["targets"]["test:coverage"]["options"]["command"],
+            )
             self.assertEqual(
-                target["options"],
-                {
-                    "files": ["Directory.Build.props", "MemoryWell.slnx"],
-                    **({"check": True} if name == "format:check" else {}),
-                },
+                project["targets"]["test:coverage"]["outputs"],
+                [f"{{workspaceRoot}}/coverage/backends/{relative.removeprefix('backends/')}"],
             )
-        self.assertIn("!dotnet-workspace", self.nx["release"]["projects"])
+        self.assertFalse((ROOT / "backends" / "workspace").exists())
+        for relative in ("backends/bff", "backends/core", "backends/workers"):
+            self.assertFalse((ROOT / relative / "tests" / "project.json").exists())
 
     def test_every_project_declares_matching_platform_inputs(self):
         for path in sorted(ROOT.glob("**/project.json")):
@@ -212,8 +163,8 @@ def _expected_shared_inputs(relative: str, tags: set[str]) -> set[str]:
         return {"goShared"}
     if relative == "tools/ci-cli":
         return {"pythonShared"}
-    if "platform:dotnet" in tags:
-        return {"dotnetShared"}
+    if "platform:python" in tags:
+        return {"pythonBackend"}
     shared = {"nodeShared"}
     if "platform:angular" in tags:
         shared.add("webTooling")
@@ -237,8 +188,8 @@ def _assert_platform_boundaries(
     test: unittest.TestCase, relative: str, targets: dict, tags: set[str]
 ) -> None:
     rules = [
-        ("platform:dotnet", ("nodeShared", "goShared")),
-        ("platform:angular", ("dotnetShared", "goShared")),
+        ("platform:python", ("nodeShared", "goShared")),
+        ("platform:angular", ("pythonBackend", "goShared")),
     ]
     for tag, forbidden in rules:
         if tag not in tags:
@@ -253,7 +204,7 @@ def _assert_platform_inputs(
     test: unittest.TestCase, relative: str, targets: dict, tags: set[str]
 ) -> None:
     expected = {
-        "platform:dotnet": "dotnetShared",
+        "platform:python": "pythonBackend",
         "platform:angular": "nodeShared",
         "platform:agnostic": "nodeShared",
     }

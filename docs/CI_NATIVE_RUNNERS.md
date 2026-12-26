@@ -16,9 +16,8 @@ truth for native CI tools:
 - `node-version`: Node.js 24
 - `pnpm-version`: pnpm 12.21.0 (kept equal to `packageManager` in
   `package.json`)
-- `dotnet-version`: .NET SDK 10.0.x, with root `global.json` pinning the
-  .NET 10 SDK band (`version 10.0.100`, `rollForward: latestFeature`) so a
-  runner's preinstalled newer SDK (for example 11.x) is not selected
+- `uv-version`: pinned `uv` 0.13.0 used to sync the locked `backends/` Python
+  workspace
 - `go-version`: Go 1.27.4 minimum (compatible 1.27.x patches accepted; satisfies
   `tools/memwell-cli/go.mod` and matches the preinstalled runner tool-cache)
 - `python-version`: Python 3.11
@@ -30,53 +29,56 @@ truth for native CI tools:
 - `bicep-version` and `bicep-linux-x64.sha256`: Bicep CLI 0.48.1 and its
   verified Linux x64 binary checksum
 - `functions-version`: Azure Functions Core Tools 4.16.1 (installed only for
-  `bff-e2e`, whose Playwright `webServer` runs
-  `func start --port 7071 --dotnet-isolated`; other jobs do not install it)
+  jobs that run `func start`, including `bff-e2e` and nightly BFF E2E; Playwright
+  runs `func start --port 7071` with `FUNCTIONS_WORKER_RUNTIME=python`)
 - `java-version`: JDK 21 (prefer runner `JAVA_HOME_21_X64`, fallback Zulu via
   `actions/setup-java`)
-- `sonarscanner-version`: `dotnet-sonarscanner` 12.2.0
+- `sonarscanner-version` and `sonarscanner-sha256`: official generic
+  SonarScanner CLI 8.5.0.16571 with verified download checksum; scanner uses
+  JDK 21
 
 `.github/actions/setup-native-toolchain/action.yml` installs only missing or
 incompatible tools a consumer requests, preferring compatible preinstalled
 runner tooling: Node major 24, exact pnpm, compatible Go 1.27.x patch
-(>=1.27.4), .NET SDK band 10.0 selected through `global.json`, Python 3.11,
-JDK 21 (including runner `JAVA_HOME_21_X64`), compatible preinstalled Bicep
-(same major >=0.48.1), exact Functions Core Tools and Chromium shell. It skips
+(>=1.27.4), Python 3.11, JDK 21 (including runner `JAVA_HOME_21_X64`),
+compatible preinstalled Bicep (same major >=0.48.1), exact Functions Core Tools,
+pinned `uv` and Chromium shell. It skips
 `actions/setup-*` and tool downloads when the runner path already satisfies
 the compatibility policy, while still verifying every resolved version and
 failing closed on mismatch. Cached or downloaded Bicep binaries are
 SHA-256-verified before execution; a checksum mismatch removes/redownloads the
-cache entry and fails on a bad download. Downloads of .NET SDK, Go and cached
-Bicep are avoided when the runner already provides compatible tools. Every
+cache entry and fails on a bad download. Downloads of Go, `uv` and cached
+Bicep/Functions/SonarScanner are avoided when compatible preinstalled/cached
+copies exist; the SonarScanner checksum and tool versions are verified before
+execution. Every
 third-party action is pinned to a full commit SHA. Standard Ubuntu runner tools
 (`git`, `gh`, `jq`, `az`, `shellcheck`) are used only where a job already
 required them; the action does not install Azure CLI or browsers globally.
 
 ## Job matrix
 
-| Job                  | Native tools                                                                                                                                                                                 | Removed container-only work                                           |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `preflight`          | Node/pnpm + frozen install, .NET SDK, Go, Python for graph construction only; no restore/build/test/browser/Functions/Bicep/coverage/pre-commit/java                                         | Universal toolchain image                                             |
-| `validate`           | Node/pnpm + frozen install, .NET restore + local tool restore, Go, Python + pre-commit + coverage, Bicep; Ruff/complexipy when `needs_python_lint` is planned                                | Universal toolchain image                                             |
-| `web-e2e`            | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies                                                                                      | Universal toolchain image                                             |
-| `bff-e2e`            | Node/pnpm + frozen install, .NET restore, Go (Nx graph), Functions Core Tools for Playwright `func start`                                                                                    | Universal toolchain image                                             |
-| `sonar`              | .NET restore, Go modules, Python, JDK 21, pinned SonarScanner for .NET                                                                                                                       | Node/pnpm not needed                                                  |
-| `sonar.yml` coverage | Node/pnpm + frozen install, .NET restore, Go modules, Python + coverage and pinned Ruff/complexipy; full workspace `test:coverage`                                                           | Sonar scanner/tools not needed                                        |
-| `sonar.yml` scan     | .NET restore, Go, Python, JDK 21, pinned SonarScanner for .NET; verifies same-candidate coverage provenance before scanning                                                                  | Node/pnpm not needed                                                  |
-| `release`            | Node/pnpm + frozen install, .NET SDK for Nx graph, Go, Python where the release CLI runs                                                                                                     | Universal toolchain image                                             |
-| `release` cleanup    | Preinstalled `gh` and a GitHub App token only                                                                                                                                                | All language toolchains                                               |
-| `teardown`           | Go for the CLI, preinstalled `az` and standard runner tools                                                                                                                                  | Node/.NET/Python image                                                |
-| `nightly`/reports    | Parallel full Web E2E (Node/pnpm, Go, Playwright, `NX_DOTNET_DISABLE=true`) and full BFF E2E (Node/pnpm, .NET restore, Go, Functions, checks write); report publisher uses Node/pnpm/Go only | .NET/browser/unused tools in report job                               |
-| `e2e.yml` parallel   | Per-project isolated runners install node/pnpm/deps/Go plus only the suite's Playwright+.NET+Functions tools; fan-in aggregation installs Go only (no browser/.NET/Functions setup)          | Repeated full-stack toolchains and CLI builds on every project runner |
-| `Required`           | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                                                                                                      | Container init (~83% of job)                                          |
+| Job                  | Native tools                                                                                                                                                                               | Removed container-only work                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `preflight`          | Node/pnpm + frozen install, Go, Python for graph construction only; no uv sync/build/test/browser/Functions/Bicep/coverage/pre-commit/java                                                 | Universal toolchain image                                             |
+| `validate`           | Node/pnpm + frozen install, Go, Python + pre-commit + coverage, locked `uv` backend sync, Bicep; Ruff/complexipy when `needs_python_lint`/`needs_python_coverage` is planned               | Universal toolchain image                                             |
+| `web-e2e`            | Node/pnpm + frozen install, Go (Nx graph and CLI build), Playwright Chromium shell with OS dependencies                                                                                    | Universal toolchain image                                             |
+| `bff-e2e`            | Node/pnpm + frozen install, Go (Nx graph), Python + locked `uv` backend sync, Functions Core Tools for Playwright `func start`                                                             | Universal toolchain image                                             |
+| `sonar`              | Go, Python, JDK 21, pinned generic SonarScanner CLI (checksum-verified)                                                                                                                    | Node/pnpm not needed                                                  |
+| `sonar.yml` coverage | Node/pnpm + frozen install, Go modules, Python + coverage and locked `uv` backend sync; full workspace `test:coverage`                                                                     | Sonar scanner/tools not needed                                        |
+| `sonar.yml` scan     | Go, Python, JDK 21, pinned generic SonarScanner CLI; verifies same-candidate coverage provenance before scanning                                                                           | Node/pnpm not needed                                                  |
+| `release`            | Node/pnpm + frozen install, Go, Python where the release CLI runs                                                                                                                          | Universal toolchain image                                             |
+| `release` cleanup    | Preinstalled `gh` and a GitHub App token only                                                                                                                                              | All language toolchains                                               |
+| `teardown`           | Go for the CLI, preinstalled `az` and standard runner tools                                                                                                                                | Node/Python image                                                     |
+| `nightly`/reports    | Parallel full Web E2E (Node/pnpm, Go, Playwright) and full BFF E2E (Node/pnpm, Go, Python + locked `uv` backend sync, Functions, checks write); report publisher uses Node/pnpm/Go only    | Browser/unused tools in report job                                    |
+| `e2e.yml` parallel   | Per-project isolated runners install node/pnpm/deps/Go plus only the suite's Playwright or Python+Functions tools; fan-in aggregation installs Go only (no browser/Python/Functions setup) | Repeated full-stack toolchains and CLI builds on every project runner |
+| `Required`           | Checkout at depth 1, preinstalled Python 3.11+ and shell utilities only                                                                                                                    | Container init (~83% of job)                                          |
 
 Playwright browsers and Playwright versioned cache keys are handled only by
 jobs that run browser tests. `validate` and the PR/merge-group `sonar` job keep
 their separate boundaries; standalone `.github/workflows/sonar.yml` runs full
-workspace coverage then the identical instrumented build, scanner
-`begin`/`end` lifecycle and exact-candidate quality-gate verification on main.
-Ordinary main `ci.yml` runs no Sonar planning, scanner setup, coverage artifact
-download or E2E. Main `Required` reports the external Sonar job as verified
+workspace coverage then the pinned generic SonarScanner CLI scan and
+exact-candidate quality-gate verification on main. Ordinary main `ci.yml` runs
+no scanner setup, coverage artifact download or E2E. Main `Required` reports the external Sonar job as verified
 `not-applicable` under the `main-external-sonar` policy; PR/merge-group
 `Required` still requires same-repo Sonar and fails closed for forks, skips,
 missing and failed checks. Coverage artifacts, structured `ci-report-*` JSON
@@ -93,13 +95,11 @@ The setup action restores only safe dependency/tool locations:
   `pnpm install --frozen-lockfile`
 - Go module/build cache keyed by OS, architecture, resolved Go version and
   `tools/memwell-cli/go.sum`, with compatible restore keys
-- NuGet packages keyed by OS, architecture, resolved .NET SDK version and
-  `global.json`/`Directory.Build.props`/solution/project definitions plus the
-  repository local tool manifest `.config/dotnet-tools.json`, with compatible
-  restore keys, followed by `dotnet restore` verification. `validate` requests
-  opt-in `restore-dotnet-tools: 'true'` when .NET tasks are planned, running
-  `dotnet tool restore` from the repository manifest after setup; no global
-  tool install is used.
+- uv package cache keyed by OS, architecture, pinned uv version and
+  `backends/uv.lock`/`backends/**/pyproject.toml`, with compatible restore
+  keys, followed by `uv sync --frozen --all-packages --all-groups --no-build`; `validate`,
+  `sonar.yml` coverage and BFF/nightly E2E request `python-backend: true` when
+  Python backend tasks are planned.
 - pip download cache keyed by OS, architecture, resolved Python version and
   tool version files; pre-commit hook cache keyed by OS/architecture/resolved
   Python and `.pre-commit-config.yaml`; pre-commit virtualenv keyed by
@@ -119,6 +119,10 @@ chromium-headless-shell` and installed only when packages are missing
   are checksum-verified before execution
 - Functions Core Tools binary cache keyed by OS/architecture and pinned
   version/architecture, used only when not preinstalled
+- SonarScanner CLI distribution cache (`~/.local/share/memorywell/sonarscanner`)
+  keyed by version/SHA pins; cache hits require the recorded checksum to match
+  and a mismatch forces verified redownload. `~/.sonar/cache` retains the
+  scanner's own engine cache.
 
 No credentials, `obj`/`bin`, generated coverage reports, `dist` or other
 generated outputs are cached. Caches contain only dependency/tool data that
@@ -138,9 +142,8 @@ and Nx Cloud token boundaries are unchanged; fork PRs still receive no token.
 successful main CI run SHAs for main-push affected scope; no write APIs, no
 protected environment, no secrets, no Nx Cloud token and `NX_NO_CLOUD=true`). It installs
 only pinned tools needed to build the full Nx graph with all language plugins
-enabled (Node/pnpm frozen install, .NET SDK, Go, Python), without .NET restore,
-build/test execution, browser, Functions, Bicep CLI, coverage, pre-commit or
-Java setup.
+enabled (Node/pnpm frozen install, Go, Python), without uv sync, build/test
+execution, browser, Functions, Bicep CLI, coverage, pre-commit or Java setup.
 
 Its steps run in order:
 
@@ -199,7 +202,7 @@ candidate-plan` consumes the resolved scope outputs and batches all
    preflight failure rather than a wall of missing downstream artifacts.
 
 E2E applicability is derived from `nx affected/run-many -t e2e` graphs for
-`tag:platform:angular` and `tag:platform:dotnet`, never from project-name
+`tag:platform:angular` and `tag:platform:python`, never from project-name
 prefixes, changed-path matching or arbitrary web project presence:
 
 - Normal CI on `main` (`push` or `workflow_dispatch` targeting
@@ -234,8 +237,8 @@ prefixes, changed-path matching or arbitrary web project presence:
   aggregation synthesizes a minimal structured `not-applicable` producer
   record from the preflight plan/aggregate instead of relying on an artifact
   from a job that never started.
-- `web-e2e` keeps `NX_DOTNET_DISABLE=true`; when it runs, Playwright and CLI
-  setup execute only inside the already-scheduled affected/required job.
+- When `web-e2e` runs, Playwright and CLI setup execute only inside the
+  already-scheduled affected/required job.
 
 ## Centralized candidate planning
 
@@ -260,8 +263,9 @@ Outputs cover explicit `incremental_base`, `cumulative_base`, `head`,
 with `<scope>_affected_projects_truncated=true` when over the inline size limit
 and `<scope>_affected_projects_known=false` when the query is unavailable),
 project/task counts, target plans, validation toolchain flags
-(including `cumulative_has_dotnet_tasks` for #395 and combined conservative
-toolchain flags for setup), and incremental per-suite E2E applicability
+(including `cumulative_has_python_tasks`, `has_python_tasks`,
+`needs_python_backend` and combined conservative toolchain flags for setup),
+and incremental per-suite E2E applicability
 (`has_web_e2e`/`has_bff_e2e`, statuses `applicable`,
 `not-applicable-no-tasks`, `not-applicable-main-policy` and
 `conservative-applicable`, and reasons).
@@ -282,7 +286,7 @@ runner (`max-parallel` default 3, `fail-fast: false`) with a serial fallback;
 caller opt-in integration and fan-in remain staged follow-up layers.
 
 E2E applicability comes from incremental `nx affected/run-many -t e2e` graph
-planning for `tag:platform:angular` and `tag:platform:dotnet` rather than
+planning for `tag:platform:angular` and `tag:platform:python` rather than
 project-name or changed-path matching. Normal CI on `main` (`push` or
 `workflow_dispatch` with `refs/heads/main`) explicitly excludes both E2E
 suites with `not-applicable-main-policy`/`main-ci-e2e-excluded`; PRs and
@@ -304,24 +308,22 @@ fingerprints and actual configuration:
 - `nodeShared`: root Node/pnpm config, lockfile/workspace/tsconfig/ESLint/
   Vitest config, Node/pnpm version pins
 - `webTooling`: the local web Nx executor plugin
-- `dotnetShared`: `global.json`, `Directory.Build.props`, `.editorconfig`,
-  `MemoryWell.slnx`, `.NET` version pin and the local API executor plugin
-- `dotnetFormatting`: `.config/dotnet-tools.json`, `.csharpierrc.json`,
-  `.csharpierignore`, root/project `.gitignore` policy for formatter ownership
-  and cache invalidation
+- `pythonShared`: Python, coverage, pre-commit, Ruff and complexipy version
+  pins plus `tools/ci-cli/complexity.toml` and pinned requirements files
+- `pythonBackend`: `pythonShared` plus `backends/pyproject.toml`,
+  `backends/uv.lock`, `backends/ruff.toml`, `backends/pyrightconfig.json`,
+  `backends/**/pyproject.toml` and the uv version pin
 - `goShared`: `tools/memwell-cli/go.mod` and `go.sum` plus the Go version pin
-- `pythonShared`: Python, coverage and pre-commit version pins
 - every platform shared input includes `nativeToolchain` (the setup action)
   so a genuine native-toolchain implementation change invalidates hashes
 
 Each project target declares the shared input matching its platform; Angular
-targets also include `webTooling` and `^production`, .NET targets use
-`dotnetShared` (and .NET `format`/`format:check` targets also include
-`dotnetFormatting`), Go uses `goShared`, CI CLI uses `pythonShared`, and
-inferred Bicep targets keep #347's plugin/tool/Bicep-runtime inputs
-paths, workspace-image environment variables and unrelated lockfile/Go
-manifests are not global inputs, while transitive `^production` and target
-`dependsOn` relationships remain.
+targets also include `webTooling` and `^production`, Python backend targets use
+`pythonBackend` (BFF/Workers also `^production`), Go uses `goShared`, CI CLI
+uses `pythonShared`, and inferred Bicep targets keep #347's plugin/tool/
+Bicep-runtime inputs. Workspace-image environment variables and unrelated
+lockfile/Go binaries/manifests are not global inputs, while transitive
+`^production` and target `dependsOn` relationships remain.
 
 ## Regression tests
 

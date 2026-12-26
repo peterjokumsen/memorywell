@@ -211,7 +211,7 @@ class GraphEvaluatorParityTests(unittest.TestCase):
             {
                 "id": "deleted-synthetic-file",
                 "mode": "affected",
-                "files": ["backends/core/Persistence/DeletedContractFile.cs"],
+                "files": ["backends/core/memorywell_core/persistence/deleted_contract_file.py"],
                 "targets": ["build"],
             },
             {

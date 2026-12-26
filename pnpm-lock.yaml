@@ -242,9 +242,6 @@ importers:
       '@nx/devkit':
         specifier: 24.1.1
         version: 24.1.1(nx@24.1.1(typescript@6.0.3))
-      '@nx/dotnet':
-        specifier: 24.1.1
-        version: 24.1.1(nx@24.1.1(typescript@6.0.3))
       '@nx/eslint':
         specifier: ^24.1.1
         version: 24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@nx/jest@24.1.1(@babel/traverse@7.29.17(supports-color@8.1.1))(@types/node@26.6.11)(babel-plugin-macros@3.1.0)(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3))(@zkochan/js-yaml@0.0.7)(eslint@10.17.0(supports-color@8.1.1))(nx@24.1.1(typescript@6.0.3))(supports-color@8.1.1)
@@ -2131,9 +2128,6 @@ packages:
 
   '@nx/docker@24.1.1':
     resolution: {integrity: sha512-F45TXdlmYqfubil51ZDsasYD5MKBJqTuAXwvpMC71D6xhZsFZi9v+cCXAwlA3He97Ve1a7tWh3DijvYTM0ZSTA==}
-
-  '@nx/dotnet@24.1.1':
-    resolution: {integrity: sha512-WQ5dAUz8XxukAPIjm59ZABQv4PetFu7ypTmGu8FZyzvkfH7mm6orACvopJQWKNSOFM0Xx58nXQj/qqtOFKIu9Q==}
 
   '@nx/eslint-plugin@24.1.1':
     resolution: {integrity: sha512-KaBCeQJRKeN2hhciOm3jmfiKcGPAzdCmTLl0rWkcVhPxrv77GuGkAD4QHFml+H0yNpL1lkzWbvMAsoX6GsysAQ==}
@@ -7715,14 +7709,6 @@ snapshots:
   '@nx/docker@24.1.1(nx@24.1.1(typescript@6.0.3))':
     dependencies:
       '@nx/devkit': 24.1.1(nx@24.1.1(typescript@6.0.3))
-      tslib: 2.9.1
-    transitivePeerDependencies:
-      - nx
-
-  '@nx/dotnet@24.1.1(nx@24.1.1(typescript@6.0.3))':
-    dependencies:
-      '@nx/devkit': 24.1.1(nx@24.1.1(typescript@6.0.3))
-      ignore: 7.0.17
       tslib: 2.9.1
     transitivePeerDependencies:
       - nx

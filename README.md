@@ -27,6 +27,10 @@ latest nightly visual report and recent eligible pull request CI dashboards.
 ## Local development
 
 - Install JavaScript dependencies: `pnpm install`
+- Install Python backend dependencies:
+  `(cd backends && uv sync --frozen --all-packages --all-groups)`
+- Test the Python backends:
+  `pnpm exec nx run-many -t lint,typecheck,build,format:check,test:coverage -p "backends-core,backends-bff,backends-workers"`
 - Start the local stack: `pnpm dev:all` (or run the host and remotes separately
   with `pnpm dev:shell` and `pnpm dev:remotes`)
 - Build all Angular apps: `pnpm build:web`

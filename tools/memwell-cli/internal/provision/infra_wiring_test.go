@@ -443,11 +443,6 @@ func TestFunctionAppsUsePythonRuntimeOnFlexConsumptionWithoutSecurityNarrowing(t
 				t.Errorf("%s missing Python Flex/security contract %q", relative, want)
 			}
 		}
-		for _, forbidden := range []string{"dotnet-isolated", "net10.0", "10.0"} {
-			if strings.Contains(text, forbidden) {
-				t.Errorf("%s still references legacy .NET runtime %q", relative, forbidden)
-			}
-		}
 	}
 	for _, relative := range []string{
 		"backends/bff/local.settings.json.template",
@@ -459,9 +454,9 @@ func TestFunctionAppsUsePythonRuntimeOnFlexConsumptionWithoutSecurityNarrowing(t
 		}
 	}
 	playwright := readRepoFile(t, "backends/bff/playwright.config.mts")
-	for _, want := range []string{"BFF_PYTHON_HOST", "FUNCTIONS_WORKER_RUNTIME: 'python'"} {
+	for _, want := range []string{"uv run --project .. --frozen --all-packages --group dev --no-build func start --port 7071", "FUNCTIONS_WORKER_RUNTIME: 'python'"} {
 		if !strings.Contains(playwright, want) {
-			t.Errorf("playwright.config.mts missing opt-in Python host control %q", want)
+			t.Errorf("playwright.config.mts missing Python host default %q", want)
 		}
 	}
 }

@@ -14,7 +14,7 @@ on:
         required: true
         type: string
       platform:
-        description: Nx platform tag (angular or dotnet)
+        description: Nx platform tag (angular or python)
         required: true
         type: string
       matrix:
@@ -276,7 +276,6 @@ jobs:
       FRESH_VALIDATION: ${{ inputs.fresh-validation }}
       NX_DISTRIBUTE_WORKERS: ${{ inputs.distribute-workers }}
       NX_WORKER_TEMPLATE: ${{ inputs.worker-template }}
-      NX_DOTNET_DISABLE: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
       WEB_E2E_SCREENSHOTS: ${{ inputs.suite == 'web' && inputs.capture-screenshots && '1' || '' }}
       CI_REPORT_DIR: ci-reports
     steps:
@@ -294,11 +293,9 @@ jobs:
           install-node-deps: 'true'
           go: 'true'
           playwright: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
-          dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
-          restore-dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
-          python: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
-          python-backend: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
-          functions: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          python: ${{ inputs.platform == 'python' && 'true' || 'false' }}
+          python-backend: ${{ inputs.platform == 'python' && 'true' || 'false' }}
+          functions: ${{ inputs.platform == 'python' && 'true' || 'false' }}
 
       - name: Restore Nx local cache
         uses: ./.github/actions/nx-cache-restore
@@ -383,7 +380,6 @@ jobs:
       FRESH_VALIDATION: ${{ inputs.fresh-validation }}
       NX_DISTRIBUTE_WORKERS: ${{ inputs.distribute-workers }}
       NX_WORKER_TEMPLATE: ${{ inputs.worker-template }}
-      NX_DOTNET_DISABLE: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
       WEB_E2E_SCREENSHOTS: ${{ inputs.suite == 'web' && inputs.capture-screenshots && '1' || '' }}
       CI_REPORT_DIR: ci-reports
     steps:
@@ -401,11 +397,9 @@ jobs:
           install-node-deps: 'true'
           go: 'true'
           playwright: ${{ inputs.platform == 'angular' && 'true' || 'false' }}
-          dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
-          restore-dotnet: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
-          python: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
-          python-backend: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
-          functions: ${{ inputs.platform == 'dotnet' && 'true' || 'false' }}
+          python: ${{ inputs.platform == 'python' && 'true' || 'false' }}
+          python-backend: ${{ inputs.platform == 'python' && 'true' || 'false' }}
+          functions: ${{ inputs.platform == 'python' && 'true' || 'false' }}
 
       - name: Restore Nx local cache
         uses: ./.github/actions/nx-cache-restore
@@ -498,7 +492,6 @@ jobs:
       CI_REPORT_DIR: ci-reports
       NX_NO_CLOUD: 'true'
       NX_CLOUD_ENABLED: 'false'
-      NX_DOTNET_DISABLE: 'true'
     steps:
       - name: Check out candidate for E2E fan-in
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

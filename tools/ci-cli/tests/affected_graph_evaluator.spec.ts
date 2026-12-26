@@ -51,7 +51,7 @@ describe('affected graph evaluator helpers', () => {
       'platform:angular',
       'scope:web',
     ]);
-    expect(nodeTags({ tags: ['platform:dotnet'] })).toEqual(['platform:dotnet']);
+    expect(nodeTags({ tags: ['platform:python'] })).toEqual(['platform:python']);
     expect(nodeTags({ data: { tags: 'invalid' } })).toEqual([]);
     expect(
       taskGraphSnapshot({
@@ -87,11 +87,11 @@ describe('affected graph evaluator helpers', () => {
   it('applies exclude/project patterns and selects runnable targets', () => {
     const nodes = {
       'web-shell': { data: { tags: ['platform:angular'] } },
-      'backends-bff': { data: { tags: ['platform:dotnet'] } },
+      'backends-bff': { data: { tags: ['platform:python'] } },
     };
     const adapter = {
       findMatchingProjects: (patterns: string[]) => {
-        if (patterns.includes('!tag:platform:dotnet')) {
+        if (patterns.includes('!tag:platform:python')) {
           return ['backends-bff'];
         }
         if (patterns.includes('tag:platform:angular')) {
@@ -103,7 +103,7 @@ describe('affected graph evaluator helpers', () => {
     };
     expect(applyExclude(adapter as never, nodes)).toBe(nodes);
     expect(
-      Object.keys(applyExclude(adapter as never, nodes, ['*', '!tag:platform:dotnet'])),
+      Object.keys(applyExclude(adapter as never, nodes, ['*', '!tag:platform:python'])),
     ).toEqual(['web-shell']);
     expect(projectsToRun(adapter as never, { nodes }, ['lint'], undefined, [])).toEqual([
       'web-shell',

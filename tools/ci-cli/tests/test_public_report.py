@@ -64,7 +64,8 @@ def add_plan(report: dict) -> dict:
                 "hasTasks": True,
                 "taskCount": 6,
                 "targets": ["build", "lint", "test:coverage"],
-                "hasDotnetTasks": False,
+                "hasPythonTasks": False,
+                "needsPythonBackend": False,
                 "hasBicepTasks": False,
                 "needsPythonCoverage": False,
                 "needsPythonLint": False,
@@ -79,7 +80,8 @@ def add_plan(report: dict) -> dict:
             "affectedProjectCount": 3,
             "affectedProjectsKnown": True,
             "targets": ["test:coverage"],
-            "hasDotnetTasks": True,
+            "hasPythonTasks": True,
+            "needsPythonBackend": True,
             "validation": {
                 "status": "planned",
                 "reason": "",
@@ -87,7 +89,8 @@ def add_plan(report: dict) -> dict:
                 "hasTasks": True,
                 "taskCount": 3,
                 "targets": ["test:coverage"],
-                "hasDotnetTasks": True,
+                "hasPythonTasks": True,
+                "needsPythonBackend": True,
                 "hasBicepTasks": False,
                 "needsPythonCoverage": False,
                 "needsPythonLint": False,
@@ -158,7 +161,7 @@ class PublicProjectionTests(unittest.TestCase):
         self.assertNotIn("github_pat_", serialized)
         self.assertNotIn("supersecret", serialized)
         self.assertNotIn("nx affected -t", serialized)
-        self.assertNotIn("ci-reports/coverage-dotnet.json", serialized)
+        self.assertNotIn("ci-reports/coverage-python-backend.json", serialized)
         self.assertNotIn("evil.example", serialized)
         self.assertEqual(
             [link["url"] for link in payload["links"]],

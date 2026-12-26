@@ -2,17 +2,10 @@
   "schemaVersion": 1,
   "cases": [
     {
-      "id": "dotnet-core-change-selects-hosts-and-tests",
-      "description": "Core library changes must select Core, BFF, Workers and their test projects without selecting Angular apps or tooling.",
-      "files": ["backends/core/Persistence/MemoryDocument.cs"],
-      "requiredProjects": [
-        "backends-core",
-        "backends-core-tests",
-        "backends-bff",
-        "backends-bff-tests",
-        "backends-workers",
-        "backends-workers-tests"
-      ],
+      "id": "python-core-change-selects-hosts",
+      "description": "Core library changes must select Core, BFF and Workers without selecting Angular apps or tooling.",
+      "files": ["backends/core/memorywell_core/persistence/memory.py"],
+      "requiredProjects": ["backends-core", "backends-bff", "backends-workers"],
       "forbiddenProjects": [
         "web-shell",
         "web-dashboard",
@@ -24,44 +17,30 @@
       "requiredTasks": [
         { "project": "backends-core", "target": "build" },
         { "project": "backends-core", "target": "lint" },
-        { "project": "backends-core-tests", "target": "test:coverage" },
+        { "project": "backends-core", "target": "test:coverage" },
         { "project": "backends-bff", "target": "build" },
-        { "project": "backends-bff-tests", "target": "test:coverage" },
+        { "project": "backends-bff", "target": "test:coverage" },
         { "project": "backends-workers", "target": "build" },
-        { "project": "backends-workers-tests", "target": "test:coverage" }
+        { "project": "backends-workers", "target": "test:coverage" }
       ]
     },
     {
-      "id": "bff-only-change-is-isolated-from-workers",
-      "description": "A BFF host change selects BFF and its tests, not Core, Workers, Angular apps or tooling.",
-      "files": ["backends/bff/Program.cs"],
-      "requiredProjects": ["backends-bff", "backends-bff-tests"],
-      "forbiddenProjects": [
-        "backends-core",
-        "backends-core-tests",
-        "backends-workers",
-        "backends-workers-tests",
-        "web-shell",
-        "web-dashboard"
-      ]
+      "id": "python-bff-only-change-is-isolated-from-workers",
+      "description": "A BFF host change selects BFF, not Core, Workers, Angular apps or tooling.",
+      "files": ["backends/bff/memorywell_bff/application.py"],
+      "requiredProjects": ["backends-bff"],
+      "forbiddenProjects": ["backends-core", "backends-workers", "web-shell", "web-dashboard"]
     },
     {
-      "id": "workers-only-change-is-isolated-from-bff",
-      "description": "A Workers host change selects Workers and its tests, not Core, BFF, Angular apps or tooling.",
-      "files": ["backends/workers/Program.cs"],
-      "requiredProjects": ["backends-workers", "backends-workers-tests"],
-      "forbiddenProjects": [
-        "backends-core",
-        "backends-core-tests",
-        "backends-bff",
-        "backends-bff-tests",
-        "web-shell",
-        "web-dashboard"
-      ]
+      "id": "python-workers-only-change-is-isolated-from-bff",
+      "description": "A Workers host change selects Workers, not Core, BFF, Angular apps or tooling.",
+      "files": ["backends/workers/memorywell_workers/application.py"],
+      "requiredProjects": ["backends-workers"],
+      "forbiddenProjects": ["backends-core", "backends-bff", "web-shell", "web-dashboard"]
     },
     {
       "id": "shared-ts-api-client-reaches-angular-consumers",
-      "description": "A shared API client change selects the library and all direct/transitive Angular consumers without selecting .NET hosts or tooling.",
+      "description": "A shared API client change selects the library and all direct/transitive Angular consumers without selecting Python hosts or tooling.",
       "files": ["libs/ts-lib-api-client/src/bff-client.ts"],
       "requiredProjects": [
         "ts-lib-api-client",
@@ -77,11 +56,8 @@
       ],
       "forbiddenProjects": [
         "backends-bff",
-        "backends-bff-tests",
         "backends-workers",
-        "backends-workers-tests",
         "backends-core",
-        "backends-core-tests",
         "memwell-cli",
         "ci-cli",
         "infra"
@@ -212,7 +188,7 @@
     },
     {
       "id": "go-cli-change-selects-cli-and-bicep-consumer",
-      "description": "A Go CLI source change selects the CLI and its Bicep validation consumer, not web, .NET or Python projects.",
+      "description": "A Go CLI source change selects the CLI and its Bicep validation consumer, not web, Python or Bicep projects.",
       "files": ["tools/memwell-cli/cmd/memwell/main.go"],
       "requiredProjects": ["memwell-cli", "infra"],
       "forbiddenProjects": [
@@ -231,7 +207,7 @@
     },
     {
       "id": "web-plugin-source-reaches-web-consumers",
-      "description": "A local web executor plugin change selects the plugin and Angular consumers without selecting .NET hosts or other tooling.",
+      "description": "A local web executor plugin change selects the plugin and Angular consumers without selecting Python hosts or other tooling.",
       "files": ["tools/web-plugin/src/index.ts"],
       "requiredProjects": [
         "@memorywell/web-plugin",
@@ -243,7 +219,6 @@
       ],
       "forbiddenProjects": [
         "backends-bff",
-        "backends-bff-tests",
         "backends-workers",
         "backends-core",
         "memwell-cli",
@@ -279,7 +254,7 @@
     },
     {
       "id": "shared-node-toolchain-pin-selection",
-      "description": "The pinned Node toolchain version invalidates Node/web/tool projects without selecting .NET, Go, Python or Bicep projects.",
+      "description": "The pinned Node toolchain version invalidates Node/web/tool projects without selecting Python, Go or Bicep projects.",
       "files": [".github/toolchains/node-version"],
       "requiredProjects": [
         "web-shell",
@@ -291,7 +266,6 @@
       ],
       "forbiddenProjects": [
         "backends-bff",
-        "backends-bff-tests",
         "backends-workers",
         "backends-core",
         "memwell-cli",
@@ -305,67 +279,41 @@
       ]
     },
     {
-      "id": "shared-dotnet-toolchain-pin-selection",
-      "description": "The pinned .NET toolchain version selects all .NET projects including the shared .NET formatting project without selecting web, Go, Python or Bicep projects.",
-      "files": [".github/toolchains/dotnet-version"],
-      "requiredProjects": [
-        "backends-core",
-        "backends-core-tests",
-        "backends-bff",
-        "backends-bff-tests",
-        "backends-workers",
-        "backends-workers-tests",
-        "dotnet-workspace"
-      ],
-      "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "ci-cli", "infra"],
+      "id": "shared-python-toolchain-pin-selection",
+      "description": "The pinned Python toolchain version selects all backend Python projects without selecting web, Go or Bicep projects.",
+      "files": [".github/toolchains/python-version"],
+      "requiredProjects": ["backends-core", "backends-bff", "backends-workers", "ci-cli"],
+      "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "infra"],
       "requiredTasks": [
-        { "project": "backends-core", "target": "build" },
-        { "project": "backends-bff-tests", "target": "test:coverage" },
-        { "project": "backends-workers-tests", "target": "test:coverage" },
-        { "project": "dotnet-workspace", "target": "format:check" }
+        { "project": "backends-core", "target": "lint" },
+        { "project": "backends-bff", "target": "test:coverage" },
+        { "project": "backends-workers", "target": "test:coverage" },
+        { "project": "ci-cli", "target": "lint" }
       ]
     },
     {
-      "id": "dotnet-format-config-selects-formatter-targets",
-      "description": "CSharpier tool/config/ignore changes select all .NET formatting projects and their format:check tasks without selecting unrelated languages.",
-      "files": [".csharpierrc.json", ".csharpierignore", ".config/dotnet-tools.json"],
-      "requiredProjects": [
-        "backends-bff",
-        "backends-bff-tests",
-        "backends-core",
-        "backends-core-tests",
-        "backends-workers",
-        "backends-workers-tests",
-        "dotnet-workspace"
-      ],
+      "id": "python-backend-config-selects-backend-targets",
+      "description": "Shared uv/tooling configuration changes select all backend Python projects without selecting unrelated languages.",
+      "files": [".github/toolchains/uv-version"],
+      "requiredProjects": ["backends-bff", "backends-core", "backends-workers"],
       "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "ci-cli", "infra"],
       "requiredTasks": [
         { "project": "backends-bff", "target": "format:check" },
-        { "project": "backends-bff-tests", "target": "format:check" },
         { "project": "backends-core", "target": "format:check" },
-        { "project": "backends-core-tests", "target": "format:check" },
-        { "project": "backends-workers", "target": "format:check" },
-        { "project": "backends-workers-tests", "target": "format:check" },
-        { "project": "dotnet-workspace", "target": "format:check" }
+        { "project": "backends-workers", "target": "format:check" }
       ]
     },
     {
-      "id": "root-dotnet-shared-xml-selects-workspace-formatter",
-      "description": "Root shared .NET XML changes select the dedicated workspace formatter scope and .NET projects without selecting unrelated languages.",
-      "files": ["Directory.Build.props", "MemoryWell.slnx"],
-      "requiredProjects": [
-        "backends-bff",
-        "backends-bff-tests",
-        "backends-core",
-        "backends-core-tests",
-        "backends-workers",
-        "backends-workers-tests",
-        "dotnet-workspace"
-      ],
-      "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "ci-cli", "infra"],
+      "id": "shared-python-lint-toolchain-selects-python-lint-targets",
+      "description": "Ruff version changes select Python backend and ci-cli lint targets without selecting unrelated languages.",
+      "files": [".github/toolchains/ruff-version"],
+      "requiredProjects": ["backends-bff", "backends-core", "backends-workers", "ci-cli"],
+      "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "infra"],
       "requiredTasks": [
-        { "project": "backends-core", "target": "format:check" },
-        { "project": "dotnet-workspace", "target": "format:check" }
+        { "project": "backends-core", "target": "lint" },
+        { "project": "backends-bff", "target": "lint" },
+        { "project": "backends-workers", "target": "lint" },
+        { "project": "ci-cli", "target": "lint" }
       ]
     },
     {

@@ -20,14 +20,13 @@ enabled, and manual dispatch:
   PRs with distinct parent bases, runs Nx-selected test-only targets, and
   verifies mandatory cumulative coverage-output with a single `coverage`
   artifact plus summaries (also avoiding duplicate web/BFF setup actions)
-- pre-commit hooks across all files, Nx formatting (Prettier), CSharpier-driven
-  .NET `format:check`, Go formatting, shell syntax, ShellCheck, logging
-  self-check, conformance, documentation duplication, and mandatory formatting
-  checks run in the same consolidated setup without per-platform dependency
-  installs; Bicep build/lint/format:check are inferred Nx targets and .NET
-  CSharpier check/format targets run in the unified Nx graph (no separate
-  Bicep/.NET formatting steps or cache, and legacy standalone `dotnet format`
-  gates are retired)
+- pre-commit hooks across all files, Nx formatting (Prettier), Python backend
+  Ruff `format:check`/lint/Pyright targets, Go formatting, shell syntax,
+  ShellCheck, logging self-check, conformance, documentation duplication, and
+  mandatory formatting checks run in the same consolidated setup without
+  per-platform dependency installs; Bicep build/lint/format:check are inferred
+  Nx targets and Python backend targets run in the unified Nx graph with the
+  locked `uv` workspace (no separate legacy formatter steps)
 - separate web and BFF Playwright E2E jobs preserve reports, traces,
   structured results, screenshot baselines/comparison/provenance and artifact
   consumers
@@ -36,8 +35,8 @@ enabled, and manual dispatch:
   message. Ordinary main pushes and main-only manual dispatch skip Sonar/E2E
   in `ci.yml`; standalone `.github/workflows/sonar.yml` runs full workspace
   `test:coverage` (with candidate-scoped report provenance) followed by the
-  complete `.NET` SonarScanner begin/build/end path and exact quality-gate
-  verification. Main `Required` records the skipped CI Sonar job as verified
+  pinned generic SonarScanner CLI scan against the validated coverage
+  provenance and exact quality-gate verification. Main `Required` records the skipped CI Sonar job as verified
   `not-applicable` (`main-external-sonar`); PR/merge-group skipped/missing/failed
   Sonar remains blocking.
 - the cancellation-aware `Required` job aggregates every mandatory job with
@@ -87,8 +86,7 @@ coverage outputs fail the validation job. `tools/ci-cli` (`memwell_ci` CLI,
 exposed via `./tools/shims/ci_*`) contains the workflow scope resolver, Nx
 task-graph preflight planner, single-graph TypeScript/Node affected-contract
 and candidate-plan evaluator with explicit reference CLI parity harness,
-conservative Sonar scanner-mode planner (consuming cumulative candidate plans
-without changing the full `.NET` scanner/build path), coverage verifier, Sonar
+generic SonarScanner CLI evidence normalizer, coverage verifier, Sonar
 gate verifier, standalone main coverage provenance helper
 (`sonar-coverage write|verify`), release orchestrator, agent-driven PR validation tooling
 (`pr-watch`, `pr-diagnose`, persisted `attempts` budget) and versioned

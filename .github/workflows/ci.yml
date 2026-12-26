@@ -121,8 +121,9 @@ jobs:
       incremental_validation_has_tasks: ${{ steps.plan.outputs.incremental_validation_has_tasks }}
       incremental_validation_task_count: ${{ steps.plan.outputs.incremental_validation_task_count }}
       incremental_validation_targets: ${{ steps.plan.outputs.incremental_validation_targets }}
-      incremental_has_dotnet_tasks: ${{ steps.plan.outputs.incremental_has_dotnet_tasks }}
+      incremental_has_python_tasks: ${{ steps.plan.outputs.incremental_has_python_tasks }}
       incremental_has_bicep_tasks: ${{ steps.plan.outputs.incremental_has_bicep_tasks }}
+      incremental_needs_python_backend: ${{ steps.plan.outputs.incremental_needs_python_backend }}
       incremental_needs_python_coverage: ${{ steps.plan.outputs.incremental_needs_python_coverage }}
       incremental_needs_python_lint: ${{ steps.plan.outputs.incremental_needs_python_lint }}
       cumulative_base: ${{ steps.plan.outputs.cumulative_base }}
@@ -139,12 +140,14 @@ jobs:
       cumulative_validation_has_tasks: ${{ steps.plan.outputs.cumulative_validation_has_tasks }}
       cumulative_validation_task_count: ${{ steps.plan.outputs.cumulative_validation_task_count }}
       cumulative_validation_targets: ${{ steps.plan.outputs.cumulative_validation_targets }}
-      cumulative_has_dotnet_tasks: ${{ steps.plan.outputs.cumulative_has_dotnet_tasks }}
+      cumulative_has_python_tasks: ${{ steps.plan.outputs.cumulative_has_python_tasks }}
       cumulative_has_bicep_tasks: ${{ steps.plan.outputs.cumulative_has_bicep_tasks }}
+      cumulative_needs_python_backend: ${{ steps.plan.outputs.cumulative_needs_python_backend }}
       cumulative_needs_python_coverage: ${{ steps.plan.outputs.cumulative_needs_python_coverage }}
       cumulative_needs_python_lint: ${{ steps.plan.outputs.cumulative_needs_python_lint }}
-      has_dotnet_tasks: ${{ steps.plan.outputs.has_dotnet_tasks }}
+      has_python_tasks: ${{ steps.plan.outputs.has_python_tasks }}
       has_bicep_tasks: ${{ steps.plan.outputs.has_bicep_tasks }}
+      needs_python_backend: ${{ steps.plan.outputs.needs_python_backend }}
       needs_python_coverage: ${{ steps.plan.outputs.needs_python_coverage }}
       needs_python_lint: ${{ steps.plan.outputs.needs_python_lint }}
       has_web_e2e: ${{ steps.plan.outputs.has_web_e2e }}
@@ -192,7 +195,6 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
           go: 'true'
           python: 'true'
 
@@ -323,12 +325,9 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
-          restore-dotnet: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}
-          restore-dotnet-tools: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}
           go: 'true'
           python: 'true'
-          python-backend: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}
+          python-backend: ${{ needs.preflight.outputs.needs_python_backend != 'false' }}
           install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}
           install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' || needs.preflight.outputs.needs_python_coverage != 'false' }}
           install-pre-commit: 'true'
@@ -344,7 +343,7 @@ jobs:
 
       # Fast, all-file hygiene hooks only. Heavy hooks (prettier,
       # bicep-format) are skipped here and run via the Nx formatting checks
-      # below/mandatory Nx validation (including .NET CSharpier and inferred
+      # below/mandatory Nx validation (including Python Ruff/Pyright and inferred
       # infra:format:check targets).
       - name: Run fast pre-commit hooks
         id: pre-commit
@@ -537,15 +536,15 @@ jobs:
             ./tools/shims/ci verify-coverage --scope-mode full 2>&1 | tee "$CI_REPORT_DIR/coverage-verify.log"
           fi
 
-      - name: Summarize .NET coverage
-        id: coverage-summary-dotnet
+      - name: Summarize Python backend coverage
+        id: coverage-summary-python-backend
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$CI_REPORT_DIR"
-          ./tools/shims/memwell summarize-coverage --label ".NET" \
-            --json "$CI_REPORT_DIR/coverage-dotnet.json" \
-            'coverage/backends/*/tests/**/coverage.cobertura.xml' \
-            > "$CI_REPORT_DIR/coverage-dotnet.md"
+          ./tools/shims/memwell summarize-coverage --label "Python backend" \
+            --json "$CI_REPORT_DIR/coverage-python-backend.json" \
+            'coverage/backends/*/coverage.xml' \
+            > "$CI_REPORT_DIR/coverage-python-backend.md"
 
       - name: Summarize web and agnostic coverage
         id: coverage-summary-web
@@ -627,7 +626,7 @@ jobs:
           NX_CUMULATIVE_OUTCOME: ${{ steps.nx-scope.outputs.unified != 'true' && steps.nx-validation-cumulative.outcome || '' }}
           TEST_ONLY_OUTCOME: ${{ steps.test-only-validation.outcome }}
           VERIFY_COVERAGE_OUTCOME: ${{ steps.verify-coverage.outcome }}
-          COVERAGE_DOTNET_OUTCOME: ${{ steps.coverage-summary-dotnet.outcome }}
+          COVERAGE_PYTHON_BACKEND_OUTCOME: ${{ steps.coverage-summary-python-backend.outcome }}
           COVERAGE_WEB_OUTCOME: ${{ steps.coverage-summary-web.outcome }}
           COVERAGE_TOOLS_OUTCOME: ${{ steps.coverage-summary-tools.outcome }}
           JOB_STATUS: ${{ job.status }}
@@ -654,7 +653,7 @@ jobs:
           if-no-files-found: error
           path: |
             ci-reports/validate.json
-            ci-reports/coverage-dotnet.md
+            ci-reports/coverage-python-backend.md
             ci-reports/coverage-web.md
             ci-reports/coverage-ci-cli.md
 
@@ -694,8 +693,6 @@ jobs:
       NX_DISTRIBUTE_WORKERS: ${{ (inputs['distribute-workers'] == true || vars.NX_DISTRIBUTE_WORKERS == 'true') && 'true' || 'false' }}
       NX_WORKER_TEMPLATE: ${{ inputs['worker-template'] || 'pilot' }}
       CI_REPORT_DIR: ci-reports
-      # Angular E2E does not consume .NET projects; skip the MSBuild analyzer.
-      NX_DOTNET_DISABLE: 'true'
 
     steps:
       - name: Check out repo
@@ -926,8 +923,6 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
-          restore-dotnet: 'true'
           go: 'true'
           python: 'true'
           python-backend: 'true'
@@ -946,7 +941,7 @@ jobs:
         uses: ./.github/actions/nx-affected
         with:
           target: e2e
-          platform: dotnet
+          platform: python
           base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           fresh: ${{ env.FRESH_VALIDATION }}
           scope-mode: ${{ needs.preflight.outputs.incremental_mode }}
@@ -1100,7 +1095,7 @@ jobs:
     uses: ./.github/workflows/e2e.yml
     with:
       suite: bff
-      platform: dotnet
+      platform: python
       matrix: ${{ needs.preflight.outputs.bff_e2e_matrix }}
       manifest: ${{ needs.preflight.outputs.bff_e2e_manifest }}
       execution-mode: ${{ needs.preflight.outputs.e2e_execution_mode }}
@@ -1167,8 +1162,6 @@ jobs:
       - name: Set up native SonarCloud toolchain
         uses: ./.github/actions/setup-native-toolchain
         with:
-          dotnet: 'true'
-          restore-dotnet: 'true'
           go: 'true'
           python: 'true'
           java: 'true'
@@ -1226,27 +1219,62 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-sonar
 
-      - name: Install pinned SonarScanner for .NET
+      - name: Cache pinned SonarScanner CLI
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.local/share/memorywell/sonarscanner
+          key: sonarscanner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/toolchains/sonarscanner-version', '.github/toolchains/sonarscanner-sha256') }}
+
+      - name: Install pinned SonarScanner CLI
+        id: sonar-install
         shell: bash
         run: |
           set -euo pipefail
           phase_start_ms="$(date +%s%3N)"
           trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_SCANNER_INSTALL_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
           version="$(tr -d '[:space:]' < .github/toolchains/sonarscanner-version)"
-          installed="$(dotnet tool list --global | awk '$1 == "dotnet-sonarscanner" { print $2 }')"
-          if [[ "$installed" != "$version" ]]; then
-            dotnet tool install --global dotnet-sonarscanner --version "$version"
-            installed="$(dotnet tool list --global | awk '$1 == "dotnet-sonarscanner" { print $2 }')"
+          expected_sha="$(tr -d '[:space:]' < .github/toolchains/sonarscanner-sha256)"
+          root="$HOME/.local/share/memorywell/sonarscanner"
+          home="$root/$version"
+          scanner="$home/bin/sonar-scanner"
+          if [[ -x "$scanner" && "$(cat "$home/.distribution-sha256" 2>/dev/null || true)" != "$expected_sha" ]]; then
+            rm -rf "$home"
           fi
-          test "$installed" = "$version"
-          echo "Installed dotnet-sonarscanner $installed"
+          if [[ ! -x "$scanner" ]]; then
+            rm -rf "$home"
+            mkdir -p "$root"
+            tmp_zip="$(mktemp /tmp/sonarscanner.XXXXXX.zip)"
+            tmp_dir="$(mktemp -d /tmp/sonarscanner.XXXXXX)"
+            trap 'rm -rf "$tmp_zip" "$tmp_dir"; phase_end_ms="$(date +%s%3N)"; echo "SONAR_SCANNER_INSTALL_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+              -fsSL --retry 3 --retry-delay 2 \
+              "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${version}.zip" \
+              -o "$tmp_zip"
+            actual_sha="$(sha256sum "$tmp_zip" | awk '{ print $1 }')"
+            if [[ "$actual_sha" != "$expected_sha" ]]; then
+              echo "::error::SonarScanner CLI checksum mismatch (expected ${expected_sha}, got ${actual_sha})."
+              exit 1
+            fi
+            unzip -q "$tmp_zip" -d "$tmp_dir"
+            mkdir -p "$home"
+            cp -R "$tmp_dir/sonar-scanner-${version}/." "$home/"
+            printf '%s\n' "$expected_sha" > "$home/.distribution-sha256"
+            test -x "$scanner"
+          fi
+          test -x "$scanner"
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$scanner" "$HOME/.local/bin/sonar-scanner"
+          printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "SONAR_SCANNER_VERSION=${version}" >> "$GITHUB_ENV"
+          sonar-scanner --version
 
       - name: Authenticate to SonarCloud (secretless)
         id: auth
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
 
-      - name: Begin SonarCloud analysis
-        id: sonar-begin
+      - name: Run SonarCloud analysis
+        id: sonar-scan
         env:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
           EVENT_NAME: ${{ github.event_name }}
@@ -1261,20 +1289,16 @@ jobs:
         run: |
           set -euo pipefail
           phase_start_ms="$(date +%s%3N)"
-          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_BEGIN_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
-          export PATH="$HOME/.dotnet/tools:$PATH"
+          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_SCAN_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
           mkdir -p "$(dirname "$METADATA_FILE")"
-          BEGIN_ARGS=(
-            dotnet sonarscanner begin
-            /k:"$PROJECT_KEY"
-            /o:"$ORGANIZATION"
-            /d:sonar.host.url="https://sonarcloud.io"
-            /d:sonar.scanner.metadataFilePath="$METADATA_FILE"
-            /d:sonar.qualitygate.wait=true
-            /d:sonar.qualitygate.timeout=300
+          SCAN_ARGS=(
+            "-Dsonar.host.url=https://sonarcloud.io"
+            "-Dsonar.projectKey=${PROJECT_KEY}"
+            "-Dsonar.organization=${ORGANIZATION}"
+            "-Dsonar.scanner.metadataFilePath=${METADATA_FILE}"
+            "-Dsonar.qualitygate.wait=true"
+            "-Dsonar.qualitygate.timeout=300"
           )
-          # Prefer the compatible preinstalled Node.js runtime so the scanner
-          # does not deploy its embedded runtime; fall back to embedded Node.
           node_bin="$(command -v node || true)"
           node_version="$("${node_bin:-false}" --version 2>/dev/null || true)"
           node_version="${node_version#v}"
@@ -1283,18 +1307,9 @@ jobs:
           node_minor="${node_minor%%.*}"
           if [[ "$node_major" =~ ^[0-9]+$ && "$node_minor" =~ ^[0-9]+$ ]] &&
             (( node_major == 24 || (node_major == 22 && node_minor >= 12) )); then
-            BEGIN_ARGS+=(/d:sonar.nodejs.executable="$node_bin")
+            SCAN_ARGS+=("-Dsonar.nodejs.executable=${node_bin}")
             echo "Using preinstalled Node.js ${node_version} for Sonar JavaScript/TypeScript/CSS analysis."
           fi
-          while IFS='=' read -r key value; do
-            [ -z "$key" ] && continue
-            case "$key" in
-              \#*) continue ;;
-              *) ;;
-            esac
-            [ -z "$value" ] && continue
-            BEGIN_ARGS+=(/d:"$key=$value")
-          done < sonar-project.properties
           if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Invalid candidate head SHA: $HEAD_SHA" >&2
             exit 1
@@ -1315,43 +1330,20 @@ jobs:
             if [[ "$PR_BASE_REF" != "main" ]]; then
               echo "PR base '$PR_BASE_REF' is not main; using cumulative SonarCloud base 'main'."
             fi
-            BEGIN_ARGS+=(
-              /d:sonar.pullrequest.key="$PR_NUMBER"
-              /d:sonar.pullrequest.branch="$PR_HEAD_REF"
-              /d:sonar.pullrequest.base="$SONAR_PR_BASE"
-              /d:sonar.pullrequest.provider=github
-              /d:sonar.pullrequest.github.repository="$REPOSITORY"
-              /d:sonar.scm.revision="$HEAD_SHA"
+            SCAN_ARGS+=(
+              "-Dsonar.pullrequest.key=${PR_NUMBER}"
+              "-Dsonar.pullrequest.branch=${PR_HEAD_REF}"
+              "-Dsonar.pullrequest.base=${SONAR_PR_BASE}"
+              "-Dsonar.pullrequest.provider=github"
+              "-Dsonar.pullrequest.github.repository=${REPOSITORY}"
+              "-Dsonar.scm.revision=${HEAD_SHA}"
             )
           else
-            BEGIN_ARGS+=(/d:sonar.scm.revision="$HEAD_SHA")
+            SCAN_ARGS+=("-Dsonar.scm.revision=${HEAD_SHA}")
           fi
-          echo "Running: ${BEGIN_ARGS[*]}"
-          "${BEGIN_ARGS[@]}"
-
-      # Full scanner + build path is mandatory; scanner-family interchangeability
-      # is unproven (#395/#420/#436). Never replace this with an uninstrumented
-      # cached build, partial scan or path-based scanner substitution.
-      - name: Build .NET solution
-        id: sonar-build
-        run: |
-          set -euo pipefail
-          phase_start_ms="$(date +%s%3N)"
-          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_BUILD_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
-          dotnet build MemoryWell.slnx --no-restore
-
-      - name: End SonarCloud analysis
-        id: sonar-end
-        env:
-          SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
-        run: |
-          set -euo pipefail
-          phase_start_ms="$(date +%s%3N)"
-          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_END_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
-          export PATH="$HOME/.dotnet/tools:$PATH"
-          # Only token/auth may be passed to end; metadata path set during
-          # begin is persisted on disk and reused in the end phase.
-          dotnet sonarscanner end
+          echo "Running: sonar-scanner ${SCAN_ARGS[*]}"
+          sonar-scanner "${SCAN_ARGS[@]}"
+          test -s "$METADATA_FILE"
 
       - name: Verify SonarCloud quality gate
         id: sonar-verify
@@ -1390,18 +1382,14 @@ jobs:
           CUMULATIVE_REASON: ${{ needs.preflight.outputs.cumulative_reason }}
           CUMULATIVE_STATUS: ${{ needs.preflight.outputs.cumulative_status }}
           SONAR_REPORT_PATH: .sonarqube/sonar-verify.json
-          # Scanner-family replacement remains unproven (#395/#420/#436);
-          # keep the complete supported .NET scanner/build path on every PR.
-          SONAR_SCANNER_MODE: full-dotnet-scanner-build
+          SONAR_SCANNER_TOOL: sonarscanner-cli
+          SONAR_SCANNER_VERSION: ${{ steps.sonar-install.outputs.version }}
+          SONAR_SCANNER_MODE: full-sonarscanner-cli
           SONAR_SCANNER_CLASSIFICATION: full-scope
-          SONAR_SCANNER_REASON: pr-full-dotnet-scanner-retained
-          SONAR_SCANNER_FALLBACK_REASON: scanner-cli-equivalence-unproven
-          SONAR_SCANNER_BUILD_REQUIRED: 'true'
-          SONAR_SCANNER_BUILD_FREE_ELIGIBLE: 'false'
-          SONAR_SCANNER_PROOF: '{"event":{"name":"pull-request-or-merge-group","ref":"cumulative-main"},"candidatePlan":{"status":"full","scopeMode":"cumulative","validationMode":"cumulative","validationStatus":"verified","affectedProjectsKnown":true,"hasDotnetTasks":true},"changedFiles":{"status":"not-applicable","reason":"full-scanner-policy-retained","matchedInputs":[],"categories":[],"count":0}}'
-          SONAR_BEGIN_OUTCOME: ${{ steps.sonar-begin.outcome }}
-          SONAR_BUILD_OUTCOME: ${{ steps.sonar-build.outcome }}
-          SONAR_END_OUTCOME: ${{ steps.sonar-end.outcome }}
+          SONAR_SCANNER_REASON: pinned-sonarscanner-cli-full-scope
+          SONAR_SCANNER_METADATA_PATH: .sonarqube/report-task.txt
+          SONAR_SCANNER_INSTALL_OUTCOME: ${{ steps.sonar-install.outcome }}
+          SONAR_SCAN_OUTCOME: ${{ steps.sonar-scan.outcome }}
           SONAR_VERIFY_OUTCOME: ${{ steps.sonar-verify.outcome }}
           JOB_STATUS: ${{ job.status }}
         run: |

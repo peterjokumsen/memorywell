@@ -1,4 +1,4 @@
-"""Typed default wiring replacing .NET dependency-injection registration."""
+"""Typed default wiring for Core services and adapters."""
 
 from __future__ import annotations
 

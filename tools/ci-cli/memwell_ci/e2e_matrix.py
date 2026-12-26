@@ -24,15 +24,15 @@ from .validation import sanitize_text
 
 MATRIX_SCHEMA_VERSION = 1
 EVIDENCE_SCHEMA_VERSION = 1
-SUITE_PLATFORMS = {"web": "angular", "bff": "dotnet"}
-PLATFORM_SUITES = {"angular": "web", "dotnet": "bff"}
+SUITE_PLATFORMS = {"web": "angular", "bff": "python"}
+PLATFORM_SUITES = {"angular": "web", "python": "bff"}
 PLATFORM_TOOLS = {
     "angular": ("node", "install-node-deps", "go", "playwright"),
-    "dotnet": (
+    "python": (
         "node",
         "install-node-deps",
-        "dotnet",
-        "restore-dotnet",
+        "python",
+        "python-backend",
         "go",
         "functions",
     ),

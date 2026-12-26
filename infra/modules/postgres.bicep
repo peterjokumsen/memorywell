@@ -103,7 +103,7 @@ output serverFqdn string = server.properties.fullyQualifiedDomainName
 output databaseName string = database.name
 output publicNetworkAccess string = usePrivateEndpoint ? 'Disabled' : 'Enabled'
 
-// A postgresql:// URL, not the ADO.NET `Host=…;Port=…` form. psycopg3 accepts
+// A postgresql:// URL, not a key=value `Host=…;Port=…` connection string. psycopg3 accepts
 // only a URI or libpq keyword/value conninfo (`host=`, `dbname=`, …); handed the
 // ADO string it fails with `invalid connection option "Host"`. The URL also
 // matches how the value is used everywhere: `psycopg.connect(URL)`.

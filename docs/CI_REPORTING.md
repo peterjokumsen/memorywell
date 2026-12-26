@@ -21,7 +21,8 @@ Contract version: `schemaVersion: 1`.
   publishes the separate detailed candidate plan artifact `ci-plan`; its
   producer report carries a bounded `plan` summary. Scanner-mode planning
   artifacts (`ci-sonar-plan`) are historical only after #436 retained the full
-  supported .NET scanner path without conditional orchestration.
+  supported .NET scanner path without conditional orchestration; #493 removed
+  the .NET scanner path and now uses the pinned generic SonarScanner CLI.
   Historical `ci-image` reports remain readable for archived runs/fixtures;
   current CI neither produces nor requires them. On main pushes and main-only
   manual dispatch, `sonar` is not part of `ci.yml`; `Required` records it as
@@ -46,15 +47,16 @@ Producer reports also record:
 - `checks`: each check `id`, `label`, `required`, `status`,
   `durationSeconds` (when available) and `reason`. Expected no-op/no-affected
   runs may be `not-applicable` with an explicit reason; missing or unavailable
-  evidence is `unknown`/`unavailable`, never `success`. Bicep and .NET
-  formatting validation outcomes are reported through the `nx-validation`
-  check rather than legacy standalone entries.
+  evidence is `unknown`/`unavailable`, never `success`. Bicep and Python
+  backend validation outcomes are reported through the `nx-validation` check
+  rather than legacy standalone entries.
 - Owned `evidence` sections:
   - `preflight`: `plan` (schema-v2 status, exact-candidate head, explicit
     incremental/cumulative scope mode/base/reason/status, per-scope
     affected-project certainty/count, targets, validation task plans/toolchain
-    flags including cumulative `.NET` applicability, incremental per-suite
-    Angular/.NET E2E applicability/status/reason and scope overlap;
+    flags including cumulative `hasPythonTasks`/`needsPythonBackend`,
+    incremental per-suite Angular/Python E2E applicability/status/reason and
+    scope overlap;
     `unavailable` when the detailed plan artifact is missing, malformed or
     for another candidate; the producer artifact includes bounded planning
     engine provenance/metrics such as graph initialization count, Nx
@@ -75,19 +77,18 @@ Producer reports also record:
   - `bff-e2e`: `tests`.
   - `sonar`: exact analysis metadata and quality-gate outcome from
     `ci verify-sonar-gate --report .sonarqube/sonar-verify.json`, plus an
-    optional `scanner` object (absent in historical fixtures) with the
-    conservative scanner `mode` (`full-dotnet-scanner-build`/`unknown`),
-    `classification` (`dotnet-impact`/`no-dotnet-impact`/`full-scope`/
-    `unknown`), `reason`, `fallbackReason`, `buildRequired`,
-    `buildFreeEligible`, `scannerTool`, `buildCommand` and bounded `proof`
-    (candidate-plan state, changed files/matched shared inputs/categories and
-    vendor constraints). Missing/malformed input yields explicit `unknown`
-    evidence with `buildRequired=true`, never a passing optimization claim.
+    optional `scanner` object (absent in historical fixtures) recording the
+    pinned generic SonarScanner CLI evidence: `scannerTool`
+    (`sonarscanner-cli`/`unknown`), `scannerVersion`, `mode`
+    (`full-sonarscanner-cli`/`unknown`), `classification`
+    (`full-scope`/`unknown`), `reason`, `metadataPath` and bounded `proof`
+    (event name/ref, candidate/base SHA and PR number). Missing/malformed input
+    yields explicit `unknown` evidence, never a passing optimization claim.
     It also carries bounded timing telemetry: `phaseTimings` (`status`
     `available`/`partial`/`not-collected`, optional `reason`, ordered `phases`
     with `id`/`label`/`durationSeconds` for `prepare`, `scanner-install`,
-    `begin`, `build`, `end`, `verify`, and measured `totalSeconds` from
-    preparation start through gate verification) and `verifierTimings`
+    `scan`, `verify`, and measured `totalSeconds` from preparation start
+    through gate verification) and `verifierTimings`
     (`ceTaskWaitSeconds`, `pollCount`, `gateQuerySeconds`, `totalSeconds` from
     the exact gate verifier). Timing values are informational, sanitized and
     bounded, never affect check status or the gate, and missing/malformed or
@@ -416,7 +417,7 @@ overrides the authoritative `Required` gate:
   base (or explicit full-validation fallback), true/unknown/unavailable
   no-affected status, candidate plan status, explicit incremental/cumulative
   scope ranges/modes/reasons/targets/task counts/project counts/overlap and
-  affected project names, Angular/.NET E2E applicability statuses, and measured
+  affected project names, Angular/Python E2E applicability statuses, and measured
   elapsed time when available (explicitly unavailable otherwise).
 - **Check matrix:** required checks, including expected not-applicable and
   no-op outcomes, with status, duration when collected, and direct job links;

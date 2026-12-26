@@ -1,5 +1,9 @@
 # API consolidation and retirement inventory (#366)
 
+> Historical decision record (completed under #366). Runtime was later migrated
+> from .NET to Python 3.11 by #487–#493 (ADR 0007); this file preserves the
+> API-consolidation mapping and is not current runtime/tooling guidance.
+
 This document records the pre-retirement route, consumer and security
 inventory for the standalone ASP.NET Core API (`backends/api`) and maps every
 behavior to the consolidated BFF (`backends/bff`) or the background Workers

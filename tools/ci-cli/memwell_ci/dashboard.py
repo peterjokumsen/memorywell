@@ -514,7 +514,7 @@ def _context_plan_lines(plan: dict[str, Any]) -> list[str]:
         f"plan {_md(cumulative_scope.get('status'))} · "
         f"targets {_md(', '.join(str(item) for item in cum_targets) or 'none')} · "
         f"tasks {_fmt_int(cumulative_validation.get('taskCount'))} · "
-        f".NET coverage tasks {_bool_text(cumulative.get('hasDotnetTasks'))}"
+        f"Python backend tasks {_bool_text(cumulative.get('hasPythonTasks'))}"
     )
     comparison = _dict(plan.get("comparison"))
     if comparison.get("available"):
@@ -1310,18 +1310,14 @@ def _sonar_condition_rows(conditions: list[Any]) -> list[list[str]]:
 
 
 def _sonar_scanner_lines(scanner: dict[str, Any]) -> list[str]:
-    build_required = "yes" if scanner.get("buildRequired") is True else "no"
-    eligible = "yes" if scanner.get("buildFreeEligible") is True else "no"
+    version = scanner.get("scannerVersion") or "unknown"
     lines = [
-        f"  - Scanner mode: {_md(scanner.get('mode'))} · classification {_md(scanner.get('classification'))} · .NET build required {build_required} · build-free eligible {eligible} · fallback {_md(scanner.get('fallbackReason'))}"
+        f"  - Scanner: {_md(scanner.get('scannerTool'))} {_md(version)} · mode {_md(scanner.get('mode'))} · classification {_md(scanner.get('classification'))} · metadata {_code(scanner.get('metadataPath'))} · reason {_md(scanner.get('reason'))}"
     ]
     proof = _dict(scanner.get("proof"))
-    changed = _dict(proof.get("changedFiles"))
-    matched = ", ".join(_code(item) for item in _list(changed.get("matchedInputs"))[:5])
-    count = changed.get("count")
-    if changed.get("status"):
+    if proof:
         lines.append(
-            f"    - Changed files: {_md(changed.get('status'))} ({_fmt_int(count)} cumulative) · matched .NET/shared inputs: {matched or 'none'}"
+            f"    - Provenance: event {_md(proof.get('eventName'))} · ref {_code(proof.get('eventRef'))} · candidate {_code(proof.get('candidateSha'))}"
         )
     return lines
 

@@ -98,8 +98,6 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
-          restore-dotnet: 'true'
           go: 'true'
           bicep: 'true'
           functions: 'true'

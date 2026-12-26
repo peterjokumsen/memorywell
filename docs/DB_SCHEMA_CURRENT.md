@@ -36,7 +36,7 @@ records, and one memory. The memory snapshots its contributor and alias and
 includes the single-shot/multi-turn fields used by the current data shape.
 
 Memory writes from the API, BFF, and Functions all go through the shared
-`MemoryWell.Core` processing pipeline. A canonical memory document keeps both
+`memorywell_core` processing pipeline. A canonical memory document keeps both
 legacy (`body`, `aliasAtWriteTime`) and web (`text`, `authorAlias`) fields in
 sync, adds extracted metadata (`topic`, `milestone`, `date`),
 `aliasChangeRequested`/`requestedAlias`, a 1536-dimensional `embedding`
@@ -97,7 +97,7 @@ in-memory mirror while Cosmos remains canonical.
 
 Every application memory read/write uses `MemoryRepository` in shared Core:
 Cosmos is the canonical store; `PostgresMemoryMirror` mirrors every upsert with
-a deterministic UUID v5 (`Uuid5.Create(memory.Id)`) and metadata containing
+a deterministic UUID v5 (`memorywell_core.persistence.uuid5.uuid5`) and metadata containing
 `memory_id`, `chronicle_id`, `contributor_id`, `household_id`, aliases, text/
 body, topic, milestone and date. When `ENABLE_POSTGRES=true`, API, BFF and
 Functions configure the mirror through the Key Vault
@@ -105,11 +105,11 @@ Functions configure the mirror through the Key Vault
 extension/table and mirrors one fixture row, and `verify-seed` checks the
 Postgres schema and mirrored row. With the default `ENABLE_POSTGRES=false`, the
 secret/settings are not provisioned and the mirror fallback is in-memory; the
-seed commands require `ENABLE_POSTGRES=true` and a provisioned server. `Agents/Rag.cs` still contains a
-pgvector connection overload for parity, while Cosmos-scoped retrieval is being
-evaluated (`CosmosVectorQuery`/`CosmosMemoryStore.SearchAsync` filters
-chronicle partition, household, contributor, `isDeleted` and embedding before
-`VectorDistance` ranking).
+seed commands require `ENABLE_POSTGRES=true` and a provisioned server. `memorywell_core/agents/rag.py` and
+`memorywell_core/persistence/postgres.py` preserve the pgvector retrieval
+contract for parity, while Cosmos-scoped retrieval filters chronicle partition,
+household, contributor, `isDeleted` and embedding before `VectorDistance`
+ranking.
 
 Reconcile divergent rows by comparing deterministic memory IDs and the metadata
 fields above via `verify-seed` or an export query; do not delete rows without a

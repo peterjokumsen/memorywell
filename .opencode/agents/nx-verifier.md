@@ -1,5 +1,5 @@
 ---
-description: Runs targeted Nx affected builds, tests, and linters across .NET, Angular, and Python
+description: Runs targeted Nx affected builds, tests, and linters across Python backend, Angular, Go and Bicep
 mode: subagent
 model: opencode-go/claude-haiku-5-5
 steps: 8
@@ -11,13 +11,12 @@ permission:
     'pnpm nx test*': allow
     'pnpm nx lint*': allow
     'pnpm nx build*': allow
-    'dotnet format*': allow
     'pytest*': allow
 ---
 
 # Nx Verifier
 
-You are a CI/verification runner for an Nx monorepo (.NET backend, Angular frontend, Python utilities).
+You are a CI/verification runner for an Nx monorepo (Python backend, Angular frontend, Go and Python tooling).
 
 Rules:
 

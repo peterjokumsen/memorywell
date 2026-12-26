@@ -13,18 +13,6 @@ inputs:
     description: Restore pnpm store and run frozen pnpm install
     required: false
     default: 'false'
-  dotnet:
-    description: Ensure the pinned .NET SDK band is available
-    required: false
-    default: 'false'
-  restore-dotnet:
-    description: Restore NuGet packages and the .NET solution
-    required: false
-    default: 'false'
-  restore-dotnet-tools:
-    description: Restore pinned repository-local .NET tools from .config/dotnet-tools.json
-    required: false
-    default: 'false'
   go:
     description: Ensure a compatible pinned Go toolchain is available
     required: false
@@ -86,7 +74,6 @@ runs:
         }
         node="$(read_version .github/toolchains/node-version)"
         pnpm="$(read_version .github/toolchains/pnpm-version)"
-        dotnet="$(read_version .github/toolchains/dotnet-version)"
         go="$(read_version .github/toolchains/go-version)"
         python="$(read_version .github/toolchains/python-version)"
         uv="$(read_version .github/toolchains/uv-version)"
@@ -96,7 +83,6 @@ runs:
         {
           echo "node=${node}"
           echo "pnpm=${pnpm}"
-          echo "dotnet=${dotnet}"
           echo "go=${go}"
           echo "python=${python}"
           echo "uv=${uv}"
@@ -110,7 +96,6 @@ runs:
       shell: bash
       env:
         REQUEST_NODE: ${{ inputs.node }}
-        REQUEST_DOTNET: ${{ inputs.dotnet }}
         REQUEST_GO: ${{ inputs.go }}
         REQUEST_PYTHON: ${{ inputs.python }}
         REQUEST_BICEP: ${{ inputs.bicep }}
@@ -118,7 +103,6 @@ runs:
         REQUEST_JAVA: ${{ inputs.java }}
         EXPECTED_NODE: ${{ steps.versions.outputs.node }}
         EXPECTED_PNPM: ${{ steps.versions.outputs.pnpm }}
-        EXPECTED_DOTNET: ${{ steps.versions.outputs.dotnet }}
         EXPECTED_GO: ${{ steps.versions.outputs.go }}
         EXPECTED_PYTHON: ${{ steps.versions.outputs.python }}
         EXPECTED_BICEP: ${{ steps.versions.outputs.bicep }}
@@ -150,16 +134,6 @@ runs:
           if [[ "$raw" == "$EXPECTED_PNPM" ]]; then
             pnpm_compatible=true
             pnpm_version="$raw"
-          fi
-        fi
-        dotnet_compatible=false
-        dotnet_version=""
-        if [[ "$REQUEST_DOTNET" == "true" ]] && command -v dotnet >/dev/null 2>&1; then
-          raw="$(dotnet --version 2>/dev/null || true)"
-          dotnet_prefix="${EXPECTED_DOTNET%.x}."
-          if [[ "$raw" == "$dotnet_prefix"* ]]; then
-            dotnet_compatible=true
-            dotnet_version="$raw"
           fi
         fi
         go_compatible=false
@@ -241,8 +215,6 @@ runs:
           echo "node_version=${node_version}"
           echo "pnpm_compatible=${pnpm_compatible}"
           echo "pnpm_version=${pnpm_version}"
-          echo "dotnet_compatible=${dotnet_compatible}"
-          echo "dotnet_version=${dotnet_version}"
           echo "go_compatible=${go_compatible}"
           echo "go_version=${go_version}"
           echo "python_compatible=${python_compatible}"
@@ -318,26 +290,6 @@ runs:
         test "$earliest" = "$EXPECTED_GO"
         echo "go_version=${version_only}" >> "$GITHUB_OUTPUT"
         go version
-
-    - name: Set up .NET
-      if: inputs.dotnet == 'true' && steps.detect.outputs.dotnet_compatible != 'true'
-      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-      with:
-        dotnet-version: ${{ steps.versions.outputs.dotnet }}
-
-    - name: Verify .NET
-      id: dotnet
-      if: inputs.dotnet == 'true'
-      shell: bash
-      env:
-        EXPECTED_DOTNET: ${{ steps.versions.outputs.dotnet }}
-      run: |
-        set -euo pipefail
-        dotnet_version="$(dotnet --version)"
-        dotnet_prefix="${EXPECTED_DOTNET%.x}."
-        [[ "$dotnet_version" == "$dotnet_prefix"* ]]
-        echo "dotnet_version=${dotnet_version}" >> "$GITHUB_OUTPUT"
-        printf 'dotnet %s (%s)\n' "$dotnet_version" "$(command -v dotnet)"
 
     - name: Set up Python
       if: inputs.python == 'true' && steps.detect.outputs.python_compatible != 'true'
@@ -422,15 +374,6 @@ runs:
         key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go_version }}-${{ hashFiles('tools/memwell-cli/go.sum') }}
         restore-keys: |
           go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go_version }}-
-
-    - name: Restore NuGet package cache
-      if: inputs.restore-dotnet == 'true' || inputs.restore-dotnet-tools == 'true'
-      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-      with:
-        path: ~/.nuget/packages
-        key: nuget-${{ runner.os }}-${{ runner.arch }}-dotnet-${{ steps.dotnet.outputs.dotnet_version }}-${{ hashFiles('global.json', 'Directory.Build.props', 'MemoryWell.slnx', '**/*.csproj', '**/packages.lock.json', '.config/dotnet-tools.json') }}
-        restore-keys: |
-          nuget-${{ runner.os }}-${{ runner.arch }}-dotnet-${{ steps.dotnet.outputs.dotnet_version }}-
 
     - name: Restore pip download cache
       if: inputs.install-coverage == 'true' || inputs.install-pre-commit == 'true' || inputs.install-python-lint == 'true'
@@ -584,16 +527,6 @@ runs:
       shell: bash
       working-directory: tools/memwell-cli
       run: go mod download
-
-    - name: Restore .NET solution
-      if: inputs.restore-dotnet == 'true'
-      shell: bash
-      run: dotnet restore MemoryWell.slnx
-
-    - name: Restore local .NET tools
-      if: inputs.restore-dotnet-tools == 'true'
-      shell: bash
-      run: dotnet tool restore
 
     - name: Ensure verified Bicep CLI
       if: inputs.bicep == 'true'

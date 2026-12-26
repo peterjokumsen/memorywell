@@ -17,7 +17,7 @@ class ReleaseTests(unittest.TestCase):
             calls.append(list(args))
             if args[:4] == ["pnpm", "exec", "nx", "show"]:
                 return json.dumps(
-                    ["proj-a", "backends-bff-tests", "proj-b", "proj-c", "infra"]
+                    ["proj-a", "proj-b", "proj-c", "infra"]
                 )
             if args[:3] == ["git", "tag", "--list"]:
                 return "proj-b@1.0.0\n" if "proj-b" in args[-1] else ""
@@ -44,7 +44,7 @@ class ReleaseTests(unittest.TestCase):
         def runner(args: list[str]) -> str:
             calls.append(list(args))
             if args[:4] == ["pnpm", "exec", "nx", "show"]:
-                return json.dumps(["backends-bff", "backends-bff-tests", "backends-core"])
+                return json.dumps(["backends-bff", "backends-core"])
             if args[:3] == ["git", "tag", "--list"]:
                 return "MemoryWell.WebBff@0.1.2\n" if args[-1].startswith("MemoryWell.WebBff@") else ""
             return ""

@@ -97,7 +97,6 @@ jobs:
       issues: write
       pull-requests: write
     env:
-      NX_DOTNET_DISABLE: 'true'
       # github-pages environment cannot load nx-cloud-main; default remains
       # no-cloud and the Nx cache is restored read-only from trusted main runs.
       NX_NO_CLOUD: 'true'

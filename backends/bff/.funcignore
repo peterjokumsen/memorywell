@@ -1,7 +1,9 @@
-bin/
-obj/
 tests/
 local.settings.json
 .funcignore
-.git/
-.vscode/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/

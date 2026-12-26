@@ -416,9 +416,6 @@ class WorkflowContractTests(unittest.TestCase):
             "Check bicep formatting",
             "BICEP_BUILD_OUTCOME",
             "BICEP_FORMAT_OUTCOME",
-            "id: format-dotnet",
-            "FORMAT_DOTNET_OUTCOME",
-            "dotnet format MemoryWell.slnx",
         ]:
             self.assertNotIn(removed, ci_text)
         self.assertIn("./tools/shims/ci nx-stop-workers", ci_text)
@@ -478,7 +475,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("ci nx-stop-workers", cleanup_block)
         self.assertGreater(ci_text.count("if: ${{ !cancelled() }}"), 20)
         for name in [
-            "Summarize .NET coverage",
+            "Summarize Python backend coverage",
             "Upload coverage artifacts",
             "Collect structured validation report",
             "Summarize Nx task timings and cache outcomes",
@@ -546,10 +543,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("Summarize BFF E2E results", ci_text)
         self.assertNotIn(">> \"$GITHUB_STEP_SUMMARY\" || true", ci_text)
         self.assertIn("LOG_FORMAT=local ./tools/shims/check logging", ci_text)
-        self.assertIn("--json \"$CI_REPORT_DIR/coverage-dotnet.json\"", ci_text)
+        self.assertIn("--json \"$CI_REPORT_DIR/coverage-python-backend.json\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-web.json\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-ci-cli.json\"", ci_text)
-        self.assertIn("> \"$CI_REPORT_DIR/coverage-dotnet.md\"", ci_text)
+        self.assertIn("> \"$CI_REPORT_DIR/coverage-python-backend.md\"", ci_text)
         self.assertIn("> \"$CI_REPORT_DIR/coverage-web.md\"", ci_text)
         self.assertIn("> \"$CI_REPORT_DIR/coverage-ci-cli.md\"", ci_text)
         upload_validate = ci_text.split("- name: Upload structured validation report", 1)[1].split(
@@ -557,7 +554,7 @@ class WorkflowContractTests(unittest.TestCase):
         )[0]
         for path in (
             "ci-reports/validate.json",
-            "ci-reports/coverage-dotnet.md",
+            "ci-reports/coverage-python-backend.md",
             "ci-reports/coverage-web.md",
             "ci-reports/coverage-ci-cli.md",
         ):
@@ -627,7 +624,7 @@ class WorkflowContractTests(unittest.TestCase):
             ci_text.index("Upload aggregated workflow report"),
         )
         self.assertIn("--report-dir \"$CI_REPORT_DIR\"", ci_text)
-        self.assertIn("--json \"$CI_REPORT_DIR/coverage-dotnet.json\"", ci_text)
+        self.assertIn("--json \"$CI_REPORT_DIR/coverage-python-backend.json\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-web.json\"", ci_text)
         self.assertIn("--json \"$CI_REPORT_DIR/coverage-ci-cli.json\"", ci_text)
         self.assertIn("--report .sonarqube/sonar-verify.json", ci_text)
@@ -694,7 +691,7 @@ class WorkflowContractTests(unittest.TestCase):
             ".github/toolchains/python-version",
             ".github/toolchains/go-version",
             ".github/toolchains/bicep-version",
-            ".github/toolchains/dotnet-version",
+            ".github/toolchains/uv-version",
             ".github/toolchains/coverage-version",
             ".github/toolchains/ruff-version",
             ".github/toolchains/complexipy-version",
@@ -958,7 +955,6 @@ class WorkflowContractTests(unittest.TestCase):
         for pinned in [
             "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
             "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
-            "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73",
             "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
             "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
             "actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a",
@@ -966,10 +962,6 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn(pinned, action_text)
         for expected in [
             "pnpm install --frozen-lockfile",
-            "dotnet restore MemoryWell.slnx",
-            "restore-dotnet-tools:",
-            "dotnet tool restore",
-            ".config/dotnet-tools.json",
             "go mod download",
             "sha256sum",
             "install --only-shell chromium",
@@ -981,10 +973,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("GITHUB_STEP_SUMMARY", action_text)
         for unsafe_pipeline in ["| grep -Fq", "| grep -Eq", "| grep -q"]:
             self.assertNotIn(unsafe_pipeline, action_text)
-        self.assertIn("dotnet_version=\"$(dotnet --version)\"", action_text)
         self.assertNotIn('"$venv/bin" >> "$GITHUB_PATH"', action_text)
         self.assertIn('ln -sf "$venv/bin/pre-commit" "$HOME/.local/bin/pre-commit"', action_text)
-        for flag in ["node", "dotnet", "go", "python", "java", "bicep", "functions"]:
+        for flag in ["node", "go", "python", "java", "bicep", "functions"]:
             self.assertIn(
                 f"steps.detect.outputs.{flag}_compatible != 'true'", action_text
             )
@@ -1001,7 +992,6 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("coverage-site-${{ runner.os }}", action_text)
         self.assertIn("path: ${{ steps.python.outputs.user_site }}", action_text)
         self.assertIn('node_version="${node_version#v}"', action_text)
-        self.assertIn('dotnet_prefix="${EXPECTED_DOTNET%.x}."', action_text)
         self.assertIn("sort -V", action_text)
         self.assertNotIn("| sort -V | head", action_text)
 
@@ -1012,20 +1002,16 @@ class WorkflowContractTests(unittest.TestCase):
         ci_text = CI.read_text(encoding="utf-8")
         bff_block = ci_text.split("\n  bff-e2e:\n", 1)[1].split("\n  sonar:\n", 1)[0]
         self.assertIn("functions: 'true'", bff_block)
-        self.assertIn(
-            "func start --port 7071 --dotnet-isolated",
-            (ROOT / "backends" / "bff" / "playwright.config.mts").read_text(encoding="utf-8"),
-        )
-        self.assertNotIn("dotnet sonarscanner --version", ci_text)
-        self.assertIn("Installed dotnet-sonarscanner", CI.read_text(encoding="utf-8"))
+        playwright_config = (
+            ROOT / "backends" / "bff" / "playwright.config.mts"
+        ).read_text(encoding="utf-8")
+        self.assertIn("uv run --project .. --frozen --all-packages --group dev --no-build func start --port 7071", playwright_config)
+        self.assertIn("FUNCTIONS_WORKER_RUNTIME: 'python'", playwright_config)
+        self.assertIn("sonar-scanner --version", ci_text)
         self.assertNotIn("azure-cli", action_text)
         self.assertNotIn("setup-workspace", action_text)
 
         toolchain = ROOT / ".github" / "toolchains"
-        global_json = (ROOT / "global.json").read_text(encoding="utf-8")
-        self.assertIn('"version": "10.0.100"', global_json)
-        self.assertIn('"rollForward": "latestFeature"', global_json)
-        self.assertIn("dotnet_version=\"$(dotnet --version)\"", action_text)
         expected_versions = {
             "node-version": "24",
             "go-version": "1.27.4",
@@ -1033,16 +1019,17 @@ class WorkflowContractTests(unittest.TestCase):
             "bicep-version": "0.48.1",
             "functions-version": "4.16.1",
             "java-version": "21",
-            "sonarscanner-version": "12.2.0",
+            "sonarscanner-version": "8.5.0.16571",
             "ruff-version": "0.12.3",
             "complexipy-version": "9.0.0",
         }
         for filename, version in expected_versions.items():
             self.assertEqual((toolchain / filename).read_text().strip(), version, filename)
-        self.assertRegex(
-            (toolchain / "bicep-linux-x64.sha256").read_text().strip(),
-            r"^[0-9a-f]{64}$",
-        )
+        for digest_file in ("bicep-linux-x64.sha256", "sonarscanner-sha256"):
+            self.assertRegex(
+                (toolchain / digest_file).read_text().strip(),
+                r"^[0-9a-f]{64}$",
+            )
         package = (ROOT / "package.json").read_text(encoding="utf-8")
         pnpm_version = (toolchain / "pnpm-version").read_text().strip()
         self.assertIn(f"pnpm@{pnpm_version}+", package)
@@ -1056,32 +1043,29 @@ class WorkflowContractTests(unittest.TestCase):
         for expected in [
             "node: 'true'",
             "install-node-deps: 'true'",
-            "dotnet: 'true'",
             "go: 'true'",
             "python: 'true'",
+            "python-backend: ${{ needs.preflight.outputs.needs_python_backend != 'false' }}",
             "install-pre-commit: 'true'",
             "bicep: ${{ needs.preflight.outputs.has_bicep_tasks != 'false' }}",
-            "restore-dotnet: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
-            "restore-dotnet-tools: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}",
             "install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}",
             "install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' || needs.preflight.outputs.needs_python_coverage != 'false' }}",
         ]:
             self.assertIn(expected, validate)
         for expected in ["node: 'true'", "install-node-deps: 'true'", "go: 'true'", "playwright: 'true'"]:
             self.assertIn(expected, web)
-        self.assertNotIn("dotnet:", web)
         self.assertNotIn("bicep:", web)
         for expected in [
             "node: 'true'",
             "install-node-deps: 'true'",
-            "dotnet: 'true'",
-            "restore-dotnet: 'true'",
             "go: 'true'",
+            "python: 'true'",
+            "python-backend: 'true'",
             "functions: 'true'",
         ]:
             self.assertIn(expected, bff)
         self.assertNotIn("playwright:", bff)
-        for expected in ["dotnet: 'true'", "restore-dotnet: 'true'", "go: 'true'", "python: 'true'", "java: 'true'"]:
+        for expected in ["go: 'true'", "python: 'true'", "java: 'true'"]:
             self.assertIn(expected, sonar)
         self.assertNotIn("download-go-modules", sonar)
         self.assertNotIn("node:", sonar)
@@ -1094,7 +1078,7 @@ class WorkflowContractTests(unittest.TestCase):
         for expected in [
             "pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node_version }}-${{ steps.node.outputs.pnpm_version }}",
             "go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go_version }}-",
-            "nuget-${{ runner.os }}-${{ runner.arch }}-dotnet-${{ steps.dotnet.outputs.dotnet_version }}",
+            "uv-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.uv }}-",
             "pip-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
             "pre-commit-env-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
             "pre-commit-venv-${{ runner.os }}-${{ runner.arch }}-python-${{ steps.python.outputs.python_version }}",
@@ -1122,13 +1106,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("./tools/shims/ci plan ", ci_text)
         self.assertIn("name: Run affected dependency contracts", ci_text)
         self.assertIn("name: Plan actual candidate Nx tasks and E2E applicability", ci_text)
-        self.assertIn("has_dotnet_tasks != 'false'", ci_text)
+        self.assertIn("needs_python_backend != 'false'", ci_text)
         self.assertIn("needs_python_coverage != 'false'", ci_text)
         self.assertIn("needs_python_lint != 'false'", ci_text)
         self.assertNotIn("Record explicit unaffected web E2E no-op", ci_text)
         self.assertNotIn("Record explicit unaffected BFF E2E no-op", ci_text)
         self.assertNotIn("E2E_NOT_APPLICABLE_REASON:", ci_text)
-        self.assertIn("NX_DOTNET_DISABLE: 'true'", ci_text)
         self.assertIn(
             "scope-mode: ${{ needs.preflight.outputs.incremental_mode }}", ci_text
         )
@@ -1157,7 +1140,7 @@ class WorkflowContractTests(unittest.TestCase):
         teardown = (WORKFLOWS / "teardown.yml").read_text(encoding="utf-8")
         setup_ref = "uses: ./.github/actions/setup-native-toolchain"
         self.assertEqual(release.count(setup_ref), 3)
-        for expected in ["node: 'true'", "install-node-deps: 'true'", "dotnet: 'true'", "go: 'true'", "python: 'true'"]:
+        for expected in ["node: 'true'", "install-node-deps: 'true'", "go: 'true'", "python: 'true'"]:
             self.assertIn(expected, release)
         cleanup = release.split("\n  cleanup:\n", 1)[1].split("\n  publish:\n", 1)[0]
         self.assertNotIn(setup_ref, cleanup)
@@ -1165,19 +1148,20 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(nightly.count(setup_ref), 5)
         self.assertEqual(sonar_workflow.count(setup_ref), 2)
         self.assertIn("playwright: 'true'", nightly)
-        self.assertIn("dotnet: 'true'", sonar_workflow)
-        self.assertIn("restore-dotnet: 'true'", sonar_workflow)
         self.assertIn("download-go-modules: 'true'", sonar_workflow)
         self.assertIn("install-coverage: 'true'", sonar_workflow)
         self.assertIn("install-python-lint: 'true'", sonar_workflow)
+        self.assertIn("python-backend: 'true'", sonar_workflow)
         self.assertIn("java: 'true'", sonar_workflow)
-        self.assertIn("NX_DOTNET_DISABLE: 'true'", nightly)
         self.assertIn("functions: 'true'", nightly)
+        self.assertIn("python-backend: 'true'", nightly)
         self.assertEqual(pr_report.count(setup_ref), 1)
-        self.assertIn("NX_DOTNET_DISABLE: 'true'", pr_report)
         self.assertEqual(teardown.count(setup_ref), 1)
         self.assertIn("go: 'true'", teardown)
         self.assertIn("name: Verify preinstalled Azure CLI", teardown)
+
+
+    def test_removed_image_workflows_and_function_toolchain_wiring(self):
         all_workflows = "\n".join(
             path.read_text(encoding="utf-8") for path in WORKFLOWS.glob("*.yml")
         )
@@ -1230,8 +1214,9 @@ class WorkflowContractTests(unittest.TestCase):
             "incremental_validation_has_tasks",
             "incremental_validation_task_count",
             "incremental_validation_targets",
-            "incremental_has_dotnet_tasks",
+            "incremental_has_python_tasks",
             "incremental_has_bicep_tasks",
+            "incremental_needs_python_backend",
             "incremental_needs_python_coverage",
             "incremental_needs_python_lint",
             "cumulative_base",
@@ -1248,12 +1233,14 @@ class WorkflowContractTests(unittest.TestCase):
             "cumulative_validation_has_tasks",
             "cumulative_validation_task_count",
             "cumulative_validation_targets",
-            "cumulative_has_dotnet_tasks",
+            "cumulative_has_python_tasks",
             "cumulative_has_bicep_tasks",
+            "cumulative_needs_python_backend",
             "cumulative_needs_python_coverage",
             "cumulative_needs_python_lint",
-            "has_dotnet_tasks",
+            "has_python_tasks",
             "has_bicep_tasks",
+            "needs_python_backend",
             "needs_python_coverage",
             "needs_python_lint",
             "has_web_e2e",
@@ -1307,10 +1294,9 @@ class WorkflowContractTests(unittest.TestCase):
         setup_block = preflight.split("- name: Set up native preflight toolchain", 1)[1].split(
             "- name: Run affected dependency contracts", 1
         )[0]
-        for expected in ["node: 'true'", "install-node-deps: 'true'", "dotnet: 'true'", "go: 'true'", "python: 'true'"]:
+        for expected in ["node: 'true'", "install-node-deps: 'true'", "go: 'true'", "python: 'true'"]:
             self.assertIn(expected, setup_block)
         for forbidden in [
-            "restore-dotnet: 'true'",
             "bicep:",
             "functions:",
             "playwright:",
@@ -1415,7 +1401,7 @@ class WorkflowContractTests(unittest.TestCase):
             validate,
         )
         verify = validate.split("id: verify-coverage", 1)[1].split(
-            "- name: Summarize .NET coverage", 1
+            "- name: Summarize Python backend coverage", 1
         )[0]
         self.assertIn("CUMULATIVE_MODE", verify)
         self.assertIn("CUMULATIVE_BASE", verify)
@@ -1465,8 +1451,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("playwright: 'true'", web.split("Restore Nx local cache", 1)[0])
         self.assertNotIn("Set up Playwright Chromium runtime for applicable E2E", web)
         self.assertEqual(bff.count("uses: ./.github/actions/setup-native-toolchain"), 1)
-        self.assertIn("restore-dotnet: 'true'", bff.split("Restore Nx local cache", 1)[0])
-        self.assertNotIn("Restore .NET solution for applicable BFF E2E", bff)
+        bff_setup = bff.split("Restore Nx local cache", 1)[0]
+        self.assertIn("python: 'true'", bff_setup)
+        self.assertIn("python-backend: 'true'", bff_setup)
         validate = ci_text.split("\n  validate:\n", 1)[1].split(
             "\n  web-e2e:\n", 1
         )[0]
@@ -1481,7 +1468,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('--base "$CUMULATIVE_BASE"', validate)
         self.assertIn("TEST_ONLY_OUTCOME: ${{ steps.test-only-validation.outcome }}", validate)
 
-    def test_pr_sonar_retains_full_scanner_without_speculative_planning(self):
+    def test_pr_sonar_uses_pinned_generic_scanner_cli(self):
         ci_text = CI.read_text(encoding="utf-8")
         preflight = ci_text.split("\n  preflight:\n", 1)[1].split(
             "\n  validate:\n", 1
@@ -1505,36 +1492,46 @@ class WorkflowContractTests(unittest.TestCase):
         ]:
             self.assertNotIn(removed, preflight)
             self.assertNotIn(removed, ci_text)
-        self.assertIn("SONAR_SCANNER_MODE: full-dotnet-scanner-build", sonar)
+        self.assertIn("SONAR_SCANNER_TOOL: sonarscanner-cli", sonar)
+        self.assertIn("SONAR_SCANNER_MODE: full-sonarscanner-cli", sonar)
         self.assertIn("SONAR_SCANNER_CLASSIFICATION: full-scope", sonar)
-        self.assertIn("SONAR_SCANNER_REASON: pr-full-dotnet-scanner-retained", sonar)
         self.assertIn(
-            "SONAR_SCANNER_FALLBACK_REASON: scanner-cli-equivalence-unproven", sonar
+            "SONAR_SCANNER_REASON: pinned-sonarscanner-cli-full-scope", sonar
         )
-        self.assertIn("SONAR_SCANNER_BUILD_REQUIRED: 'true'", sonar)
-        self.assertIn("SONAR_SCANNER_BUILD_FREE_ELIGIBLE: 'false'", sonar)
+        self.assertIn(
+            "SONAR_SCANNER_METADATA_PATH: .sonarqube/report-task.txt", sonar
+        )
+        self.assertIn(
+            "SONAR_SCANNER_VERSION: ${{ steps.sonar-install.outputs.version }}", sonar
+        )
+        self.assertIn(
+            "SONAR_SCANNER_INSTALL_OUTCOME: ${{ steps.sonar-install.outcome }}", sonar
+        )
+        self.assertIn("SONAR_SCAN_OUTCOME: ${{ steps.sonar-scan.outcome }}", sonar)
+        self.assertIn("SONAR_VERIFY_OUTCOME: ${{ steps.sonar-verify.outcome }}", sonar)
+        self.assertNotIn("SONAR_SCANNER_FALLBACK_REASON", sonar)
+        self.assertNotIn("SONAR_SCANNER_BUILD_REQUIRED", sonar)
+        self.assertNotIn("SONAR_SCANNER_BUILD_FREE_ELIGIBLE", sonar)
         self.assertNotIn("needs.preflight.outputs.sonar_", sonar)
-        build_block = sonar.split("- name: Build .NET solution", 1)[1].split(
-            "\n      - name:", 1
-        )[0]
-        self.assertIn("id: sonar-build", build_block)
-        self.assertIn("dotnet build MemoryWell.slnx --no-restore", build_block)
-        self.assertNotIn("if:", build_block)
-        self.assertIn("dotnet sonarscanner begin", sonar)
-        self.assertIn("dotnet sonarscanner end", sonar)
-        self.assertIn("Installed dotnet-sonarscanner", sonar)
-        self.assertIn("ci_verify-sonar-gate", sonar)
+        self.assertIn("id: sonar-scan", sonar)
+        self.assertIn('sonar-scanner "${SCAN_ARGS[@]}"', sonar)
+        self.assertIn('test -s "$METADATA_FILE"', sonar)
+        self.assertIn('"-Dsonar.scanner.metadataFilePath=${METADATA_FILE}"', sonar)
+        self.assertIn('"-Dsonar.qualitygate.wait=true"', sonar)
+        self.assertIn('"-Dsonar.qualitygate.timeout=300"', sonar)
+        self.assertIn('"-Dsonar.pullrequest.base=${SONAR_PR_BASE}"', sonar)
+        self.assertIn('"-Dsonar.scm.revision=${HEAD_SHA}"', sonar)
+        self.assertIn("./tools/shims/ci_verify-sonar-gate", sonar)
+        self.assertIn("--metadata .sonarqube/report-task.txt", sonar)
+        self.assertIn("actions/setup-java", (
+            ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
+        ).read_text(encoding="utf-8"))
+        self.assertIn("java: 'true'", sonar)
         self.assertIn(
             "if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.validate.result == 'success' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}",
             sonar,
         )
-        for forbidden in [
-            "sonar-scanner",
-            "SONAR_SCANNER_CLI",
-            "sonarscanner-cli",
-            "--skip-nx-cache",
-            "nx build MemoryWell",
-        ]:
+        for forbidden in ["--skip-nx-cache", "nx build MemoryWell"]:
             self.assertNotIn(forbidden, sonar)
         for retained in ["sonarcloud.io", "sonar.qualitygate.wait=true", "sonar.qualitygate.timeout=300"]:
             self.assertIn(retained, sonar)
@@ -1554,9 +1551,7 @@ class WorkflowContractTests(unittest.TestCase):
         for env_name in [
             "SONAR_PREPARE_MS",
             "SONAR_SCANNER_INSTALL_MS",
-            "SONAR_BEGIN_MS",
-            "SONAR_BUILD_MS",
-            "SONAR_END_MS",
+            "SONAR_SCAN_MS",
             "SONAR_VERIFY_MS",
             "SONAR_TOTAL_MS",
         ]:
@@ -1574,11 +1569,11 @@ class WorkflowContractTests(unittest.TestCase):
             collect_block,
         )
         for required_command in [
-            "dotnet sonarscanner begin",
-            "dotnet build MemoryWell.slnx --no-restore",
-            "dotnet sonarscanner end",
+            'sonar-scanner "${SCAN_ARGS[@]}"',
+            "sonar-scanner --version",
             "./tools/shims/ci_verify-sonar-gate",
             "sonar.qualitygate.wait=true",
+            'test -s "$METADATA_FILE"',
         ]:
             self.assertIn(required_command, sonar)
         for forbidden in [
@@ -1598,18 +1593,18 @@ class WorkflowContractTests(unittest.TestCase):
             "\n  required:\n", 1
         )[0]
         for expected in [
-            "node_bin=\"$(command -v node || true)\"",
-            "node_version=\"$(\"${node_bin:-false}\" --version 2>/dev/null || true)\"",
+            'node_bin="$(command -v node || true)"',
+            'node_version="$("${node_bin:-false}" --version 2>/dev/null || true)"',
             "node_major == 24 || (node_major == 22 && node_minor >= 12)",
-            "/d:sonar.nodejs.executable=\"$node_bin\"",
+            '"-Dsonar.nodejs.executable=${node_bin}"',
             "Using preinstalled Node.js",
         ]:
             self.assertIn(expected, sonar)
         self.assertNotIn("download-go-modules", sonar)
         self.assertIn("go: 'true'", sonar)
+        self.assertIn("java: 'true'", sonar)
         self.assertIn("sonar.qualitygate.wait=true", sonar)
-        self.assertIn("dotnet build MemoryWell.slnx --no-restore", sonar)
-        self.assertIn("dotnet sonarscanner end", sonar)
+        self.assertIn('sonar-scanner "${SCAN_ARGS[@]}"', sonar)
         self.assertIn("./tools/shims/ci_verify-sonar-gate", sonar)
 
     def test_nightly_full_e2e_rename_and_baseline_migration(self):
@@ -1629,7 +1624,7 @@ class WorkflowContractTests(unittest.TestCase):
             "\n  screenshot-report:\n", 1
         )[0]
         self.assertIn("needs: gate", bff.split("steps:", 1)[0])
-        self.assertIn("pnpm exec nx run-many -t e2e --projects=tag:platform:dotnet", bff)
+        self.assertIn("pnpm exec nx run-many -t e2e --projects=tag:platform:python", bff)
         for artifact in ["playwright-report-bff", "playwright-test-output-bff"]:
             self.assertIn(f"name: {artifact}", bff)
         self.assertIn("name: BFF E2E tests", bff)
@@ -1688,7 +1683,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("if: ${{ github.event_name == 'push' }}", setup_block)
         self.assertIn("node: 'true'", setup_block)
         self.assertIn("install-node-deps: 'true'", setup_block)
-        for forbidden_input in ["dotnet: 'true'", "go: 'true'", "python: 'true'", "functions: 'true'", "playwright: 'true'"]:
+        for forbidden_input in ["go: 'true'", "python: 'true'", "functions: 'true'", "playwright: 'true'"]:
             self.assertNotIn(forbidden_input, setup_block)
         self.assertIn("./tools/shims/ci nightly-gate", gate)
         self.assertIn('--event-name "$EVENT_NAME"', gate)
@@ -1887,35 +1882,45 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('--expected-run-attempt "$GITHUB_RUN_ATTEMPT"', scan)
         self.assertIn("ref: ${{ github.sha }}", sonar)
         self.assertNotIn("github.event.pull_request.head.sha", sonar)
+
+
+    def test_standalone_main_sonar_scanner_cli_steps(self):
+        sonar = (WORKFLOWS / "sonar.yml").read_text(encoding="utf-8")
+        coverage = sonar.split("\n  coverage:\n", 1)[1].split("\n  sonar:\n", 1)[0]
+        scan = sonar.split("\n  sonar:\n", 1)[1]
         for source_step in [
             "Record Sonar preparation start",
             "Cache SonarQube packages",
-            "Install pinned SonarScanner for .NET",
+            "Cache pinned SonarScanner CLI",
+            "Install pinned SonarScanner CLI",
             "Authenticate to SonarCloud (secretless)",
-            "Begin SonarCloud analysis",
-            "Build .NET solution",
-            "End SonarCloud analysis",
+            "Run SonarCloud analysis",
             "Verify SonarCloud quality gate",
             "Collect structured SonarCloud report",
         ]:
             self.assertIn(f"- name: {source_step}", scan)
         for required_command in [
-            "dotnet sonarscanner begin",
-            "dotnet build MemoryWell.slnx --no-restore",
-            "dotnet sonarscanner end",
+            'sonar-scanner "${SCAN_ARGS[@]}"',
+            "sha256sum",
+            "actions/setup-java",
             "./tools/shims/ci_verify-sonar-gate",
             "sonar.qualitygate.wait=true",
+            '"-Dsonar.scanner.metadataFilePath=${METADATA_FILE}"',
         ]:
-            self.assertIn(required_command, scan)
+            if required_command == "actions/setup-java":
+                action_text = (
+                    ROOT / ".github" / "actions" / "setup-native-toolchain" / "action.yml"
+                ).read_text(encoding="utf-8")
+                self.assertIn(required_command, action_text)
+            else:
+                self.assertIn(required_command, scan)
         for forbidden in [
             "RunAnalyzers=false",
             "SkipFrontendBuild=true",
             "continue-on-error: true",
             "--no-incremental",
-            "sonarscanner-cli",
-            "sonar-scanner",
         ]:
-            self.assertNotIn(forbidden, scan)
+            self.assertNotIn(forbidden, scan.lower())
         self.assertIn("GITHUB_STEP_SUMMARY", coverage)
         self.assertIn("GITHUB_STEP_SUMMARY", scan)
         self.assertNotIn("pull_request_target", sonar)
@@ -1923,7 +1928,7 @@ class WorkflowContractTests(unittest.TestCase):
         # Recheck the current main candidate immediately before scanning.
         self.assertLess(
             scan.index("Recheck current main candidate before scanning"),
-            scan.index("id: sonar-begin"),
+            scan.index("id: sonar-scan"),
         )
 
     def test_ci_sonar_job_is_pr_merge_group_only_without_preflight_planning(self):
@@ -2100,7 +2105,7 @@ class WorkflowContractTests(unittest.TestCase):
         )
         for expected in [
             "pnpm exec nx run-many -t e2e --projects=tag:platform:angular --parallel=1",
-            "pnpm exec nx run-many -t e2e --projects=tag:platform:dotnet --parallel=1",
+            "pnpm exec nx run-many -t e2e --projects=tag:platform:python --parallel=1",
         ]:
             self.assertIn(expected, nightly)
 

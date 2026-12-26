@@ -25,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import dashboard, diagnostics, evidence, sonar_plan
+from . import dashboard, diagnostics, evidence, sonar_scanner
 from .validation import ValidationError, sanitize_text
 
 SCHEMA_VERSION = 1
@@ -1426,7 +1426,11 @@ VALIDATE_CHECK_SPECS = (
     ("coverage-verification", "Mandatory coverage outputs", "VERIFY_COVERAGE_OUTCOME", None),
 )
 COVERAGE_SUMMARY_SPECS = (
-    ("coverage-summary-dotnet", ".NET coverage summary", "COVERAGE_DOTNET_OUTCOME"),
+    (
+        "coverage-summary-python-backend",
+        "Python backend coverage summary",
+        "COVERAGE_PYTHON_BACKEND_OUTCOME",
+    ),
     ("coverage-summary-web", "Web and agnostic coverage summary", "COVERAGE_WEB_OUTCOME"),
     ("coverage-summary-tools", "Tools coverage summary", "COVERAGE_TOOLS_OUTCOME"),
 )
@@ -1494,7 +1498,11 @@ def _go_coverage_group(report_dir: Path, env: dict[str, str]) -> dict[str, Any]:
 
 def _coverage_groups(report_dir: Path, env: dict[str, str]) -> list[dict[str, Any]]:
     groups = [
-        evidence.load_coverage_group(report_dir / "coverage-dotnet.json", "dotnet", ".NET"),
+        evidence.load_coverage_group(
+            report_dir / "coverage-python-backend.json",
+            "python-backend",
+            "Python backend",
+        ),
         evidence.load_coverage_group(
             report_dir / "coverage-web.json", "web-agnostic", "Web and agnostic libs"
         ),
@@ -2143,7 +2151,7 @@ def _visual_evidence(env: dict[str, str], *, applicable: bool = True) -> dict[st
 
 
 def _e2e_platform(producer: str) -> str:
-    return "angular" if producer == "web-e2e" else "dotnet"
+    return "angular" if producer == "web-e2e" else "python"
 
 
 def _e2e_junit_pattern(producer: str) -> str:
@@ -2428,18 +2436,15 @@ def build_e2e_report(producer: str, env: dict[str, str]) -> dict[str, Any]:
 
 SONAR_PHASE_SPECS = (
     ("prepare", "Preparation (toolchain setup, caches/restore, coverage download)", "SONAR_PREPARE_MS"),
-    ("scanner-install", "SonarScanner install", "SONAR_SCANNER_INSTALL_MS"),
-    ("begin", "Scanner begin", "SONAR_BEGIN_MS"),
-    ("build", "Instrumented .NET build", "SONAR_BUILD_MS"),
-    ("end", "Scanner end", "SONAR_END_MS"),
+    ("scanner-install", "SonarScanner CLI install", "SONAR_SCANNER_INSTALL_MS"),
+    ("scan", "SonarCloud analysis scan", "SONAR_SCAN_MS"),
     ("verify", "Exact gate verification", "SONAR_VERIFY_MS"),
 )
 SONAR_TOTAL_ENV = "SONAR_TOTAL_MS"
 SONAR_PHASE_IDS = {phase_id for phase_id, _, _ in SONAR_PHASE_SPECS}
 SONAR_CHECK_PHASES = {
-    "sonar-begin": "begin",
-    "sonar-build": "build",
-    "sonar-end": "end",
+    "sonar-install": "scanner-install",
+    "sonar-scan": "scan",
     "sonar-gate": "verify",
 }
 MAX_SONAR_TIMING_SECONDS = 86400.0
@@ -2545,9 +2550,12 @@ def _sonar_checks(
 ) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
     specs = [
-        ("sonar-begin", "SonarCloud scanner begin", "SONAR_BEGIN_OUTCOME"),
-        ("sonar-build", ".NET build for SonarCloud", "SONAR_BUILD_OUTCOME"),
-        ("sonar-end", "SonarCloud scanner end", "SONAR_END_OUTCOME"),
+        (
+            "sonar-install",
+            "Pinned SonarScanner CLI installation",
+            "SONAR_SCANNER_INSTALL_OUTCOME",
+        ),
+        ("sonar-scan", "SonarCloud analysis scan", "SONAR_SCAN_OUTCOME"),
         ("sonar-gate", "Exact SonarCloud quality gate verification", "SONAR_VERIFY_OUTCOME"),
     ]
     phase_durations = {
@@ -2682,7 +2690,7 @@ def build_sonar_report(env: dict[str, str]) -> dict[str, Any]:
     checks = _sonar_checks(env, phase_timings)
     sonar_evidence = _load_sonar_evidence(report_path)
     sonar_evidence["phaseTimings"] = phase_timings
-    sonar_evidence["scanner"] = sonar_plan.scanner_evidence(env)
+    sonar_evidence["scanner"] = sonar_scanner.scanner_evidence(env)
     _apply_sonar_gate_check(checks, sonar_evidence)
     sonar_url = _sonar_dashboard_url(sonar_evidence)
     return {
@@ -2861,8 +2869,9 @@ def _unavailable_validation_summary(reason: str) -> dict[str, Any]:
         "conservative": True,
         "hasTasks": True,
         "taskCount": 0,
-        "hasDotnetTasks": True,
+        "hasPythonTasks": True,
         "hasBicepTasks": True,
+        "needsPythonBackend": True,
         "needsPythonCoverage": True,
         "needsPythonLint": True,
         "targets": [],
@@ -2908,7 +2917,7 @@ def _unavailable_plan_evidence(reason: str) -> dict[str, Any]:
             "affectedProjectCount": 0,
             "affectedProjectsKnown": False,
             "targets": [],
-            "hasDotnetTasks": True,
+            "hasPythonTasks": True,
             "validation": _unavailable_validation_summary(reason),
         },
         "comparison": {
@@ -2976,8 +2985,9 @@ def _plan_validation_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "hasTasks": raw.get("hasTasks") is not False,
         "taskCount": max(0, _parse_int(raw.get("taskCount"), 0)),
         "targets": [_s(item, 100) for item in targets[:50] if isinstance(item, str)],
-        "hasDotnetTasks": raw.get("hasDotnetTasks") is True,
+        "hasPythonTasks": raw.get("hasPythonTasks") is True,
         "hasBicepTasks": raw.get("hasBicepTasks") is True,
+        "needsPythonBackend": raw.get("needsPythonBackend") is True,
         "needsPythonCoverage": raw.get("needsPythonCoverage") is True,
         "needsPythonLint": raw.get("needsPythonLint") is True,
     }
@@ -3036,9 +3046,9 @@ def _plan_scope_payload(raw: Any, *, include_e2e: bool) -> dict[str, Any] | None
             "bff": _plan_e2e_summary(e2e.get("bff")),
         }
     else:
-        has_dotnet = raw.get("hasDotnetTasks")
-        payload["hasDotnetTasks"] = (
-            has_dotnet if isinstance(has_dotnet, bool) else validation["hasDotnetTasks"]
+        has_python = raw.get("hasPythonTasks")
+        payload["hasPythonTasks"] = (
+            has_python if isinstance(has_python, bool) else validation["hasPythonTasks"]
         )
     return payload
 
@@ -3155,7 +3165,7 @@ def _legacy_plan_evidence(payload: dict[str, Any]) -> dict[str, Any] | None:
             "affectedProjectsKnown": known,
             "targets": validation["targets"],
             "validation": validation,
-            "hasDotnetTasks": validation["hasDotnetTasks"],
+            "hasPythonTasks": validation["hasPythonTasks"],
         },
         "comparison": {
             "available": known,
@@ -3337,7 +3347,7 @@ REQUIRED_DEPENDENCIES = (
 )
 E2E_APPLICABILITY_ENV = {
     "web-e2e": ("WEB_E2E", "Angular"),
-    "bff-e2e": ("BFF_E2E", ".NET"),
+    "bff-e2e": ("BFF_E2E", "Python"),
 }
 
 
@@ -4124,30 +4134,26 @@ def _validate_visual(visual: Any, errors: list[str]) -> None:
 
 
 def _validate_scanner_fields(scanner: dict[str, Any], errors: list[str]) -> None:
-    if scanner.get("mode") not in sonar_plan.MODES:
+    if scanner.get("mode") not in sonar_scanner.MODES:
         errors.append("evidence.sonar.scanner.mode is invalid")
-    if scanner.get("classification") not in sonar_plan.CLASSIFICATIONS:
+    if scanner.get("classification") not in sonar_scanner.CLASSIFICATIONS:
         errors.append("evidence.sonar.scanner.classification is invalid")
-    for key in ("reason", "fallbackReason"):
-        if not isinstance(scanner.get(key), str) or not scanner.get(key):
-            errors.append(f"evidence.sonar.scanner.{key} is required")
-    if not isinstance(scanner.get("buildRequired"), bool):
-        errors.append("evidence.sonar.scanner.buildRequired must be boolean")
-    if not isinstance(scanner.get("buildFreeEligible"), bool):
-        errors.append("evidence.sonar.scanner.buildFreeEligible must be boolean")
+    if not isinstance(scanner.get("reason"), str) or not scanner.get("reason"):
+        errors.append("evidence.sonar.scanner.reason is required")
+    if scanner.get("scannerTool") not in {sonar_scanner.SCANNER_TOOL, sonar_scanner.MODE_UNKNOWN}:
+        errors.append("evidence.sonar.scanner.scannerTool is invalid")
+    if not isinstance(scanner.get("metadataPath"), str) or not scanner.get("metadataPath"):
+        errors.append("evidence.sonar.scanner.metadataPath is required")
 
 
 def _validate_scanner_proof(proof: Any, errors: list[str]) -> None:
     if not isinstance(proof, dict):
         errors.append("evidence.sonar.scanner.proof must be an object")
         return
-    changed = proof.get("changedFiles")
-    if not isinstance(changed, dict):
-        errors.append("evidence.sonar.scanner.proof.changedFiles must be an object")
-        return
-    matched = changed.get("matchedInputs", [])
-    if not isinstance(matched, list) or len(matched) > sonar_plan.MAX_PROOF_PATHS + 1:
-        errors.append("evidence.sonar.scanner.proof.changedFiles.matchedInputs is invalid")
+    for key in ("eventName", "eventRef", "candidateSha", "baseSha", "pullRequest"):
+        value = proof.get(key, "")
+        if not isinstance(value, str) or len(value) > 500:
+            errors.append(f"evidence.sonar.scanner.proof.{key} must be a bounded string")
 
 
 def _validate_sonar_scanner(scanner: Any, errors: list[str]) -> None:
@@ -4355,8 +4361,9 @@ def _validate_plan_validation_summary(
     for key in (
         "conservative",
         "hasTasks",
-        "hasDotnetTasks",
+        "hasPythonTasks",
         "hasBicepTasks",
+        "needsPythonBackend",
         "needsPythonCoverage",
         "needsPythonLint",
     ):
@@ -4389,8 +4396,8 @@ def _validate_plan_scope_side(
     _validate_plan_validation_summary(raw, prefix, errors)
     if include_e2e:
         _validate_plan_e2e_block(raw, prefix, errors)
-    elif not isinstance(raw.get("hasDotnetTasks"), bool):
-        errors.append(f"{prefix}.hasDotnetTasks must be boolean")
+    elif not isinstance(raw.get("hasPythonTasks"), bool):
+        errors.append(f"{prefix}.hasPythonTasks must be boolean")
 
 
 def _validate_plan_scope_header(
@@ -5192,7 +5199,7 @@ def _synthesized_e2e_payload(
 ) -> dict[str, Any]:
     run = required.get("run") if isinstance(required.get("run"), dict) else preflight.get("run")
     scope = preflight.get("scope") if isinstance(preflight.get("scope"), dict) else required.get("scope")
-    platform = "angular" if producer == "web-e2e" else "dotnet"
+    platform = "angular" if producer == "web-e2e" else "python"
     label = "Web E2E tests" if producer == "web-e2e" else "BFF E2E tests"
     test_record = {
         "id": producer,

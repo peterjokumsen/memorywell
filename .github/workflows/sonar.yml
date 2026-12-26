@@ -67,11 +67,10 @@ jobs:
         with:
           node: 'true'
           install-node-deps: 'true'
-          dotnet: 'true'
-          restore-dotnet: 'true'
           go: 'true'
           download-go-modules: 'true'
           python: 'true'
+          python-backend: 'true'
           install-coverage: 'true'
           install-python-lint: 'true'
 
@@ -179,8 +178,6 @@ jobs:
       - name: Set up native SonarCloud toolchain
         uses: ./.github/actions/setup-native-toolchain
         with:
-          dotnet: 'true'
-          restore-dotnet: 'true'
           go: 'true'
           python: 'true'
           java: 'true'
@@ -230,27 +227,62 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-sonar
 
-      - name: Install pinned SonarScanner for .NET
+      - name: Cache pinned SonarScanner CLI
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.local/share/memorywell/sonarscanner
+          key: sonarscanner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/toolchains/sonarscanner-version', '.github/toolchains/sonarscanner-sha256') }}
+
+      - name: Install pinned SonarScanner CLI
+        id: sonar-install
         shell: bash
         run: |
           set -euo pipefail
           phase_start_ms="$(date +%s%3N)"
           trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_SCANNER_INSTALL_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
           version="$(tr -d '[:space:]' < .github/toolchains/sonarscanner-version)"
-          installed="$(dotnet tool list --global | awk '$1 == "dotnet-sonarscanner" { print $2 }')"
-          if [[ "$installed" != "$version" ]]; then
-            dotnet tool install --global dotnet-sonarscanner --version "$version"
-            installed="$(dotnet tool list --global | awk '$1 == "dotnet-sonarscanner" { print $2 }')"
+          expected_sha="$(tr -d '[:space:]' < .github/toolchains/sonarscanner-sha256)"
+          root="$HOME/.local/share/memorywell/sonarscanner"
+          home="$root/$version"
+          scanner="$home/bin/sonar-scanner"
+          if [[ -x "$scanner" && "$(cat "$home/.distribution-sha256" 2>/dev/null || true)" != "$expected_sha" ]]; then
+            rm -rf "$home"
           fi
-          test "$installed" = "$version"
-          echo "Installed dotnet-sonarscanner $installed"
+          if [[ ! -x "$scanner" ]]; then
+            rm -rf "$home"
+            mkdir -p "$root"
+            tmp_zip="$(mktemp /tmp/sonarscanner.XXXXXX.zip)"
+            tmp_dir="$(mktemp -d /tmp/sonarscanner.XXXXXX)"
+            trap 'rm -rf "$tmp_zip" "$tmp_dir"; phase_end_ms="$(date +%s%3N)"; echo "SONAR_SCANNER_INSTALL_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+              -fsSL --retry 3 --retry-delay 2 \
+              "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${version}.zip" \
+              -o "$tmp_zip"
+            actual_sha="$(sha256sum "$tmp_zip" | awk '{ print $1 }')"
+            if [[ "$actual_sha" != "$expected_sha" ]]; then
+              echo "::error::SonarScanner CLI checksum mismatch (expected ${expected_sha}, got ${actual_sha})."
+              exit 1
+            fi
+            unzip -q "$tmp_zip" -d "$tmp_dir"
+            mkdir -p "$home"
+            cp -R "$tmp_dir/sonar-scanner-${version}/." "$home/"
+            printf '%s\n' "$expected_sha" > "$home/.distribution-sha256"
+            test -x "$scanner"
+          fi
+          test -x "$scanner"
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$scanner" "$HOME/.local/bin/sonar-scanner"
+          printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "SONAR_SCANNER_VERSION=${version}" >> "$GITHUB_ENV"
+          sonar-scanner --version
 
       - name: Authenticate to SonarCloud (secretless)
         id: auth
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
 
-      - name: Begin SonarCloud analysis
-        id: sonar-begin
+      - name: Run SonarCloud analysis
+        id: sonar-scan
         env:
           SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
           EVENT_NAME: ${{ github.event_name }}
@@ -262,17 +294,15 @@ jobs:
         run: |
           set -euo pipefail
           phase_start_ms="$(date +%s%3N)"
-          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_BEGIN_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
-          export PATH="$HOME/.dotnet/tools:$PATH"
+          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_SCAN_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
           mkdir -p "$(dirname "$METADATA_FILE")"
-          BEGIN_ARGS=(
-            dotnet sonarscanner begin
-            /k:"$PROJECT_KEY"
-            /o:"$ORGANIZATION"
-            /d:sonar.host.url="https://sonarcloud.io"
-            /d:sonar.scanner.metadataFilePath="$METADATA_FILE"
-            /d:sonar.qualitygate.wait=true
-            /d:sonar.qualitygate.timeout=300
+          SCAN_ARGS=(
+            "-Dsonar.host.url=https://sonarcloud.io"
+            "-Dsonar.projectKey=${PROJECT_KEY}"
+            "-Dsonar.organization=${ORGANIZATION}"
+            "-Dsonar.scanner.metadataFilePath=${METADATA_FILE}"
+            "-Dsonar.qualitygate.wait=true"
+            "-Dsonar.qualitygate.timeout=300"
           )
           node_bin="$(command -v node || true)"
           node_version="$("${node_bin:-false}" --version 2>/dev/null || true)"
@@ -282,54 +312,25 @@ jobs:
           node_minor="${node_minor%%.*}"
           if [[ "$node_major" =~ ^[0-9]+$ && "$node_minor" =~ ^[0-9]+$ ]] &&
             (( node_major == 24 || (node_major == 22 && node_minor >= 12) )); then
-            BEGIN_ARGS+=(/d:sonar.nodejs.executable="$node_bin")
+            SCAN_ARGS+=("-Dsonar.nodejs.executable=${node_bin}")
             echo "Using preinstalled Node.js ${node_version} for Sonar JavaScript/TypeScript/CSS analysis."
           fi
-          while IFS='=' read -r key value; do
-            [ -z "$key" ] && continue
-            case "$key" in
-              \#*) continue ;;
-              *) ;;
-            esac
-            [ -z "$value" ] && continue
-            BEGIN_ARGS+=(/d:"$key=$value")
-          done < sonar-project.properties
           if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Invalid candidate head SHA: $HEAD_SHA" >&2
             exit 1
           fi
           case "$EVENT_NAME" in
             push|workflow_dispatch)
-              BEGIN_ARGS+=(/d:sonar.scm.revision="$HEAD_SHA")
+              SCAN_ARGS+=("-Dsonar.scm.revision=${HEAD_SHA}")
               ;;
             *)
               echo "::error::Unsupported event for standalone main Sonar analysis: $EVENT_NAME" >&2
               exit 1
               ;;
           esac
-          echo "Running: ${BEGIN_ARGS[*]}"
-          "${BEGIN_ARGS[@]}"
-
-      # Full scanner + build path is mandatory on main; never replace this with
-      # an uninstrumented cached build, partial scan or scanner substitution.
-      - name: Build .NET solution
-        id: sonar-build
-        run: |
-          set -euo pipefail
-          phase_start_ms="$(date +%s%3N)"
-          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_BUILD_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
-          dotnet build MemoryWell.slnx --no-restore
-
-      - name: End SonarCloud analysis
-        id: sonar-end
-        env:
-          SONAR_TOKEN: ${{ steps.auth.outputs.sonar-token }}
-        run: |
-          set -euo pipefail
-          phase_start_ms="$(date +%s%3N)"
-          trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_END_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
-          export PATH="$HOME/.dotnet/tools:$PATH"
-          dotnet sonarscanner end
+          echo "Running: sonar-scanner ${SCAN_ARGS[*]}"
+          sonar-scanner "${SCAN_ARGS[@]}"
+          test -s "$METADATA_FILE"
 
       - name: Verify SonarCloud quality gate
         id: sonar-verify
@@ -368,16 +369,14 @@ jobs:
           CUMULATIVE_REASON: main-sonar-full
           CUMULATIVE_STATUS: full
           SONAR_REPORT_PATH: .sonarqube/sonar-verify.json
-          SONAR_SCANNER_MODE: full-dotnet-scanner-build
+          SONAR_SCANNER_TOOL: sonarscanner-cli
+          SONAR_SCANNER_VERSION: ${{ steps.sonar-install.outputs.version }}
+          SONAR_SCANNER_MODE: full-sonarscanner-cli
           SONAR_SCANNER_CLASSIFICATION: full-scope
-          SONAR_SCANNER_REASON: standalone-main-full
-          SONAR_SCANNER_FALLBACK_REASON: full-main-coverage-and-scanner
-          SONAR_SCANNER_BUILD_REQUIRED: 'true'
-          SONAR_SCANNER_BUILD_FREE_ELIGIBLE: 'false'
-          SONAR_SCANNER_PROOF: '{"event":{"name":"main","ref":"refs/heads/main"},"candidatePlan":{"status":"full","scopeMode":"full","validationMode":"full","validationStatus":"full","affectedProjectsKnown":true,"head":"full"},"changedFiles":{"status":"not-applicable","reason":"standalone-main-full","matchedInputs":[],"categories":[],"count":0}}'
-          SONAR_BEGIN_OUTCOME: ${{ steps.sonar-begin.outcome }}
-          SONAR_BUILD_OUTCOME: ${{ steps.sonar-build.outcome }}
-          SONAR_END_OUTCOME: ${{ steps.sonar-end.outcome }}
+          SONAR_SCANNER_REASON: standalone-main-pinned-sonarscanner-cli
+          SONAR_SCANNER_METADATA_PATH: .sonarqube/report-task.txt
+          SONAR_SCANNER_INSTALL_OUTCOME: ${{ steps.sonar-install.outcome }}
+          SONAR_SCAN_OUTCOME: ${{ steps.sonar-scan.outcome }}
           SONAR_VERIFY_OUTCOME: ${{ steps.sonar-verify.outcome }}
           JOB_STATUS: ${{ job.status }}
         run: |

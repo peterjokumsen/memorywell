@@ -89,13 +89,13 @@ func TestDiscover(t *testing.T) {
 
 func TestDiscoverSupportsWildcardParentDirectories(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "coverage", "backends", "api", "tests", "run-1", "coverage.cobertura.xml"), "<coverage/>")
+	writeFile(t, filepath.Join(dir, "coverage", "backends", "core", "coverage.xml"), "<coverage/>")
 	writeFile(t, filepath.Join(dir, "coverage", "apps", "web-dashboard", "coverage-summary.json"), "{}")
 	writeFile(t, filepath.Join(dir, "coverage", "apps", "web-dashboard", "lcov.info"), "LF:1")
 
-	dotnet := Discover([]string{filepath.Join(dir, "coverage", "backends", "*", "tests", "**", "coverage.cobertura.xml")})
-	if len(dotnet) != 1 || !strings.HasSuffix(dotnet[0], filepath.Join("run-1", "coverage.cobertura.xml")) {
-		t.Fatalf("dotnet glob = %v", dotnet)
+	python := Discover([]string{filepath.Join(dir, "coverage", "backends", "*", "coverage.xml")})
+	if len(python) != 1 || !strings.HasSuffix(python[0], filepath.Join("core", "coverage.xml")) {
+		t.Fatalf("python glob = %v", python)
 	}
 	web := Discover([]string{filepath.Join(dir, "coverage", "apps", "**", "coverage-summary.json")})
 	if len(web) != 1 || !strings.HasSuffix(web[0], filepath.Join("web-dashboard", "coverage-summary.json")) {
@@ -193,14 +193,14 @@ func TestParseLCOV(t *testing.T) {
 
 func TestNameFor(t *testing.T) {
 	tests := map[string]string{
-		"/repo/backends/bff/tests/TestResults/coverage.cobertura.xml": "bff",
-		"/repo/apps/web/coverage/coverage-summary.json":               "web",
-		"/repo/apps/web/coverage/lcov.info":                           "web",
-		"/x/y/coverage.xml":                                           "y",
-		"/x/coverage/coverage.xml":                                    "x",
-		"coverage/coverage.xml":                                       "coverage",
-		"/tmp/lcov.info":                                              "tmp",
-		"/x/plain.txt":                                                "x",
+		"coverage/backends/bff/coverage.xml":            "bff",
+		"/repo/apps/web/coverage/coverage-summary.json": "web",
+		"/repo/apps/web/coverage/lcov.info":             "web",
+		"/x/y/coverage.xml":                             "y",
+		"/x/coverage/coverage.xml":                      "x",
+		"coverage/coverage.xml":                         "coverage",
+		"/tmp/lcov.info":                                "tmp",
+		"/x/plain.txt":                                  "x",
 	}
 	for path, want := range tests {
 		if got := nameFor(path); got != want {
@@ -265,7 +265,7 @@ func TestBuildAndWriteJSON(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "coverage-summary.json"), `{"total":{"lines":{"covered":8,"total":10},"branches":{"covered":2,"total":4}}}`)
 	out := filepath.Join(dir, "nested", "coverage.json")
-	if err := WriteJSON(".NET", []string{dir}, out); err != nil {
+	if err := WriteJSON("Python backend", []string{dir}, out); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(out)
@@ -276,7 +276,7 @@ func TestBuildAndWriteJSON(t *testing.T) {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if parsed.SchemaVersion != 1 || parsed.Label != ".NET" || len(parsed.Reports) != 1 {
+	if parsed.SchemaVersion != 1 || parsed.Label != "Python backend" || len(parsed.Reports) != 1 {
 		t.Fatalf("parsed = %+v", parsed)
 	}
 	if parsed.Totals.LinesCovered != 8 || parsed.Totals.LinesTotal != 10 ||

@@ -1,8 +1,8 @@
 # Nx workspace
 
-The repository is a pnpm/Nx workspace. Nx discovers the JavaScript/TypeScript
-projects, .NET services, Go CLI, Bicep infrastructure project and workspace
-tooling alongside them.
+The repository is a pnpm/Nx workspace. Nx discovers the Angular/TypeScript
+projects, Python backend packages, Go CLI, Bicep infrastructure project and
+workspace tooling alongside them.
 
 ## Nx projects
 
@@ -11,16 +11,16 @@ The current project list is:
 - `web-shell` — Angular 22 Native Federation host in `apps/web-shell`
 - `web-dashboard`, `web-timeline`, `web-capture`, `web-chat`, `web-review`, `web-admin`, `web-admin-invite-claim` — Angular 22 remote micro-frontends in `apps/web-*`
 - `@memorywell/ts-lib-api-types`, `ts-lib-domain`, `ts-lib-api-client`, `web-lib-auth`, `web-lib-ui` — shared libraries in `libs/`
-- `backends-bff` / `backends-bff-tests` — isolated Functions BFF and tests in `backends/bff`
-- `backends-workers` / `backends-workers-tests` — background Functions and tests in `backends/workers`
-- `backends-core` / `backends-core-tests` — shared Core library and tests in `backends/core`
+- `backends-bff` (`platform:python`) — Python 3.11 Functions BFF, `function_app.py` and tests in `backends/bff`
+- `backends-workers` (`platform:python`) — Python 3.11 background Functions and tests in `backends/workers`
+- `backends-core` (`platform:python`) — shared Python Core package and tests in `backends/core`
 - `memwell-cli` — Go automation CLI in `tools/memwell-cli` with `build`, `test`, `test:coverage`, `lint`, `serve`, and `tidy` targets
 - `ci-cli` — Python CI automation CLI in `tools/ci-cli` with `test`, `test:coverage`, `lint`, `setup-tools`, `test-affected`, and `benchmark-parallel` targets (scope resolution, Sonar gate verification, release orchestration, agent-driven PR validation/diagnostics, versioned structured report collection/validation/aggregation, and the bounded Nx Cloud worker/fallback wrapper; `lint` enforces AST syntax, pinned Ruff/complexipy complexity policy in `tools/ci-cli/complexity.toml` per [`PYTHON_QUALITY.md`](PYTHON_QUALITY.md), and TypeScript evaluator checking; `setup-tools` installs the hash-pinned local tool venv; shims under `tools/shims/ci*`)
 - `@memorywell/web-plugin` — workspace-local Nx plugin in `tools/web-plugin` with the `build`, `serve`, `test`, and `check-web-deps` executors
 - `@memorywell/nx-bicep` — workspace-local Nx plugin in `tools/nx-bicep` that infers Bicep infrastructure projects from `bicep.project.json` manifests and their validation targets (`build`, `lint`, `format:check`, `format`)
 - `infra` — the repository Bicep project rooted at `infra/` (templates, shared modules, `shared.bicepparam`, and `workbook.json`), tagged `platform:bicep` and excluded from Nx release versioning
 - `test:coverage` is the standard coverage target used by CI across Angular,
-  .NET, agnostic TS, Go and Python projects; each declares its coverage output
+  Python backend/Core, agnostic TS, Go and Python projects; each declares its coverage output
   directory or file so Nx can restore reports and `ci verify-coverage` can
   fail on missing mandatory output. A separate Nx-selected `test-only-validate`
   CI step runs `test` only for affected/full projects that declare `test`
@@ -28,24 +28,27 @@ The current project list is:
   test-only targets are never skipped or duplicated. E2E targets are
   intentionally not cached.
 
-The official `@nx/dotnet` plugin discovers `.csproj` files, infers .NET targets,
-and maps MSBuild project references into the Nx graph. Use `pnpm nx show
-projects` to inspect the project list and `pnpm nx show project <name>` to
-inspect a project's configured targets.
+Python backend packages are declared explicitly in each `backends/*/project.json`
+using `nx:run-commands` targets backed by the locked `uv` workspace at
+`backends/` (`uv.lock`, `pyproject.toml`, `ruff.toml`, `pyrightconfig.json`).
+Use `pnpm nx show projects` to inspect the project list and
+`pnpm nx show project <name>` to inspect configured targets.
 
-Run `pnpm nx run-many -t build test -p "backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests"`
-to build and test the .NET projects. Available targets differ by project; do
-not assume every project has build, test, and lint targets. `nx.json` keeps
-`affected.legacy: true` so a shared Core change selects the BFF/Workers hosts
-and their test projects (and a host-only change selects that host and its
-tests). Test projects are excluded from release/versioning by explicit
-project/path checks rather than broad namespace globs.
+Run `pnpm exec nx run-many -t lint build format:check test:coverage -p "backends-bff,backends-workers,backends-core"`
+(or `pnpm test:python`-style individual targets `lint`, `typecheck`, `build`,
+`package`, `format:check`, `format`, `test`, `test:coverage`). Available
+targets differ by project; do not assume every project has every target.
+`nx.json` keeps `affected.legacy: true`; `backends-bff` and `backends-workers`
+declare `implicitDependencies: ["backends-core"]` so a shared Core change
+selects the hosts and a host-only change stays isolated. Test files are owned
+by their backend project rather than separate test projects. Project releases
+exclude `infra` only.
 
 ## Other workspace areas
 
-- `backends/bff` — .NET isolated Azure Functions backend-for-frontend
-- `backends/workers` — .NET isolated Azure Functions background workers
-- `backends/core` — shared .NET domain/application library and tests
+- `backends/bff` — Python Azure Functions v2 backend-for-frontend (`function_app.py`, `memorywell_bff`)
+- `backends/workers` — Python Azure Functions v2 background workers (`function_app.py`, `memorywell_workers`)
+- `backends/core` — shared Python package (`memorywell_core`) and tests
 - `scripts/` — Cosmos emulator launcher
 - `tools/` — Go/Python automation CLIs, workspace-local Nx plugins, and shims
 - `infra/` — Bicep templates discovered through `infra/bicep.project.json`
@@ -53,60 +56,51 @@ project/path checks rather than broad namespace globs.
 Package manager and Nx target defaults are configured in the root
 `package.json`, `pnpm-workspace.yaml`, and `nx.json`.
 
-## Local .NET formatting (CSharpier)
+## Python backend workspace and tooling
 
-CSharpier is pinned as a repository-local .NET tool in
-`.config/dotnet-tools.json`; do not install it globally or use a floating
-version. After checking out the repository, restore the pinned tool once:
+The Python backend workspace lives in `backends/` and is managed by pinned `uv`
+(`.github/toolchains/uv-version`, `backends/uv.lock`). Run
+`uv sync --frozen --all-packages --all-groups --no-build` from `backends/` after checking
+out or changing dependencies. Ruff formatting/linting, Pyright strict typing,
+pytest and pytest-cov are pinned in `backends/pyproject.toml`; complexity
+policy lives in `tools/ci-cli/complexity.toml`.
 
-```sh
-dotnet tool restore
-```
+Each `backends/{core,bff,workers}` project declares these canonical Nx targets:
 
-Root `.csharpierrc.json` owns the formatting policy (100-column width, spaces,
-LF line endings, strict XML whitespace, C# 4-space/XML 2-space defaults), and
-`.csharpierignore` excludes generated/build/dependency output. CSharpier owns
-checked-in C# and .NET project/solution/shared XML (`*.cs`, `*.csx`, `*.csproj`,
-`*.props`, `*.targets`, `MemoryWell.slnx`). Editor integration is available via
-the official CSharpier extension for VS Code, Visual Studio, Rider and other
-LSP-capable editors; select CSharpier as the C# formatter and keep
-`dotnet tool restore` in your checkout setup so the editor uses the pinned
-1.4.3 tool.
+- `lint` — `uv run --frozen --all-packages --group dev ruff check --no-cache`
+  over the package and its tests, calibrated complexity check, and Pyright
+  (plus `memorywell_bff.routes` validation for BFF).
+- `build` — `UV_FROZEN=1 uv build --package memorywell-<name> --out-dir .../dist`
+  (cached; outputs `{projectRoot}/dist`); `package` builds the wheel.
+- `format:check` / `format` — `ruff format --check` (cached) / `ruff format`
+  (mutating, uncached) over the package and its tests.
+- `test` — `pytest -q <package>/tests` from `backends/`.
+- `test:coverage` — workspace-root invocation writing disjoint Cobertura XML
+  to `coverage/backends/{core,bff,workers}/coverage.xml` with relative source
+  paths (`COVERAGE_RCFILE=backends/pyproject.toml`); outputs match Nx metadata
+  used by `ci verify-coverage`.
+- `typecheck` — Pyright strict check for the project.
 
-All six `.NET` projects declare project-scoped Nx targets through
-`@memorywell/api-plugin:format`:
-
-- `format:check` runs `dotnet tool run csharpier -- check <project files>`,
-  never mutates files, performs no restore/build, and is cached.
-- `format` runs the same scoped invocation with `format`, writes files in
-  place, and is explicitly non-cacheable.
-
-The executor owns only the project's supported source/project files, excludes
-nested Nx project roots such as the test projects under `backends/*/tests`,
-skips generated/build/dependency directories, and invokes CSharpier from the
-workspace root so the local tool manifest and root config/ignore files apply.
-A dedicated `dotnet-workspace` project at `backends/workspace` owns the root
-`Directory.Build.props` and `MemoryWell.slnx` XML explicitly. Target inputs
-include `default`, `dotnetShared` (SDK pin, shared props/solution, editor
-config, native setup, API executor plugin) and the `dotnetFormatting` named
-input (`.config/dotnet-tools.json`, `.csharpierrc.json`, `.csharpierignore`
-and gitignore policy). Root-only formatter/tool/config changes therefore
-invalidate the relevant targets and do not select unrelated languages.
+Target inputs include `default`, `pythonBackend` (`backends/pyproject.toml`,
+`backends/uv.lock`, `backends/ruff.toml`, `backends/pyrightconfig.json`,
+`backends/**/pyproject.toml`, uv-version) and, for BFF/Workers, `^production`.
+`format:check` excludes `dist`. `bff` also exposes the inferred Playwright
+`e2e` target (`platform:python`) using the uv-managed Python Functions host. Legacy MSBuild/NuGet/C# tooling is not
+required; historical ADR 0007 records the migration.
 
 Typical commands:
 
 ```sh
-dotnet tool restore
+(cd backends && uv sync --frozen --all-packages --all-groups --no-build)
 pnpm exec nx run backends-core:format:check
 pnpm exec nx run backends-core:format
-pnpm exec nx run dotnet-workspace:format:check
-pnpm exec nx run-many -t format:check -p "dotnet-workspace,backends-bff,backends-bff-tests,backends-workers,backends-workers-tests,backends-core,backends-core-tests"
+pnpm exec nx run-many -t format:check -p "backends-bff,backends-workers,backends-core"
+pnpm exec nx run-many -t lint,build,format:check,test:coverage -p "backends-bff,backends-workers,backends-core"
 ```
 
-CI's unified Nx validation (`lint,build,format:check`) runs these project targets;
-there is no standalone `dotnet format` step or API-plugin format call. If the
-local tool is missing, run `dotnet tool restore` and retry; restore/build are
-never implicit in formatter tasks.
+CI's unified Nx validation (`lint,build,format:check`) runs these project
+targets with `uv` provisioned by the native toolchain action; there is no
+standalone formatter step or global tool install.
 
 ## Bicep project discovery (`@memorywell/nx-bicep`)
 
@@ -363,7 +357,8 @@ which invokes the same single-graph evaluator with all incremental/cumulative
 candidate project/task/E2E queries in one evaluator batch (one graph
 initialization for both scopes, no Nx subprocesses) and publishes separate
 incremental/cumulative affected-project and task plans, including incremental
-Angular/.NET E2E applicability and cumulative `.NET` coverage applicability.
+Angular/Python E2E applicability and cumulative Python backend coverage
+applicability, plus `needsPythonBackend`/`hasPythonTasks` tooling inputs.
 Synthetic contract state and candidate evidence remain separate, and graph
 state is never reused across changed candidates/worktrees or cached for the
 mandatory gate. Downstream validation runs incremental `lint/build/format:check`
