@@ -7,22 +7,113 @@
     "build": {
       "executor": "@memorywell/api-plugin:build",
       "inputs": ["default", "dotnetShared"],
-      "outputs": ["{projectRoot}/bin", "{projectRoot}/obj"]
+      "outputs": ["{projectRoot}/bin", "{projectRoot}/obj"],
+      "dependsOn": ["python:build", "^build"]
     },
     "lint": {
       "executor": "@memorywell/api-plugin:lint",
-      "inputs": ["default", "dotnetShared"]
+      "inputs": ["default", "dotnetShared"],
+      "dependsOn": ["python:lint", "python:typecheck"]
     },
     "format:check": {
       "executor": "@memorywell/api-plugin:format",
       "cache": true,
       "inputs": ["default", "!{projectRoot}/tests/**", "dotnetShared", "dotnetFormatting"],
-      "options": { "check": true }
+      "options": {
+        "check": true
+      },
+      "dependsOn": ["python:format:check"]
     },
     "format": {
       "executor": "@memorywell/api-plugin:format",
       "cache": false,
-      "inputs": ["default", "!{projectRoot}/tests/**", "dotnetShared", "dotnetFormatting"]
+      "inputs": ["default", "!{projectRoot}/tests/**", "dotnetShared", "dotnetFormatting"],
+      "dependsOn": ["python:format"]
+    },
+    "python:lint": {
+      "executor": "nx:run-commands",
+      "inputs": ["default", "pythonBackend", "dotnetShared"],
+      "options": {
+        "cwd": "{workspaceRoot}/backends",
+        "command": "uv run --frozen --all-packages --group dev ruff check --no-cache core/memorywell_core core/tests && PYTHONPATH=../tools/ci-cli uv run --frozen --all-packages --group dev python -m memwell_ci.complexity lint"
+      }
+    },
+    "python:format:check": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": ["default", "pythonBackend", "dotnetShared", "!{projectRoot}/dist/**"],
+      "options": {
+        "cwd": "{workspaceRoot}/backends",
+        "command": "uv run --frozen --all-packages --group dev ruff format --check core/memorywell_core core/tests"
+      }
+    },
+    "python:format": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "inputs": ["default", "pythonBackend", "dotnetShared"],
+      "options": {
+        "cwd": "{workspaceRoot}/backends",
+        "command": "uv run --frozen --all-packages --group dev ruff format core/memorywell_core core/tests"
+      }
+    },
+    "python:typecheck": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": ["default", "pythonBackend", "dotnetShared", "^production"],
+      "options": {
+        "cwd": "{workspaceRoot}/backends",
+        "command": "uv run --frozen --all-packages --group dev pyright -p pyrightconfig.json core/memorywell_core"
+      }
+    },
+    "python:test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": ["default", "pythonBackend", "dotnetShared"],
+      "options": {
+        "cwd": "{workspaceRoot}/backends",
+        "command": "uv run --frozen --all-packages --group dev pytest -q core/tests"
+      }
+    },
+    "python:test:coverage": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "outputs": ["{workspaceRoot}/coverage/backends/core"],
+      "inputs": ["default", "pythonBackend", "dotnetShared"],
+      "options": {
+        "cwd": "{workspaceRoot}",
+        "command": "mkdir -p coverage/backends/core && COVERAGE_RCFILE=backends/pyproject.toml COVERAGE_FILE=coverage/backends/core/.coverage uv run --project backends --frozen --all-packages --group dev pytest -q backends/core/tests --cov=backends/core/memorywell_core --cov-branch --cov-report=xml:coverage/backends/core/coverage.xml --cov-report=term-missing && rm -f coverage/backends/core/.coverage"
+      }
+    },
+    "python:build": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "outputs": ["{projectRoot}/dist"],
+      "inputs": ["default", "pythonBackend", "dotnetShared", "!{projectRoot}/tests/**"],
+      "options": {
+        "cwd": "{workspaceRoot}/backends",
+        "command": "UV_FROZEN=1 uv build --package memorywell-core --out-dir ../backends/core/dist"
+      }
+    },
+    "python:package": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "dependsOn": ["python:build"],
+      "outputs": ["{projectRoot}/dist"],
+      "inputs": ["default", "pythonBackend", "dotnetShared", "!{projectRoot}/tests/**"],
+      "options": {
+        "cwd": "{workspaceRoot}/backends",
+        "command": "UV_FROZEN=1 uv build --package memorywell-core --wheel --out-dir ../backends/core/dist"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "outputs": ["{workspaceRoot}/coverage/backends/core"],
+      "inputs": ["default", "pythonBackend", "dotnetShared"],
+      "options": {
+        "cwd": "{workspaceRoot}",
+        "command": "mkdir -p coverage/backends/core && COVERAGE_RCFILE=backends/pyproject.toml COVERAGE_FILE=coverage/backends/core/.coverage uv run --project backends --frozen --all-packages --group dev pytest -q backends/core/tests --cov=backends/core/memorywell_core --cov-branch --cov-report=xml:coverage/backends/core/coverage.xml --cov-report=term-missing && rm -f coverage/backends/core/.coverage"
+      }
     }
   }
 }

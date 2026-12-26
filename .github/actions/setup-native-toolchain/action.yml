@@ -49,6 +49,10 @@ inputs:
     description: Install pinned Ruff and complexipy tools in an isolated virtualenv
     required: false
     default: 'false'
+  python-backend:
+    description: Install pinned uv and sync the locked backends Python workspace
+    required: false
+    default: 'false'
   bicep:
     description: Ensure a compatible verified Bicep CLI is available
     required: false
@@ -85,6 +89,7 @@ runs:
         dotnet="$(read_version .github/toolchains/dotnet-version)"
         go="$(read_version .github/toolchains/go-version)"
         python="$(read_version .github/toolchains/python-version)"
+        uv="$(read_version .github/toolchains/uv-version)"
         bicep="$(read_version .github/toolchains/bicep-version)"
         functions="$(read_version .github/toolchains/functions-version)"
         java="$(read_version .github/toolchains/java-version)"
@@ -94,6 +99,7 @@ runs:
           echo "dotnet=${dotnet}"
           echo "go=${go}"
           echo "python=${python}"
+          echo "uv=${uv}"
           echo "bicep=${bicep}"
           echo "functions=${functions}"
           echo "java=${java}"
@@ -543,6 +549,35 @@ runs:
         ln -sf "$venv/bin/pre-commit" "$HOME/.local/bin/pre-commit"
         printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
         "$venv/bin/pre-commit" --version
+
+    - name: Restore uv cache
+      if: inputs.python-backend == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/.cache/uv
+        key: uv-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.uv }}-${{ hashFiles('backends/uv.lock', 'backends/**/pyproject.toml') }}
+        restore-keys: |
+          uv-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.uv }}-
+
+    - name: Install pinned Python backend tooling
+      if: inputs.python-backend == 'true'
+      shell: bash
+      env:
+        EXPECTED_UV: ${{ steps.versions.outputs.uv }}
+      run: |
+        set -euo pipefail
+        uv_version=""
+        if command -v uv >/dev/null 2>&1; then
+          uv_version="$(uv --version | awk '{ print $2 }')"
+        fi
+        if [[ "$uv_version" != "$EXPECTED_UV" ]]; then
+          python -m pip install --user --disable-pip-version-check \
+            --no-warn-script-location --only-binary=:all: "uv==${EXPECTED_UV}"
+          uv_version="$(uv --version | awk '{ print $2 }')"
+        fi
+        test "$uv_version" = "$EXPECTED_UV"
+        uv --version
+        (cd backends && uv sync --frozen --all-packages --all-groups --no-build)
 
     - name: Download Go modules
       if: inputs.go == 'true' && inputs.download-go-modules == 'true'

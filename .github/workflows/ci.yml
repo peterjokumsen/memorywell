@@ -328,6 +328,7 @@ jobs:
           restore-dotnet-tools: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}
           go: 'true'
           python: 'true'
+          python-backend: ${{ needs.preflight.outputs.has_dotnet_tasks != 'false' }}
           install-coverage: ${{ needs.preflight.outputs.needs_python_coverage != 'false' }}
           install-python-lint: ${{ needs.preflight.outputs.needs_python_lint != 'false' || needs.preflight.outputs.needs_python_coverage != 'false' }}
           install-pre-commit: 'true'
@@ -928,6 +929,8 @@ jobs:
           dotnet: 'true'
           restore-dotnet: 'true'
           go: 'true'
+          python: 'true'
+          python-backend: 'true'
           functions: 'true'
 
       - name: Restore Nx local cache

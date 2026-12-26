@@ -151,7 +151,12 @@ def _function_names(root: Path, paths: tuple[str, ...]) -> dict[tuple[str, int],
     return names
 
 
-def _ruff_command(binary: str, policy: Policy) -> list[str]:
+def _existing_scope(root: Path, policy: Policy) -> tuple[str, ...]:
+    paths = tuple(path for path in policy.paths if (root / path).exists())
+    return paths or policy.paths
+
+
+def _ruff_command(root: Path, binary: str, policy: Policy) -> list[str]:
     return [
         binary,
         "check",
@@ -167,7 +172,7 @@ def _ruff_command(binary: str, policy: Policy) -> list[str]:
         f"lint.pylint.max-statements={policy.advisory_statements}",
         "--output-format",
         "json",
-        *policy.paths,
+        *_existing_scope(root, policy),
     ]
 
 
@@ -218,7 +223,7 @@ def _run_ruff(
 ) -> list[Diagnostic]:
     try:
         completed = subprocess.run(
-            _ruff_command(binary, policy),
+            _ruff_command(root, binary, policy),
             cwd=root,
             capture_output=True,
             text=True,
@@ -245,7 +250,7 @@ def _run_ruff(
 
 
 def _complexipy_command(
-    binary: str, policy: Policy, output_path: Path, cache_dir: Path
+    root: Path, binary: str, policy: Policy, output_path: Path, cache_dir: Path
 ) -> list[str]:
     return [
         binary,
@@ -257,7 +262,7 @@ def _complexipy_command(
         str(output_path),
         "--cache-dir",
         str(cache_dir),
-        *policy.paths,
+        *_existing_scope(root, policy),
     ]
 
 
@@ -303,7 +308,7 @@ def _run_complexipy(
         cache_dir = Path(tmp) / "cache"
         try:
             completed = subprocess.run(
-                _complexipy_command(binary, policy, output_path, cache_dir),
+                _complexipy_command(root, binary, policy, output_path, cache_dir),
                 cwd=root,
                 capture_output=True,
                 text=True,

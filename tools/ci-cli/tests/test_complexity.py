@@ -114,7 +114,17 @@ class ComplexityPolicyTests(unittest.TestCase):
     def test_workspace_policy_lock_and_nx_wiring(self):
         policy = complexity.load_policy(ROOT)
         self.assertEqual(
-            policy.paths, ("tools/ci-cli/memwell_ci", "tools/ci-cli/tests")
+            policy.paths,
+            (
+                "tools/ci-cli/memwell_ci",
+                "tools/ci-cli/tests",
+                "backends/core/memorywell_core",
+                "backends/core/tests",
+                "backends/bff/memorywell_bff",
+                "backends/bff/tests",
+                "backends/workers/memorywell_workers",
+                "backends/workers/tests",
+            ),
         )
         self.assertEqual(
             (

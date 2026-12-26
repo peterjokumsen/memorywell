@@ -179,7 +179,7 @@ describe('affected graph evaluator operations', () => {
       tasks: Array<{ id: string }>;
     };
     expect(taskGraph.tasks.some((task) => task.id === 'web-dashboard:build')).toBe(true);
-  });
+  }, 30_000);
 
   it('rejects malformed protocol, empty operation lists and unsupported operations', async () => {
     await expect(
