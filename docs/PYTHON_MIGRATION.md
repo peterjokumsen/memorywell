@@ -37,25 +37,30 @@ Total: 99 C# files (64 production, 35 test/support). Root MSBuild/formatting:
 | Microsoft.Azure.Functions.Worker.*            | `azure-functions` Python v2 decorators                                                                            |
 | xUnit / Coverlet                              | `pytest`, `pytest-asyncio`, `pytest-cov` (branch Cobertura XML)                                                   |
 
+### Additional Core adapter/service parity tests
+
+- `backends/core/tests/test_backend_adapters.py` — Cosmos document/memory adapter partition, ETag CAS, vector query, configuration, Postgres mirror and Event Grid client contracts.
+- `backends/core/tests/test_service_registration.py` — typed Core service wiring and telemetry provider construction.
+
 ## Test parity manifest
 
 | Original C# test file                                           | Python parity target                                                 | Status         |
 | --------------------------------------------------------------- | -------------------------------------------------------------------- | -------------- |
-| `backends/core/tests/AgentParityTests.cs`                       | `backends/core/tests/test_agentparitytests.py`                       | pending (#489) |
-| `backends/core/tests/AiUsageTests.cs`                           | `backends/core/tests/test_aiusagetests.py`                           | pending (#489) |
-| `backends/core/tests/CadenceEventServiceTests.cs`               | `backends/core/tests/test_cadenceeventservicetests.py`               | pending (#489) |
-| `backends/core/tests/CadencePromptTests.cs`                     | `backends/core/tests/test_cadenceprompttests.py`                     | pending (#489) |
-| `backends/core/tests/ChatCompletionClientTests.cs`              | `backends/core/tests/test_chatcompletionclienttests.py`              | pending (#489) |
-| `backends/core/tests/ConsumerEventLedgerTests.cs`               | `backends/core/tests/test_consumereventledgertests.py`               | pending (#489) |
-| `backends/core/tests/EventGridEnvelopeAdapterTests.cs`          | `backends/core/tests/test_eventgridenvelopeadaptertests.py`          | pending (#489) |
-| `backends/core/tests/EventGridPublisherTests.cs`                | `backends/core/tests/test_eventgridpublishertests.py`                | pending (#489) |
-| `backends/core/tests/InviteClaimServiceTests.cs`                | `backends/core/tests/test_inviteclaimservicetests.py`                | pending (#489) |
-| `backends/core/tests/MemoryProcessingTests.cs`                  | `backends/core/tests/test_memoryprocessingtests.py`                  | pending (#489) |
-| `backends/core/tests/MessageHandlerTests.cs`                    | `backends/core/tests/test_messagehandlertests.py`                    | pending (#489) |
-| `backends/core/tests/MessagingIdempotencyTests.cs`              | `backends/core/tests/test_messagingidempotencytests.py`              | pending (#489) |
-| `backends/core/tests/PrincipalParserTests.cs`                   | `backends/core/tests/test_principalparsertests.py`                   | pending (#489) |
-| `backends/core/tests/RagRetrievalTests.cs`                      | `backends/core/tests/test_ragretrievaltests.py`                      | pending (#489) |
-| `backends/core/tests/TelemetrySafeguardsTests.cs`               | `backends/core/tests/test_telemetrysafeguardstests.py`               | pending (#489) |
+| `backends/core/tests/AgentParityTests.cs`                       | `backends/core/tests/test_agent_parity.py`                           | ported (#489)  |
+| `backends/core/tests/AiUsageTests.cs`                           | `backends/core/tests/test_ai_usage.py`                               | ported (#489)  |
+| `backends/core/tests/CadenceEventServiceTests.cs`               | `backends/core/tests/test_cadence_event_service.py`                  | ported (#489)  |
+| `backends/core/tests/CadencePromptTests.cs`                     | `backends/core/tests/test_cadence_prompt.py`                         | ported (#489)  |
+| `backends/core/tests/ChatCompletionClientTests.cs`              | `backends/core/tests/test_ai_usage.py`                               | ported (#489)  |
+| `backends/core/tests/ConsumerEventLedgerTests.cs`               | `backends/core/tests/test_consumer_event_ledger.py`                  | ported (#489)  |
+| `backends/core/tests/EventGridEnvelopeAdapterTests.cs`          | `backends/core/tests/test_event_grid_envelope_adapter.py`            | ported (#489)  |
+| `backends/core/tests/EventGridPublisherTests.cs`                | `backends/core/tests/test_event_grid_publisher.py`                   | ported (#489)  |
+| `backends/core/tests/InviteClaimServiceTests.cs`                | `backends/core/tests/test_invite_claim_service.py`                   | ported (#489)  |
+| `backends/core/tests/MemoryProcessingTests.cs`                  | `backends/core/tests/test_memory_processing.py`                      | ported (#489)  |
+| `backends/core/tests/MessageHandlerTests.cs`                    | `backends/core/tests/test_message_handler.py`                        | ported (#489)  |
+| `backends/core/tests/MessagingIdempotencyTests.cs`              | `backends/core/tests/test_messaging_idempotency.py`                  | ported (#489)  |
+| `backends/core/tests/PrincipalParserTests.cs`                   | `backends/core/tests/test_principal_parser.py`                       | ported (#489)  |
+| `backends/core/tests/RagRetrievalTests.cs`                      | `backends/core/tests/test_rag_retrieval.py`                          | ported (#489)  |
+| `backends/core/tests/TelemetrySafeguardsTests.cs`               | `backends/core/tests/test_telemetry_safeguards.py`                   | ported (#489)  |
 | `backends/bff/tests/BffAgentFunctionsTests.cs`                  | `backends/bff/tests/test_bffagentfunctionstests.py`                  | pending (#490) |
 | `backends/bff/tests/BffAuthorizationScopeRegressionTests.cs`    | `backends/bff/tests/test_bffauthorizationscoperegressiontests.py`    | pending (#490) |
 | `backends/bff/tests/BffAuthorizationTests.cs`                   | `backends/bff/tests/test_bffauthorizationtests.py`                   | pending (#490) |
@@ -76,6 +81,11 @@ Total: 99 C# files (64 production, 35 test/support). Root MSBuild/formatting:
 | `backends/workers/tests/FunctionHandlerTests.cs`                | `backends/workers/tests/test_functionhandlertests.py`                | pending (#491) |
 | `backends/workers/tests/StorageQueueProcessingFunctionTests.cs` | `backends/workers/tests/test_storagequeueprocessingfunctiontests.py` | pending (#491) |
 | `backends/workers/tests/StorageQueueTriggerTests.cs`            | `backends/workers/tests/test_storagequeuetriggertests.py`            | pending (#491) |
+
+## Core parity evidence (#489)
+
+- All 39 production C# Core files are ported under `backends/core/memorywell_core` (`agents`, `events`, `invites`, `persistence`, `security`, `services`) with UUIDv5, Cosmos/Postgres schema, consumer ledger, invite/alias, AI usage/quota, RAG and telemetry contracts preserved.
+- Python test suite: 132 tests, ~83% line / branch coverage (Cobertura XML at `coverage/backends/core/coverage.xml`), Ruff + complexity clean (complexipy advisory/blocking), Pyright strict clean.
 
 ## CI and deployment hooks to preserve
 

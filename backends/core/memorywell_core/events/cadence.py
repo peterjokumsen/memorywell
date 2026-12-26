@@ -1,0 +1,310 @@
+"""Cadence event sweep and prompt persistence services."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+from ..agents.prompter import Prompter
+from ..errors import AiQuotaExceededError, InvalidOperationError
+from ..json_util import read_string
+from ..time_util import compact_date, iso, parse_iso, utc_now
+from .domain import DomainEvent, IEventPublisher
+
+
+def _parse_date(value: Any) -> datetime | None:
+    return parse_iso(value if isinstance(value, str) else None)
+
+
+def _non_empty_alias(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _read_alias(document: Mapping[str, Any] | None, chronicle_id: str, fallback: str) -> str:
+    alias = document.get("displayAlias") if isinstance(document, Mapping) else None
+    if isinstance(alias, dict):
+        for candidate in (alias.get(chronicle_id), alias.get("*")):
+            matched = _non_empty_alias(candidate)
+            if matched is not None:
+                return matched
+        for value in alias.values():
+            matched = _non_empty_alias(value)
+            if matched is not None:
+                return matched
+        return fallback
+    return _non_empty_alias(alias) or fallback
+
+
+class CadenceEventService:
+    def __init__(self, documents: Any, events: IEventPublisher) -> None:
+        self._documents = documents
+        self._events = events
+
+    async def emit_due_async(self, now: datetime | None = None) -> list[DomainEvent]:
+        timestamp = now or utc_now()
+        contributors = await self._documents.list_async("contributors")
+        prompts = await self._documents.list_async("prompts")
+        last_prompts = self._last_prompts(prompts)
+        emitted: list[DomainEvent] = []
+        for contributor in contributors:
+            emitted.extend(await self._emit_for_contributor(contributor, last_prompts, timestamp))
+        return emitted
+
+    @staticmethod
+    def _last_prompts(prompts: list[dict[str, Any]]) -> dict[str, datetime]:
+        result: dict[str, datetime] = {}
+        for prompt in prompts:
+            chronicle_id = read_string(prompt, "chronicleId")
+            contributor_id = read_string(prompt, "contributorId")
+            created_at = _parse_date(prompt.get("createdAt"))
+            if chronicle_id is None or contributor_id is None or created_at is None:
+                continue
+            key = f"{chronicle_id}|{contributor_id}"
+            existing = result.get(key)
+            if existing is None or created_at > existing:
+                result[key] = created_at
+        return result
+
+    async def _emit_for_contributor(
+        self,
+        contributor: dict[str, Any],
+        last_prompts: Mapping[str, datetime],
+        timestamp: datetime,
+    ) -> list[DomainEvent]:
+        contributor_id = read_string(contributor, "id")
+        cadences = contributor.get("promptCadence")
+        if not contributor_id or not contributor_id.strip() or not isinstance(cadences, dict):
+            return []
+        household_id = read_string(contributor, "householdId")
+        emitted: list[DomainEvent] = []
+        for chronicle_id, raw_cadence in cadences.items():
+            cadence = raw_cadence if isinstance(raw_cadence, str) else "none"
+            last_at = last_prompts.get(f"{chronicle_id}|{contributor_id}")
+            if not Prompter.is_due(cadence, last_at, timestamp):
+                continue
+            event = self._event_for(
+                contributor,
+                contributor_id,
+                household_id,
+                chronicle_id,
+                cadence,
+                timestamp,
+            )
+            await self._events.publish_async(event)
+            emitted.append(event)
+        return emitted
+
+    @staticmethod
+    def _event_for(
+        contributor: Mapping[str, Any],
+        contributor_id: str,
+        household_id: str | None,
+        chronicle_id: str,
+        cadence: str,
+        timestamp: datetime,
+    ) -> DomainEvent:
+        return DomainEvent(
+            "checkin.due",
+            f"chronicles/{chronicle_id}/contributors/{contributor_id}",
+            {
+                "chronicle_id": chronicle_id,
+                "contributor_id": contributor_id,
+                "household_id": household_id,
+                "alias": _read_alias(contributor, chronicle_id, "Contributor"),
+                "cadence": cadence,
+            },
+            id=f"checkin-due-{chronicle_id}-{contributor_id}-{compact_date(timestamp)}",
+            time=timestamp,
+        )
+
+
+class CadencePromptService:
+    def __init__(
+        self,
+        documents: Any,
+        retriever: Any,
+        chat_client: Any,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        self._documents = documents
+        self._retriever = retriever
+        self._chat_client = chat_client
+        self._logger = logger
+
+    async def handle_async(
+        self, data: Mapping[str, Any], now: datetime | None = None
+    ) -> dict[str, Any] | None:
+        timestamp = now or utc_now()
+        chronicle_id = read_string(data, "chronicle_id") or read_string(data, "chronicleId")
+        contributor_id = read_string(data, "contributor_id") or read_string(data, "contributorId")
+        if (
+            not chronicle_id
+            or not chronicle_id.strip()
+            or not contributor_id
+            or not contributor_id.strip()
+        ):
+            return None
+        contributor = await self._find_contributor(contributor_id)
+        cadence = (
+            self._read_cadence(contributor, chronicle_id) or read_string(data, "cadence") or "none"
+        )
+        last_prompt_at = await self._last_prompt_at(chronicle_id, contributor_id)
+        if not Prompter.is_due(cadence, last_prompt_at, timestamp):
+            return None
+        alias = (
+            self._read_alias(contributor, chronicle_id)
+            or read_string(data, "alias")
+            or "Contributor"
+        )
+        household_id = (
+            read_string(contributor, "householdId")
+            or read_string(data, "household_id")
+            or read_string(data, "householdId")
+        )
+        context_household = household_id or chronicle_id
+        memories = await self._retrieve_memories(
+            chronicle_id, contributor_id, household_id, context_household
+        )
+        question = await self._generate_question(
+            chronicle_id,
+            contributor_id,
+            alias,
+            memories,
+            household_id,
+            context_household,
+        )
+        prompt = {
+            "id": f"prompt-{chronicle_id}-{contributor_id}-{compact_date(timestamp)}",
+            "householdId": household_id,
+            "chronicleId": chronicle_id,
+            "contributorId": contributor_id,
+            "alias": alias,
+            "cadence": cadence,
+            "question": question,
+            "status": "pending",
+            "createdAt": iso(timestamp),
+        }
+        await self._documents.upsert_async("prompts", prompt)
+        return prompt
+
+    async def _find_contributor(self, contributor_id: str) -> dict[str, Any] | None:
+        contributor = await self._documents.get_async("contributors", contributor_id, None)
+        if contributor is not None:
+            return contributor
+        matches = await self._documents.list_async("contributors")
+        for candidate in matches:
+            if (
+                read_string(candidate, "id") == contributor_id
+                or read_string(candidate, "userId") == contributor_id
+            ):
+                return candidate
+        return None
+
+    @staticmethod
+    def _read_cadence(contributor: Mapping[str, Any] | None, chronicle_id: str) -> str | None:
+        cadence = contributor.get("promptCadence") if isinstance(contributor, Mapping) else None
+        if isinstance(cadence, dict):
+            value = cadence.get(chronicle_id)
+            return value if isinstance(value, str) else None
+        return cadence if isinstance(cadence, str) else None
+
+    @staticmethod
+    def _read_alias(contributor: Mapping[str, Any] | None, chronicle_id: str) -> str | None:
+        alias = contributor.get("displayAlias") if isinstance(contributor, Mapping) else None
+        if isinstance(alias, dict):
+            exact = alias.get(chronicle_id)
+            if isinstance(exact, str):
+                return exact
+            wildcard = alias.get("*")
+            if isinstance(wildcard, str):
+                return wildcard
+            for value in alias.values():
+                if isinstance(value, str):
+                    return value
+            return None
+        return alias if isinstance(alias, str) else None
+
+    async def _last_prompt_at(self, chronicle_id: str, contributor_id: str) -> datetime | None:
+        prompts = await self._documents.list_async(
+            "prompts",
+            {"chronicleId": chronicle_id, "contributorId": contributor_id},
+        )
+        dates = [
+            parsed
+            for prompt in prompts
+            if (parsed := _parse_date(prompt.get("createdAt"))) is not None
+        ]
+        return max(dates) if dates else None
+
+    async def _retrieve_memories(
+        self,
+        chronicle_id: str,
+        contributor_id: str,
+        household_id: str | None,
+        context_household: str,
+    ) -> list[str]:
+        from ..agents.context import AiCallContext
+
+        try:
+            with AiCallContext.begin(context_household, "rag"):
+                return list(
+                    await self._retriever.retrieve_async(
+                        chronicle_id,
+                        contributor_id,
+                        "Ask a warm check-in question about a family memory",
+                        5,
+                        household_id,
+                    )
+                )
+        except AiQuotaExceededError as error:
+            if self._logger is not None:
+                self._logger.warning(
+                    "RAG retrieval quota deferred for %s/%s; continuing without memories: %s",
+                    chronicle_id,
+                    contributor_id,
+                    error,
+                )
+            return []
+
+    async def _generate_question(
+        self,
+        chronicle_id: str,
+        contributor_id: str,
+        alias: str,
+        memories: list[str],
+        household_id: str | None,
+        context_household: str,
+    ) -> str | None:
+        from ..agents.context import AiCallContext
+        from ..agents.prompter import PromptContext
+
+        try:
+            with AiCallContext.begin(context_household, "prompter"):
+                return await Prompter.generate_question_async(
+                    PromptContext(
+                        chronicle_id,
+                        contributor_id,
+                        alias,
+                        memories=tuple(memories),
+                        household_id=household_id,
+                    ),
+                    self._chat_client,
+                )
+        except InvalidOperationError as error:
+            if self._logger is not None:
+                self._logger.warning(
+                    "Prompt model is not configured; persisting prompt without question: %s",
+                    error,
+                )
+            return None
+        except AiQuotaExceededError as error:
+            if self._logger is not None:
+                self._logger.warning(
+                    "Prompt quota deferred for %s/%s; persisting prompt without question: %s",
+                    chronicle_id,
+                    contributor_id,
+                    error,
+                )
+            return None
