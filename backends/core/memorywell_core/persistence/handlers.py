@@ -25,17 +25,20 @@ class MemoryMessageLoader:
         message_name: str,
         logger: logging.Logger | None = None,
     ) -> MemoryDocument | None:
+        memory_id = None
+        chronicle_id = None
         if isinstance(root, dict):
-            memory_id = read_string(root, "memory_id")
-            if memory_id is None:
-                memory_id = read_string(root, "memoryId")
-            chronicle_id = read_string(root, "chronicle_id")
-            if chronicle_id is None:
-                chronicle_id = read_string(root, "chronicleId")
-        else:
-            memory_id = None
-            chronicle_id = None
-        if memory_id is None or not memory_id.strip():
+            for key in ("memory_id", "memoryId"):
+                value = root.get(key)
+                if isinstance(value, str):
+                    memory_id = value
+                    break
+            for key in ("chronicle_id", "chronicleId"):
+                value = root.get(key)
+                if isinstance(value, str):
+                    chronicle_id = value
+                    break
+        if not isinstance(memory_id, str) or not memory_id.strip():
             raise InvalidOperationError(f"{message_name} message is missing memory_id.")
         memory = await repository.get_async(memory_id, chronicle_id)
         if memory is None and logger is not None:
