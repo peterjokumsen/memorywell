@@ -97,4 +97,30 @@ describe('findApiRouteViolations', () => {
       'backends/bff/Functions/BffFunctions.cs: Route "review/alias/{flagId}/applyAlias" is not kebab-case',
     );
   });
+
+  it('fails closed when route sources are missing entirely', () => {
+    const root = makeTempDir();
+    expect(findApiRouteViolations(root)).toContain(
+      'backends/bff/Functions: route source directory is missing',
+    );
+  });
+
+  it('delegates to the Python route validator when present', () => {
+    const root = makeTempDir();
+    mkdirSync(join(root, 'backends/bff/memorywell_bff'), { recursive: true });
+    writeFileSync(join(root, 'backends/bff/memorywell_bff/__init__.py'), '');
+    writeFileSync(
+      join(root, 'backends/bff/memorywell_bff/routes.py'),
+      [
+        'import argparse, json, sys',
+        'parser = argparse.ArgumentParser()',
+        'parser.add_argument("--root")',
+        'parser.add_argument("--json", action="store_true")',
+        'parser.parse_args()',
+        'print(json.dumps(["fake violation"]))',
+        'sys.exit(1)',
+      ].join('\n'),
+    );
+    expect(findApiRouteViolations(root)).toEqual(['fake violation']);
+  });
 });

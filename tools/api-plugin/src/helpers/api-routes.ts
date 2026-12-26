@@ -1,5 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 const KEBAB_CASE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
@@ -37,11 +38,48 @@ function collectQuotedStrings(block: string): string[] {
   return values;
 }
 
+function checkPythonRoutes(root: string): string[] | null {
+  const validatorModule = join(root, 'backends/bff/memorywell_bff/routes.py');
+  if (!existsSync(validatorModule)) {
+    return null;
+  }
+  const result = spawnSync(
+    '/usr/bin/python3',
+    ['-m', 'memorywell_bff.routes', '--root', root, '--json'],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        PYTHONPATH: [join(root, 'backends/bff'), process.env.PYTHONPATH]
+          .filter(Boolean)
+          .join(delimiter),
+      },
+      encoding: 'utf8',
+    },
+  );
+  if (result.error) {
+    return [`Python BFF route validator failed to start: ${result.error.message}`];
+  }
+  try {
+    const parsed: unknown = JSON.parse((result.stdout ?? '').trim() || '[]');
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
+      return ['Python BFF route validator returned invalid JSON'];
+    }
+    if (result.status !== 0 && parsed.length === 0) {
+      return ['Python BFF route validator failed without diagnostics'];
+    }
+    return parsed;
+  } catch {
+    const detail = (result.stderr ?? result.stdout ?? '').trim().slice(0, 500);
+    return [`Python BFF route validator failed (exit ${result.status ?? 'error'}): ${detail}`];
+  }
+}
+
 function checkBffRoutes(root: string): string[] {
   const violations: string[] = [];
   const functionsDir = join(root, 'backends/bff/Functions');
   if (!existsSync(functionsDir)) {
-    return violations;
+    return ['backends/bff/Functions: route source directory is missing'];
   }
   for (const file of readdirSync(functionsDir)
     .filter((name) => name.endsWith('.cs'))
@@ -111,7 +149,8 @@ function checkOpenApiPaths(root: string): string[] {
 }
 
 export function findApiRouteViolations(root: string): string[] {
-  const violations = [
+  const pythonViolations = checkPythonRoutes(root);
+  const violations = pythonViolations ?? [
     ...checkBffRoutes(root),
     ...checkClientEntities(root),
     ...checkOpenApiPaths(root),

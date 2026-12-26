@@ -1,0 +1,138 @@
+"""Shared BFF result, entity metadata and document helpers."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC
+from typing import Any
+
+from memorywell_core.errors import InvalidOperationError
+from memorywell_core.security import MemoryWellRole
+
+
+@dataclass(frozen=True)
+class BffResult:
+    status_code: int
+    body: str = ""
+    content_type: str = "text/plain"
+    retry_after_seconds: int | None = None
+
+    @staticmethod
+    def json_result(status: int, body: str) -> BffResult:
+        return BffResult(status, body, "application/json")
+
+    @staticmethod
+    def text(status: int, body: str = "") -> BffResult:
+        return BffResult(status, body, "text/plain")
+
+
+@dataclass(frozen=True)
+class EntityDefinition:
+    name: str
+    partition_key_field: str
+    required_fields: tuple[str, ...]
+    defaults: Mapping[str, Any] = field(default_factory=dict)
+
+
+class BffEntities:
+    _ALL = (
+        EntityDefinition("households", "id", ("name",)),
+        EntityDefinition("chronicles", "householdId", ("name", "householdId")),
+        EntityDefinition("contributors", "householdId", ("name", "householdId")),
+        EntityDefinition("invites", "householdId", ("householdId",)),
+        EntityDefinition("prompts", "chronicleId", ("chronicleId",)),
+        EntityDefinition("memories", "chronicleId", ("chronicleId",)),
+        EntityDefinition("transcripts", "chronicleId", ("chronicleId",)),
+        EntityDefinition("flags", "chronicleId", ("chronicleId",)),
+        EntityDefinition("aliasHistory", "chronicleId", ("chronicleId",)),
+        EntityDefinition("digests", "chronicleId", ("chronicleId",)),
+    )
+    ALL = _ALL
+
+    @staticmethod
+    def get(name: str) -> EntityDefinition:
+        for entity in BffEntities._ALL:
+            if entity.name == name:
+                return entity
+        raise InvalidOperationError(f"Unknown entity: {name}")
+
+
+@dataclass(frozen=True)
+class BffVersionedDocument:
+    document: dict[str, Any]
+    version: str
+
+
+@dataclass(frozen=True)
+class BffMembership:
+    household_id: str
+    contributor_id: str
+    user_id: str
+    role: MemoryWellRole
+
+
+@dataclass(frozen=True)
+class BffAccessDecision:
+    allowed: bool
+    status_code: int = 200
+    message: str = ""
+    role: MemoryWellRole | None = None
+
+    @staticmethod
+    def allow(role: MemoryWellRole | None) -> BffAccessDecision:
+        return BffAccessDecision(True, role=role)
+
+    @staticmethod
+    def unauthorized() -> BffAccessDecision:
+        return BffAccessDecision(False, 401, "Unauthorized")
+
+    @staticmethod
+    def forbidden() -> BffAccessDecision:
+        return BffAccessDecision(False, 403, "Forbidden")
+
+
+def read_string(document: Mapping[str, Any] | None, key: str) -> str | None:
+    if not isinstance(document, Mapping):
+        return None
+    value = document.get(key)
+    return value if isinstance(value, str) else None
+
+
+def read_bool(document: Mapping[str, Any] | None, key: str) -> bool | None:
+    if not isinstance(document, Mapping):
+        return None
+    value = document.get(key)
+    return value if isinstance(value, bool) else None
+
+
+def read_non_empty(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    return value
+
+
+def is_truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, float):
+        return bool(value)
+    if isinstance(value, str):
+        return len(value) > 0
+    if isinstance(value, list | dict):
+        return len(value) > 0
+    return False
+
+
+def is_deleted(document: Mapping[str, Any] | None) -> bool:
+    if not isinstance(document, Mapping):
+        return False
+    return is_truthy(document.get("isDeleted")) or is_truthy(document.get("deletedAt"))
+
+
+def utc_now_string() -> str:
+    from datetime import datetime
+
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")

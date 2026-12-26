@@ -61,26 +61,35 @@ Total: 99 C# files (64 production, 35 test/support). Root MSBuild/formatting:
 | `backends/core/tests/PrincipalParserTests.cs`                   | `backends/core/tests/test_principal_parser.py`                       | ported (#489)  |
 | `backends/core/tests/RagRetrievalTests.cs`                      | `backends/core/tests/test_rag_retrieval.py`                          | ported (#489)  |
 | `backends/core/tests/TelemetrySafeguardsTests.cs`               | `backends/core/tests/test_telemetry_safeguards.py`                   | ported (#489)  |
-| `backends/bff/tests/BffAgentFunctionsTests.cs`                  | `backends/bff/tests/test_bffagentfunctionstests.py`                  | pending (#490) |
-| `backends/bff/tests/BffAuthorizationScopeRegressionTests.cs`    | `backends/bff/tests/test_bffauthorizationscoperegressiontests.py`    | pending (#490) |
-| `backends/bff/tests/BffAuthorizationTests.cs`                   | `backends/bff/tests/test_bffauthorizationtests.py`                   | pending (#490) |
-| `backends/bff/tests/BffCoreAdaptersTests.cs`                    | `backends/bff/tests/test_bffcoreadapterstests.py`                    | pending (#490) |
-| `backends/bff/tests/BffCorsPolicyTests.cs`                      | `backends/bff/tests/test_bffcorspolicytests.py`                      | pending (#490) |
-| `backends/bff/tests/BffCrudParityTests.cs`                      | `backends/bff/tests/test_bffcrudparitytests.py`                      | pending (#490) |
-| `backends/bff/tests/BffInviteClaimTests.cs`                     | `backends/bff/tests/test_bffinviteclaimtests.py`                     | pending (#490) |
-| `backends/bff/tests/BffMemoryProcessingTests.cs`                | `backends/bff/tests/test_bffmemoryprocessingtests.py`                | pending (#490) |
-| `backends/bff/tests/BffMemoryVisibilityTests.cs`                | `backends/bff/tests/test_bffmemoryvisibilitytests.py`                | pending (#490) |
-| `backends/bff/tests/BffOwnerBootstrapCasTests.cs`               | `backends/bff/tests/test_bffownerbootstrapcastests.py`               | pending (#490) |
-| `backends/bff/tests/BffReviewFunctionTests.cs`                  | `backends/bff/tests/test_bffreviewfunctiontests.py`                  | pending (#490) |
-| `backends/bff/tests/BffReviewServiceTests.cs`                   | `backends/bff/tests/test_bffreviewservicetests.py`                   | pending (#490) |
-| `backends/bff/tests/BffSessionTests.cs`                         | `backends/bff/tests/test_bffsessiontests.py`                         | pending (#490) |
-| `backends/bff/tests/BffSetupFencingTests.cs`                    | `backends/bff/tests/test_bffsetupfencingtests.py`                    | pending (#490) |
-| `backends/bff/tests/BffTestHelpers.cs`                          | `backends/bff/tests/test_bfftesthelpers.py`                          | pending (#490) |
-| `backends/bff/tests/CosmosEntityStoreConfigTests.cs`            | `backends/bff/tests/test_cosmosentitystoreconfigtests.py`            | pending (#490) |
-| `backends/bff/tests/TestMemoryWriter.cs`                        | `backends/bff/tests/test_testmemorywriter.py`                        | pending (#490) |
+| `backends/bff/tests/BffAgentFunctionsTests.cs`                  | `backends/bff/tests/test_bff_agent_functions.py`                     | ported (#490)  |
+| `backends/bff/tests/BffAuthorizationScopeRegressionTests.cs`    | `backends/bff/tests/test_bff_authorization_scope_regression.py`      | ported (#490)  |
+| `backends/bff/tests/BffAuthorizationTests.cs`                   | `backends/bff/tests/test_bff_authorization.py`                       | ported (#490)  |
+| `backends/bff/tests/BffCoreAdaptersTests.cs`                    | `backends/bff/tests/test_bff_core_adapters.py`                       | ported (#490)  |
+| `backends/bff/tests/BffCorsPolicyTests.cs`                      | `backends/bff/tests/test_bff_cors_policy.py`                         | ported (#490)  |
+| `backends/bff/tests/BffCrudParityTests.cs`                      | `backends/bff/tests/test_bff_crud_parity.py`                         | ported (#490)  |
+| `backends/bff/tests/BffInviteClaimTests.cs`                     | `backends/bff/tests/test_bff_invite_claim.py`                        | ported (#490)  |
+| `backends/bff/tests/BffMemoryProcessingTests.cs`                | `backends/bff/tests/test_bff_memory_processing.py`                   | ported (#490)  |
+| `backends/bff/tests/BffMemoryVisibilityTests.cs`                | `backends/bff/tests/test_bff_memory_visibility.py`                   | ported (#490)  |
+| `backends/bff/tests/BffOwnerBootstrapCasTests.cs`               | `backends/bff/tests/test_bff_owner_bootstrap_cas.py`                 | ported (#490)  |
+| `backends/bff/tests/BffReviewFunctionTests.cs`                  | `backends/bff/tests/test_bff_review_function.py`                     | ported (#490)  |
+| `backends/bff/tests/BffReviewServiceTests.cs`                   | `backends/bff/tests/test_bff_review_service.py`                      | ported (#490)  |
+| `backends/bff/tests/BffSessionTests.cs`                         | `backends/bff/tests/test_bff_session.py`                             | ported (#490)  |
+| `backends/bff/tests/BffSetupFencingTests.cs`                    | `backends/bff/tests/test_bff_setup_fencing.py`                       | ported (#490)  |
+| `backends/bff/tests/BffTestHelpers.cs`                          | inline helpers in BFF tests                                          | ported (#490)  |
+| `backends/bff/tests/CosmosEntityStoreConfigTests.cs`            | `backends/bff/tests/test_cosmos_entity_store_config.py`              | ported (#490)  |
+| `backends/bff/tests/TestMemoryWriter.cs`                        | FakeMemoryWriter in test_bff_agent_functions.py                      | ported (#490)  |
 | `backends/workers/tests/FunctionHandlerTests.cs`                | `backends/workers/tests/test_functionhandlertests.py`                | pending (#491) |
 | `backends/workers/tests/StorageQueueProcessingFunctionTests.cs` | `backends/workers/tests/test_storagequeueprocessingfunctiontests.py` | pending (#491) |
 | `backends/workers/tests/StorageQueueTriggerTests.cs`            | `backends/workers/tests/test_storagequeuetriggertests.py`            | pending (#491) |
+
+## BFF parity evidence (#490)
+
+- All 20 production C# BFF files are ported under `backends/bff/memorywell_bff` with `backends/bff/function_app.py` registering all 28 Azure Functions v2 routes.
+- Security/authorization parity preserved: server-derived memberships, provider matching, body/query scope fencing, Owner bootstrap CAS/fencing/reconciliation, invite hashing/atomic claim, review rollback, CORS allowlists and upload bounds.
+- `memorywell_bff/routes.py` fails closed on missing Python Functions/OpenAPI/TS client sources, validates all 28 handlers against metadata and OpenAPI, and is wired into `backends-bff:python:lint`; the TS guard delegates to it when present.
+- OpenAPI contract output is semantically equal to `backends/bff/openapi.json` (27 paths, 10 schemas); `libs/ts-lib-api-types` generation contract unchanged.
+- Python BFF test suite: 84 tests, ~80% line/branch coverage (Cobertura XML at `coverage/backends/bff/coverage.xml`); Ruff/complexity/routes/Pyright clean.
+- Existing .NET BFF host/tests and default Playwright host setup remain intact during the transition; no live deployment/cutover performed.
 
 ## Core parity evidence (#489)
 

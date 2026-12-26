@@ -35,7 +35,7 @@
       "inputs": ["default", "pythonBackend", "dotnetShared"],
       "options": {
         "cwd": "{workspaceRoot}/backends",
-        "command": "uv run --frozen --all-packages --group dev ruff check --no-cache bff/memorywell_bff bff/tests && PYTHONPATH=../tools/ci-cli uv run --frozen --all-packages --group dev python -m memwell_ci.complexity lint"
+        "command": "uv run --frozen --all-packages --group dev ruff check --no-cache bff/memorywell_bff bff/tests && PYTHONPATH=../tools/ci-cli uv run --frozen --all-packages --group dev python -m memwell_ci.complexity lint && uv run --frozen --all-packages --group dev python -m memorywell_bff.routes --root .."
       }
     },
     "python:format:check": {

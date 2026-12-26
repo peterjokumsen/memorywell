@@ -243,6 +243,12 @@ class CorsPolicySettings:
         return cls.from_value(config.get(cls.CONFIGURATION_KEY), is_development)
 
     @classmethod
+    def from_environment(cls, is_development: bool = False) -> CorsPolicySettings:
+        import os
+
+        return cls.from_value(os.environ.get(cls.ENVIRONMENT_KEY), is_development)
+
+    @classmethod
     def from_value(cls, raw: str | None, is_development: bool = False) -> CorsPolicySettings:
         origins = cls.parse_origins(raw)
         if not origins and is_development:
