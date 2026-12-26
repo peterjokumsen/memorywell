@@ -65,7 +65,7 @@ var containers containerDefinition[] = [
 ]
 
 var cosmosDataContributorRoleId = '00000000-0000-0000-0000-000000000002'
-var nonProdProfile = profile.name == 'dev' || profile.name == 'staging'
+var nonProdProfile = profile.environment == 'dev' || profile.environment == 'staging'
 var dataRoleExtraPrincipals = union(
   empty(inputs.global.developerPrincipalObjectId) ? [] : [inputs.global.developerPrincipalObjectId],
   (nonProdProfile && !empty(deploymentPrincipalObjectId)) ? [deploymentPrincipalObjectId] : [],
