@@ -52,12 +52,9 @@ func (o *Options) ensureResourceGroup(ctx context.Context) (string, int) {
 	}
 	o.Log.Info("Ensuring resource group " + cfg.RGName + " exists...")
 	if state == "absent" {
-		o.Az.Run(ctx, az.AZ(
-			"group", "create",
-			flagName, cfg.RGName,
-			flagLocation, cfg.Location,
-			"--tags", strings.Join(o.resourceGroupTags(), " "),
-		))
+		args := []string{"group", "create", flagName, cfg.RGName, flagLocation, cfg.Location, "--tags"}
+		args = append(args, o.resourceGroupTags()...)
+		o.Az.Run(ctx, az.AZ(args...))
 	} else {
 		args := []string{"group", "update", flagName, cfg.RGName, "--set"}
 		for _, tag := range o.resourceGroupTags() {
