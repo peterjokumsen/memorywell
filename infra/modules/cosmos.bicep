@@ -3,6 +3,8 @@ import { resolveProfile } from '../_types.bicep'
 
 param inputs ResourceGroupInputs
 param identityPrincipalIds string[]
+param deploymentPrincipalObjectId string = ''
+param signedInPrincipalObjectId string = ''
 @allowed(['serverless', 'provisioned'])
 param cosmosMode string = 'serverless'
 // Free tier is provisioned-only and requires subscription/region eligibility.
@@ -63,9 +65,15 @@ var containers containerDefinition[] = [
 ]
 
 var cosmosDataContributorRoleId = '00000000-0000-0000-0000-000000000002'
-var dataRolePrincipalIds = empty(inputs.global.developerPrincipalObjectId)
+var nonProdProfile = profile.environment == 'dev' || profile.environment == 'staging'
+var dataRoleExtraPrincipals = union(
+  empty(inputs.global.developerPrincipalObjectId) ? [] : [inputs.global.developerPrincipalObjectId],
+  (nonProdProfile && !empty(deploymentPrincipalObjectId)) ? [deploymentPrincipalObjectId] : [],
+  (nonProdProfile && !empty(signedInPrincipalObjectId)) ? [signedInPrincipalObjectId] : []
+)
+var dataRolePrincipalIds = empty(dataRoleExtraPrincipals)
   ? identityPrincipalIds
-  : union(identityPrincipalIds, [inputs.global.developerPrincipalObjectId])
+  : union(identityPrincipalIds, dataRoleExtraPrincipals)
 
 resource account 'Microsoft.DocumentDB/databaseAccounts@2025-10-15' = {
   name: '${inputs.global.cosmosAccountName}${guardSuffix}'

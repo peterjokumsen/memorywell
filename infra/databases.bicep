@@ -16,6 +16,7 @@ param postgresClientIp string = ''
 param postgresAdministratorPassword string = ''
 param developerPrincipalObjectId string = ''
 param deploymentPrincipalObjectId string = ''
+param signedInPrincipalObjectId string = ''
 @allowed(['serverless', 'provisioned'])
 param cosmosMode string = 'serverless'
 param enableFreeTier bool = false
@@ -104,6 +105,8 @@ module cosmos './modules/cosmos.bicep' = {
   params: {
     inputs: inputs
     identityPrincipalIds: identityPrincipalIds
+    deploymentPrincipalObjectId: environment != 'dev' ? deploymentPrincipalObjectId : ''
+    signedInPrincipalObjectId: signedInPrincipalObjectId
     cosmosMode: cosmosMode
     enableFreeTier: enableFreeTier
     sharedThroughput: cosmosSharedThroughput

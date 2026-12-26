@@ -383,8 +383,11 @@ func TestDeploymentProfileContractWiring(t *testing.T) {
 		"Private profiles must disable Cosmos public network access",
 		"usePrivateEndpoint && disablePublicNetworkAccessEffective ? 'Disabled' : 'Enabled'",
 		"disableLocalAuth: true",
-		"var dataRolePrincipalIds = empty(inputs.global.developerPrincipalObjectId)",
-		"union(identityPrincipalIds, [inputs.global.developerPrincipalObjectId])",
+		"var dataRolePrincipalIds = empty(dataRoleExtraPrincipals)",
+		"union(identityPrincipalIds, dataRoleExtraPrincipals)",
+		"var nonProdProfile = profile.environment == 'dev' || profile.environment == 'staging'",
+		"(nonProdProfile && !empty(deploymentPrincipalObjectId))",
+		"(nonProdProfile && !empty(signedInPrincipalObjectId))",
 		"for principal in dataRolePrincipalIds: {",
 	} {
 		if !strings.Contains(cosmos, want) {
