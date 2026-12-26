@@ -1454,3 +1454,22 @@ func TestProvisionEventGridDoesNotRetryPermanentFailure(t *testing.T) {
 		t.Fatalf("attempts=%d sleeps=%v, want 1/0", attempts, sleeps)
 	}
 }
+
+func TestSignedInPrincipalObjectID(t *testing.T) {
+	t.Setenv("CI", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	opts, _, _ := newProvisionOptions(t)
+	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "ad signed-in-user") {
+			return az.Result{Stdout: "signed-in-oid\n"}
+		}
+		return az.Result{}
+	}}
+	if got := opts.signedInPrincipalObjectID(); got != "signed-in-oid" {
+		t.Fatalf("got %q", got)
+	}
+	t.Setenv("CI", "true")
+	if got := opts.signedInPrincipalObjectID(); got != "" {
+		t.Fatalf("ci got %q", got)
+	}
+}
