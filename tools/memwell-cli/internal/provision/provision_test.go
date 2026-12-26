@@ -1473,3 +1473,21 @@ func TestSignedInPrincipalObjectID(t *testing.T) {
 		t.Fatalf("ci got %q", got)
 	}
 }
+
+func TestDatabasesDeploymentArgsIncludesSignedInPrincipal(t *testing.T) {
+	t.Setenv("CI", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	opts, _, _ := newProvisionOptions(t)
+	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "ad signed-in-user") {
+			return az.Result{Stdout: "signed-in-oid\n"}
+		}
+		return az.Result{}
+	}}
+	outputs := &config.Outputs{}
+	saveTestOutputs(t, opts, nil, map[string]any{"identityPrincipalId": "principal"}, nil)
+	args := opts.databasesDeploymentArgs("dep", outputs, "principal", "1.2.3.4")
+	if got := paramFromArgs(args, "signedInPrincipalObjectId"); got != "signed-in-oid" {
+		t.Fatalf("got %q", got)
+	}
+}
