@@ -36,7 +36,6 @@ var baseAppSettings = [
   { name: 'CosmosDBConnection__clientId', value: identityClientId }
   { name: 'CosmosDB_name', value: cosmosDatabase }
   { name: 'AZURE_CLIENT_ID', value: identityClientId }
-  { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'python' }
   { name: 'OTEL_SERVICE_NAME', value: 'memorywell-bff' }
   { name: 'DEPLOYMENT_ENVIRONMENT', value: inputs.global.environment }
   { name: 'OTEL_TRACES_SAMPLER_ARG', value: inputs.global.environment == 'dev' ? '1.0' : '0.25' }
