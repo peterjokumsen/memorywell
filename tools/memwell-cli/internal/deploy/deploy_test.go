@@ -413,3 +413,21 @@ func TestSubscriptionNameRefresh(t *testing.T) {
 		t.Fatalf("calls = %d, want refresh", calls)
 	}
 }
+
+func TestFetchOutputsSettleDelay(t *testing.T) {
+	logger, _ := newLogger()
+	calls := 0
+	fake := &az.Fake{Handler: func(az.Command) az.Result {
+		calls++
+		return az.Result{Stdout: "a\tb\tc\n"}
+	}}
+	sleeps := 0
+	dep := &Deployment{Az: fake, Log: logger, Sleep: func(d time.Duration) { sleeps++ }, OutputAttempts: 2, OutputDelay: 0}
+	out, err := dep.FetchOutputs(context.Background(), "dep", "query", 3)
+	if err != nil || out != "a\tb\tc" {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+	if sleeps == 0 {
+		t.Fatal("expected settle delay sleep")
+	}
+}
