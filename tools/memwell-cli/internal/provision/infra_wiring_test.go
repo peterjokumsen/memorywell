@@ -427,8 +427,6 @@ func TestFunctionAppsUsePythonRuntimeOnFlexConsumptionWithoutSecurityNarrowing(t
 		for _, want := range []string{
 			"name: 'python'",
 			"version: '3.11'",
-			"name: 'FUNCTIONS_WORKER_RUNTIME'",
-			"value: 'python'",
 			"name: 'FC1'",
 			"tier: 'FlexConsumption'",
 			"instanceMemoryMB: 2048",
@@ -445,6 +443,9 @@ func TestFunctionAppsUsePythonRuntimeOnFlexConsumptionWithoutSecurityNarrowing(t
 			if !strings.Contains(text, want) {
 				t.Errorf("%s missing Python Flex/security contract %q", relative, want)
 			}
+		}
+		if strings.Contains(text, "name: 'FUNCTIONS_WORKER_RUNTIME'") {
+			t.Errorf("%s must not declare invalid FUNCTIONS_WORKER_RUNTIME app setting", relative)
 		}
 	}
 	for _, relative := range []string{
