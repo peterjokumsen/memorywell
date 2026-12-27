@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
@@ -37,26 +38,33 @@ type AppInsightsProbe struct{ opts telemetryProbeOptions }
 
 func (p AppInsightsProbe) Run(ctx context.Context) (int, int) {
 	name := fmt.Sprintf("ai-%s-%s", p.opts.Config.BaseName, p.opts.Config.Environment)
-	result := p.opts.Az.Capture(ctx, az.AZ(
-		"monitor", "app-insights", "component", "show",
-		"--app", name, flagResourceGroup, p.opts.Config.RGName,
-		flagQuery, "{name:name,connectionString:connectionString}", "-o", "json",
-	), false)
-	if result.ExitCode != 0 {
-		p.opts.Log.Info("Application Insights: skipped (not provisioned yet).")
-		return 0, 1
+	const maxAttempts = 3
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		result := p.opts.Az.Capture(ctx, az.AZ(
+			"monitor", "app-insights", "component", "show",
+			"--app", name, flagResourceGroup, p.opts.Config.RGName,
+			flagQuery, "{name:name,connectionString:connectionString}", "-o", "json",
+		), false)
+		if result.ExitCode != 0 {
+			p.opts.Log.Info("Application Insights: skipped (not provisioned yet).")
+			return 0, 1
+		}
+		var info appInsightsInfo
+		if err := json.Unmarshal([]byte(result.Stdout), &info); err != nil {
+			p.opts.Log.Error("Application Insights: could not parse configuration response.")
+			return 1, 0
+		}
+		if strings.TrimSpace(info.ConnectionString) != "" {
+			p.opts.Log.Success("Application Insights " + name + ": configured.")
+			return 0, 0
+		}
+		if attempt < maxAttempts {
+			p.opts.Log.Info(fmt.Sprintf("Application Insights %s: connection string not yet available; retrying (%d/%d).", name, attempt, maxAttempts))
+			time.Sleep(5 * time.Second)
+		}
 	}
-	var info appInsightsInfo
-	if err := json.Unmarshal([]byte(result.Stdout), &info); err != nil {
-		p.opts.Log.Error("Application Insights: could not parse configuration response.")
-		return 1, 0
-	}
-	if strings.TrimSpace(info.ConnectionString) == "" {
-		p.opts.Log.Error("Application Insights " + name + ": connection string is missing.")
-		return 1, 0
-	}
-	p.opts.Log.Success("Application Insights " + name + ": configured.")
-	return 0, 0
+	p.opts.Log.Error("Application Insights " + name + ": connection string is missing.")
+	return 1, 0
 }
 
 type AppTelemetryConfigProbe struct {
