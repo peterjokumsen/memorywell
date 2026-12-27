@@ -111,7 +111,9 @@ initial-owner bootstrap.
 databases --ignore-cache`) to repair an existing dev deployment. Staging
   and prod remain private and do not grant this operator role; run owner
   recovery there from an approved private-network operator identity with an
-  explicit scoped Cosmos data role.
+  explicit scoped Cosmos data role. Dev and staging now also grant the
+  deployment principal (and the signed-in user on local runs) the scoped
+  Cosmos DB Data Contributor role automatically during provisioning.
 
 Safe existing-instance recovery:
 

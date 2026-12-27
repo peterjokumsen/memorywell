@@ -1454,3 +1454,88 @@ func TestProvisionEventGridDoesNotRetryPermanentFailure(t *testing.T) {
 		t.Fatalf("attempts=%d sleeps=%v, want 1/0", attempts, sleeps)
 	}
 }
+
+func TestSignedInPrincipalObjectID(t *testing.T) {
+	cases := []struct {
+		name      string
+		ci        string
+		ghActions string
+		handler   func(cmd az.Command) az.Result
+		want      string
+		wantCalls bool
+	}{
+		{
+			name:      "success",
+			ci:        "",
+			ghActions: "",
+			handler: func(cmd az.Command) az.Result {
+				return az.Result{Stdout: "signed-in-oid\n"}
+			},
+			want:      "signed-in-oid",
+			wantCalls: true,
+		},
+		{
+			name:      "nonzero exit with stdout",
+			ci:        "",
+			ghActions: "",
+			handler: func(cmd az.Command) az.Result {
+				return az.Result{ExitCode: 1, Stdout: "ignored\n"}
+			},
+			want:      "",
+			wantCalls: true,
+		},
+		{
+			name:      "ci set",
+			ci:        "true",
+			ghActions: "",
+			handler: func(cmd az.Command) az.Result {
+				return az.Result{Stdout: "should-not-run\n"}
+			},
+			want:      "",
+			wantCalls: false,
+		},
+		{
+			name:      "github actions set",
+			ci:        "",
+			ghActions: "true",
+			handler: func(cmd az.Command) az.Result {
+				return az.Result{Stdout: "should-not-run\n"}
+			},
+			want:      "",
+			wantCalls: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CI", tc.ci)
+			t.Setenv("GITHUB_ACTIONS", tc.ghActions)
+			opts, _, _ := newProvisionOptions(t)
+			fake := &az.Fake{Handler: tc.handler}
+			opts.Az = fake
+			if got := opts.signedInPrincipalObjectID(); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			if tc.wantCalls != (len(fake.Captured()) > 0) {
+				t.Fatalf("cli calls = %d, wantCalls=%v", len(fake.Captured()), tc.wantCalls)
+			}
+		})
+	}
+}
+
+func TestDatabasesDeploymentArgsIncludesSignedInPrincipal(t *testing.T) {
+	t.Setenv("CI", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	opts, _, _ := newProvisionOptions(t)
+	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "ad signed-in-user") {
+			return az.Result{Stdout: "signed-in-oid\n"}
+		}
+		return az.Result{}
+	}}
+	outputs := &config.Outputs{}
+	saveTestOutputs(t, opts, nil, map[string]any{"identityPrincipalId": "principal"}, nil)
+	args := opts.databasesDeploymentArgs("dep", outputs, "principal", "1.2.3.4")
+	if got := paramFromArgs(args, "signedInPrincipalObjectId"); got != "signed-in-oid" {
+		t.Fatalf("got %q", got)
+	}
+}
