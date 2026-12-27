@@ -117,7 +117,7 @@ func (d *Deployment) ensureDefaults() {
 		d.Timeout = 30 * time.Minute
 	}
 	if d.OutputAttempts <= 0 {
-		d.OutputAttempts = 10
+		d.OutputAttempts = 20
 	}
 	if d.OutputDelay <= 0 {
 		d.OutputDelay = 10 * time.Second
@@ -138,7 +138,7 @@ func New(azRunner az.Runner, logger *log.Logger) *Deployment {
 		Log:            logger,
 		PollEvery:      15 * time.Second,
 		Sleep:          time.Sleep,
-		OutputAttempts: 10,
+		OutputAttempts: 20,
 		OutputDelay:    10 * time.Second,
 		Timeout:        30 * time.Minute,
 		Now:            time.Now,
@@ -1095,6 +1095,8 @@ func (d *Deployment) FetchOutputs(ctx context.Context, deploymentName, query str
 		}
 		return strings.Join(fields, "\t"), nil
 	}
+	// Allow Azure to settle before the first output query.
+	d.Sleep(5 * time.Second)
 	for attempt := 1; ; attempt++ {
 		result := d.Az.Capture(ctx, az.AZ(
 			"deployment", "sub", "show", flagName, deploymentName,
