@@ -431,3 +431,16 @@ func TestFetchOutputsSettleDelay(t *testing.T) {
 		t.Fatal("expected settle delay sleep")
 	}
 }
+
+func TestNewDeploymentDefaults(t *testing.T) {
+	logger, _ := newLogger()
+	dep := New(&az.Fake{Handler: func(az.Command) az.Result { return az.Result{Stdout: "a\n"} }}, logger)
+	if dep.OutputAttempts != 20 {
+		t.Fatalf("OutputAttempts = %d", dep.OutputAttempts)
+	}
+	dep.Sleep = noSleep
+	out, err := dep.FetchOutputs(context.Background(), "dep", "query", 1)
+	if err != nil || out != "a" {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+}
