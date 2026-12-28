@@ -220,6 +220,26 @@ describe('TimelineComponent', () => {
     expect(comp.hasActiveFilters()).toBe(false);
   });
 
+  it('matches mixed voice-and-photo memories in both media type filters', async () => {
+    await setRole('Owner');
+    comp.memories.set([
+      memory({
+        id: 'mixed',
+        hasAudio: true,
+        audioUrl: '/api/media/mixed?kind=voice',
+        photoUrl: '/api/media/mixed?kind=photo&variant=display',
+      }),
+      memory({ id: 'text-only', text: 'Text only memory' }),
+    ]);
+
+    comp.typeFilter.set('voice');
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['mixed']);
+    comp.typeFilter.set('photo');
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['mixed']);
+    comp.typeFilter.set('text');
+    expect(comp.filteredMemories().map((item) => item.id)).toEqual(['text-only']);
+  });
+
   it('shows a friendly API error without technical details when loading fails', async () => {
     vi.spyOn(defaultBffClient, 'listMemories').mockRejectedValue(
       new ApiError(404, friendlyMessageForStatus(404), undefined, {
