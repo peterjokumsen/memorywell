@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from memorywell_core.agents import (
     ChatMessage,
@@ -380,3 +380,184 @@ async def test_memory_writer_handler_schedules_followup() -> None:
     assert len(calls) == 1
     assert calls[0][0][:3] == ("c1", "contrib-1", "A memory")
     _ = documents
+
+
+async def _seed_prompt(documents, **overrides):
+    prompt = {
+        "id": "p1",
+        "householdId": "h1",
+        "chronicleId": "c1",
+        "contributorId": "contrib-1",
+        "question": "What happened?",
+        "status": "pending",
+        "createdAt": "2026-12-21T08:00:00+00:00",
+        "updatedAt": "2026-12-21T08:00:00+00:00",
+    }
+    prompt.update(overrides)
+    await documents.upsert_async("prompts", prompt)
+    return prompt
+
+
+async def test_prompt_lookup_rejects_wrong_owner_and_chronicle() -> None:
+    service, documents = await _create()
+    assert await service.get_prompt_async("c1", "contrib-1", "missing") is None
+    await _seed_prompt(documents, id="p-owner", contributorId="other")
+    assert await service.get_prompt_async("c1", "contrib-1", "p-owner") is None
+    await _seed_prompt(documents, id="p-chronicle", chronicleId="c2")
+    assert await service.get_prompt_async("c1", "contrib-1", "p-chronicle") is None
+    await _seed_prompt(documents, id="p-ok")
+    found = await service.get_prompt_async("c1", "contrib-1", "p-ok")
+    assert found is not None and found["id"] == "p-ok"
+
+
+async def test_response_claim_finalize_and_release_lifecycle() -> None:
+    service, documents = await _create()
+    now = datetime(2026, 12, 21, 9, tzinfo=UTC)
+    missing = await service.claim_response_async("c1", "contrib-1", "missing", "key", now)
+    assert missing.outcome == "not_found"
+
+    await _seed_prompt(documents, id="p-wrong", contributorId="other")
+    wrong = await service.claim_response_async("c1", "contrib-1", "p-wrong", "key", now)
+    assert wrong.outcome == "not_found"
+
+    await _seed_prompt(documents, id="p1")
+    request_key = service.response_request_key("c1", "contrib-1", "p1", "We went to the park")
+    claim = await service.claim_response_async("c1", "contrib-1", "p1", request_key, now)
+    assert claim.outcome == "claimed" and claim.claim_id is not None
+    busy = await service.claim_response_async("c1", "contrib-1", "p1", request_key, now)
+    assert busy.outcome == "busy"
+    assert not await service.release_response_claim_async(
+        "c1", "contrib-1", "p1", "wrong-claim", now
+    )
+    released = await service.release_response_claim_async(
+        "c1", "contrib-1", "p1", claim.claim_id, now
+    )
+    assert released is True
+    reclaimed = await service.claim_response_async("c1", "contrib-1", "p1", request_key, now)
+    assert reclaimed.outcome == "claimed" and reclaimed.claim_id is not None
+    assert (
+        await service.finalize_response_async(
+            "c1", "contrib-1", "p1", "wrong-claim", "memory-1", request_key, now
+        )
+        is None
+    )
+    finalized = await service.finalize_response_async(
+        "c1", "contrib-1", "p1", reclaimed.claim_id, "memory-1", request_key, now
+    )
+    assert finalized is not None
+    assert finalized["status"] == "responded"
+    assert finalized["responseMemoryId"] == "memory-1"
+    assert "responseClaimId" not in finalized
+    idempotent = await service.claim_response_async("c1", "contrib-1", "p1", request_key, now)
+    assert idempotent.outcome == "idempotent"
+    conflict = await service.claim_response_async("c1", "contrib-1", "p1", "other-key", now)
+    assert conflict.outcome == "conflict"
+
+
+async def test_expired_and_invalid_claims_handle_previous_status_fallbacks() -> None:
+    service, documents = await _create()
+    now = datetime(2026, 12, 21, 9, tzinfo=UTC)
+    await _seed_prompt(
+        documents,
+        id="p-expired",
+        status="responding",
+        responseClaimedAt=iso_datetime(now - service.CLAIM_TIMEOUT - timedelta(minutes=1)),
+    )
+    reclaimed = await service.claim_response_async("c1", "contrib-1", "p-expired", "key", now)
+    assert reclaimed.outcome == "claimed" and reclaimed.claim_id is not None
+
+    await _seed_prompt(documents, id="p-cancelled", status="cancelled")
+    cancelled = await service.claim_response_async("c1", "contrib-1", "p-cancelled", "key", now)
+    assert cancelled.outcome == "conflict"
+
+
+def iso_datetime(value: datetime) -> str:
+    return value.isoformat().replace("+00:00", "Z")
+
+
+async def test_followup_lookup_and_responded_mark_edge_cases() -> None:
+    service, documents = await _create()
+    now = datetime(2026, 12, 21, 10, tzinfo=UTC)
+    assert await service.find_followup_for_memory_async("c1", "contrib-1", "missing") is None
+    await _seed_prompt(
+        documents, id="f1", kind="followup", triggerMemoryId="m1", createdAt="2026-12-21T08:00:00Z"
+    )
+    await _seed_prompt(
+        documents, id="f2", kind="followup", triggerMemoryId="m1", createdAt="2026-12-21T09:00:00Z"
+    )
+    latest = await service.find_followup_for_memory_async("c1", "contrib-1", "m1")
+    assert latest is not None and latest["id"] == "f2"
+
+    await _seed_prompt(documents, id="p-owner", contributorId="other")
+    assert await service.mark_responded_async("c1", "contrib-1", "memory-1", "p-owner", now) is None
+    await _seed_prompt(documents, id="p-done", status="responded", responseMemoryId="memory-1")
+    same = await service.mark_responded_async("c1", "contrib-1", "memory-1", "p-done", now)
+    assert same is not None and same["responseMemoryId"] == "memory-1"
+    assert (
+        await service.mark_responded_async("c1", "contrib-1", "other-memory", "p-done", now) is None
+    )
+    await _seed_prompt(documents, id="p-invalid", status="cancelled")
+    assert (
+        await service.mark_responded_async("c1", "contrib-1", "memory-1", "p-invalid", now) is None
+    )
+    await _seed_prompt(
+        documents,
+        id="p-latest",
+        status="delivered",
+        createdAt="2026-12-21T11:00:00Z",
+    )
+    marked = await service.mark_responded_async("c1", "contrib-1", "memory-1", now=now)
+    assert marked is not None and marked["id"] == "p-latest"
+
+
+async def test_followup_parent_link_and_racing_creation_are_reconciled() -> None:
+    service, documents = await _create()
+    now = datetime(2026, 12, 21, 10, tzinfo=UTC)
+    await service.schedule_followup_async("c1", "contrib-1", "A memory", memory_id="m1", now=now)
+    linked = await service.schedule_followup_async(
+        "c1",
+        "contrib-1",
+        "A memory",
+        memory_id="m1",
+        parent_prompt_id="parent-1",
+        status="delivered",
+        now=now,
+    )
+    assert linked["status"] == "delivered"
+    assert linked["parentPromptId"] == "parent-1"
+    other_prompt_id = service._followup_prompt_id("c1", "other", "m1", "A memory", now)
+    await _seed_prompt(documents, id=other_prompt_id, contributorId="contrib-1")
+    other = await service.schedule_followup_async(
+        "c1", "other", "A memory", memory_id="m1", status="delivered", now=now
+    )
+    assert other["contributorId"] == "contrib-1"
+
+    class LosingCreateStore(InMemoryDocumentStore):
+        async def try_create_async(self, container_name, document):
+            return False
+
+    losing = CadencePromptService(LosingCreateStore(), FixedRetriever(), FakeChat())
+    fallback = await losing.schedule_followup_async(
+        "c1", "contrib-1", "New memory", memory_id="m2", now=now
+    )
+    assert fallback["id"]
+
+    class RacingFollowupStore(InMemoryDocumentStore):
+        async def try_create_async(self, container_name, document):
+            if container_name == "prompts":
+                await self.upsert_async(container_name, {**document, "status": "pending"})
+                return False
+            return await super().try_create_async(container_name, document)
+
+    racing = CadencePromptService(RacingFollowupStore(), FixedRetriever(), FakeChat())
+    raced = await racing.schedule_followup_async(
+        "c1",
+        "contrib-1",
+        "Racing memory",
+        memory_id="m3",
+        parent_prompt_id="race-parent",
+        status="delivered",
+        now=now,
+    )
+    assert raced["status"] == "delivered"
+    assert raced["parentPromptId"] == "race-parent"

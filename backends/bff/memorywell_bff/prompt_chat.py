@@ -140,7 +140,8 @@ class BffPromptChatService:
             return _json_error(401, "Unauthorized")
         if not self._store.is_configured:
             return _json_error(503, "Cosmos not configured")
-        if self._memory_writer is None:
+        writer = self._memory_writer
+        if writer is None:
             return _json_error(503, "Memory writer not configured")
         parsed, error = _parse_chat_body(raw_body)
         if error is not None or parsed is None:
@@ -153,9 +154,6 @@ class BffPromptChatService:
         )
         if isinstance(context, BffResult):
             return context
-        writer = self._memory_writer
-        if writer is None:
-            return _json_error(503, "Memory writer not configured")
         active, error = await self._resolve_active_prompt(context, parsed["prompt_id"])
         if error is not None:
             return error
@@ -203,9 +201,7 @@ class BffPromptChatService:
             request_key,
         )
         if claim.outcome == "idempotent":
-            return await self._idempotent_prompt_response(
-                context, parsed, prompt_id, claim.prompt, request_key
-            )
+            return await self._idempotent_prompt_response(context, parsed, prompt_id, claim.prompt)
         if claim.outcome != "claimed" or claim.claim_id is None:
             detail = (
                 "This prompt is already being answered."
@@ -265,7 +261,6 @@ class BffPromptChatService:
         parsed: dict[str, Any],
         prompt_id: str,
         prompt: Mapping[str, Any] | None,
-        request_key: str,
     ) -> BffResult:
         memory_id = read_string(prompt, "responseMemoryId") if prompt is not None else None
         if memory_id is None or not memory_id.strip():
