@@ -61,7 +61,7 @@ async def test_web_memory_create_routes_through_processing_and_is_readable() -> 
             "chronicleId": "c1",
             "contributorId": "contrib-1",
             "text": "A memory",
-            "tags": [" family ", "family", "", "summer"],
+            "tags": [" family ", "family", 42, "", "summer"],
         },
     )
     assert created.status_code == 201

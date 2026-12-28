@@ -1,3 +1,5 @@
+import pytest
+
 from memorywell_core.agents import EmbeddingDimensions
 from memorywell_core.errors import InvalidOperationError
 from memorywell_core.events import RecordingEventPublisher
@@ -256,3 +258,71 @@ async def test_mutate_document_fallback_preserves_unrelated_fields() -> None:
     assert updated is not None
     assert updated["keep"] == "yes"
     assert updated["value"] == {"a": 1, "b": 2}
+
+
+async def test_memory_document_rejects_invalid_media_mapping_and_tags() -> None:
+    with pytest.raises(ValueError):
+        MemoryDocument.from_dict({"photoMedia": "invalid"})
+    with pytest.raises(ValueError):
+        MemoryDocument.from_dict({"tags": "invalid"})
+
+
+async def test_repository_update_fields_retries_and_reports_missing_memories() -> None:
+    class FlakyUpdateStore(InMemoryMemoryStore):
+        def __init__(self, failures: int) -> None:
+            super().__init__()
+            self.failures = failures
+
+        async def update_fields_async(self, memory_id, chronicle_id, updates):
+            if self.failures > 0:
+                self.failures -= 1
+                raise RuntimeError("transient update failure")
+            return await super().update_fields_async(memory_id, chronicle_id, updates)
+
+    store = FlakyUpdateStore(failures=1)
+    repository = MemoryRepository(store, InMemoryMemoryMirror(), attempts=2, retry_delay=0)
+    await repository.save_async(memory_document())
+    updated = await repository.update_fields_async("m1", "c1", {"guardianStatus": "clean"})
+    assert updated is not None and updated.guardian_status == "clean"
+    assert (
+        await repository.update_fields_async("missing", "c1", {"guardianStatus": "clean"}) is None
+    )
+    assert await repository.update_fields_async("m1", "wrong", {"guardianStatus": "clean"}) is None
+
+    exhausted = MemoryRepository(
+        FlakyUpdateStore(failures=2), InMemoryMemoryMirror(), attempts=2, retry_delay=0
+    )
+    await exhausted.save_async(memory_document())
+    with pytest.raises(RuntimeError):
+        await exhausted.update_fields_async("m1", "c1", {"guardianStatus": "clean"})
+
+
+async def test_in_memory_document_store_mutate_handles_missing_and_rejections() -> None:
+    store = InMemoryDocumentStore()
+    assert await store.mutate_document_async("prompts", "missing", None, lambda doc: doc) is None
+    await store.upsert_async("prompts", {"id": "p0", "chronicleId": "c1"})
+    await store.upsert_async("prompts", {"id": "p1", "chronicleId": "c1"})
+    assert await store.mutate_document_async("prompts", "p1", "c1", lambda _doc: None) is None
+    assert await store.mutate_document_async("prompts", "absent", "c1", lambda doc: doc) is None
+    updated = await store.mutate_document_async(
+        "prompts", "p1", "c1", lambda doc: {**doc, "status": "delivered"}
+    )
+    assert updated is not None and updated["status"] == "delivered"
+
+
+async def test_mutate_document_fallback_handles_missing_and_rejected_updates() -> None:
+    class SimpleStore:
+        def __init__(self) -> None:
+            self.document = {"id": "d1", "householdId": "h1", "value": 1}
+
+        async def get_async(self, container_name, document_id, partition_key=None):
+            return dict(self.document) if document_id == "d1" else None
+
+        async def upsert_async(self, container_name, document):
+            self.document = dict(document)
+
+    store = SimpleStore()
+    assert (
+        await mutate_document_async(store, "contributors", "missing", "h1", lambda doc: doc) is None
+    )
+    assert await mutate_document_async(store, "contributors", "d1", "h1", lambda _doc: None) is None

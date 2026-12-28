@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 from azure.cosmos.exceptions import (
     CosmosAccessConditionFailedError,
+    CosmosHttpResponseError,
     CosmosResourceExistsError,
     CosmosResourceNotFoundError,
 )
@@ -29,6 +30,7 @@ class FakeContainer:
         self.docs: dict[str, dict] = {}
         self.calls: list[tuple] = []
         self.fail_replace = False
+        self.replace_http_error = None
         self.replace_conflicts = 0
         self.before_replace_conflict = None
 
@@ -81,6 +83,8 @@ class FakeContainer:
             raise CosmosAccessConditionFailedError(message="conflict")
         if self.fail_replace:
             raise CosmosAccessConditionFailedError(message="conflict")
+        if self.replace_http_error is not None:
+            raise self.replace_http_error
         stored = dict(body)
         stored["_etag"] = "etag-replaced"
         self.docs[item] = stored
@@ -280,6 +284,58 @@ async def test_cosmos_document_store_mutate_document_async_retries_and_validates
     container.fail_replace = True
     with pytest.raises(InvalidOperationError):
         await store.mutate_document_async("contributors", "d1", "h1", increment)
+
+
+async def test_cosmos_memory_store_update_fields_validates_and_handles_missing(
+    monkeypatch,
+) -> None:
+    store, client = _configured_store(monkeypatch, CosmosMemoryStore)
+    with pytest.raises(ValueError):
+        await store.update_fields_async("m1", "  ", {"guardianStatus": "clean"})
+    assert await store.update_fields_async("missing", "c1", {"guardianStatus": "clean"}) is None
+    await store.upsert_async(
+        MemoryDocument(
+            id="m1",
+            chronicle_id="c1",
+            contributor_id="u1",
+            household_id="h1",
+            text="hello",
+            body="hello",
+        )
+    )
+    container = client.containers["memories"]
+    container.docs["no-etag"] = {"id": "no-etag", "chronicleId": "c1"}
+    with pytest.raises(InvalidOperationError):
+        await store.update_fields_async("no-etag", "c1", {"guardianStatus": "clean"})
+
+
+async def test_cosmos_memory_store_update_fields_http_errors_and_conflict_exhaustion(
+    monkeypatch,
+) -> None:
+    store, client = _configured_store(monkeypatch, CosmosMemoryStore)
+    await store.upsert_async(
+        MemoryDocument(
+            id="m1",
+            chronicle_id="c1",
+            contributor_id="u1",
+            household_id="h1",
+            text="hello",
+            body="hello",
+        )
+    )
+    container = client.containers["memories"]
+    container.fail_replace = True
+    with pytest.raises(InvalidOperationError):
+        await store.update_fields_async("m1", "c1", {"guardianStatus": "clean"})
+
+    container.fail_replace = False
+    container.replace_http_error = CosmosHttpResponseError(status_code=404, message="missing")
+    with pytest.raises(InvalidOperationError):
+        await store.update_fields_async("m1", "c1", {"guardianStatus": "clean"})
+
+    container.replace_http_error = CosmosHttpResponseError(status_code=500, message="boom")
+    with pytest.raises(CosmosHttpResponseError):
+        await store.update_fields_async("m1", "c1", {"guardianStatus": "clean"})
 
 
 def test_cosmos_configuration_variants_and_loopback_gateway(monkeypatch) -> None:

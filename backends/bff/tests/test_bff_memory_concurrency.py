@@ -277,3 +277,38 @@ async def test_contributor_patch_retries_after_concurrent_alias_update() -> None
     assert stored["persona"] == "updated-persona"
     assert stored["displayAlias"] == {"c1": "Nana Alias"}
     assert "promptCadence" not in stored
+
+
+async def test_bff_document_mutation_updates_contributor_alias_without_clobbering() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed_memory(store)
+    current = await store.find_async("contributors", "contrib-1", "h1")
+    assert current is not None
+    current["displayAlias"] = {"c1": "Granny"}
+    current["persona"] = "warm-family"
+    await store.upsert_async("contributors", current)
+    memory = MemoryDocument(
+        id="alias-bff",
+        household_id="h1",
+        chronicle_id="c1",
+        contributor_id="contrib-1",
+        alias_at_write_time="Granny",
+        author_alias="Granny",
+        text="Please call me Nana",
+        body="Please call me Nana",
+        alias_change_requested=True,
+        requested_alias="Nana",
+    )
+    repository = MemoryRepository(
+        BffMemoryStore(store), InMemoryMemoryMirror(), attempts=2, retry_delay=0
+    )
+    await repository.save_async(memory)
+    guardian = GuardianProcessingService(
+        repository, BffDocumentStore(store), CleanChat(), RecordingEventPublisher()
+    )
+    saved = await guardian.process_async(memory)
+    assert saved.guardian_status == "clean"
+    contributor = await store.find_async("contributors", "contrib-1", "h1")
+    assert contributor is not None
+    assert contributor["displayAlias"]["c1"] == "Nana"
+    assert contributor["persona"] == "warm-family"
