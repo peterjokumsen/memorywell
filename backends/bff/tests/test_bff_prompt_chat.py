@@ -816,3 +816,121 @@ async def test_chat_and_async_worker_followup_creation_are_single_and_linked_bot
         assert followups[0]["status"] == "delivered"
         assert followups[0]["parentPromptId"] == "prompt-linked"
         assert followups[0]["triggerMemoryId"] == "memory-1"
+
+
+async def test_chat_rejects_invalid_prompt_id_values() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    service, writer, _chat, _cadence = build_chat_service(store)
+    empty = await service.chat_async(
+        principal(),
+        json.dumps(
+            {
+                "chronicleId": "c1",
+                "contributorId": "contrib-1",
+                "message": "A memory",
+                "promptId": "   ",
+            }
+        ),
+    )
+    assert empty.status_code == 422
+    non_string = await service.chat_async(
+        principal(),
+        json.dumps(
+            {
+                "chronicleId": "c1",
+                "contributorId": "contrib-1",
+                "message": "A memory",
+                "promptId": 42,
+            }
+        ),
+    )
+    assert non_string.status_code == 422
+    assert writer.requests == []
+
+
+async def test_chat_rejects_latest_prompt_without_identifier() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "prompts",
+        {
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "question": "Broken prompt",
+            "status": "pending",
+            "createdAt": "2026-12-21T08:00:00+00:00",
+        },
+    )
+    service, writer, _chat, _cadence = build_chat_service(store)
+    response = await service.chat_async(principal(), chat_request("A memory"))
+    assert response.status_code == 403
+    assert writer.requests == []
+
+
+async def test_chat_conflicts_when_prompt_changes_during_save() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "prompts",
+        {
+            "id": "prompt-changed",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "question": "What happened?",
+            "status": "delivered",
+            "createdAt": "2026-12-21T08:00:00+00:00",
+        },
+    )
+
+    class RacingWriter(FakeMemoryWriter):
+        async def process_async(self, request):
+            memory = await super().process_async(request)
+            current = await store.find_async("prompts", "prompt-changed", "c1")
+            assert current is not None
+            current["status"] = "pending"
+            current.pop("responseClaimId", None)
+            current.pop("responseRequestKey", None)
+            await store.upsert_async("prompts", current)
+            return memory
+
+    writer = RacingWriter()
+    service, _writer, _chat, _cadence = build_chat_service(store, writer=writer)
+    response = await service.chat_async(
+        principal(), chat_request("Changed answer", "prompt-changed")
+    )
+    assert response.status_code == 409
+    prompt = await store.find_async("prompts", "prompt-changed", "c1")
+    assert prompt is not None
+    assert prompt["status"] == "pending"
+    assert "responseMemoryId" not in prompt
+    assert (
+        len([p for p in await store.list_async("prompts", {}) if p.get("kind") == "followup"]) == 0
+    )
+
+
+async def test_chat_returns_conflict_for_responded_prompt_missing_memory_id() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    request_key = CadencePromptService.response_request_key(
+        "c1", "contrib-1", "prompt-corrupt", "Same answer"
+    )
+    await store.upsert_async(
+        "prompts",
+        {
+            "id": "prompt-corrupt",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "question": "What happened?",
+            "status": "responded",
+            "responseRequestKey": request_key,
+            "createdAt": "2026-12-21T08:00:00+00:00",
+        },
+    )
+    service, writer, _chat, _cadence = build_chat_service(store)
+    response = await service.chat_async(principal(), chat_request("Same answer", "prompt-corrupt"))
+    assert response.status_code == 409
+    assert writer.requests == []

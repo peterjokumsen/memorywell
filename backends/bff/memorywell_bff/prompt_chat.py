@@ -153,12 +153,15 @@ class BffPromptChatService:
         )
         if isinstance(context, BffResult):
             return context
+        writer = self._memory_writer
+        if writer is None:
+            return _json_error(503, "Memory writer not configured")
         active, error = await self._resolve_active_prompt(context, parsed["prompt_id"])
         if error is not None:
             return error
         if active is not None:
-            return await self._respond_to_prompt(context, parsed, active)
-        return await self._send_chat_without_prompt(context, parsed)
+            return await self._respond_to_prompt(context, parsed, active, writer)
+        return await self._send_chat_without_prompt(context, parsed, writer)
 
     async def _resolve_active_prompt(
         self, context: _ChatContext, prompt_id: str | None
@@ -182,6 +185,7 @@ class BffPromptChatService:
         context: _ChatContext,
         parsed: dict[str, Any],
         active: Mapping[str, Any],
+        writer: Any,
     ) -> BffResult:
         prompt_id = read_string(active, "id")
         if prompt_id is None or not prompt_id.strip():
@@ -209,7 +213,9 @@ class BffPromptChatService:
                 else "This prompt has already been answered."
             )
             return _json_error(409, detail)
-        return await self._save_prompt_response(context, parsed, prompt_id, claim, request_key)
+        return await self._save_prompt_response(
+            context, parsed, prompt_id, claim, request_key, writer
+        )
 
     async def _save_prompt_response(
         self,
@@ -218,10 +224,8 @@ class BffPromptChatService:
         prompt_id: str,
         claim: Any,
         request_key: str,
+        writer: Any,
     ) -> BffResult:
-        writer = self._memory_writer
-        if writer is None:
-            return _json_error(503, "Memory writer not configured")
         try:
             saved = await writer.process_async(
                 self._memory_request(context, parsed["message"], claim.prompt)
@@ -275,11 +279,8 @@ class BffPromptChatService:
         return _chat_response(followup, memory_id)
 
     async def _send_chat_without_prompt(
-        self, context: _ChatContext, parsed: dict[str, Any]
+        self, context: _ChatContext, parsed: dict[str, Any], writer: Any
     ) -> BffResult:
-        writer = self._memory_writer
-        if writer is None:
-            return _json_error(503, "Memory writer not configured")
         saved = await writer.process_async(self._memory_request(context, parsed["message"], None))
         followup = await self._schedule_followup(
             context, parsed["message"], memory_id=saved.id, parent_prompt_id=None

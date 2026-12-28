@@ -62,6 +62,27 @@ async def _create(contributor: dict | None = None, chat=None, retriever=None):
     return service, documents
 
 
+async def test_create_document_async_fallback_store_handles_new_and_existing() -> None:
+    import copy
+
+    from memorywell_core.persistence import create_document_async
+
+    class LegacyStore:
+        def __init__(self) -> None:
+            self.documents: dict[str, dict] = {}
+
+        async def get_async(self, container_name, document_id, partition_key=None):
+            return copy.deepcopy(self.documents.get(document_id))
+
+        async def upsert_async(self, container_name, document):
+            self.documents[document["id"]] = copy.deepcopy(document)
+
+    store = LegacyStore()
+    assert await create_document_async(store, "prompts", {"id": "p1", "chronicleId": "c1"})
+    assert not await create_document_async(store, "prompts", {"id": "p1", "chronicleId": "c1"})
+    assert store.documents["p1"]["chronicleId"] == "c1"
+
+
 async def test_checkin_due_creates_prompt_and_skips_not_due() -> None:
     now = datetime(2026, 12, 21, 8, tzinfo=UTC)
     service, documents = await _create(
