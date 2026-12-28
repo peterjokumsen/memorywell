@@ -176,6 +176,50 @@ async def test_chat_saves_memory_marks_prompt_responded_and_returns_followup() -
     assert followups[0]["persona"] == "curious-learner"
 
 
+async def test_chat_marks_delivered_prompt_responded_and_links_followup() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "prompts",
+        {
+            "id": "prompt-delivered",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "alias": "Nana",
+            "question": "What happened at the lake?",
+            "status": "delivered",
+            "createdAt": "2026-12-21T08:00:00+00:00",
+            "deliveredAt": "2026-12-21T08:05:00+00:00",
+        },
+    )
+    service, writer, _chat, _cadence = build_chat_service(store)
+    response = await service.chat_async(
+        principal(),
+        json.dumps(
+            {
+                "chronicleId": "c1",
+                "contributorId": "contrib-1",
+                "message": "We watched the ducks.",
+            }
+        ),
+    )
+    assert response.status_code == 200
+    assert writer.requests[0].prompt_id == "prompt-delivered"
+    original = await store.find_async("prompts", "prompt-delivered", "c1")
+    assert original is not None
+    assert original["status"] == "responded"
+    assert original["responseMemoryId"] == "memory-1"
+    assert original["respondedAt"]
+    followups = [
+        prompt
+        for prompt in await store.list_async("prompts", {})
+        if prompt.get("kind") == "followup"
+    ]
+    assert len(followups) == 1
+    assert followups[0]["parentPromptId"] == "prompt-delivered"
+
+
 async def test_chat_rejects_observer_and_cross_household_and_falls_back_on_quota() -> None:
     store = InMemoryBffCosmosStore()
     await seed(store)

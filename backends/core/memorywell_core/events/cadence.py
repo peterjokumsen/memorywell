@@ -303,6 +303,28 @@ class CadencePromptService:
             pending, key=lambda prompt: _activity_at(prompt) or datetime.min.replace(tzinfo=UTC)
         )
 
+    async def latest_respondable_async(
+        self, chronicle_id: str, contributor_id: str
+    ) -> dict[str, Any] | None:
+        prompts = await self._documents.list_async(
+            "prompts",
+            {"chronicleId": chronicle_id, "contributorId": contributor_id},
+        )
+        return self._latest_respondable(prompts)
+
+    @classmethod
+    def _latest_respondable(cls, prompts: list[dict[str, Any]]) -> dict[str, Any] | None:
+        candidates = [
+            prompt
+            for prompt in prompts
+            if read_string(prompt, "status") in {cls.STATUS_PENDING, cls.STATUS_DELIVERED}
+        ]
+        if not candidates:
+            return None
+        return max(
+            candidates, key=lambda prompt: _activity_at(prompt) or datetime.min.replace(tzinfo=UTC)
+        )
+
     async def deliver_pending_async(
         self,
         chronicle_id: str,
@@ -417,20 +439,7 @@ class CadencePromptService:
     ) -> dict[str, Any] | None:
         if prompt_id and prompt_id.strip():
             return await self._find_prompt(chronicle_id, contributor_id, prompt_id)
-        prompts = await self._documents.list_async(
-            "prompts",
-            {"chronicleId": chronicle_id, "contributorId": contributor_id},
-        )
-        candidates = [
-            prompt
-            for prompt in prompts
-            if read_string(prompt, "status") in {self.STATUS_PENDING, self.STATUS_DELIVERED}
-        ]
-        if not candidates:
-            return None
-        return max(
-            candidates, key=lambda prompt: _activity_at(prompt) or datetime.min.replace(tzinfo=UTC)
-        )
+        return await self.latest_respondable_async(chronicle_id, contributor_id)
 
     async def _find_contributor(self, contributor_id: str) -> dict[str, Any] | None:
         contributor = await self._documents.get_async("contributors", contributor_id, None)

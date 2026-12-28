@@ -138,7 +138,7 @@ class BffPromptChatService:
         )
         if isinstance(context, BffResult):
             return context
-        active = await self._cadence_prompts.latest_pending_async(
+        active = await self._cadence_prompts.latest_respondable_async(
             context.chronicle_id, context.contributor_id
         )
         saved = await self._memory_writer.process_async(
