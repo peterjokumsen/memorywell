@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -74,6 +75,22 @@ def _floats(value: Any) -> list[float] | None:
     return [float(item) for item in value]
 
 
+def _optional_mapping(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ValueError("Expected mapping or null")
+    return copy.deepcopy(dict(value))
+
+
+def _string_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("Expected list of strings")
+    return [copy.deepcopy(item) for item in value if isinstance(item, str)]
+
+
 @dataclass
 class MemoryDocument:
     id: str = ""
@@ -104,6 +121,12 @@ class MemoryDocument:
     change_feed_processed: bool = False
     guardian_status: str | None = None
     guardian_flag_id: str | None = None
+    tags: list[str] = field(default_factory=list)
+    photo_url: str | None = None
+    photo_media: dict[str, Any] | None = None
+    audio_url: str | None = None
+    audio_media: dict[str, Any] | None = None
+    has_audio: bool = False
 
     @property
     def content(self) -> str:
@@ -139,6 +162,12 @@ class MemoryDocument:
             "changeFeedProcessed": self.change_feed_processed,
             "guardianStatus": self.guardian_status,
             "guardianFlagId": self.guardian_flag_id,
+            "tags": copy.deepcopy(self.tags),
+            "photoUrl": self.photo_url,
+            "photoMedia": copy.deepcopy(self.photo_media),
+            "audioUrl": self.audio_url,
+            "audioMedia": copy.deepcopy(self.audio_media),
+            "hasAudio": self.has_audio,
         }
 
     @classmethod
@@ -174,6 +203,12 @@ class MemoryDocument:
             change_feed_processed=_boolean(document.get("changeFeedProcessed")),
             guardian_status=_optional_string(document.get("guardianStatus")),
             guardian_flag_id=_optional_string(document.get("guardianFlagId")),
+            tags=_string_list(document.get("tags")),
+            photo_url=_optional_string(document.get("photoUrl")),
+            photo_media=_optional_mapping(document.get("photoMedia")),
+            audio_url=_optional_string(document.get("audioUrl")),
+            audio_media=_optional_mapping(document.get("audioMedia")),
+            has_audio=_boolean(document.get("hasAudio")),
         )
 
 
@@ -208,6 +243,12 @@ def clone_memory(memory: MemoryDocument) -> MemoryDocument:
         change_feed_processed=memory.change_feed_processed,
         guardian_status=memory.guardian_status,
         guardian_flag_id=memory.guardian_flag_id,
+        tags=copy.deepcopy(memory.tags),
+        photo_url=memory.photo_url,
+        photo_media=copy.deepcopy(memory.photo_media),
+        audio_url=memory.audio_url,
+        audio_media=copy.deepcopy(memory.audio_media),
+        has_audio=memory.has_audio,
     )
 
 

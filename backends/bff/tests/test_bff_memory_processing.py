@@ -57,11 +57,17 @@ async def test_web_memory_create_routes_through_processing_and_is_readable() -> 
         "memories",
         "POST",
         {},
-        {"chronicleId": "c1", "contributorId": "contrib-1", "text": "A memory"},
+        {
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "text": "A memory",
+            "tags": [" family ", "family", "", "summer"],
+        },
     )
     assert created.status_code == 201
     saved = json.loads(created.body)
     assert saved["text"] == "A memory"
+    assert saved["tags"] == ["family", "summer"]
     assert len(saved["embedding"]) == EmbeddingDimensions.SIZE
     read = await crud.item_async(owner, "memories", saved["id"], "GET", {"chronicleId": "c1"}, None)
     assert read.status_code == 200
@@ -119,6 +125,60 @@ async def test_web_memory_create_degrades_when_models_are_unavailable() -> None:
     assert saved["guardianStatus"] == "quota-deferred"
     read = await crud.item_async(owner, "memories", saved["id"], "GET", {"chronicleId": "c1"}, None)
     assert read.status_code == 200
+    assert json.loads(read.body)["tags"] == []
+
+
+async def test_worker_guardian_defer_preserves_uploaded_media_and_tags() -> None:
+    from memorywell_core.errors import InvalidOperationError
+    from memorywell_core.persistence import GuardianProcessingService
+
+    class UnavailableChat:
+        async def complete_async(self, messages, json_object):
+            raise InvalidOperationError("Azure OpenAI not configured")
+
+    store = InMemoryBffCosmosStore()
+    photo_media = {
+        "container": "photos",
+        "blobName": "m1/hash.png",
+        "derived": {"display": "m1/hash/display.jpg"},
+    }
+    audio_media = {"container": "voice-notes", "blobName": "m1/hash.wav"}
+    await store.upsert_async(
+        "memories",
+        {
+            "id": "m1",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "text": "Mixed media memory",
+            "body": "Mixed media memory",
+            "tags": ["family", "trip"],
+            "photoUrl": "/api/media/m1?kind=photo&variant=display",
+            "photoMedia": photo_media,
+            "audioUrl": "/api/media/m1?kind=voice",
+            "audioMedia": audio_media,
+            "hasAudio": True,
+        },
+    )
+    repository = MemoryRepository(
+        BffMemoryStore(store), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    guardian = GuardianProcessingService(
+        repository, BffDocumentStore(store), UnavailableChat(), RecordingEventPublisher()
+    )
+    memory = await repository.get_async("m1", "c1")
+    assert memory is not None
+    saved = await guardian.process_async(memory)
+    assert saved.photo_media == photo_media
+    assert saved.audio_media == audio_media
+    persisted = await store.find_async("memories", "m1", "c1")
+    assert persisted is not None
+    assert persisted["photoUrl"] == "/api/media/m1?kind=photo&variant=display"
+    assert persisted["photoMedia"] == photo_media
+    assert persisted["audioUrl"] == "/api/media/m1?kind=voice"
+    assert persisted["audioMedia"] == audio_media
+    assert persisted["hasAudio"] is True
+    assert persisted["tags"] == ["family", "trip"]
 
 
 async def test_web_memory_create_requires_chronicle_id() -> None:

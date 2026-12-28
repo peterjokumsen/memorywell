@@ -42,6 +42,7 @@ class MemoryWriteRequest:
     turn_count: int = 0
     conversation_id: str | None = None
     is_private: bool = False
+    tags: tuple[str, ...] = ()
 
 
 class MemoryProcessingService:
@@ -133,6 +134,7 @@ class MemoryProcessingService:
             turn_count=request.turn_count,
             conversation_id=request.conversation_id,
             is_private=request.is_private,
+            tags=list(request.tags),
             created_at=now,
             updated_at=now,
         )

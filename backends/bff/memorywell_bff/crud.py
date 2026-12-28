@@ -723,6 +723,7 @@ class BffCrudService:
             turn_count=_read_int(payload, "turnCount"),
             conversation_id=read_string(payload, "conversationId"),
             is_private=is_private,
+            tags=_read_tags(payload),
         )
 
     async def _resolve_memory_household(
@@ -1127,3 +1128,19 @@ def _is_unsigned_digits(value: str) -> bool:
 def _read_int(document: Mapping[str, Any], key: str) -> int:
     value = document.get(key)
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _read_tags(document: Mapping[str, Any]) -> tuple[str, ...]:
+    value = document.get("tags")
+    if not isinstance(value, list):
+        return ()
+    tags: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        tag = item.strip()
+        if tag and tag not in seen:
+            seen.add(tag)
+            tags.append(tag)
+    return tuple(tags)

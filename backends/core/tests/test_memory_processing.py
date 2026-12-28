@@ -589,6 +589,35 @@ async def test_memory_processing_degrades_when_ai_models_are_unavailable() -> No
     assert "memory.flagged" in event_types
 
 
+async def test_memory_processing_persists_tags_and_memory_round_trip_preserves_media() -> None:
+    harness = create_harness()
+    saved = await harness["processor"].process_async(
+        MemoryWriteRequest(
+            "c1",
+            "u1",
+            "Nana",
+            "Tagged memory",
+            household_id="family-1",
+            tags=("family", "trip"),
+        )
+    )
+    assert saved.tags == ["family", "trip"]
+    photo_media = {"container": "photos", "blobName": "m1/hash.png"}
+    audio_media = {"container": "voice-notes", "blobName": "m1/hash.wav"}
+    saved.photo_url = "/api/media/m1?kind=photo&variant=display"
+    saved.photo_media = photo_media
+    saved.audio_url = "/api/media/m1?kind=voice"
+    saved.audio_media = audio_media
+    saved.has_audio = True
+    round_tripped = MemoryDocument.from_dict(saved.to_dict())
+    assert round_tripped.tags == ["family", "trip"]
+    assert round_tripped.photo_url == saved.photo_url
+    assert round_tripped.photo_media == photo_media
+    assert round_tripped.audio_url == saved.audio_url
+    assert round_tripped.audio_media == audio_media
+    assert round_tripped.has_audio is True
+
+
 async def test_change_feed_defers_when_ai_models_are_unavailable() -> None:
     repository = MemoryRepository(
         InMemoryMemoryStore(), InMemoryMemoryMirror(), attempts=1, retry_delay=0
