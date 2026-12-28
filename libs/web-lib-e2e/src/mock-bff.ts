@@ -336,6 +336,7 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
         displayAlias: normalizeAlias(body?.displayAlias),
         role: (body?.role as Contributor['role']) ?? 'Full Contributor',
         cadence: (body?.cadence as Contributor['cadence']) ?? 'monthly',
+        promptCadence: (body?.promptCadence as Contributor['promptCadence']) ?? undefined,
       };
       contributors.push(contributor);
       return route.fulfill({ status: 201, json: contributor });

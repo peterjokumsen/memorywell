@@ -15,7 +15,12 @@ import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
-import { resolveDisplayAlias, type Cadence, type ChatMessage } from '@memorywell/ts-lib-domain';
+import {
+  cadenceForChronicle,
+  resolveDisplayAlias,
+  type Cadence,
+  type ChatMessage,
+} from '@memorywell/ts-lib-domain';
 import { AuthService, MemorySaveService, SessionContextService } from '@memorywell/web-lib-auth';
 import {
   ContributorAvatarComponent,
@@ -439,14 +444,15 @@ export class ChatComponent implements OnInit {
       const contributors = await defaultBffClient.listContributors(householdId);
       const contributor = contributors.find((item) => item.id === contributorId);
       if (!contributor) return;
-      this.cadence.set(contributor.cadence);
+      const cadence = cadenceForChronicle(contributor, this.chronicleId());
+      this.cadence.set(cadence);
       const alias =
         resolveDisplayAlias(contributor.displayAlias, this.chronicleId()) ||
         contributor.name ||
         this.aliasFallback;
       this.canonicalAlias.set(alias);
       this.aliasFallback = alias;
-      if (contributor.cadence === 'none' && this.messages().length === 1) {
+      if (cadence === 'none' && this.messages().length === 1) {
         this.messages.update((items) =>
           items.map((item) => (item.id === 'welcome' ? { ...item, text: PAUSED_WELCOME } : item)),
         );

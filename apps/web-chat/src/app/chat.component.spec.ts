@@ -104,6 +104,37 @@ describe('ChatComponent', () => {
     expect(fixture.nativeElement.querySelector('.starters')).toBeNull();
   });
 
+  it('resolves paused cadence from the canonical per-chronicle promptCadence map', async () => {
+    await setup({
+      contributor: {
+        ...contributor,
+        cadence: 'monthly',
+        promptCadence: { c1: 'none' },
+      },
+    });
+    expect(comp.cadence()).toBe('none');
+    expect(comp.messages()[0].text).toContain('What would you like to reflect on today?');
+    expect(comp.showStarters()).toBe(false);
+
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
+      id: 'prompt-scheduled',
+      question: 'Proactive scheduled prompt',
+      kind: 'checkin',
+      status: 'pending',
+    });
+    await comp.loadPendingPrompt();
+    expect(comp.messages()[0].text).not.toBe('Proactive scheduled prompt');
+
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
+      id: 'prompt-followup',
+      question: 'Follow-up about your memory?',
+      kind: 'followup',
+      status: 'pending',
+    });
+    await comp.loadPendingPrompt();
+    expect(comp.messages()[0].text).toBe('Follow-up about your memory?');
+  });
+
   it('loads a delivered pending prompt and suppresses scheduled prompts for paused cadence', async () => {
     await setup();
     vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({

@@ -7,12 +7,16 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import {
   CADENCE_OPTIONS,
+  cadenceForChronicle,
   isValidAlias,
+  normalizeCadenceMap,
   normalizeDisplayAlias,
   resolveDisplayAlias,
   withAlias,
+  withCadence,
   type Cadence,
   type Contributor,
+  type ContributorCadenceMap,
   type ContributorDisplayAlias,
   type Role,
 } from '@memorywell/ts-lib-domain';
@@ -25,6 +29,7 @@ export interface ContributorFormPayload {
   displayAlias: ContributorDisplayAlias;
   role: Role;
   cadence: Cadence;
+  promptCadence: ContributorCadenceMap;
 }
 
 export interface ContributorDialogData {
@@ -114,7 +119,7 @@ export class ContributorFormDialogComponent {
   canonicalRelation = this.data.contributor?.canonicalRelation ?? '';
   displayAlias = resolveDisplayAlias(this.data.contributor?.displayAlias, this.data.chronicleId);
   role: Role = this.data.contributor?.role ?? 'Full Contributor';
-  cadence: Cadence = this.data.contributor?.cadence ?? 'monthly';
+  cadence: Cadence = cadenceForChronicle(this.data.contributor, this.data.chronicleId);
 
   save(): void {
     const name = this.name.trim();
@@ -125,13 +130,17 @@ export class ContributorFormDialogComponent {
       return;
     }
     const existingAliases = normalizeDisplayAlias(this.data.contributor?.displayAlias);
+    const existingCadence = normalizeCadenceMap(this.data.contributor?.promptCadence);
     const targetChronicleId = this.data.chronicleId ?? Object.keys(existingAliases)[0] ?? undefined;
+    const targetCadenceChronicle =
+      targetChronicleId ?? Object.keys(existingCadence)[0] ?? undefined;
     this.dialogRef.close({
       name,
       canonicalRelation,
       displayAlias: withAlias(this.data.contributor?.displayAlias, targetChronicleId, displayAlias),
       role: this.role,
       cadence: this.cadence,
+      promptCadence: withCadence(existingCadence, targetCadenceChronicle, this.cadence),
     });
   }
 

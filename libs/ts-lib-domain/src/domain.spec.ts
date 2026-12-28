@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   aliasForChronicle,
+  cadenceForChronicle,
   canContribute,
   canManageCircle,
   canReviewFlags,
@@ -16,11 +17,13 @@ import {
   LEGACY_DISPLAY_ALIAS_KEY,
   loadMemoryDraft,
   memoryDraftKey,
+  normalizeCadenceMap,
   normalizeContributor,
   normalizeDisplayAlias,
   resolveDisplayAlias,
   saveMemoryDraft,
   withAlias,
+  withCadence,
   type DraftStorage,
 } from './index';
 
@@ -108,6 +111,29 @@ describe('display alias helpers', () => {
       displayAlias: 'Grandma June',
     });
     expect(contributor.displayAlias).toEqual({ [LEGACY_DISPLAY_ALIAS_KEY]: 'Grandma June' });
+    expect(contributor.cadence).toBe('monthly');
+    expect(contributor.promptCadence).toEqual({});
+  });
+
+  it('resolves and merges per-chronicle cadence with legacy fallback', () => {
+    const contributor = normalizeContributor({
+      id: 'p1',
+      cadence: 'monthly',
+      promptCadence: { c1: 'weekly', c2: 'none', invalid: 'hourly' },
+    });
+    expect(contributor.promptCadence).toEqual({ c1: 'weekly', c2: 'none' });
+    expect(cadenceForChronicle(contributor, 'c1')).toBe('weekly');
+    expect(cadenceForChronicle(contributor, 'c2')).toBe('none');
+    expect(cadenceForChronicle(contributor, 'c3')).toBe('monthly');
+    expect(cadenceForChronicle({ cadence: 'special-occasions' }, 'c1')).toBe('special-occasions');
+    expect(cadenceForChronicle({ promptCadence: { c1: 'weekly' } }, 'c1')).toBe('weekly');
+    expect(cadenceForChronicle({}, 'c1')).toBe('monthly');
+    expect(normalizeCadenceMap('weekly')).toEqual({ '*': 'weekly' });
+    expect(normalizeCadenceMap({ c1: 'weekly', bad: 'hourly' })).toEqual({ c1: 'weekly' });
+    expect(withCadence({ c1: 'weekly', c2: 'none' }, 'c1', 'monthly')).toEqual({
+      c1: 'monthly',
+      c2: 'none',
+    });
   });
 
   it('updates only the target chronicle and preserves the rest', () => {
