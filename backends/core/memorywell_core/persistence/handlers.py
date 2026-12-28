@@ -83,10 +83,10 @@ class GuardianMessageHandler:
             return
         try:
             await self._guardian.process_async(memory)
-        except AiQuotaExceededError as error:
+        except (AiQuotaExceededError, InvalidOperationError) as error:
             if self._logger is not None:
                 self._logger.warning(
-                    "AI quota exceeded for guardian message %s; deferring: %s",
+                    "AI unavailable for guardian message %s; deferring: %s",
                     memory_id,
                     error,
                 )
@@ -159,10 +159,20 @@ class MemoryWriterHandler:
     async def _ensure_embedding(self, memory: MemoryDocument) -> None:
         if memory.embedding is not None and len(memory.embedding) == 1536:
             return
-        with AiCallContext.begin(memory.household_id, "embedding"):
-            memory.embedding = await Curator.generate_embedding_async(
-                memory.content, self._embedding_client
-            )
+        try:
+            with AiCallContext.begin(memory.household_id, "embedding"):
+                memory.embedding = await Curator.generate_embedding_async(
+                    memory.content, self._embedding_client
+                )
+        except (AiQuotaExceededError, InvalidOperationError) as error:
+            if self._logger is not None:
+                self._logger.warning(
+                    "AI unavailable while embedding memory %s; keeping memory without "
+                    "embedding: %s",
+                    memory.id,
+                    error,
+                )
+            return
         memory.updated_at = utc_now()
         await self._repository.save_async(memory)
 

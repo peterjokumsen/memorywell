@@ -11,7 +11,7 @@ from memorywell_core.agents import (
     PromptContextService,
     Prompter,
 )
-from memorywell_core.errors import AiQuotaExceededError
+from memorywell_core.errors import AiQuotaExceededError, InvalidOperationError
 from memorywell_core.security import AuthenticatedPrincipal
 
 from .authorization import BffAuthorizationService
@@ -115,6 +115,17 @@ class BffPromptService:
                         "detail": "AI usage quota exceeded for this household; "
                         "please try again later.",
                         "code": "ai_quota_exceeded",
+                    },
+                    separators=(",", ":"),
+                ),
+            )
+        except InvalidOperationError:
+            return BffResult.json_result(
+                503,
+                json.dumps(
+                    {
+                        "detail": "AI prompt generation is unavailable; please try again later.",
+                        "code": "ai_unavailable",
                     },
                     separators=(",", ":"),
                 ),

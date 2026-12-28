@@ -51,10 +51,11 @@ Additional consolidated BFF routes:
 - `POST /api/prompts/generate` — prompt generation over shared Core
   `PromptContextService` / `Prompter`, preserving the legacy snake_case
   request, `{"question": ...}` response, 422 validation, 429 AI quota
-  (`code=ai_quota_exceeded`), write-role authorization, household/chronicle
-  scope and cancellation. Malformed JSON returns `400`. Memory creation fails
-  closed (`503`) if the shared `IMemoryWriter` is not configured rather than
-  writing directly to storage.
+  (`code=ai_quota_exceeded`), 503 unconfigured/unavailable AI model
+  (`code=ai_unavailable`), write-role authorization, household/chronicle scope
+  and cancellation. Malformed JSON returns `400`. Memory creation fails closed
+  (`503`) if the shared `IMemoryWriter` is not configured rather than writing
+  directly to storage.
 - `POST /api/prompts/chat` — authenticated Prompter chat contract used by
   `apps/web-chat`: accepts `{ chronicleId, contributorId, message, persona? }`,
   resolves the verified session membership for the chronicle's household and

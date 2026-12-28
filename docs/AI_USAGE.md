@@ -51,13 +51,14 @@ Behavior when exceeded:
   `code: ai_quota_exceeded` and a clear retry-later message; it never includes
   memory text or prompt content.
 - **Memory capture** (`POST /api/memories` or legacy-compatible `POST /api/memories/record`, shared Core processing): memory is still
-  persisted durably. Metadata extraction falls back to deterministic
+  persisted durably when AI quota is exceeded or the model is
+  unconfigured/unavailable. Metadata extraction falls back to deterministic
   `uncategorized` extraction; embedding is left null for the retry/change-feed
-  path to fill after quota resets. If Guardian scoring is quota-blocked, the
-  memory is saved with `GuardianStatus=quota-deferred`, `ChangeFeedProcessed=false`
-  and a deterministic `memory.flagged` event (reason `ai-quota-deferred`) is
-  emitted so required safety review/queue work is visible rather than silently
-  skipped.
+  path to fill after quota resets or model availability returns. If Guardian
+  scoring is quota-blocked or unavailable, the memory is saved with
+  `GuardianStatus=quota-deferred`, `ChangeFeedProcessed=false` and a
+  deterministic `memory.flagged` event (reason `ai-quota-deferred`) is emitted
+  so required safety review/queue work is visible rather than silently skipped.
 - **Cadence prompts** continue to persist an idempotent prompt record with
   `question=null` when quota is exceeded, so cadence scheduling is not lost.
 

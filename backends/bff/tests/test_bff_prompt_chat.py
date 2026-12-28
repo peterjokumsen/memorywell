@@ -1,7 +1,7 @@
 import base64
 import json
 
-from memorywell_bff.adapters import BffDocumentStore
+from memorywell_bff.adapters import BffDocumentStore, BffMemoryStore
 from memorywell_bff.application import create_bff_application
 from memorywell_bff.authorization import BffAuthorizationService
 from memorywell_bff.http import BffHttpRequest
@@ -219,6 +219,57 @@ async def test_chat_rejects_observer_and_cross_household_and_falls_back_on_quota
     assert body["savedMemoryId"] == "memory-1"
     assert "What detail" in body["reply"]
     assert len(quota_writer.saved) == 1
+
+
+async def test_chat_persists_and_returns_fallback_when_models_are_unavailable() -> None:
+    from memorywell_core.errors import InvalidOperationError
+    from memorywell_core.events import RecordingEventPublisher
+    from memorywell_core.persistence import (
+        GuardianProcessingService,
+        InMemoryMemoryMirror,
+        MemoryProcessingService,
+        MemoryRepository,
+    )
+
+    class UnavailableChat:
+        async def complete_async(self, messages, json_object):
+            raise InvalidOperationError("Azure OpenAI not configured")
+
+    class UnavailableEmbedding:
+        async def generate_embedding_async(self, text):
+            raise InvalidOperationError("Azure OpenAI embedding model not configured")
+
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    repository = MemoryRepository(
+        BffMemoryStore(store), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    documents = BffDocumentStore(store)
+    events = RecordingEventPublisher()
+    guardian = GuardianProcessingService(repository, documents, UnavailableChat(), events)
+    writer = MemoryProcessingService(
+        repository, UnavailableChat(), UnavailableEmbedding(), guardian, events
+    )
+    service, _writer, _chat, _cadence = build_chat_service(store, writer=writer)
+    response = await service.chat_async(
+        principal(),
+        json.dumps(
+            {
+                "chronicleId": "c1",
+                "contributorId": "contrib-1",
+                "message": "Saved even when AI is unavailable.",
+            }
+        ),
+    )
+    assert response.status_code == 200
+    payload = json.loads(response.body)
+    assert payload["reply"]
+    assert payload["savedMemoryId"]
+    memories = await documents.list_async("memories", {"chronicleId": "c1"})
+    assert len(memories) == 1
+    assert memories[0]["text"] == "Saved even when AI is unavailable."
+    assert memories[0]["embedding"] is None
+    assert memories[0]["guardianStatus"] == "quota-deferred"
 
 
 async def test_pending_prompt_delivery_and_auth_contract() -> None:

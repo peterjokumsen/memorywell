@@ -80,7 +80,10 @@ class Curator:
 
     @staticmethod
     def parse_extraction(raw: str) -> dict[str, Any]:
-        parsed = json.loads(raw)
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise InvalidOperationError("Curator returned invalid JSON.") from error
         return parsed if isinstance(parsed, dict) else {}
 
     @staticmethod

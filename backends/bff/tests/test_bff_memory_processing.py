@@ -68,6 +68,59 @@ async def test_web_memory_create_routes_through_processing_and_is_readable() -> 
     assert json.loads(read.body)["id"] == saved["id"]
 
 
+async def test_web_memory_create_degrades_when_models_are_unavailable() -> None:
+    from memorywell_core.errors import InvalidOperationError
+    from memorywell_core.persistence import GuardianProcessingService
+
+    class UnavailableChat:
+        async def complete_async(self, messages, json_object):
+            raise InvalidOperationError("Azure OpenAI not configured")
+
+    class UnavailableEmbedding:
+        async def generate_embedding_async(self, text):
+            raise InvalidOperationError("Azure OpenAI embedding model not configured")
+
+    store = InMemoryBffCosmosStore()
+    await store.upsert_async(
+        "contributors",
+        {
+            "id": "contrib-1",
+            "householdId": "h1",
+            "userId": "user-1",
+            "name": "Owner",
+            "role": "Owner",
+            "identityProvider": "aad",
+        },
+    )
+    await store.upsert_async("chronicles", {"id": "c1", "householdId": "h1", "name": "Mila"})
+    publisher = RecordingEventPublisher()
+    repository = MemoryRepository(
+        BffMemoryStore(store), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    documents = BffDocumentStore(store)
+    guardian = GuardianProcessingService(repository, documents, UnavailableChat(), publisher)
+    writer = MemoryProcessingService(
+        repository, UnavailableChat(), UnavailableEmbedding(), guardian, publisher
+    )
+    crud = BffCrudService(store, BffAuthorizationService(store), writer)
+    owner = AuthenticatedPrincipal("user-1", "Nana", "aad")
+    created = await crud.collection_async(
+        owner,
+        "memories",
+        "POST",
+        {},
+        {"chronicleId": "c1", "contributorId": "contrib-1", "text": "Saved without AI"},
+    )
+    assert created.status_code == 201
+    saved = json.loads(created.body)
+    assert saved["text"] == "Saved without AI"
+    assert saved["topic"] == "uncategorized"
+    assert saved["embedding"] is None
+    assert saved["guardianStatus"] == "quota-deferred"
+    read = await crud.item_async(owner, "memories", saved["id"], "GET", {"chronicleId": "c1"}, None)
+    assert read.status_code == 200
+
+
 async def test_web_memory_create_requires_chronicle_id() -> None:
     store = InMemoryBffCosmosStore()
     await store.upsert_async(
