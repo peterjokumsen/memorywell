@@ -63,10 +63,13 @@ function monthLabelFor(key: string): string {
   return `${MONTH_NAMES[index] ?? month} ${year}`;
 }
 
-function memoryType(memory: Memory): Exclude<MemoryTypeFilter, 'all'> {
-  if (memory.hasAudio || memory.audioDuration) return 'voice';
-  if (memory.photoUrl) return 'photo';
-  return 'text';
+function memoryMatchesType(memory: Memory, filter: MemoryTypeFilter): boolean {
+  if (filter === 'all') return true;
+  const hasVoice = Boolean(memory.hasAudio || memory.audioDuration);
+  const hasPhoto = Boolean(memory.photoUrl);
+  if (filter === 'voice') return hasVoice;
+  if (filter === 'photo') return hasPhoto;
+  return !hasVoice && !hasPhoto;
 }
 
 @Component({
@@ -383,7 +386,7 @@ export class TimelineComponent implements OnInit {
         if (contributor !== 'all' && memory.authorAlias !== contributor) return false;
         if (date !== 'all' && monthKeyFor(memory) !== date) return false;
         if (milestone !== 'all' && memory.milestoneChapter !== milestone) return false;
-        if (type !== 'all' && memoryType(memory) !== type) return false;
+        if (!memoryMatchesType(memory, type)) return false;
         if (!query) return true;
         const haystack = [
           memory.text,
