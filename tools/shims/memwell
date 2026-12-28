@@ -4,7 +4,14 @@ set -euo pipefail
 BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$BIN_DIR/../.." && pwd)"
 BIN="$ROOT/tools/memwell-cli/dist/memwell"
+needs_build=0
 if [[ ! -x "$BIN" ]]; then
+    needs_build=1
+elif find "$ROOT/tools/memwell-cli" -path "$ROOT/tools/memwell-cli/dist" -prune -o \
+    \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) -newer "$BIN" -print -quit | grep -q .; then
+    needs_build=1
+fi
+if [[ "$needs_build" -eq 1 ]]; then
     if ! command -v go >/dev/null 2>&1; then
         echo "memwell is not built and Go is not installed." >&2
         echo "Install Go or run: pnpm exec nx build memwell-cli" >&2

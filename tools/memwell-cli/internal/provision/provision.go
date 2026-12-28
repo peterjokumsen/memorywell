@@ -367,7 +367,7 @@ func (o *Options) shouldSkip(ctx context.Context, unit, fingerprint string) bool
 	result := o.Az.Capture(ctx, az.AZ("group", "show", "--name", rg, flagQuery, "name", "-o", "tsv"), false)
 	if result.ExitCode != 0 {
 		o.cacheWarning("Cache hit for " + unit + " but resource group " + rg + " is missing; ignoring cache.")
-		delete(entries, unit)
+		o.invalidateStaleCacheEntries(entries, unit)
 		if !o.Log.DryRun() {
 			_ = cache.Save(path, entries)
 		}
@@ -375,6 +375,45 @@ func (o *Options) shouldSkip(ctx context.Context, unit, fingerprint string) bool
 	}
 	o.Log.Success(fmt.Sprintf("Skipping %s: previous provision succeeded [cache-hit] (use --ignore-cache to force).", unit))
 	return true
+}
+
+// invalidateStaleCacheEntries removes the rejected unit and every dependent
+// environment phase. A recreated resource group has none of the resources those
+// cached phases described, so skipping them would recreate stale-state holes.
+func (o *Options) invalidateStaleCacheEntries(entries map[string]cache.Entry, unit string) {
+	if strings.HasPrefix(unit, "env:") {
+		for key := range entries {
+			if strings.HasPrefix(key, "env:") {
+				delete(entries, key)
+			}
+		}
+		return
+	}
+	delete(entries, unit)
+}
+
+// clearEnvironmentCache forgets all environment phase cache entries, used
+// before a real foundation deployment so dependent phases cannot hit entries
+// from a previous resource group instance. Dry-run and what-if are read-only.
+func (o *Options) clearEnvironmentCache() {
+	if o.Log.DryRun() {
+		return
+	}
+	path := o.Config.ProvisionCachePath()
+	entries := cache.Load(path)
+	removed := false
+	for key := range entries {
+		if strings.HasPrefix(key, "env:") {
+			delete(entries, key)
+			removed = true
+		}
+	}
+	if !removed {
+		return
+	}
+	if err := cache.Save(path, entries); err != nil {
+		o.Log.Warn("Could not clear stale environment provision cache entries: " + err.Error())
+	}
 }
 
 func (o *Options) recordSuccess(unit, fingerprint string) {

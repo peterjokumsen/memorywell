@@ -244,6 +244,9 @@ func provisionFoundationWork(
 		return rc
 	}
 	opts.succeedOperation(phaseFoundation, "", opCheckResourceGroup, "existing state: "+groupState)
+	if opts.Action == "create" && groupState == "absent" {
+		opts.clearEnvironmentCache()
+	}
 	if cfg.Profile().Name == config.EnvironmentDev {
 		opts.startOperation(phaseFoundation, "", opGrantKeyVault, "Granting Key Vault write access")
 		opts.Log.Info("Granting Key Vault write access in " + cfg.RGName + "...")
