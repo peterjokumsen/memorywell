@@ -11,6 +11,8 @@ _UNAUTHORIZED = "Unauthorized"
 _FORBIDDEN = "Forbidden"
 _BAD_REQUEST = "Bad Request"
 _UNPROCESSABLE_ENTITY = "Unprocessable Entity"
+_TOO_MANY_REQUESTS = "Too Many Requests"
+_SERVICE_UNAVAILABLE = "Service Unavailable"
 _ENTITIES = (
     ("households", ("name",)),
     ("chronicles", ("name", "householdId")),
@@ -141,7 +143,7 @@ def _add_invite_claim(paths: dict[str, Any]) -> None:
                 ("401", _UNAUTHORIZED),
                 ("409", "Conflict"),
                 ("410", "Gone"),
-                ("429", "Too Many Requests"),
+                ("429", _TOO_MANY_REQUESTS),
             ),
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
@@ -183,7 +185,7 @@ def _add_session(paths: dict[str, Any]) -> None:
                     },
                 },
                 "401": {"description": _UNAUTHORIZED},
-                "503": {"description": "Service Unavailable"},
+                "503": {"description": _SERVICE_UNAVAILABLE},
             }
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
@@ -271,7 +273,7 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
                 ("401", _UNAUTHORIZED),
                 ("403", _FORBIDDEN),
                 ("422", _UNPROCESSABLE_ENTITY),
-                ("429", "Too Many Requests"),
+                ("429", _TOO_MANY_REQUESTS),
             ),
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
@@ -303,7 +305,7 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
                 ("403", _FORBIDDEN),
                 ("413", "Payload Too Large"),
                 ("422", _UNPROCESSABLE_ENTITY),
-                ("503", "Service Unavailable"),
+                ("503", _SERVICE_UNAVAILABLE),
             ),
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
@@ -334,7 +336,7 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
                 "403": {"description": _FORBIDDEN},
                 "404": {"description": "Not Found"},
                 "422": {"description": _UNPROCESSABLE_ENTITY},
-                "503": {"description": "Service Unavailable"},
+                "503": {"description": _SERVICE_UNAVAILABLE},
             },
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
