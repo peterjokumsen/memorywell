@@ -327,7 +327,6 @@ class BffUploadService:
         memory_id: str,
         chronicle_id: str | None,
         household_id: str | None,
-        decision: dict[str, Any],
     ) -> None:
         if self._store is None or not getattr(self._store, "is_configured", False):
             return

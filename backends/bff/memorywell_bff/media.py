@@ -12,6 +12,8 @@ from memorywell_core.security import AuthenticatedPrincipal
 from .authorization import BffAuthorizationService
 from .models import BffResult, is_deleted, read_string
 
+_NOT_FOUND = "Not found"
+
 
 class BffMediaService:
     def __init__(
@@ -38,7 +40,7 @@ class BffMediaService:
             return _error(400, "Missing memory id")
         memory = await self._store.find_async("memories", memory_id, query.get("chronicleId"))
         if memory is None or is_deleted(memory):
-            return _error(404, "Not found")
+            return _error(404, _NOT_FOUND)
         decision = await self._authorization.authorize_async(
             principal, "memories", "GET", None, memory
         )
@@ -50,7 +52,7 @@ class BffMediaService:
         container, blob_name, content_type = selection
         data = await self._media_storage.read_media_async(container, blob_name)
         if data is None:
-            return _error(404, "Not found")
+            return _error(404, _NOT_FOUND)
         return BffResult.binary(
             200,
             data,
@@ -75,7 +77,7 @@ class BffMediaService:
             return BffMediaService._select_photo(memory, query.get("variant"))
         if kind == "voice":
             return BffMediaService._select_voice(memory, query.get("variant"))
-        return _error(404, "Not found")
+        return _error(404, _NOT_FOUND)
 
     @staticmethod
     def _select_photo(
@@ -83,13 +85,13 @@ class BffMediaService:
     ) -> tuple[str, str, str] | BffResult:
         media = memory.get("photoMedia")
         if not isinstance(media, Mapping):
-            return _error(404, "Not found")
+            return _error(404, _NOT_FOUND)
         variant = (variant_raw or "original").strip().lower()
         if variant in {"display", "thumbnail"}:
             derived = media.get("derived")
             blob_name = derived.get(variant) if isinstance(derived, Mapping) else None
             if not isinstance(blob_name, str) or not blob_name.strip():
-                return _error(404, "Not found")
+                return _error(404, _NOT_FOUND)
             return (DERIVED_CONTAINER, blob_name, "image/jpeg")
         if variant != "original":
             return _error(422, "Invalid media variant")
@@ -101,7 +103,7 @@ class BffMediaService:
     ) -> tuple[str, str, str] | BffResult:
         media = memory.get("audioMedia")
         if not isinstance(media, Mapping):
-            return _error(404, "Not found")
+            return _error(404, _NOT_FOUND)
         variant = (variant_raw or "original").strip().lower()
         if variant != "original":
             return _error(422, "Invalid media variant")
@@ -112,7 +114,7 @@ def _original(media: Mapping[str, Any], default_type: str) -> tuple[str, str, st
     container = read_string(media, "container")
     blob_name = read_string(media, "blobName")
     if not container or not blob_name:
-        return _error(404, "Not found")
+        return _error(404, _NOT_FOUND)
     content_type = read_string(media, "contentType") or default_type
     return (container, blob_name, content_type)
 

@@ -14,7 +14,7 @@ from typing import Protocol
 from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
 from azure.identity import DefaultAzureCredential, ManagedIdentityCredential
 from azure.storage.blob import BlobServiceClient, ContentSettings
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps
 
 from .config import Settings
 from .errors import InvalidOperationError
@@ -116,7 +116,7 @@ def _validate_photo_bytes(extension: str, data: bytes) -> None:
             image.verify()
     except MediaValidationError:
         raise
-    except (UnidentifiedImageError, OSError, ValueError) as error:
+    except (OSError, ValueError) as error:
         raise MediaValidationError("Invalid photo content") from error
 
 
@@ -185,7 +185,7 @@ def generate_photo_derivatives(data: bytes) -> dict[str, bytes]:
                 "display": _render_jpeg(image, 1600, 82),
                 "thumbnail": _render_jpeg(image, 400, 75),
             }
-    except (UnidentifiedImageError, OSError, ValueError) as error:
+    except (OSError, ValueError) as error:
         raise MediaValidationError("Invalid photo content") from error
 
 

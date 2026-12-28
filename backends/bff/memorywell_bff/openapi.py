@@ -11,6 +11,7 @@ _UNAUTHORIZED = "Unauthorized"
 _FORBIDDEN = "Forbidden"
 _BAD_REQUEST = "Bad Request"
 _UNPROCESSABLE_ENTITY = "Unprocessable Entity"
+_NOT_FOUND = "Not Found"
 _TOO_MANY_REQUESTS = "Too Many Requests"
 _SERVICE_UNAVAILABLE = "Service Unavailable"
 _ENTITIES = (
@@ -99,7 +100,7 @@ def _entity_paths(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
         paths[item_path] = {
             "get": {
                 "parameters": item_parameter,
-                "responses": _responses(("200", "OK"), ("404", "Not Found")),
+                "responses": _responses(("200", "OK"), ("404", _NOT_FOUND)),
             },
             "put": {
                 "parameters": item_parameter,
@@ -166,7 +167,7 @@ def _add_review_alias(paths: dict[str, Any]) -> None:
                 ("400", _BAD_REQUEST),
                 ("401", _UNAUTHORIZED),
                 ("403", _FORBIDDEN),
-                ("404", "Not Found"),
+                ("404", _NOT_FOUND),
                 ("409", "Conflict"),
             ),
         },
@@ -334,7 +335,7 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
                 },
                 "401": {"description": _UNAUTHORIZED},
                 "403": {"description": _FORBIDDEN},
-                "404": {"description": "Not Found"},
+                "404": {"description": _NOT_FOUND},
                 "422": {"description": _UNPROCESSABLE_ENTITY},
                 "503": {"description": _SERVICE_UNAVAILABLE},
             },
