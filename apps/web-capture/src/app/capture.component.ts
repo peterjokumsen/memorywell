@@ -172,6 +172,7 @@ import {
                       [ngModel]="alias"
                       (ngModelChange)="updateAlias($event)"
                       autocomplete="off"
+                      [disabled]="loadingPreferences()"
                       [attr.aria-invalid]="aliasError() ? 'true' : null"
                       aria-describedby="alias-help"
                     />
@@ -187,6 +188,7 @@ import {
                     <mat-select
                       name="cadence"
                       [ngModel]="cadence"
+                      [disabled]="loadingPreferences()"
                       (ngModelChange)="updateCadence($event)"
                     >
                       @for (option of cadenceOptions; track option.value) {
@@ -203,7 +205,7 @@ import {
                     <button
                       mat-stroked-button
                       type="button"
-                      [disabled]="savingPreferences()"
+                      [disabled]="savingPreferences() || loadingPreferences()"
                       (click)="savePreferences()"
                     >
                       {{ savingPreferences() ? 'Saving preferences…' : 'Save preferences' }}
@@ -470,6 +472,7 @@ export class CaptureComponent implements OnInit {
 
   readonly saving = signal(false);
   readonly savingPreferences = signal(false);
+  readonly loadingPreferences = signal(false);
   readonly statusMessage = signal<string | null>(null);
   readonly statusTone = signal<'info' | 'success' | 'error'>('info');
   readonly aliasError = signal<string | null>(null);
@@ -776,6 +779,7 @@ export class CaptureComponent implements OnInit {
     const key = `${householdId}:${chronicleId}:${contributorId}`;
     if (key === this.loadedPreferenceKey) return;
     this.loadedPreferenceKey = key;
+    this.loadingPreferences.set(true);
     try {
       const contributors = await defaultBffClient.listContributors(householdId);
       if (this.loadedPreferenceKey !== key) return;
@@ -791,6 +795,10 @@ export class CaptureComponent implements OnInit {
       }
     } catch {
       /* Preference loading is optional; defaults remain usable for capture. */
+    } finally {
+      if (this.loadedPreferenceKey === key) {
+        this.loadingPreferences.set(false);
+      }
     }
   }
 
