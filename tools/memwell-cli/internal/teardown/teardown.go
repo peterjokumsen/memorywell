@@ -36,14 +36,17 @@ const (
 
 // Options are the dependencies for one teardown run.
 type Options struct {
-	Config      config.Config
-	Log         *log.Logger
-	Az          az.Runner
-	Sub         *deploy.Deployment
-	Stdin       io.Reader
-	PurgeVault  bool
-	Shared      bool
-	Yes         bool
+	Config     config.Config
+	Log        *log.Logger
+	Az         az.Runner
+	Sub        *deploy.Deployment
+	Stdin      io.Reader
+	PurgeVault bool
+	Shared     bool
+	Yes        bool
+	// DryRun performs a read-only inventory against real Azure without
+	// deleting anything; it is separate from command-mocking dry-run mode.
+	DryRun      bool
 	Sleep       func(time.Duration)
 	WaitMinutes int
 	IsTTY       func(io.Reader) bool
@@ -87,7 +90,7 @@ func Run(ctx context.Context, opts Options) int {
 			". Pass --allow-shared-delete or set " + allowSharedDelete + "=true after confirming no dependent environments.")
 		return 1
 	}
-	if opts.Log.DryRun() {
+	if opts.DryRun || opts.Log.DryRun() {
 		return opts.dryRun(ctx)
 	}
 	if !opts.confirmDestructive() {
