@@ -11,7 +11,7 @@ from ..agents.curator import Curator
 from ..errors import AiQuotaExceededError, InvalidOperationError
 from ..json_util import parse_object
 from ..time_util import iso, utc_now
-from .documents import IDocumentStore
+from .documents import IDocumentStore, mutate_document_async
 from .memory import MemoryDocument
 from .processing import GuardianProcessingService, ReviewFlagDocuments
 from .uuid5 import Uuid5
@@ -174,7 +174,14 @@ class MemoryWriterHandler:
                 )
             return
         memory.updated_at = utc_now()
-        await self._repository.save_async(memory)
+        await self._repository.update_fields_async(
+            memory.id,
+            memory.chronicle_id,
+            {
+                "embedding": list(memory.embedding),
+                "updatedAt": iso(memory.updated_at),
+            },
+        )
 
     async def _schedule_followup(self, memory: MemoryDocument) -> None:
         if self._cadence_prompts is None:
@@ -292,15 +299,21 @@ class AliasUpdatedMessageHandler:
         display_alias: str,
         household_id: str | None,
     ) -> None:
-        contributor = await self._documents.get_async("contributors", contributor_id, household_id)
-        if contributor is None:
-            return
-        aliases = contributor.get("displayAlias")
-        if not isinstance(aliases, dict):
-            aliases = {}
-        aliases[chronicle_id] = display_alias
-        contributor["displayAlias"] = aliases
-        await self._documents.upsert_async("contributors", contributor)
+        def apply_alias(document: dict[str, Any]) -> dict[str, Any]:
+            aliases = document.get("displayAlias")
+            if not isinstance(aliases, dict):
+                aliases = {}
+            aliases[chronicle_id] = display_alias
+            document["displayAlias"] = aliases
+            return document
+
+        await mutate_document_async(
+            self._documents,
+            "contributors",
+            contributor_id,
+            household_id,
+            apply_alias,
+        )
 
     async def _record_history(
         self,

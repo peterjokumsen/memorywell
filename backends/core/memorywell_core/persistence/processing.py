@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -17,8 +17,8 @@ from ..errors import AiQuotaExceededError, InvalidOperationError
 from ..events.domain import DomainEvent, IEventPublisher
 from ..json_util import read_number, read_string
 from ..time_util import iso, utc_now
-from .documents import IDocumentStore
-from .memory import MemoryDocument, MemoryRepository
+from .documents import IDocumentStore, mutate_document_async
+from .memory import MemoryDocument, MemoryRepository, apply_memory_updates
 from .uuid5 import Uuid5
 
 
@@ -249,13 +249,18 @@ class GuardianProcessingService:
                     flag_id = alias_result.flag_id
                 if status == "clean":
                     status = "alias-pending"
-        updated = replace(
-            memory,
-            updated_at=utc_now(),
-            change_feed_processed=True,
-            guardian_status=status,
-            guardian_flag_id=flag_id,
-        )
+        updates: dict[str, Any] = {
+            "updatedAt": iso(utc_now()),
+            "changeFeedProcessed": True,
+            "guardianStatus": status,
+            "guardianFlagId": flag_id,
+        }
+        if memory.embedding is not None:
+            updates["embedding"] = list(memory.embedding)
+        saved = await self._repository.update_fields_async(memory.id, memory.chronicle_id, updates)
+        if saved is not None:
+            return saved
+        updated = apply_memory_updates(memory, updates)
         return await self._repository.save_async(updated)
 
     async def _write_flag(
@@ -284,10 +289,17 @@ class GuardianProcessingService:
         await self._documents.upsert_async("flags", flag_document)
 
     async def defer_for_quota_async(self, memory: MemoryDocument) -> MemoryDocument:
-        memory.guardian_status = "quota-deferred"
-        memory.change_feed_processed = False
-        memory.updated_at = utc_now()
-        saved = await self._repository.save_async(memory)
+        updates: dict[str, Any] = {
+            "guardianStatus": "quota-deferred",
+            "changeFeedProcessed": False,
+            "updatedAt": iso(utc_now()),
+        }
+        if memory.embedding is not None:
+            updates["embedding"] = list(memory.embedding)
+        saved = await self._repository.update_fields_async(memory.id, memory.chronicle_id, updates)
+        if saved is None:
+            memory = apply_memory_updates(memory, updates)
+            saved = await self._repository.save_async(memory)
         event = Guardian.emit_memory_flagged(
             saved.id,
             GuardianScore(safety=1, reasons=("ai-quota-deferred",)),
@@ -439,14 +451,29 @@ class GuardianProcessingService:
     async def _update_contributor_alias(
         self, memory: MemoryDocument, context: _AliasContext
     ) -> None:
-        if context.contributor is None:
+        contributor = context.contributor
+        if contributor is None:
             return
-        aliases = context.contributor.get("displayAlias")
-        if not isinstance(aliases, dict):
-            aliases = {}
-        aliases[memory.chronicle_id] = context.requested_alias
-        context.contributor["displayAlias"] = aliases
-        await self._documents.upsert_async("contributors", context.contributor)
+        contributor_id = read_string(contributor, "id")
+        if contributor_id is None or not contributor_id.strip():
+            return
+        household_id = memory.household_id or read_string(contributor, "householdId")
+
+        def apply_alias(document: dict[str, Any]) -> dict[str, Any]:
+            aliases = document.get("displayAlias")
+            if not isinstance(aliases, dict):
+                aliases = {}
+            aliases[memory.chronicle_id] = context.requested_alias
+            document["displayAlias"] = aliases
+            return document
+
+        await mutate_document_async(
+            self._documents,
+            "contributors",
+            contributor_id,
+            household_id,
+            apply_alias,
+        )
 
 
 class ReviewFlagDocuments:

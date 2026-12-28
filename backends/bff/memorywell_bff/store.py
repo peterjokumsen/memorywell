@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from azure.core import MatchConditions
@@ -17,6 +17,7 @@ from azure.cosmos.exceptions import (
     CosmosResourceNotFoundError,
 )
 
+from memorywell_core.errors import InvalidOperationError
 from memorywell_core.persistence import CosmosConfiguration
 from memorywell_core.time_util import iso, utc_now
 
@@ -75,6 +76,32 @@ class BffCosmosStoreDefaults:
             return False
         await self.delete_async(entity, document_id, partition_key)
         return True
+
+    async def mutate_entity_async(
+        self: Any,
+        entity: str,
+        document_id: str,
+        partition_key: str | None,
+        mutator: Callable[[dict[str, Any]], dict[str, Any] | None],
+        max_attempts: int = 5,
+    ) -> dict[str, Any] | None:
+        for attempt in range(1, max_attempts + 1):
+            current = await self.find_versioned_async(entity, document_id, partition_key)
+            if current is None:
+                return None
+            replacement = mutator(copy.deepcopy(current.document))
+            if replacement is None:
+                return None
+            replacement = copy.deepcopy(replacement)
+            replacement.pop("_etag", None)
+            if not current.version.strip():
+                raise InvalidOperationError("Store does not support conditional updates.")
+            replaced = await self.replace_if_version_async(entity, replacement, current.version)
+            if replaced is not None:
+                return copy.deepcopy(replaced.document)
+            if attempt < max_attempts:
+                await asyncio.sleep(0.01 * attempt)
+        raise InvalidOperationError("Concurrent update conflict.")
 
 
 class InMemoryBffCosmosStore(BffCosmosStoreDefaults):

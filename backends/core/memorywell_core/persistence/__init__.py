@@ -8,6 +8,7 @@ from .documents import (
     IConditionalDocumentStore,
     IDocumentStore,
     InMemoryDocumentStore,
+    mutate_document_async,
 )
 from .handlers import (
     AliasRequestedMessageHandler,
@@ -32,6 +33,7 @@ from .memory import (
     IVectorMemoryStore,
     MemoryDocument,
     MemoryRepository,
+    apply_memory_updates,
 )
 from .postgres import PostgresConnectionString, PostgresMemoryMirror
 from .processing import (
@@ -49,6 +51,7 @@ __all__ = [
     "AliasProcessingResult",
     "AliasRequestedMessageHandler",
     "AliasUpdatedMessageHandler",
+    "apply_memory_updates",
     "ConsumerEventLedger",
     "ConsumerEventPoisonException",
     "CosmosConfiguration",
@@ -76,6 +79,7 @@ __all__ = [
     "MemoryRepository",
     "MemoryWriteRequest",
     "MemoryWriterHandler",
+    "mutate_document_async",
     "OwnerReviewMessageHandler",
     "PostgresConnectionString",
     "PostgresMemoryMirror",

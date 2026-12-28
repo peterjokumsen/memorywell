@@ -330,20 +330,30 @@ class BffUploadService:
     ) -> None:
         if self._store is None or not getattr(self._store, "is_configured", False):
             return
-        memory = await self._store.find_async("memories", memory_id, chronicle_id)
-        if memory is None or is_deleted(memory):
+        if not chronicle_id or not chronicle_id.strip():
             return
         media_document = self._media_document(stored)
-        if stored.descriptor.kind is MediaKind.PHOTO:
-            memory["photoMedia"] = media_document
-            memory["photoUrl"] = f"/api/media/{memory_id}?kind=photo&variant=display"
-        else:
-            memory["audioMedia"] = media_document
-            memory["hasAudio"] = True
-            memory["audioUrl"] = f"/api/media/{memory_id}?kind=voice"
-        memory["householdId"] = memory.get("householdId") or household_id
-        memory["updatedAt"] = memory.get("updatedAt") or memory.get("createdAt")
-        await self._store.upsert_async("memories", memory)
+
+        def apply_media(memory: dict[str, Any]) -> dict[str, Any] | None:
+            if is_deleted(memory):
+                return None
+            if stored.descriptor.kind is MediaKind.PHOTO:
+                memory["photoMedia"] = media_document
+                memory["photoUrl"] = f"/api/media/{memory_id}?kind=photo&variant=display"
+            else:
+                memory["audioMedia"] = media_document
+                memory["hasAudio"] = True
+                memory["audioUrl"] = f"/api/media/{memory_id}?kind=voice"
+            memory["householdId"] = memory.get("householdId") or household_id
+            memory["updatedAt"] = memory.get("updatedAt") or memory.get("createdAt")
+            return memory
+
+        await self._store.mutate_entity_async(
+            "memories",
+            memory_id,
+            chronicle_id,
+            apply_media,
+        )
 
     @staticmethod
     def _response_payload(

@@ -56,6 +56,30 @@ class IConditionalDocumentStore(IDocumentStore, Protocol):
     ) -> bool: ...
 
 
+async def mutate_document_async(
+    documents: Any,
+    container_name: str,
+    document_id: str,
+    partition_key: str | None,
+    mutator: Any,
+    max_attempts: int = 5,
+) -> dict[str, Any] | None:
+    if hasattr(documents, "mutate_document_async"):
+        return await documents.mutate_document_async(
+            container_name, document_id, partition_key, mutator, max_attempts
+        )
+    current = await documents.get_async(container_name, document_id, partition_key)
+    if current is None:
+        return None
+    candidate = copy.deepcopy(current)
+    candidate.pop("_etag", None)
+    replacement = mutator(candidate)
+    if replacement is None:
+        return None
+    await documents.upsert_async(container_name, replacement)
+    return replacement
+
+
 class DocumentContainers:
     CHRONICLE_ID_PARTITION_KEY = _CHRONICLE_ID_PATH
     CONSUMER_EVENTS_CONTAINER = "consumerEvents"
@@ -178,6 +202,34 @@ class InMemoryDocumentStore:
                 document[self.ETAG_FIELD] = stored[self.ETAG_FIELD]
                 return True
             return False
+
+    async def mutate_document_async(
+        self,
+        container_name: str,
+        document_id: str,
+        partition_key: str | None,
+        mutator: Any,
+        max_attempts: int = 5,
+    ) -> dict[str, Any] | None:
+        del partition_key, max_attempts
+        await asyncio.sleep(0)
+        with self._gate:
+            items = self._items.get(container_name)
+            if items is None:
+                return None
+            for index, item in enumerate(items):
+                if item.get("id") != document_id:
+                    continue
+                candidate = copy.deepcopy(item)
+                candidate.pop(self.ETAG_FIELD, None)
+                replacement = mutator(candidate)
+                if replacement is None:
+                    return None
+                stored = copy.deepcopy(replacement)
+                stored[self.ETAG_FIELD] = uuid.uuid4().hex
+                items[index] = stored
+                return copy.deepcopy(stored)
+            return None
 
 
 class CosmosConfiguration:
@@ -453,6 +505,36 @@ class CosmosDocumentStore:
             raise
         self._copy_etag(document, replaced)
         return True
+
+    async def mutate_document_async(
+        self,
+        container_name: str,
+        document_id: str,
+        partition_key: str | None,
+        mutator: Any,
+        max_attempts: int = 5,
+    ) -> dict[str, Any] | None:
+        for attempt in range(1, max_attempts + 1):
+            current = await self.get_async(container_name, document_id, partition_key)
+            if current is None:
+                return None
+            etag = current.get(self.ETAG_FIELD)
+            if not isinstance(etag, str) or not etag.strip():
+                raise InvalidOperationError(
+                    "Document store document is missing an ETag for conditional update."
+                )
+            candidate = copy.deepcopy(current)
+            candidate.pop(self.ETAG_FIELD, None)
+            replacement = mutator(candidate)
+            if replacement is None:
+                return None
+            payload = copy.deepcopy(replacement)
+            payload.pop(self.ETAG_FIELD, None)
+            if await self.try_replace_async(container_name, payload, etag):
+                return payload
+            if attempt < max_attempts:
+                await asyncio.sleep(0.01 * attempt)
+        raise InvalidOperationError("Concurrent document update conflict.")
 
     @classmethod
     def _copy_etag(cls, target: dict[str, Any], source: Mapping[str, Any] | None) -> None:

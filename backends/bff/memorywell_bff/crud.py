@@ -49,6 +49,9 @@ _SETUP_REPAIR = "We could not create the initial household. Some changes may nee
 _SETUP_CLAIM_CHANGED = (
     "Owner initialization changed or was recovered. Existing changes were preserved."
 )
+_CONCURRENT_UPDATE_CONFLICT = (
+    "That change conflicts with concurrent updates. Please refresh and try again."
+)
 
 
 class _SetupWriteStatus(Enum):
@@ -213,6 +216,19 @@ class BffCrudService:
         chronicle_id: str | None,
         body: dict[str, Any] | None,
     ) -> BffResult:
+        if entity_name in {"memories", "contributors"}:
+            result, handled = await self._mutate_item_conditional_async(
+                principal,
+                entity,
+                entity_name,
+                document_id,
+                method,
+                household_id,
+                chronicle_id,
+                body,
+            )
+            if handled:
+                return result
         existing = await self.store.find_async(entity_name, document_id, None)
         if existing is None:
             return await self._missing_item_async(
@@ -239,6 +255,102 @@ class BffCrudService:
             self._sanitize_invite_document(existing) if entity_name == "invites" else existing
         )
         return BffResult.json_result(200, _dumps(response))
+
+    async def _conditional_mutation_candidate(
+        self,
+        principal: AuthenticatedPrincipal,
+        entity: EntityDefinition,
+        entity_name: str,
+        document_id: str,
+        method: str,
+        household_id: str | None,
+        chronicle_id: str | None,
+        body: dict[str, Any] | None,
+        existing: dict[str, Any],
+    ) -> BffResult | dict[str, Any]:
+        decision = await self._authorization.authorize_async(
+            principal, entity_name, method, household_id, existing, chronicle_id
+        )
+        if not decision.allowed:
+            return BffResult.text(decision.status_code, decision.message)
+        if method == "DELETE":
+            candidate = copy.deepcopy(existing)
+            candidate["deletedAt"] = utc_now_string()
+            candidate["isDeleted"] = True
+            candidate.pop("_etag", None)
+            return candidate
+        payload = copy.deepcopy(body) if body is not None else {}
+        body_result = await self._authorize_body_async(
+            principal, entity_name, method, existing, payload, decision.role
+        )
+        if body_result is not None:
+            return body_result
+        if method == "PUT":
+            candidate = self._replacement_document(
+                entity_name, document_id, entity, payload, existing
+            )
+        else:
+            candidate = copy.deepcopy(existing)
+            self._apply_patch_fields(candidate, payload, entity_name)
+        candidate.pop("_etag", None)
+        return candidate
+
+    def _conditional_mutation_response(
+        self, entity_name: str, method: str, document: dict[str, Any]
+    ) -> BffResult:
+        if method == "DELETE":
+            return BffResult(204)
+        response = (
+            self._sanitize_invite_document(document) if entity_name == "invites" else document
+        )
+        return BffResult.json_result(200, _dumps(response))
+
+    async def _mutate_item_conditional_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        entity: EntityDefinition,
+        entity_name: str,
+        document_id: str,
+        method: str,
+        household_id: str | None,
+        chronicle_id: str | None,
+        body: dict[str, Any] | None,
+    ) -> tuple[BffResult, bool]:
+        for attempt in range(1, 6):
+            current = await self.store.find_versioned_async(entity_name, document_id, None)
+            if current is None:
+                return (
+                    await self._missing_item_async(
+                        principal, entity_name, method, household_id, body
+                    ),
+                    True,
+                )
+            if not current.version.strip():
+                return BffResult.text(500, "Conditional updates are unavailable."), False
+            candidate = await self._conditional_mutation_candidate(
+                principal,
+                entity,
+                entity_name,
+                document_id,
+                method,
+                household_id,
+                chronicle_id,
+                body,
+                copy.deepcopy(current.document),
+            )
+            if isinstance(candidate, BffResult):
+                return candidate, True
+            replaced = await self.store.replace_if_version_async(
+                entity_name, candidate, current.version
+            )
+            if replaced is not None:
+                return (
+                    self._conditional_mutation_response(entity_name, method, replaced.document),
+                    True,
+                )
+            if attempt < 5:
+                await asyncio.sleep(0.01 * attempt)
+        return BffResult.text(409, _CONCURRENT_UPDATE_CONFLICT), True
 
     @staticmethod
     def _apply_patch_fields(
@@ -1040,14 +1152,14 @@ class BffCrudService:
         await self.store.upsert_async(entity_name, existing)
         return BffResult(204)
 
-    async def _put_item_async(
-        self,
+    @staticmethod
+    def _replacement_document(
         entity_name: str,
         document_id: str,
         entity: EntityDefinition,
         body: dict[str, Any],
         existing: dict[str, Any],
-    ) -> BffResult:
+    ) -> dict[str, Any]:
         created_at = existing.get("createdAt")
         replacement: dict[str, Any] = {
             "id": document_id,
@@ -1062,6 +1174,17 @@ class BffCrudService:
         field = entity.partition_key_field
         if field != "id" and replacement.get(field) is None and existing.get(field) is not None:
             replacement[field] = copy.deepcopy(existing[field])
+        return replacement
+
+    async def _put_item_async(
+        self,
+        entity_name: str,
+        document_id: str,
+        entity: EntityDefinition,
+        body: dict[str, Any],
+        existing: dict[str, Any],
+    ) -> BffResult:
+        replacement = self._replacement_document(entity_name, document_id, entity, body, existing)
         await self.store.upsert_async(entity_name, replacement)
         response = (
             self._sanitize_invite_document(replacement) if entity_name == "invites" else replacement
