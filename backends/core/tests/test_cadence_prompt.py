@@ -267,3 +267,95 @@ async def test_prompt_delivery_and_response_transitions_and_dedup() -> None:
     assert responded["responseMemoryId"] == "memory-1"
     stored = await documents.get_async("prompts", first["id"], "c1")
     assert stored is not None and stored["status"] == "responded"
+
+
+async def test_followup_existing_pending_becomes_delivered_and_existing_delivered_reused() -> None:
+    now = datetime(2026, 12, 21, 10, tzinfo=UTC)
+    service, documents = await _create(
+        {
+            "id": "contrib-1",
+            "householdId": "h1",
+            "displayAlias": {"*": "Nana"},
+            "promptCadence": {"c1": "none"},
+        }
+    )
+    pending = await service.schedule_followup_async(
+        "c1", "contrib-1", "A memory", memory_id="m1", now=now
+    )
+    assert pending["status"] == "pending"
+    delivered = await service.schedule_followup_async(
+        "c1", "contrib-1", "A memory", memory_id="m1", status="delivered", now=now
+    )
+    assert delivered["status"] == "delivered"
+    assert delivered["deliveredAt"] is not None
+    again = await service.schedule_followup_async(
+        "c1", "contrib-1", "A memory", memory_id="m1", status="delivered", now=now
+    )
+    assert again["status"] == "delivered"
+    assert len(await documents.list_async("prompts")) == 1
+
+
+async def test_delivery_and_response_transition_edge_cases_and_contributor_lookup() -> None:
+    now = datetime(2026, 12, 21, 8, tzinfo=UTC)
+    service, documents = await _create(
+        {
+            "id": "contrib-1",
+            "userId": "user-1",
+            "householdId": "h1",
+            "displayAlias": {"*": "Wildcard"},
+            "promptCadence": {"c1": "weekly"},
+        }
+    )
+    assert await service.deliver_pending_async("c1", "contrib-1", now=now) is None
+    assert await service.mark_responded_async("c1", "contrib-1", "m1", now=now) is None
+    prompt = await service.handle_async({"chronicle_id": "c1", "contributor_id": "user-1"}, now)
+    assert prompt is not None
+    assert prompt["alias"] == "Wildcard"
+    delivered = await service.deliver_pending_async("c1", "user-1", prompt["id"], now)
+    assert delivered is not None and delivered["status"] == "delivered"
+    repeated = await service.deliver_pending_async("c1", "user-1", prompt["id"], now)
+    assert repeated is not None and repeated["status"] == "delivered"
+    missing = await service.deliver_pending_async("c1", "user-1", "missing-prompt", now)
+    assert missing is None
+    responded = await service.mark_responded_async("c1", "user-1", "memory-1", prompt["id"], now)
+    assert responded is not None and responded["status"] == "responded"
+    assert len(await documents.list_async("prompts")) == 1
+
+
+async def test_memory_writer_handler_schedules_followup() -> None:
+    from memorywell_core.persistence import (
+        InMemoryMemoryMirror,
+        InMemoryMemoryStore,
+        MemoryDocument,
+        MemoryRepository,
+    )
+    from memorywell_core.persistence.handlers import MemoryWriterHandler
+
+    repo = MemoryRepository(
+        InMemoryMemoryStore(), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    memory = MemoryDocument(
+        id="m-writer",
+        household_id="h1",
+        chronicle_id="c1",
+        contributor_id="contrib-1",
+        text="A memory",
+        body="A memory",
+        embedding=[0.0] * 1536,
+    )
+    await repo.save_async(memory)
+    calls = []
+
+    class FakeCadence:
+        async def schedule_followup_async(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return {"id": "followup"}
+
+    documents = InMemoryDocumentStore()
+    handler = MemoryWriterHandler(repo, object(), cadence_prompts=FakeCadence())
+    import json
+
+    await handler.handle_async(json.dumps({"memory_id": "m-writer", "chronicle_id": "c1"}))
+    assert len(calls) == 1
+    assert calls[0][0][:3] == ("c1", "contrib-1", "A memory")
+    _ = documents

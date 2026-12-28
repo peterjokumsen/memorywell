@@ -65,6 +65,22 @@ class BffApplication:
     memory_writer: Any
 
 
+def _resolve_embedding_client(
+    config: Settings,
+    tracker: AiUsageTracker,
+    embedding_client: Any | None,
+) -> Any:
+    if embedding_client is not None:
+        return embedding_client
+    embedding_inner = AzureOpenAiEmbeddingClient(config, usage_tracker=tracker)
+    model_version = (
+        config.get("AZURE_OPENAI_EMBEDDING_MODEL_VERSION")
+        or config.get("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")
+        or "text-embedding-3-small"
+    )
+    return CachingEmbeddingClient(embedding_inner, model_version)
+
+
 def create_bff_application(
     settings: Settings | Mapping[str, str | None] | None = None,
     *,
@@ -83,16 +99,7 @@ def create_bff_application(
     options = AiQuotaOptions.from_configuration(config)
     tracker = AiUsageTracker(options)
     resolved_chat = chat_client or AzureOpenAiChatCompletionClient(config, usage_tracker=tracker)
-    if embedding_client is None:
-        embedding_inner = AzureOpenAiEmbeddingClient(config, usage_tracker=tracker)
-        model_version = (
-            config.get("AZURE_OPENAI_EMBEDDING_MODEL_VERSION")
-            or config.get("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")
-            or "text-embedding-3-small"
-        )
-        resolved_embedding = CachingEmbeddingClient(embedding_inner, model_version)
-    else:
-        resolved_embedding = embedding_client
+    resolved_embedding = _resolve_embedding_client(config, tracker, embedding_client)
     if event_publisher is None:
         event_grid = EventGridEventPublisher(config)
         event_publisher = ConfigurableEventPublisher(

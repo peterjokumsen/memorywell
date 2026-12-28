@@ -229,7 +229,7 @@ describe('CaptureComponent', () => {
 
     expect(create).toHaveBeenCalledWith({
       chronicleId: 'c1',
-      contributorId: 'capture-user-1',
+      contributorId: 'c1',
       alias: 'Nana',
       text: 'Voice note',
       tags: undefined,
@@ -239,14 +239,14 @@ describe('CaptureComponent', () => {
       filename: 'voice.mp3',
       memoryId: 'memory-created-1',
       chronicleId: 'c1',
-      contributorId: 'capture-user-1',
+      contributorId: 'c1',
       kind: 'voice',
     });
     expect(upload).toHaveBeenNthCalledWith(2, photo, {
       filename: 'photo.png',
       memoryId: 'memory-created-1',
       chronicleId: 'c1',
-      contributorId: 'capture-user-1',
+      contributorId: 'c1',
       kind: 'photo',
     });
     expect(comp.statusTone()).toBe('success');

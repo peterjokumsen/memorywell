@@ -93,3 +93,42 @@ async def test_weekly_cadence_uses_latest_delivery_or_response_activity() -> Non
     assert emitted == []
     later = now.replace(day=27)
     assert len(await CadenceEventService(documents, events).emit_due_async(later)) == 1
+
+
+async def test_cadence_alias_variants_and_invalid_rows_are_safe() -> None:
+    documents = InMemoryDocumentStore()
+    events = RecordingEventPublisher()
+    now = datetime(2026, 12, 21, 8, tzinfo=UTC)
+    await documents.upsert_async(
+        "contributors",
+        {
+            "id": "contrib-1",
+            "householdId": "h1",
+            "displayAlias": {"other": "", "*": "Wild"},
+            "promptCadence": {"c1": "weekly"},
+        },
+    )
+    await documents.upsert_async(
+        "contributors",
+        {
+            "id": "contrib-2",
+            "householdId": "h1",
+            "displayAlias": "Plain",
+            "promptCadence": {"c1": "weekly"},
+        },
+    )
+    await documents.upsert_async("contributors", {"householdId": "h1"})
+    await documents.upsert_async("contributors", {"id": "bad", "promptCadence": "weekly"})
+    await documents.upsert_async(
+        "prompts",
+        {
+            "id": "bad-prompt",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "createdAt": "invalid",
+        },
+    )
+    emitted = await CadenceEventService(documents, events).emit_due_async(now)
+    aliases = {event.data["contributor_id"]: event.data["alias"] for event in emitted}
+    assert aliases["contrib-1"] == "Wild"
+    assert aliases["contrib-2"] == "Plain"

@@ -270,3 +270,194 @@ async def test_bff_application_wires_chat_and_pending_handlers() -> None:
     )
     assert response.status_code == 200
     assert len(writer.saved) == 1
+
+
+class UnconfiguredStore(InMemoryBffCosmosStore):
+    @property
+    def is_configured(self) -> bool:
+        return False
+
+
+async def test_chat_validation_edges_unconfigured_paths_and_alias_fallbacks() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    service, writer, _chat, _cadence = build_chat_service(store)
+    too_long = await service.chat_async(
+        principal(),
+        json.dumps(
+            {
+                "chronicleId": "c1",
+                "contributorId": "contrib-1",
+                "message": "x" * 8001,
+            }
+        ),
+    )
+    assert too_long.status_code == 422
+    invalid_persona = await service.chat_async(
+        principal(),
+        json.dumps(
+            {
+                "chronicleId": "c1",
+                "contributorId": "contrib-1",
+                "message": "Hi",
+                "persona": " ",
+            }
+        ),
+    )
+    assert invalid_persona.status_code == 422
+    not_dict = await service.chat_async(principal(), json.dumps([]))
+    assert not_dict.status_code == 422
+    unconfigured, _writer, _chat2, _cadence2 = build_chat_service(UnconfiguredStore())
+    assert (await unconfigured.chat_async(principal(), json.dumps({}))).status_code == 503
+    no_writer = BffPromptChatService(
+        BffAuthorizationService(store),
+        store,
+        _cadence,
+        None,
+    )
+    assert (await no_writer.chat_async(principal(), json.dumps({}))).status_code == 503
+    assert (
+        await no_writer.pending_async(
+            principal(), {"chronicleId": "c1", "contributorId": "contrib-1"}
+        )
+    ).status_code == 200
+    missing_chronicle = await service.chat_async(
+        principal(),
+        json.dumps({"chronicleId": "missing", "contributorId": "contrib-1", "message": "Hi"}),
+    )
+    assert missing_chronicle.status_code == 403
+    await store.upsert_async("chronicles", {"id": "c-empty", "householdId": "", "name": "X"})
+    empty_household = await service.chat_async(
+        principal(),
+        json.dumps({"chronicleId": "c-empty", "contributorId": "contrib-1", "message": "Hi"}),
+    )
+    assert empty_household.status_code == 403
+    await store.upsert_async(
+        "contributors",
+        {
+            "id": "contrib-wild",
+            "householdId": "h1",
+            "userId": "wild-1",
+            "name": "Wild",
+            "role": "Full Contributor",
+            "identityProvider": "aad",
+            "displayAlias": {"*": "Wildcard Nana"},
+        },
+    )
+    await store.upsert_async(
+        "contributors",
+        {
+            "id": "contrib-name",
+            "householdId": "h1",
+            "userId": "name-1",
+            "name": "Fallback Name",
+            "role": "Full Contributor",
+            "identityProvider": "aad",
+            "displayAlias": {},
+        },
+    )
+    wild_chat = FakeChat(reply="Wild reply")
+    wild_service, _w, _c, _cad = build_chat_service(store, chat=wild_chat)
+    wild = await wild_service.chat_async(
+        principal("wild-1"),
+        json.dumps(
+            {
+                "chronicleId": "c1",
+                "contributorId": "contrib-wild",
+                "message": "Hi from wild",
+            }
+        ),
+    )
+    assert wild.status_code == 200
+    name_chat = FakeChat(reply="Name reply")
+    name_service, _w2, _c2, _cad2 = build_chat_service(store, chat=name_chat)
+    named = await name_service.chat_async(
+        principal("name-1"),
+        json.dumps(
+            {
+                "chronicleId": "c1",
+                "contributorId": "contrib-name",
+                "message": "Hi from name",
+            }
+        ),
+    )
+    assert named.status_code == 200
+    assert "Fallback Name" in name_chat.contexts[0][1].content
+
+
+async def test_chat_and_pending_http_handlers_and_function_routes() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    writer = FakeMemoryWriter()
+    app = create_bff_application({}, store=store, memory_writer=writer, chat_client=FakeChat())
+    chat_response = await app.handlers.prompts_chat(
+        request(
+            "POST",
+            "http://localhost/api/prompts/chat",
+            {"chronicleId": "c1", "contributorId": "contrib-1", "message": "Hello"},
+            principal_obj=principal(),
+        )
+    )
+    assert chat_response.status_code == 200
+    pending_response = await app.handlers.prompts_pending(
+        request(
+            "GET",
+            "http://localhost/api/prompts/pending?chronicleId=c1&contributorId=contrib-1",
+            principal_obj=principal(),
+        )
+    )
+    assert pending_response.status_code == 200
+    options = await app.handlers.prompts_pending(
+        request("OPTIONS", "http://localhost/api/prompts/pending")
+    )
+    assert options.status_code == 204
+    app.handlers.prompt_chat = None
+    unavailable_chat = await app.handlers.prompts_chat(
+        request("POST", "http://localhost/api/prompts/chat", {})
+    )
+    assert unavailable_chat.status_code == 503
+    unavailable_pending = await app.handlers.prompts_pending(
+        request("GET", "http://localhost/api/prompts/pending")
+    )
+    assert unavailable_pending.status_code == 503
+
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from memorywell_bff.http import BffHttpResponse
+
+    module_path = Path(__file__).resolve().parents[1] / "function_app.py"
+    spec = importlib.util.spec_from_file_location("memorywell_bff_function_app", module_path)
+    assert spec is not None and spec.loader is not None
+    function_app = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(function_app)
+
+    class FakeRequest:
+        method = "POST"
+        url = "http://localhost/api/prompts/chat"
+        headers: dict[str, str] = {}
+
+        def get_body(self) -> bytes:
+            return b"{}"
+
+    calls: list[str] = []
+
+    async def handle_chat(_request):
+        calls.append("chat")
+        return BffHttpResponse(200, body=b"ok")
+
+    async def handle_pending(_request):
+        calls.append("pending")
+        return BffHttpResponse(200, body=b"ok")
+
+    original = function_app.handlers
+    function_app.handlers = SimpleNamespace(
+        prompts_chat=handle_chat, prompts_pending=handle_pending
+    )
+    try:
+        assert (await function_app.prompts_chat(FakeRequest())).status_code == 200
+        assert (await function_app.prompts_pending(FakeRequest())).status_code == 200
+    finally:
+        function_app.handlers = original
+    assert calls == ["chat", "pending"]

@@ -28,10 +28,8 @@ class _ChatContext:
     persona: str
 
 
-def _json_error(status: int, detail: str, *, code: str | None = None) -> BffResult:
+def _json_error(status: int, detail: str) -> BffResult:
     payload: dict[str, Any] = {"detail": detail}
-    if code is not None:
-        payload["code"] = code
     return BffResult.json_result(status, json.dumps(payload, separators=(",", ":")))
 
 
@@ -93,11 +91,12 @@ def _mapping_alias(aliases: Mapping[str, Any], chronicle_id: str) -> str | None:
 
 def _display_alias(contributor: Mapping[str, Any], chronicle_id: str) -> str | None:
     value = contributor.get("displayAlias")
+    matched: str | None = None
     if isinstance(value, str):
-        return _non_empty_text(value)
-    if isinstance(value, Mapping):
-        return _mapping_alias(value, chronicle_id)
-    return _non_empty_text(read_string(contributor, "name"))
+        matched = _non_empty_text(value)
+    elif isinstance(value, Mapping):
+        matched = _mapping_alias(value, chronicle_id)
+    return matched or _non_empty_text(read_string(contributor, "name"))
 
 
 def _matches_membership(requested: str, membership: Any) -> bool:
