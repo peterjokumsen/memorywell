@@ -636,6 +636,54 @@ async def test_embedding_dimension_is_validated() -> None:
         await Curator.generate_embedding_async("text", wrong_embedding)
 
 
+async def test_curator_rejects_invalid_json_as_unavailable_model() -> None:
+    from memorywell_core.agents import Curator
+
+    with pytest.raises(InvalidOperationError, match="invalid JSON"):
+        Curator.parse_extraction("not-json")
+
+
+async def test_guardian_message_handler_defers_when_guardian_raises_unavailable() -> None:
+    import logging
+
+    class RaisingGuardian:
+        async def process_async(self, memory):
+            raise InvalidOperationError("guardian unavailable")
+
+        async def defer_for_quota_async(self, memory):
+            memory.guardian_status = "quota-deferred"
+            return memory
+
+    class CaptureLogger(logging.Logger):
+        def __init__(self) -> None:
+            super().__init__("guardian-handler-test")
+            self.messages: list[str] = []
+
+        def warning(self, msg, *args):
+            self.messages.append(msg % args)
+
+    for index, logger in enumerate((CaptureLogger(), None)):
+        repository = MemoryRepository(
+            InMemoryMemoryStore(), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+        )
+        memory = MemoryDocument(
+            id=f"msg-unavailable-{index}",
+            household_id="h1",
+            chronicle_id="c1",
+            contributor_id="u1",
+            alias_at_write_time="Nana",
+            author_alias="Nana",
+            text="memory",
+            body="memory",
+            embedding=[0.1] * EmbeddingDimensions.SIZE,
+        )
+        await repository.save_async(memory)
+        handler = GuardianMessageHandler(repository, RaisingGuardian(), logger)
+        await handler.handle_async(f'{{"memory_id":"msg-unavailable-{index}","chronicle_id":"c1"}}')
+        if logger is not None:
+            assert any("AI unavailable for guardian message" in item for item in logger.messages)
+
+
 def test_postgres_uri_connection_string_is_converted_for_libpq() -> None:
     from psycopg.conninfo import conninfo_to_dict
 

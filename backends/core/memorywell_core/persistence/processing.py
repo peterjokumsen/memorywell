@@ -156,11 +156,8 @@ class MemoryProcessingService:
 
     async def _process_guardian(self, saved: MemoryDocument) -> MemoryDocument:
         assert self._guardian is not None
-        try:
-            with AiCallContext.begin(saved.household_id, "guardian"):
-                return await self._guardian.process_async(saved)
-        except (AiQuotaExceededError, InvalidOperationError):
-            return await self._guardian.defer_for_quota_async(saved)
+        with AiCallContext.begin(saved.household_id, "guardian"):
+            return await self._guardian.process_async(saved)
 
 
 @dataclass(frozen=True)
