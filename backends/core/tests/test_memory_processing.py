@@ -579,6 +579,7 @@ async def test_memory_processing_degrades_when_ai_models_are_unavailable() -> No
     )
     assert saved.text == "A memory kept without AI"
     assert saved.topic == "uncategorized"
+    assert saved.date == saved.created_at.date().isoformat()
     assert saved.embedding is None
     assert saved.guardian_status == "quota-deferred"
     assert not saved.change_feed_processed

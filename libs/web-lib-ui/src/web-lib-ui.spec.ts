@@ -51,6 +51,9 @@ describe('web-lib-ui exports', () => {
     expect(formatReadableDate('2026-01-02T10:00:00.000Z')).toBe('Jan 2, 2026');
     expect(formatReadableDate('today')).toBe('today');
     expect(formatReadableDate('2026-13-40')).toBe('2026-13-40');
+    expect(formatReadableDate(null)).toBe('');
+    expect(formatReadableDate(undefined)).toBe('');
+    expect(formatReadableDate('')).toBe('');
   });
 });
 

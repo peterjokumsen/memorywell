@@ -53,7 +53,8 @@ Behavior when exceeded:
 - **Memory capture** (`POST /api/memories` or legacy-compatible `POST /api/memories/record`, shared Core processing): memory is still
   persisted durably when AI quota is exceeded or the model is
   unconfigured/unavailable. Metadata extraction falls back to deterministic
-  `uncategorized` extraction; embedding is left null for the retry/change-feed
+  `uncategorized` extraction with the date defaulting to the current UTC date
+  when no date is extracted; embedding is left null for the retry/change-feed
   path to fill after quota resets or model availability returns. If Guardian
   scoring is quota-blocked or unavailable, the memory is saved with
   `GuardianStatus=quota-deferred`, `ChangeFeedProcessed=false` and a
