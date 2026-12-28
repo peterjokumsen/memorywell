@@ -260,12 +260,17 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
     def _read_account(client: CosmosClient) -> None:
         client.get_database_account()
 
+    @classmethod
+    def _partition_path(cls, entity: str) -> str:
+        path = cls.PARTITION_KEY_PATHS.get(entity)
+        if path is not None:
+            return path
+        return BffEntities.get(entity).partition_key_field
+
     async def _container(self, entity: str) -> Any:
         if self._client is None:
             raise RuntimeError("Cosmos not configured")
-        path = self.PARTITION_KEY_PATHS.get(entity)
-        if path is None:
-            raise ValueError(f"Unknown entity: {entity}")
+        path = self._partition_path(entity)
         return await asyncio.to_thread(self._resolve_container, self._client, entity, path)
 
     def _resolve_container(self, client: CosmosClient, entity: str, path: str) -> Any:
@@ -347,17 +352,7 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
 
     async def upsert_async(self, entity: str, document: dict[str, Any]) -> None:
         container = await self._container(entity)
-        key_field = self.PARTITION_KEY_PATHS.get(
-            entity, BffEntities.get(entity).partition_key_field
-        ).lstrip("/")
-        key_value = (
-            read_string(document, "id") if key_field == "id" else read_string(document, key_field)
-        )
-        await asyncio.to_thread(
-            container.upsert_item,
-            body=document,
-            partition_key=key_value,
-        )
+        await asyncio.to_thread(container.upsert_item, body=document)
 
     async def replace_if_version_async(
         self,
@@ -371,10 +366,6 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
         document_id = read_string(document, "id")
         if document_id is None or not document_id.strip():
             raise ValueError("Document id is required.")
-        key_field = self.PARTITION_KEY_PATHS.get(
-            entity, BffEntities.get(entity).partition_key_field
-        ).lstrip("/")
-        key_value = document_id if key_field == "id" else read_string(document, key_field)
         payload = copy.deepcopy(document)
         payload.pop(self.ETAG_FIELD, None)
         try:
@@ -382,7 +373,6 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
                 container.replace_item,
                 item=document_id,
                 body=payload,
-                partition_key=key_value,
                 etag=expected_version,
                 match_condition=MatchConditions.IfNotModified,
             )

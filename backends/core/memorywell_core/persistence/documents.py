@@ -401,9 +401,7 @@ class CosmosDocumentStore:
 
     async def upsert_async(self, container_name: str, document: dict[str, Any]) -> None:
         container = await self._get_container(container_name)
-        key_field = DocumentContainers.partition_key_field(container_name)
-        partition_key = _partition_value(document, key_field)
-        await asyncio.to_thread(container.upsert_item, body=document, partition_key=partition_key)
+        await asyncio.to_thread(container.upsert_item, body=document)
 
     async def delete_async(
         self, container_name: str, document_id: str, partition_key: str | None = None
@@ -420,13 +418,9 @@ class CosmosDocumentStore:
 
     async def try_create_async(self, container_name: str, document: dict[str, Any]) -> bool:
         container = await self._get_container(container_name)
-        key_field = DocumentContainers.partition_key_field(container_name)
         payload = _clone_without_etag(document)
-        partition_key = _partition_value(document, key_field)
         try:
-            created = await asyncio.to_thread(
-                container.create_item, body=payload, partition_key=partition_key
-            )
+            created = await asyncio.to_thread(container.create_item, body=payload)
         except CosmosResourceExistsError:
             return False
         self._copy_etag(document, created)
@@ -438,16 +432,13 @@ class CosmosDocumentStore:
         if not expected_etag or not expected_etag.strip():
             return False
         container = await self._get_container(container_name)
-        key_field = DocumentContainers.partition_key_field(container_name)
         payload = _clone_without_etag(document)
         document_id = document.get("id") if isinstance(document.get("id"), str) else ""
-        partition_key = _partition_value(document, key_field)
         try:
             replaced = await asyncio.to_thread(
                 container.replace_item,
                 item=document_id,
                 body=payload,
-                partition_key=partition_key,
                 etag=expected_etag,
                 match_condition=MatchConditions.IfNotModified,
             )

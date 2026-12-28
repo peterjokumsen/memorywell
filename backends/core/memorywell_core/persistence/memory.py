@@ -349,11 +349,7 @@ class CosmosMemoryStore:
     async def upsert_async(self, memory: MemoryDocument) -> MemoryDocument:
         container = await self._get_container()
         payload = memory.to_dict()
-        saved = await asyncio.to_thread(
-            container.upsert_item,
-            body=payload,
-            partition_key=memory.chronicle_id,
-        )
+        saved = await asyncio.to_thread(container.upsert_item, body=payload)
         return MemoryDocument.from_dict(saved or payload)
 
     async def get_async(self, memory_id: str, chronicle_id: str | None) -> MemoryDocument | None:
