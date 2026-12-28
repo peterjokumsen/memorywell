@@ -35,7 +35,9 @@ class FakeContainer:
             raise CosmosResourceNotFoundError(message="not found")
         return self.docs[item]
 
-    def query_items(self, *, query, parameters, partition_key=None):
+    def query_items(self, *, query, parameters, partition_key=None, **kwargs):
+        if partition_key is None:
+            assert kwargs.get("enable_cross_partition_query") is True
         self.calls.append(("query", query, parameters, partition_key))
         return [dict(doc) for doc in self.docs.values()]
 

@@ -294,11 +294,14 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
         container: Any,
         query: str,
         parameters: list[dict[str, Any]],
-        cross_partition: bool = False,
+        cross_partition: bool = True,
     ) -> list[dict[str, Any]]:
-        kwargs: dict[str, Any] = {"query": query, "parameters": parameters}
-        if cross_partition:
-            kwargs["enable_cross_partition_query"] = True
+        _ = cross_partition
+        kwargs: dict[str, Any] = {
+            "query": query,
+            "parameters": parameters,
+            "enable_cross_partition_query": True,
+        }
         return list(container.query_items(**kwargs))
 
     async def find_async(

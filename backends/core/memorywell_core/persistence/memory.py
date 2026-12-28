@@ -384,7 +384,11 @@ class CosmosMemoryStore:
         parameters: list[dict[str, Any]],
         partition_key: str | None,
     ) -> list[dict[str, Any]]:
-        kwargs: dict[str, Any] = {"query": query, "parameters": parameters}
+        kwargs: dict[str, Any] = {
+            "query": query,
+            "parameters": parameters,
+            "enable_cross_partition_query": partition_key is None,
+        }
         if partition_key is not None:
             kwargs["partition_key"] = partition_key
         return list(container.query_items(**kwargs))
