@@ -1,3 +1,14 @@
+## 0.1.8 (2026-12-28)
+
+### 🚀 Features
+
+- **web-capture:** redesign guided memory capture ([#465](https://github.com/peterjokumsen/memorywell/pull/465))
+- **ci:** optimize CI scope, inputs and cache reuse ([#379](https://github.com/peterjokumsen/memorywell/pull/379), [#381](https://github.com/peterjokumsen/memorywell/pull/381))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.7 (2026-12-23)
 
 This was a version bump only for ts-lib-domain to align it with other projects, there were no code changes.

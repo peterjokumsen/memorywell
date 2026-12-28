@@ -1,3 +1,20 @@
+## 0.1.13 (2026-12-28)
+
+### 🚀 Features
+
+- **web-dashboard:** polish family hub into a scrapbook experience ([#468](https://github.com/peterjokumsen/memorywell/pull/468))
+- **web-timeline:** present chronicle memories as grouped keepsakes ([#467](https://github.com/peterjokumsen/memorywell/pull/467))
+- **web:** guide first-run and ongoing onboarding journeys ([#462](https://github.com/peterjokumsen/memorywell/pull/462))
+- **ci:** optimize CI scope, inputs and cache reuse ([#379](https://github.com/peterjokumsen/memorywell/pull/379), [#381](https://github.com/peterjokumsen/memorywell/pull/381))
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-domain to 0.1.8
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.12 (2026-12-23)
 
 ### 🧱 Updated Dependencies

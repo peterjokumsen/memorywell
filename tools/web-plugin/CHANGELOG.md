@@ -1,3 +1,13 @@
+## 0.1.6 (2026-12-28)
+
+### 🚀 Features
+
+- **ci:** optimize CI scope, inputs and cache reuse ([#379](https://github.com/peterjokumsen/memorywell/pull/379), [#381](https://github.com/peterjokumsen/memorywell/pull/381))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.5 (2026-12-23)
 
 This was a version bump only for @memorywell/web-plugin to align it with other projects, there were no code changes.
