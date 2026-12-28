@@ -8,6 +8,7 @@ from .documents import (
     IConditionalDocumentStore,
     IDocumentStore,
     InMemoryDocumentStore,
+    create_document_async,
     mutate_document_async,
 )
 from .handlers import (
@@ -55,6 +56,7 @@ __all__ = [
     "ConsumerEventLedger",
     "ConsumerEventPoisonException",
     "CosmosConfiguration",
+    "create_document_async",
     "CosmosDocumentStore",
     "CosmosMemoryStore",
     "CosmosVectorQuery",

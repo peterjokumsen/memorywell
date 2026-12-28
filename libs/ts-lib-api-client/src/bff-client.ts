@@ -257,6 +257,7 @@ export class BffClient {
     contributorId: string;
     message: string;
     persona?: string;
+    promptId?: string;
   }): Promise<{ reply: string; savedMemoryId?: string }> {
     return apiJson<{ reply: string; savedMemoryId?: string }>(
       '/api/prompts/chat',

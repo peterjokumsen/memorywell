@@ -56,6 +56,24 @@ class IConditionalDocumentStore(IDocumentStore, Protocol):
     ) -> bool: ...
 
 
+async def create_document_async(
+    documents: Any,
+    container_name: str,
+    document: dict[str, Any],
+) -> bool:
+    if hasattr(documents, "try_create_async"):
+        return await documents.try_create_async(container_name, document)
+    document_id = document.get("id") if isinstance(document.get("id"), str) else ""
+    partition_key = (
+        document.get("chronicleId") if isinstance(document.get("chronicleId"), str) else None
+    )
+    existing = await documents.get_async(container_name, document_id, partition_key)
+    if existing is not None:
+        return False
+    await documents.upsert_async(container_name, document)
+    return True
+
+
 async def mutate_document_async(
     documents: Any,
     container_name: str,

@@ -57,16 +57,22 @@ Additional consolidated BFF routes:
   (`503`) if the shared `IMemoryWriter` is not configured rather than writing
   directly to storage.
 - `POST /api/prompts/chat` — authenticated Prompter chat contract used by
-  `apps/web-chat`: accepts `{ chronicleId, contributorId, message, persona? }`,
+  `apps/web-chat`: accepts `{ chronicleId, contributorId, message, persona?, promptId? }`,
   resolves the verified session membership for the chronicle's household and
   rejects unauthenticated/observer/cross-household/identity-mismatch callers.
   The server derives the canonical contributor id and chronicle alias (with
-  optional contributor persona), saves the message through the shared memory
-  pipeline, marks the active prompt responded, persists an idempotent delivered
-  follow-up prompt and returns `{ reply, savedMemoryId }`. Missing session or
-  chronicle context is rejected rather than falling back to `default`/`anonymous`
-  identifiers. Quota or unconfigured model calls never bypass AI limits: the
-  memory is still persisted and a deterministic follow-up reply is returned.
+  optional contributor persona), atomically claims the displayed pending/delivered
+  prompt when supplied (or latest respondable prompt for legacy clients), saves
+  the message through the shared memory pipeline, finalizes that prompt with
+  `responded`/`respondedAt`/`responseMemoryId`, persists an idempotent delivered
+  follow-up prompt linked to the actual parent prompt and returns
+  `{ reply, savedMemoryId }`. Concurrent responses cannot overwrite an active or
+  completed response association (`409` conflict/busy); retrying the same prompt
+  response returns the existing saved memory/follow-up without duplication.
+  Missing session or chronicle context is rejected rather than falling back to
+  `default`/`anonymous` identifiers. Quota or unconfigured model calls never
+  bypass AI limits: the memory is still persisted and a deterministic follow-up
+  reply is returned.
 - `GET /api/prompts/pending?chronicleId=...&contributorId=...` — authenticated
   prompt delivery endpoint for the active membership; returns
   `{ "prompt": <prompt record or null> }` and marks the latest pending prompt

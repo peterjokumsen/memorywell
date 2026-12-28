@@ -64,15 +64,30 @@ def _parse_chat_body(raw_body: str | None) -> tuple[dict[str, Any] | None, BffRe
         return None, _json_error(422, "message is too long")
     if persona is not None and (not isinstance(persona, str) or not persona.strip()):
         return None, _json_error(422, "persona must be a non-empty string")
+    prompt_id, prompt_error = _read_prompt_id(body)
+    if prompt_error is not None:
+        return None, prompt_error
     return (
         {
             "chronicle_id": chronicle_id.strip(),
             "contributor_id": contributor_id.strip(),
             "message": message.strip(),
             "persona": persona.strip() if isinstance(persona, str) else None,
+            "prompt_id": prompt_id,
         },
         None,
     )
+
+
+def _read_prompt_id(body: Mapping[str, Any]) -> tuple[str | None, BffResult | None]:
+    raw = body.get("promptId")
+    if raw is None:
+        raw = body.get("prompt_id")
+    if raw is None:
+        return None, None
+    if not isinstance(raw, str) or not raw.strip():
+        return None, _json_error(422, "promptId must be a non-empty string")
+    return raw.strip(), None
 
 
 def _non_empty_text(value: Any) -> str | None:
@@ -138,37 +153,157 @@ class BffPromptChatService:
         )
         if isinstance(context, BffResult):
             return context
-        active = await self._cadence_prompts.latest_respondable_async(
-            context.chronicle_id, context.contributor_id
-        )
-        saved = await self._memory_writer.process_async(
-            self._memory_request(context, parsed["message"], active)
-        )
+        active, error = await self._resolve_active_prompt(context, parsed["prompt_id"])
+        if error is not None:
+            return error
         if active is not None:
-            await self._cadence_prompts.mark_responded_async(
-                context.chronicle_id,
-                context.contributor_id,
-                saved.id,
-                prompt_id=read_string(active, "id"),
+            return await self._respond_to_prompt(context, parsed, active)
+        return await self._send_chat_without_prompt(context, parsed)
+
+    async def _resolve_active_prompt(
+        self, context: _ChatContext, prompt_id: str | None
+    ) -> tuple[dict[str, Any] | None, BffResult | None]:
+        if prompt_id is not None:
+            prompt = await self._cadence_prompts.get_prompt_async(
+                context.chronicle_id, context.contributor_id, prompt_id
             )
-        followup = await self._cadence_prompts.schedule_followup_async(
+            if prompt is None:
+                return None, _json_error(403, "Forbidden")
+            return prompt, None
+        return (
+            await self._cadence_prompts.latest_respondable_async(
+                context.chronicle_id, context.contributor_id
+            ),
+            None,
+        )
+
+    async def _respond_to_prompt(
+        self,
+        context: _ChatContext,
+        parsed: dict[str, Any],
+        active: Mapping[str, Any],
+    ) -> BffResult:
+        prompt_id = read_string(active, "id")
+        if prompt_id is None or not prompt_id.strip():
+            return _json_error(403, "Forbidden")
+        request_key = self._cadence_prompts.response_request_key(
             context.chronicle_id,
             context.contributor_id,
+            prompt_id,
             parsed["message"],
-            household_id=context.household_id,
+        )
+        claim = await self._cadence_prompts.claim_response_async(
+            context.chronicle_id,
+            context.contributor_id,
+            prompt_id,
+            request_key,
+        )
+        if claim.outcome == "idempotent":
+            return await self._idempotent_prompt_response(
+                context, parsed, prompt_id, claim.prompt, request_key
+            )
+        if claim.outcome != "claimed" or claim.claim_id is None:
+            detail = (
+                "This prompt is already being answered."
+                if claim.outcome == "busy"
+                else "This prompt has already been answered."
+            )
+            return _json_error(409, detail)
+        return await self._save_prompt_response(context, parsed, prompt_id, claim, request_key)
+
+    async def _save_prompt_response(
+        self,
+        context: _ChatContext,
+        parsed: dict[str, Any],
+        prompt_id: str,
+        claim: Any,
+        request_key: str,
+    ) -> BffResult:
+        writer = self._memory_writer
+        if writer is None:
+            return _json_error(503, "Memory writer not configured")
+        try:
+            saved = await writer.process_async(
+                self._memory_request(context, parsed["message"], claim.prompt)
+            )
+        except Exception:
+            await self._cadence_prompts.release_response_claim_async(
+                context.chronicle_id,
+                context.contributor_id,
+                prompt_id,
+                claim.claim_id,
+            )
+            raise
+        finalized = await self._cadence_prompts.finalize_response_async(
+            context.chronicle_id,
+            context.contributor_id,
+            prompt_id,
+            claim.claim_id,
+            saved.id,
+            request_key,
+        )
+        if finalized is None:
+            return _json_error(
+                409,
+                "This prompt changed while saving your response. Please refresh and try again.",
+            )
+        followup = await self._schedule_followup(
+            context,
+            parsed["message"],
             memory_id=saved.id,
-            parent_prompt_id=read_string(active, "id") if active else None,
+            parent_prompt_id=prompt_id,
+        )
+        return _chat_response(followup, saved.id)
+
+    async def _idempotent_prompt_response(
+        self,
+        context: _ChatContext,
+        parsed: dict[str, Any],
+        prompt_id: str,
+        prompt: Mapping[str, Any] | None,
+        request_key: str,
+    ) -> BffResult:
+        memory_id = read_string(prompt, "responseMemoryId") if prompt is not None else None
+        if memory_id is None or not memory_id.strip():
+            return _json_error(409, "This prompt has already been answered.")
+        followup = await self._schedule_followup(
+            context,
+            parsed["message"],
+            memory_id=memory_id,
+            parent_prompt_id=prompt_id,
+        )
+        return _chat_response(followup, memory_id)
+
+    async def _send_chat_without_prompt(
+        self, context: _ChatContext, parsed: dict[str, Any]
+    ) -> BffResult:
+        writer = self._memory_writer
+        if writer is None:
+            return _json_error(503, "Memory writer not configured")
+        saved = await writer.process_async(self._memory_request(context, parsed["message"], None))
+        followup = await self._schedule_followup(
+            context, parsed["message"], memory_id=saved.id, parent_prompt_id=None
+        )
+        return _chat_response(followup, saved.id)
+
+    async def _schedule_followup(
+        self,
+        context: _ChatContext,
+        message: str,
+        *,
+        memory_id: str,
+        parent_prompt_id: str | None,
+    ) -> dict[str, Any]:
+        return await self._cadence_prompts.schedule_followup_async(
+            context.chronicle_id,
+            context.contributor_id,
+            message,
+            household_id=context.household_id,
+            memory_id=memory_id,
+            parent_prompt_id=parent_prompt_id,
             alias=context.alias,
             persona=context.persona,
             status="delivered",
-        )
-        reply = read_string(followup, "question") or _fallback_reply()
-        return BffResult.json_result(
-            200,
-            json.dumps(
-                {"reply": reply, "savedMemoryId": saved.id},
-                separators=(",", ":"),
-            ),
         )
 
     async def pending_async(
@@ -247,6 +382,17 @@ class BffPromptChatService:
             prompt_id=prompt_id,
             conversation_id=conversation_id or prompt_id,
         )
+
+
+def _chat_response(followup: Mapping[str, Any], memory_id: str) -> BffResult:
+    reply = read_string(followup, "question") or _fallback_reply()
+    return BffResult.json_result(
+        200,
+        json.dumps(
+            {"reply": reply, "savedMemoryId": memory_id},
+            separators=(",", ":"),
+        ),
+    )
 
 
 def _fallback_reply() -> str:

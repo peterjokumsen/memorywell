@@ -1,5 +1,8 @@
+import asyncio
 import base64
 import json
+
+import pytest
 
 from memorywell_bff.adapters import BffDocumentStore, BffMemoryStore
 from memorywell_bff.application import create_bff_application
@@ -556,3 +559,260 @@ async def test_chat_and_pending_http_handlers_and_function_routes() -> None:
     finally:
         function_app.handlers = original
     assert calls == ["chat", "pending"]
+
+
+def chat_request(message: str, prompt_id: str | None = None):
+    body = {
+        "chronicleId": "c1",
+        "contributorId": "contrib-1",
+        "message": message,
+    }
+    if prompt_id is not None:
+        body["promptId"] = prompt_id
+    return json.dumps(body)
+
+
+async def test_chat_associates_response_with_explicit_displayed_prompt() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    for prompt_id, status, timestamp in (
+        ("prompt-displayed", "delivered", "2026-12-21T08:00:00+00:00"),
+        ("prompt-newer", "pending", "2026-12-21T09:00:00+00:00"),
+    ):
+        await store.upsert_async(
+            "prompts",
+            {
+                "id": prompt_id,
+                "householdId": "h1",
+                "chronicleId": "c1",
+                "contributorId": "contrib-1",
+                "question": f"Question for {prompt_id}",
+                "status": status,
+                "createdAt": timestamp,
+            },
+        )
+    service, writer, _chat, _cadence = build_chat_service(store)
+    response = await service.chat_async(
+        principal(), chat_request("We watched the ducks.", "prompt-displayed")
+    )
+    assert response.status_code == 200
+    displayed = await store.find_async("prompts", "prompt-displayed", "c1")
+    newer = await store.find_async("prompts", "prompt-newer", "c1")
+    assert displayed is not None and displayed["status"] == "responded"
+    assert displayed["responseMemoryId"] == "memory-1"
+    assert newer is not None and newer["status"] == "pending"
+    assert writer.requests[0].prompt_id == "prompt-displayed"
+    followups = [
+        prompt
+        for prompt in await store.list_async("prompts", {})
+        if prompt.get("kind") == "followup"
+    ]
+    assert len(followups) == 1
+    assert followups[0]["parentPromptId"] == "prompt-displayed"
+    assert followups[0]["triggerMemoryId"] == "memory-1"
+
+
+async def test_chat_concurrent_responses_claim_prompt_once_and_keep_one_followup() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "prompts",
+        {
+            "id": "prompt-race",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "question": "What happened?",
+            "status": "pending",
+            "createdAt": "2026-12-21T08:00:00+00:00",
+        },
+    )
+    service, writer, _chat, _cadence = build_chat_service(store)
+    first, second = await asyncio.gather(
+        service.chat_async(principal(), chat_request("First answer", "prompt-race")),
+        service.chat_async(principal(), chat_request("Second answer", "prompt-race")),
+    )
+    statuses = sorted([first.status_code, second.status_code])
+    assert statuses == [200, 409]
+    winner = first if first.status_code == 200 else second
+    saved_id = json.loads(winner.body)["savedMemoryId"]
+    prompt = await store.find_async("prompts", "prompt-race", "c1")
+    assert prompt is not None
+    assert prompt["status"] == "responded"
+    assert prompt["responseMemoryId"] == saved_id
+    assert len(writer.saved) == 1
+    followups = [p for p in await store.list_async("prompts", {}) if p.get("kind") == "followup"]
+    assert len(followups) == 1
+    assert followups[0]["parentPromptId"] == "prompt-race"
+    assert followups[0]["triggerMemoryId"] == saved_id
+
+
+async def test_chat_retry_is_idempotent_and_already_responded_prompt_is_not_overwritten() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "prompts",
+        {
+            "id": "prompt-retry",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "question": "What happened?",
+            "status": "delivered",
+            "createdAt": "2026-12-21T08:00:00+00:00",
+        },
+    )
+    service, writer, _chat, _cadence = build_chat_service(store)
+    first = await service.chat_async(principal(), chat_request("Same answer", "prompt-retry"))
+    retry = await service.chat_async(principal(), chat_request("Same answer", "prompt-retry"))
+    assert first.status_code == 200
+    assert retry.status_code == 200
+    assert json.loads(first.body) == json.loads(retry.body)
+    assert len(writer.requests) == 1
+    assert len(writer.saved) == 1
+
+    conflict = await service.chat_async(
+        principal(), chat_request("Different answer", "prompt-retry")
+    )
+    assert conflict.status_code == 409
+    assert len(writer.requests) == 1
+    prompt = await store.find_async("prompts", "prompt-retry", "c1")
+    assert prompt is not None
+    assert prompt["status"] == "responded"
+    assert prompt["responseMemoryId"] == "memory-1"
+    assert (
+        len([p for p in await store.list_async("prompts", {}) if p.get("kind") == "followup"]) == 1
+    )
+
+
+async def test_chat_releases_claim_after_writer_failure_then_retry_succeeds() -> None:
+    class FailingOnceWriter(FakeMemoryWriter):
+        def __init__(self) -> None:
+            super().__init__()
+            self.failures = 1
+
+        async def process_async(self, request):
+            self.requests.append(request)
+            if self.failures > 0:
+                self.failures -= 1
+                raise RuntimeError("transient writer failure")
+            return await FakeMemoryWriter.process_async(self, request)
+
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "prompts",
+        {
+            "id": "prompt-retry-after-error",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "question": "What happened?",
+            "status": "pending",
+            "createdAt": "2026-12-21T08:00:00+00:00",
+        },
+    )
+    writer = FailingOnceWriter()
+    service, _writer, _chat, _cadence = build_chat_service(store, writer=writer)
+    with pytest.raises(RuntimeError):
+        await service.chat_async(
+            principal(), chat_request("Retry answer", "prompt-retry-after-error")
+        )
+    prompt = await store.find_async("prompts", "prompt-retry-after-error", "c1")
+    assert prompt is not None
+    assert prompt["status"] == "pending"
+    assert "responseClaimId" not in prompt
+    response = await service.chat_async(
+        principal(), chat_request("Retry answer", "prompt-retry-after-error")
+    )
+    assert response.status_code == 200
+    prompt = await store.find_async("prompts", "prompt-retry-after-error", "c1")
+    assert prompt is not None
+    assert prompt["status"] == "responded"
+    assert prompt["responseMemoryId"] == "memory-1"
+    assert len(writer.saved) == 1
+
+
+async def test_chat_rejects_prompt_from_other_contributor() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "prompts",
+        {
+            "id": "prompt-other",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "someone-else",
+            "question": "Other prompt",
+            "status": "pending",
+            "createdAt": "2026-12-21T08:00:00+00:00",
+        },
+    )
+    service, writer, _chat, _cadence = build_chat_service(store)
+    response = await service.chat_async(principal(), chat_request("Answer", "prompt-other"))
+    assert response.status_code == 403
+    assert writer.requests == []
+
+
+async def test_chat_and_async_worker_followup_creation_are_single_and_linked_both_orders() -> None:
+    for worker_first in (True, False):
+        store = InMemoryBffCosmosStore()
+        await seed(store)
+        await store.upsert_async(
+            "prompts",
+            {
+                "id": "prompt-linked",
+                "householdId": "h1",
+                "chronicleId": "c1",
+                "contributorId": "contrib-1",
+                "question": "Tell me more",
+                "status": "delivered",
+                "createdAt": "2026-12-21T08:00:00+00:00",
+            },
+        )
+        cadence = CadencePromptService(BffDocumentStore(store), FakeRetriever(), FakeChat())
+
+        class WorkerRacingWriter(FakeMemoryWriter):
+            run_worker_first = worker_first
+            worker_cadence = cadence
+
+            async def process_async(self, request):
+                memory = await super().process_async(request)
+                if self.run_worker_first:
+                    await self.worker_cadence.schedule_followup_async(
+                        request.chronicle_id,
+                        request.contributor_id,
+                        request.text,
+                        household_id=request.household_id,
+                        memory_id=memory.id,
+                        parent_prompt_id=request.prompt_id,
+                        alias=request.alias,
+                        status="pending",
+                    )
+                return memory
+
+        writer = WorkerRacingWriter()
+        service = BffPromptChatService(BffAuthorizationService(store), store, cadence, writer)
+        response = await service.chat_async(
+            principal(), chat_request("A linked memory", "prompt-linked")
+        )
+        assert response.status_code == 200
+        assert writer.requests[0].prompt_id == "prompt-linked"
+        if not worker_first:
+            await cadence.schedule_followup_async(
+                "c1",
+                "contrib-1",
+                "A linked memory",
+                household_id="h1",
+                memory_id="memory-1",
+                parent_prompt_id="prompt-linked",
+                alias="Nana",
+                status="pending",
+            )
+        followups = [
+            p for p in await store.list_async("prompts", {}) if p.get("kind") == "followup"
+        ]
+        assert len(followups) == 1
+        assert followups[0]["status"] == "delivered"
+        assert followups[0]["parentPromptId"] == "prompt-linked"
+        assert followups[0]["triggerMemoryId"] == "memory-1"
