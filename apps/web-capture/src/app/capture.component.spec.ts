@@ -196,6 +196,107 @@ describe('CaptureComponent', () => {
     expect(comp.statusMessage()).toBe('Memory saved to chronicle.');
   });
 
+  it('uploads selected voice and photo media after saving the memory and reports status', async () => {
+    await setup();
+    const created = {
+      id: 'memory-created-1',
+      chronicleId: 'c1',
+      authorName: 'Dev Parent',
+      authorAlias: 'Nana',
+      authorRelation: 'Family',
+      date: '2026-12-20',
+      text: 'Voice note',
+    };
+    const create = vi.spyOn(defaultBffClient, 'createMemory').mockResolvedValue(created);
+    const upload = vi.spyOn(defaultBffClient, 'uploadMedia').mockResolvedValue({
+      filename: 'voice.mp3',
+      size: 4,
+      status: 'queued',
+      kind: 'voice',
+      content_hash: 'hash',
+    });
+    const voice = new File([new Uint8Array([0x49, 0x44, 0x33, 0x00])], 'voice.mp3', {
+      type: 'audio/mpeg',
+    });
+    const photo = new File([new Uint8Array([1, 2, 3])], 'photo.png', { type: 'image/png' });
+    comp.alias = 'Nana';
+    comp.text = '';
+    comp.voiceFile.set(voice);
+    comp.photoFile.set(photo);
+
+    await comp.saveMemory();
+    fixture.detectChanges();
+
+    expect(create).toHaveBeenCalledWith({
+      chronicleId: 'c1',
+      contributorId: 'capture-user-1',
+      alias: 'Nana',
+      text: 'Voice note',
+      tags: undefined,
+      isPrivate: undefined,
+    });
+    expect(upload).toHaveBeenNthCalledWith(1, voice, {
+      filename: 'voice.mp3',
+      memoryId: 'memory-created-1',
+      chronicleId: 'c1',
+      contributorId: 'capture-user-1',
+      kind: 'voice',
+    });
+    expect(upload).toHaveBeenNthCalledWith(2, photo, {
+      filename: 'photo.png',
+      memoryId: 'memory-created-1',
+      chronicleId: 'c1',
+      contributorId: 'capture-user-1',
+      kind: 'photo',
+    });
+    expect(comp.statusTone()).toBe('success');
+    expect(comp.statusMessage()).toContain('voice note queued for transcription');
+    expect(comp.voiceFile()).toBeNull();
+    expect(comp.photoFile()).toBeNull();
+    expect(comp.text).toBe('');
+  });
+
+  it('keeps selected media for retry and reports a friendly upload failure after save', async () => {
+    await setup();
+    vi.spyOn(defaultBffClient, 'createMemory').mockResolvedValue({
+      id: 'memory-2',
+      chronicleId: 'c1',
+      authorName: 'Dev Parent',
+      authorAlias: 'Nana',
+      authorRelation: 'Family',
+      date: '2026-12-20',
+      text: 'A voice memory',
+    });
+    vi.spyOn(defaultBffClient, 'uploadMedia').mockRejectedValue(new Error('network failed'));
+    const voice = new File([new Uint8Array([0x49, 0x44, 0x33])], 'voice.mp3', {
+      type: 'audio/mpeg',
+    });
+    comp.alias = 'Nana';
+    comp.text = 'A voice memory';
+    comp.voiceFile.set(voice);
+
+    await comp.saveMemory();
+    fixture.detectChanges();
+
+    expect(comp.statusTone()).toBe('error');
+    expect(comp.statusMessage()).toContain('could not upload the selected media');
+    expect(comp.statusMessage()).not.toContain('network failed');
+    expect(comp.voiceFile()).toBe(voice);
+    expect(comp.text).toBe('A voice memory');
+  });
+
+  it('rejects wrong file types before upload', async () => {
+    await setup();
+    const input = document.createElement('input');
+    Object.defineProperty(input, 'files', {
+      value: [new File(['not-audio'], 'notes.txt', { type: 'text/plain' })],
+    });
+    comp.onVoiceSelected({ target: input } as unknown as Event);
+    expect(comp.voiceFile()).toBeNull();
+    expect(comp.statusTone()).toBe('error');
+    expect(comp.statusMessage()).toContain('audio file');
+  });
+
   it('prevents duplicate writes while a save is in progress and allows retry after failure', async () => {
     await setup();
     let rejectSave: (error: unknown) => void = () => undefined;

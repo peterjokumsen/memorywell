@@ -37,6 +37,23 @@ import { StatusBadgeComponent } from './status-badge.component';
         </div>
       }
       <mat-card-content class="mw-memory-card__content">
+        @if (memory().photoUrl; as photoUrl) {
+          <img
+            class="mw-memory-card__photo"
+            [src]="photoUrl"
+            [alt]="'Photo shared by ' + memory().authorAlias"
+            loading="lazy"
+          />
+        }
+        @if (memory().audioUrl; as audioUrl) {
+          <audio
+            class="mw-memory-card__audio"
+            controls
+            preload="none"
+            [src]="audioUrl"
+            [attr.aria-label]="'Voice note by ' + memory().authorAlias"
+          ></audio>
+        }
         <p class="mw-memory-card__text">{{ memory().text }}</p>
         @if (
           memory().milestoneChapter ||
@@ -176,6 +193,21 @@ import { StatusBadgeComponent } from './status-badge.component';
       .mw-memory-card__text {
         margin: 0;
         line-height: var(--mw-line-height-relaxed);
+      }
+      .mw-memory-card__photo {
+        display: block;
+        width: 100%;
+        max-height: 28rem;
+        margin-bottom: var(--mw-space-3);
+        border-radius: var(--mw-radius-md);
+        object-fit: cover;
+        background: var(--mw-surface-variant);
+      }
+      .mw-memory-card__audio {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        margin-bottom: var(--mw-space-3);
       }
       .mw-memory-card--content-first .mw-memory-card__text {
         font-size: var(--mw-font-size-lg);

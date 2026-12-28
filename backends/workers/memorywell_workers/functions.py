@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -46,22 +45,25 @@ class QueueTranscriptionFunction:
     EXPECTED_EVENT_TYPE = "voice.received"
     CONSUMER_NAME = "transcription"
 
-    def __init__(self, ledger: ConsumerEventLedger, logger: logging.Logger | None = None) -> None:
+    def __init__(
+        self,
+        transcription_service: Any,
+        ledger: ConsumerEventLedger,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        self._transcription = transcription_service
         self._ledger = ledger
         self._logger = logger
 
     async def run_async(self, message: str) -> int:
         async def handle(envelope: EventGridEnvelope) -> None:
-            await asyncio.sleep(0)
-            memory_id = read_string(envelope.data, "memory_id") or read_string(
-                envelope.data, "memoryId"
-            )
+            record = await self._transcription.process_async(envelope.data)
             if self._logger is not None:
                 self._logger.info(
-                    "transcription job received: event_id=%s memory_id=%s bytes=%d",
+                    "transcription event processed: event_id=%s memory_id=%s status=%s",
                     envelope.id,
-                    memory_id,
-                    len(envelope.flattened_payload_json.encode("utf-8")),
+                    read_string(record, "memoryId") if isinstance(record, dict) else None,
+                    read_string(record, "status") if isinstance(record, dict) else None,
                 )
 
         return await StorageQueueConsumer.process_async(

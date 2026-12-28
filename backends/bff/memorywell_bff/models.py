@@ -17,6 +17,8 @@ class BffResult:
     body: str = ""
     content_type: str = "text/plain"
     retry_after_seconds: int | None = None
+    raw_body: bytes | None = None
+    headers: Mapping[str, str] = field(default_factory=dict)
 
     @staticmethod
     def json_result(status: int, body: str) -> BffResult:
@@ -25,6 +27,15 @@ class BffResult:
     @staticmethod
     def text(status: int, body: str = "") -> BffResult:
         return BffResult(status, body, "text/plain")
+
+    @staticmethod
+    def binary(
+        status: int,
+        body: bytes,
+        content_type: str,
+        headers: Mapping[str, str] | None = None,
+    ) -> BffResult:
+        return BffResult(status, "", content_type, headers=dict(headers or {}), raw_body=body)
 
 
 @dataclass(frozen=True)

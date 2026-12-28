@@ -18,6 +18,11 @@ from .persona import Persona
 from .prompt_context import PromptContext, PromptContextService
 from .prompter import Prompter
 from .rag import Rag, RagMemoryRetriever, RagScope
+from .transcription import (
+    AzureOpenAiTranscriptionClient,
+    ITranscriptionClient,
+    TranscriptionResult,
+)
 from .usage import (
     AgentQuota,
     AiCallLease,
@@ -62,6 +67,9 @@ __all__ = [
     "Rag",
     "RagMemoryRetriever",
     "RagScope",
+    "AzureOpenAiTranscriptionClient",
+    "ITranscriptionClient",
+    "TranscriptionResult",
     "TranscriptionResultCache",
     "UrlLibHttpTransport",
 ]

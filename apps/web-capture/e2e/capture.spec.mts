@@ -37,6 +37,34 @@ test.describe('capture', () => {
     });
   });
 
+  test('uploads optional voice and photo media after saving the memory', async ({ page }) => {
+    await stubSession(page);
+    const { requests } = await mockBff(page);
+    await openAppFromShell(page, 'Capture', { viaDashboard: true });
+
+    await page.locator('input[name="alias"]').fill('Nana');
+    await page.locator('textarea[name="text"]').fill('A voice memory with a photo.');
+    await page.locator('#capture-voice').setInputFiles({
+      name: 'voice.mp3',
+      mimeType: 'audio/mpeg',
+      buffer: Buffer.from([0x49, 0x44, 0x33, 0x00]),
+    });
+    await page.locator('#capture-photo').setInputFiles({
+      name: 'photo.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    });
+    await page.getByRole('button', { name: 'Save Memory' }).click();
+
+    await expect(
+      page.getByText('Memory saved with voice note queued for transcription and photo.'),
+    ).toBeVisible();
+    const uploads = requests.filter(
+      (request) => request.method === 'POST' && request.path === '/api/uploads',
+    );
+    expect(uploads).toHaveLength(2);
+  });
+
   test('blank memory is rejected with field-specific feedback without calling the BFF', async ({
     page,
   }) => {

@@ -115,38 +115,41 @@ event type as `eventType`, the hyphenated event type as domain topic, and a
 stable or generated `id` (deterministic IDs are used for retry-safe cadence,
 memory, alias, and flag events).
 
-| Event type        | Subject                                                 | Data payload                                                                                            |
-| ----------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `memory.recorded` | `memories/{memoryId}`                                   | `memory_id`, `household_id`, `chronicle_id`, `contributor_id`, `alias`, `topic`, `created_at`           |
-| `memory.flagged`  | `memories/{memoryId}`                                   | `memory_id`, `flag_id`, `household_id`, `chronicle_id`, `contributor_id`, `reason`, `score`, `status`   |
-| `alias.requested` | `contributors/{contributorId}/aliases/{chronicleId}`    | `memory_id`, `contributor_id`, `chronicle_id`, `household_id`, `requested_alias`, `alias_at_write_time` |
-| `alias.updated`   | `contributors/{contributorId}/aliases/{chronicleId}`    | `memory_id`, `contributor_id`, `chronicle_id`, `household_id`, `previous_alias`, `display_alias`        |
-| `invite.claimed`  | `invites/{inviteId}`                                    | `invite_id`, `household_id`, `contributor_id`, `role`, `claimed_by`, `claimed_at`                       |
-| `checkin.due`     | `chronicles/{chronicleId}/contributors/{contributorId}` | `chronicle_id`, `contributor_id`, `household_id`, `alias`, `cadence`                                    |
-| `voice.received`  | `uploads/{memoryId}`                                    | `memory_id`, `chronicle_id`, `contributor_id`, `filename`, `size`, `content_type`                       |
+| Event type        | Subject                                                 | Data payload                                                                                                                                              |
+| ----------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memory.recorded` | `memories/{memoryId}`                                   | `memory_id`, `household_id`, `chronicle_id`, `contributor_id`, `alias`, `topic`, `created_at`                                                             |
+| `memory.flagged`  | `memories/{memoryId}`                                   | `memory_id`, `flag_id`, `household_id`, `chronicle_id`, `contributor_id`, `reason`, `score`, `status`                                                     |
+| `alias.requested` | `contributors/{contributorId}/aliases/{chronicleId}`    | `memory_id`, `contributor_id`, `chronicle_id`, `household_id`, `requested_alias`, `alias_at_write_time`                                                   |
+| `alias.updated`   | `contributors/{contributorId}/aliases/{chronicleId}`    | `memory_id`, `contributor_id`, `chronicle_id`, `household_id`, `previous_alias`, `display_alias`                                                          |
+| `invite.claimed`  | `invites/{inviteId}`                                    | `invite_id`, `household_id`, `contributor_id`, `role`, `claimed_by`, `claimed_at`                                                                         |
+| `checkin.due`     | `chronicles/{chronicleId}/contributors/{contributorId}` | `chronicle_id`, `contributor_id`, `household_id`, `alias`, `cadence`                                                                                      |
+| `voice.received`  | `uploads/{memoryId}`                                    | `memory_id`, `household_id`, `chronicle_id`, `contributor_id`, `filename`, `size`, `content_type`, `media_kind`, `container`, `blob_name`, `content_hash` |
 
 `invite.claimed` is emitted after invite claim persistence and has no consumer
 yet. Lifecycle emission points otherwise remain: memory processing publishes
 `memory.recorded`; Guardian publishes `memory.flagged`/alias events; daily timer
-publishes `checkin.due`; BFF `POST /api/uploads` publishes `voice.received`.
+publishes `checkin.due`; BFF `POST /api/uploads` persists the validated voice
+blob and publishes deterministic `voice.received` keyed by memory id + content
+hash. Duplicate transcription delivery reuses a persisted completed transcript
+(or the in-memory content-hash cache) rather than calling speech-to-text again.
 
 ## Registered Function triggers
 
 HTTP invite claim is handled by the authenticated BFF route
 `POST /api/invites/claim`; background Workers expose only the triggers below.
 
-| Trigger                 | Source                          | Current behavior                                                                                    |
-| ----------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `timer_cadence`         | Daily timer at 08:00 UTC        | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                |
-| `cosmos_changefeed`     | Cosmos `memories` change feed   | Generates missing embeddings and runs Guardian processing; already processed documents are skipped. |
-| `queue_cadence`         | `cadence` Storage Queue         | Adapts `checkin.due` and persists idempotent prompts.                                               |
-| `queue_transcription`   | `transcription` Storage Queue   | Adapts `voice.received` and logs metadata only; real speech-to-text remains #109.                   |
-| `queue_memory_writer`   | `memory-writer` Storage Queue   | Adapts `memory.recorded` and fills missing embeddings.                                              |
-| `queue_memory_digest`   | `memory-digest` Storage Queue   | Adapts `memory.recorded` and writes idempotent digest.                                              |
-| `queue_guardian_review` | `guardian-review` Storage Queue | Adapts `memory.recorded` and runs Guardian scoring/flags/alias validation.                          |
-| `queue_owner_review`    | `owner-review` Storage Queue    | Adapts `memory.flagged` and persists review flag idempotently.                                      |
-| `queue_alias_requested` | `alias-requested` Storage Queue | Adapts `alias.requested` and applies alias requests.                                                |
-| `queue_alias_updated`   | `alias-updated` Storage Queue   | Adapts `alias.updated` and applies deterministic alias/history upsert.                              |
+| Trigger                 | Source                          | Current behavior                                                                                                                                                                                   |
+| ----------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timer_cadence`         | Daily timer at 08:00 UTC        | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                                                                                                               |
+| `cosmos_changefeed`     | Cosmos `memories` change feed   | Generates missing embeddings and runs Guardian processing; already processed documents are skipped.                                                                                                |
+| `queue_cadence`         | `cadence` Storage Queue         | Adapts `checkin.due` and persists idempotent prompts.                                                                                                                                              |
+| `queue_transcription`   | `transcription` Storage Queue   | Adapts `voice.received`, downloads the private audio blob, transcribes with persisted content-hash idempotency and writes a `transcripts` record; retries/poison follow the shared durable ledger. |
+| `queue_memory_writer`   | `memory-writer` Storage Queue   | Adapts `memory.recorded` and fills missing embeddings.                                                                                                                                             |
+| `queue_memory_digest`   | `memory-digest` Storage Queue   | Adapts `memory.recorded` and writes idempotent digest.                                                                                                                                             |
+| `queue_guardian_review` | `guardian-review` Storage Queue | Adapts `memory.recorded` and runs Guardian scoring/flags/alias validation.                                                                                                                         |
+| `queue_owner_review`    | `owner-review` Storage Queue    | Adapts `memory.flagged` and persists review flag idempotently.                                                                                                                                     |
+| `queue_alias_requested` | `alias-requested` Storage Queue | Adapts `alias.requested` and applies alias requests.                                                                                                                                               |
+| `queue_alias_updated`   | `alias-updated` Storage Queue   | Adapts `alias.updated` and applies deterministic alias/history upsert.                                                                                                                             |
 
 ## Local development and emulator
 

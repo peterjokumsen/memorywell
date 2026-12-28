@@ -6,6 +6,8 @@ from memorywell_core.agents import (
     ChatMessage,
     EmbeddingDimensions,
     RagMemoryRetriever,
+    TranscriptionResult,
+    TranscriptionResultCache,
 )
 from memorywell_core.errors import InvalidOperationError
 from memorywell_core.events import (
@@ -13,6 +15,8 @@ from memorywell_core.events import (
     EventGridEnvelopeAdapter,
     RecordingEventPublisher,
 )
+from memorywell_core.media import VOICE_CONTAINER, InMemoryMediaBlobStore
+from memorywell_core.media_transcription import TranscriptionProcessingService
 from memorywell_core.persistence import (
     ConsumerEventLedger,
     DigestService,
@@ -62,14 +66,37 @@ def event_json(event_id: str, event_type: str, data: object) -> str:
     )
 
 
+class FakeTranscriptionClient:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    @property
+    def model_version(self) -> str:
+        return "whisper-test"
+
+    async def transcribe_async(self, audio, filename, content_type, duration_seconds=None):
+        self.calls += 1
+        return TranscriptionResult("Transcript text.", duration_seconds or 3.0, "whisper-test")
+
+
 class Harness:
     def __init__(self) -> None:
         self.store = InMemoryMemoryStore()
         self.documents = InMemoryDocumentStore()
+        self.media_blobs = InMemoryMediaBlobStore()
+        self.transcription_client = FakeTranscriptionClient()
         self.repository = MemoryRepository(
             self.store, InMemoryMemoryMirror(), attempts=1, retry_delay=0
         )
         self.ledger = ConsumerEventLedger(self.documents)
+
+    def transcription_service(self) -> TranscriptionProcessingService:
+        return TranscriptionProcessingService(
+            self.documents,
+            self.media_blobs,
+            self.transcription_client,
+            TranscriptionResultCache(),
+        )
 
 
 async def test_all_queue_consumers_process_owned_events_and_skip_duplicates() -> None:
@@ -123,7 +150,7 @@ async def test_all_queue_consumers_process_owned_events_and_skip_duplicates() ->
         AliasUpdatedMessageHandler(harness.documents), harness.ledger
     )
     cadence_function = QueueCadenceFunction(cadence, harness.ledger)
-    transcription = QueueTranscriptionFunction(harness.ledger)
+    transcription = QueueTranscriptionFunction(harness.transcription_service(), harness.ledger)
 
     recorded = event_json(
         "evt-recorded",
@@ -177,11 +204,24 @@ async def test_all_queue_consumers_process_owned_events_and_skip_duplicates() ->
             },
         )
     )
+    await harness.media_blobs.upload_blob_async(
+        VOICE_CONTAINER, "m-fn/voice.mp3", b"ID3" + b"\x00" * 16, "audio/mpeg"
+    )
     await transcription.run_async(
         event_json(
             "evt-voice",
             "voice.received",
-            {"memory_id": "m-fn", "blob_url": "https://example.invalid/voice"},
+            {
+                "memory_id": "m-fn",
+                "chronicle_id": "c1",
+                "household_id": "h1",
+                "contributor_id": "contrib-1",
+                "content_hash": "voice-hash",
+                "container": VOICE_CONTAINER,
+                "blob_name": "m-fn/voice.mp3",
+                "filename": "voice.mp3",
+                "content_type": "audio/mpeg",
+            },
         )
     )
     saved = await harness.repository.get_async("m-fn", "c1")
@@ -191,6 +231,9 @@ async def test_all_queue_consumers_process_owned_events_and_skip_duplicates() ->
     assert len(await harness.documents.list_async("flags")) == 1
     assert len(await harness.documents.list_async("prompts")) == 1
     assert len(await harness.documents.list_async("aliasHistory")) == 1
+    transcripts = await harness.documents.list_async("transcripts")
+    assert len(transcripts) == 1
+    assert transcripts[0]["text"] == "Transcript text."
     assert (
         len(await harness.documents.list_async(DocumentContainers.CONSUMER_EVENTS_CONTAINER)) == 8
     )
@@ -220,10 +263,24 @@ async def test_duplicate_replay_does_not_repeat_business_side_effects() -> None:
     )
 
 
+def _unused_transcription_service(documents) -> TranscriptionProcessingService:
+    class UnusedClient:
+        @property
+        def model_version(self) -> str:
+            return "unused"
+
+        async def transcribe_async(self, audio, filename, content_type, duration_seconds=None):
+            raise AssertionError("transcription should not run for rejected messages")
+
+    return TranscriptionProcessingService(
+        documents, InMemoryMediaBlobStore(), UnusedClient(), TranscriptionResultCache()
+    )
+
+
 async def test_default_consumer_rejects_malformed_oversized_and_mismatched_messages() -> None:
     documents = InMemoryDocumentStore()
     ledger = ConsumerEventLedger(documents)
-    function = QueueTranscriptionFunction(ledger)
+    function = QueueTranscriptionFunction(_unused_transcription_service(documents), ledger)
     with pytest.raises(InvalidOperationError):
         await function.run_async("{bad")
     wrong_message = event_json("evt-wrong", "memory.recorded", {"memory_id": "m1"})
@@ -274,3 +331,36 @@ async def test_transient_failure_retries_and_poison_stops_side_effects() -> None
     assert await writer.run_async(message) == 1
     assert calls == 2
     assert await harness.repository.get_async("m-retry", "c1") is not None
+
+
+async def test_duplicate_transcription_delivery_reuses_persisted_result() -> None:
+    harness = Harness()
+    await harness.media_blobs.upload_blob_async(
+        VOICE_CONTAINER, "m-dup-voice/hash.mp3", b"ID3" + b"\x00" * 16, "audio/mpeg"
+    )
+    function = QueueTranscriptionFunction(harness.transcription_service(), harness.ledger)
+    message = event_json(
+        "evt-voice-dup",
+        "voice.received",
+        {
+            "memory_id": "m-dup-voice",
+            "chronicle_id": "c1",
+            "household_id": "h1",
+            "contributor_id": "contrib-1",
+            "content_hash": "hash",
+            "container": VOICE_CONTAINER,
+            "blob_name": "m-dup-voice/hash.mp3",
+            "filename": "voice.mp3",
+            "content_type": "audio/mpeg",
+        },
+    )
+    assert await function.run_async(message) == 1
+    assert await function.run_async(message) == 0
+    other_event = event_json(
+        "evt-voice-dup-other-id",
+        "voice.received",
+        json.loads(message)["data"],
+    )
+    assert await function.run_async(other_event) == 1
+    assert harness.transcription_client.calls == 1
+    assert len(await harness.documents.list_async("transcripts")) == 1

@@ -11,6 +11,9 @@ _UNAUTHORIZED = "Unauthorized"
 _FORBIDDEN = "Forbidden"
 _BAD_REQUEST = "Bad Request"
 _UNPROCESSABLE_ENTITY = "Unprocessable Entity"
+_NOT_FOUND = "Not Found"
+_TOO_MANY_REQUESTS = "Too Many Requests"
+_SERVICE_UNAVAILABLE = "Service Unavailable"
 _ENTITIES = (
     ("households", ("name",)),
     ("chronicles", ("name", "householdId")),
@@ -97,7 +100,7 @@ def _entity_paths(paths: dict[str, Any], schemas: dict[str, Any]) -> None:
         paths[item_path] = {
             "get": {
                 "parameters": item_parameter,
-                "responses": _responses(("200", "OK"), ("404", "Not Found")),
+                "responses": _responses(("200", "OK"), ("404", _NOT_FOUND)),
             },
             "put": {
                 "parameters": item_parameter,
@@ -141,7 +144,7 @@ def _add_invite_claim(paths: dict[str, Any]) -> None:
                 ("401", _UNAUTHORIZED),
                 ("409", "Conflict"),
                 ("410", "Gone"),
-                ("429", "Too Many Requests"),
+                ("429", _TOO_MANY_REQUESTS),
             ),
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
@@ -164,7 +167,7 @@ def _add_review_alias(paths: dict[str, Any]) -> None:
                 ("400", _BAD_REQUEST),
                 ("401", _UNAUTHORIZED),
                 ("403", _FORBIDDEN),
-                ("404", "Not Found"),
+                ("404", _NOT_FOUND),
                 ("409", "Conflict"),
             ),
         },
@@ -183,7 +186,7 @@ def _add_session(paths: dict[str, Any]) -> None:
                     },
                 },
                 "401": {"description": _UNAUTHORIZED},
-                "503": {"description": "Service Unavailable"},
+                "503": {"description": _SERVICE_UNAVAILABLE},
             }
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
@@ -271,7 +274,7 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
                 ("401", _UNAUTHORIZED),
                 ("403", _FORBIDDEN),
                 ("422", _UNPROCESSABLE_ENTITY),
-                ("429", "Too Many Requests"),
+                ("429", _TOO_MANY_REQUESTS),
             ),
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
@@ -288,7 +291,9 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
                                 "file": {"type": "string", "format": "binary"},
                                 "memory_id": {"type": "string"},
                                 "chronicle_id": {"type": "string"},
+                                "household_id": {"type": "string"},
                                 "contributor_id": {"type": "string"},
+                                "kind": {"type": "string"},
                             },
                             "required": ["file"],
                         }
@@ -299,8 +304,41 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
                 ("200", "OK"),
                 ("401", _UNAUTHORIZED),
                 ("403", _FORBIDDEN),
+                ("413", "Payload Too Large"),
                 ("422", _UNPROCESSABLE_ENTITY),
+                ("503", _SERVICE_UNAVAILABLE),
             ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+    paths["/api/media/{memoryId}"] = {
+        "get": {
+            "parameters": [
+                {
+                    "name": "memoryId",
+                    "in": "path",
+                    "required": True,
+                    "schema": {"type": "string"},
+                },
+                _query_parameter("chronicleId"),
+                _query_parameter("kind"),
+                _query_parameter("variant"),
+            ],
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        "application/octet-stream": {
+                            "schema": {"type": "string", "format": "binary"}
+                        }
+                    },
+                },
+                "401": {"description": _UNAUTHORIZED},
+                "403": {"description": _FORBIDDEN},
+                "404": {"description": _NOT_FOUND},
+                "422": {"description": _UNPROCESSABLE_ENTITY},
+                "503": {"description": _SERVICE_UNAVAILABLE},
+            },
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
     }

@@ -238,7 +238,7 @@ async def test_upload_endpoint_returns_metadata_and_publishes_deterministic_even
             ("chronicle_id", "c1"),
             ("contributor_id", "contrib-1"),
             ("memory_id", "m1"),
-            ("file", ("note.txt", "text/plain", b"hello upload")),
+            ("file", ("note.mp3", "audio/mpeg", b"ID3" + b"\x00" * 9)),
         ]
     )
     response = await handlers.uploads_handler(
@@ -249,7 +249,7 @@ async def test_upload_endpoint_returns_metadata_and_publishes_deterministic_even
             body,
         )
     )
-    # seed principal through header helper below
+    assert response.status_code == 401
 
     headers = {"Content-Type": content_type}
     import base64
@@ -262,12 +262,17 @@ async def test_upload_endpoint_returns_metadata_and_publishes_deterministic_even
     )
     assert response.status_code == 200
     payload = json.loads(response.text)
-    assert payload["filename"] == "note.txt"
+    assert payload["filename"] == "note.mp3"
     assert payload["size"] == 12
     assert payload["status"] == "queued"
+    assert payload["kind"] == "voice"
+    assert payload["container"] == "voice-notes"
+    assert payload["content_hash"]
     assert payload["event_id"] == str(__import__("uuid").UUID(payload["event_id"]))
     assert len(publisher.events) == 1
     assert publisher.events[0].event_type == "voice.received"
+    assert publisher.events[0].data["blob_name"] == payload["blob_name"]
+    assert publisher.events[0].data["content_hash"] == payload["content_hash"]
 
 
 async def test_upload_rejects_unauthenticated_observer_missing_file_and_too_large() -> None:

@@ -55,12 +55,21 @@ Additional consolidated BFF routes:
   scope and cancellation. Malformed JSON returns `400`. Memory creation fails
   closed (`503`) if the shared `IMemoryWriter` is not configured rather than
   writing directly to storage.
-- `POST /api/uploads` — multipart metadata/event endpoint preserving
-  `{filename,size,status,event_id}` and deterministic `voice.received`
-  emission. Requests are bounded to 10 MiB (`413` above that), form
-  `chronicle_id`/`household_id` values are checked against principal scope
-  claims before any event is published, and blobs are not persisted; full
-  media handling remains #109/#341.
+- `POST /api/uploads` — authenticated multipart media upload. Requests are
+  bounded to 10 MiB (`413`), validated for allowed audio/photo content types,
+  magic bytes/image decoding, safe filename, memory id and canonical contributor
+  membership (`422`/`403`), persisted privately to `voice-notes` or `photos`
+  with deterministic content-hash names and photo derivatives in
+  `media-derived`, and linked to an existing memory document
+  (`photoUrl`/`photoMedia` or `hasAudio`/`audioUrl`/`audioMedia`). Voice uploads
+  publish deterministic `voice.received` (memory id + content hash) and return
+  `status=queued` with `event_id`; photo uploads return `status=stored` with
+  `kind`, `content_hash`, `container`, `blob_name` and derived variants.
+- `GET /api/media/{memoryId}` — authorized streaming retrieval
+  (`kind=photo|voice`, `variant=display|thumbnail|original`) after membership
+  and memory visibility checks; returns private headers and raw bytes, failing
+  closed for unauthenticated/unauthorized/missing media. Public blob/container
+  access remains disabled.
 - `POST /api/memories/record` and `GET /api/memories/chronicle/{chronicleId}` —
   legacy snake_case memory response compatibility over the same BFF
   authorization, privacy visibility and shared `IMemoryWriter` behavior.

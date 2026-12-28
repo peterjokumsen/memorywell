@@ -82,6 +82,7 @@ ROUTE_TABLE: tuple[RouteDefinition, ...] = (
         ("POST", "OPTIONS"),
     ),
     RouteDefinition("uploads", "uploads", ("POST", "OPTIONS")),
+    RouteDefinition("media_item", "media/{memoryId}", ("GET", "OPTIONS")),
     RouteDefinition("health", "health", ("GET", "OPTIONS")),
     RouteDefinition("ready", "ready", ("GET", "OPTIONS")),
     RouteDefinition("openapi", _OPENAPI_ROUTE, ("GET",)),

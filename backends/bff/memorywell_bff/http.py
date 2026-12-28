@@ -111,7 +111,12 @@ def _to_result(
     cors.apply(request.method, request.headers, response)
     if result.retry_after_seconds is not None and result.retry_after_seconds > 0:
         response.headers["Retry-After"] = str(result.retry_after_seconds)
-    if result.body:
+    response.headers.update(result.headers)
+    if result.raw_body is not None:
+        if result.content_type:
+            response.headers["Content-Type"] = result.content_type
+        response.body = result.raw_body
+    elif result.body:
         response.headers["Content-Type"] = result.content_type
         response.body = result.body.encode("utf-8")
     else:
@@ -128,6 +133,7 @@ class BffHandlers:
         self.session: BffSessionService = deps["session"]
         self.prompts: BffPromptService = deps["prompts"]
         self.uploads: BffUploadService = deps["uploads"]
+        self.media = deps.get("media")
         self.legacy: BffLegacyMemoryService = deps["legacy"]
         self.store = deps["store"]
 
@@ -208,6 +214,17 @@ class BffHandlers:
         result = await self.uploads.upload_async(
             request.principal(), request.header("Content-Type"), request.body
         )
+        return self.response_for(request, result)
+
+    async def media_handler(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        segments = request.path.rstrip("/").split("/")
+        memory_id = unquote(segments[-1]) if segments else ""
+        if self.media is None:
+            result = BffResult.text(503, "Media retrieval is not configured")
+        else:
+            result = await self.media.get_async(request.principal(), memory_id, request.query())
         return self.response_for(request, result)
 
     async def memories_record(self, request: BffHttpRequest) -> BffHttpResponse:

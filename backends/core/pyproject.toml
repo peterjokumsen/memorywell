@@ -12,6 +12,8 @@ dependencies = [
   "opentelemetry-sdk>=1.30.0,<2",
   "opentelemetry-exporter-otlp-proto-http>=1.30.0,<2",
   "azure-monitor-opentelemetry>=1.6.0,<2",
+  "azure-storage-blob>=12.20.0,<13",
+  "pillow>=11.0.0,<13",
 ]
 
 [build-system]

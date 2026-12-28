@@ -242,8 +242,10 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
       return route.fallback();
     }
     const method = request.method();
+    const contentType = request.headers()['content-type'] ?? '';
     const body =
-      method === 'POST' || method === 'PUT' || method === 'PATCH'
+      (method === 'POST' || method === 'PUT' || method === 'PATCH') &&
+      contentType.includes('application/json')
         ? (request.postDataJSON() as Record<string, unknown> | undefined)
         : undefined;
     requests.push({ method, path, body });
@@ -366,6 +368,18 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
       };
       memories.push(memory);
       return route.fulfill({ status: 201, json: memory });
+    }
+    if (method === 'POST' && path === '/api/uploads') {
+      return route.fulfill({
+        json: {
+          filename: 'upload',
+          size: 16,
+          status: 'queued',
+          kind: 'voice',
+          content_hash: 'synthetic-hash',
+          derived_variants: [],
+        },
+      });
     }
     if (method === 'POST' && path === '/api/prompts/chat') {
       return route.fulfill({

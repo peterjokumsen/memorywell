@@ -1,0 +1,123 @@
+"""Authorized streaming retrieval of stored memory media."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from typing import Any
+
+from memorywell_core.media import DERIVED_CONTAINER, MediaStorageService
+from memorywell_core.security import AuthenticatedPrincipal
+
+from .authorization import BffAuthorizationService
+from .models import BffResult, is_deleted, read_string
+
+_NOT_FOUND = "Not found"
+
+
+class BffMediaService:
+    def __init__(
+        self,
+        store: Any,
+        authorization: BffAuthorizationService,
+        media_storage: MediaStorageService,
+    ) -> None:
+        self._store = store
+        self._authorization = authorization
+        self._media_storage = media_storage
+
+    async def get_async(
+        self,
+        principal: AuthenticatedPrincipal | None,
+        memory_id: str,
+        query: Mapping[str, str],
+    ) -> BffResult:
+        if principal is None:
+            return _error(401, "Unauthorized")
+        if not self._store.is_configured:
+            return _error(503, "Cosmos not configured")
+        if not memory_id or not memory_id.strip():
+            return _error(400, "Missing memory id")
+        memory = await self._store.find_async("memories", memory_id, query.get("chronicleId"))
+        if memory is None or is_deleted(memory):
+            return _error(404, _NOT_FOUND)
+        decision = await self._authorization.authorize_async(
+            principal, "memories", "GET", None, memory
+        )
+        if not decision.allowed:
+            return _error(decision.status_code, decision.message)
+        selection = self._select_media(memory, query)
+        if isinstance(selection, BffResult):
+            return selection
+        container, blob_name, content_type = selection
+        data = await self._media_storage.read_media_async(container, blob_name)
+        if data is None:
+            return _error(404, _NOT_FOUND)
+        return BffResult.binary(
+            200,
+            data,
+            content_type,
+            headers={
+                "Cache-Control": "private, max-age=300",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @staticmethod
+    def _select_media(
+        memory: Mapping[str, Any], query: Mapping[str, str]
+    ) -> tuple[str, str, str] | BffResult:
+        kind = (query.get("kind") or "").strip().lower()
+        if not kind:
+            if isinstance(memory.get("audioMedia"), Mapping):
+                kind = "voice"
+            elif isinstance(memory.get("photoMedia"), Mapping):
+                kind = "photo"
+        if kind == "photo":
+            return BffMediaService._select_photo(memory, query.get("variant"))
+        if kind == "voice":
+            return BffMediaService._select_voice(memory, query.get("variant"))
+        return _error(404, _NOT_FOUND)
+
+    @staticmethod
+    def _select_photo(
+        memory: Mapping[str, Any], variant_raw: str | None
+    ) -> tuple[str, str, str] | BffResult:
+        media = memory.get("photoMedia")
+        if not isinstance(media, Mapping):
+            return _error(404, _NOT_FOUND)
+        variant = (variant_raw or "original").strip().lower()
+        if variant in {"display", "thumbnail"}:
+            derived = media.get("derived")
+            blob_name = derived.get(variant) if isinstance(derived, Mapping) else None
+            if not isinstance(blob_name, str) or not blob_name.strip():
+                return _error(404, _NOT_FOUND)
+            return (DERIVED_CONTAINER, blob_name, "image/jpeg")
+        if variant != "original":
+            return _error(422, "Invalid media variant")
+        return _original(media, "image/jpeg")
+
+    @staticmethod
+    def _select_voice(
+        memory: Mapping[str, Any], variant_raw: str | None
+    ) -> tuple[str, str, str] | BffResult:
+        media = memory.get("audioMedia")
+        if not isinstance(media, Mapping):
+            return _error(404, _NOT_FOUND)
+        variant = (variant_raw or "original").strip().lower()
+        if variant != "original":
+            return _error(422, "Invalid media variant")
+        return _original(media, "audio/mpeg")
+
+
+def _original(media: Mapping[str, Any], default_type: str) -> tuple[str, str, str] | BffResult:
+    container = read_string(media, "container")
+    blob_name = read_string(media, "blobName")
+    if not container or not blob_name:
+        return _error(404, _NOT_FOUND)
+    content_type = read_string(media, "contentType") or default_type
+    return (container, blob_name, content_type)
+
+
+def _error(status: int, detail: str) -> BffResult:
+    return BffResult.json_result(status, json.dumps({"detail": detail}, separators=(",", ":")))

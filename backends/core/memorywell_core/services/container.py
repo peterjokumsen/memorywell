@@ -12,6 +12,7 @@ from ..agents.clients import (
 )
 from ..agents.prompt_context import PromptContextService
 from ..agents.rag import RagMemoryRetriever
+from ..agents.transcription import AzureOpenAiTranscriptionClient
 from ..agents.usage import (
     AiQuotaOptions,
     AiUsageTracker,
@@ -26,6 +27,8 @@ from ..events.domain import (
     NullEventPublisher,
 )
 from ..invites import InviteClaimRateLimiter, InviteClaimService
+from ..media import IMediaBlobStore, MediaStorageService, create_media_blob_store
+from ..media_transcription import TranscriptionProcessingService
 from ..persistence.documents import (
     CosmosConfiguration,
     CosmosDocumentStore,
@@ -62,6 +65,10 @@ class CoreServices:
     chat_client: Any
     embedding_client: Any
     transcription_cache: TranscriptionResultCache
+    media_store: IMediaBlobStore
+    media_storage: MediaStorageService
+    transcription_client: Any
+    transcription: TranscriptionProcessingService
     event_publisher: Any
     documents: Any
     memory_store: Any
@@ -100,6 +107,9 @@ def create_core_services(
     )
     embedding_client = CachingEmbeddingClient(embedding_inner, model_version)
     transcription_cache = TranscriptionResultCache()
+    media_store = create_media_blob_store(config)
+    media_storage = MediaStorageService(media_store)
+    transcription_client = AzureOpenAiTranscriptionClient(config, usage_tracker=tracker)
     event_grid = EventGridEventPublisher(config)
     event_publisher = ConfigurableEventPublisher(
         event_grid,
@@ -130,6 +140,9 @@ def create_core_services(
     )
     digest = DigestService(repository, documents)
     change_feed = MemoryChangeFeedProcessor(embedding_client, guardian)
+    transcription = TranscriptionProcessingService(
+        documents, media_store, transcription_client, transcription_cache
+    )
     return CoreServices(
         settings=config,
         quota_options=options,
@@ -137,6 +150,10 @@ def create_core_services(
         chat_client=chat_client,
         embedding_client=embedding_client,
         transcription_cache=transcription_cache,
+        media_store=media_store,
+        media_storage=media_storage,
+        transcription_client=transcription_client,
+        transcription=transcription,
         event_publisher=event_publisher,
         documents=documents,
         memory_store=memory_store,

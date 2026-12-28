@@ -496,7 +496,7 @@ class CachingEmbeddingClient:
 class TranscriptionResultCache:
     def __init__(self, max_entries: int = 1024) -> None:
         self._max_entries = max_entries
-        self._cache: dict[str, asyncio.Task[str]] = {}
+        self._cache: dict[str, asyncio.Task[Any]] = {}
         self._gate = threading.Lock()
 
     @property
@@ -508,8 +508,8 @@ class TranscriptionResultCache:
         self,
         content_hash: str,
         model_version: str,
-        factory: Callable[[], Awaitable[str]],
-    ) -> str:
+        factory: Callable[[], Awaitable[Any]],
+    ) -> Any:
         context = AiCallContext.current()
         household_id = context.household_id if context else None
         pseudonym = AiPseudonym.for_household(household_id)
@@ -523,7 +523,7 @@ class TranscriptionResultCache:
                 self._cache[key] = task
         return await asyncio.shield(task)
 
-    async def _run_task(self, key: str, factory: Callable[[], Awaitable[str]]) -> str:
+    async def _run_task(self, key: str, factory: Callable[[], Awaitable[Any]]) -> Any:
         try:
             return await factory()
         except BaseException:
