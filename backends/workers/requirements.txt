@@ -7,6 +7,7 @@ azure-functions==1.26.0
 azure-identity==1.27.1
 azure-monitor-opentelemetry-exporter==1.0.0b61
 azure-monitor-opentelemetry==1.8.13
+azure-storage-blob==12.31.1
 azure-storage-queue==12.18.2
 certifi==2026.11.20
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
@@ -44,6 +45,7 @@ opentelemetry-sdk==1.45.3
 opentelemetry-semantic-conventions==0.66b3
 opentelemetry-util-http==0.66b3
 packaging==26.4
+pillow==12.3.0
 protobuf==7.37.1
 psutil==7.2.2
 psycopg-binary==3.3.11 ; implementation_name != 'pypy'

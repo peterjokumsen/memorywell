@@ -19,7 +19,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { RouterLink } from '@angular/router';
-import { toUserFacingMessage } from '@memorywell/ts-lib-api-client';
+import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import {
   CADENCE_OPTIONS,
   clearMemoryDraft,
@@ -197,6 +197,45 @@ import {
                 </div>
               </details>
 
+              <details class="capture-details" open>
+                <summary>Add a voice note or photo</summary>
+                <div class="details-body media-inputs">
+                  <div class="media-field">
+                    <label for="capture-voice">Voice note (optional)</label>
+                    <input
+                      #voiceInput
+                      id="capture-voice"
+                      type="file"
+                      accept="audio/*"
+                      (change)="onVoiceSelected($event)"
+                    />
+                    @if (voiceFile(); as file) {
+                      <p class="detail-hint">
+                        Selected: {{ file.name }} ({{ formatBytes(file.size) }})
+                      </p>
+                    }
+                  </div>
+                  <div class="media-field">
+                    <label for="capture-photo">Photo (optional)</label>
+                    <input
+                      #photoInput
+                      id="capture-photo"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      (change)="onPhotoSelected($event)"
+                    />
+                    @if (photoFile(); as file) {
+                      <p class="detail-hint">
+                        Selected: {{ file.name }} ({{ formatBytes(file.size) }})
+                      </p>
+                    }
+                  </div>
+                  <p class="detail-hint">
+                    Photos are resized for the timeline; voice notes are transcribed privately.
+                  </p>
+                </div>
+              </details>
+
               <div class="capture-actions">
                 <button mat-flat-button color="primary" type="submit" [disabled]="saving()">
                   {{ saving() ? 'Saving…' : 'Save Memory' }}
@@ -309,6 +348,22 @@ import {
       .details-body mat-form-field {
         width: 100%;
       }
+      .media-inputs {
+        gap: var(--mw-space-3);
+      }
+      .media-field {
+        display: flex;
+        flex-direction: column;
+        gap: var(--mw-space-1);
+      }
+      .media-field label {
+        color: var(--mw-text);
+        font-weight: var(--mw-font-weight-medium);
+      }
+      .media-field input[type='file'] {
+        min-height: var(--mw-touch-target);
+        color: var(--mw-text);
+      }
       .detail-hint,
       .privacy-note {
         margin: 0;
@@ -354,6 +409,8 @@ export class CaptureComponent implements OnInit {
   );
 
   private readonly memoryText = viewChild<ElementRef<HTMLTextAreaElement>>('memoryText');
+  private readonly voiceInput = viewChild<ElementRef<HTMLInputElement>>('voiceInput');
+  private readonly photoInput = viewChild<ElementRef<HTMLInputElement>>('photoInput');
   private readonly draftScope = computed<MemoryDraftScope | null>(() => {
     if (this.auth.state() !== 'ready') return null;
     const userId = this.auth.principal()?.userId;
@@ -377,9 +434,63 @@ export class CaptureComponent implements OnInit {
   readonly statusTone = signal<'info' | 'success' | 'error'>('info');
   readonly aliasError = signal<string | null>(null);
   readonly textError = signal<string | null>(null);
+  readonly voiceFile = signal<File | null>(null);
+  readonly photoFile = signal<File | null>(null);
 
   aliasLabel(): string {
     return this.alias.trim() || 'your alias';
+  }
+
+  formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  onVoiceSelected(event: Event): void {
+    this.selectMediaFile('voice', event);
+  }
+
+  onPhotoSelected(event: Event): void {
+    this.selectMediaFile('photo', event);
+  }
+
+  private selectMediaFile(kind: 'voice' | 'photo', event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    if (!file) {
+      this.setMediaFile(kind, null);
+      return;
+    }
+    const maxBytes = 10 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      input.value = '';
+      this.statusTone.set('error');
+      this.statusMessage.set('Choose a file smaller than 10 MB.');
+      return;
+    }
+    const allowed =
+      kind === 'voice' ? file.type.startsWith('audio/') : file.type.startsWith('image/');
+    if (!allowed) {
+      input.value = '';
+      this.statusTone.set('error');
+      this.statusMessage.set(
+        kind === 'voice'
+          ? 'Choose an audio file for the voice note.'
+          : 'Choose an image file for the photo.',
+      );
+      return;
+    }
+    this.statusMessage.set(null);
+    this.setMediaFile(kind, file);
+  }
+
+  private setMediaFile(kind: 'voice' | 'photo', file: File | null): void {
+    if (kind === 'voice') {
+      this.voiceFile.set(file);
+    } else {
+      this.photoFile.set(file);
+    }
   }
 
   constructor() {
@@ -435,10 +546,13 @@ export class CaptureComponent implements OnInit {
     if (this.saving()) return;
     const alias = this.alias.trim();
     const text = this.text.trim();
+    const voiceFile = this.voiceFile();
+    const photoFile = this.photoFile();
+    const hasMedia = Boolean(voiceFile || photoFile);
     this.aliasError.set(
       isValidAlias(alias) ? null : 'Enter a display alias between 1 and 60 characters.',
     );
-    this.textError.set(text ? null : 'Write a few words to save this memory.');
+    this.textError.set(text || hasMedia ? null : 'Write a few words to save this memory.');
     if (this.aliasError() || this.textError()) {
       this.statusTone.set('error');
       this.statusMessage.set('Please fix the highlighted fields.');
@@ -461,36 +575,92 @@ export class CaptureComponent implements OnInit {
     this.persistDraft();
     this.saving.set(true);
     this.statusMessage.set(null);
+    const memoryText = text || (voiceFile ? 'Voice note' : 'Photo');
+    let savedMemoryId: string;
     try {
-      await this.memorySave.save({
+      const created = await this.memorySave.save({
         chronicleId,
         contributorId,
         alias,
-        text,
+        text: memoryText,
         tags: parseMemoryTags(this.tags),
         isPrivate: this.isPrivate,
       });
-      const scope = this.draftScope();
-      if (scope) clearMemoryDraft(scope);
-      this.text = '';
-      this.tags = '';
-      this.isPrivate = false;
-      this.aliasError.set(null);
-      this.textError.set(null);
-      form?.controls['text']?.reset('');
-      form?.controls['tags']?.reset('');
-      form?.controls['isPrivate']?.reset(false);
-      this.statusTone.set('success');
-      this.statusMessage.set('Memory saved to chronicle.');
-      queueMicrotask(() => this.memoryText()?.nativeElement.focus({ preventScroll: true }));
+      savedMemoryId = created.id;
     } catch (err) {
       this.statusTone.set('error');
       this.statusMessage.set(
         toUserFacingMessage(err, 'We could not save your memory. Please try again.'),
       );
-    } finally {
       this.saving.set(false);
+      return;
     }
+    try {
+      if (voiceFile) {
+        await defaultBffClient.uploadMedia(voiceFile, {
+          filename: voiceFile.name,
+          memoryId: savedMemoryId,
+          chronicleId,
+          contributorId,
+          kind: 'voice',
+        });
+      }
+      if (photoFile) {
+        await defaultBffClient.uploadMedia(photoFile, {
+          filename: photoFile.name,
+          memoryId: savedMemoryId,
+          chronicleId,
+          contributorId,
+          kind: 'photo',
+        });
+      }
+    } catch (err) {
+      this.statusTone.set('error');
+      this.statusMessage.set(
+        toUserFacingMessage(
+          err,
+          'The memory was saved, but we could not upload the selected media. Please try again.',
+        ),
+      );
+      this.saving.set(false);
+      return;
+    }
+    this.finishSave(form, Boolean(voiceFile || photoFile), Boolean(voiceFile), Boolean(photoFile));
+    this.saving.set(false);
+  }
+
+  private finishSave(
+    form: NgForm | undefined,
+    hasMedia: boolean,
+    hasVoice: boolean,
+    hasPhoto: boolean,
+  ): void {
+    const scope = this.draftScope();
+    if (scope) clearMemoryDraft(scope);
+    this.text = '';
+    this.tags = '';
+    this.isPrivate = false;
+    this.aliasError.set(null);
+    this.textError.set(null);
+    this.voiceFile.set(null);
+    this.photoFile.set(null);
+    if (this.voiceInput()) this.voiceInput()!.nativeElement.value = '';
+    if (this.photoInput()) this.photoInput()!.nativeElement.value = '';
+    form?.controls['text']?.reset('');
+    form?.controls['tags']?.reset('');
+    form?.controls['isPrivate']?.reset(false);
+    this.statusTone.set('success');
+    this.statusMessage.set(this.successMessage(hasMedia, hasVoice, hasPhoto));
+    queueMicrotask(() => this.memoryText()?.nativeElement.focus({ preventScroll: true }));
+  }
+
+  private successMessage(hasMedia: boolean, hasVoice: boolean, hasPhoto: boolean): string {
+    if (!hasMedia) return 'Memory saved to chronicle.';
+    if (hasVoice && hasPhoto) {
+      return 'Memory saved with voice note queued for transcription and photo.';
+    }
+    if (hasVoice) return 'Memory saved with voice note queued for transcription.';
+    return 'Memory saved with photo.';
   }
 
   private syncDraftScope(key: string | null, scope: MemoryDraftScope | null): void {

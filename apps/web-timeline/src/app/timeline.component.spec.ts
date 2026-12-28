@@ -236,6 +236,36 @@ describe('TimelineComponent', () => {
     expect(comp.error()).not.toMatch(/BFF request failed|404|\/api\//);
   });
 
+  it('renders authorized photo and voice media elements in timeline cards', async () => {
+    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([
+      memory({
+        id: 'm-photo',
+        photoUrl: '/api/media/m-photo?kind=photo&variant=display',
+      }),
+      memory({
+        id: 'm-voice',
+        hasAudio: true,
+        audioUrl: '/api/media/m-voice?kind=voice',
+      }),
+    ]);
+    await setRole('Owner');
+    setChronicle();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const photo = fixture.nativeElement.querySelector(
+      'img.mw-memory-card__photo',
+    ) as HTMLImageElement;
+    expect(photo.getAttribute('src')).toBe('/api/media/m-photo?kind=photo&variant=display');
+    expect(photo.getAttribute('alt')).toContain('Nana');
+    const audio = fixture.nativeElement.querySelector(
+      'audio.mw-memory-card__audio',
+    ) as HTMLAudioElement;
+    expect(audio.getAttribute('src')).toBe('/api/media/m-voice?kind=voice');
+    expect(audio.getAttribute('controls')).not.toBeNull();
+  });
+
   it('lets owners toggle memory privacy and reports update failures without hiding the timeline', async () => {
     await setRole('Owner');
     const target = memory({ id: '1', isPrivate: false });

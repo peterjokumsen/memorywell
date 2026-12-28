@@ -1,4 +1,4 @@
-"""Multipart upload parsing and voice.received event publication."""
+"""Multipart upload validation, private blob persistence and event publication."""
 
 from __future__ import annotations
 
@@ -8,11 +8,19 @@ from dataclasses import dataclass
 from typing import Any
 
 from memorywell_core.events import DomainEvent, IEventPublisher
+from memorywell_core.media import (
+    MediaKind,
+    MediaStorageService,
+    MediaTooLargeError,
+    MediaValidationError,
+    StoredMedia,
+    validate_media_upload,
+)
 from memorywell_core.persistence import Uuid5
 from memorywell_core.security import AuthenticatedPrincipal
 
 from .authorization import BffAuthorizationService
-from .models import BffResult
+from .models import BffResult, is_deleted, read_string
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
@@ -22,6 +30,7 @@ class BffUploadFile:
     file_name: str
     content_type: str
     size: int
+    data: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -136,15 +145,21 @@ class BffMultipartParser:
             fields[name] = content.decode("utf-8", errors="replace")
             return None
         content_type = _header_value(header_text, "Content-Type") or "application/octet-stream"
-        return BffUploadFile(file_name, content_type, len(content))
+        return BffUploadFile(file_name, content_type, len(content), content)
 
 
 class BffUploadService:
     def __init__(
-        self, event_publisher: IEventPublisher, authorization: BffAuthorizationService
+        self,
+        event_publisher: IEventPublisher,
+        authorization: BffAuthorizationService,
+        media_storage: MediaStorageService | None = None,
+        store: Any | None = None,
     ) -> None:
         self._event_publisher = event_publisher
         self._authorization = authorization
+        self._media_storage = media_storage
+        self._store = store
 
     async def upload_async(
         self,
@@ -160,52 +175,213 @@ class BffUploadService:
         form = parsed.form
         if form is None:
             return _json_error(422, "file is required")
-        chronicle_id = form.fields.get("chronicle_id")
-        household_id = form.fields.get("household_id")
+        if form.file is None:
+            return _json_error(422, "file is required")
+        chronicle_id = _clean(form.fields.get("chronicle_id"))
+        household_id = _clean(form.fields.get("household_id"))
+        decision = await self._authorize_scope(principal, chronicle_id, household_id, form.fields)
+        if isinstance(decision, BffResult):
+            return decision
+        if self._media_storage is None:
+            return _json_error(503, "Media storage is not configured")
+        memory_id = _clean(form.fields.get("memory_id")) or str(uuid.uuid4())
+        file = form.file
+        try:
+            stored = await self._store_media(
+                memory_id,
+                file,
+                chronicle_id,
+                household_id,
+                decision,
+                form.fields,
+            )
+        except MediaTooLargeError:
+            return _json_error(413, "Upload exceeds maximum size")
+        except MediaValidationError as error:
+            return _json_error(422, str(error))
+        kind = stored.descriptor.kind
+        if kind is MediaKind.PHOTO:
+            await self._link_memory(stored, memory_id, chronicle_id, household_id, decision)
+            return _json_result(200, self._response_payload(stored, status="stored"))
+        event_id = await self._publish_voice_event(
+            stored, memory_id, chronicle_id, household_id, decision
+        )
+        await self._link_memory(stored, memory_id, chronicle_id, household_id, decision)
+        return _json_result(200, self._response_payload(stored, status="queued", event_id=event_id))
+
+    async def _authorize_scope(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str | None,
+        household_id: str | None,
+        fields: dict[str, str],
+    ) -> dict[str, Any] | BffResult:
         scope_document: dict[str, Any] = {}
-        if household_id and household_id.strip():
+        if household_id:
             scope_document["householdId"] = household_id
-        if chronicle_id and chronicle_id.strip():
+        if chronicle_id:
             scope_document["chronicleId"] = chronicle_id
         decision = await self._authorization.authorize_async(
             principal, "uploads", "POST", household_id, scope_document
         )
         if not decision.allowed:
             return _json_error(decision.status_code, decision.message)
-        if form.file is None:
-            return _json_error(422, "file is required")
-        file = form.file
-        memory_id = form.fields.get("memory_id")
-        if not memory_id or not memory_id.strip():
-            memory_id = str(uuid.uuid4())
-        event_id = str(Uuid5.create(f"voice.received|{memory_id}"))
+        memberships = await self._authorization.resolve_memberships_async(principal)
+        requested_contributor = _clean(fields.get("contributor_id"))
+        resolved_household = household_id
+        if not resolved_household and chronicle_id and self._store is not None:
+            chronicle = await self._store.find_async("chronicles", chronicle_id, None)
+            resolved_household = read_string(chronicle, "householdId")
+        membership = next(
+            (item for item in memberships if item.household_id == resolved_household),
+            None,
+        )
+        if membership is not None:
+            if requested_contributor and not _matches_contributor(
+                requested_contributor, membership.contributor_id, membership.user_id
+            ):
+                return _json_error(403, "Forbidden")
+            contributor_id = membership.contributor_id
+        else:
+            contributor_id = requested_contributor or principal.user_id
+        return {
+            "household_id": resolved_household,
+            "contributor_id": contributor_id,
+        }
+
+    async def _store_media(
+        self,
+        memory_id: str,
+        file: BffUploadFile,
+        chronicle_id: str | None,
+        household_id: str | None,
+        decision: dict[str, Any],
+        fields: dict[str, str],
+    ) -> StoredMedia:
+        descriptor = validate_media_upload(memory_id, file.file_name, file.content_type, file.data)
+        requested_kind = _clean(fields.get("kind") or fields.get("media_kind"))
+        if requested_kind and requested_kind.lower() != descriptor.kind.value:
+            raise MediaValidationError("Media kind does not match content type")
+        assert self._media_storage is not None
+        return await self._media_storage.store_media_async(
+            memory_id,
+            file.file_name,
+            file.content_type,
+            file.data,
+            metadata={
+                "householdid": decision.get("household_id") or household_id or "",
+                "chronicleid": chronicle_id or "",
+                "contributorid": decision.get("contributor_id") or "",
+            },
+        )
+
+    async def _publish_voice_event(
+        self,
+        stored: StoredMedia,
+        memory_id: str,
+        chronicle_id: str | None,
+        household_id: str | None,
+        decision: dict[str, Any],
+    ) -> str:
+        descriptor = stored.descriptor
+        event_id = str(Uuid5.create(f"voice.received|{memory_id}|{descriptor.content_hash}"))
         await self._event_publisher.publish_async(
             DomainEvent(
                 "voice.received",
                 f"uploads/{memory_id}",
                 {
                     "memory_id": memory_id,
-                    "chronicle_id": form.fields.get("chronicle_id"),
-                    "contributor_id": form.fields.get("contributor_id"),
-                    "filename": file.file_name,
-                    "size": file.size,
-                    "content_type": file.content_type,
+                    "household_id": decision.get("household_id") or household_id,
+                    "chronicle_id": chronicle_id,
+                    "contributor_id": decision.get("contributor_id"),
+                    "filename": descriptor.original_filename,
+                    "size": descriptor.size,
+                    "content_type": descriptor.content_type,
+                    "media_kind": descriptor.kind.value,
+                    "container": descriptor.container,
+                    "blob_name": descriptor.blob_name,
+                    "content_hash": descriptor.content_hash,
                 },
                 id=event_id,
             )
         )
-        return BffResult.json_result(
-            200,
-            json.dumps(
-                {
-                    "filename": file.file_name,
-                    "size": file.size,
-                    "status": "queued",
-                    "event_id": event_id,
-                },
-                separators=(",", ":"),
-            ),
-        )
+        return event_id
+
+    @staticmethod
+    def _media_document(stored: StoredMedia) -> dict[str, Any]:
+        descriptor = stored.descriptor
+        document: dict[str, Any] = {
+            "container": descriptor.container,
+            "blobName": descriptor.blob_name,
+            "contentHash": descriptor.content_hash,
+            "contentType": descriptor.content_type,
+            "size": descriptor.size,
+            "filename": descriptor.original_filename,
+            "derived": dict(stored.derived_blobs),
+        }
+        return document
+
+    async def _link_memory(
+        self,
+        stored: StoredMedia,
+        memory_id: str,
+        chronicle_id: str | None,
+        household_id: str | None,
+        decision: dict[str, Any],
+    ) -> None:
+        if self._store is None or not getattr(self._store, "is_configured", False):
+            return
+        memory = await self._store.find_async("memories", memory_id, chronicle_id)
+        if memory is None or is_deleted(memory):
+            return
+        media_document = self._media_document(stored)
+        if stored.descriptor.kind is MediaKind.PHOTO:
+            memory["photoMedia"] = media_document
+            memory["photoUrl"] = f"/api/media/{memory_id}?kind=photo&variant=display"
+        else:
+            memory["audioMedia"] = media_document
+            memory["hasAudio"] = True
+            memory["audioUrl"] = f"/api/media/{memory_id}?kind=voice"
+        memory["householdId"] = memory.get("householdId") or household_id
+        memory["updatedAt"] = memory.get("updatedAt") or memory.get("createdAt")
+        await self._store.upsert_async("memories", memory)
+
+    @staticmethod
+    def _response_payload(
+        stored: StoredMedia, *, status: str, event_id: str | None = None
+    ) -> dict[str, Any]:
+        descriptor = stored.descriptor
+        payload: dict[str, Any] = {
+            "filename": descriptor.original_filename,
+            "size": descriptor.size,
+            "content_type": descriptor.content_type,
+            "kind": descriptor.kind.value,
+            "content_hash": descriptor.content_hash,
+            "container": descriptor.container,
+            "blob_name": descriptor.blob_name,
+            "status": status,
+            "derived_variants": sorted(stored.derived_blobs),
+        }
+        if event_id is not None:
+            payload["event_id"] = event_id
+        if stored.derived_blobs:
+            payload["derived"] = dict(stored.derived_blobs)
+        return payload
+
+
+def _clean(value: str | None) -> str | None:
+    if value is None:
+        return None
+    trimmed = value.strip()
+    return trimmed or None
+
+
+def _matches_contributor(requested: str, contributor_id: str, user_id: str) -> bool:
+    return requested in {contributor_id, user_id} or (requested.lower() == contributor_id.lower())
+
+
+def _json_result(status: int, payload: dict[str, Any]) -> BffResult:
+    return BffResult.json_result(status, json.dumps(payload, separators=(",", ":")))
 
 
 def _json_error(status: int, detail: str) -> BffResult:

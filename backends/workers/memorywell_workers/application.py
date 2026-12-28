@@ -55,7 +55,7 @@ def create_worker_application(
         cosmos_changefeed=CosmosChangeFeedFunction(services.change_feed, logger),
         timer_cadence=TimerCadenceFunction(services.cadence_events, logger),
         queue_cadence=QueueCadenceFunction(services.cadence_prompts, ledger, logger),
-        queue_transcription=QueueTranscriptionFunction(ledger, logger),
+        queue_transcription=QueueTranscriptionFunction(services.transcription, ledger, logger),
         queue_memory_writer=QueueMemoryWriterFunction(services.writer_handler, ledger, logger),
         queue_memory_digest=QueueMemoryDigestFunction(services.digest_handler, ledger, logger),
         queue_guardian_review=QueueGuardianReviewFunction(

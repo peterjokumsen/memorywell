@@ -23,6 +23,7 @@ from memorywell_core.events import (
     NullEventPublisher,
 )
 from memorywell_core.invites import InviteClaimRateLimiter, InviteClaimService
+from memorywell_core.media import MediaStorageService, create_media_blob_store
 from memorywell_core.persistence import (
     GuardianProcessingService,
     InMemoryMemoryMirror,
@@ -38,6 +39,7 @@ from .crud import BffCrudService
 from .http import BffCorsPolicy, BffHandlers
 from .instance_owner import BffInstanceOwnerService
 from .legacy import BffLegacyMemoryService
+from .media import BffMediaService
 from .prompt import BffPromptService
 from .review import BffReviewService
 from .session import BffSessionService
@@ -53,6 +55,7 @@ class BffApplication:
     session: BffSessionService
     prompt: BffPromptService
     upload: BffUploadService
+    media: BffMediaService
     legacy: BffLegacyMemoryService
     invite_claims: InviteClaimService
     event_publisher: Any
@@ -67,6 +70,7 @@ def create_bff_application(
     chat_client: Any | None = None,
     embedding_client: Any | None = None,
     memory_writer: Any | None = None,
+    media_store: Any | None = None,
     now: Any | None = None,
 ) -> BffApplication:
     config = settings if isinstance(settings, Settings) else Settings(settings)
@@ -116,7 +120,10 @@ def create_bff_application(
     review = BffReviewService(store, authorization)
     session = BffSessionService(authorization, owners, store)
     prompt = BffPromptService(prompt_context, resolved_chat, authorization)
-    upload = BffUploadService(event_publisher, authorization)
+    resolved_media_store = media_store or create_media_blob_store(config)
+    media_storage = MediaStorageService(resolved_media_store)
+    upload = BffUploadService(event_publisher, authorization, media_storage, store)
+    media = BffMediaService(store, authorization, media_storage)
     legacy = BffLegacyMemoryService(crud)
     environment = (
         config.get("AZURE_FUNCTIONS_ENVIRONMENT")
@@ -144,6 +151,7 @@ def create_bff_application(
         session=session,
         prompts=prompt,
         uploads=upload,
+        media=media,
         legacy=legacy,
         store=store,
     )
@@ -155,6 +163,7 @@ def create_bff_application(
         session=session,
         prompt=prompt,
         upload=upload,
+        media=media,
         legacy=legacy,
         invite_claims=invite_claims,
         event_publisher=event_publisher,

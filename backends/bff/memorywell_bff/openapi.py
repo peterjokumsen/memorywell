@@ -288,7 +288,9 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
                                 "file": {"type": "string", "format": "binary"},
                                 "memory_id": {"type": "string"},
                                 "chronicle_id": {"type": "string"},
+                                "household_id": {"type": "string"},
                                 "contributor_id": {"type": "string"},
+                                "kind": {"type": "string"},
                             },
                             "required": ["file"],
                         }
@@ -299,8 +301,41 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
                 ("200", "OK"),
                 ("401", _UNAUTHORIZED),
                 ("403", _FORBIDDEN),
+                ("413", "Payload Too Large"),
                 ("422", _UNPROCESSABLE_ENTITY),
+                ("503", "Service Unavailable"),
             ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+    paths["/api/media/{memoryId}"] = {
+        "get": {
+            "parameters": [
+                {
+                    "name": "memoryId",
+                    "in": "path",
+                    "required": True,
+                    "schema": {"type": "string"},
+                },
+                _query_parameter("chronicleId"),
+                _query_parameter("kind"),
+                _query_parameter("variant"),
+            ],
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        "application/octet-stream": {
+                            "schema": {"type": "string", "format": "binary"}
+                        }
+                    },
+                },
+                "401": {"description": _UNAUTHORIZED},
+                "403": {"description": _FORBIDDEN},
+                "404": {"description": "Not Found"},
+                "422": {"description": _UNPROCESSABLE_ENTITY},
+                "503": {"description": "Service Unavailable"},
+            },
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
     }

@@ -89,10 +89,28 @@ async def test_cosmos_change_feed_function_processes_documents() -> None:
     assert stored.change_feed_processed
 
 
-async def test_queue_transcription_logs_metadata_and_rejects_malformed_payloads() -> None:
+class FakeTranscriptionClient:
+    @property
+    def model_version(self) -> str:
+        return "whisper-test"
+
+    async def transcribe_async(self, audio, filename, content_type, duration_seconds=None):
+        from memorywell_core.agents import TranscriptionResult
+
+        return TranscriptionResult("Transcribed words.", duration_seconds or 5.0, "whisper-test")
+
+
+async def test_queue_transcription_persists_transcript_and_rejects_malformed_payloads() -> None:
+    from memorywell_core.agents import TranscriptionResultCache
+    from memorywell_core.media import VOICE_CONTAINER, InMemoryMediaBlobStore
+    from memorywell_core.media_transcription import TranscriptionProcessingService
+
     documents = InMemoryDocumentStore()
     ledger = ConsumerEventLedger(documents)
     records: list[str] = []
+    blobs = InMemoryMediaBlobStore()
+    audio = b"ID3" + b"\x00" * 32
+    await blobs.upload_blob_async(VOICE_CONTAINER, "m-transcribe/hash.mp3", audio, "audio/mpeg")
 
     class CollectingHandler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
@@ -101,19 +119,34 @@ async def test_queue_transcription_logs_metadata_and_rejects_malformed_payloads(
     logger = logging.getLogger("worker-transcription-test")
     logger.handlers = [CollectingHandler()]
     logger.setLevel(logging.INFO)
-    function = QueueTranscriptionFunction(ledger, logger)
+    service = TranscriptionProcessingService(
+        documents, blobs, FakeTranscriptionClient(), TranscriptionResultCache(), logger
+    )
+    function = QueueTranscriptionFunction(service, ledger, logger)
     valid = json.dumps(
         {
             "id": "evt-1",
             "eventType": "voice.received",
-            "subject": "uploads/m1",
-            "data": {"memory_id": "m-transcribe", "blob_url": "https://example.invalid/audio"},
+            "subject": "uploads/m-transcribe",
+            "data": {
+                "memory_id": "m-transcribe",
+                "chronicle_id": "c1",
+                "household_id": "h1",
+                "content_hash": "hash",
+                "container": VOICE_CONTAINER,
+                "blob_name": "m-transcribe/hash.mp3",
+                "filename": "note.mp3",
+                "content_type": "audio/mpeg",
+            },
         }
     )
-    await function.run_async(valid)
+    assert await function.run_async(valid) == 1
     with pytest.raises(InvalidOperationError, match="Malformed"):
         await function.run_async("{bad")
     assert any("m-transcribe" in message for message in records)
+    transcripts = await documents.list_async("transcripts")
+    assert len(transcripts) == 1
+    assert transcripts[0]["text"] == "Transcribed words."
     assert len(await documents.list_async(DocumentContainers.CONSUMER_EVENTS_CONTAINER)) == 1
 
 

@@ -23,6 +23,20 @@ export const BFF_ENTITIES = [
 
 export type BffEntity = (typeof BFF_ENTITIES)[number];
 
+export interface UploadedMedia {
+  filename: string;
+  size: number;
+  status: string;
+  event_id?: string;
+  kind?: string;
+  content_type?: string;
+  content_hash?: string;
+  container?: string;
+  blob_name?: string;
+  derived_variants?: string[];
+  derived?: Record<string, string>;
+}
+
 function buildQuery(params?: Record<string, string>): string {
   if (!params) return '';
   const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== '');
@@ -232,6 +246,27 @@ export class BffClient {
       { method: 'POST', body: JSON.stringify(payload) },
       this.config,
     );
+  }
+
+  uploadMedia(
+    file: Blob,
+    payload: {
+      filename: string;
+      memoryId: string;
+      chronicleId: string;
+      contributorId?: string;
+      householdId?: string;
+      kind?: 'voice' | 'photo';
+    },
+  ): Promise<UploadedMedia> {
+    const form = new FormData();
+    form.append('file', file, payload.filename);
+    form.append('memory_id', payload.memoryId);
+    form.append('chronicle_id', payload.chronicleId);
+    if (payload.contributorId) form.append('contributor_id', payload.contributorId);
+    if (payload.householdId) form.append('household_id', payload.householdId);
+    if (payload.kind) form.append('kind', payload.kind);
+    return apiJson<UploadedMedia>('/api/uploads', { method: 'POST', body: form }, this.config);
   }
 }
 

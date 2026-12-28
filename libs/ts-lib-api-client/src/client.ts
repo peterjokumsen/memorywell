@@ -96,8 +96,9 @@ export async function apiFetch(
   const fetchFn = config.fetchImpl ?? fetch;
   const baseUrl = config.baseUrl ?? '';
   const extraHeaders = config.getHeaders ? config.getHeaders() : {};
+  const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...extraHeaders,
     ...(init.headers as Record<string, string> | undefined),
   };

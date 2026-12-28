@@ -48,6 +48,7 @@ export interface Memory {
   text: string;
   audioDuration?: string;
   hasAudio?: boolean;
+  audioUrl?: string;
   photoUrl?: string;
   tags?: string[];
   milestoneChapter?: string;

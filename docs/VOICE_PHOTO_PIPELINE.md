@@ -21,36 +21,59 @@ disabled; canonical originals are never expired by an automatic policy.
 
 ## Current code
 
-- `backends/bff` exposes `POST /api/uploads` (compatibility metadata endpoint),
-  but currently reads the request body, returns filename/size metadata and
-  emits the `voice.received` event; it does not persist the file to Blob
-  Storage (the real upload flow remains #109).
-- `backends/workers/queue_transcription` receives `voice.received` from the
-  `transcription` Storage Queue (direct Event Grid delivery) and logs
-  metadata-only fields. It does not currently call a speech-to-text service or
-  write a transcript (owned by #109).
-- Photo upload, compression, retrieval and derivative generation are not wired
-  end-to-end. #109 owns the real upload/retrieval implementation and must use
-  the canonical vs derived classification below.
+- `backends/bff` `POST /api/uploads` validates multipart content type, magic
+  bytes/image decoding, filename, memory id and 10 MiB limits. Validated
+  originals are stored privately and immutably in `photos` or `voice-notes`
+  with deterministic memory/content-hash names (`{memoryId}/{sha256}.{ext}`),
+  content-type and privacy-safe metadata. Existing memory documents are linked
+  with `photoUrl`/`photoMedia` or `hasAudio`/`audioUrl`/`audioMedia`; derived
+  photo variants (`display`, `thumbnail` JPEG) are written to `media-derived`
+  with deterministic `{memoryId}/{sha256}/{variant}.jpg` names and reused on
+  retry. Uploads for an existing memory perform an optimistic document update
+  without overwriting originals.
+- Voice uploads publish deterministic `voice.received` events keyed by
+  `voice.received|{memoryId}|{contentHash}` with blob container/name/hash/size/
+  content-type metadata; Event Grid routes them directly to the `transcription`
+  Storage Queue. Photo uploads return `status=stored` without a transcription
+  event. Existing memory links allow capture and timeline integration.
+- `backends/workers/queue_transcription` consumes `voice.received`, downloads
+  the private audio blob and transcribes it through the Azure OpenAI
+  transcription adapter with `AiUsageKind.AUDIO` quota/cost tracking. Results
+  are persisted in the `transcripts` container keyed deterministically by
+  memory/content hash with `memoryId`, `chronicleId`, `householdId`,
+  `contributorId`, text and model/duration metadata. Completed persisted results
+  are reused on duplicate delivery/ordinary retry, in-memory cache deduplicates
+  concurrent calls, quota exhaustion persists `quota-deferred` without calling
+  the model, and transient failures retry through the durable consumer ledger /
+  poison queue policy.
+- `GET /api/media/{memoryId}?kind=photo|voice&variant=display|thumbnail|original`
+  streams authorized media through the BFF after membership and memory
+  visibility checks (401/403/404 fail closed), with private cache headers and
+  `nosniff`. No public container access or blob URLs are exposed.
+- Capture UI supports optional voice/photo files alongside a memory or
+  media-only submission, saves the memory first, uploads media using its id and
+  reports upload/transcription-queued status and retryable errors. Timeline
+  cards render authorized photo/audio elements from the BFF media URLs.
 
 ## Intended flow
 
-1. Accept an authenticated upload into `temporary-uploads` using a
-   deterministic, retry-safe blob name and validate content type/size.
-2. On completion, copy/commit the canonical original to `photos` or
-   `voice-notes` (never overwrite an existing original; use immutable IDs and
-   verify hash/size).
-3. Generate derivatives (thumbnail/optimized media) into `media-derived` with
-   deterministic names derived from the original ID and generator version so
-   retries do not duplicate artifacts. Remove the staging blob only after the
-   canonical commit and derivative step succeed; cleanup of orphaned
-   `temporary-uploads` blobs is allowed only through the recoverable lifecycle
-   policy (soft delete/versioning retained).
+1. Authenticate and authorize the upload against the chronicle/household and
+   resolve the canonical contributor membership; validate content type, magic
+   bytes/decodability, safe filename, memory id and size before writing.
+2. Persist the canonical original directly to immutable `photos` or
+   `voice-notes` using content-hash names; retries with the same content reuse
+   the existing blob and never overwrite originals.
+3. Generate deterministic JPEG derivatives (display/thumbnail) into
+   `media-derived` from canonical bytes; retries reuse existing derived blobs.
+   `temporary-uploads` remains available for a future resumable-staging flow and
+   retains its recoverable expiry policy.
 4. Enqueue transcription for voice notes; cache successful transcription by
-   stable content hash/model version and reuse on retry (see #244/#109).
-5. Serve media only through authenticated retrieval (identity/authorization
-   check before a short-lived read URL/SAS or streamed response), preserving
-   household/chronicle isolation. No public container access or public URLs.
+   stable content hash/model version, persist transcript records, and reuse
+   persisted results on retry so duplicate delivery does not cause duplicate AI
+   charges (see #244/#109).
+5. Serve media only through authenticated BFF streaming retrieval, preserving
+   household/chronicle/privacy isolation. No public container access or public
+   URLs.
 
 ## Lifecycle and storage tiers
 

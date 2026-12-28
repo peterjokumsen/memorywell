@@ -185,6 +185,11 @@ async def uploads(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, handlers.uploads_handler)
 
 
+@app.route(route="media/{memoryId}", methods=["GET", "OPTIONS"])
+async def media_item(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.media_handler)
+
+
 @app.route(route="health", methods=["GET", "OPTIONS"])
 async def health(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, handlers.health)

@@ -196,6 +196,41 @@ describe('BffClient', () => {
     );
   });
 
+  it('uploads media as multipart form data without forcing a JSON content type', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          filename: 'voice.mp3',
+          size: 4,
+          status: 'queued',
+          kind: 'voice',
+          content_hash: 'hash',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const client = new BffClient({ fetchImpl: fetchMock });
+    const file = new Blob([new Uint8Array([0x49, 0x44, 0x33, 0x00])], { type: 'audio/mpeg' });
+
+    const uploaded = await client.uploadMedia(file, {
+      filename: 'voice.mp3',
+      memoryId: 'm1',
+      chronicleId: 'c1',
+      contributorId: 'contrib-1',
+      kind: 'voice',
+    });
+
+    expect(uploaded.kind).toBe('voice');
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe('POST');
+    expect(init.body).toBeInstanceOf(FormData);
+    expect((init.headers as Record<string, string>)['Content-Type']).toBeUndefined();
+    const form = init.body as FormData;
+    expect(form.get('memory_id')).toBe('m1');
+    expect(form.get('chronicle_id')).toBe('c1');
+    expect(form.get('kind')).toBe('voice');
+  });
+
   it('claims an invite with a token and display alias', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
