@@ -125,6 +125,7 @@ class MemoryDocument:
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime | None = None
     change_feed_processed: bool = False
+    change_feed_attempts: int = 0
     guardian_status: str | None = None
     guardian_flag_id: str | None = None
     tags: list[str] = field(default_factory=list)
@@ -166,6 +167,7 @@ class MemoryDocument:
             "createdAt": iso(self.created_at),
             "updatedAt": iso(self.updated_at) if self.updated_at is not None else None,
             "changeFeedProcessed": self.change_feed_processed,
+            "changeFeedAttempts": self.change_feed_attempts,
             "guardianStatus": self.guardian_status,
             "guardianFlagId": self.guardian_flag_id,
             "tags": copy.deepcopy(self.tags),
@@ -207,6 +209,7 @@ class MemoryDocument:
             created_at=_date_time(document.get("createdAt")),
             updated_at=_optional_date_time(document.get("updatedAt")),
             change_feed_processed=_boolean(document.get("changeFeedProcessed")),
+            change_feed_attempts=_integer(document.get("changeFeedAttempts")),
             guardian_status=_optional_string(document.get("guardianStatus")),
             guardian_flag_id=_optional_string(document.get("guardianFlagId")),
             tags=_string_list(document.get("tags")),
@@ -247,6 +250,7 @@ def clone_memory(memory: MemoryDocument) -> MemoryDocument:
         created_at=memory.created_at,
         updated_at=memory.updated_at,
         change_feed_processed=memory.change_feed_processed,
+        change_feed_attempts=memory.change_feed_attempts,
         guardian_status=memory.guardian_status,
         guardian_flag_id=memory.guardian_flag_id,
         tags=copy.deepcopy(memory.tags),
