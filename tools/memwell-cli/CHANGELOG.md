@@ -1,3 +1,33 @@
+## 0.1.23 (2026-12-28)
+
+### 🚀 Features
+
+- **provision:** grant deploying principal Cosmos data-plane RBAC in non-prod ([#507](https://github.com/peterjokumsen/memorywell/pull/507), [#511](https://github.com/peterjokumsen/memorywell/pull/511))
+- **deploy:** package Python artifacts and switch Flex runtimes ([#501](https://github.com/peterjokumsen/memorywell/pull/501))
+- **ci-dashboard:** publish reports without screenshots ([#458](https://github.com/peterjokumsen/memorywell/pull/458))
+- **ci-dashboard:** migrate report app and add dashboard loader ([#455](https://github.com/peterjokumsen/memorywell/pull/455))
+- **infra:** add staging lifecycle guards and docs ([#449](https://github.com/peterjokumsen/memorywell/pull/449))
+- **cli:** add staging publish parity and scoped identity ([#448](https://github.com/peterjokumsen/memorywell/pull/448))
+- **infra:** add deployment profiles and networkless dev ([#447](https://github.com/peterjokumsen/memorywell/pull/447))
+- **screenshot-report:** theme landing page and split UI ([#416](https://github.com/peterjokumsen/memorywell/pull/416), [#412](https://github.com/peterjokumsen/memorywell/issues/412))
+- **cli:** add guarded owner bootstrap and recovery commands ([#389](https://github.com/peterjokumsen/memorywell/pull/389))
+- **ci:** gate CI on preflight and update E2E workflows ([#398](https://github.com/peterjokumsen/memorywell/pull/398))
+- **cli:** improve provisioning UX and teardown reliability ([#369](https://github.com/peterjokumsen/memorywell/pull/369))
+- **ci:** optimize CI scope, inputs and cache reuse ([#379](https://github.com/peterjokumsen/memorywell/pull/379), [#381](https://github.com/peterjokumsen/memorywell/pull/381))
+- **nx:** infer Bicep validation targets and executors ([#347](https://github.com/peterjokumsen/memorywell/pull/347), [#375](https://github.com/peterjokumsen/memorywell/pull/375))
+
+### 🩹 Fixes
+
+- **deploy:** increase foundation output retry budget ([#515](https://github.com/peterjokumsen/memorywell/pull/515), [#516](https://github.com/peterjokumsen/memorywell/pull/516))
+- **validate:** bounded retry for App Insights connection string ([#492](https://github.com/peterjokumsen/memorywell/pull/492), [#514](https://github.com/peterjokumsen/memorywell/pull/514))
+- **provision:** pass resource-group tags as separate args ([#507](https://github.com/peterjokumsen/memorywell/pull/507), [#509](https://github.com/peterjokumsen/memorywell/pull/509))
+- **infra:** grant dev operator Cosmos data access ([#460](https://github.com/peterjokumsen/memorywell/pull/460))
+- **ci:** streamline summaries and test annotations ([#349](https://github.com/peterjokumsen/memorywell/pull/349), [#373](https://github.com/peterjokumsen/memorywell/pull/373))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.22 (2026-12-23)
 
 ### 🚀 Features

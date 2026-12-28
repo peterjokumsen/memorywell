@@ -1,3 +1,18 @@
+## 0.1.9 (2026-12-28)
+
+### 🚀 Features
+
+- **invite-claim:** make family invitations welcoming and actionable ([#463](https://github.com/peterjokumsen/memorywell/pull/463))
+- **web:** consume server session and auth onboarding states ([#390](https://github.com/peterjokumsen/memorywell/pull/390))
+
+### 🧱 Updated Dependencies
+
+- Updated ts-lib-domain to 0.1.8
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.8 (2026-12-23)
 
 ### 🧱 Updated Dependencies

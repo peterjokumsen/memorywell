@@ -1,3 +1,13 @@
+## 0.1.5 (2026-12-28)
+
+### 🚀 Features
+
+- **web:** consume server session and auth onboarding states ([#390](https://github.com/peterjokumsen/memorywell/pull/390))
+
+### ❤️ Thank You
+
+- Peter Jokumsen
+
 ## 0.1.4 (2026-12-23)
 
 This was a version bump only for @memorywell/ts-lib-api-types to align it with other projects, there were no code changes.
