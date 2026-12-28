@@ -28,22 +28,26 @@ describe('CaptureComponent', () => {
       role?: 'Owner' | 'Full Contributor';
       withChronicle?: boolean;
       contributor?: Contributor;
+      contributorsPromise?: Promise<Contributor[]>;
     } = {},
   ) {
     auth = TestBed.inject(AuthService);
     session = TestBed.inject(SessionContextService);
-    vi.spyOn(defaultBffClient, 'listContributors').mockResolvedValue([
-      options.contributor ??
-        ({
-          id: 'c1',
-          householdId: 'h1',
-          name: 'Dev Parent',
-          canonicalRelation: 'Family',
-          displayAlias: { c1: 'Nana' },
-          role: options.role ?? 'Full Contributor',
-          cadence: 'monthly',
-        } as Contributor),
-    ]);
+    vi.spyOn(defaultBffClient, 'listContributors').mockReturnValue(
+      options.contributorsPromise ??
+        Promise.resolve([
+          options.contributor ??
+            ({
+              id: 'c1',
+              householdId: 'h1',
+              name: 'Dev Parent',
+              canonicalRelation: 'Family',
+              displayAlias: { c1: 'Nana' },
+              role: options.role ?? 'Full Contributor',
+              cadence: 'monthly',
+            } as Contributor),
+        ]),
+    );
     await auth.loadSession(
       sessionFetch(
         createSessionResponse({
@@ -94,6 +98,30 @@ describe('CaptureComponent', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
+  });
+
+  it('does not overwrite an alias edit made while preferences are loading', async () => {
+    let resolveContributors: (value: Contributor[]) => void = () => undefined;
+    const pending = new Promise<Contributor[]>((resolve) => {
+      resolveContributors = resolve;
+    });
+    await setup({ contributorsPromise: pending });
+    comp.updateAlias('Nana');
+    resolveContributors([
+      {
+        id: 'c1',
+        householdId: 'h1',
+        name: 'Dev Parent',
+        canonicalRelation: 'Family',
+        displayAlias: { c1: 'Grandma June' },
+        role: 'Full Contributor',
+        cadence: 'none',
+      } as Contributor,
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(comp.alias).toBe('Nana');
+    expect(comp.cadence).toBe('monthly');
   });
 
   it('loads canonical per-chronicle cadence and saves preferences explicitly', async () => {

@@ -460,6 +460,7 @@ export class CaptureComponent implements OnInit {
   private loadedPreferenceKey: string | null = null;
   private loadedContributor: Contributor | null = null;
   private draftRestored = false;
+  private preferencesEdited = false;
 
   alias = this.auth.principal()?.userDetails ?? 'Family Member';
   text = '';
@@ -554,6 +555,7 @@ export class CaptureComponent implements OnInit {
   }
 
   updateAlias(value: string): void {
+    this.preferencesEdited = true;
     this.alias = value;
     if (isValidAlias(value)) this.aliasError.set(null);
     this.persistDraft();
@@ -570,6 +572,7 @@ export class CaptureComponent implements OnInit {
   }
 
   updateCadence(value: Cadence): void {
+    this.preferencesEdited = true;
     this.cadence = value;
     this.persistDraft();
   }
@@ -755,6 +758,7 @@ export class CaptureComponent implements OnInit {
     this.lastDraftKey = key;
     this.lastDraftScope = scope;
     this.draftRestored = false;
+    this.preferencesEdited = false;
     if (!scope) return;
     const draft = loadMemoryDraft(scope);
     if (draft) {
@@ -778,7 +782,7 @@ export class CaptureComponent implements OnInit {
       const contributor = contributors.find((item) => item.id === contributorId);
       if (!contributor) return;
       this.loadedContributor = contributor;
-      if (!this.draftRestored) {
+      if (!this.draftRestored && !this.preferencesEdited) {
         this.alias =
           resolveDisplayAlias(contributor.displayAlias, chronicleId) ||
           contributor.name ||
