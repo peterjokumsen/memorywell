@@ -9,6 +9,7 @@ from azure.cosmos.exceptions import (
 )
 
 from memorywell_core.agents import EmbeddingDimensions
+from memorywell_core.errors import InvalidOperationError
 from memorywell_core.events import DomainEvent, EventGridEventPublisher
 from memorywell_core.persistence import (
     CosmosConfiguration,
@@ -242,6 +243,43 @@ async def test_cosmos_memory_store_update_fields_retries_conflict_and_preserves_
     assert updated.photo_url == "/api/media/m1?kind=photo&variant=display"
     assert updated.tags == ["concurrent"]
     assert updated.is_private is True
+
+
+async def test_cosmos_document_store_mutate_document_async_retries_and_validates(
+    monkeypatch,
+) -> None:
+    store, client = _configured_store(monkeypatch, CosmosDocumentStore)
+    await store.upsert_async(
+        "contributors",
+        {"id": "d1", "householdId": "h1", "keep": "yes", "value": 1},
+    )
+    container = client.containers["contributors"]
+
+    def concurrent_update(fake_container, item):
+        fake_container.docs[item]["keep"] = "concurrent"
+        fake_container.docs[item]["_etag"] = "etag-concurrent"
+
+    container.before_replace_conflict = concurrent_update
+    container.replace_conflicts = 1
+
+    def increment(document):
+        document["value"] += 1
+        return document
+
+    updated = await store.mutate_document_async("contributors", "d1", "h1", increment)
+    assert updated is not None
+    assert updated["value"] == 2
+    assert updated["keep"] == "concurrent"
+    assert await store.mutate_document_async("contributors", "missing", "h1", increment) is None
+    assert await store.mutate_document_async("contributors", "d1", "h1", lambda _doc: None) is None
+
+    container.docs["no-etag"] = {"id": "no-etag", "householdId": "h1"}
+    with pytest.raises(InvalidOperationError):
+        await store.mutate_document_async("contributors", "no-etag", "h1", increment)
+
+    container.fail_replace = True
+    with pytest.raises(InvalidOperationError):
+        await store.mutate_document_async("contributors", "d1", "h1", increment)
 
 
 def test_cosmos_configuration_variants_and_loopback_gateway(monkeypatch) -> None:
