@@ -303,11 +303,6 @@ class CosmosVectorQuery:
         return parameters
 
 
-def _partition_value(document: Mapping[str, Any], field: str) -> str:
-    value = document.get(field)
-    return value if isinstance(value, str) else ""
-
-
 def _clone_without_etag(document: dict[str, Any]) -> dict[str, Any]:
     payload = copy.deepcopy(document)
     payload.pop("_etag", None)
