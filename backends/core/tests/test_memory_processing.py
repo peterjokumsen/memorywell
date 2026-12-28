@@ -203,6 +203,36 @@ async def test_publish_failure_after_persistence_is_retry_safe() -> None:
     assert len(events.events) == 1
 
 
+async def test_processing_preserves_explicit_historical_date_over_ai_suggestion() -> None:
+    harness = create_harness()
+    saved = await harness["processor"].process_async(
+        MemoryWriteRequest(
+            "c1",
+            "u1",
+            "Nana",
+            "A memory from long ago",
+            date="1995-04-18",
+        )
+    )
+    assert saved.date == "1995-04-18"
+
+
+async def test_processing_preserves_ai_extracted_historical_date_when_request_omits_it() -> None:
+    def respond(system: str, user: str) -> str:
+        if "score a family memory" in system.lower():
+            return FakeChat.default_chat(system, user)
+        return (
+            '{"topic":"family","milestone":null,"date":"1988-07-04",'
+            '"aliasChangeRequested":false,"requestedAlias":null}'
+        )
+
+    harness = create_harness(respond)
+    saved = await harness["processor"].process_async(
+        MemoryWriteRequest("c1", "u1", "Nana", "We watched the town fireworks")
+    )
+    assert saved.date == "1988-07-04"
+
+
 async def test_processing_service_uses_extracted_alias_request_when_present() -> None:
     def respond(system: str, user: str) -> str:
         if "score a family memory" in system.lower():
