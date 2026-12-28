@@ -315,6 +315,9 @@ completions:
   functions with nested publishes, including deployment progression lines for
   each mocked deployment.
 - `publish all --dry-run` walks functions, BFF, and web phases.
+- `teardown --dry-run` performs a real read-only Azure inventory and
+  classification check (not mocked commands); it reports the classified
+  resources that would be deleted and never mutates Azure.
 - `DRY_RUN_DELAY` controls only the simulated delay per mocked command.
 
 ## CI and non-TTY output
