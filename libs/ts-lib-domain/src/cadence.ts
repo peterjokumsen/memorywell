@@ -1,6 +1,6 @@
 import type { Cadence, Contributor, ContributorCadenceMap } from './models';
 
-const CADENCE_VALUES: readonly Cadence[] = ['none', 'special-occasions', 'monthly', 'weekly'];
+const CADENCE_VALUES = new Set<Cadence>(['none', 'special-occasions', 'monthly', 'weekly']);
 const WILDCARD_CADENCE_KEY = '*';
 
 export interface CadenceOption {
@@ -38,7 +38,7 @@ export function formatCadenceLabel(cadence: Cadence | undefined): string {
 }
 
 export function normalizeCadence(value: unknown): Cadence | null {
-  return typeof value === 'string' && CADENCE_VALUES.includes(value as Cadence)
+  return typeof value === 'string' && CADENCE_VALUES.has(value as Cadence)
     ? (value as Cadence)
     : null;
 }
