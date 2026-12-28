@@ -192,3 +192,78 @@ async def test_cadence_prompt_quota_defers_question_but_persists_prompt() -> Non
     assert prompt is not None
     assert prompt["question"] is None
     assert len(await documents.list_async("prompts")) == 1
+
+
+class CountingChat:
+    def __init__(self):
+        self.calls = 0
+
+    async def complete_async(self, messages: list[ChatMessage], json: bool) -> str:
+        self.calls += 1
+        return "What detail do you remember most?"
+
+
+async def test_followup_is_allowed_when_cadence_is_none_and_is_idempotent() -> None:
+    now = datetime(2026, 12, 21, 9, tzinfo=UTC)
+    chat = CountingChat()
+    service, documents = await _create(
+        {
+            "id": "contrib-1",
+            "householdId": "h1",
+            "displayAlias": {"c1": "Nana"},
+            "promptCadence": {"c1": "none"},
+        },
+        chat=chat,
+    )
+    prompt = await service.schedule_followup_async(
+        "c1",
+        "contrib-1",
+        "We went to the lake.",
+        household_id="h1",
+        memory_id="m1",
+        now=now,
+    )
+    assert prompt["kind"] == "followup"
+    assert prompt["question"] == "What detail do you remember most?"
+    assert prompt["status"] == "pending"
+    repeated = await service.schedule_followup_async(
+        "c1",
+        "contrib-1",
+        "We went to the lake.",
+        household_id="h1",
+        memory_id="m1",
+        now=now,
+    )
+    assert repeated["id"] == prompt["id"]
+    assert chat.calls == 1
+
+
+async def test_prompt_delivery_and_response_transitions_and_dedup() -> None:
+    now = datetime(2026, 12, 21, 8, tzinfo=UTC)
+    chat = CountingChat()
+    service, documents = await _create(
+        {
+            "id": "contrib-1",
+            "householdId": "h1",
+            "displayAlias": {"c1": "Nana"},
+            "promptCadence": {"c1": "weekly"},
+        },
+        chat=chat,
+    )
+    first = await service.handle_async({"chronicle_id": "c1", "contributor_id": "contrib-1"}, now)
+    assert first is not None
+    duplicate = await service.handle_async(
+        {"chronicle_id": "c1", "contributor_id": "contrib-1"}, now
+    )
+    assert duplicate is not None and duplicate["id"] == first["id"]
+    assert chat.calls == 1
+    assert await service.latest_pending_async("c1", "contrib-1") == first
+    delivered = await service.deliver_pending_async("c1", "contrib-1", now=now)
+    assert delivered is not None and delivered["status"] == "delivered"
+    assert await service.latest_pending_async("c1", "contrib-1") is None
+    responded = await service.mark_responded_async("c1", "contrib-1", "memory-1", now=now)
+    assert responded is not None
+    assert responded["status"] == "responded"
+    assert responded["responseMemoryId"] == "memory-1"
+    stored = await documents.get_async("prompts", first["id"], "c1")
+    assert stored is not None and stored["status"] == "responded"

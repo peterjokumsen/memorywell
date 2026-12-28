@@ -28,7 +28,7 @@ test.describe('prompter chat', () => {
     );
     expect(chatRequest?.body).toMatchObject({
       chronicleId: 'chronicle-1',
-      contributorId: 'e2e-owner-1',
+      contributorId: 'contributor-1',
       message: 'We went to the zoo.',
     });
   });
@@ -70,7 +70,7 @@ test.describe('prompter chat', () => {
     expect(saves).toHaveLength(1);
     expect(saves[0].body).toMatchObject({
       chronicleId: 'chronicle-1',
-      contributorId: 'e2e-owner-1',
+      contributorId: 'contributor-1',
       alias: 'Grandma June',
       text: 'We built a leaf fort.',
     });

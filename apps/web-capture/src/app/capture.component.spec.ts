@@ -166,7 +166,7 @@ describe('CaptureComponent', () => {
 
     expect(create).toHaveBeenCalledWith({
       chronicleId: 'c1',
-      contributorId: 'capture-user-1',
+      contributorId: 'c1',
       alias: 'Nana',
       text: 'We flew kites at the beach.',
       tags: ['beach', 'family'],

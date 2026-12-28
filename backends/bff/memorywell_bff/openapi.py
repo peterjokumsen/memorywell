@@ -279,6 +279,7 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
     }
+    _add_prompt_chat_operations(paths)
     paths["/api/uploads"] = {
         "post": {
             "requestBody": {
@@ -343,6 +344,56 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
         "options": {"responses": _responses(("204", _NO_CONTENT))},
     }
     _add_legacy_memory_operations(paths)
+
+
+def _add_prompt_chat_operations(paths: dict[str, Any]) -> None:
+    paths["/api/prompts/chat"] = {
+        "post": {
+            "requestBody": {
+                "required": True,
+                "content": {
+                    APPLICATION_JSON: {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "chronicleId": {"type": "string"},
+                                "contributorId": {"type": "string"},
+                                "message": {"type": "string"},
+                                "persona": {"type": "string"},
+                            },
+                            "required": ["chronicleId", "contributorId", "message"],
+                        }
+                    }
+                },
+            },
+            "responses": _responses(
+                ("200", "OK"),
+                ("400", _BAD_REQUEST),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("422", _UNPROCESSABLE_ENTITY),
+                ("429", _TOO_MANY_REQUESTS),
+                ("503", _SERVICE_UNAVAILABLE),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+    paths["/api/prompts/pending"] = {
+        "get": {
+            "parameters": [
+                _query_parameter("chronicleId"),
+                _query_parameter("contributorId"),
+            ],
+            "responses": _responses(
+                ("200", "OK"),
+                ("400", _BAD_REQUEST),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("503", _SERVICE_UNAVAILABLE),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
 
 
 def _add_legacy_memory_operations(paths: dict[str, Any]) -> None:

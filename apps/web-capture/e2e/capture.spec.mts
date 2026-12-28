@@ -31,7 +31,7 @@ test.describe('capture', () => {
     );
     expect(createRequest?.body).toMatchObject({
       chronicleId: 'chronicle-1',
-      contributorId: 'e2e-owner-1',
+      contributorId: 'contributor-1',
       alias: 'Nana',
       text: 'We flew kites at the beach.',
     });

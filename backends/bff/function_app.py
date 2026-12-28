@@ -105,6 +105,16 @@ async def prompts_generate(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, handlers.prompts_generate)
 
 
+@app.route(route="prompts/chat", methods=["POST", "OPTIONS"])
+async def prompts_chat(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.prompts_chat)
+
+
+@app.route(route="prompts/pending", methods=["GET", "OPTIONS"])
+async def prompts_pending(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.prompts_pending)
+
+
 @app.route(
     route="prompts/{id}",
     methods=["GET", "PUT", "PATCH", "DELETE", "OPTIONS"],

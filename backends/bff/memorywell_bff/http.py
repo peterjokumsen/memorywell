@@ -21,6 +21,7 @@ from .legacy import BffLegacyMemoryService
 from .models import BffResult
 from .openapi import OpenApiContract
 from .prompt import BffPromptService
+from .prompt_chat import BffPromptChatService
 from .review import BffReviewService
 from .session import BffSessionService
 from .upload import BffUploadService
@@ -132,6 +133,7 @@ class BffHandlers:
         self.invite_claims: InviteClaimService = deps["invite_claims"]
         self.session: BffSessionService = deps["session"]
         self.prompts: BffPromptService = deps["prompts"]
+        self.prompt_chat: BffPromptChatService | None = deps.get("prompt_chat")
         self.uploads: BffUploadService = deps["uploads"]
         self.media = deps.get("media")
         self.legacy: BffLegacyMemoryService = deps["legacy"]
@@ -206,6 +208,25 @@ class BffHandlers:
             return self.response_for(request, BffResult(204))
         body = request.body.decode("utf-8", errors="replace")
         result = await self.prompts.generate_async(request.principal(), body)
+        return self.response_for(request, result)
+
+    async def prompts_chat(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        body = request.body.decode("utf-8", errors="replace")
+        if self.prompt_chat is None:
+            result = BffResult.text(503, "Prompter chat is not configured")
+        else:
+            result = await self.prompt_chat.chat_async(request.principal(), body)
+        return self.response_for(request, result)
+
+    async def prompts_pending(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        if self.prompt_chat is None:
+            result = BffResult.text(503, "Prompter chat is not configured")
+        else:
+            result = await self.prompt_chat.pending_async(request.principal(), request.query())
         return self.response_for(request, result)
 
     async def uploads_handler(self, request: BffHttpRequest) -> BffHttpResponse:

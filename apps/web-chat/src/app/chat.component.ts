@@ -31,7 +31,6 @@ interface MessageMeta {
 interface FailedSend {
   text: string;
   chronicleId: string;
-  contributorId: string;
 }
 
 const PROACTIVE_WELCOME =
@@ -401,7 +400,35 @@ export class ChatComponent implements OnInit {
   );
 
   ngOnInit(): void {
-    void this.loadContributorPreferences();
+    void this.initializeChat();
+  }
+
+  private async initializeChat(): Promise<void> {
+    await this.loadContributorPreferences();
+    await this.loadPendingPrompt();
+  }
+
+  async loadPendingPrompt(): Promise<void> {
+    const chronicleId = this.chronicleId();
+    const contributorId = this.auth.activeMembership()?.contributorId;
+    if (!chronicleId || !contributorId) return;
+    try {
+      const prompt = await defaultBffClient.getPendingPrompt(chronicleId, contributorId);
+      if (!prompt?.question) return;
+      if (this.cadence() === 'none' && prompt.kind !== 'followup') return;
+      if (this.messages().some((message) => message.id === prompt.id)) return;
+      this.messages.set([
+        {
+          id: prompt.id,
+          sender: 'prompter',
+          text: prompt.question,
+          timestamp: prompt.createdAt ?? new Date().toISOString(),
+        },
+      ]);
+      this.scrollToLatest();
+    } catch {
+      /* Prompt delivery is optional when the endpoint is unavailable. */
+    }
   }
 
   async loadContributorPreferences(): Promise<void> {
@@ -445,7 +472,11 @@ export class ChatComponent implements OnInit {
     if (this.sending()) return;
     const text = this.draft.trim();
     if (!text) return;
-    if (!this.auth.principal()?.userId) {
+    if (!this.chronicleId()) {
+      this.error.set('Choose a chronicle before chatting with Prompter.');
+      return;
+    }
+    if (!this.auth.principal()?.userId || !this.auth.activeMembership()?.contributorId) {
       this.error.set('Please sign in to chat with Prompter.');
       return;
     }
@@ -466,9 +497,13 @@ export class ChatComponent implements OnInit {
     const meta = this.messageMeta()[message.id];
     if (!meta || meta.saveState === 'saving' || meta.saveState === 'saved') return;
     const chronicleId = this.chronicleId();
-    const contributorId = this.auth.principal()?.userId;
-    if (!chronicleId || !contributorId) {
+    const contributorId = this.auth.activeMembership()?.contributorId;
+    if (!chronicleId) {
       this.error.set('Choose a chronicle before saving this memory.');
+      return;
+    }
+    if (!contributorId) {
+      this.error.set('Please sign in before saving this memory.');
       return;
     }
     this.updateMeta(message.id, { ...meta, saveState: 'saving' });
@@ -509,9 +544,12 @@ export class ChatComponent implements OnInit {
   }
 
   private async requestReply(text: string, failed?: FailedSend): Promise<void> {
-    const contributorId = this.auth.principal()?.userId;
-    if (!contributorId) return;
-    const chronicleId = failed?.chronicleId ?? this.session.activeChronicleId() ?? 'default';
+    const contributorId = this.auth.activeMembership()?.contributorId;
+    const chronicleId = failed?.chronicleId ?? this.chronicleId();
+    if (!contributorId || !chronicleId) {
+      this.error.set('Your session or chronicle is unavailable. Please refresh and try again.');
+      return;
+    }
     this.sending.set(true);
     this.error.set(null);
     try {
@@ -538,7 +576,7 @@ export class ChatComponent implements OnInit {
       this.scrollToLatest();
     } catch (err) {
       this.error.set(toUserFacingMessage(err, 'We could not reach Prompter. Please try again.'));
-      this.failedSend.set({ text, chronicleId, contributorId });
+      this.failedSend.set({ text, chronicleId });
       if (!this.draft.trim()) this.draft = text;
     } finally {
       this.sending.set(false);

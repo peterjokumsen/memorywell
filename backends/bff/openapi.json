@@ -658,6 +658,53 @@
       },
       "options": { "responses": { "204": { "description": "No Content" } } }
     },
+    "/api/prompts/chat": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "chronicleId": { "type": "string" },
+                  "contributorId": { "type": "string" },
+                  "message": { "type": "string" },
+                  "persona": { "type": "string" }
+                },
+                "required": ["chronicleId", "contributorId", "message"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "OK" },
+          "400": { "description": "Bad Request" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden" },
+          "422": { "description": "Unprocessable Entity" },
+          "429": { "description": "Too Many Requests" },
+          "503": { "description": "Service Unavailable" }
+        }
+      },
+      "options": { "responses": { "204": { "description": "No Content" } } }
+    },
+    "/api/prompts/pending": {
+      "get": {
+        "parameters": [
+          { "name": "chronicleId", "in": "query", "schema": { "type": "string" } },
+          { "name": "contributorId", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "OK" },
+          "400": { "description": "Bad Request" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden" },
+          "503": { "description": "Service Unavailable" }
+        }
+      },
+      "options": { "responses": { "204": { "description": "No Content" } } }
+    },
     "/api/uploads": {
       "post": {
         "requestBody": {

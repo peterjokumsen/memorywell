@@ -139,10 +139,12 @@ class MemoryWriterHandler:
         repository: Any,
         embedding_client: Any,
         logger: logging.Logger | None = None,
+        cadence_prompts: Any | None = None,
     ) -> None:
         self._repository = repository
         self._embedding_client = embedding_client
         self._logger = logger
+        self._cadence_prompts = cadence_prompts
 
     async def handle_async(self, body: str) -> None:
         payload = parse_object(body, "Memory writer")
@@ -151,6 +153,10 @@ class MemoryWriterHandler:
         )
         if memory is None:
             return
+        await self._ensure_embedding(memory)
+        await self._schedule_followup(memory)
+
+    async def _ensure_embedding(self, memory: MemoryDocument) -> None:
         if memory.embedding is not None and len(memory.embedding) == 1536:
             return
         with AiCallContext.begin(memory.household_id, "embedding"):
@@ -159,6 +165,21 @@ class MemoryWriterHandler:
             )
         memory.updated_at = utc_now()
         await self._repository.save_async(memory)
+
+    async def _schedule_followup(self, memory: MemoryDocument) -> None:
+        if self._cadence_prompts is None:
+            return
+        if not memory.chronicle_id.strip() or not memory.contributor_id.strip():
+            return
+        await self._cadence_prompts.schedule_followup_async(
+            memory.chronicle_id,
+            memory.contributor_id,
+            memory.content,
+            household_id=memory.household_id,
+            memory_id=memory.id,
+            parent_prompt_id=memory.prompt_id,
+            alias=memory.alias_at_write_time or None,
+        )
 
 
 class OwnerReviewMessageHandler:

@@ -143,6 +143,8 @@ def create_core_services(
     transcription = TranscriptionProcessingService(
         documents, media_store, transcription_client, transcription_cache
     )
+    cadence_events = CadenceEventService(documents, event_publisher)
+    cadence_prompts = CadencePromptService(documents, retriever, chat_client)
     return CoreServices(
         settings=config,
         quota_options=options,
@@ -167,12 +169,14 @@ def create_core_services(
         change_feed=change_feed,
         guardian_handler=GuardianMessageHandler(repository, guardian),
         digest_handler=MemoryDigestHandler(repository, digest),
-        writer_handler=MemoryWriterHandler(repository, embedding_client),
+        writer_handler=MemoryWriterHandler(
+            repository, embedding_client, cadence_prompts=cadence_prompts
+        ),
         owner_review_handler=OwnerReviewMessageHandler(documents),
         alias_requested_handler=AliasRequestedMessageHandler(repository, guardian),
         alias_updated_handler=AliasUpdatedMessageHandler(documents),
-        cadence_events=CadenceEventService(documents, event_publisher),
-        cadence_prompts=CadencePromptService(documents, retriever, chat_client),
+        cadence_events=cadence_events,
+        cadence_prompts=cadence_prompts,
         invite_rate_limiter=InviteClaimRateLimiter(),
         invite_claims=InviteClaimService(documents, event_publisher, InviteClaimRateLimiter()),
     )

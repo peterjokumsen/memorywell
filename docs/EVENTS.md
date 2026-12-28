@@ -33,16 +33,16 @@ is 30 attempts / 24h TTL; undeliverable events go to the `eventgrid-dlq` blob
 container. `invite.claimed` is published but intentionally has **no consumer**
 until a product flow requires one.
 
-| Event type        | Domain topic      | Queue             | Poison queue             | Function                | Behavior                                                                   |
-| ----------------- | ----------------- | ----------------- | ------------------------ | ----------------------- | -------------------------------------------------------------------------- |
-| `checkin.due`     | `checkin-due`     | `cadence`         | `cadence-poison`         | `queue_cadence`         | Evaluates cadence and persists an idempotent prompt record.                |
-| `voice.received`  | `voice-received`  | `transcription`   | `transcription-poison`   | `queue_transcription`   | Preserves the transcription job contract (metadata-only stub until #109).  |
-| `memory.recorded` | `memory-recorded` | `memory-writer`   | `memory-writer-poison`   | `queue_memory_writer`   | Fills missing embeddings.                                                  |
-| `memory.recorded` | `memory-recorded` | `memory-digest`   | `memory-digest-poison`   | `queue_memory_digest`   | Generates an idempotent chronicle digest upsert.                           |
-| `memory.recorded` | `memory-recorded` | `guardian-review` | `guardian-review-poison` | `queue_guardian_review` | Guardian scoring/flags/alias processing; skips already-processed memories. |
-| `memory.flagged`  | `memory-flagged`  | `owner-review`    | `owner-review-poison`    | `queue_owner_review`    | Creates owner-review flag if absent without overwriting review state.      |
-| `alias.requested` | `alias-requested` | `alias-requested` | `alias-requested-poison` | `queue_alias_requested` | Applies alias requests; skips already-processed requests.                  |
-| `alias.updated`   | `alias-updated`   | `alias-updated`   | `alias-updated-poison`   | `queue_alias_updated`   | Applies display alias and deterministic history upsert.                    |
+| Event type        | Domain topic      | Queue             | Poison queue             | Function                | Behavior                                                                                      |
+| ----------------- | ----------------- | ----------------- | ------------------------ | ----------------------- | --------------------------------------------------------------------------------------------- |
+| `checkin.due`     | `checkin-due`     | `cadence`         | `cadence-poison`         | `queue_cadence`         | Evaluates cadence, deduplicates by prompt id and persists a prompt record (status `pending`). |
+| `voice.received`  | `voice-received`  | `transcription`   | `transcription-poison`   | `queue_transcription`   | Preserves the transcription job contract (metadata-only stub until #109).                     |
+| `memory.recorded` | `memory-recorded` | `memory-writer`   | `memory-writer-poison`   | `queue_memory_writer`   | Fills missing embeddings.                                                                     |
+| `memory.recorded` | `memory-recorded` | `memory-digest`   | `memory-digest-poison`   | `queue_memory_digest`   | Generates an idempotent chronicle digest upsert.                                              |
+| `memory.recorded` | `memory-recorded` | `guardian-review` | `guardian-review-poison` | `queue_guardian_review` | Guardian scoring/flags/alias processing; skips already-processed memories.                    |
+| `memory.flagged`  | `memory-flagged`  | `owner-review`    | `owner-review-poison`    | `queue_owner_review`    | Creates owner-review flag if absent without overwriting review state.                         |
+| `alias.requested` | `alias-requested` | `alias-requested` | `alias-requested-poison` | `queue_alias_requested` | Applies alias requests; skips already-processed requests.                                     |
+| `alias.updated`   | `alias-updated`   | `alias-updated`   | `alias-updated-poison`   | `queue_alias_updated`   | Applies display alias and deterministic history upsert.                                       |
 
 The three `memory.recorded` routes are **independent** subscriptions/queues, so
 fan-out is native Event Grid delivery and never competing consumers on a shared
@@ -85,6 +85,17 @@ Queue deliveries before handlers run:
   guard: cadence prompt IDs, Guardian scoring/status skip, embedding presence,
   review flag upserts (no overwrite of resolved state), digest upserts, alias
   request skip/history IDs and order-tolerant `alias.updated` processing.
+- Prompt records use deterministic daily check-in IDs and deterministic
+  per-memory follow-up IDs. Their lifecycle is `pending -> delivered ->
+responded` (with `deliveredAt`, `respondedAt`, `responseMemoryId`,
+  `parentPromptId` and `triggerMemoryId` metadata). Cadence due calculations use
+  the latest created/delivered/responded activity so a response resets the
+  interval; `none` and `special-occasions` suppress scheduled check-ins while
+  own-submission follow-ups are allowed regardless of cadence. The BFF pending
+  endpoint marks delivered prompts; `POST /api/prompts/chat` marks the active
+  prompt responded and saves the submission through the shared memory pipeline.
+  Quota/degraded model paths persist the prompt with `question=null` so
+  scheduling is not lost.
   Duplicate/replayed/concurrent/crash/out-of-order cases are covered in shared
   and Functions tests, including Cosmos change-feed overlap.
 - `host.json` bounds queue triggers: `batchSize: 1`, `maxDequeueCount: 5`,
@@ -142,9 +153,9 @@ HTTP invite claim is handled by the authenticated BFF route
 | ----------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `timer_cadence`         | Daily timer at 08:00 UTC        | Sweeps contributor cadences and publishes `checkin.due` events for due contributors.                                                                                                               |
 | `cosmos_changefeed`     | Cosmos `memories` change feed   | Generates missing embeddings and runs Guardian processing; already processed documents are skipped.                                                                                                |
-| `queue_cadence`         | `cadence` Storage Queue         | Adapts `checkin.due` and persists idempotent prompts.                                                                                                                                              |
+| `queue_cadence`         | `cadence` Storage Queue         | Adapts `checkin.due` and persists idempotent prompt records with deduplication.                                                                                                                    |
 | `queue_transcription`   | `transcription` Storage Queue   | Adapts `voice.received`, downloads the private audio blob, transcribes with persisted content-hash idempotency and writes a `transcripts` record; retries/poison follow the shared durable ledger. |
-| `queue_memory_writer`   | `memory-writer` Storage Queue   | Adapts `memory.recorded` and fills missing embeddings.                                                                                                                                             |
+| `queue_memory_writer`   | `memory-writer` Storage Queue   | Adapts `memory.recorded`, fills missing embeddings and schedules an idempotent own-submission follow-up prompt.                                                                                    |
 | `queue_memory_digest`   | `memory-digest` Storage Queue   | Adapts `memory.recorded` and writes idempotent digest.                                                                                                                                             |
 | `queue_guardian_review` | `guardian-review` Storage Queue | Adapts `memory.recorded` and runs Guardian scoring/flags/alias validation.                                                                                                                         |
 | `queue_owner_review`    | `owner-review` Storage Queue    | Adapts `memory.flagged` and persists review flag idempotently.                                                                                                                                     |

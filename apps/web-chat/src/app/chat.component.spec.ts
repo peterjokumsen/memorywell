@@ -59,6 +59,7 @@ describe('ChatComponent', () => {
     vi.spyOn(defaultBffClient, 'listContributors').mockResolvedValue([
       options.contributor ?? contributor,
     ]);
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue(null);
     fixture = TestBed.createComponent(ChatComponent);
     comp = fixture.componentInstance;
     fixture.detectChanges();
@@ -103,6 +104,49 @@ describe('ChatComponent', () => {
     expect(fixture.nativeElement.querySelector('.starters')).toBeNull();
   });
 
+  it('loads a delivered pending prompt and suppresses scheduled prompts for paused cadence', async () => {
+    await setup();
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
+      id: 'prompt-1',
+      question: 'What happened on the walk?',
+      kind: 'checkin',
+      status: 'delivered',
+      createdAt: '2026-12-21T08:00:00.000Z',
+    });
+    await comp.loadPendingPrompt();
+    expect(comp.messages()).toHaveLength(1);
+    expect(comp.messages()[0].text).toBe('What happened on the walk?');
+
+    await setup({ contributor: { ...contributor, cadence: 'none' } });
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
+      id: 'prompt-2',
+      question: 'Proactive check-in',
+      kind: 'checkin',
+      status: 'pending',
+    });
+    await comp.loadPendingPrompt();
+    expect(comp.messages()[0].text).not.toBe('Proactive check-in');
+
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
+      id: 'prompt-3',
+      question: 'Follow-up about your memory?',
+      kind: 'followup',
+      status: 'pending',
+    });
+    await comp.loadPendingPrompt();
+    expect(comp.messages()[0].text).toBe('Follow-up about your memory?');
+  });
+
+  it('refuses to send without active chronicle instead of using a fallback identifier', async () => {
+    await setup({ withContext: false });
+    const send = vi.spyOn(defaultBffClient, 'sendChatPrompt');
+    comp.draft = 'A memory without a chronicle';
+    await comp.send();
+    expect(send).not.toHaveBeenCalled();
+    expect(comp.error()).toContain('Choose a chronicle');
+    expect(comp.messages()).toHaveLength(1);
+  });
+
   it('sends a multiline message, shows the reply and explicit saved feedback', async () => {
     await setup();
     const send = vi.spyOn(defaultBffClient, 'sendChatPrompt').mockResolvedValue({
@@ -115,7 +159,7 @@ describe('ChatComponent', () => {
 
     expect(send).toHaveBeenCalledWith({
       chronicleId: 'c1',
-      contributorId: 'dev-1',
+      contributorId: 'contributor-1',
       message: 'We went to the zoo.\nThe elephants were a big hit.',
     });
     expect(comp.draft).toBe('');
@@ -199,7 +243,7 @@ describe('ChatComponent', () => {
     fixture.detectChanges();
     expect(create).toHaveBeenCalledWith({
       chronicleId: 'c1',
-      contributorId: 'dev-1',
+      contributorId: 'contributor-1',
       alias: 'Nana',
       text: 'We built a leaf fort.',
       tags: undefined,

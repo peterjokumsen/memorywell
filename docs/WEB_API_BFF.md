@@ -55,6 +55,21 @@ Additional consolidated BFF routes:
   scope and cancellation. Malformed JSON returns `400`. Memory creation fails
   closed (`503`) if the shared `IMemoryWriter` is not configured rather than
   writing directly to storage.
+- `POST /api/prompts/chat` — authenticated Prompter chat contract used by
+  `apps/web-chat`: accepts `{ chronicleId, contributorId, message, persona? }`,
+  resolves the verified session membership for the chronicle's household and
+  rejects unauthenticated/observer/cross-household/identity-mismatch callers.
+  The server derives the canonical contributor id and chronicle alias (with
+  optional contributor persona), saves the message through the shared memory
+  pipeline, marks the active prompt responded, persists an idempotent delivered
+  follow-up prompt and returns `{ reply, savedMemoryId }`. Missing session or
+  chronicle context is rejected rather than falling back to `default`/`anonymous`
+  identifiers. Quota or unconfigured model calls never bypass AI limits: the
+  memory is still persisted and a deterministic follow-up reply is returned.
+- `GET /api/prompts/pending?chronicleId=...&contributorId=...` — authenticated
+  prompt delivery endpoint for the active membership; returns
+  `{ "prompt": <prompt record or null> }` and marks the latest pending prompt
+  `delivered`.
 - `POST /api/uploads` — authenticated multipart media upload. Requests are
   bounded to 10 MiB (`413`), validated for allowed audio/photo content types,
   magic bytes/image decoding, safe filename, memory id and canonical contributor

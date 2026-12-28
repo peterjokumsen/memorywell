@@ -117,9 +117,12 @@ contributor keeps their current alias.
 Prompter is presented as a gentle storytelling companion for the active
 child's chronicle. The conversation uses distinct, sender-labelled bubbles
 with timestamps and helpful starters that fill the composer without sending
-automatically. When the contributor's loaded cadence preference is paused
-(`none`), proactive starters and the scheduled prompt greeting are suppressed,
-while follow-ups remain available.
+automatically. Delivered scheduled check-ins come from the persisted prompt
+endpoint instead of a static greeting. When the contributor's loaded cadence
+preference is paused (`none`), proactive starters and scheduled check-in
+prompts are suppressed, while own-submission follow-ups remain available.
+Sending requires an active chronicle and session membership contributor id; the
+composer never substitutes `default`/`anonymous` identifiers.
 
 The multiline composer supports Enter to send and Shift+Enter for a new line,
 stays reachable above the fixed mobile navigation, and preserves the user's

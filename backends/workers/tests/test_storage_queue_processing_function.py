@@ -364,3 +364,46 @@ async def test_duplicate_transcription_delivery_reuses_persisted_result() -> Non
     assert await function.run_async(other_event) == 1
     assert harness.transcription_client.calls == 1
     assert len(await harness.documents.list_async("transcripts")) == 1
+
+
+async def test_memory_writer_schedules_followup_and_skips_duplicate_replay() -> None:
+    harness = Harness()
+    contributor = {
+        "id": "contrib-followup",
+        "householdId": "h1",
+        "displayAlias": {"c1": "Nana"},
+        "promptCadence": {"c1": "none"},
+    }
+    await harness.documents.upsert_async("contributors", contributor)
+    item = MemoryDocument(
+        id="m-followup",
+        household_id="h1",
+        chronicle_id="c1",
+        contributor_id="contrib-followup",
+        alias_at_write_time="Nana",
+        author_alias="Nana",
+        text="We went to the lake.",
+        body="We went to the lake.",
+    )
+    await harness.repository.save_async(item)
+    chat = FakeChat()
+    cadence = CadencePromptService(
+        harness.documents,
+        RagMemoryRetriever(harness.repository, FakeEmbedding()),
+        chat,
+    )
+    writer = QueueMemoryWriterFunction(
+        MemoryWriterHandler(harness.repository, FakeEmbedding(), cadence_prompts=cadence),
+        harness.ledger,
+    )
+    message = event_json(
+        "evt-followup",
+        "memory.recorded",
+        {"memory_id": "m-followup", "chronicle_id": "c1"},
+    )
+    await writer.run_async(message)
+    await writer.run_async(message)
+    prompts = await harness.documents.list_async("prompts")
+    assert len(prompts) == 1
+    assert prompts[0]["kind"] == "followup"
+    assert prompts[0]["contributorId"] == "contrib-followup"

@@ -18,6 +18,7 @@ from memorywell_core.agents import (
 )
 from memorywell_core.config import Settings
 from memorywell_core.events import (
+    CadencePromptService,
     ConfigurableEventPublisher,
     EventGridEventPublisher,
     NullEventPublisher,
@@ -41,6 +42,7 @@ from .instance_owner import BffInstanceOwnerService
 from .legacy import BffLegacyMemoryService
 from .media import BffMediaService
 from .prompt import BffPromptService
+from .prompt_chat import BffPromptChatService
 from .review import BffReviewService
 from .session import BffSessionService
 from .upload import BffUploadService
@@ -54,6 +56,7 @@ class BffApplication:
     review: BffReviewService
     session: BffSessionService
     prompt: BffPromptService
+    prompt_chat: BffPromptChatService
     upload: BffUploadService
     media: BffMediaService
     legacy: BffLegacyMemoryService
@@ -122,6 +125,8 @@ def create_bff_application(
     prompt = BffPromptService(prompt_context, resolved_chat, authorization)
     resolved_media_store = media_store or create_media_blob_store(config)
     media_storage = MediaStorageService(resolved_media_store)
+    cadence_prompts = CadencePromptService(documents, retriever, resolved_chat)
+    prompt_chat = BffPromptChatService(authorization, store, cadence_prompts, writer)
     upload = BffUploadService(event_publisher, authorization, media_storage, store)
     media = BffMediaService(store, authorization, media_storage)
     legacy = BffLegacyMemoryService(crud)
@@ -150,6 +155,7 @@ def create_bff_application(
         invite_claims=invite_claims,
         session=session,
         prompts=prompt,
+        prompt_chat=prompt_chat,
         uploads=upload,
         media=media,
         legacy=legacy,
@@ -162,6 +168,7 @@ def create_bff_application(
         review=review,
         session=session,
         prompt=prompt,
+        prompt_chat=prompt_chat,
         upload=upload,
         media=media,
         legacy=legacy,

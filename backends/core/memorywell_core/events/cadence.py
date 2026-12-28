@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from ..agents.prompter import Prompter
@@ -37,6 +37,28 @@ def _read_alias(document: Mapping[str, Any] | None, chronicle_id: str, fallback:
     return _non_empty_alias(alias) or fallback
 
 
+def _activity_at(prompt: Mapping[str, Any]) -> datetime | None:
+    dates = [
+        parsed
+        for field in ("createdAt", "deliveredAt", "respondedAt")
+        if (parsed := _parse_date(prompt.get(field))) is not None
+    ]
+    return max(dates) if dates else None
+
+
+def _latest_prompt(
+    prompts: list[dict[str, Any]], chronicle_id: str, contributor_id: str
+) -> datetime | None:
+    dates = [
+        activity
+        for prompt in prompts
+        if read_string(prompt, "chronicleId") == chronicle_id
+        and read_string(prompt, "contributorId") == contributor_id
+        and (activity := _activity_at(prompt)) is not None
+    ]
+    return max(dates) if dates else None
+
+
 class CadenceEventService:
     def __init__(self, documents: Any, events: IEventPublisher) -> None:
         self._documents = documents
@@ -58,13 +80,13 @@ class CadenceEventService:
         for prompt in prompts:
             chronicle_id = read_string(prompt, "chronicleId")
             contributor_id = read_string(prompt, "contributorId")
-            created_at = _parse_date(prompt.get("createdAt"))
-            if chronicle_id is None or contributor_id is None or created_at is None:
+            activity = _activity_at(prompt)
+            if chronicle_id is None or contributor_id is None or activity is None:
                 continue
             key = f"{chronicle_id}|{contributor_id}"
             existing = result.get(key)
-            if existing is None or created_at > existing:
-                result[key] = created_at
+            if existing is None or activity > existing:
+                result[key] = activity
         return result
 
     async def _emit_for_contributor(
@@ -121,6 +143,10 @@ class CadenceEventService:
 
 
 class CadencePromptService:
+    STATUS_PENDING = "pending"
+    STATUS_DELIVERED = "delivered"
+    STATUS_RESPONDED = "responded"
+
     def __init__(
         self,
         documents: Any,
@@ -146,6 +172,10 @@ class CadencePromptService:
             or not contributor_id.strip()
         ):
             return None
+        prompt_id = f"prompt-{chronicle_id}-{contributor_id}-{compact_date(timestamp)}"
+        existing = await self._documents.get_async("prompts", prompt_id, chronicle_id)
+        if existing is not None:
+            return existing
         contributor = await self._find_contributor(contributor_id)
         cadence = (
             self._read_cadence(contributor, chronicle_id) or read_string(data, "cadence") or "none"
@@ -163,31 +193,244 @@ class CadencePromptService:
             or read_string(data, "household_id")
             or read_string(data, "householdId")
         )
-        context_household = household_id or chronicle_id
-        memories = await self._retrieve_memories(
-            chronicle_id, contributor_id, household_id, context_household
-        )
-        question = await self._generate_question(
+        question = await self._generate_for(
             chronicle_id,
             contributor_id,
             alias,
-            memories,
             household_id,
-            context_household,
+            now=timestamp,
+            mode="checkin",
         )
-        prompt = {
-            "id": f"prompt-{chronicle_id}-{contributor_id}-{compact_date(timestamp)}",
+        prompt = self._prompt_document(
+            prompt_id=prompt_id,
+            chronicle_id=chronicle_id,
+            contributor_id=contributor_id,
+            household_id=household_id,
+            alias=alias,
+            cadence=cadence,
+            question=question,
+            timestamp=timestamp,
+            kind="checkin",
+        )
+        await self._documents.upsert_async("prompts", prompt)
+        return prompt
+
+    async def schedule_followup_async(
+        self,
+        chronicle_id: str,
+        contributor_id: str,
+        new_memory: str,
+        *,
+        household_id: str | None = None,
+        memory_id: str | None = None,
+        parent_prompt_id: str | None = None,
+        alias: str | None = None,
+        persona: str = "warm-family",
+        status: str = STATUS_PENDING,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        timestamp = now or utc_now()
+        prompt_id = self._followup_prompt_id(
+            chronicle_id, contributor_id, memory_id, new_memory, timestamp
+        )
+        existing = await self._documents.get_async("prompts", prompt_id, chronicle_id)
+        if existing is not None:
+            if (
+                status == self.STATUS_DELIVERED
+                and read_string(existing, "status") == self.STATUS_PENDING
+            ):
+                updated = dict(existing)
+                updated["status"] = self.STATUS_DELIVERED
+                updated["deliveredAt"] = iso(timestamp)
+                updated["updatedAt"] = iso(timestamp)
+                await self._documents.upsert_async("prompts", updated)
+                return updated
+            return existing
+        contributor = await self._find_contributor(contributor_id)
+        resolved_alias = (
+            alias
+            or self._read_alias(contributor, chronicle_id)
+            or read_string(contributor, "name")
+            or "Contributor"
+        )
+        resolved_household = household_id or read_string(contributor, "householdId")
+        cadence = self._read_cadence(contributor, chronicle_id) or "none"
+        question = await self._generate_for(
+            chronicle_id,
+            contributor_id,
+            resolved_alias,
+            resolved_household,
+            now=timestamp,
+            mode="followup",
+            new_memory=new_memory,
+            persona=persona,
+            query=new_memory,
+        )
+        prompt = self._prompt_document(
+            prompt_id=prompt_id,
+            chronicle_id=chronicle_id,
+            contributor_id=contributor_id,
+            household_id=resolved_household,
+            alias=resolved_alias,
+            cadence=cadence,
+            question=question,
+            timestamp=timestamp,
+            kind="followup",
+            status=status,
+            parent_prompt_id=parent_prompt_id,
+            trigger_memory_id=memory_id,
+            persona=persona,
+        )
+        await self._documents.upsert_async("prompts", prompt)
+        return prompt
+
+    async def latest_pending_async(
+        self, chronicle_id: str, contributor_id: str
+    ) -> dict[str, Any] | None:
+        prompts = await self._documents.list_async(
+            "prompts",
+            {"chronicleId": chronicle_id, "contributorId": contributor_id},
+        )
+        pending = [
+            prompt
+            for prompt in prompts
+            if read_string(prompt, "status") == self.STATUS_PENDING
+            and read_string(prompt, "question")
+        ]
+        if not pending:
+            return None
+        return max(
+            pending, key=lambda prompt: _activity_at(prompt) or datetime.min.replace(tzinfo=UTC)
+        )
+
+    async def deliver_pending_async(
+        self,
+        chronicle_id: str,
+        contributor_id: str,
+        prompt_id: str | None = None,
+        now: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        timestamp = now or utc_now()
+        prompt = await self._find_prompt(chronicle_id, contributor_id, prompt_id)
+        if prompt is None:
+            return None
+        status = read_string(prompt, "status")
+        if status in {self.STATUS_DELIVERED, self.STATUS_RESPONDED}:
+            return prompt
+        updated = dict(prompt)
+        updated["status"] = self.STATUS_DELIVERED
+        updated["deliveredAt"] = iso(timestamp)
+        updated["updatedAt"] = iso(timestamp)
+        await self._documents.upsert_async("prompts", updated)
+        return updated
+
+    async def mark_responded_async(
+        self,
+        chronicle_id: str,
+        contributor_id: str,
+        memory_id: str,
+        prompt_id: str | None = None,
+        now: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        timestamp = now or utc_now()
+        prompt = await self._find_respondable_prompt(chronicle_id, contributor_id, prompt_id)
+        if prompt is None:
+            return None
+        updated = dict(prompt)
+        updated["status"] = self.STATUS_RESPONDED
+        updated["respondedAt"] = iso(timestamp)
+        updated["responseMemoryId"] = memory_id
+        updated.setdefault("deliveredAt", iso(timestamp))
+        updated["updatedAt"] = iso(timestamp)
+        await self._documents.upsert_async("prompts", updated)
+        return updated
+
+    @staticmethod
+    def _prompt_document(
+        *,
+        prompt_id: str,
+        chronicle_id: str,
+        contributor_id: str,
+        household_id: str | None,
+        alias: str,
+        cadence: str,
+        question: str | None,
+        timestamp: datetime,
+        kind: str,
+        status: str = "pending",
+        parent_prompt_id: str | None = None,
+        trigger_memory_id: str | None = None,
+        persona: str | None = None,
+    ) -> dict[str, Any]:
+        prompt: dict[str, Any] = {
+            "id": prompt_id,
             "householdId": household_id,
             "chronicleId": chronicle_id,
             "contributorId": contributor_id,
             "alias": alias,
             "cadence": cadence,
+            "kind": kind,
             "question": question,
-            "status": "pending",
+            "status": status,
             "createdAt": iso(timestamp),
+            "updatedAt": iso(timestamp),
         }
-        await self._documents.upsert_async("prompts", prompt)
+        if parent_prompt_id is not None:
+            prompt["parentPromptId"] = parent_prompt_id
+        if trigger_memory_id is not None:
+            prompt["triggerMemoryId"] = trigger_memory_id
+        if persona is not None:
+            prompt["persona"] = persona
         return prompt
+
+    @staticmethod
+    def _followup_prompt_id(
+        chronicle_id: str,
+        contributor_id: str,
+        memory_id: str | None,
+        new_memory: str,
+        timestamp: datetime,
+    ) -> str:
+        from ..persistence.uuid5 import Uuid5
+
+        key = (
+            memory_id
+            if memory_id and memory_id.strip()
+            else (f"{chronicle_id}|{contributor_id}|{new_memory}|{compact_date(timestamp)}")
+        )
+        suffix = str(Uuid5.create(f"followup|{key}"))
+        return f"followup-{chronicle_id}-{contributor_id}-{suffix}"
+
+    async def _find_prompt(
+        self, chronicle_id: str, contributor_id: str, prompt_id: str | None
+    ) -> dict[str, Any] | None:
+        if prompt_id and prompt_id.strip():
+            prompt = await self._documents.get_async("prompts", prompt_id, chronicle_id)
+            if prompt is not None and read_string(prompt, "contributorId") == contributor_id:
+                return prompt
+            return None
+        pending = await self.latest_pending_async(chronicle_id, contributor_id)
+        return pending
+
+    async def _find_respondable_prompt(
+        self, chronicle_id: str, contributor_id: str, prompt_id: str | None
+    ) -> dict[str, Any] | None:
+        if prompt_id and prompt_id.strip():
+            return await self._find_prompt(chronicle_id, contributor_id, prompt_id)
+        prompts = await self._documents.list_async(
+            "prompts",
+            {"chronicleId": chronicle_id, "contributorId": contributor_id},
+        )
+        candidates = [
+            prompt
+            for prompt in prompts
+            if read_string(prompt, "status") in {self.STATUS_PENDING, self.STATUS_DELIVERED}
+        ]
+        if not candidates:
+            return None
+        return max(
+            candidates, key=lambda prompt: _activity_at(prompt) or datetime.min.replace(tzinfo=UTC)
+        )
 
     async def _find_contributor(self, contributor_id: str) -> dict[str, Any] | None:
         contributor = await self._documents.get_async("contributors", contributor_id, None)
@@ -231,12 +474,41 @@ class CadencePromptService:
             "prompts",
             {"chronicleId": chronicle_id, "contributorId": contributor_id},
         )
-        dates = [
-            parsed
-            for prompt in prompts
-            if (parsed := _parse_date(prompt.get("createdAt"))) is not None
-        ]
-        return max(dates) if dates else None
+        return _latest_prompt(prompts, chronicle_id, contributor_id)
+
+    async def _generate_for(
+        self,
+        chronicle_id: str,
+        contributor_id: str,
+        alias: str,
+        household_id: str | None,
+        *,
+        now: datetime,
+        mode: str,
+        new_memory: str | None = None,
+        persona: str = "warm-family",
+        query: str | None = None,
+    ) -> str | None:
+        _ = now
+        context_household = household_id or chronicle_id
+        memories = await self._retrieve_memories(
+            chronicle_id,
+            contributor_id,
+            household_id,
+            context_household,
+            query=query,
+        )
+        return await self._generate_question(
+            chronicle_id,
+            contributor_id,
+            alias,
+            memories,
+            household_id,
+            context_household,
+            mode=mode,
+            new_memory=new_memory,
+            persona=persona,
+        )
 
     async def _retrieve_memories(
         self,
@@ -244,6 +516,8 @@ class CadencePromptService:
         contributor_id: str,
         household_id: str | None,
         context_household: str,
+        *,
+        query: str | None = None,
     ) -> list[str]:
         from ..agents.context import AiCallContext
 
@@ -253,15 +527,15 @@ class CadencePromptService:
                     await self._retriever.retrieve_async(
                         chronicle_id,
                         contributor_id,
-                        "Ask a warm check-in question about a family memory",
+                        query or "Ask a warm check-in question about a family memory",
                         5,
                         household_id,
                     )
                 )
-        except AiQuotaExceededError as error:
+        except (AiQuotaExceededError, InvalidOperationError) as error:
             if self._logger is not None:
                 self._logger.warning(
-                    "RAG retrieval quota deferred for %s/%s; continuing without memories: %s",
+                    "RAG retrieval unavailable for %s/%s; continuing without memories: %s",
                     chronicle_id,
                     contributor_id,
                     error,
@@ -276,6 +550,10 @@ class CadencePromptService:
         memories: list[str],
         household_id: str | None,
         context_household: str,
+        *,
+        mode: str = "checkin",
+        new_memory: str | None = None,
+        persona: str = "warm-family",
     ) -> str | None:
         from ..agents.context import AiCallContext
         from ..agents.prompter import PromptContext
@@ -287,22 +565,18 @@ class CadencePromptService:
                         chronicle_id,
                         contributor_id,
                         alias,
+                        persona=persona,
                         memories=tuple(memories),
+                        mode=mode,
+                        new_memory=new_memory,
                         household_id=household_id,
                     ),
                     self._chat_client,
                 )
-        except InvalidOperationError as error:
+        except (InvalidOperationError, AiQuotaExceededError) as error:
             if self._logger is not None:
                 self._logger.warning(
-                    "Prompt model is not configured; persisting prompt without question: %s",
-                    error,
-                )
-            return None
-        except AiQuotaExceededError as error:
-            if self._logger is not None:
-                self._logger.warning(
-                    "Prompt quota deferred for %s/%s; persisting prompt without question: %s",
+                    "Prompt model unavailable for %s/%s; persisting prompt without question: %s",
                     chronicle_id,
                     contributor_id,
                     error,

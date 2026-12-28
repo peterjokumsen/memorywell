@@ -381,6 +381,9 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
         },
       });
     }
+    if (method === 'GET' && path === '/api/prompts/pending') {
+      return route.fulfill({ json: { prompt: null } });
+    }
     if (method === 'POST' && path === '/api/prompts/chat') {
       return route.fulfill({
         json: { reply: 'Thank you for sharing that memory.', savedMemoryId: 'memory-saved-1' },
