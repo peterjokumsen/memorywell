@@ -29,6 +29,7 @@ addopts = "--strict-markers --strict-config --import-mode=importlib"
 [tool.coverage.run]
 branch = true
 source = ["backends/core/memorywell_core", "backends/bff/memorywell_bff", "backends/workers/memorywell_workers"]
+omit = ["*/tests/*"]
 
 [tool.coverage.report]
 show_missing = true

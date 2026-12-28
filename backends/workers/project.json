@@ -78,7 +78,7 @@
       "inputs": ["default", "pythonBackend", "^production"],
       "options": {
         "cwd": "{workspaceRoot}",
-        "command": "mkdir -p coverage/backends/workers && COVERAGE_RCFILE=backends/pyproject.toml COVERAGE_FILE=coverage/backends/workers/.coverage uv run --project backends --frozen --all-packages --group dev pytest -q backends/workers/tests --cov=backends/workers/memorywell_workers --cov-branch --cov-report=xml:coverage/backends/workers/coverage.xml --cov-report=term-missing && rm -f coverage/backends/workers/.coverage"
+        "command": "mkdir -p coverage/backends/workers && COVERAGE_RCFILE=backends/pyproject.toml COVERAGE_FILE=coverage/backends/workers/.coverage uv run --project backends --frozen --all-packages --group dev pytest -q backends/workers/tests --cov=backends/workers --cov-branch --cov-report=xml:coverage/backends/workers/coverage.xml --cov-report=term-missing && rm -f coverage/backends/workers/.coverage"
       }
     }
   },
