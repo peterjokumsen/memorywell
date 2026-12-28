@@ -13,7 +13,7 @@ from ..agents.clients import EmbeddingDimensions
 from ..agents.context import AiCallContext
 from ..agents.curator import CuratedMemory, Curator
 from ..agents.guardian import Guardian, GuardianScore
-from ..errors import AiQuotaExceededError
+from ..errors import AiQuotaExceededError, InvalidOperationError
 from ..events.domain import DomainEvent, IEventPublisher
 from ..json_util import read_number, read_string
 from ..time_util import iso, utc_now
@@ -81,14 +81,14 @@ class MemoryProcessingService:
         try:
             with AiCallContext.begin(request.household_id, "curator"):
                 return await Curator.extract_metadata_async(request.text, self._chat_client)
-        except AiQuotaExceededError:
+        except (AiQuotaExceededError, InvalidOperationError):
             return Curator.deterministic_fallback_extraction()
 
     async def _generate_embedding(self, request: MemoryWriteRequest) -> list[float] | None:
         try:
             with AiCallContext.begin(request.household_id, "embedding"):
                 return await Curator.generate_embedding_async(request.text, self._embedding_client)
-        except AiQuotaExceededError:
+        except (AiQuotaExceededError, InvalidOperationError):
             return None
 
     @staticmethod
@@ -159,7 +159,7 @@ class MemoryProcessingService:
         try:
             with AiCallContext.begin(saved.household_id, "guardian"):
                 return await self._guardian.process_async(saved)
-        except AiQuotaExceededError:
+        except (AiQuotaExceededError, InvalidOperationError):
             return await self._guardian.defer_for_quota_async(saved)
 
 
@@ -218,8 +218,11 @@ class GuardianProcessingService:
 
     async def process_async(self, memory: MemoryDocument) -> MemoryDocument:
         content = memory.content
-        with AiCallContext.begin(memory.household_id, "guardian"):
-            score = await Guardian.score_async(content, self._chat_client)
+        try:
+            with AiCallContext.begin(memory.household_id, "guardian"):
+                score = await Guardian.score_async(content, self._chat_client)
+        except (AiQuotaExceededError, InvalidOperationError):
+            return await self.defer_for_quota_async(memory)
         status = "clean"
         flag_id: str | None = None
         if score.flagged:
@@ -587,10 +590,10 @@ class MemoryChangeFeedProcessor:
                     )
             await self._guardian.process_async(memory)
             return 1
-        except AiQuotaExceededError as error:
+        except (AiQuotaExceededError, InvalidOperationError) as error:
             if self._logger is not None:
                 self._logger.warning(
-                    "AI quota exceeded while processing change feed memory %s; deferring: %s",
+                    "AI unavailable while processing change feed memory %s; deferring: %s",
                     memory.id,
                     error,
                 )

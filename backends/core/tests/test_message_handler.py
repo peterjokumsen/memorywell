@@ -86,6 +86,32 @@ async def test_memory_writer_generates_missing_embedding_once() -> None:
     assert len(mirror.get_documents()) == 1
 
 
+async def test_memory_writer_degrades_when_embedding_model_is_unavailable() -> None:
+    class UnavailableEmbedding:
+        async def generate_embedding_async(self, text: str) -> list[float]:
+            raise InvalidOperationError("Azure OpenAI embedding model not configured")
+
+    class RecordingCadence:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str, str]] = []
+
+        async def schedule_followup_async(self, chronicle_id, contributor_id, text, **kwargs):
+            self.calls.append((chronicle_id, contributor_id, text))
+            return {"id": "followup-1"}
+
+    repository = MemoryRepository(
+        InMemoryMemoryStore(), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    await repository.save_async(memory())
+    cadence = RecordingCadence()
+    handler = MemoryWriterHandler(repository, UnavailableEmbedding(), cadence_prompts=cadence)
+    await handler.handle_async('{"memory_id":"m1","chronicle_id":"c1"}')
+    saved = await repository.get_async("m1", "c1")
+    assert saved is not None
+    assert saved.embedding is None
+    assert cadence.calls == [("c1", "contrib-1", "Which alias?")]
+
+
 async def test_owner_review_handler_persists_idempotent_flag() -> None:
     documents = InMemoryDocumentStore()
     handler = OwnerReviewMessageHandler(documents)

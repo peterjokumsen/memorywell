@@ -82,6 +82,16 @@ class ThrowingEmbedding:
         raise AiQuotaExceededError("hh-test", "embedding", "household-cost")
 
 
+class UnavailableChat:
+    async def complete_async(self, messages, json_object):
+        raise InvalidOperationError("Azure OpenAI not configured")
+
+
+class UnavailableEmbedding:
+    async def generate_embedding_async(self, text: str):
+        raise InvalidOperationError("Azure OpenAI embedding model not configured")
+
+
 class FlakyMirror:
     def __init__(self, failures: int) -> None:
         self._inner = InMemoryMemoryMirror()
@@ -552,6 +562,70 @@ async def test_memory_processing_preserves_capture_and_flags_safety_when_quota_e
     assert len(flagged) == 1
     assert flagged[0].data["reason"] == "ai-quota-deferred"
     assert saved.topic == "uncategorized"
+
+
+async def test_memory_processing_degrades_when_ai_models_are_unavailable() -> None:
+    repository = MemoryRepository(
+        InMemoryMemoryStore(), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    documents = InMemoryDocumentStore()
+    events = RecordingEventPublisher()
+    guardian = GuardianProcessingService(repository, documents, UnavailableChat(), events)
+    processor = MemoryProcessingService(
+        repository, UnavailableChat(), UnavailableEmbedding(), guardian, events
+    )
+    saved = await processor.process_async(
+        MemoryWriteRequest("c1", "u1", "Nana", "A memory kept without AI", household_id="family-1")
+    )
+    assert saved.text == "A memory kept without AI"
+    assert saved.topic == "uncategorized"
+    assert saved.embedding is None
+    assert saved.guardian_status == "quota-deferred"
+    assert not saved.change_feed_processed
+    persisted = await repository.get_async(saved.id, "c1")
+    assert persisted is not None and persisted.text == "A memory kept without AI"
+    event_types = [item.event_type for item in events.events]
+    assert "memory.recorded" in event_types
+    assert "memory.flagged" in event_types
+
+
+async def test_change_feed_defers_when_ai_models_are_unavailable() -> None:
+    repository = MemoryRepository(
+        InMemoryMemoryStore(), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    documents = InMemoryDocumentStore()
+    events = RecordingEventPublisher()
+    guardian = GuardianProcessingService(repository, documents, UnavailableChat(), events)
+    processor = MemoryChangeFeedProcessor(UnavailableEmbedding(), guardian)
+    memory = MemoryDocument(
+        id="feed-unavailable",
+        household_id="h1",
+        chronicle_id="c1",
+        contributor_id="u1",
+        alias_at_write_time="Nana",
+        author_alias="Nana",
+        text="garden memory",
+        body="garden memory",
+    )
+    await repository.save_async(memory)
+    processed = await processor.process_async([memory])
+    assert processed == 1
+    stored = await repository.get_async("feed-unavailable", "c1")
+    assert stored is not None
+    assert stored.embedding is None
+    assert stored.guardian_status == "quota-deferred"
+    assert not stored.change_feed_processed
+
+
+async def test_prompt_context_degrades_when_embedding_is_unavailable() -> None:
+    class UnavailableRetriever:
+        async def retrieve_async(self, *args, **kwargs):
+            raise InvalidOperationError("embedding model not configured")
+
+    context = await PromptContextService(UnavailableRetriever()).enrich_async(
+        PromptContext("c1", "u1", "Nana")
+    )
+    assert context.memories == ()
 
 
 async def test_embedding_dimension_is_validated() -> None:

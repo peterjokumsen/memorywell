@@ -7,7 +7,7 @@ from memorywell_bff.http import BffHttpRequest
 from memorywell_bff.legacy import BffLegacyMemoryService
 from memorywell_bff.prompt import BffPromptService
 from memorywell_bff.store import InMemoryBffCosmosStore
-from memorywell_core.errors import AiQuotaExceededError
+from memorywell_core.errors import AiQuotaExceededError, InvalidOperationError
 from memorywell_core.events import RecordingEventPublisher
 from memorywell_core.persistence import MemoryDocument
 from memorywell_core.security import AuthenticatedPrincipal
@@ -190,6 +190,23 @@ async def test_prompt_endpoint_422_429_and_400_paths() -> None:
         request("POST", "http://localhost/api/prompts/generate", b"{", principal_obj=principal())
     )
     assert malformed.status_code == 400
+
+    unavailable_handlers = build_handlers(
+        store,
+        chat=FakeChat(error=InvalidOperationError("Azure OpenAI not configured")),
+    )
+    unavailable = await unavailable_handlers.prompts_generate(
+        request(
+            "POST",
+            "http://localhost/api/prompts/generate",
+            {"chronicle_id": "c1", "contributor_id": "contrib-1", "alias": "Nana"},
+            principal_obj=principal(),
+        )
+    )
+    assert unavailable.status_code == 503
+    body = json.loads(unavailable.text)
+    assert body["code"] == "ai_unavailable"
+    assert "unavailable" in body["detail"].lower()
 
 
 async def test_raw_principal_id_header_without_signed_principal_is_rejected() -> None:
