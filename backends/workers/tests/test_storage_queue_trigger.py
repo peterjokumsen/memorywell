@@ -59,17 +59,38 @@ def test_timer_and_cosmos_change_feed_bindings_are_indexed_and_preserved() -> No
     feed_binding = json.loads(change_feed.get_function_json())["bindings"][0]
     assert feed_binding["type"] == "cosmosDBTrigger"
     assert feed_binding["databaseName"] == "memorywell"
-    assert feed_binding["collectionName"] == "memories"
-    assert feed_binding["leaseCollectionName"] == "leases"
-    assert feed_binding["connectionStringSetting"] == "CosmosDBConnection"
-    assert feed_binding["createLeaseCollectionIfNotExists"] is False
+    assert feed_binding["containerName"] == "memories"
+    assert feed_binding["leaseContainerName"] == "leases"
+    assert feed_binding["leaseDatabaseName"] == "memorywell"
+    assert feed_binding["connection"] == "CosmosDBConnection"
+    assert feed_binding["createLeaseContainerIfNotExists"] is False
     assert feed_binding["startFromBeginning"] is False
+    for legacy_property in (
+        "connectionStringSetting",
+        "collectionName",
+        "leaseCollectionName",
+        "leaseConnectionStringSetting",
+        "createLeaseCollectionIfNotExists",
+    ):
+        assert legacy_property not in feed_binding
     host = json.loads((ROOT / "host.json").read_text(encoding="utf-8"))
     assert host["extensionBundle"]["id"] == "Microsoft.Azure.Functions.ExtensionBundle"
     assert host["extensions"]["queues"]["batchSize"] == 1
     assert host["extensions"]["queues"]["maxDequeueCount"] == 5
     assert host["extensions"]["queues"]["messageEncoding"] == "none"
     assert "serviceBus" not in json.dumps(host)
+
+
+def test_cosmos_trigger_uses_extension_bundle_v4_binding_properties() -> None:
+    change_feed = _functions()["cosmos_changefeed"]
+    binding = json.loads(change_feed.get_function_json())["bindings"][0]
+    host = json.loads((ROOT / "host.json").read_text(encoding="utf-8"))
+    assert host["extensionBundle"]["version"].startswith("[4.")
+    assert binding["containerName"] == "memories"
+    assert binding["connection"] == "CosmosDBConnection"
+    assert binding["leaseContainerName"] == "leases"
+    assert "collectionName" not in binding
+    assert "connectionStringSetting" not in binding
 
 
 def test_cosmos_trigger_uses_supported_document_list_annotation() -> None:

@@ -10,15 +10,14 @@ app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 worker = create_worker_application()
 
 
-@app.cosmos_db_trigger_v3(
+@app.cosmos_db_trigger(
     arg_name="documents",
     database_name="memorywell",
-    collection_name="memories",
-    connection_string_setting="CosmosDBConnection",
-    lease_collection_name="leases",
-    lease_connection_string_setting="CosmosDBConnection",
+    container_name="memories",
+    connection="CosmosDBConnection",
+    lease_container_name="leases",
     lease_database_name="memorywell",
-    create_lease_collection_if_not_exists=False,
+    create_lease_container_if_not_exists=False,
     start_from_beginning=False,
 )
 async def cosmos_changefeed(documents: func.DocumentList) -> None:

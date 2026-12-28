@@ -94,7 +94,7 @@ Total: 99 C# files (64 production, 35 test/support). Root MSBuild/formatting:
 
 ## Workers parity evidence (#491)
 
-- All 5 production C# Worker files are ported under `backends/workers/memorywell_workers` with `backends/workers/function_app.py` registering 10 isolated Functions v2 bindings: `cosmos_changefeed` (`createLeaseCollectionIfNotExists=false`, `startFromBeginning=false`, lease container `leases`), `timer_cadence` (`0 0 8 * * *`, `runOnStartup=false`), and 8 Storage Queue functions preserving queue names, `AzureWebJobsStorage` identity connection and `messageEncoding=none` settings from `host.json`.
+- All 5 production C# Worker files are ported under `backends/workers/memorywell_workers` with `backends/workers/function_app.py` registering 10 isolated Functions v2 bindings: `cosmos_changefeed` (extension bundle 4.x properties `connection`, `containerName`, `leaseContainerName`, `createLeaseContainerIfNotExists=false`, `startFromBeginning=false`, lease container `leases`), `timer_cadence` (`0 0 8 * * *`, `runOnStartup=false`), and 8 Storage Queue functions preserving queue names, `AzureWebJobsStorage` identity connection and `messageEncoding=none` settings from `host.json`.
 - Shared Core wheel provides ConsumerEventLedger, envelope adaptation, handlers, Guardian/Curator/RAG and cadence logic; queue deliveries use durable per-consumer claims with duplicate suppression, retry/poison bounds and restart/out-of-order replay safety.
 - Python Worker test suite: 16 tests covering all handlers, replay/duplicate suppression, transient retry, poison cap, restart continuity, change-feed quota/restart and timer/changefeed binding metadata; coverage and lint/typecheck/build targets cover the package without excluding adapters.
 
