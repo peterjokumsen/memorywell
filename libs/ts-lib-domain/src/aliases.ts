@@ -1,3 +1,4 @@
+import { cadenceForChronicle, normalizeCadenceMap } from './cadence';
 import type { Contributor, ContributorDisplayAlias } from './models';
 
 /** Stored or legacy input accepted by alias helpers. */
@@ -38,9 +39,15 @@ export function normalizeContributor(value: unknown): Contributor {
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
+  const promptCadence = normalizeCadenceMap(doc['promptCadence']);
   return {
     ...(doc as unknown as Contributor),
     displayAlias: normalizeDisplayAlias(doc['displayAlias']),
+    promptCadence,
+    cadence: cadenceForChronicle({
+      cadence: doc['cadence'],
+      promptCadence,
+    }),
   };
 }
 

@@ -22,13 +22,18 @@ import { RouterLink } from '@angular/router';
 import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import {
   CADENCE_OPTIONS,
+  cadenceForChronicle,
   clearMemoryDraft,
   isValidAlias,
   loadMemoryDraft,
   memoryDraftKey,
   parseMemoryTags,
+  resolveDisplayAlias,
   saveMemoryDraft,
+  withAlias,
+  withCadence,
   type Cadence,
+  type Contributor,
   type MemoryDraft,
   type MemoryDraftScope,
 } from '@memorywell/ts-lib-domain';
@@ -194,6 +199,17 @@ import {
                       Kept with your contributor preferences for this household and chronicle.
                     </mat-hint>
                   </mat-form-field>
+                  <div class="preference-actions">
+                    <button
+                      mat-stroked-button
+                      type="button"
+                      [disabled]="savingPreferences()"
+                      (click)="savePreferences()"
+                    >
+                      {{ savingPreferences() ? 'Saving preferences…' : 'Save preferences' }}
+                    </button>
+                    <span class="detail-hint">Applies to {{ chronicleName() }} only.</span>
+                  </div>
                 </div>
               </details>
 
@@ -381,6 +397,15 @@ import {
         font-size: var(--mw-font-size-sm);
         line-height: var(--mw-line-height-normal);
       }
+      .preference-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--mw-space-3);
+      }
+      .preference-actions button {
+        min-height: var(--mw-touch-target);
+      }
       .capture-actions {
         display: flex;
         flex-wrap: wrap;
@@ -432,6 +457,9 @@ export class CaptureComponent implements OnInit {
   });
   private lastDraftKey: string | null = null;
   private lastDraftScope: MemoryDraftScope | null = null;
+  private loadedPreferenceKey: string | null = null;
+  private loadedContributor: Contributor | null = null;
+  private draftRestored = false;
 
   alias = this.auth.principal()?.userDetails ?? 'Family Member';
   text = '';
@@ -440,6 +468,7 @@ export class CaptureComponent implements OnInit {
   cadence: Cadence = 'monthly';
 
   readonly saving = signal(false);
+  readonly savingPreferences = signal(false);
   readonly statusMessage = signal<string | null>(null);
   readonly statusTone = signal<'info' | 'success' | 'error'>('info');
   readonly aliasError = signal<string | null>(null);
@@ -543,6 +572,53 @@ export class CaptureComponent implements OnInit {
   updateCadence(value: Cadence): void {
     this.cadence = value;
     this.persistDraft();
+  }
+
+  async savePreferences(): Promise<void> {
+    if (this.savingPreferences()) return;
+    const alias = this.alias.trim();
+    if (!isValidAlias(alias)) {
+      this.aliasError.set('Enter a display alias between 1 and 60 characters.');
+      this.statusTone.set('error');
+      this.statusMessage.set('Please fix the highlighted fields.');
+      return;
+    }
+    const chronicleId = this.chronicleId();
+    const householdId = this.session.activeHouseholdId();
+    const contributorId = this.auth.activeMembership()?.contributorId;
+    if (!chronicleId || !householdId || !contributorId) {
+      this.statusTone.set('error');
+      this.statusMessage.set('Choose a chronicle and sign in before saving preferences.');
+      return;
+    }
+    this.savingPreferences.set(true);
+    this.aliasError.set(null);
+    this.statusMessage.set(null);
+    try {
+      const current = this.loadedContributor;
+      const updated = await defaultBffClient.updateContributor(contributorId, {
+        displayAlias: withAlias(current?.displayAlias, chronicleId, alias),
+        promptCadence: withCadence(
+          current?.promptCadence ?? current?.cadence,
+          chronicleId,
+          this.cadence,
+        ),
+        cadence: this.cadence,
+      });
+      this.loadedContributor = updated;
+      this.alias = resolveDisplayAlias(updated.displayAlias, chronicleId) || alias;
+      this.cadence = cadenceForChronicle(updated, chronicleId);
+      this.statusTone.set('success');
+      this.statusMessage.set('Contributor preferences saved.');
+      this.persistDraft();
+    } catch (err) {
+      this.statusTone.set('error');
+      this.statusMessage.set(
+        toUserFacingMessage(err, 'We could not save your preferences. Please try again.'),
+      );
+    } finally {
+      this.savingPreferences.set(false);
+    }
   }
 
   useStarter(): void {
@@ -678,9 +754,40 @@ export class CaptureComponent implements OnInit {
     if (this.lastDraftScope) clearMemoryDraft(this.lastDraftScope);
     this.lastDraftKey = key;
     this.lastDraftScope = scope;
+    this.draftRestored = false;
     if (!scope) return;
     const draft = loadMemoryDraft(scope);
-    if (draft) this.applyDraft(draft);
+    if (draft) {
+      this.draftRestored = true;
+      this.applyDraft(draft);
+    }
+    void this.loadContributorPreferences();
+  }
+
+  private async loadContributorPreferences(): Promise<void> {
+    const chronicleId = this.chronicleId();
+    const householdId = this.session.activeHouseholdId();
+    const contributorId = this.auth.activeMembership()?.contributorId;
+    if (!chronicleId || !householdId || !contributorId) return;
+    const key = `${householdId}:${chronicleId}:${contributorId}`;
+    if (key === this.loadedPreferenceKey) return;
+    this.loadedPreferenceKey = key;
+    try {
+      const contributors = await defaultBffClient.listContributors(householdId);
+      if (this.loadedPreferenceKey !== key) return;
+      const contributor = contributors.find((item) => item.id === contributorId);
+      if (!contributor) return;
+      this.loadedContributor = contributor;
+      if (!this.draftRestored) {
+        this.alias =
+          resolveDisplayAlias(contributor.displayAlias, chronicleId) ||
+          contributor.name ||
+          this.alias;
+        this.cadence = cadenceForChronicle(contributor, chronicleId);
+      }
+    } catch {
+      /* Preference loading is optional; defaults remain usable for capture. */
+    }
   }
 
   private applyDraft(draft: MemoryDraft): void {

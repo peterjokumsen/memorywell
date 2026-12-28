@@ -61,6 +61,18 @@ describe('ContributorsCardComponent', () => {
     ).not.toBeNull();
   });
 
+  it('renders per-chronicle cadence from the canonical promptCadence map', () => {
+    const withCadenceMap = {
+      ...contributor,
+      cadence: 'monthly',
+      promptCadence: { c1: 'weekly', c2: 'none' },
+    } as Contributor;
+    render({ contributors: [withCadenceMap], activeChronicleId: 'c2' });
+
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('June Hansen · Grandmother · Paused');
+  });
+
   it('renders per-chronicle aliases without object stringification', () => {
     const withMultipleAliases = {
       ...contributor,

@@ -59,6 +59,30 @@ describe('ContributorFormDialogComponent', () => {
     expect(component.cadence).toBe('weekly');
   });
 
+  it('prefills and preserves per-chronicle prompt cadence when editing', () => {
+    setup({
+      contributor: {
+        id: 'p1',
+        householdId: 'h1',
+        name: 'June Hansen',
+        canonicalRelation: 'Grandmother',
+        displayAlias: { c1: 'Grandma June', c2: 'Granny' },
+        role: 'Owner',
+        cadence: 'monthly',
+        promptCadence: { c1: 'weekly', c2: 'none' },
+      } as Contributor,
+      chronicleId: 'c2',
+    });
+    expect(component.cadence).toBe('none');
+    component.cadence = 'special-occasions';
+    component.save();
+    expect(close).toHaveBeenCalledWith(
+      expect.objectContaining({
+        promptCadence: { c1: 'weekly', c2: 'special-occasions' },
+      }),
+    );
+  });
+
   it('shows a validation error when required fields are missing', () => {
     setup();
     component.name = 'June Hansen';
@@ -98,6 +122,7 @@ describe('ContributorFormDialogComponent', () => {
       displayAlias: { c1: 'Cousin Bea' },
       role: 'Observer',
       cadence: 'weekly',
+      promptCadence: { c1: 'weekly' },
     });
   });
 

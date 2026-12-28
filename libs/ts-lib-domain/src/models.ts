@@ -25,6 +25,7 @@ export interface ChildChronicle {
  * strings are normalised to this map when documents are read.
  */
 export type ContributorDisplayAlias = Record<string, string>;
+export type ContributorCadenceMap = Record<string, Cadence>;
 
 export interface Contributor {
   id: string;
@@ -33,7 +34,10 @@ export interface Contributor {
   canonicalRelation: string;
   displayAlias: ContributorDisplayAlias;
   role: Role;
+  /** Legacy flat cadence retained for compatibility; prefer promptCadence per chronicle. */
   cadence: Cadence;
+  /** Canonical per-chronicle prompt cadence map stored by the BFF. */
+  promptCadence?: ContributorCadenceMap;
   avatar?: string;
 }
 

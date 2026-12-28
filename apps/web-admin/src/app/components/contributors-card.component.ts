@@ -1,6 +1,11 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
-import { displayAliasLabel, formatCadenceLabel, type Contributor } from '@memorywell/ts-lib-domain';
+import {
+  cadenceForChronicle,
+  displayAliasLabel,
+  formatCadenceLabel,
+  type Contributor,
+} from '@memorywell/ts-lib-domain';
 import {
   ContributorAvatarComponent,
   EmptyStateComponent,
@@ -60,7 +65,7 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
                   </div>
                   <span class="muted">
                     {{ contributor.name }} · {{ contributor.canonicalRelation }} ·
-                    {{ formatCadence(contributor.cadence) }}
+                    {{ formatCadence(contributor) }}
                   </span>
                 </div>
               </div>
@@ -88,7 +93,8 @@ export class ContributorsCardComponent {
   readonly activeChronicleId = input<string | null>(null);
   readonly hasActiveHousehold = input(false);
   readonly busy = input(false);
-  readonly formatCadence = formatCadenceLabel;
+  readonly formatCadence = (contributor: Contributor): string =>
+    formatCadenceLabel(cadenceForChronicle(contributor, this.activeChronicleId()));
   readonly create = output<void>();
   readonly edit = output<Contributor>();
 

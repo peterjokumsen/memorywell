@@ -306,6 +306,7 @@ describe('AdminStore', () => {
       displayAlias: { c1: 'Cousin Bea' },
       role: 'Observer' as const,
       cadence: 'weekly' as const,
+      promptCadence: { c1: 'weekly' as const },
     };
     const created = { ...contributor, ...payload, id: 'p2' };
     session.setHouseholds([household]);
@@ -328,6 +329,7 @@ describe('AdminStore', () => {
       displayAlias: { c1: 'Nana' },
       role: 'Owner' as const,
       cadence: 'special-occasions' as const,
+      promptCadence: { c1: 'special-occasions' as const },
     };
     const updated = { ...contributor, ...payload };
     session.setHouseholds([household]);

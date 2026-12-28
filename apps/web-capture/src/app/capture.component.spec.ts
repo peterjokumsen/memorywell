@@ -7,7 +7,7 @@ import {
   defaultBffClient,
   friendlyMessageForStatus,
 } from '@memorywell/ts-lib-api-client';
-import { memoryDraftKey } from '@memorywell/ts-lib-domain';
+import { memoryDraftKey, type Contributor } from '@memorywell/ts-lib-domain';
 import {
   AuthService,
   SessionContextService,
@@ -24,10 +24,26 @@ describe('CaptureComponent', () => {
   let auth: AuthService;
 
   async function setup(
-    options: { role?: 'Owner' | 'Full Contributor'; withChronicle?: boolean } = {},
+    options: {
+      role?: 'Owner' | 'Full Contributor';
+      withChronicle?: boolean;
+      contributor?: Contributor;
+    } = {},
   ) {
     auth = TestBed.inject(AuthService);
     session = TestBed.inject(SessionContextService);
+    vi.spyOn(defaultBffClient, 'listContributors').mockResolvedValue([
+      options.contributor ??
+        ({
+          id: 'c1',
+          householdId: 'h1',
+          name: 'Dev Parent',
+          canonicalRelation: 'Family',
+          displayAlias: { c1: 'Nana' },
+          role: options.role ?? 'Full Contributor',
+          cadence: 'monthly',
+        } as Contributor),
+    ]);
     await auth.loadSession(
       sessionFetch(
         createSessionResponse({
@@ -56,6 +72,9 @@ describe('CaptureComponent', () => {
     fixture = TestBed.createComponent(CaptureComponent);
     comp = fixture.componentInstance;
     fixture.detectChanges();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
     return fixture;
   }
 
@@ -75,6 +94,57 @@ describe('CaptureComponent', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
+  });
+
+  it('loads canonical per-chronicle cadence and saves preferences explicitly', async () => {
+    const existing = {
+      id: 'c1',
+      householdId: 'h1',
+      name: 'Dev Parent',
+      canonicalRelation: 'Family',
+      displayAlias: { c1: 'Granny', c2: 'Granny Two' },
+      role: 'Full Contributor',
+      cadence: 'monthly',
+      promptCadence: { c1: 'weekly', c2: 'none' },
+    } as Contributor;
+    await setup({ contributor: existing });
+    expect(comp.alias).toBe('Granny');
+    expect(comp.cadence).toBe('weekly');
+
+    const updated = {
+      ...existing,
+      displayAlias: { c1: 'Nana', c2: 'Granny Two' },
+      promptCadence: { c1: 'special-occasions', c2: 'none' },
+      cadence: 'special-occasions',
+    } as Contributor;
+    const update = vi.spyOn(defaultBffClient, 'updateContributor').mockResolvedValue(updated);
+    comp.updateAlias('Nana');
+    comp.updateCadence('special-occasions');
+    await comp.savePreferences();
+    fixture.detectChanges();
+
+    expect(update).toHaveBeenCalledWith('c1', {
+      displayAlias: { c1: 'Nana', c2: 'Granny Two' },
+      promptCadence: { c1: 'special-occasions', c2: 'none' },
+      cadence: 'special-occasions',
+    });
+    expect(comp.alias).toBe('Nana');
+    expect(comp.cadence).toBe('special-occasions');
+    expect(comp.statusTone()).toBe('success');
+    expect(comp.statusMessage()).toBe('Contributor preferences saved.');
+
+    vi.spyOn(defaultBffClient, 'createMemory').mockResolvedValue({
+      id: 'm1',
+      chronicleId: 'c1',
+      authorName: 'Dev Parent',
+      authorAlias: 'Nana',
+      authorRelation: 'Family',
+      date: '2026-12-20',
+      text: 'Preferences stay independent.',
+    });
+    comp.updateText('Preferences stay independent.');
+    await comp.saveMemory();
+    expect(update).toHaveBeenCalledTimes(1);
   });
 
   it('shows a meaningful no-chronicle state before writing', async () => {

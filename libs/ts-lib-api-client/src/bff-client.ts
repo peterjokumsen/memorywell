@@ -152,7 +152,13 @@ export class BffClient {
     payload: Partial<
       Pick<
         Contributor,
-        'name' | 'canonicalRelation' | 'displayAlias' | 'role' | 'cadence' | 'avatar'
+        | 'name'
+        | 'canonicalRelation'
+        | 'displayAlias'
+        | 'role'
+        | 'cadence'
+        | 'promptCadence'
+        | 'avatar'
       >
     >,
   ): Promise<Contributor> {
