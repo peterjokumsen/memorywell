@@ -201,12 +201,12 @@ class BffUploadService:
             return _json_error(422, str(error))
         kind = stored.descriptor.kind
         if kind is MediaKind.PHOTO:
-            await self._link_memory(stored, memory_id, chronicle_id, household_id, decision)
+            await self._link_memory(stored, memory_id, chronicle_id, household_id)
             return _json_result(200, self._response_payload(stored, status="stored"))
         event_id = await self._publish_voice_event(
             stored, memory_id, chronicle_id, household_id, decision
         )
-        await self._link_memory(stored, memory_id, chronicle_id, household_id, decision)
+        await self._link_memory(stored, memory_id, chronicle_id, household_id)
         return _json_result(200, self._response_payload(stored, status="queued", event_id=event_id))
 
     async def _authorize_scope(
