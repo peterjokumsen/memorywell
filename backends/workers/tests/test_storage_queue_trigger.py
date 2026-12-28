@@ -1,6 +1,10 @@
 import json
 import sys
 from pathlib import Path
+from typing import get_type_hints
+
+import azure.functions as func
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -66,6 +70,29 @@ def test_timer_and_cosmos_change_feed_bindings_are_indexed_and_preserved() -> No
     assert host["extensions"]["queues"]["maxDequeueCount"] == 5
     assert host["extensions"]["queues"]["messageEncoding"] == "none"
     assert "serviceBus" not in json.dumps(host)
+
+
+def test_cosmos_trigger_uses_supported_document_list_annotation() -> None:
+    handler = function_app.cosmos_changefeed._function._func
+    assert get_type_hints(handler)["documents"] is func.DocumentList
+
+
+@pytest.mark.asyncio
+async def test_cosmos_trigger_adapts_document_list_for_shared_processor(monkeypatch) -> None:
+    captured: list[list[dict]] = []
+
+    async def fake_run_async(documents: list[dict]) -> int:
+        captured.append(documents)
+        return len(documents)
+
+    monkeypatch.setattr(
+        function_app.worker.cosmos_changefeed,
+        "run_async",
+        fake_run_async,
+    )
+    documents = func.DocumentList([func.Document.from_dict({"id": "memory-1"})])
+    await function_app.cosmos_changefeed(documents)
+    assert captured == [[{"id": "memory-1"}]]
 
 
 def test_no_service_bus_triggers_and_metadata_has_single_instance() -> None:

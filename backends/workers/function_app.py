@@ -21,8 +21,8 @@ worker = create_worker_application()
     create_lease_collection_if_not_exists=False,
     start_from_beginning=False,
 )
-async def cosmos_changefeed(documents: list[dict]) -> None:
-    await worker.cosmos_changefeed.run_async(documents)
+async def cosmos_changefeed(documents: func.DocumentList) -> None:
+    await worker.cosmos_changefeed.run_async([dict(document) for document in documents])
 
 
 @app.timer_trigger(
