@@ -316,6 +316,7 @@ import {
         display: flex;
         flex-direction: column;
         gap: var(--mw-space-3);
+        min-width: 0;
       }
       .memory-field textarea {
         font-size: var(--mw-font-size-lg);
@@ -326,10 +327,13 @@ import {
         font-weight: var(--mw-font-weight-medium);
       }
       .capture-details {
+        min-width: 0;
+        max-width: 100%;
         padding: var(--mw-space-3);
         border: 1px solid var(--mw-border);
         border-radius: var(--mw-radius-md);
         background: var(--mw-bg);
+        box-sizing: border-box;
       }
       .capture-details summary {
         min-height: 44px;
@@ -343,6 +347,7 @@ import {
         display: flex;
         flex-direction: column;
         gap: var(--mw-space-2);
+        min-width: 0;
         margin-top: var(--mw-space-2);
       }
       .details-body mat-form-field {
@@ -355,13 +360,18 @@ import {
         display: flex;
         flex-direction: column;
         gap: var(--mw-space-1);
+        min-width: 0;
       }
       .media-field label {
         color: var(--mw-text);
         font-weight: var(--mw-font-weight-medium);
       }
       .media-field input[type='file'] {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
         min-height: var(--mw-touch-target);
+        box-sizing: border-box;
         color: var(--mw-text);
       }
       .detail-hint,
