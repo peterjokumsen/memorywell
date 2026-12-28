@@ -120,7 +120,12 @@ async def prompts_pending(req: func.HttpRequest) -> func.HttpResponse:
     methods=["GET", "PUT", "PATCH", "DELETE", "OPTIONS"],
 )
 async def prompts_item(req: func.HttpRequest) -> func.HttpResponse:
-    return await _handle(req, lambda r: handlers.item("prompts", r))
+    request = _request(req)
+    # Azure Functions can resolve the parameterized route ahead of the literal
+    # prompts/pending route; reserve the static GET path at this boundary.
+    if request.method.upper() == "GET" and request.path.rstrip("/").endswith("/prompts/pending"):
+        return _response(await handlers.prompts_pending(request))
+    return _response(await handlers.item("prompts", request))
 
 
 @app.route(route="memories", methods=["GET", "POST", "OPTIONS"])

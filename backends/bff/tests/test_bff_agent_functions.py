@@ -336,6 +336,56 @@ async def test_upload_rejects_unauthenticated_observer_missing_file_and_too_larg
     assert too_large.status_code == 413
 
 
+async def test_prompts_item_delegates_reserved_pending_route() -> None:
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from memorywell_bff.http import BffHttpResponse
+
+    module_path = Path(__file__).resolve().parents[1] / "function_app.py"
+    spec = importlib.util.spec_from_file_location("memorywell_bff_pending_route", module_path)
+    assert spec is not None and spec.loader is not None
+    function_app = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(function_app)
+
+    class FakeRequest:
+        method = "GET"
+        url = "http://localhost/api/prompts/pending?chronicleId=c1&contributorId=contrib-1"
+        headers: dict[str, str] = {}
+
+        def get_body(self) -> bytes:
+            return b""
+
+    calls: list[tuple[str, str]] = []
+
+    async def pending(request):
+        calls.append(("pending", request.path))
+        return BffHttpResponse(200, body=b'{"prompt":null}')
+
+    async def item(request):
+        calls.append(("item", request.path))
+        return BffHttpResponse(404, body=b"Not found")
+
+    original = function_app.handlers
+    function_app.handlers = SimpleNamespace(
+        prompts_pending=pending,
+        item=lambda entity, request: item(request),
+    )
+    try:
+        pending_response = await function_app.prompts_item(FakeRequest())
+        assert pending_response.status_code == 200
+        FakeRequest.url = "http://localhost/api/prompts/prompt-1?chronicleId=c1"
+        item_response = await function_app.prompts_item(FakeRequest())
+        assert item_response.status_code == 404
+        assert calls == [
+            ("pending", "/api/prompts/pending"),
+            ("item", "/api/prompts/prompt-1"),
+        ]
+    finally:
+        function_app.handlers = original
+
+
 async def test_health_ready_and_openapi_routes() -> None:
     store = InMemoryBffCosmosStore()
     handlers = build_handlers(store)
