@@ -453,6 +453,103 @@ func TestProvisionSharedCacheHit(t *testing.T) {
 	}
 }
 
+func TestShouldSkipInvalidatesAllEnvironmentCachesWhenResourceGroupMissing(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+			return az.Result{ExitCode: 1}
+		}
+		return az.Result{}
+	}}
+	entries := map[string]cache.Entry{}
+	for _, unit := range []string{"shared", "env:foundation", "env:databases", "env:eventgrid", "env:functions"} {
+		cache.Record(entries, unit, "fp", "")
+	}
+	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	if opts.shouldSkip(context.Background(), "env:foundation", "fp") {
+		t.Fatal("should not skip when the environment resource group is missing")
+	}
+	loaded := cache.Load(opts.Config.ProvisionCachePath())
+	if _, ok := loaded["shared"]; !ok {
+		t.Fatal("shared cache entry must be retained")
+	}
+	for _, unit := range []string{"env:foundation", "env:databases", "env:eventgrid", "env:functions"} {
+		if _, ok := loaded[unit]; ok {
+			t.Fatalf("stale environment cache entry %s was not removed", unit)
+		}
+	}
+}
+
+func TestProvisionFoundationClearsStaleDependentCachesBeforeDeploy(t *testing.T) {
+	opts, _, rec := newProvisionOptions(t)
+	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+		if strings.Contains(strings.Join(cmd.Args, " "), "group show") {
+			return az.Result{ExitCode: 1}
+		}
+		return provisioningHandler(cmd)
+	}}
+	opts.Sub = deploy.New(opts.Az, opts.Log)
+	opts.Sub.Sleep = func(time.Duration) {}
+	opts.Sub.OutputAttempts = 2
+	opts.Sub.OutputDelay = 0
+	opts.Sub.PollEvery = time.Millisecond
+	opts.Sub.Start = func(_ context.Context, cmd az.Command) (deploy.Process, error) {
+		rec.deployments = append(rec.deployments, cmd)
+		result := provisioningHandler(cmd)
+		return &fakeProcess{exitCode: result.ExitCode, stdout: result.Stdout, stderr: result.Stderr}, nil
+	}
+	entries := map[string]cache.Entry{}
+	for _, unit := range []string{"env:databases", "env:eventgrid", "env:functions"} {
+		cache.Record(entries, unit, "stale", "")
+	}
+	if err := cache.Save(opts.Config.ProvisionCachePath(), entries); err != nil {
+		t.Fatal(err)
+	}
+	if code := ProvisionFoundation(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d, want 1", len(rec.deployments))
+	}
+	loaded := cache.Load(opts.Config.ProvisionCachePath())
+	for _, unit := range []string{"env:databases", "env:eventgrid", "env:functions"} {
+		if _, ok := loaded[unit]; ok {
+			t.Fatalf("stale dependent cache entry %s survived a real foundation deployment", unit)
+		}
+	}
+}
+
+func TestProvisionEnvPartialDeploymentSkipsPostDeployValidation(t *testing.T) {
+	tests := []struct {
+		name           string
+		deploymentMode string
+		only           string
+	}{
+		{name: "databases deployment mode", deploymentMode: "databases"},
+		{name: "foundation only", only: "foundation"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, buf, _ := newProvisionOptions(t)
+			validator := &stubValidator{}
+			opts.Validator = validator
+			opts.DeploymentMode = tt.deploymentMode
+			opts.Only = tt.only
+			if code := ProvisionEnv(context.Background(), opts); code != 0 {
+				t.Fatalf("code = %d\n%s", code, buf.String())
+			}
+			if validator.calls != 0 {
+				t.Fatalf("validator calls = %d, want 0 for partial deployment", validator.calls)
+			}
+			if strings.Contains(buf.String(), "Validate deployed resources") {
+				t.Fatalf("partial deployment plan included validation phase:\n%s", buf.String())
+			}
+		})
+	}
+}
+
 func TestShouldSkipDropsStaleEntry(t *testing.T) {
 	opts, buf, _ := newProvisionOptions(t)
 	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {

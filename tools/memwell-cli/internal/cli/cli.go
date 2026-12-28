@@ -229,8 +229,11 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
 	}
-	if *dryRun {
-		rc.Logger.SetDryRun(true)
+	dryRunRequested := *dryRun || rc.DryRun
+	// Teardown dry-run is a read-only Azure inventory, not a mocked-command
+	// simulation, so clear any logger-level dry-run set for global flags.
+	if rc.Logger.DryRun() {
+		rc.Logger.SetDryRun(false)
 	}
 	if *yes {
 		rc.Yes = true
@@ -247,6 +250,7 @@ func teardownCommand(ctx context.Context, rc *RunContext, args []string) int {
 		PurgeVault:        *purgeVault,
 		Shared:            *shared,
 		Yes:               rc.Yes,
+		DryRun:            dryRunRequested,
 		AllowSharedDelete: *allowShared || *shared,
 	})
 }

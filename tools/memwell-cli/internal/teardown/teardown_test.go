@@ -763,3 +763,15 @@ func TestRunFailsClosedOnMalformedTags(t *testing.T) {
 		t.Fatalf("output = %q", buf.String())
 	}
 }
+
+func TestDryRunOptionInventoriesWithoutMutating(t *testing.T) {
+	opts, buf := newOptions(t, defaultHandler(nil))
+	opts.DryRun = true
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	assertNoMutations(t, opts)
+	if !strings.Contains(buf.String(), "Disposable resources to delete: 1") {
+		t.Fatalf("output = %q", buf.String())
+	}
+}

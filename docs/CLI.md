@@ -294,7 +294,14 @@ completions:
   skip unchanged artifacts.
 - Phases excluded from the selected plan (`--only`/`--deployment-mode`) are
   omitted from the plan; phases after a failure are shown as `not run`, which
-  is distinct from cache-hit skips.
+  is distinct from cache-hit skips. Post-deploy validation runs only for full
+  environment create deployments without `--only`/`--deployment-mode`; partial
+  runs omit that phase and direct operators to `validate resources`.
+- If the environment resource group is missing (for example after teardown),
+  the CLI invalidates all stale `env:*` phase cache entries rather than
+  skipping phases against a recreated group; creating a new foundation group
+  clears dependent caches. Publish outputs remain provenance-isolated per
+  subscription/base/environment.
 - `--dry-run` never reads or writes cache state. Provision/publish cache
   formats and semantics are unchanged.
 
@@ -308,6 +315,9 @@ completions:
   functions with nested publishes, including deployment progression lines for
   each mocked deployment.
 - `publish all --dry-run` walks functions, BFF, and web phases.
+- `teardown --dry-run` performs a real read-only Azure inventory and
+  classification check (not mocked commands); it reports the classified
+  resources that would be deleted and never mutates Azure.
 - `DRY_RUN_DELAY` controls only the simulated delay per mocked command.
 
 ## CI and non-TTY output

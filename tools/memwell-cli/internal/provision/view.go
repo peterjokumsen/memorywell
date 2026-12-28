@@ -47,7 +47,8 @@ func phaseTitle(id string) string {
 }
 
 func validationEnabled(opts Options) bool {
-	return opts.Action == "create" && !opts.BicepOnly && !opts.SkipVerify && !opts.Log.DryRun() && opts.Validator != nil
+	return opts.Action == "create" && opts.DeploymentMode == "all" && opts.Only == "" &&
+		!opts.BicepOnly && !opts.SkipVerify && !opts.Log.DryRun() && opts.Validator != nil
 }
 
 func envPlan(opts Options) []log.ViewPhaseSpec {

@@ -349,11 +349,7 @@ class CosmosMemoryStore:
     async def upsert_async(self, memory: MemoryDocument) -> MemoryDocument:
         container = await self._get_container()
         payload = memory.to_dict()
-        saved = await asyncio.to_thread(
-            container.upsert_item,
-            body=payload,
-            partition_key=memory.chronicle_id,
-        )
+        saved = await asyncio.to_thread(container.upsert_item, body=payload)
         return MemoryDocument.from_dict(saved or payload)
 
     async def get_async(self, memory_id: str, chronicle_id: str | None) -> MemoryDocument | None:
@@ -388,7 +384,11 @@ class CosmosMemoryStore:
         parameters: list[dict[str, Any]],
         partition_key: str | None,
     ) -> list[dict[str, Any]]:
-        kwargs: dict[str, Any] = {"query": query, "parameters": parameters}
+        kwargs: dict[str, Any] = {
+            "query": query,
+            "parameters": parameters,
+            "enable_cross_partition_query": partition_key is None,
+        }
         if partition_key is not None:
             kwargs["partition_key"] = partition_key
         return list(container.query_items(**kwargs))

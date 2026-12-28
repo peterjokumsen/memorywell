@@ -35,12 +35,19 @@ class FakeContainer:
             raise CosmosResourceNotFoundError(message="not found")
         return self.docs[item]
 
-    def query_items(self, *, query, parameters, partition_key=None):
+    def query_items(self, *, query, parameters, partition_key=None, **kwargs):
+        if partition_key is None:
+            assert kwargs.get("enable_cross_partition_query") is True
         self.calls.append(("query", query, parameters, partition_key))
         return [dict(doc) for doc in self.docs.values()]
 
-    def upsert_item(self, *, body, partition_key):
-        self.calls.append(("upsert", body.get("id"), partition_key))
+    @staticmethod
+    def _partition_key(body: dict) -> str | None:
+        return body.get("householdId") or body.get("chronicleId") or body.get("id")
+
+    def upsert_item(self, *, body, **kwargs):
+        assert not kwargs
+        self.calls.append(("upsert", body.get("id"), self._partition_key(body)))
         stored = dict(body)
         stored["_etag"] = "etag-new"
         self.docs[body["id"]] = stored
@@ -52,8 +59,9 @@ class FakeContainer:
             raise CosmosResourceNotFoundError(message="not found")
         del self.docs[item]
 
-    def create_item(self, *, body, partition_key):
-        self.calls.append(("create", body.get("id"), partition_key, "_etag" in body))
+    def create_item(self, *, body, **kwargs):
+        assert not kwargs
+        self.calls.append(("create", body.get("id"), self._partition_key(body), "_etag" in body))
         if body["id"] in self.docs:
             raise CosmosResourceExistsError(message="exists")
         stored = dict(body)
@@ -61,8 +69,8 @@ class FakeContainer:
         self.docs[body["id"]] = stored
         return stored
 
-    def replace_item(self, *, item, body, partition_key, etag, match_condition):
-        self.calls.append(("replace", item, partition_key, etag, bool(match_condition)))
+    def replace_item(self, *, item, body, etag, match_condition):
+        self.calls.append(("replace", item, self._partition_key(body), etag, bool(match_condition)))
         if self.fail_replace:
             raise CosmosAccessConditionFailedError(message="conflict")
         stored = dict(body)
