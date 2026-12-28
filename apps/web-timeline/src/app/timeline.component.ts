@@ -330,9 +330,11 @@ export class TimelineComponent implements OnInit {
       : 'Choose a chronicle to revisit family memories.';
   });
 
-  private readonly visibleMemories = computed(() =>
-    filterVisibleMemories(this.memories(), this.auth.currentRole(), this.auth.principal()?.userId),
-  );
+  private readonly visibleMemories = computed(() => {
+    const contributorId =
+      this.auth.activeMembership()?.contributorId ?? this.auth.principal()?.userId;
+    return filterVisibleMemories(this.memories(), this.auth.currentRole(), contributorId);
+  });
   readonly totalCount = computed(() => this.visibleMemories().length);
   readonly contributorOptions = computed(() =>
     [

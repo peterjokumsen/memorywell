@@ -49,6 +49,8 @@ ROUTE_TABLE: tuple[RouteDefinition, ...] = (
     RouteDefinition("invites_item", "invites/{id}", ("GET", "PUT", "PATCH", "DELETE", "OPTIONS")),
     RouteDefinition("prompts_collection", "prompts", ("GET", "POST", "OPTIONS")),
     RouteDefinition("prompts_generate", "prompts/generate", ("POST", "OPTIONS")),
+    RouteDefinition("prompts_chat", "prompts/chat", ("POST", "OPTIONS")),
+    RouteDefinition("prompts_pending", "prompts/pending", ("GET", "OPTIONS")),
     RouteDefinition("prompts_item", "prompts/{id}", ("GET", "PUT", "PATCH", "DELETE", "OPTIONS")),
     RouteDefinition("memories_collection", "memories", ("GET", "POST", "OPTIONS")),
     RouteDefinition("memories_record", "memories/record", ("POST", "OPTIONS")),

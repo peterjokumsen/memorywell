@@ -570,7 +570,7 @@ export class CaptureComponent implements OnInit {
     }
 
     const chronicleId = this.chronicleId();
-    const contributorId = this.auth.principal()?.userId;
+    const contributorId = this.auth.activeMembership()?.contributorId;
     if (!chronicleId) {
       this.statusTone.set('error');
       this.statusMessage.set('Choose a chronicle before saving a memory.');

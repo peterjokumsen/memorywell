@@ -37,6 +37,16 @@ export interface UploadedMedia {
   derived?: Record<string, string>;
 }
 
+export interface PendingPrompt {
+  id: string;
+  question?: string | null;
+  kind?: string;
+  status?: string;
+  createdAt?: string;
+  deliveredAt?: string;
+  respondedAt?: string;
+}
+
 function buildQuery(params?: Record<string, string>): string {
   if (!params) return '';
   const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== '');
@@ -240,6 +250,7 @@ export class BffClient {
     chronicleId: string;
     contributorId: string;
     message: string;
+    persona?: string;
   }): Promise<{ reply: string; savedMemoryId?: string }> {
     return apiJson<{ reply: string; savedMemoryId?: string }>(
       '/api/prompts/chat',
@@ -267,6 +278,15 @@ export class BffClient {
     if (payload.householdId) form.append('household_id', payload.householdId);
     if (payload.kind) form.append('kind', payload.kind);
     return apiJson<UploadedMedia>('/api/uploads', { method: 'POST', body: form }, this.config);
+  }
+
+  getPendingPrompt(chronicleId: string, contributorId: string): Promise<PendingPrompt | null> {
+    const query = new URLSearchParams({ chronicleId, contributorId }).toString();
+    return apiJson<{ prompt: PendingPrompt | null }>(
+      `/api/prompts/pending?${query}`,
+      {},
+      this.config,
+    ).then((response) => response.prompt ?? null);
   }
 }
 

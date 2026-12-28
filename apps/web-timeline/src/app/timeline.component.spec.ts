@@ -116,7 +116,7 @@ describe('TimelineComponent', () => {
     await setRole('Full Contributor');
     comp.memories.set([
       memory({ id: '1', contributorId: 'someone-else', text: 'Other memory' }),
-      memory({ id: '2', contributorId: 'e2e-contributor-1', text: 'Own memory' }),
+      memory({ id: '2', contributorId: 'c1', text: 'Own memory' }),
     ]);
     expect(comp.filteredMemories().map((item) => item.id)).toEqual(['2']);
   });
