@@ -1,0 +1,4 @@
+# Only the public landing page may be indexed. App, API and auth routes stay private.
+User-agent: *
+Allow: /$
+Disallow: /

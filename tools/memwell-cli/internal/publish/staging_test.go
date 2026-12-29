@@ -336,6 +336,30 @@ func TestDeployWebShellFailureBranches(t *testing.T) {
 			t.Fatalf("output = %q", buf.String())
 		}
 	})
+	t.Run("dev staging output failure", func(t *testing.T) {
+		opts, buf := newPublishOptions(t, func(cmd az.Command) az.Result {
+			joined := strings.Join(cmd.Args, " ")
+			switch {
+			case strings.Contains(joined, "staticwebapp secrets"):
+				return az.Result{Stdout: "token-123\n"}
+			case strings.Contains(joined, "staticwebapp show"):
+				return az.Result{Stdout: "westeurope\n"}
+			}
+			return az.Result{}
+		})
+		opts.setDefaults()
+		shellDist := filepath.Join(opts.Config.Root, "dist", "apps", "web-shell", "browser")
+		if err := os.RemoveAll(shellDist); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, shellDist, "not a directory")
+		if code := deployWebShell(context.Background(), opts, "", &config.Outputs{}); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(buf.String(), "stage web shell output") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
 	t.Run("staging missing BFF app", func(t *testing.T) {
 		opts, buf := newStagingPublishOptions(t, func(cmd az.Command) az.Result {
 			joined := strings.Join(cmd.Args, " ")

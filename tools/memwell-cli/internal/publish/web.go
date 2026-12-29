@@ -30,6 +30,8 @@ const (
 	remoteImmutableCache     = "public, max-age=31536000, immutable"
 	remoteHashedJSPattern    = "*????????.js"
 	remoteHashedCSSPattern   = "*????????.css"
+	devRobotsPolicy          = "User-agent: *\nDisallow: /\n"
+	devNoIndexMeta           = `<meta name="robots" content="noindex, nofollow" />`
 )
 
 type webPublishState struct {
@@ -315,10 +317,16 @@ func deployWebShell(ctx context.Context, opts Options, remotesBaseURL string, da
 		opts.Log.Error(err.Error())
 		return 1
 	}
+	deployDir, cleanup, err := prepareWebDeployment(opts, shellDist)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	defer cleanup()
 
 	opts.Log.Step("Deploying web-shell to Azure Static Web Apps...")
 	result = opts.Az.Run(ctx, az.Cmd(
-		"npx", "-y", "@azure/static-web-apps-cli", "deploy", shellDist,
+		"npx", "-y", "@azure/static-web-apps-cli", "deploy", deployDir,
 		"--deployment-token", token, "--env", "production",
 	))
 	if result.ExitCode != 0 {
@@ -368,6 +376,120 @@ func prepareRemoteManifest(opts Options, shellDist, remotesBaseURL string) error
 	}
 	if err := os.WriteFile(manifestPath, []byte(rendered), 0o644); err != nil {
 		return fmt.Errorf("write federation manifest: %w", err)
+	}
+	return nil
+}
+
+// prepareWebDeployment stages a disposable copy of the shell build for
+// deployment. Dev overrides (noindex metadata/headers/robots) are written only
+// to this temporary copy, so they can never leak back into build outputs or a
+// later non-dev deployment.
+func prepareWebDeployment(opts Options, shellDist string) (string, func(), error) {
+	cleanupNoop := func() {
+		// Dry-run mode returns the source directory without creating a staging copy to remove.
+	}
+	if opts.Log.DryRun() {
+		return shellDist, cleanupNoop, nil
+	}
+	deployDir, err := os.MkdirTemp("", "memorywell-swa-deploy-*")
+	if err != nil {
+		return "", cleanupNoop, fmt.Errorf("create web deployment staging directory: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(deployDir) }
+	if err := copyDirectory(shellDist, deployDir); err != nil {
+		cleanup()
+		return "", cleanupNoop, fmt.Errorf("stage web shell output: %w", err)
+	}
+	if isDevProfile(opts.Config) {
+		if err := applyDevNoIndexPolicy(deployDir); err != nil {
+			cleanup()
+			return "", cleanupNoop, err
+		}
+	}
+	return deployDir, cleanup, nil
+}
+
+func copyDirectory(source, target string) error {
+	info, err := os.Stat(source)
+	if err != nil {
+		return fmt.Errorf("read web shell output %s: %w", source, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("web shell output %s is not a directory", source)
+	}
+	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		dest := filepath.Join(target, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(dest, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dest, data, 0o644)
+	})
+}
+
+func applyDevNoIndexPolicy(deployDir string) error {
+	if err := os.WriteFile(filepath.Join(deployDir, "robots.txt"), []byte(devRobotsPolicy), 0o644); err != nil {
+		return fmt.Errorf("write dev robots policy: %w", err)
+	}
+	if err := injectNoIndexMeta(filepath.Join(deployDir, "index.html")); err != nil {
+		return err
+	}
+	return addNoIndexHeader(filepath.Join(deployDir, "staticwebapp.config.json"))
+}
+
+func injectNoIndexMeta(indexPath string) error {
+	content, err := os.ReadFile(indexPath)
+	if err != nil {
+		return fmt.Errorf("read web shell index.html: %w", err)
+	}
+	html := string(content)
+	lower := strings.ToLower(html)
+	headEnd := strings.Index(lower, "</head>")
+	if headEnd < 0 {
+		return fmt.Errorf("web shell index.html is missing </head>")
+	}
+	updated := html[:headEnd] + "    " + devNoIndexMeta + "\n" + html[headEnd:]
+	if err := os.WriteFile(indexPath, []byte(updated), 0o644); err != nil {
+		return fmt.Errorf("write dev noindex meta tag: %w", err)
+	}
+	return nil
+}
+
+func addNoIndexHeader(configPath string) error {
+	config := map[string]any{}
+	content, err := os.ReadFile(configPath)
+	if err == nil {
+		if err := json.Unmarshal(content, &config); err != nil {
+			return fmt.Errorf("parse web shell staticwebapp.config.json: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("read web shell staticwebapp.config.json: %w", err)
+	}
+	headers, _ := config["globalHeaders"].(map[string]any)
+	if headers == nil {
+		headers = map[string]any{}
+	}
+	headers["X-Robots-Tag"] = "noindex, nofollow"
+	config["globalHeaders"] = headers
+	rendered, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode web shell staticwebapp.config.json: %w", err)
+	}
+	if err := os.WriteFile(configPath, append(rendered, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write dev noindex header: %w", err)
 	}
 	return nil
 }

@@ -19,17 +19,23 @@ import { AuthService } from '@memorywell/web-lib-auth';
             your child will treasure for years to come.
           </p>
           <div class="hero-actions">
-            @if (auth.state() === 'ready') {
+            @if (auth.loading()) {
+              <span class="hero-action-placeholder" aria-hidden="true"></span>
+              <span class="hero-action-placeholder" aria-hidden="true"></span>
+            } @else if (auth.state() === 'ready') {
               @if (isRecipientRole(auth.currentRole())) {
                 <a class="mw-button mw-button--filled" routerLink="/locked">
                   View chronicle status
                 </a>
+                <span class="hero-action-placeholder" aria-hidden="true"></span>
               } @else {
                 <a class="mw-button mw-button--filled" routerLink="/dashboard">Open Dashboard</a>
                 @if (canContribute(auth.currentRole())) {
                   <a class="mw-button mw-button--outlined" routerLink="/capture">
                     Capture a Memory
                   </a>
+                } @else {
+                  <span class="hero-action-placeholder" aria-hidden="true"></span>
                 }
               }
             } @else if (auth.signedOut()) {
@@ -44,16 +50,22 @@ import { AuthService } from '@memorywell/web-lib-auth';
               </a>
             }
           </div>
-          @if (auth.signedOut()) {
-            <p class="hero-note">
+          <div class="hero-note-slot">
+            <p class="hero-note hero-note-sizer" aria-hidden="true">
               Invited relatives can claim a one-time invitation code with the account their
               invitation was sent to.
             </p>
-          } @else if (auth.isAuthenticated()) {
-            <p class="hero-note">
-              Your family circle is private to invited members and their roles.
-            </p>
-          }
+            @if (auth.signedOut()) {
+              <p class="hero-note">
+                Invited relatives can claim a one-time invitation code with the account their
+                invitation was sent to.
+              </p>
+            } @else if (auth.isAuthenticated()) {
+              <p class="hero-note">
+                Your family circle is private to invited members and their roles.
+              </p>
+            }
+          </div>
         </div>
 
         <div
@@ -61,7 +73,14 @@ import { AuthService } from '@memorywell/web-lib-auth';
           role="img"
           aria-label="Illustration of a family scrapbook with layered paper memory cards, a photo of a sunny hill, a leaf and a keepsake star."
         >
-          <svg viewBox="0 0 440 340" class="scrapbook-art" aria-hidden="true" focusable="false">
+          <svg
+            viewBox="0 0 440 340"
+            width="440"
+            height="340"
+            class="scrapbook-art"
+            aria-hidden="true"
+            focusable="false"
+          >
             <rect class="art-shadow" x="58" y="30" width="330" height="286" rx="18" />
             <rect class="art-paper" x="50" y="24" width="330" height="286" rx="18" />
             <rect class="art-photo" x="78" y="50" width="154" height="112" rx="8" />
@@ -201,14 +220,31 @@ import { AuthService } from '@memorywell/web-lib-auth';
         gap: var(--mw-space-3);
         margin-top: var(--mw-space-6);
       }
-      .hero-actions a {
+      .hero-actions > * {
         min-height: var(--mw-touch-target);
       }
+      .hero-action-placeholder {
+        visibility: hidden;
+        padding: 0;
+        border: 0;
+        pointer-events: none;
+      }
+      .hero-note-slot {
+        display: grid;
+        margin-top: var(--mw-space-3);
+      }
+      .hero-note-slot > * {
+        grid-area: 1 / 1;
+      }
       .hero-note {
-        margin: var(--mw-space-3) 0 0;
+        margin: 0;
         color: var(--mw-text-muted);
         font-size: var(--mw-font-size-sm);
         line-height: var(--mw-line-height-normal);
+      }
+      .hero-note-sizer {
+        visibility: hidden;
+        pointer-events: none;
       }
       .hero-art {
         min-width: 0;
@@ -216,6 +252,7 @@ import { AuthService } from '@memorywell/web-lib-auth';
       .scrapbook-art {
         display: block;
         width: 100%;
+        aspect-ratio: 440 / 340;
         height: auto;
         filter: drop-shadow(0 10px 18px rgba(41, 47, 43, 0.12));
       }
@@ -359,7 +396,7 @@ import { AuthService } from '@memorywell/web-lib-auth';
           align-items: stretch;
           flex-direction: column;
         }
-        .hero-actions a {
+        .hero-actions > * {
           justify-content: center;
         }
       }
