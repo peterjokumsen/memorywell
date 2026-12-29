@@ -121,6 +121,35 @@ async def test_openapi_exposes_target_surfaces_and_no_retired_ai_routes() -> Non
         assert "transcription" not in retired
 
 
+def test_release_documents_reconcile_remediation_and_owner_gates() -> None:
+    adr = (ROOT / "docs/adr/0008-byoai-cutover.md").read_text(encoding="utf-8").lower()
+    readiness = (ROOT / "docs/BYOAI_RELEASE_READINESS.md").read_text(encoding="utf-8").lower()
+    for phrase in (
+        "verified oauth client",
+        "legacy/unbound grants",
+        "blob:",
+        "media hash",
+        "request id",
+        "swa free",
+        "rollback",
+    ):
+        assert phrase in adr, phrase
+    for phrase in (
+        "237",
+        "owner",
+        "restore drill",
+        "swa free",
+        "required",
+        "sonarcloud",
+        "#522",
+        "re-consent",
+        "no live",
+    ):
+        assert phrase in readiness, phrase
+    assert "remote verification pending" not in readiness
+    assert "remote-verification-pending" not in readiness
+
+
 def test_source_workspace_has_no_retired_runtime_or_ai_dependency() -> None:
     for retired_path in (
         "backends/workers",

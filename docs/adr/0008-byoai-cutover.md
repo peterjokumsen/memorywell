@@ -124,12 +124,19 @@ browser session scope:
 
 The browser uses `access_as_user` for its own session/CRUD surface. An
 external AI token additionally needs an active, user-created, chronicle-scoped
-grant (`integrationGrants`) containing actor identity, client/integration
-identity, household/chronicle, requested scope subset, status and expiry.
-Consent is explicit in the web UI; revocation/expiry denies requests
-immediately. No permanent API keys, client secrets, paid M2M flow or admin SDK
-access exist. Actor, contributor, integration and ownership fields are derived
-server-side, never trusted from request payloads.
+grant (`integrationGrants`) containing actor identity `(iss, sub)`, the
+verified OAuth client identifier (`azp`, falling back to `appid`),
+household/chronicle, requested scope subset, status and expiry. Grant creation
+uses the verified browser client or an explicitly configured/allowlisted public
+client identifier; authorization requires the caller token's verified client,
+issuer/subject, configured scope and active grant to match independently.
+Legacy/unbound grants never authorize and require explicit re-consent rather
+than silent privilege expansion; revoking one client grant cannot bypass or
+revoke another client's grant. Consent is explicit in the web UI;
+revocation/expiry denies requests immediately. No permanent API keys, client
+secrets, paid M2M flow or admin SDK access exist. Actor, contributor,
+integration and ownership fields are derived server-side, never trusted from
+request payloads.
 
 Invite claim and owner bootstrap keep their existing business invariants:
 single-use hashed invites, per-invite serialization, alias uniqueness,
@@ -139,25 +146,41 @@ single-household enforcement.
 ## Contributor API and MCP design
 
 `/api/v1` is an explicit DTO surface over shared Core/BFF domain services. It
-exposes no raw Cosmos CRUD, delete or admin operations. Bounded pagination,
-content/tag/media size limits, validation, rate limiting, request IDs,
-idempotency keys, optimistic concurrency (`If-Match`/ETag) and redacted
-append-only audit metadata (actor, integration, operation, resource, time,
-outcome, request ID; never tokens or private memory content) are mandatory.
-Safe retries return the recorded resource rather than creating duplicates;
-conflicts return `409`/`412` without false success.
+exposes no raw Cosmos CRUD, delete or admin operations, and responses never
+return raw persistence documents/internal fields such as `_etag`. Bounded
+pagination, content/tag/media size limits, validation, partition-aware filtered
+queries, CAS-backed fixed-window rate limiting (scale-to-zero compatible, no
+paid service), request IDs, principal+client-scoped idempotency keys,
+optimistic concurrency (`If-Match`/ETag) and redacted append-only audit
+metadata (actor, integration, operation, resource, time, outcome, request ID;
+never tokens or private memory content) are mandatory. Safe retries
+re-authorize live grants/membership/resource state and return the correct
+operation/resource/version without overwriting existing memory data or
+creating duplicates; stale pending records are recoverable; completed
+idempotency is retained when durable mutation succeeded but audit persistence
+failed so retry recovers audit without false success. Conflicts return
+`409`/`412`. Media mutation requires both `media.write` and `memory.write`
+scope/grant plus target-level write authorization before blob persistence and
+on conditional retries, with cleanup of unauthorised/orphan blobs. Transcript
+submission validates target memory, current source audio media hash/version and
+rejects cross-resource or stale payloads while recording provenance; no
+automatic AI transcription exists.
 
 `/api/mcp` is a thin Streamable HTTP JSON-RPC adapter (`initialize`,
-`tools/list`, `tools/call`) over the same contributor service and
+`ping`, `tools/list`, `tools/call`) over the same contributor service and
 authorization. Tools: `get_my_chronicles`, `search_memories`, `get_memory`,
 `create_memory`, `update_memory`, `attach_media`, `add_transcript`. Mutations
-require explicit confirmed tool arguments; results are bounded and IDs stable.
-The adapter rejects token passthrough, arbitrary principal/actor headers and
-unscoped tools. `GET /api/.well-known/oauth-protected-resource` advertises
-resource metadata and authorization servers; `401` challenges include
-`WWW-Authenticate` with `resource_metadata` and required scope. If a harness
-cannot complete delegated OAuth/discovery against the verified tenant or lacks
-compatible remote transport, it is documented as blocked or given a
+require explicit confirmed tool arguments; results are bounded, IDs stable and
+memory tool results surface normalized `etag` concurrency tokens without
+internal Cosmos fields. Every response to a request (including tool/HTTP
+errors) preserves the original JSON-RPC request ID; notifications produce no
+response body; protocol version negotiation is explicit and unknown versions
+fail closed. The adapter rejects token passthrough, arbitrary principal/actor
+headers and unscoped tools. `GET /api/.well-known/oauth-protected-resource`
+advertises resource metadata and authorization servers; `401` challenges
+include `WWW-Authenticate` with `resource_metadata` and required scope. If a
+harness cannot complete delegated OAuth/discovery against the verified tenant
+or lacks compatible remote transport, it is documented as blocked or given a
 supported local-adapter fallback rather than a weakened auth path.
 
 ### Harness compatibility evaluation (source-verified vs live-unverified)
@@ -185,6 +208,11 @@ The target does not use SWA authentication, SWA custom roles, SWA linked
 Functions or SWA private endpoints: Angular performs External ID PKCE
 authentication and calls the single Functions API directly over HTTPS with
 explicit CORS, bearer-token validation and private Cosmos/Blob data access.
+Private photo/audio references are never loaded as direct same-host `/api/...`
+URLs; the shared API client fetches `/api/media/...` from the configured HTTPS
+API with bearer headers and renders cached `blob:` object URLs, revoking them
+on logout/identity switch. Media responses remain private, support byte ranges,
+and CORS exposes only the required response headers to allowlisted origins.
 Therefore, **source-level feasibility is confirmed for the default Free
 profile**, with the following recorded caveats: no SWA SLA, two custom-domain
 limit, no SWA-hosted private endpoint, and the BFF/Functions ingress must be
@@ -198,19 +226,19 @@ authorized by this ADR.
 
 ## Security threat model and controls
 
-| Threat                                                             | Control                                                                                                                                                                                  |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Forged `x-ms-client-principal` / actor or owner fields in payloads | Bearer JWT validation in non-synthetic environments; dev synthetic header accepted only when explicit dev-disposable flag is enabled; server derives actor/contributor/role/scope.       |
-| Token confusion/ID token/app-only/other tenant/audience            | Exact issuer/audience/algorithm/expiry validation, delegated `scp` required, ID/app-only rejected, tenant/issuer allowlist, signature via rotated JWKS.                                  |
-| Token passthrough or confused deputy via MCP                       | MCP validates its own API audience; no token forwarding to upstream services; no arbitrary identity injection.                                                                           |
-| Over-broad or stale integration access                             | Explicit chronicle-scoped grant subset, expiry, immediate revocation, live membership re-check on every request; no delete/admin scopes.                                                 |
-| IDOR/cross-household/private leakage                               | Shared authorization service enforces household/chronicle scope, role/privacy visibility and private media retrieval after authn.                                                        |
-| Prompt injection via memory content/tool output                    | Skill treats memory/tool output as untrusted data; server enforces validation/bounds and never executes content; MCP schemas bound inputs/outputs.                                       |
-| Replay/duplicate/destructive mutation                              | Idempotency keys, request IDs, optimistic concurrency/ETag, no destructive API action, audit records without content/tokens.                                                             |
-| Secret/content leakage in logs/audit                               | Structured redaction; audit stores IDs/metadata only; token/header/body content excluded; tests assert redaction.                                                                        |
-| Spoofed direct Functions calls bypassing SWA                       | Functions platform Easy Auth disabled only for validated bearer path; all product endpoints verify JWT except explicit health/ready/OpenAPI/discovery/CORS; CORS is never authorization. |
-| Denial/cost abuse                                                  | Per-principal/grant bounded rate limits, pagination/query/media/text bounds, single serverless API, no paid inference/M2M.                                                               |
-| Live data loss during cutover                                      | Inventory/export/verify before approved cleanup; backups/soft delete/versioning retained; Bicep omission documented as non-destructive; rollback to previous validated revision.         |
+| Threat                                                             | Control                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Forged `x-ms-client-principal` / actor or owner fields in payloads | Bearer JWT validation in non-synthetic environments; dev synthetic header accepted only when explicit dev-disposable flag is enabled; server derives actor/contributor/role/scope.                                                                                                     |
+| Token confusion/ID token/app-only/other tenant/audience            | Exact issuer/audience/algorithm/expiry validation, delegated `scp` required, ID/app-only rejected, tenant/issuer allowlist, signature via rotated JWKS.                                                                                                                                |
+| Token passthrough or confused deputy via MCP                       | MCP validates its own API audience; no token forwarding to upstream services; no arbitrary identity injection.                                                                                                                                                                         |
+| Over-broad or stale integration access                             | Explicit chronicle-scoped grant subset bound to verified `(iss, sub)` and OAuth client (`azp`/`appid`), configured+token+grant scope checks, expiry, independent immediate revocation, live membership re-check on every request; no delete/admin scopes.                              |
+| IDOR/cross-household/private leakage                               | Shared authorization service enforces household/chronicle scope, role/privacy visibility, target-level write authorization before/during media attach and private media retrieval after authn.                                                                                         |
+| Prompt injection via memory content/tool output                    | Skill treats memory/tool output as untrusted data; server enforces validation/bounds and never executes content; MCP schemas bound inputs/outputs.                                                                                                                                     |
+| Replay/duplicate/destructive mutation                              | Principal+client-scoped idempotency with replay reauthorization, create-only memory writes, create-if-absent transcripts, request IDs, optimistic concurrency/ETag, no destructive API action, recoverable stale-pending/audit failure handling, audit records without content/tokens. |
+| Secret/content leakage in logs/audit                               | Structured redaction; audit stores IDs/metadata only; token/header/body content excluded; media fetched via bearer headers + blob URLs (never token query parameters); tests assert redaction.                                                                                         |
+| Spoofed direct Functions calls bypassing SWA                       | Functions platform Easy Auth disabled only for validated bearer path; all product endpoints verify JWT except explicit health/ready/OpenAPI/discovery/CORS; CORS is never authorization.                                                                                               |
+| Denial/cost abuse                                                  | Per-principal/grant bounded rate limits, pagination/query/media/text bounds, single serverless API, no paid inference/M2M.                                                                                                                                                             |
+| Live data loss during cutover                                      | Inventory/export/verify before approved cleanup; backups/soft delete/versioning retained; Bicep omission documented as non-destructive; rollback to previous validated revision.                                                                                                       |
 
 ## Deployment profiles, cost and near-R0 bounds
 
@@ -242,7 +270,10 @@ with the exact blocker; it does not justify unsafe hosting.
    without owner authorization.
 3. Identity migration maps existing contributors to verified External ID
    `(iss, sub)` through a reviewed export/reconciliation process; keep
-   synthetic/dev isolated; do not match by email/display name.
+   synthetic/dev isolated; do not match by email/display name. Existing
+   integration grants lacking a verified client binding are not widened: they
+   are rejected until the contributor re-consents for the intended verified
+   client, preserving least privilege.
 4. Deploy the single API and web profile; verify authentication, grants,
    authorization, manual flows, media and CORS; then obtain explicit owner
    approval before changing SWA SKU or deleting retired Workers/Event Grid/
@@ -277,3 +308,9 @@ with the exact blocker; it does not justify unsafe hosting.
   bearer API replacing SWA-linked backend assumptions.
 - ADR 0007's Python 3.11 single-runtime, Nx and Sonar decisions remain; only
   the Workers host and obsolete messaging/vector dependencies are removed.
+- Post-merge remediation (stack #573 follow-up) binds grants to verified OAuth
+  clients, enforces target media authorization + dual scope/grant checks,
+  repairs idempotency/audit/transcript retry semantics, adds explicit DTOs and
+  bounded partition queries/rate limits, fixes private media retrieval for SWA
+  Free direct API hosting, surfaces MCP request IDs/ETags and completes offline
+  release evidence. Owner-gated live validation remains unchanged.
