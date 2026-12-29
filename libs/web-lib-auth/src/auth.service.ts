@@ -1,5 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 import {
+  clearMediaObjectUrls,
   createTraceparent,
   resolveApiBaseUrl,
   setDefaultRequestHeadersProvider,
@@ -213,6 +214,7 @@ export class AuthService {
   async logout(): Promise<void> {
     const config = this.oidcConfig;
     clearTokens();
+    clearMediaObjectUrls();
     this.signOut();
     if (!config) return;
     try {
@@ -243,6 +245,9 @@ export class AuthService {
         throw new Error('Invalid authorization response');
       }
       const discovery = await loadDiscovery(this.oidcConfig, fetchImpl);
+      if (pending.issuer !== discovery.issuer) {
+        throw new Error('Invalid authorization response issuer');
+      }
       const tokens = await exchangeAuthorizationCode(
         this.oidcConfig,
         discovery,
@@ -355,6 +360,7 @@ export class AuthService {
       if (!this.isCurrentLoad(sequence)) return;
       if (response.status === 401) {
         clearTokens();
+        clearMediaObjectUrls();
         this.applySignedOut();
         return;
       }
@@ -382,6 +388,7 @@ export class AuthService {
 
   signOut(): void {
     clearTokens();
+    clearMediaObjectUrls();
     this.loadSequence++;
     this.applySignedOut();
   }
@@ -403,6 +410,7 @@ export class AuthService {
   }
 
   private applySignedOut(): void {
+    clearMediaObjectUrls();
     this.clearRememberedDrafts();
     this._principal.set(null);
     this._memberships.set([]);
@@ -425,6 +433,7 @@ export class AuthService {
   private applySession(session: SessionResponse): void {
     if (this.lastIdentityId && this.lastIdentityId !== session.user.userId) {
       clearMemoryDraftsForIdentity(this.lastIdentityId);
+      clearMediaObjectUrls();
     }
     if (session.status !== 'ready') {
       clearMemoryDraftsForIdentity(session.user.userId);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -29,7 +30,14 @@ from memorywell_core.time_util import iso, parse_iso, utc_now
 
 from .adapters import BffDocumentStore
 from .authorization import BffAuthorizationService
-from .models import BffResult, is_deleted, memory_timestamp, parse_memory_filter_time, read_string
+from .models import (
+    BffResult,
+    MemoryCollectionQuery,
+    MemoryQueryVisibility,
+    is_deleted,
+    parse_memory_filter_time,
+    read_string,
+)
 
 _FORBIDDEN_FIELDS = frozenset(
     {
@@ -59,8 +67,66 @@ _FORBIDDEN_FIELDS = frozenset(
     }
 )
 _MEMORY_FIELDS = frozenset({"text", "date", "topic", "milestone", "tags", "isPrivate"})
-_TRANSCRIPT_FIELDS = frozenset({"text", "language", "durationSeconds", "source"})
+_TRANSCRIPT_FIELDS = frozenset(
+    {
+        "text",
+        "language",
+        "durationSeconds",
+        "source",
+        "memoryId",
+        "mediaContentHash",
+        "sourceMediaHash",
+        "mediaVersion",
+    }
+)
 _TRANSCRIPT_FORBIDDEN_FIELDS = _FORBIDDEN_FIELDS - {"source"}
+_HASH_PATTERN = re.compile(r"^[A-Fa-f0-9]{64}$")
+_MEMORY_DTO_FIELDS = (
+    "id",
+    "householdId",
+    "chronicleId",
+    "contributorId",
+    "text",
+    "body",
+    "topic",
+    "milestone",
+    "milestoneChapter",
+    "date",
+    "tags",
+    "isPrivate",
+    "authorAlias",
+    "authorName",
+    "authorRelation",
+    "aliasAtWriteTime",
+    "source",
+    "createdAt",
+    "updatedAt",
+    "photoUrl",
+    "photoMedia",
+    "audioUrl",
+    "audioMedia",
+    "hasAudio",
+    "aliasChangeRequested",
+    "requestedAlias",
+)
+_TRANSCRIPT_DTO_FIELDS = (
+    "id",
+    "householdId",
+    "chronicleId",
+    "memoryId",
+    "contributorId",
+    "source",
+    "text",
+    "language",
+    "durationSeconds",
+    "status",
+    "createdAt",
+    "updatedAt",
+    "mediaContentHash",
+    "mediaContainer",
+    "mediaBlobName",
+    "sourceMemoryVersion",
+)
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _IDEMPOTENCY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -133,16 +199,30 @@ def _successful(status: int) -> bool:
     return 200 <= status < 300
 
 
+def _project_dto(document: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
+    return {field: copy.deepcopy(document[field]) for field in fields if field in document}
+
+
+def _memory_dto(document: dict[str, Any]) -> dict[str, Any]:
+    return _project_dto(document, _MEMORY_DTO_FIELDS)
+
+
+def _transcript_dto(document: dict[str, Any]) -> dict[str, Any]:
+    return _project_dto(document, _TRANSCRIPT_DTO_FIELDS)
+
+
 class ContributorRateLimiter:
     def __init__(
         self,
         max_requests: int = _DEFAULT_RATE_LIMIT,
         window_seconds: float = 60.0,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.time,
+        store: Any | None = None,
     ) -> None:
         self._max = max(1, max_requests)
         self._window = max(1.0, window_seconds)
         self._clock = clock
+        self._store = store
         self._events: dict[str, deque[float]] = {}
 
     def check(self, key: str) -> tuple[bool, int]:
@@ -155,6 +235,41 @@ class ContributorRateLimiter:
             retry = max(1, int(self._window - (now - queue[0])) + 1)
             return False, retry
         queue.append(now)
+        return True, 0
+
+    async def check_async(self, key: str) -> tuple[bool, int]:
+        if self._store is None or not getattr(self._store, "is_configured", False):
+            return self.check(key)
+        now = self._clock()
+        window_start = int(now // self._window) * int(self._window)
+        retry_after = max(1, int(window_start + self._window - now) + 1)
+        bucket_id = str(Uuid5.create(f"ratelimit|{key}|{window_start}|{int(self._window)}"))
+        created = await self._store.create_if_absent_async(
+            "rateLimits",
+            {
+                "id": bucket_id,
+                "windowStart": window_start,
+                "count": 1,
+                "updatedAt": iso(utc_now()),
+            },
+        )
+        if created:
+            return True, 0
+
+        def increment(document: dict[str, Any]) -> dict[str, Any] | None:
+            count = document.get("count")
+            current = int(count) if isinstance(count, int | float) else 0
+            if current >= self._max:
+                return None
+            document["count"] = current + 1
+            document["updatedAt"] = iso(utc_now())
+            return document
+
+        updated = await self._store.mutate_entity_async(
+            "rateLimits", bucket_id, bucket_id, increment
+        )
+        if updated is None:
+            return False, retry_after
         return True, 0
 
 
@@ -203,7 +318,7 @@ class ContributorApiService:
         self._media = media
         self._crud = crud
         self._grants = IntegrationGrantService(BffDocumentStore(store), allowed_scopes or ())
-        self._rate = rate_limiter or ContributorRateLimiter(clock=clock)
+        self._rate = rate_limiter or ContributorRateLimiter(clock=clock, store=store)
         self._clock = clock
 
     @staticmethod
@@ -310,9 +425,10 @@ class ContributorApiService:
                 )
         return _with_headers(result, {"X-Request-Id": request_id})
 
-    def _rate_or_error(self, principal: AuthenticatedPrincipal) -> BffResult | None:
-        allowed, retry = self._rate.check(
-            f"{principal.identity_provider.lower()}|{principal.user_id}"
+    async def _rate_or_error(self, principal: AuthenticatedPrincipal) -> BffResult | None:
+        client = (principal.client_id or "").strip().casefold()
+        allowed, retry = await self._rate.check_async(
+            f"{principal.identity_provider.lower()}|{principal.user_id}|{client}"
         )
         if allowed:
             return None
@@ -380,7 +496,7 @@ class ContributorApiService:
 
     @classmethod
     def _validate_transcript_payload(
-        cls, payload: dict[str, Any]
+        cls, payload: dict[str, Any], memory_id: str
     ) -> tuple[dict[str, Any] | None, BffResult | None]:
         guard = cls._payload_guard(payload, _TRANSCRIPT_FIELDS, _TRANSCRIPT_FORBIDDEN_FIELDS)
         if guard is not None:
@@ -395,6 +511,9 @@ class ContributorApiService:
             error = validator(payload, normalized)
             if error is not None:
                 return None, error
+        target_error = _validate_transcript_target(payload, normalized, memory_id)
+        if target_error is not None:
+            return None, target_error
         return normalized, None
 
     async def _begin_idempotency(
@@ -580,9 +699,9 @@ class ContributorApiService:
             return _json_error(403, "Forbidden")
         if resource_type == "media":
             return await self._replay_media(principal, existing, context, chronicle_id, resource_id)
-        return await self._replay_stored_resource(
-            principal, context, chronicle_id, resource_type, resource_id
-        )
+        if resource_type == "memory":
+            return await self._replay_memory(principal, context, chronicle_id, resource_id)
+        return await self._replay_transcript(principal, context, chronicle_id, resource_id)
 
     async def _replay_media(
         self,
@@ -599,50 +718,61 @@ class ContributorApiService:
             return denied
         return dict(existing.get("result") or {}), ""
 
-    async def _replay_stored_resource(
+    async def _replay_memory(
         self,
         principal: AuthenticatedPrincipal,
         context: dict[str, Any],
         chronicle_id: str,
-        resource_type: str,
-        resource_id: str,
+        memory_id: str,
     ) -> tuple[dict[str, Any], str] | BffResult:
-        container = "memories" if resource_type == "memory" else "transcripts"
-        current = await self._store.find_versioned_async(container, resource_id, chronicle_id)
+        current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
         if current is None or is_deleted(current.document):
             return _json_error(404, _NOT_FOUND)
-        method = "PATCH" if resource_type == "memory" else "GET"
         denied = await self._authorize_memory_document(
             principal,
             "memories",
-            method,
+            "PATCH",
             context.get("householdId"),
             current.document,
             chronicle_id,
         )
         if denied is not None:
             return denied
-        if resource_type == "transcript":
-            denied = await self._authorize_replay_transcript_memory(
-                principal, current.document, context, chronicle_id
-            )
-            if denied is not None:
-                return denied
-        return current.document, current.version
+        return _memory_dto(current.document), current.version
 
-    async def _authorize_replay_transcript_memory(
+    async def _replay_transcript(
         self,
         principal: AuthenticatedPrincipal,
-        transcript: dict[str, Any],
         context: dict[str, Any],
         chronicle_id: str,
-    ) -> BffResult | None:
-        memory_id = read_string(transcript, "memoryId")
+        transcript_id: str,
+    ) -> tuple[dict[str, Any], str] | BffResult:
+        current = await self._store.find_versioned_async("transcripts", transcript_id, chronicle_id)
+        if current is None or is_deleted(current.document):
+            return _json_error(404, _NOT_FOUND)
+        memory_id = read_string(current.document, "memoryId")
         if not memory_id:
-            return None
-        return await self._authorize_replay_memory(
-            principal, context, chronicle_id, memory_id, "PATCH"
+            return _json_error(409, "Transcript source memory is unavailable")
+        memory_current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
+        if memory_current is None or is_deleted(memory_current.document):
+            return _json_error(404, _NOT_FOUND)
+        denied = await self._authorize_memory_document(
+            principal,
+            "memories",
+            "PATCH",
+            context.get("householdId"),
+            memory_current.document,
+            chronicle_id,
         )
+        if denied is not None:
+            return denied
+        if current.document.get("mediaContentHash"):
+            source_error = _validate_transcript_media_source(
+                memory_current.document, memory_current.version, current.document
+            )
+            if source_error is not None:
+                return source_error
+        return _transcript_dto(current.document), current.version
 
     async def _authorize_replay_memory(
         self,
@@ -729,7 +859,7 @@ class ContributorApiService:
         denied = self._scope_denied(principal, SCOPE_MEMORY_READ)
         if denied is not None:
             return _with_headers(denied, {"X-Request-Id": request_id})
-        rate_error = self._rate_or_error(principal)
+        rate_error = await self._rate_or_error(principal)
         if rate_error is not None:
             return _with_headers(rate_error, {"X-Request-Id": request_id})
         grants = await self._grants.list_async(principal)
@@ -786,7 +916,7 @@ class ContributorApiService:
             return None, error
         if not context["membership"].role.can_contribute:
             return None, _json_error(403, "Forbidden")
-        rate_error = self._rate_or_error(principal)
+        rate_error = await self._rate_or_error(principal)
         if rate_error is not None:
             return None, rate_error
         return context, None
@@ -889,20 +1019,30 @@ class ContributorApiService:
         context, error = await self._write_context(principal, chronicle_id, SCOPE_TRANSCRIPT_WRITE)
         if error is not None or context is None:
             return None, None, error
-        memory = await self._store.find_async("memories", memory_id, chronicle_id)
-        if memory is None or is_deleted(memory):
+        current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
+        if current is None or is_deleted(current.document):
             return context, None, _json_error(404, _NOT_FOUND)
         denied = await self._authorize_memory_document(
-            principal, "memories", "PATCH", context["householdId"], memory, chronicle_id
+            principal,
+            "memories",
+            "PATCH",
+            context["householdId"],
+            current.document,
+            chronicle_id,
         )
         if denied is not None:
             return context, None, denied
         payload, body_error = self._parse_body(request.body)
         if body_error is not None or payload is None:
             return context, None, body_error or _json_error(400, _INVALID_REQUEST_BODY)
-        normalized, validation_error = self._validate_transcript_payload(payload)
+        normalized, validation_error = self._validate_transcript_payload(payload, memory_id)
         if validation_error is not None or normalized is None:
             return context, None, validation_error or _json_error(422, _INVALID_REQUEST)
+        source_error = _validate_transcript_media_source(
+            current.document, current.version, normalized
+        )
+        if source_error is not None:
+            return context, None, source_error
         return context, {"payload": payload, "normalized": normalized}, None
 
     async def _finish_error(
@@ -1022,7 +1162,7 @@ class ContributorApiService:
         versioned = await self._store.find_versioned_async("memories", saved.id, chronicle_id)
         document = versioned.document if versioned is not None else saved.to_dict()
         version = versioned.version if versioned is not None else ""
-        result = _with_headers(_json_result(201, document), _etag_headers(version))
+        result = _with_headers(_json_result(201, _memory_dto(document)), _etag_headers(version))
         if isinstance(idem, dict):
             await self._complete_idempotency(
                 principal,
@@ -1106,7 +1246,7 @@ class ContributorApiService:
                 context=context,
                 chronicle_id=chronicle_id,
             )
-        rate_error = self._rate_or_error(principal)
+        rate_error = await self._rate_or_error(principal)
         if rate_error is not None:
             return await self._finish_input_error(
                 principal,
@@ -1130,34 +1270,45 @@ class ContributorApiService:
                 context=context,
                 chronicle_id=chronicle_id,
             )
-        crud_result = await self._crud.collection_async(
-            principal, "memories", "GET", {"chronicleId": chronicle_id}, None
+        membership = context["membership"]
+        store_query = MemoryCollectionQuery(
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            chronicle_ids=(chronicle_id,),
+            contributor_filter=None,
+            visibility=MemoryQueryVisibility(
+                role=membership.role,
+                contributor_id=membership.contributor_id,
+                user_id=membership.user_id,
+            ),
+            include_deleted=False,
+            since=None,
+            offset=filters["offset"],
+            limit=filters["limit"],
+            search_text=filters["q"] or None,
+            tag_filter=filters["tag"] or None,
+            date_from=filters["from"],
+            date_to=filters["to"],
         )
-        if crud_result.status_code != 200:
-            return await self._finish_input_error(
-                principal,
-                crud_result,
-                request_id,
-                operation=_OP_MEMORIES_SEARCH,
-                resource_type="memory",
-                resource_id=None,
-                context=context,
-                chronicle_id=chronicle_id,
-            )
-        documents = json.loads(crud_result.body)
-        filtered = [doc for doc in documents if _matches_search(doc, filters)]
-        filtered.sort(
-            key=lambda doc: (memory_timestamp(doc), read_string(doc, "id") or ""), reverse=True
-        )
+        documents = await self._store.query_memories_async(store_query)
+        visible = []
+        auth_scope = self._authorization.request_scope()
+        for document in documents:
+            if await auth_scope.can_read_document_async(principal, "memories", document):
+                visible.append(_memory_dto(document))
+        if hasattr(self._store, "count_memories_async"):
+            total = await self._store.count_memories_async(store_query)
+        else:
+            total = store_query.offset + len(visible)
         offset, limit = filters["offset"], filters["limit"]
         response = _json_result(
             200,
             {
-                "items": filtered[offset : offset + limit],
+                "items": visible,
                 "limit": limit,
                 "offset": offset,
-                "hasMore": offset + limit < len(filtered),
-                "total": len(filtered),
+                "hasMore": offset + len(visible) < total,
+                "total": total,
             },
         )
         return await self._finish(
@@ -1208,7 +1359,8 @@ class ContributorApiService:
                 denied
                 if denied is not None
                 else _with_headers(
-                    _json_result(200, current.document), _etag_headers(current.version)
+                    _json_result(200, _memory_dto(current.document)),
+                    _etag_headers(current.version),
                 )
             )
         return await self._finish(
@@ -1236,7 +1388,7 @@ class ContributorApiService:
         )
         if error is not None:
             return None, error
-        rate_error = self._rate_or_error(principal)
+        rate_error = await self._rate_or_error(principal)
         if rate_error is not None:
             return context, rate_error
         _ = request
@@ -1327,7 +1479,7 @@ class ContributorApiService:
                 chronicle_id=chronicle_id,
             )
         response = _with_headers(
-            _json_result(200, replaced.document), _etag_headers(replaced.version)
+            _json_result(200, _memory_dto(replaced.document)), _etag_headers(replaced.version)
         )
         if isinstance(idem, dict):
             await self._complete_idempotency(
@@ -1466,7 +1618,7 @@ class ContributorApiService:
                 context=context,
                 chronicle_id=chronicle_id,
             )
-        rate_error = self._rate_or_error(principal)
+        rate_error = await self._rate_or_error(principal)
         if rate_error is not None:
             return await self._finish_input_error(
                 principal,
@@ -1479,7 +1631,10 @@ class ContributorApiService:
                 chronicle_id=chronicle_id,
             )
         result = await self._media.get_async(
-            principal, memory_id, {**request.query(), "chronicleId": chronicle_id}
+            principal,
+            memory_id,
+            {**request.query(), "chronicleId": chronicle_id},
+            request.header("Range"),
         )
         return await self._finish(
             principal,
@@ -1565,7 +1720,8 @@ class ContributorApiService:
             )
         status_code = 201 if created else 200
         result = _with_headers(
-            _json_result(status_code, versioned.document), _etag_headers(versioned.version)
+            _json_result(status_code, _transcript_dto(versioned.document)),
+            _etag_headers(versioned.version),
         )
         if isinstance(idem, dict):
             await self._complete_idempotency(
@@ -1709,6 +1865,105 @@ def _validate_transcript_duration(
     return None
 
 
+def _validate_transcript_memory_id(payload: dict[str, Any], memory_id: str) -> BffResult | None:
+    supplied_memory = payload.get("memoryId")
+    if supplied_memory is None:
+        return None
+    if not isinstance(supplied_memory, str) or not supplied_memory.strip():
+        return _json_error(422, "memoryId must be a non-empty string")
+    if supplied_memory.strip() != memory_id:
+        return _json_error(422, "memoryId must match the path")
+    return None
+
+
+def _validate_transcript_media_hash(
+    payload: dict[str, Any], normalized: dict[str, Any]
+) -> BffResult | None:
+    candidates: list[str] = []
+    for key in ("mediaContentHash", "sourceMediaHash"):
+        if key not in payload:
+            continue
+        value = payload[key]
+        if not isinstance(value, str) or not _HASH_PATTERN.match(value.strip()):
+            return _json_error(422, f"{key} must be a SHA-256 hex digest")
+        candidates.append(value.strip().lower())
+    if not candidates:
+        return _json_error(422, "mediaContentHash is required")
+    if len(set(candidates)) > 1:
+        return _json_error(422, "mediaContentHash and sourceMediaHash conflict")
+    normalized["mediaContentHash"] = candidates[0]
+    return None
+
+
+def _validate_transcript_media_version(
+    payload: dict[str, Any], normalized: dict[str, Any]
+) -> BffResult | None:
+    version = payload.get("mediaVersion")
+    if version is None:
+        return None
+    if not isinstance(version, str) or not version.strip() or len(version.strip()) > 256:
+        return _json_error(422, "mediaVersion is invalid")
+    normalized["mediaVersion"] = version.strip()
+    return None
+
+
+def _validate_transcript_target(
+    payload: dict[str, Any], normalized: dict[str, Any], memory_id: str
+) -> BffResult | None:
+    for validator in (
+        lambda: _validate_transcript_memory_id(payload, memory_id),
+        lambda: _validate_transcript_media_hash(payload, normalized),
+        lambda: _validate_transcript_media_version(payload, normalized),
+    ):
+        error = validator()
+        if error is not None:
+            return error
+    return None
+
+
+def _audio_media(document: dict[str, Any]) -> dict[str, Any] | None:
+    media = document.get("audioMedia")
+    return dict(media) if isinstance(media, dict) else None
+
+
+def _audio_media_hash(document: dict[str, Any]) -> str | None:
+    media = _audio_media(document)
+    if media is None:
+        return None
+    content_hash = media.get("contentHash")
+    if isinstance(content_hash, str) and _HASH_PATTERN.match(content_hash.strip()):
+        return content_hash.strip().lower()
+    blob_name = media.get("blobName")
+    if isinstance(blob_name, str):
+        for part in re.split(r"[/\\.]", blob_name):
+            if _HASH_PATTERN.match(part):
+                return part.lower()
+    return None
+
+
+def _validate_transcript_media_source(
+    memory: dict[str, Any], memory_version: str, normalized: dict[str, Any]
+) -> BffResult | None:
+    media_hash = _audio_media_hash(memory)
+    if media_hash is None:
+        return _json_error(422, "Memory has no source audio media")
+    supplied_hash = normalized.get("mediaContentHash")
+    if not isinstance(supplied_hash, str) or supplied_hash.lower() != media_hash:
+        return _json_error(409, "Transcript source media does not match the memory")
+    supplied_version = normalized.get("mediaVersion")
+    if isinstance(supplied_version, str) and supplied_version not in {
+        memory_version,
+        media_hash,
+    }:
+        return _json_error(409, "Transcript source media version is stale")
+    media = _audio_media(memory) or {}
+    normalized["mediaContainer"] = read_string(media, "container")
+    normalized["mediaBlobName"] = read_string(media, "blobName")
+    if memory_version and memory_version.strip():
+        normalized["sourceMemoryVersion"] = memory_version
+    return None
+
+
 def _transcript_id(
     _principal: AuthenticatedPrincipal,
     chronicle_id: str,
@@ -1717,7 +1972,8 @@ def _transcript_id(
     _key: str | None,
 ) -> str:
     digest = hashlib.sha256(normalized["text"].encode()).hexdigest()
-    return str(Uuid5.create(f"transcript|{chronicle_id}|{memory_id}|{digest}"))
+    media_hash = normalized.get("mediaContentHash") or ""
+    return str(Uuid5.create(f"transcript|{chronicle_id}|{memory_id}|{digest}|{media_hash}"))
 
 
 def _build_transcript(
@@ -1741,6 +1997,10 @@ def _build_transcript(
         "text": normalized["text"],
         "language": normalized.get("language"),
         "durationSeconds": normalized.get("durationSeconds"),
+        "mediaContentHash": normalized.get("mediaContentHash"),
+        "mediaContainer": normalized.get("mediaContainer"),
+        "mediaBlobName": normalized.get("mediaBlobName"),
+        "sourceMemoryVersion": normalized.get("sourceMemoryVersion"),
         "status": "submitted",
         "createdAt": now,
         "updatedAt": now,
@@ -1865,52 +2125,6 @@ def _parse_search_bounds(query: dict[str, str]) -> tuple[dict[str, Any], BffResu
         return {}, error
     filters["limit"], filters["offset"] = limit, offset
     return filters, None
-
-
-def _document_text_fields(document: dict[str, Any]) -> list[str]:
-    fields = [
-        read_string(document, "text") or "",
-        read_string(document, "body") or "",
-        read_string(document, "topic") or "",
-        read_string(document, "authorAlias") or "",
-    ]
-    raw_tags = document.get("tags")
-    if isinstance(raw_tags, list):
-        fields.extend(str(tag) for tag in raw_tags)
-    return fields
-
-
-def _matches_text_query(document: dict[str, Any], query: str) -> bool:
-    if not query:
-        return True
-    needle = query.lower()
-    return any(needle in value.lower() for value in _document_text_fields(document))
-
-
-def _matches_tag_filter(document: dict[str, Any], tag: str) -> bool:
-    if not tag:
-        return True
-    raw_tags = document.get("tags")
-    tags = {str(item).casefold() for item in raw_tags} if isinstance(raw_tags, list) else set()
-    return tag.casefold() in tags
-
-
-def _matches_date_range(document: dict[str, Any], start: Any, end: Any) -> bool:
-    if start is None and end is None:
-        return True
-    date_value = read_string(document, "date")
-    parsed = parse_memory_filter_time(date_value) if date_value else None
-    if parsed is None:
-        parsed = memory_timestamp(document)
-    return not ((start is not None and parsed < start) or (end is not None and parsed > end))
-
-
-def _matches_search(document: dict[str, Any], filters: dict[str, Any]) -> bool:
-    return (
-        _matches_text_query(document, filters["q"])
-        and _matches_tag_filter(document, filters["tag"])
-        and _matches_date_range(document, filters["from"], filters["to"])
-    )
 
 
 def _apply_memory_updates(document: dict[str, Any], normalized: dict[str, Any]) -> None:

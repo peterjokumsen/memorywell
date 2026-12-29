@@ -200,6 +200,20 @@ describe('OIDC configuration, discovery, storage and errors', () => {
           ) as unknown as typeof fetch,
       ),
     ).rejects.toThrow(TypeError);
+    await expect(
+      loadDiscovery(
+        config,
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              ...discovery,
+              issuer: 'https://other.example/v2.0',
+            }),
+            { status: 200 },
+          ),
+        ) as unknown as typeof fetch,
+      ),
+    ).rejects.toThrow('OIDC discovery issuer mismatch');
   });
 
   it('stores, validates and clears pending authorization and tokens safely', async () => {
@@ -286,7 +300,30 @@ describe('OIDC configuration, discovery, storage and errors', () => {
         issuer: discovery.issuer,
         clientId: 'spa-client',
       }),
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      validateIdTokenClaims(
+        fakeIdToken({
+          iss: discovery.issuer,
+          aud: 'spa-client',
+          azp: 'other-client',
+          nonce: 'nonce-1',
+          exp: now + 300,
+        }),
+        { nonce: 'nonce-1', issuer: discovery.issuer, clientId: 'spa-client' },
+      ),
+    ).toBe(false);
+    expect(
+      validateIdTokenClaims(
+        fakeIdToken({
+          iss: 'https://other.example/v2.0',
+          aud: 'spa-client',
+          nonce: 'nonce-1',
+          exp: now + 300,
+        }),
+        { nonce: 'nonce-1', issuer: discovery.issuer, clientId: 'spa-client' },
+      ),
+    ).toBe(false);
     expect(
       validateIdTokenClaims('not-a-token', {
         nonce: 'n',

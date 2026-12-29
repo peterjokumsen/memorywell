@@ -65,19 +65,25 @@ is retired; newly written contributor documents omit `promptCadence`.
 ### Contributor API, grants and audit containers
 
 - `integrationGrants` documents bind the verified actor identity
-  (`identityProvider`, `userId`) and integration/client identity to a
-  household/chronicle and a subset of contributor scopes (`memory.read`,
-  `memory.write`, `media.read`, `media.write`, `transcript.write`), with status,
-  timestamps and expiry/revocation metadata. No admin or delete scope exists.
+  (`identityProvider`/`issuer`, `userId`/`subject`), the verified OAuth client
+  identifier (`clientId` from `azp`/`appid`) and a household/chronicle to a
+  subset of contributor scopes (`memory.read`, `memory.write`, `media.read`,
+  `media.write`, `transcript.write`), with status, timestamps and
+  expiry/revocation metadata. Grants without a verified client binding are
+  rejected and require re-consent. No admin or delete scope exists.
 - `auditEvents` are append-only, partitioned by household, and carry actor,
   integration, operation, resource type/ID, outcome, request ID and timestamp.
   They never store bearer tokens, raw headers or memory/transcript content.
-- `idempotencyKeys` map a principal-scoped request key and request digest to a
-  recorded response/resource ID so safe retries return the same result and
-  conflicting payload reuse fails closed.
-- `rateLimits` hold bounded per-principal/integration counters for API and MCP
-  abuse protection; see [API_V1.md](API_V1.md) and
-  [AUTH_IDENTITY.md](AUTH_IDENTITY.md).
+- `idempotencyKeys` map a principal+client-scoped request key, operation,
+  request digest and resource type/version to a recorded response/resource ID
+  so safe retries re-authorize and return the same result while conflicting
+  payload reuse fails closed; stale pending records are recoverable.
+- `rateLimits` hold CAS-protected per-principal/client fixed-window counters for
+  API and MCP abuse protection across instances without an always-ready paid
+  service; see [API_V1.md](API_V1.md) and [AUTH_IDENTITY.md](AUTH_IDENTITY.md).
+- Transcript records carry provenance identifying the target memory, matching
+  source audio `mediaContentHash`, media container/blob and source memory
+  version; no automatic transcription is implied.
 
 ### Runtime container access and local provisioning
 

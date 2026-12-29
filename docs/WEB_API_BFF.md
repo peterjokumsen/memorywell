@@ -81,7 +81,9 @@ paths fail as unsupported; there is no compatibility/dual runtime.
 
 - `/api/v1` — delegated contributor integration API for chronicles, bounded
   memory search/list/get/create/update, media attach/retrieval, optional
-  transcript submission and integration grants. It requires delegated token
+  transcript submission and integration grants. Media responses are private,
+  support byte ranges and CORS exposes `ETag`, `X-Request-Id`, `Retry-After`
+  and range headers to configured browser origins only. It requires delegated token
   scopes plus an active chronicle-scoped grant, idempotency keys, If-Match/ETag
   conflicts, rate limiting and redacted append-only audit events. See
   [API_V1.md](API_V1.md) and [AUTH_IDENTITY.md](AUTH_IDENTITY.md).

@@ -22,7 +22,8 @@ body:
     {
       "text": "Optional synthetic transcript",
       "language": "en",
-      "durationSeconds": 12
+      "durationSeconds": 12,
+      "mediaContentHash": "{{audio_media_content_hash}}"
     }
 
 settings:

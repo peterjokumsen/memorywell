@@ -285,16 +285,14 @@ async def test_cosmos_memory_query_pushdown_contributor_and_owner_paths(
     container.calls.clear()
     await store.query_memories_async(owner_query)
     owner_queries = [call for call in container.calls if call["op"] == "query"]
-    assert len(owner_queries) == 1
+    assert len(owner_queries) == 2
     owner_call = owner_queries[0]
-    assert "ORDER BY" not in owner_call["query"]
-    assert "OFFSET" not in owner_call["query"]
+    assert "ORDER BY c.createdAt DESC" in owner_call["query"]
+    assert "OFFSET 0 LIMIT @window" in owner_call["query"]
     assert "c.isPrivate" not in owner_call["query"]
-    assert owner_call["query"] == (
-        "SELECT * FROM c WHERE c.householdId = @householdId AND "
-        "(NOT IS_DEFINED(c.isDeleted) OR c.isDeleted = false OR c.isDeleted = 0) "
-        "AND (NOT IS_DEFINED(c.deletedAt) OR c.deletedAt = null OR c.deletedAt = '')"
-    )
+    assert "c.householdId = @householdId" in owner_call["query"]
+    owner_params = {item["name"]: item["value"] for item in owner_call["parameters"]}
+    assert owner_params["@window"] == 7
 
 
 class CountingStore(InMemoryBffCosmosStore):
@@ -405,6 +403,44 @@ async def seed_optimization_data(store: CountingStore, memory_count: int = 25) -
                 "createdAt": f"2026-12-{(index % 28) + 1:02d}T00:00:{index:02d}Z",
             },
         )
+
+
+async def test_cosmos_search_filters_and_count_are_pushed_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, client = _cosmos_store(monkeypatch)
+    container = client.containers.setdefault("memories", FakeContainer())
+    container.query_handler = lambda _query, _params: (
+        [3] if "COUNT(1)" in _query else [{"id": "m1", "createdAt": "2026-01-02T00:00:00Z"}]
+    )
+    query = MemoryCollectionQuery(
+        household_id="h1",
+        chronicle_id="c1",
+        chronicle_ids=("c1",),
+        contributor_filter=None,
+        visibility=MemoryQueryVisibility(role=MemoryWellRole.OBSERVER),
+        include_deleted=False,
+        since=None,
+        offset=0,
+        limit=5,
+        search_text="Lake",
+        tag_filter="Family",
+        date_from=datetime(2026, 1, 1, tzinfo=UTC),
+        date_to=datetime(2026, 1, 31, tzinfo=UTC),
+    )
+    results = await store.query_memories_async(query)
+    assert results
+    call = container.calls[-1]
+    assert "CONTAINS(LOWER(c.text), @searchText)" in call["query"]
+    assert "FROM t IN c.tags WHERE LOWER(t) = @tagFilter" in call["query"]
+    assert "c.date >= @dateFrom" in call["query"]
+    assert "c.date <= @dateTo" in call["query"]
+    params = {item["name"]: item["value"] for item in call["parameters"]}
+    assert params["@searchText"] == "lake"
+    assert params["@tagFilter"] == "family"
+    assert params["@dateFrom"] == "2026-01-01"
+    assert await store.count_memories_async(query) == 3
+    assert "SELECT VALUE COUNT(1) FROM c WHERE" in container.calls[-1]["query"]
 
 
 async def test_bounded_query_count_for_household_and_chronicle_memory_lists() -> None:

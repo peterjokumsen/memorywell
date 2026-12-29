@@ -208,7 +208,36 @@ def _add_integration_grants(paths: dict[str, Any]) -> None:
     paths["/api/v1/grants"] = {
         "get": {
             "parameters": [_query_parameter("includeRevoked")],
-            "responses": _responses(("200", "OK"), ("401", _UNAUTHORIZED), ("403", _FORBIDDEN)),
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        APPLICATION_JSON: {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "grants": {
+                                        "type": "array",
+                                        "items": {"$ref": "#/components/schemas/IntegrationGrant"},
+                                    },
+                                    "availableScopes": {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                    },
+                                    "availableClients": {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                    },
+                                },
+                                "required": ["grants", "availableScopes"],
+                                "additionalProperties": False,
+                            }
+                        }
+                    },
+                },
+                "401": {"description": _UNAUTHORIZED},
+                "403": {"description": _FORBIDDEN},
+            },
         },
         "post": {
             "requestBody": {
@@ -409,8 +438,12 @@ def _add_contributor_v1(paths: dict[str, Any]) -> None:
                                 "language": {"type": "string"},
                                 "durationSeconds": {"type": "number"},
                                 "source": {"type": "string"},
+                                "memoryId": {"type": "string"},
+                                "mediaContentHash": {"type": "string"},
+                                "sourceMediaHash": {"type": "string"},
+                                "mediaVersion": {"type": "string"},
                             },
-                            "required": ["text"],
+                            "required": ["text", "mediaContentHash"],
                         }
                     }
                 },
@@ -420,6 +453,7 @@ def _add_contributor_v1(paths: dict[str, Any]) -> None:
                 ("401", _UNAUTHORIZED),
                 ("403", _FORBIDDEN),
                 ("404", _NOT_FOUND),
+                ("409", "Conflict"),
                 ("422", _UNPROCESSABLE_ENTITY),
             ),
         },
@@ -465,6 +499,27 @@ def _add_session(paths: dict[str, Any]) -> None:
             }
         },
         "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+
+
+def _integration_grant_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "userId": {"type": "string"},
+            "identityProvider": {"type": "string"},
+            "householdId": {"type": "string"},
+            "chronicleId": {"type": "string"},
+            "scopes": {"type": "array", "items": {"type": "string"}},
+            "clientId": {"type": "string"},
+            "status": {"type": "string", "enum": ["active", "revoked"]},
+            "createdAt": {"type": "string", "format": "date-time"},
+            "revokedAt": {"type": "string", "format": "date-time", "nullable": True},
+            "expiresAt": {"type": "string", "format": "date-time", "nullable": True},
+        },
+        "required": ["id", "householdId", "chronicleId", "scopes", "clientId", "status"],
+        "additionalProperties": False,
     }
 
 
@@ -656,6 +711,7 @@ class OpenApiContract:
         _add_session(paths)
         _add_agent_operations(paths)
         schemas["Session"] = _session_schema()
+        schemas["IntegrationGrant"] = _integration_grant_schema()
         spec = {
             "openapi": "3.0.0",
             "info": {"title": "Memorywell BFF", "version": "1.0.0"},

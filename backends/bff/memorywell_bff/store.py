@@ -31,6 +31,7 @@ from .models import (
     is_deleted,
     memory_timestamp,
     memory_visible_to_role,
+    parse_memory_filter_time,
     read_string,
 )
 
@@ -238,38 +239,26 @@ class InMemoryBffCosmosStore(BffCosmosStoreDefaults):
             ),
             reverse=True,
         )
-        if query.visibility.role is MemoryWellRole.OWNER:
+        if query.limit is None:
             return candidates
-        end = None if query.limit is None else query.offset + query.limit
+        end = query.offset + query.limit
         return candidates[query.offset : end]
 
+    async def count_memories_async(self, query: MemoryCollectionQuery) -> int:
+        await asyncio.sleep(0)
+        with self._gate:
+            return len(self._filtered_memories(query))
+
     def _filtered_memories(self, query: MemoryCollectionQuery) -> list[dict[str, Any]]:
-        filtered: list[dict[str, Any]] = []
-        for item in self._items.get("memories", []):
-            if not self._matches_memory_scope(item, query):
-                continue
-            if (
-                query.contributor_filter
-                and read_string(item, "contributorId") != query.contributor_filter
-            ):
-                continue
-            if not query.include_deleted and is_deleted(item):
-                continue
-            if query.since is not None and memory_timestamp(item) < query.since:
-                continue
-            if not memory_visible_to_role(item, query.visibility):
-                continue
-            filtered.append(copy.deepcopy(item))
-        return filtered
+        return [
+            copy.deepcopy(item)
+            for item in self._items.get("memories", [])
+            if _in_memory_memory_matches(item, query)
+        ]
 
     @staticmethod
     def _matches_memory_scope(item: Mapping[str, Any], query: MemoryCollectionQuery) -> bool:
-        chronicle_id = read_string(item, "chronicleId")
-        if query.chronicle_id is not None:
-            return chronicle_id == query.chronicle_id
-        if chronicle_id is not None and chronicle_id in query.chronicle_ids:
-            return True
-        return read_string(item, "householdId") == query.household_id
+        return _in_memory_scope_matches(item, query)
 
     async def upsert_async(self, entity: str, document: dict[str, Any]) -> None:
         await asyncio.sleep(0)
@@ -584,12 +573,19 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
     async def query_memories_async(self, query: MemoryCollectionQuery) -> list[dict[str, Any]]:
         container = await self._container("memories")
         conditions, parameters, partition_key = _memory_query_parts(query)
-        if query.visibility.role is MemoryWellRole.OWNER:
+        if query.visibility.role is MemoryWellRole.OWNER and query.limit is None:
             sql = _SELECT_ALL_WHERE + _AND_JOIN.join(conditions)
             return await asyncio.to_thread(self._query, container, sql, parameters, partition_key)
         return await self._query_visible_memories(
             container, conditions, parameters, partition_key, query
         )
+
+    async def count_memories_async(self, query: MemoryCollectionQuery) -> int:
+        container = await self._container("memories")
+        conditions, parameters, partition_key = _memory_query_parts(query)
+        sql = "SELECT VALUE COUNT(1) FROM c WHERE " + _AND_JOIN.join(conditions)
+        results = await asyncio.to_thread(self._query, container, sql, parameters, partition_key)
+        return int(results[0]) if results and isinstance(results[0], int | float) else 0
 
     async def _query_visible_memories(
         self,
@@ -599,6 +595,9 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
         partition_key: str | None,
         query: MemoryCollectionQuery,
     ) -> list[dict[str, Any]]:
+        # Modern documents use createdAt ordering and bounded SQL paging; legacy
+        # documents lacking createdAt are merged and sorted without full scans
+        # in the modern branch.
         modern = "IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt)"
         legacy = f"NOT ({modern})"
         modern_params = list(parameters)
@@ -790,6 +789,104 @@ def _memory_visibility_condition(
     return None
 
 
+def _in_memory_scope_matches(document: Mapping[str, Any], query: MemoryCollectionQuery) -> bool:
+    chronicle_id = read_string(document, "chronicleId")
+    if query.chronicle_id is not None:
+        return chronicle_id == query.chronicle_id
+    if chronicle_id is not None and chronicle_id in query.chronicle_ids:
+        return True
+    return read_string(document, "householdId") == query.household_id
+
+
+def _in_memory_memory_matches(document: Mapping[str, Any], query: MemoryCollectionQuery) -> bool:
+    if not _in_memory_scope_matches(document, query):
+        return False
+    if (
+        query.contributor_filter
+        and read_string(document, "contributorId") != query.contributor_filter
+    ):
+        return False
+    if not query.include_deleted and is_deleted(document):
+        return False
+    if query.since is not None and memory_timestamp(document) < query.since:
+        return False
+    return memory_visible_to_role(document, query.visibility) and _in_memory_search_matches(
+        document, query
+    )
+
+
+def _in_memory_text_matches(document: Mapping[str, Any], search_text: str | None) -> bool:
+    if not search_text:
+        return True
+    needle = search_text.casefold()
+    fields = [
+        read_string(document, "text") or "",
+        read_string(document, "body") or "",
+        read_string(document, "topic") or "",
+        read_string(document, "authorAlias") or "",
+    ]
+    raw_tags = document.get("tags")
+    if isinstance(raw_tags, list):
+        fields.extend(str(tag) for tag in raw_tags)
+    return any(needle in value.casefold() for value in fields)
+
+
+def _in_memory_tags(document: Mapping[str, Any]) -> set[str]:
+    raw_tags = document.get("tags")
+    return {str(tag).casefold() for tag in raw_tags} if isinstance(raw_tags, list) else set()
+
+
+def _in_memory_date_matches(document: Mapping[str, Any], date_from: Any, date_to: Any) -> bool:
+    if date_from is None and date_to is None:
+        return True
+    document_time = parse_memory_filter_time(read_string(document, "date") or "")
+    if document_time is None:
+        document_time = memory_timestamp(document)
+    return not (
+        (date_from is not None and document_time < date_from)
+        or (date_to is not None and document_time > date_to)
+    )
+
+
+def _in_memory_search_matches(document: Mapping[str, Any], query: MemoryCollectionQuery) -> bool:
+    if query.tag_filter and query.tag_filter.casefold() not in _in_memory_tags(document):
+        return False
+    return _in_memory_text_matches(document, query.search_text) and _in_memory_date_matches(
+        document, query.date_from, query.date_to
+    )
+
+
+def _memory_search_conditions(
+    query: MemoryCollectionQuery,
+    conditions: list[str],
+    parameters: list[dict[str, Any]],
+) -> None:
+    if query.search_text:
+        conditions.append(
+            "(CONTAINS(LOWER(c.text), @searchText) OR CONTAINS(LOWER(c.body), @searchText) "
+            "OR CONTAINS(LOWER(c.topic), @searchText) OR "
+            "CONTAINS(LOWER(c.authorAlias), @searchText))"
+        )
+        parameters.append({"name": "@searchText", "value": query.search_text.casefold()})
+    if query.tag_filter:
+        conditions.append("EXISTS(SELECT VALUE t FROM t IN c.tags WHERE LOWER(t) = @tagFilter)")
+        parameters.append({"name": "@tagFilter", "value": query.tag_filter.casefold()})
+    if query.date_from is not None:
+        conditions.append(
+            "((IS_DEFINED(c.date) AND IS_STRING(c.date) AND c.date >= @dateFrom) OR "
+            "(IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt) AND c.createdAt >= @dateFromIso))"
+        )
+        parameters.append({"name": "@dateFrom", "value": query.date_from.strftime("%Y-%m-%d")})
+        parameters.append({"name": "@dateFromIso", "value": iso(query.date_from)})
+    if query.date_to is not None:
+        conditions.append(
+            "((IS_DEFINED(c.date) AND IS_STRING(c.date) AND c.date <= @dateTo) OR "
+            "(IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt) AND c.createdAt <= @dateToIso))"
+        )
+        parameters.append({"name": "@dateTo", "value": query.date_to.strftime("%Y-%m-%d")})
+        parameters.append({"name": "@dateToIso", "value": iso(query.date_to)})
+
+
 def _memory_query_parts(
     query: MemoryCollectionQuery,
 ) -> tuple[list[str], list[dict[str, Any]], str | None]:
@@ -826,4 +923,5 @@ def _memory_query_parts(
     visibility = _memory_visibility_condition(query, parameters)
     if visibility is not None:
         conditions.append(visibility)
+    _memory_search_conditions(query, conditions, parameters)
     return conditions, parameters, partition_key
