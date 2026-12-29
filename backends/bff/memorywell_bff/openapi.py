@@ -427,6 +427,29 @@ def _add_contributor_v1(paths: dict[str, Any]) -> None:
     }
 
 
+def _add_mcp_operations(paths: dict[str, Any]) -> None:
+    paths["/api/.well-known/oauth-protected-resource"] = {
+        "get": {"responses": _responses(("200", "OK"))},
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+    paths["/api/mcp"] = {
+        "post": {
+            "requestBody": {
+                "required": True,
+                "content": {APPLICATION_JSON: {"schema": {"type": "object"}}},
+            },
+            "responses": _responses(
+                ("200", "OK"),
+                ("202", "Accepted"),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("429", _TOO_MANY_REQUESTS),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+
+
 def _add_session(paths: dict[str, Any]) -> None:
     paths["/api/session"] = {
         "get": {
@@ -629,6 +652,7 @@ class OpenApiContract:
         _add_review_report(paths)
         _add_integration_grants(paths)
         _add_contributor_v1(paths)
+        _add_mcp_operations(paths)
         _add_session(paths)
         _add_agent_operations(paths)
         schemas["Session"] = _session_schema()

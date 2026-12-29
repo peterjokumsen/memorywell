@@ -798,6 +798,26 @@
       },
       "options": { "responses": { "204": { "description": "No Content" } } }
     },
+    "/api/.well-known/oauth-protected-resource": {
+      "get": { "responses": { "200": { "description": "OK" } } },
+      "options": { "responses": { "204": { "description": "No Content" } } }
+    },
+    "/api/mcp": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object" } } }
+        },
+        "responses": {
+          "200": { "description": "OK" },
+          "202": { "description": "Accepted" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden" },
+          "429": { "description": "Too Many Requests" }
+        }
+      },
+      "options": { "responses": { "204": { "description": "No Content" } } }
+    },
     "/api/session": {
       "get": {
         "responses": {
