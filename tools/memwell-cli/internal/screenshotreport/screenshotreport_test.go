@@ -465,7 +465,7 @@ func TestDefaultWebExpectedCoverageAndValidation(t *testing.T) {
 	}
 	for _, app := range []string{
 		"web-shell", "web-dashboard", "web-timeline", "web-capture",
-		"web-chat", "web-review", "web-admin", "web-admin-invite-claim",
+		"web-integrations", "web-review", "web-admin", "web-admin-invite-claim",
 	} {
 		foundDark := false
 		for _, scenario := range scenarios {

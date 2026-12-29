@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   aliasForChronicle,
-  cadenceForChronicle,
   canContribute,
   canManageCircle,
   canReviewFlags,
@@ -10,20 +9,17 @@ import {
   clearMemoryDraftsForIdentity,
   displayAliasLabel,
   filterVisibleMemories,
-  formatCadenceLabel,
   isOwnerRole,
   isRecipientRole,
   isValidAlias,
   LEGACY_DISPLAY_ALIAS_KEY,
   loadMemoryDraft,
   memoryDraftKey,
-  normalizeCadenceMap,
   normalizeContributor,
   normalizeDisplayAlias,
   resolveDisplayAlias,
   saveMemoryDraft,
   withAlias,
-  withCadence,
   type DraftStorage,
 } from './index';
 
@@ -75,12 +71,7 @@ describe('memory visibility helpers', () => {
   });
 });
 
-describe('cadence and alias helpers', () => {
-  it('formats cadence labels', () => {
-    expect(formatCadenceLabel('special-occasions')).toBe('Special Occasions');
-    expect(formatCadenceLabel('none')).toBe('Paused');
-  });
-
+describe('alias validation', () => {
   it('validates display aliases', () => {
     expect(isValidAlias('Nana')).toBe(true);
     expect(isValidAlias('   ')).toBe(false);
@@ -111,29 +102,8 @@ describe('display alias helpers', () => {
       displayAlias: 'Grandma June',
     });
     expect(contributor.displayAlias).toEqual({ [LEGACY_DISPLAY_ALIAS_KEY]: 'Grandma June' });
-    expect(contributor.cadence).toBe('monthly');
-    expect(contributor.promptCadence).toEqual({});
-  });
-
-  it('resolves and merges per-chronicle cadence with legacy fallback', () => {
-    const contributor = normalizeContributor({
-      id: 'p1',
-      cadence: 'monthly',
-      promptCadence: { c1: 'weekly', c2: 'none', invalid: 'hourly' },
-    });
-    expect(contributor.promptCadence).toEqual({ c1: 'weekly', c2: 'none' });
-    expect(cadenceForChronicle(contributor, 'c1')).toBe('weekly');
-    expect(cadenceForChronicle(contributor, 'c2')).toBe('none');
-    expect(cadenceForChronicle(contributor, 'c3')).toBe('monthly');
-    expect(cadenceForChronicle({ cadence: 'special-occasions' }, 'c1')).toBe('special-occasions');
-    expect(cadenceForChronicle({ promptCadence: { c1: 'weekly' } }, 'c1')).toBe('weekly');
-    expect(cadenceForChronicle({}, 'c1')).toBe('monthly');
-    expect(normalizeCadenceMap('weekly')).toEqual({ '*': 'weekly' });
-    expect(normalizeCadenceMap({ c1: 'weekly', bad: 'hourly' })).toEqual({ c1: 'weekly' });
-    expect(withCadence({ c1: 'weekly', c2: 'none' }, 'c1', 'monthly')).toEqual({
-      c1: 'monthly',
-      c2: 'none',
-    });
+    expect('cadence' in contributor).toBe(false);
+    expect('promptCadence' in contributor).toBe(false);
   });
 
   it('updates only the target chronicle and preserves the rest', () => {
@@ -187,7 +157,7 @@ describe('session-scoped memory drafts', () => {
     const scope = { userId: 'u1', householdId: 'h1', chronicleId: 'c1' };
     saveMemoryDraft(
       scope,
-      { text: ' A memory ', alias: 'Nana', tags: 'beach', isPrivate: true, cadence: 'weekly' },
+      { text: ' A memory ', alias: 'Nana', tags: 'beach', isPrivate: true },
       storage,
     );
     expect(loadMemoryDraft(scope, storage)).toEqual({
@@ -195,7 +165,6 @@ describe('session-scoped memory drafts', () => {
       alias: 'Nana',
       tags: 'beach',
       isPrivate: true,
-      cadence: 'weekly',
     });
     expect(loadMemoryDraft({ ...scope, chronicleId: 'c2' }, storage)).toBeNull();
     clearMemoryDraft(scope, storage);

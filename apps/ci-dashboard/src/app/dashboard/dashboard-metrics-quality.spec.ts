@@ -38,7 +38,7 @@ describe('DashboardNxComponent', () => {
     expect(element.textContent).toContain('7 remote hits');
     expect(element.textContent).toContain('60 misses');
     expect(element.textContent).toContain('10.45% of 67 cacheable observed tasks');
-    expect(element.textContent).toContain('web-chat:build');
+    expect(element.textContent).toContain('web-integrations:build');
     expect(element.textContent).toContain('15.4s');
     expect(element.textContent).toContain('Span 3m 0s');
     expect(element.textContent).toContain('estimated credits');

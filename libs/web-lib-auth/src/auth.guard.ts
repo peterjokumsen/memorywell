@@ -27,7 +27,7 @@ export function routeGuardKindForPath(url: string): ProtectedRouteKind | null {
     case 'timeline':
       return 'auth';
     case 'capture':
-    case 'chat':
+    case 'integrations':
       return 'contributor';
     case 'review':
     case 'admin':

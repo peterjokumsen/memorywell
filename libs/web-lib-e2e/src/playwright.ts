@@ -13,7 +13,7 @@ export type RemoteName =
   | 'web-dashboard'
   | 'web-timeline'
   | 'web-capture'
-  | 'web-chat'
+  | 'web-integrations'
   | 'web-review'
   | 'web-admin'
   | 'web-admin-invite-claim';

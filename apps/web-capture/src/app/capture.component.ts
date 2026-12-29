@@ -21,8 +21,6 @@ import { MatSelectModule } from '@angular/material/select';
 import { RouterLink } from '@angular/router';
 import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import {
-  CADENCE_OPTIONS,
-  cadenceForChronicle,
   clearMemoryDraft,
   isValidAlias,
   loadMemoryDraft,
@@ -31,8 +29,6 @@ import {
   resolveDisplayAlias,
   saveMemoryDraft,
   withAlias,
-  withCadence,
-  type Cadence,
   type Contributor,
   type MemoryDraft,
   type MemoryDraftScope,
@@ -183,24 +179,6 @@ import {
                   @if (aliasError()) {
                     <p class="field-error" role="alert">{{ aliasError() }}</p>
                   }
-                  <mat-form-field appearance="outline">
-                    <mat-label>Prompt cadence</mat-label>
-                    <mat-select
-                      name="cadence"
-                      [ngModel]="cadence"
-                      [disabled]="loadingPreferences()"
-                      (ngModelChange)="updateCadence($event)"
-                    >
-                      @for (option of cadenceOptions; track option.value) {
-                        <mat-option [value]="option.value">
-                          {{ option.label }} — {{ option.description }}
-                        </mat-option>
-                      }
-                    </mat-select>
-                    <mat-hint>
-                      Kept with your contributor preferences for this household and chronicle.
-                    </mat-hint>
-                  </mat-form-field>
                   <div class="preference-actions">
                     <button
                       mat-stroked-button
@@ -249,7 +227,8 @@ import {
                     }
                   </div>
                   <p class="detail-hint">
-                    Photos are resized for the timeline; voice notes are transcribed privately.
+                    Photos are resized for the timeline; voice notes are stored privately for
+                    playback.
                   </p>
                 </div>
               </details>
@@ -434,7 +413,6 @@ export class CaptureComponent implements OnInit {
   private readonly session = inject(SessionContextService);
   private readonly memorySave = inject(MemorySaveService);
 
-  readonly cadenceOptions = CADENCE_OPTIONS;
   readonly starterIdea = 'A small moment from this week that made me smile was…';
   readonly chronicleId = computed(() => this.session.activeChronicleId());
   readonly chronicleName = computed(() => this.session.activeChronicle()?.name ?? 'your chronicle');
@@ -468,7 +446,6 @@ export class CaptureComponent implements OnInit {
   text = '';
   tags = '';
   isPrivate = false;
-  cadence: Cadence = 'monthly';
 
   readonly saving = signal(false);
   readonly savingPreferences = signal(false);
@@ -574,12 +551,6 @@ export class CaptureComponent implements OnInit {
     this.persistDraft();
   }
 
-  updateCadence(value: Cadence): void {
-    this.preferencesEdited = true;
-    this.cadence = value;
-    this.persistDraft();
-  }
-
   async savePreferences(): Promise<void> {
     if (this.savingPreferences()) return;
     const alias = this.alias.trim();
@@ -604,16 +575,9 @@ export class CaptureComponent implements OnInit {
       const current = this.loadedContributor;
       const updated = await defaultBffClient.updateContributor(contributorId, {
         displayAlias: withAlias(current?.displayAlias, chronicleId, alias),
-        promptCadence: withCadence(
-          current?.promptCadence ?? current?.cadence,
-          chronicleId,
-          this.cadence,
-        ),
-        cadence: this.cadence,
       });
       this.loadedContributor = updated;
       this.alias = resolveDisplayAlias(updated.displayAlias, chronicleId) || alias;
-      this.cadence = cadenceForChronicle(updated, chronicleId);
       this.statusTone.set('success');
       this.statusMessage.set('Contributor preferences saved.');
       this.persistDraft();
@@ -749,9 +713,9 @@ export class CaptureComponent implements OnInit {
   private successMessage(hasMedia: boolean, hasVoice: boolean, hasPhoto: boolean): string {
     if (!hasMedia) return 'Memory saved to chronicle.';
     if (hasVoice && hasPhoto) {
-      return 'Memory saved with voice note queued for transcription and photo.';
+      return 'Memory saved with voice note and photo.';
     }
-    if (hasVoice) return 'Memory saved with voice note queued for transcription.';
+    if (hasVoice) return 'Memory saved with voice note.';
     return 'Memory saved with photo.';
   }
 
@@ -791,7 +755,6 @@ export class CaptureComponent implements OnInit {
           resolveDisplayAlias(contributor.displayAlias, chronicleId) ||
           contributor.name ||
           this.alias;
-        this.cadence = cadenceForChronicle(contributor, chronicleId);
       }
     } catch {
       /* Preference loading is optional; defaults remain usable for capture. */
@@ -807,9 +770,6 @@ export class CaptureComponent implements OnInit {
     this.text = draft.text;
     this.tags = draft.tags;
     this.isPrivate = draft.isPrivate;
-    if (draft.cadence && CADENCE_OPTIONS.some((option) => option.value === draft.cadence)) {
-      this.cadence = draft.cadence as Cadence;
-    }
   }
 
   private persistDraft(): void {
@@ -820,7 +780,6 @@ export class CaptureComponent implements OnInit {
       alias: this.alias,
       tags: this.tags,
       isPrivate: this.isPrivate,
-      cadence: this.cadence,
     });
   }
 }

@@ -73,7 +73,6 @@ describe('AdminComponent', () => {
     canonicalRelation: 'Grandmother',
     displayAlias: { c1: 'Grandma June' },
     role: 'Owner',
-    cadence: 'monthly',
   } as Contributor;
   const invite = {
     id: 'i1',

@@ -1,7 +1,23 @@
 import { TestBed } from '@angular/core/testing';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { REPORT_THEME_ATTRIBUTE, REPORT_THEME_STORAGE_KEY } from './report-theme';
 import { ReportThemeService } from './report-theme.service';
+
+function installLocalStorage(): Storage {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: vi.fn((key: string) => values.get(key) ?? null),
+    setItem: vi.fn((key: string, value: string) => values.set(key, value)),
+    removeItem: vi.fn((key: string) => values.delete(key)),
+    clear: vi.fn(() => values.clear()),
+    key: vi.fn(),
+    get length() {
+      return values.size;
+    },
+  } as unknown as Storage;
+  vi.stubGlobal('localStorage', storage);
+  return storage;
+}
 
 function installMatchMedia(initialDark: boolean) {
   let dark = initialDark;
@@ -35,10 +51,14 @@ function createService(): ReportThemeService {
   return TestBed.inject(ReportThemeService);
 }
 
+beforeEach(() => {
+  installLocalStorage();
+});
+
 afterEach(() => {
   TestBed.resetTestingModule();
-  vi.unstubAllGlobals();
   localStorage.removeItem(REPORT_THEME_STORAGE_KEY);
+  vi.unstubAllGlobals();
   document.documentElement.removeAttribute(REPORT_THEME_ATTRIBUTE);
   document.documentElement.style.colorScheme = '';
 });

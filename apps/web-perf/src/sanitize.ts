@@ -8,7 +8,7 @@ const SAFE_API_SEGMENTS = new Set([
   'claim',
   'prompts',
   'generate',
-  'chat',
+  'integrations',
   'pending',
   'memories',
   'record',

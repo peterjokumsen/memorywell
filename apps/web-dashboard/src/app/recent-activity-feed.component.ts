@@ -28,9 +28,6 @@ import {
           <p class="section-eyebrow">Across this household</p>
           <h2 id="recent-moments-heading" class="section-title">Recent moments</h2>
         </div>
-        @if (canPrompt()) {
-          <a mat-stroked-button routerLink="/chat" class="prompter-action">Ask Prompter</a>
-        }
       </div>
       @if (loading()) {
         <mw-loading-state title="Loading activity…" />
@@ -120,7 +117,6 @@ export class RecentActivityFeedComponent {
   readonly loading = input<boolean>(false);
   readonly hasMore = input<boolean>(false);
   readonly canManagePrivacy = input<boolean>(false);
-  readonly canPrompt = input<boolean>(false);
   readonly canContribute = input<boolean>(false);
   readonly error = input<string | null>(null);
   readonly showMore = output<void>();

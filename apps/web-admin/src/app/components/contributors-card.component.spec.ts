@@ -14,7 +14,6 @@ describe('ContributorsCardComponent', () => {
     canonicalRelation: 'Grandmother',
     displayAlias: { c1: 'Grandma June' },
     role: 'Owner',
-    cadence: 'monthly',
   } as Contributor;
 
   function render(
@@ -46,31 +45,6 @@ describe('ContributorsCardComponent', () => {
     }).compileComponents();
     fixture = TestBed.createComponent(ContributorsCardComponent);
     component = fixture.componentInstance;
-  });
-
-  it('renders contributor details including role and formatted cadence', () => {
-    render();
-
-    const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('Contributors (1)');
-    expect(text).toContain('Grandma June');
-    expect(text).toContain('Owner');
-    expect(text).toContain('June Hansen · Grandmother · Monthly');
-    expect(
-      fixture.nativeElement.querySelector('button[aria-label="Edit contributor Grandma June"]'),
-    ).not.toBeNull();
-  });
-
-  it('renders per-chronicle cadence from the canonical promptCadence map', () => {
-    const withCadenceMap = {
-      ...contributor,
-      cadence: 'monthly',
-      promptCadence: { c1: 'weekly', c2: 'none' },
-    } as Contributor;
-    render({ contributors: [withCadenceMap], activeChronicleId: 'c2' });
-
-    const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('June Hansen · Grandmother · Paused');
   });
 
   it('renders per-chronicle aliases without object stringification', () => {

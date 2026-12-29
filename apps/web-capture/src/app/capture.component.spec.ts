@@ -44,7 +44,6 @@ describe('CaptureComponent', () => {
               canonicalRelation: 'Family',
               displayAlias: { c1: 'Nana' },
               role: options.role ?? 'Full Contributor',
-              cadence: 'monthly',
             } as Contributor),
         ]),
     );
@@ -98,81 +97,6 @@ describe('CaptureComponent', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
-  });
-
-  it('does not overwrite an alias edit made while preferences are loading', async () => {
-    let resolveContributors: (value: Contributor[]) => void = () => undefined;
-    const pending = new Promise<Contributor[]>((resolve) => {
-      resolveContributors = resolve;
-    });
-    await setup({ contributorsPromise: pending });
-    comp.updateAlias('Nana');
-    resolveContributors([
-      {
-        id: 'c1',
-        householdId: 'h1',
-        name: 'Dev Parent',
-        canonicalRelation: 'Family',
-        displayAlias: { c1: 'Grandma June' },
-        role: 'Full Contributor',
-        cadence: 'none',
-      } as Contributor,
-    ]);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(comp.alias).toBe('Nana');
-    expect(comp.cadence).toBe('monthly');
-  });
-
-  it('loads canonical per-chronicle cadence and saves preferences explicitly', async () => {
-    const existing = {
-      id: 'c1',
-      householdId: 'h1',
-      name: 'Dev Parent',
-      canonicalRelation: 'Family',
-      displayAlias: { c1: 'Granny', c2: 'Granny Two' },
-      role: 'Full Contributor',
-      cadence: 'monthly',
-      promptCadence: { c1: 'weekly', c2: 'none' },
-    } as Contributor;
-    await setup({ contributor: existing });
-    expect(comp.alias).toBe('Granny');
-    expect(comp.cadence).toBe('weekly');
-
-    const updated = {
-      ...existing,
-      displayAlias: { c1: 'Nana', c2: 'Granny Two' },
-      promptCadence: { c1: 'special-occasions', c2: 'none' },
-      cadence: 'special-occasions',
-    } as Contributor;
-    const update = vi.spyOn(defaultBffClient, 'updateContributor').mockResolvedValue(updated);
-    comp.updateAlias('Nana');
-    comp.updateCadence('special-occasions');
-    await comp.savePreferences();
-    fixture.detectChanges();
-
-    expect(update).toHaveBeenCalledWith('c1', {
-      displayAlias: { c1: 'Nana', c2: 'Granny Two' },
-      promptCadence: { c1: 'special-occasions', c2: 'none' },
-      cadence: 'special-occasions',
-    });
-    expect(comp.alias).toBe('Nana');
-    expect(comp.cadence).toBe('special-occasions');
-    expect(comp.statusTone()).toBe('success');
-    expect(comp.statusMessage()).toBe('Contributor preferences saved.');
-
-    vi.spyOn(defaultBffClient, 'createMemory').mockResolvedValue({
-      id: 'm1',
-      chronicleId: 'c1',
-      authorName: 'Dev Parent',
-      authorAlias: 'Nana',
-      authorRelation: 'Family',
-      date: '2026-12-20',
-      text: 'Preferences stay independent.',
-    });
-    comp.updateText('Preferences stay independent.');
-    await comp.saveMemory();
-    expect(update).toHaveBeenCalledTimes(1);
   });
 
   it('shows a meaningful no-chronicle state before writing', async () => {
@@ -234,66 +158,6 @@ describe('CaptureComponent', () => {
     expect(comp.alias).toBe('Nana');
   });
 
-  it('saves optional tags and privacy and resets only the saved memory field', async () => {
-    await setup();
-    const created = {
-      id: 'm1',
-      chronicleId: 'c1',
-      authorName: 'Dev Parent',
-      authorAlias: 'Nana',
-      authorRelation: 'Family',
-      date: '2026-12-20',
-      text: 'We flew kites at the beach.',
-    };
-    const create = vi.spyOn(defaultBffClient, 'createMemory').mockResolvedValue(created);
-    fixture.detectChanges();
-    const form = ngForm();
-    const textarea = fixture.nativeElement.querySelector(
-      'textarea[name="text"]',
-    ) as HTMLTextAreaElement;
-    textarea.value = 'We flew kites at the beach.';
-    textarea.dispatchEvent(new Event('input'));
-    comp.alias = 'Nana';
-    comp.tags = 'beach, family, beach';
-    comp.isPrivate = true;
-    comp.cadence = 'weekly';
-    fixture.detectChanges();
-    expect(form.controls['text'].dirty).toBe(true);
-    await comp.saveMemory(form);
-    fixture.detectChanges();
-
-    expect(create).toHaveBeenCalledWith({
-      chronicleId: 'c1',
-      contributorId: 'c1',
-      alias: 'Nana',
-      text: 'We flew kites at the beach.',
-      tags: ['beach', 'family'],
-      isPrivate: true,
-    });
-    expect(comp.statusTone()).toBe('success');
-    expect(comp.statusMessage()).toBe('Memory saved to chronicle.');
-    expect(comp.text).toBe('');
-    expect(comp.tags).toBe('');
-    expect(comp.isPrivate).toBe(false);
-    expect(comp.alias).toBe('Nana');
-    expect(comp.cadence).toBe('weekly');
-    expect(form.controls['text'].dirty).toBe(false);
-    expect(form.controls['text'].touched).toBe(false);
-    const resetTextarea = fixture.nativeElement.querySelector(
-      'textarea[name="text"]',
-    ) as HTMLTextAreaElement;
-    expect(resetTextarea.value).toBe('');
-    expect(resetTextarea.getAttribute('aria-invalid')).not.toBe('true');
-    expect(fixture.nativeElement.querySelector('.field-error')).toBeNull();
-
-    create.mockResolvedValueOnce({ ...created, id: 'm2' });
-    comp.text = 'A second memory';
-    await comp.saveMemory(form);
-    expect(create).toHaveBeenCalledTimes(2);
-    expect(comp.statusTone()).toBe('success');
-    expect(comp.statusMessage()).toBe('Memory saved to chronicle.');
-  });
-
   it('uploads selected voice and photo media after saving the memory and reports status', async () => {
     await setup();
     const created = {
@@ -348,7 +212,7 @@ describe('CaptureComponent', () => {
       kind: 'photo',
     });
     expect(comp.statusTone()).toBe('success');
-    expect(comp.statusMessage()).toContain('voice note queued for transcription');
+    expect(comp.statusMessage()).toContain('voice note and photo');
     expect(comp.voiceFile()).toBeNull();
     expect(comp.photoFile()).toBeNull();
     expect(comp.text).toBe('');

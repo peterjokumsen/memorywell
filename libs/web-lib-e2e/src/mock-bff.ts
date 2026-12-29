@@ -61,7 +61,6 @@ export const SAMPLE_CONTRIBUTORS: Contributor[] = [
     canonicalRelation: 'Grandmother',
     displayAlias: { 'chronicle-1': 'Grandma June' },
     role: 'Owner',
-    cadence: 'monthly',
   },
   {
     id: 'contributor-2',
@@ -70,7 +69,6 @@ export const SAMPLE_CONTRIBUTORS: Contributor[] = [
     canonicalRelation: 'Uncle',
     displayAlias: { 'chronicle-1': 'Uncle Sam' },
     role: 'Full Contributor',
-    cadence: 'weekly',
   },
 ];
 
@@ -335,8 +333,6 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
         canonicalRelation: String(body?.canonicalRelation ?? ''),
         displayAlias: normalizeAlias(body?.displayAlias),
         role: (body?.role as Contributor['role']) ?? 'Full Contributor',
-        cadence: (body?.cadence as Contributor['cadence']) ?? 'monthly',
-        promptCadence: (body?.promptCadence as Contributor['promptCadence']) ?? undefined,
       };
       contributors.push(contributor);
       return route.fulfill({ status: 201, json: contributor });
@@ -375,19 +371,11 @@ export async function mockBff(page: Page, overrides: MockBffOverrides = {}) {
         json: {
           filename: 'upload',
           size: 16,
-          status: 'queued',
+          status: 'stored',
           kind: 'voice',
           content_hash: 'synthetic-hash',
           derived_variants: [],
         },
-      });
-    }
-    if (method === 'GET' && path === '/api/prompts/pending') {
-      return route.fulfill({ json: { prompt: null } });
-    }
-    if (method === 'POST' && path === '/api/prompts/chat') {
-      return route.fulfill({
-        json: { reply: 'Thank you for sharing that memory.', savedMemoryId: 'memory-saved-1' },
       });
     }
     if (method === 'POST' && path === '/api/invites/claim') {

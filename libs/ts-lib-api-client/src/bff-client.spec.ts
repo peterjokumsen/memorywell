@@ -231,38 +231,6 @@ describe('BffClient', () => {
     expect(form.get('kind')).toBe('voice');
   });
 
-  it('sends chat prompts and fetches pending prompts with session contributor ids', async () => {
-    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
-      if (url.startsWith('/api/prompts/pending')) {
-        return new Response(
-          JSON.stringify({
-            prompt: { id: 'p1', question: 'Tell me more?', kind: 'followup' },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
-      }
-      return new Response(JSON.stringify({ reply: 'Lovely.', savedMemoryId: 'm1' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-    const client = new BffClient({ fetchImpl: fetchMock });
-
-    const chat = await client.sendChatPrompt({
-      chronicleId: 'c1',
-      contributorId: 'contrib-1',
-      message: 'We went to the zoo.',
-    });
-    const pending = await client.getPendingPrompt('c1', 'contrib-1');
-
-    expect(chat).toEqual({ reply: 'Lovely.', savedMemoryId: 'm1' });
-    expect(pending).toMatchObject({ id: 'p1', question: 'Tell me more?' });
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/prompts/pending?chronicleId=c1&contributorId=contrib-1',
-      expect.objectContaining({ credentials: 'include' }),
-    );
-  });
-
   it('claims an invite with a token and display alias', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
@@ -317,5 +285,54 @@ describe('BffClient', () => {
       '/api/review/alias/flag%2F2/apply',
       expect.objectContaining({ method: 'POST', credentials: 'include' }),
     );
+  });
+
+  it('lists, creates and revokes integration grants', async () => {
+    const grant = {
+      id: 'g1',
+      householdId: 'h1',
+      chronicleId: 'c1',
+      scopes: ['memory.read'],
+      clientId: 'Client',
+      status: 'active',
+      createdAt: '2026-12-29T10:00:00Z',
+      revokedAt: null,
+      expiresAt: null,
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ grants: [grant], availableScopes: ['memory.read'] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(grant), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...grant, status: 'revoked' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    const client = new BffClient({ fetchImpl: fetchMock });
+
+    expect((await client.listIntegrationGrants(true)).grants).toHaveLength(1);
+    await client.createIntegrationGrant({
+      chronicleId: 'c1',
+      scopes: ['memory.read'],
+      clientId: 'Client',
+    });
+    await client.revokeIntegrationGrant('g1');
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/grants?includeRevoked=true');
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/grants');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST' });
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/grants/g1/revoke');
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: 'POST' });
   });
 });

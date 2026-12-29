@@ -6,7 +6,7 @@
     "analytics": false
   },
   "projects": {
-    "web-chat": {
+    "web-integrations": {
       "projectType": "application",
       "root": "",
       "sourceRoot": "src",
@@ -15,16 +15,16 @@
         "build": {
           "builder": "@angular-architects/native-federation:build",
           "options": {
-            "target": "web-chat:esbuild:production",
-            "cachePath": "../../.cache/native-federation/web-chat"
+            "target": "web-integrations:esbuild:production",
+            "cachePath": "../../.cache/native-federation/web-integrations"
           },
           "configurations": {
             "development": {
-              "target": "web-chat:esbuild:development",
+              "target": "web-integrations:esbuild:development",
               "dev": true
             },
             "production": {
-              "target": "web-chat:esbuild:production"
+              "target": "web-integrations:esbuild:production"
             }
           },
           "defaultConfiguration": "production"
@@ -32,7 +32,7 @@
         "esbuild": {
           "builder": "@angular/build:application",
           "options": {
-            "outputPath": "../../dist/apps/web-chat",
+            "outputPath": "../../dist/apps/web-integrations",
             "browser": "src/main.ts",
             "tsConfig": "tsconfig.app.json",
             "inlineStyleLanguage": "scss",
@@ -58,8 +58,8 @@
         "serve": {
           "builder": "@angular-architects/native-federation:build",
           "options": {
-            "target": "web-chat:serve-original:development",
-            "cachePath": "../../.cache/native-federation/web-chat",
+            "target": "web-integrations:serve-original:development",
+            "cachePath": "../../.cache/native-federation/web-integrations",
             "rebuildDelay": 0,
             "dev": true,
             "port": 4204
@@ -69,10 +69,10 @@
           "builder": "@angular/build:dev-server",
           "configurations": {
             "production": {
-              "buildTarget": "web-chat:esbuild:production"
+              "buildTarget": "web-integrations:esbuild:production"
             },
             "development": {
-              "buildTarget": "web-chat:esbuild:development"
+              "buildTarget": "web-integrations:esbuild:development"
             }
           },
           "defaultConfiguration": "development"
@@ -80,7 +80,7 @@
         "test": {
           "builder": "@angular/build:unit-test",
           "options": {
-            "buildTarget": "web-chat:esbuild:development"
+            "buildTarget": "web-integrations:esbuild:development"
           }
         }
       }

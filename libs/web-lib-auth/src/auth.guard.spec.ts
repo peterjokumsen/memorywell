@@ -144,7 +144,7 @@ describe('web-lib-auth route guards', () => {
     expect(routeGuardKindForPath('/dashboard?tab=1')).toBe('auth');
     expect(routeGuardKindForPath('/timeline')).toBe('auth');
     expect(routeGuardKindForPath('/capture')).toBe('contributor');
-    expect(routeGuardKindForPath('/chat')).toBe('contributor');
+    expect(routeGuardKindForPath('/integrations')).toBe('contributor');
     expect(routeGuardKindForPath('/review')).toBe('owner');
     expect(routeGuardKindForPath('/admin/users')).toBe('owner');
     expect(routeGuardKindForPath('/locked')).toBe('locked');

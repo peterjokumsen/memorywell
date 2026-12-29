@@ -36,14 +36,21 @@ export interface UploadedMedia {
   derived?: Record<string, string>;
 }
 
-export interface PendingPrompt {
+export interface IntegrationGrant {
   id: string;
-  question?: string | null;
-  kind?: string;
-  status?: string;
-  createdAt?: string;
-  deliveredAt?: string;
-  respondedAt?: string;
+  householdId: string;
+  chronicleId: string;
+  scopes: string[];
+  clientId?: string | null;
+  status: 'active' | 'revoked';
+  createdAt: string;
+  revokedAt?: string | null;
+  expiresAt?: string | null;
+}
+
+export interface IntegrationGrantList {
+  grants: IntegrationGrant[];
+  availableScopes: string[];
 }
 
 function buildQuery(params?: Record<string, string>): string {
@@ -149,16 +156,7 @@ export class BffClient {
   async updateContributor(
     id: string,
     payload: Partial<
-      Pick<
-        Contributor,
-        | 'name'
-        | 'canonicalRelation'
-        | 'displayAlias'
-        | 'role'
-        | 'cadence'
-        | 'promptCadence'
-        | 'avatar'
-      >
+      Pick<Contributor, 'name' | 'canonicalRelation' | 'displayAlias' | 'role' | 'avatar'>
     >,
   ): Promise<Contributor> {
     const doc = await this.patch<unknown>('contributors', id, payload);
@@ -251,20 +249,6 @@ export class BffClient {
     );
   }
 
-  sendChatPrompt(payload: {
-    chronicleId: string;
-    contributorId: string;
-    message: string;
-    persona?: string;
-    promptId?: string;
-  }): Promise<{ reply: string; savedMemoryId?: string; followupPromptId?: string }> {
-    return apiJson<{ reply: string; savedMemoryId?: string; followupPromptId?: string }>(
-      '/api/prompts/chat',
-      { method: 'POST', body: JSON.stringify(payload) },
-      this.config,
-    );
-  }
-
   uploadMedia(
     file: Blob,
     payload: {
@@ -286,13 +270,30 @@ export class BffClient {
     return apiJson<UploadedMedia>('/api/uploads', { method: 'POST', body: form }, this.config);
   }
 
-  getPendingPrompt(chronicleId: string, contributorId: string): Promise<PendingPrompt | null> {
-    const query = new URLSearchParams({ chronicleId, contributorId }).toString();
-    return apiJson<{ prompt: PendingPrompt | null }>(
-      `/api/prompts/pending?${query}`,
-      {},
+  listIntegrationGrants(includeRevoked = false): Promise<IntegrationGrantList> {
+    const suffix = includeRevoked ? '?includeRevoked=true' : '';
+    return apiJson<IntegrationGrantList>(`/api/v1/grants${suffix}`, {}, this.config);
+  }
+
+  createIntegrationGrant(payload: {
+    chronicleId: string;
+    scopes: string[];
+    clientId?: string;
+    expiresAt?: string;
+  }): Promise<IntegrationGrant> {
+    return apiJson<IntegrationGrant>(
+      '/api/v1/grants',
+      { method: 'POST', body: JSON.stringify(payload) },
       this.config,
-    ).then((response) => response.prompt ?? null);
+    );
+  }
+
+  revokeIntegrationGrant(id: string): Promise<IntegrationGrant> {
+    return apiJson<IntegrationGrant>(
+      `/api/v1/grants/${encodeURIComponent(id)}/revoke`,
+      { method: 'POST' },
+      this.config,
+    );
   }
 }
 

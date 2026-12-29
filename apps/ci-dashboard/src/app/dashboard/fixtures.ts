@@ -192,8 +192,8 @@ function dashboardBase(): DashboardReport {
               durationSeconds: null,
             },
             {
-              id: 'web-chat:build',
-              project: 'web-chat',
+              id: 'web-integrations:build',
+              project: 'web-integrations',
               target: 'build',
               status: 'success',
               cache: 'miss',
@@ -204,8 +204,8 @@ function dashboardBase(): DashboardReport {
       ],
       slowestTasks: [
         {
-          id: 'web-chat:build',
-          project: 'web-chat',
+          id: 'web-integrations:build',
+          project: 'web-integrations',
           target: 'build',
           status: 'success',
           cache: 'miss',

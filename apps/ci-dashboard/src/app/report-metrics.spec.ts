@@ -94,7 +94,7 @@ describe('sortEntries', () => {
     comparisonPixels: 100,
   });
   const invalid = entry({
-    app: 'web-chat',
+    app: 'web-integrations',
     state: 'invalid',
     diffPixels: 25,
     comparisonPixels: 0,
@@ -118,9 +118,9 @@ describe('sortEntries', () => {
     expect(sortEntries(mixed, 'app').map((item) => item.app)).toEqual([
       'web-admin',
       'web-capture',
-      'web-chat',
       'web-dashboard',
       'web-dashboard',
+      'web-integrations',
       'web-review',
       'web-shell',
       'web-timeline',

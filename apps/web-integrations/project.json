@@ -1,13 +1,13 @@
 {
-  "name": "web-chat",
+  "name": "web-integrations",
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
-  "sourceRoot": "apps/web-chat/src",
+  "sourceRoot": "apps/web-integrations/src",
   "projectType": "application",
   "tags": ["scope:web", "type:remote", "platform:angular"],
   "targets": {
     "build": {
       "executor": "@memorywell/web-plugin:build",
-      "outputs": ["{workspaceRoot}/dist/apps/web-chat"],
+      "outputs": ["{workspaceRoot}/dist/apps/web-integrations"],
       "inputs": ["default", "nodeShared", "webTooling", "^production"]
     },
     "serve": {
@@ -25,7 +25,7 @@
         "webTooling",
         "^production"
       ],
-      "outputs": ["{workspaceRoot}/coverage/apps/web-chat"],
+      "outputs": ["{workspaceRoot}/coverage/apps/web-integrations"],
       "configurations": {
         "coverage": {
           "coverage": true
@@ -41,7 +41,7 @@
         "webTooling",
         "^production"
       ],
-      "outputs": ["{workspaceRoot}/coverage/apps/web-chat"],
+      "outputs": ["{workspaceRoot}/coverage/apps/web-integrations"],
       "options": {
         "coverage": true
       }

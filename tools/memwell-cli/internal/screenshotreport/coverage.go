@@ -78,11 +78,11 @@ var expectedAppStates = map[string][]string{
 		"error",
 		errorDark,
 	},
-	"web-chat": {
+	"web-integrations": {
 		"ready",
 		readyDark,
-		"conversation",
-		"conversation-dark",
+		"active",
+		"active-dark",
 		"error",
 		errorDark,
 	},
@@ -123,7 +123,7 @@ var expectedApps = []string{
 	"web-dashboard",
 	"web-timeline",
 	"web-capture",
-	"web-chat",
+	"web-integrations",
 	"web-review",
 	"web-admin",
 	"web-admin-invite-claim",
