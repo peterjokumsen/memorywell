@@ -572,12 +572,34 @@ class ContributorApiService:
         if context is None or chronicle_id is None:
             return _json_error(403, "Forbidden")
         if resource_type == "media":
-            denied = await self._authorize_replay_memory(
-                principal, context, chronicle_id, resource_id, "PATCH"
-            )
-            if denied is not None:
-                return denied
-            return dict(existing.get("result") or {}), ""
+            return await self._replay_media(principal, existing, context, chronicle_id, resource_id)
+        return await self._replay_stored_resource(
+            principal, context, chronicle_id, resource_type, resource_id
+        )
+
+    async def _replay_media(
+        self,
+        principal: AuthenticatedPrincipal,
+        existing: dict[str, Any],
+        context: dict[str, Any],
+        chronicle_id: str,
+        resource_id: str,
+    ) -> tuple[dict[str, Any], str] | BffResult:
+        denied = await self._authorize_replay_memory(
+            principal, context, chronicle_id, resource_id, "PATCH"
+        )
+        if denied is not None:
+            return denied
+        return dict(existing.get("result") or {}), ""
+
+    async def _replay_stored_resource(
+        self,
+        principal: AuthenticatedPrincipal,
+        context: dict[str, Any],
+        chronicle_id: str,
+        resource_type: str,
+        resource_id: str,
+    ) -> tuple[dict[str, Any], str] | BffResult:
         container = "memories" if resource_type == "memory" else "transcripts"
         current = await self._store.find_versioned_async(container, resource_id, chronicle_id)
         if current is None or is_deleted(current.document):
@@ -594,14 +616,26 @@ class ContributorApiService:
         if denied is not None:
             return denied
         if resource_type == "transcript":
-            memory_id = read_string(current.document, "memoryId")
-            if memory_id:
-                denied = await self._authorize_replay_memory(
-                    principal, context, chronicle_id, memory_id, "PATCH"
-                )
-                if denied is not None:
-                    return denied
+            denied = await self._authorize_replay_transcript_memory(
+                principal, current.document, context, chronicle_id
+            )
+            if denied is not None:
+                return denied
         return current.document, current.version
+
+    async def _authorize_replay_transcript_memory(
+        self,
+        principal: AuthenticatedPrincipal,
+        transcript: dict[str, Any],
+        context: dict[str, Any],
+        chronicle_id: str,
+    ) -> BffResult | None:
+        memory_id = read_string(transcript, "memoryId")
+        if not memory_id:
+            return None
+        return await self._authorize_replay_memory(
+            principal, context, chronicle_id, memory_id, "PATCH"
+        )
 
     async def _authorize_replay_memory(
         self,
