@@ -7,8 +7,6 @@ paths = [
   "backends/core/tests",
   "backends/bff/memorywell_bff",
   "backends/bff/tests",
-  "backends/workers/memorywell_workers",
-  "backends/workers/tests",
 ]
 
 [advisory]

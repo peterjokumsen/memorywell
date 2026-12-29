@@ -97,7 +97,6 @@ class NxInputBoundaryTests(unittest.TestCase):
         for relative, package in [
             ("backends/core", "memorywell_core"),
             ("backends/bff", "memorywell_bff"),
-            ("backends/workers", "memorywell_workers"),
         ]:
             project = load_json(ROOT / relative / "project.json")
             self.assertIn("platform:python", project["tags"], relative)
@@ -131,7 +130,7 @@ class NxInputBoundaryTests(unittest.TestCase):
             )
             expected_cov = (
                 f'--cov=backends/{relative.removeprefix("backends/")}'
-                if relative in {"backends/bff", "backends/workers"}
+                if relative in {"backends/bff"}
                 else f'--cov=backends/{relative.removeprefix("backends/")}/{package}'
             )
             self.assertIn(
@@ -143,7 +142,7 @@ class NxInputBoundaryTests(unittest.TestCase):
                 [f"{{workspaceRoot}}/coverage/backends/{relative.removeprefix('backends/')}"],
             )
         self.assertFalse((ROOT / "backends" / "workspace").exists())
-        for relative in ("backends/bff", "backends/core", "backends/workers"):
+        for relative in ("backends/bff", "backends/core"):
             self.assertFalse((ROOT / relative / "tests" / "project.json").exists())
 
     def test_every_project_declares_matching_platform_inputs(self):

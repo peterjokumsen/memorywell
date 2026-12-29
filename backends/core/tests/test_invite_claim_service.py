@@ -5,7 +5,6 @@ from unittest import mock
 
 import pytest
 
-from memorywell_core.events import RecordingEventPublisher
 from memorywell_core.invites import (
     InviteClaimRateLimiter,
     InviteClaimService,
@@ -59,10 +58,10 @@ async def seed(inv=None, contributors=()):
     return documents
 
 
-def service(documents, events, logger=None, limiter=None, now=NOW):
+def service(documents, events=None, logger=None, limiter=None, now=NOW):
+    del events
     return InviteClaimService(
         documents,
-        events,
         limiter or InviteClaimRateLimiter(),
         logger,
         lambda: now,
@@ -71,8 +70,7 @@ def service(documents, events, logger=None, limiter=None, now=NOW):
 
 async def test_valid_token_claims_invite_creates_contributor_and_records_history() -> None:
     documents = await seed()
-    events = RecordingEventPublisher()
-    svc = service(documents, events)
+    svc = service(documents)
     result = await svc.claim_async(claimer(), TOKEN, "Nana")
     assert result.succeeded
     assert result.status_code == 200
@@ -100,15 +98,11 @@ async def test_valid_token_claims_invite_creates_contributor_and_records_history
     assert contributor["canonicalRelation"] == "Cousin"
     assert contributor["displayAlias"]["c1"] == "Nana"
     assert contributor["displayAlias"]["*"] == "Nana"
-    assert contributor["promptCadence"]["c1"] == "monthly"
     history = (await documents.list_async("aliasHistory"))[0]
     assert history["sourceInviteId"] == INVITE_ID
     assert history["newAlias"] == "Nana"
     assert history["chronicleId"] == "c1"
     assert history["contributorId"] == contributor["id"]
-    assert any(item.event_type == "invite.claimed" for item in events.events)
-    assert any(item.event_type == "alias.updated" for item in events.events)
-    assert not any(TOKEN in str(value) for item in events.events for value in item.data.values())
 
 
 async def test_updating_existing_contributor_preserves_other_aliases_and_uses_canonical_map() -> (
@@ -124,8 +118,7 @@ async def test_updating_existing_contributor_preserves_other_aliases_and_uses_ca
         "promptCadence": {"c1": "weekly"},
     }
     documents = await seed(contributors=(existing,))
-    events = RecordingEventPublisher()
-    result = await service(documents, events).claim_async(claimer(), TOKEN, "Nana")
+    result = await service(documents).claim_async(claimer(), TOKEN, "Nana")
     assert result.succeeded
     contributors = await documents.list_async("contributors")
     assert len(contributors) == 1
@@ -135,16 +128,13 @@ async def test_updating_existing_contributor_preserves_other_aliases_and_uses_ca
     assert contributor["displayAlias"]["c1"] == "Nana"
     assert contributor["displayAlias"]["*"] == "Nana"
     assert contributor["displayAlias"]["other"] == "Auntie"
-    assert contributor["promptCadence"]["c1"] == "weekly"
     history = (await documents.list_async("aliasHistory"))[0]
     assert history["previousAlias"] == "Old Nana"
 
 
 async def test_legacy_plaintext_code_is_accepted_upgraded_and_removed() -> None:
     documents = await seed(invite(use_hash=False))
-    result = await service(documents, RecordingEventPublisher()).claim_async(
-        claimer(), TOKEN, "Nana"
-    )
+    result = await service(documents, None).claim_async(claimer(), TOKEN, "Nana")
     assert result.succeeded
     stored = await documents.get_async("invites", INVITE_ID)
     assert stored is not None
@@ -175,9 +165,7 @@ async def test_invalid_lifecycle_tokens_are_rejected_without_leaking_token(
     logger.handlers = [RecordingHandler()]
     logger.setLevel(logging.DEBUG)
     with mock.patch.object(logger, "propagate", False):
-        result = await service(documents, RecordingEventPublisher(), logger=logger).claim_async(
-            claimer(), TOKEN, "Nana"
-        )
+        result = await service(documents, None, logger=logger).claim_async(claimer(), TOKEN, "Nana")
     assert result.status_code == expected
     assert result.document is None
     assert TOKEN not in (result.error or "")
@@ -187,9 +175,7 @@ async def test_invalid_lifecycle_tokens_are_rejected_without_leaking_token(
 
 async def test_unknown_token_is_rejected_safely() -> None:
     documents = await seed()
-    result = await service(documents, RecordingEventPublisher()).claim_async(
-        claimer(), "wrong-token", "Nana"
-    )
+    result = await service(documents, None).claim_async(claimer(), "wrong-token", "Nana")
     assert result.status_code == 400
     assert "wrong-token" not in (result.error or "")
     stored = await documents.get_async("invites", INVITE_ID)
@@ -205,7 +191,7 @@ async def test_duplicate_alias_and_missing_alias_are_rejected() -> None:
         "displayAlias": {"c1": "Nana"},
     }
     documents = await seed(contributors=(existing,))
-    svc = service(documents, RecordingEventPublisher())
+    svc = service(documents, None)
     conflict = await svc.claim_async(claimer(), TOKEN, "Nana")
     missing = await svc.claim_async(claimer(), TOKEN, " ")
     assert conflict.status_code == 409
@@ -238,7 +224,7 @@ async def test_concurrent_claims_succeed_once_and_do_not_duplicate_contributors(
         async def delete_async(self, *args, **kwargs):
             await self._wrapped.delete_async(*args, **kwargs)
 
-    svc = service(HookStore(inner), RecordingEventPublisher())
+    svc = service(HookStore(inner), None)
     results = await asyncio.gather(
         svc.claim_async(claimer(), TOKEN, "Nana"),
         svc.claim_async(claimer(), TOKEN, "Nana"),
@@ -252,7 +238,7 @@ async def test_concurrent_claims_succeed_once_and_do_not_duplicate_contributors(
 async def test_rate_limiter_rejects_excess_attempts() -> None:
     documents = await seed()
     limiter = InviteClaimRateLimiter(2, timedelta(minutes=1), lambda: NOW)
-    svc = service(documents, RecordingEventPublisher(), limiter=limiter)
+    svc = service(documents, None, limiter=limiter)
     first = await svc.claim_async(claimer(), "bad-1", "Nana")
     second = await svc.claim_async(claimer(), "bad-2", "Nana")
     third = await svc.claim_async(claimer(), "bad-3", "Nana")
@@ -288,7 +274,7 @@ async def test_contributor_write_failure_rolls_back_invite() -> None:
         async def delete_async(self, *args, **kwargs):
             await inner.delete_async(*args, **kwargs)
 
-    svc = service(HookStore(), RecordingEventPublisher())
+    svc = service(HookStore(), None)
     result = await svc.claim_async(claimer(), TOKEN, "Nana")
     assert result.status_code == 500
     stored_invite = await inner.get_async("invites", INVITE_ID)

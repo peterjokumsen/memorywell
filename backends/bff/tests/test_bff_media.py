@@ -8,9 +8,7 @@ from memorywell_bff.application import create_bff_application
 from memorywell_bff.http import BffHttpRequest
 from memorywell_bff.store import InMemoryBffCosmosStore
 from memorywell_core.errors import InvalidOperationError
-from memorywell_core.events import RecordingEventPublisher
 from memorywell_core.media import InMemoryMediaBlobStore
-from memorywell_core.persistence import Uuid5
 from memorywell_core.security import AuthenticatedPrincipal
 
 
@@ -96,8 +94,7 @@ async def test_photo_upload_persists_derivatives_links_memory_and_retrieves() ->
     store = InMemoryBffCosmosStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    publisher = RecordingEventPublisher()
-    app = create_bff_application({}, store=store, event_publisher=publisher, media_store=blobs)
+    app = create_bff_application({}, store=store, media_store=blobs)
     content_type, body = await multipart(
         [
             ("chronicle_id", "c1"),
@@ -115,7 +112,6 @@ async def test_photo_upload_persists_derivatives_links_memory_and_retrieves() ->
     assert payload["status"] == "stored"
     assert payload["container"] == "photos"
     assert set(payload["derived_variants"]) == {"display", "thumbnail"}
-    assert publisher.events == []
     memory = await store.find_async("memories", "m1", "c1")
     assert memory is not None
     assert memory["photoUrl"] == "/api/media/m1?kind=photo&variant=display"
@@ -161,12 +157,11 @@ async def test_photo_upload_persists_derivatives_links_memory_and_retrieves() ->
     assert invalid_variant.status_code == 422
 
 
-async def test_voice_upload_links_memory_and_publishes_versioned_event() -> None:
+async def test_voice_upload_links_memory_and_returns_stored() -> None:
     store = InMemoryBffCosmosStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    publisher = RecordingEventPublisher()
-    app = create_bff_application({}, store=store, event_publisher=publisher, media_store=blobs)
+    app = create_bff_application({}, store=store, media_store=blobs)
     audio = b"ID3" + b"\x00" * 32
     content_type, body = await multipart(
         [
@@ -186,15 +181,9 @@ async def test_voice_upload_links_memory_and_publishes_versioned_event() -> None
     )
     assert response.status_code == 200
     payload = json.loads(response.text)
-    assert payload["status"] == "queued"
+    assert payload["status"] == "stored"
     assert payload["container"] == "voice-notes"
-    assert len(publisher.events) == 1
-    event = publisher.events[0]
-    assert event.event_type == "voice.received"
-    assert event.id == str(Uuid5.create(f"voice.received|m1|{payload['content_hash']}"))
-    assert event.data["container"] == "voice-notes"
-    assert event.data["blob_name"] == payload["blob_name"]
-    assert event.data["contributor_id"] == "contrib-1"
+    assert "event_id" not in payload
     assert await blobs.get_blob_async("voice-notes", payload["blob_name"]) == audio
     memory = await store.find_async("memories", "m1", "c1")
     assert memory is not None
@@ -226,9 +215,7 @@ async def test_media_upload_rejects_invalid_type_photo_kind_mismatch_and_bad_mem
     store = InMemoryBffCosmosStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    app = create_bff_application(
-        {}, store=store, event_publisher=RecordingEventPublisher(), media_store=blobs
-    )
+    app = create_bff_application({}, store=store, media_store=blobs)
     content_type, body = await multipart(
         [
             ("chronicle_id", "c1"),
@@ -370,8 +357,7 @@ async def test_upload_rejects_missing_or_deleted_memory_without_success() -> Non
     store = InMemoryBffCosmosStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    publisher = RecordingEventPublisher()
-    app = create_bff_application({}, store=store, event_publisher=publisher, media_store=blobs)
+    app = create_bff_application({}, store=store, media_store=blobs)
     await store.delete_async("memories", "m1", "c1")
     content_type, body = await multipart(
         [
@@ -411,7 +397,6 @@ async def test_upload_rejects_missing_or_deleted_memory_without_success() -> Non
         )
     )
     assert deleted_photo.status_code == 404
-    assert publisher.events == []
     deleted = await store.find_async("memories", "m1", "c1")
     assert deleted is not None and deleted["isDeleted"] is True
 
@@ -433,7 +418,6 @@ async def test_upload_rejects_missing_or_deleted_memory_without_success() -> Non
         )
     )
     assert missing_voice.status_code == 404
-    assert publisher.events == []
 
 
 async def test_upload_reports_conflict_when_media_link_mutation_fails() -> None:
@@ -448,8 +432,7 @@ async def test_upload_reports_conflict_when_media_link_mutation_fails() -> None:
     store = ConflictingStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    publisher = RecordingEventPublisher()
-    app = create_bff_application({}, store=store, event_publisher=publisher, media_store=blobs)
+    app = create_bff_application({}, store=store, media_store=blobs)
     audio = b"ID3" + b"\x00" * 16
     content_type, body = await multipart(
         [
@@ -468,4 +451,3 @@ async def test_upload_reports_conflict_when_media_link_mutation_fails() -> None:
         )
     )
     assert response.status_code == 409
-    assert publisher.events == []

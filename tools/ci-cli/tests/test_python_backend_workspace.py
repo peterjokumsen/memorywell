@@ -18,17 +18,17 @@ class PythonBackendWorkspaceTests(unittest.TestCase):
     def test_locked_uv_workspace_pins_python_311_and_all_members(self):
         lock = (BACKENDS / "uv.lock").read_text(encoding="utf-8")
         self.assertIn('requires-python = "==3.11.*"', lock)
-        for package in ("memorywell-backends", "memorywell-core", "memorywell-bff", "memorywell-workers"):
+        for package in ("memorywell-backends", "memorywell-core", "memorywell-bff"):
             self.assertIn(f'name = "{package}"', lock)
         for tool in ('name = "pytest"', 'name = "pytest-cov"', 'name = "ruff"', 'name = "complexipy"', 'name = "pyright"'):
             self.assertIn(tool, lock)
         root = _load_toml(BACKENDS / "pyproject.toml")
-        self.assertEqual(root["tool"]["uv"]["workspace"]["members"], ["core", "bff", "workers"])
+        self.assertEqual(root["tool"]["uv"]["workspace"]["members"], ["core", "bff"])
         self.assertEqual((ROOT / ".github" / "toolchains" / "uv-version").read_text().strip(), "0.13.0")
         self.assertEqual((ROOT / ".github" / "toolchains" / "python-version").read_text().strip(), "3.11")
 
     def test_hosts_depend_on_shared_core_workspace_package(self):
-        for name in ("bff", "workers"):
+        for name in ("bff",):
             project = _load_toml(BACKENDS / name / "pyproject.toml")
             self.assertIn("memorywell-core", project["project"]["dependencies"])
             self.assertEqual(
@@ -39,7 +39,7 @@ class PythonBackendWorkspaceTests(unittest.TestCase):
             self.assertIn("azure-functions", " ".join(project["project"]["dependencies"]))
         core = _load_toml(BACKENDS / "core" / "pyproject.toml")
         deps = " ".join(core["project"]["dependencies"])
-        for expected in ("azure-identity", "azure-cosmos", "azure-eventgrid", "psycopg", "opentelemetry"):
+        for expected in ("azure-identity", "azure-cosmos", "azure-storage-blob", "opentelemetry"):
             self.assertIn(expected, deps)
 
     def test_quality_tooling_configuration_and_toolchain_action(self):
@@ -86,7 +86,7 @@ class PythonBackendWorkspaceTests(unittest.TestCase):
         self.assertNotIn("sonar.cs.", properties)
         self.assertIn(
             "sonar.python.coverage.reportPaths=coverage/backends/core/coverage.xml,"
-            "coverage/backends/bff/coverage.xml,coverage/backends/workers/coverage.xml,"
+            "coverage/backends/bff/coverage.xml,"
             "coverage/tools/ci-cli/coverage.xml",
             properties,
         )

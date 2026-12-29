@@ -336,8 +336,6 @@ importers:
 
   backends/core: {}
 
-  backends/workers: {}
-
   libs/ts-lib-api-client: {}
 
   libs/ts-lib-api-types: {}

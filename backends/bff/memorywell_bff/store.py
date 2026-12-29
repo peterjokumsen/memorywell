@@ -404,7 +404,6 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
         "chronicles": _HOUSEHOLD_ID_PATH,
         "contributors": _HOUSEHOLD_ID_PATH,
         "invites": _HOUSEHOLD_ID_PATH,
-        "prompts": _CHRONICLE_ID_PATH,
         "memories": _CHRONICLE_ID_PATH,
         "transcripts": _CHRONICLE_ID_PATH,
         "flags": _CHRONICLE_ID_PATH,

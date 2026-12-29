@@ -24,13 +24,11 @@ REQUIREMENTS_FILE_NAME = "requirements.txt"
 PYPROJECT_FILE_NAME = "pyproject.toml"
 HOSTS = {
     "bff": "memorywell-bff",
-    "workers": "memorywell-workers",
 }
 WORKSPACE_PACKAGES = {
     "memorywell-backends",
     "memorywell-core",
     "memorywell-bff",
-    "memorywell-workers",
 }
 
 
@@ -205,7 +203,6 @@ def validate_host_runtime(root: Path) -> list[str]:
         root / "backends" / PYPROJECT_FILE_NAME,
         root / "backends" / "core" / PYPROJECT_FILE_NAME,
         root / "backends" / "bff" / PYPROJECT_FILE_NAME,
-        root / "backends" / "workers" / PYPROJECT_FILE_NAME,
     ):
         if not path.is_file():
             problems.append(f"missing runtime project file: {path}")

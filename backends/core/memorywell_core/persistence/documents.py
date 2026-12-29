@@ -100,19 +100,16 @@ async def mutate_document_async(
 
 class DocumentContainers:
     CHRONICLE_ID_PARTITION_KEY = _CHRONICLE_ID_PATH
-    CONSUMER_EVENTS_CONTAINER = "consumerEvents"
     PARTITION_KEYS: dict[str, str] = {
         "households": "/id",
+        "instance": "/id",
         "chronicles": _HOUSEHOLD_ID_PATH,
         "contributors": _HOUSEHOLD_ID_PATH,
         "invites": _HOUSEHOLD_ID_PATH,
-        "prompts": _CHRONICLE_ID_PATH,
         "memories": _CHRONICLE_ID_PATH,
         "transcripts": _CHRONICLE_ID_PATH,
         "flags": _CHRONICLE_ID_PATH,
         "aliasHistory": _CHRONICLE_ID_PATH,
-        "digests": _CHRONICLE_ID_PATH,
-        "consumerEvents": "/consumer",
     }
 
     @staticmethod
@@ -332,45 +329,6 @@ class CosmosConfiguration:
             else ManagedIdentityCredential()
         )
         return CosmosClient(endpoint, credential=credential, **options)
-
-
-class CosmosVectorQuery:
-    @staticmethod
-    def build_query_text(chronicle_id: str, contributor_id: str, household_id: str | None) -> str:
-        conditions = [
-            "c.chronicleId = @chronicleId",
-            "(NOT IS_DEFINED(c.isDeleted) OR c.isDeleted = false)",
-            "IS_DEFINED(c.embedding)",
-            "ARRAY_LENGTH(c.embedding) = 1536",
-        ]
-        if contributor_id and contributor_id.strip():
-            conditions.append("c.contributorId = @contributorId")
-        if household_id and household_id.strip():
-            conditions.append("c.householdId = @householdId")
-        return (
-            "SELECT TOP @topK * FROM c WHERE "
-            + " AND ".join(conditions)
-            + " ORDER BY VectorDistance(c.embedding, @embedding)"
-        )
-
-    @staticmethod
-    def build_parameters(
-        chronicle_id: str,
-        contributor_id: str,
-        household_id: str | None,
-        embedding: list[float],
-        top_k: int,
-    ) -> list[dict[str, Any]]:
-        parameters: list[dict[str, Any]] = [
-            {"name": "@chronicleId", "value": chronicle_id},
-            {"name": "@embedding", "value": list(embedding)},
-            {"name": "@topK", "value": top_k},
-        ]
-        if contributor_id and contributor_id.strip():
-            parameters.append({"name": "@contributorId", "value": contributor_id})
-        if household_id and household_id.strip():
-            parameters.append({"name": "@householdId", "value": household_id})
-        return parameters
 
 
 def _clone_without_etag(document: dict[str, Any]) -> dict[str, Any]:

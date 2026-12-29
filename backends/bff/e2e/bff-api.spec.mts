@@ -332,7 +332,7 @@ test.describe('BFF session, bootstrap, membership CRUD API', () => {
     expect(openApi.paths['/api/session'].get).toBeTruthy();
     expect(openApi.paths['/api/households/{id}'].patch).toBeTruthy();
     expect(openApi.paths['/api/invites/claim'].post).toBeTruthy();
-    expect(openApi.paths['/api/prompts/generate'].post).toBeTruthy();
+    expect(openApi.paths['/api/review/report'].post).toBeTruthy();
     expect(openApi.paths['/api/uploads'].post).toBeTruthy();
     expect(openApi.paths['/api/memories/record'].post).toBeTruthy();
     expect(openApi.paths['/api/health'].get).toBeTruthy();

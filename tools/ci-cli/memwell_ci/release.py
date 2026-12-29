@@ -9,7 +9,6 @@ from typing import Callable
 NON_RELEASABLE_PROJECTS = frozenset({"infra"})
 LEGACY_TAG_PREFIXES = {
     "backends-bff": "MemoryWell.WebBff",
-    "backends-workers": "MemoryWell.Functions",
     "backends-core": "MemoryWell.Core",
 }
 

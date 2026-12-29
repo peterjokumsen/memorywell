@@ -16,19 +16,19 @@ dev = [
 ]
 
 [tool.uv.workspace]
-members = ["core", "bff", "workers"]
+members = ["core", "bff"]
 
 [tool.uv]
 required-version = ">=0.13,<0.14"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["core/tests", "bff/tests", "workers/tests"]
+testpaths = ["core/tests", "bff/tests"]
 addopts = "--strict-markers --strict-config --import-mode=importlib"
 
 [tool.coverage.run]
 branch = true
-source = ["backends/core/memorywell_core", "backends/bff/memorywell_bff", "backends/workers/memorywell_workers"]
+source = ["backends/core/memorywell_core", "backends/bff/memorywell_bff"]
 omit = ["*/tests/*"]
 
 [tool.coverage.report]

@@ -68,3 +68,79 @@ async def test_review_alias_apply_route_post_options_and_unauthenticated() -> No
         BffHttpRequest("POST", "http://localhost/api/review/alias/f1/apply")
     )
     assert unauth.status_code == 401
+
+
+async def test_human_report_route_creates_redacted_review_flag_without_ai() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "memories",
+        {
+            "id": "m1",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "text": "A private detail " * 20,
+            "aliasAtWriteTime": "Granny",
+        },
+    )
+    handlers = create_bff_application({}, store=store).handlers
+    report = await handlers.review_report(
+        BffHttpRequest(
+            "POST",
+            "http://localhost/api/review/report",
+            auth_header(),
+            json.dumps(
+                {"memoryId": "m1", "reason": "Please review this memory for privacy"}
+            ).encode(),
+        )
+    )
+    assert report.status_code == 201
+    flag = json.loads(report.text)
+    assert flag["type"] == "memory"
+    assert flag["status"] == "pending"
+    assert flag["memoryId"] == "m1"
+    assert flag["reportedBy"] == "owner-1"
+    assert flag["reason"].startswith("Human report:")
+    assert len(flag["contentPreview"]) == 160
+    repeated = await handlers.review_report(
+        BffHttpRequest(
+            "POST",
+            "http://localhost/api/review/report",
+            auth_header(),
+            json.dumps({"memoryId": "m1", "reason": "again"}).encode(),
+        )
+    )
+    assert repeated.status_code == 200
+    assert json.loads(repeated.text)["id"] == flag["id"]
+    invalid = await handlers.review_report(
+        BffHttpRequest(
+            "POST",
+            "http://localhost/api/review/report",
+            auth_header(),
+            json.dumps({"memoryId": "m1", "reason": ""}).encode(),
+        )
+    )
+    assert invalid.status_code == 422
+    malformed = await handlers.review_report(
+        BffHttpRequest("POST", "http://localhost/api/review/report", auth_header(), b"{")
+    )
+    assert malformed.status_code == 400
+    missing = await handlers.review_report(
+        BffHttpRequest(
+            "POST",
+            "http://localhost/api/review/report",
+            auth_header(),
+            json.dumps({"memoryId": "missing", "reason": "check"}).encode(),
+        )
+    )
+    assert missing.status_code == 404
+    unauth = await handlers.review_report(
+        BffHttpRequest(
+            "POST",
+            "http://localhost/api/review/report",
+            {},
+            json.dumps({"memoryId": "m1", "reason": "check"}).encode(),
+        )
+    )
+    assert unauth.status_code == 401

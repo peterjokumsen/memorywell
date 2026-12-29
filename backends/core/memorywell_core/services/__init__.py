@@ -1,6 +1,5 @@
-"""Core services exports."""
+"""Core telemetry service exports."""
 
-from .container import CoreServices, create_core_services
 from .telemetry import (
     TelemetryConventions,
     TelemetrySafeguards,
@@ -10,11 +9,9 @@ from .telemetry import (
 )
 
 __all__ = [
-    "CoreServices",
     "TelemetryConventions",
     "TelemetrySafeguards",
     "TelemetrySetup",
-    "create_core_services",
     "ensure_telemetry_configured",
     "setup_telemetry",
 ]

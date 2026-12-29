@@ -1,4 +1,4 @@
-"""Memory document, stores, repository and Cosmos persistence."""
+"""Memory document, stores and repository using Cosmos/in-memory persistence."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from azure.cosmos.exceptions import (
 from ..config import Settings
 from ..errors import InvalidOperationError
 from ..time_util import iso, parse_iso, utc_now
-from .documents import CosmosConfiguration, CosmosVectorQuery
+from .documents import CosmosConfiguration
 
 
 def _string(value: Any, default: str = "") -> str:
@@ -48,14 +48,6 @@ def _boolean(value: Any) -> bool:
     return value
 
 
-def _integer(value: Any) -> int:
-    if value is None:
-        return 0
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"Expected integer, got {type(value).__name__}")
-    return value
-
-
 def _date_time(value: Any) -> datetime:
     if isinstance(value, datetime):
         return value
@@ -71,14 +63,6 @@ def _optional_date_time(value: Any) -> datetime | None:
     if not isinstance(value, str):
         raise ValueError("Expected timestamp string")
     return parse_iso(value)
-
-
-def _floats(value: Any) -> list[float] | None:
-    if value is None:
-        return None
-    if not isinstance(value, list):
-        raise ValueError("Embedding must be a list")
-    return [float(item) for item in value]
 
 
 def _optional_mapping(value: Any) -> dict[str, Any] | None:
@@ -115,19 +99,11 @@ class MemoryDocument:
     date: str | None = None
     alias_change_requested: bool = False
     requested_alias: str | None = None
-    embedding: list[float] | None = None
-    prompt_id: str | None = None
-    parent_memory_id: str | None = None
-    turn_count: int = 0
-    conversation_id: str | None = None
     is_deleted: bool = False
     is_private: bool = False
+    source: str = "manual"
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime | None = None
-    change_feed_processed: bool = False
-    change_feed_attempts: int = 0
-    guardian_status: str | None = None
-    guardian_flag_id: str | None = None
     tags: list[str] = field(default_factory=list)
     photo_url: str | None = None
     photo_media: dict[str, Any] | None = None
@@ -157,19 +133,11 @@ class MemoryDocument:
             "date": self.date,
             "aliasChangeRequested": self.alias_change_requested,
             "requestedAlias": self.requested_alias,
-            "embedding": list(self.embedding) if self.embedding is not None else None,
-            "promptId": self.prompt_id,
-            "parentMemoryId": self.parent_memory_id,
-            "turnCount": self.turn_count,
-            "conversationId": self.conversation_id,
             "isDeleted": self.is_deleted,
             "isPrivate": self.is_private,
+            "source": self.source,
             "createdAt": iso(self.created_at),
             "updatedAt": iso(self.updated_at) if self.updated_at is not None else None,
-            "changeFeedProcessed": self.change_feed_processed,
-            "changeFeedAttempts": self.change_feed_attempts,
-            "guardianStatus": self.guardian_status,
-            "guardianFlagId": self.guardian_flag_id,
             "tags": copy.deepcopy(self.tags),
             "photoUrl": self.photo_url,
             "photoMedia": copy.deepcopy(self.photo_media),
@@ -199,19 +167,11 @@ class MemoryDocument:
             date=_optional_string(document.get("date")),
             alias_change_requested=_boolean(document.get("aliasChangeRequested")),
             requested_alias=_optional_string(document.get("requestedAlias")),
-            embedding=_floats(document.get("embedding")),
-            prompt_id=_optional_string(document.get("promptId")),
-            parent_memory_id=_optional_string(document.get("parentMemoryId")),
-            turn_count=_integer(document.get("turnCount")),
-            conversation_id=_optional_string(document.get("conversationId")),
             is_deleted=_boolean(document.get("isDeleted")),
             is_private=_boolean(document.get("isPrivate")),
+            source=_string(document.get("source"), "manual") or "manual",
             created_at=_date_time(document.get("createdAt")),
             updated_at=_optional_date_time(document.get("updatedAt")),
-            change_feed_processed=_boolean(document.get("changeFeedProcessed")),
-            change_feed_attempts=_integer(document.get("changeFeedAttempts")),
-            guardian_status=_optional_string(document.get("guardianStatus")),
-            guardian_flag_id=_optional_string(document.get("guardianFlagId")),
             tags=_string_list(document.get("tags")),
             photo_url=_optional_string(document.get("photoUrl")),
             photo_media=_optional_mapping(document.get("photoMedia")),
@@ -222,7 +182,6 @@ class MemoryDocument:
 
 
 def clone_memory(memory: MemoryDocument) -> MemoryDocument:
-    embedding = list(memory.embedding) if memory.embedding is not None else None
     return MemoryDocument(
         id=memory.id,
         household_id=memory.household_id,
@@ -240,19 +199,11 @@ def clone_memory(memory: MemoryDocument) -> MemoryDocument:
         date=memory.date,
         alias_change_requested=memory.alias_change_requested,
         requested_alias=memory.requested_alias,
-        embedding=embedding,
-        prompt_id=memory.prompt_id,
-        parent_memory_id=memory.parent_memory_id,
-        turn_count=memory.turn_count,
-        conversation_id=memory.conversation_id,
         is_deleted=memory.is_deleted,
         is_private=memory.is_private,
+        source=memory.source,
         created_at=memory.created_at,
         updated_at=memory.updated_at,
-        change_feed_processed=memory.change_feed_processed,
-        change_feed_attempts=memory.change_feed_attempts,
-        guardian_status=memory.guardian_status,
-        guardian_flag_id=memory.guardian_flag_id,
         tags=copy.deepcopy(memory.tags),
         photo_url=memory.photo_url,
         photo_media=copy.deepcopy(memory.photo_media),
@@ -277,31 +228,12 @@ class IMemoryStore(Protocol):
 
     async def list_async(self, chronicle_id: str) -> list[MemoryDocument]: ...
 
-    async def list_exhausted_deferred_async(
-        self, min_attempts: int, limit: int
-    ) -> list[MemoryDocument]: ...
-
     async def update_fields_async(
         self,
         memory_id: str,
         chronicle_id: str,
         updates: Mapping[str, Any],
     ) -> MemoryDocument | None: ...
-
-
-class IMemoryMirror(Protocol):
-    async def upsert_async(self, memory: MemoryDocument) -> None: ...
-
-
-class IVectorMemoryStore(Protocol):
-    async def search_async(
-        self,
-        chronicle_id: str,
-        contributor_id: str,
-        household_id: str | None,
-        embedding: list[float],
-        top_k: int = 5,
-    ) -> list[MemoryDocument]: ...
 
 
 class IMemoryRepository(Protocol):
@@ -319,10 +251,6 @@ class IMemoryRepository(Protocol):
     ) -> MemoryDocument | None: ...
 
     async def list_async(self, chronicle_id: str) -> list[MemoryDocument]: ...
-
-    async def list_exhausted_deferred_async(
-        self, min_attempts: int, limit: int
-    ) -> list[MemoryDocument]: ...
 
 
 class InMemoryMemoryStore:
@@ -370,46 +298,15 @@ class InMemoryMemoryStore:
                 if memory.chronicle_id == chronicle_id and not memory.is_deleted
             ]
 
-    async def list_exhausted_deferred_async(
-        self, min_attempts: int, limit: int
-    ) -> list[MemoryDocument]:
-        if limit <= 0:
-            return []
-        await asyncio.sleep(0)
-        async with self._gate:
-            candidates = [
-                clone_memory(memory)
-                for memory in self._items.values()
-                if not memory.is_deleted
-                and memory.guardian_status == "quota-deferred"
-                and memory.change_feed_attempts >= min_attempts
-            ]
-        candidates.sort(key=lambda memory: (memory.updated_at or memory.created_at, memory.id))
-        return candidates[:limit]
-
-
-class InMemoryMemoryMirror:
-    def __init__(self) -> None:
-        self._items: dict[str, MemoryDocument] = {}
-
-    def get_documents(self) -> list[MemoryDocument]:
-        return list(self._items.values())
-
-    async def upsert_async(self, memory: MemoryDocument) -> None:
-        await asyncio.sleep(0)
-        self._items[memory.id] = memory
-
 
 class MemoryRepository:
     def __init__(
         self,
         store: Any,
-        mirror: Any,
         attempts: int = 3,
         retry_delay: float = 0.05,
     ) -> None:
         self._store = store
-        self._mirror = mirror
         self._attempts = max(1, attempts)
         self._retry_delay = retry_delay
 
@@ -417,15 +314,11 @@ class MemoryRepository:
         last_error: Exception | None = None
         for attempt in range(1, self._attempts + 1):
             try:
-                saved = await self._store.upsert_async(memory)
-                await self._mirror.upsert_async(saved)
-                return saved
+                return await self._store.upsert_async(memory)
             except Exception as error:
-                if attempt >= self._attempts:
-                    last_error = error
-                    break
                 last_error = error
-                await asyncio.sleep(self._retry_delay)
+                if attempt < self._attempts:
+                    await asyncio.sleep(self._retry_delay)
         raise last_error or InvalidOperationError("Memory persistence failed.")
 
     async def update_fields_async(
@@ -437,17 +330,11 @@ class MemoryRepository:
         last_error: Exception | None = None
         for attempt in range(1, self._attempts + 1):
             try:
-                saved = await self._store.update_fields_async(memory_id, chronicle_id, updates)
-                if saved is None:
-                    return None
-                await self._mirror.upsert_async(saved)
-                return saved
+                return await self._store.update_fields_async(memory_id, chronicle_id, updates)
             except Exception as error:
-                if attempt >= self._attempts:
-                    last_error = error
-                    break
                 last_error = error
-                await asyncio.sleep(self._retry_delay)
+                if attempt < self._attempts:
+                    await asyncio.sleep(self._retry_delay)
         raise last_error or InvalidOperationError("Memory persistence failed.")
 
     async def get_async(
@@ -457,16 +344,6 @@ class MemoryRepository:
 
     async def list_async(self, chronicle_id: str) -> list[MemoryDocument]:
         return await self._store.list_async(chronicle_id)
-
-    async def list_exhausted_deferred_async(
-        self, min_attempts: int, limit: int
-    ) -> list[MemoryDocument]:
-        if limit <= 0:
-            return []
-        lister = getattr(self._store, "list_exhausted_deferred_async", None)
-        if lister is None:
-            return []
-        return await lister(min_attempts, limit)
 
 
 class CosmosMemoryStore:
@@ -631,47 +508,6 @@ class CosmosMemoryStore:
             chronicle_id,
         )
         return [MemoryDocument.from_dict(item) for item in items]
-
-    async def list_exhausted_deferred_async(
-        self, min_attempts: int, limit: int
-    ) -> list[MemoryDocument]:
-        if limit <= 0:
-            return []
-        container = await self._get_container()
-        query = (
-            "SELECT TOP @limit * FROM c WHERE c.guardianStatus = @status "
-            "AND c.changeFeedAttempts >= @attempts "
-            "AND (NOT IS_DEFINED(c.isDeleted) OR c.isDeleted = false) "
-            "ORDER BY c.updatedAt ASC"
-        )
-        parameters = [
-            {"name": "@limit", "value": limit},
-            {"name": "@status", "value": "quota-deferred"},
-            {"name": "@attempts", "value": min_attempts},
-        ]
-        items = await asyncio.to_thread(self._query, container, query, parameters, None)
-        return [MemoryDocument.from_dict(item) for item in items[:limit]]
-
-    async def search_async(
-        self,
-        chronicle_id: str,
-        contributor_id: str,
-        household_id: str | None,
-        embedding: list[float],
-        top_k: int = 5,
-    ) -> list[MemoryDocument]:
-        if not chronicle_id.strip():
-            raise ValueError("Chronicle id is required for scoped vector search.")
-        if len(embedding) != 1536:
-            raise ValueError("Embedding must contain 1536 dimensions.")
-        limit = top_k if top_k > 0 else 5
-        container = await self._get_container()
-        query = CosmosVectorQuery.build_query_text(chronicle_id, contributor_id, household_id)
-        parameters = CosmosVectorQuery.build_parameters(
-            chronicle_id, contributor_id, household_id, embedding, limit
-        )
-        items = await asyncio.to_thread(self._query, container, query, parameters, chronicle_id)
-        return [MemoryDocument.from_dict(item) for item in items[:limit]]
 
     def close(self) -> None:
         if self._client is not None:

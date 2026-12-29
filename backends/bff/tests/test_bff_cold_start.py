@@ -11,20 +11,15 @@ import pytest
 from memorywell_bff.application import LazyBffService, create_bff_application
 from memorywell_bff.http import BffHttpRequest
 from memorywell_bff.store import InMemoryBffCosmosStore
-from memorywell_core.events import RecordingEventPublisher
 from memorywell_core.security import AuthenticatedPrincipal
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 HEAVY_MODULES = [
-    "memorywell_core.agents",
-    "memorywell_core.events",
     "memorywell_core.media",
-    "memorywell_core.persistence.processing",
-    "memorywell_core.persistence.postgres",
-    "psycopg",
+    "memorywell_core.domain",
+    "memorywell_core.persistence.memory",
     "PIL",
     "azure.storage.blob",
-    "azure.eventgrid",
 ]
 
 
@@ -87,13 +82,10 @@ async def test_application_session_path_does_not_resolve_optional_services() -> 
         BffHttpRequest("GET", "http://localhost/api/session")
     )
     assert unauthenticated.status_code == 401
-    assert not app.prompt.is_resolved
-    assert not app.prompt_chat.is_resolved
     assert not app.upload.is_resolved
     assert not app.media.is_resolved
     assert not app.invite_claims.is_resolved
     assert not app.memory_writer.is_resolved
-    assert not app.event_publisher.is_resolved
 
     principal = AuthenticatedPrincipal("user-1", "User", "aad")
     await store.upsert_async(
@@ -126,20 +118,15 @@ async def test_application_session_path_does_not_resolve_optional_services() -> 
         )
     )
     assert json.loads(session_response.text)["status"] == "ready"
-    assert not app.prompt.is_resolved
     assert not app.memory_writer.is_resolved
 
 
 async def test_injected_optional_services_are_used_by_lazy_proxies() -> None:
     store = InMemoryBffCosmosStore()
-    publisher = RecordingEventPublisher()
-    app = create_bff_application({}, store=store, event_publisher=publisher)
-    assert app.event_publisher.resolve() is publisher
+    app = create_bff_application({}, store=store)
     assert app.invite_claims.resolve() is app.invite_claims.resolve()
     assert app.media.resolve() is app.media.resolve()
     assert app.upload.resolve() is app.upload.resolve()
-    assert app.prompt.resolve() is app.prompt.resolve()
-    assert app.prompt_chat.resolve() is app.prompt_chat.resolve()
 
 
 def test_function_app_lazy_resolver_creates_once_and_preserves_patches(monkeypatch) -> None:
@@ -173,15 +160,13 @@ def test_function_app_lazy_resolver_creates_once_and_preserves_patches(monkeypat
     assert function_app._resolve_handlers() is patched
 
 
-def test_default_event_publisher_and_store_paths_resolve_lazily() -> None:
-    app = create_bff_application({}, store=InMemoryBffCosmosStore())
-    assert app.event_publisher.resolve() is not None
+def test_default_store_paths_resolve_lazily() -> None:
     default_app = create_bff_application({"BFF_USE_IN_MEMORY_STORE": "1"})
     assert default_app.store is not None
 
 
 @pytest.mark.parametrize("module_name", ["memorywell_bff.application", "function_app"])
-def test_worker_entry_modules_import_without_cycles(module_name: str) -> None:
+def test_entry_modules_import_without_cycles(module_name: str) -> None:
     completed = subprocess.run(
         [sys.executable, "-c", f"import {module_name}"],
         cwd=BACKEND_ROOT,

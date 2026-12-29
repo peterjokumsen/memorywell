@@ -3,8 +3,6 @@ import io
 import pytest
 from PIL import Image
 
-from memorywell_core.agents import TranscriptionResult, TranscriptionResultCache
-from memorywell_core.errors import AiQuotaExceededError, InvalidOperationError
 from memorywell_core.media import (
     DERIVED_CONTAINER,
     PHOTO_CONTAINER,
@@ -16,8 +14,6 @@ from memorywell_core.media import (
     MediaValidationError,
     validate_media_upload,
 )
-from memorywell_core.media_transcription import TranscriptionProcessingService
-from memorywell_core.persistence import InMemoryDocumentStore
 
 VOICE_BYTES = b"ID3" + b"\x00" * 64
 
@@ -85,86 +81,6 @@ async def test_media_storage_persists_immutable_original_and_photo_derivatives()
         }
         or blobs.metadata_for(PHOTO_CONTAINER, stored.descriptor.blob_name) is not None
     )
-
-
-class FakeTranscriptionClient:
-    def __init__(self, error=None):
-        self.calls = 0
-        self.error = error
-
-    @property
-    def model_version(self) -> str:
-        return "whisper-test"
-
-    async def transcribe_async(self, audio, filename, content_type, duration_seconds=None):
-        self.calls += 1
-        if self.error is not None:
-            raise self.error
-        return TranscriptionResult("We went to the lake.", duration_seconds or 12.0, "whisper-test")
-
-
-def event_data(content_hash: str = "hash-1") -> dict:
-    return {
-        "memory_id": "m1",
-        "chronicle_id": "c1",
-        "household_id": "h1",
-        "contributor_id": "contrib-1",
-        "content_hash": content_hash,
-        "container": VOICE_CONTAINER,
-        "blob_name": "m1/hash-1.mp3",
-        "filename": "note.mp3",
-        "content_type": "audio/mpeg",
-        "audio_duration": 12.0,
-    }
-
-
-async def test_transcription_persists_result_and_reuses_on_duplicate_retry() -> None:
-    blobs = InMemoryMediaBlobStore()
-    await blobs.upload_blob_async(VOICE_CONTAINER, "m1/hash-1.mp3", VOICE_BYTES, "audio/mpeg")
-    documents = InMemoryDocumentStore()
-    client = FakeTranscriptionClient()
-    service = TranscriptionProcessingService(documents, blobs, client, TranscriptionResultCache())
-    record = await service.process_async(event_data())
-    assert record["status"] == "completed"
-    assert record["text"] == "We went to the lake."
-    assert record["memoryId"] == "m1"
-    assert record["chronicleId"] == "c1"
-    assert record["contentHash"] == "hash-1"
-    assert record["audioSeconds"] == 12.0
-    assert client.calls == 1
-
-    repeated = await service.process_async(event_data())
-    assert repeated["id"] == record["id"]
-    assert client.calls == 1
-    restarted = TranscriptionProcessingService(
-        documents, blobs, FakeTranscriptionClient(), TranscriptionResultCache()
-    )
-    restarted_record = await restarted.process_async(event_data())
-    assert restarted_record["id"] == record["id"]
-    assert restarted._client.calls == 0
-
-    changed = await service.process_async(event_data("hash-2"))
-    assert changed["id"] != record["id"]
-    assert client.calls == 2
-    assert len(await documents.list_async("transcripts")) == 2
-
-
-async def test_transcription_defers_on_quota_and_retries_after_missing_blob() -> None:
-    blobs = InMemoryMediaBlobStore()
-    await blobs.upload_blob_async(VOICE_CONTAINER, "m1/hash-1.mp3", VOICE_BYTES, "audio/mpeg")
-    documents = InMemoryDocumentStore()
-    quota_service = TranscriptionProcessingService(
-        documents,
-        blobs,
-        FakeTranscriptionClient(AiQuotaExceededError("hh", "transcription", "cost")),
-        TranscriptionResultCache(),
-    )
-    deferred = await quota_service.process_async(event_data())
-    assert deferred["status"] == "quota-deferred"
-    assert deferred["text"] is None
-
-    with pytest.raises(InvalidOperationError, match="missing|source"):
-        await quota_service.process_async({**event_data(), "blob_name": "m1/missing.mp3"})
 
 
 def test_audio_signatures_and_additional_photo_formats() -> None:

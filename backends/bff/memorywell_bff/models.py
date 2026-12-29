@@ -53,12 +53,10 @@ class BffEntities:
         EntityDefinition("chronicles", "householdId", ("name", "householdId")),
         EntityDefinition("contributors", "householdId", ("name", "householdId")),
         EntityDefinition("invites", "householdId", ("householdId",)),
-        EntityDefinition("prompts", "chronicleId", ("chronicleId",)),
         EntityDefinition("memories", "chronicleId", ("chronicleId",)),
         EntityDefinition("transcripts", "chronicleId", ("chronicleId",)),
         EntityDefinition("flags", "chronicleId", ("chronicleId",)),
         EntityDefinition("aliasHistory", "chronicleId", ("chronicleId",)),
-        EntityDefinition("digests", "chronicleId", ("chronicleId",)),
     )
     ALL = _ALL
 

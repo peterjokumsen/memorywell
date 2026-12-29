@@ -819,7 +819,7 @@ class BffCrudService:
         payload: Mapping[str, Any],
         is_private: bool,
     ) -> Any:
-        from memorywell_core.persistence import MemoryWriteRequest
+        from memorywell_core.domain import MemoryWriteRequest
 
         chronicle_id = read_string(payload, "chronicleId") or read_string(payload, "chronicle_id")
         if chronicle_id is None or not chronicle_id.strip():
@@ -851,12 +851,9 @@ class BffCrudService:
             requested_alias=read_string(payload, "requestedAlias"),
             author_name=read_string(payload, "authorName"),
             author_relation=read_string(payload, "authorRelation"),
-            prompt_id=read_string(payload, "promptId"),
-            parent_memory_id=read_string(payload, "parentMemoryId"),
-            turn_count=_read_int(payload, "turnCount"),
-            conversation_id=read_string(payload, "conversationId"),
             is_private=is_private,
             tags=_read_tags(payload),
+            source="web",
         )
 
     async def _resolve_memory_household(
@@ -1364,11 +1361,6 @@ def _item_partition_key(
 def _is_unsigned_digits(value: str) -> bool:
     trimmed = value.strip()
     return bool(trimmed) and trimmed.isascii() and trimmed.isdigit()
-
-
-def _read_int(document: Mapping[str, Any], key: str) -> int:
-    value = document.get(key)
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _read_tags(document: Mapping[str, Any]) -> tuple[str, ...]:
