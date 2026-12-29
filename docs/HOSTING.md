@@ -8,6 +8,13 @@ approach zero, excluding durable data and necessary safeguards.
 
 ## Hosting configuration
 
+> **Target cutover (#545/#546):** [ADR 0008](adr/0008-byoai-cutover.md)
+> replaces the Workers/Event Grid/queue/PostgreSQL-vector topology with one HTTP
+> Functions API, browser OIDC + delegated bearer auth and an SWA Free target
+> using direct API calls (Standard fallback requires a recorded blocker). Live
+> cleanup/SKU changes require explicit owner approval; incremental Bicep
+> omission does not delete existing Azure resources.
+
 - `infra/functions.bicep` deploys the background Workers app, the Web BFF and the
   environment-scoped Static Web App (`web-<base>-<environment>`, Standard,
   SWA-linked backend). Existing dev/prod deployments named `web-<base>` remain

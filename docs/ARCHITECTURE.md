@@ -5,6 +5,12 @@ current codebase. It is not a target-state design. Planned changes belong in
 [`PLAN.md`](PLAN.md) and their phase briefs; implementation details belong in
 the focused documents linked below.
 
+> **Target cutover in progress (#545/#546):** [ADR 0008](adr/0008-byoai-cutover.md)
+> defines the single-cutover BYOAI architecture (deterministic domain services,
+> Entra External ID delegated auth, versioned contributor API, thin MCP adapter,
+> single HTTP Functions host and SWA Free target). The inventory below records
+> the baseline until each stacked implementation PR updates its owning docs.
+
 ## Components
 
 | Component                     | Location                     | Responsibility                                                                                                                                                                                                                                                                                                    |

@@ -1,6 +1,7 @@
 # ADR 0004: Cosmos-only persistence and vector retrieval evaluation
 
-- Status: evaluate; retain Cosmos canonical + PostgreSQL mirror default for now
+- Superseded for target architecture by ADR 0008 (PostgreSQL mirror and vector retrieval retired; Cosmos-only deterministic data). Original evaluation retained as historical evidence.
+- Original status: evaluate; retain Cosmos canonical + PostgreSQL mirror default for now
 - Issue: #238 (epic #237; prerequisites #88 and #240)
 - Date: 2026-12-21
 
