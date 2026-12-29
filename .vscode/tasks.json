@@ -1,0 +1,159 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Dev: Start",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["dev:all"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: Web",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["dev:web"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: BFF",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["dev:bff"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: Cosmos emulator",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["dev:cosmos"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: Azurite",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["dev:azurite"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: Test",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["exec", "nx", "affected", "-t", "test", "--base=origin/main"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "Validate: Lint",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["exec", "nx", "affected", "-t", "lint", "--base=origin/main"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: Build",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["exec", "nx", "affected", "-t", "build", "--base=origin/main"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
+      "label": "Validate: Web tests",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["test:web"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "Validate: Affected",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["exec", "nx", "affected", "-t", "lint", "test", "build", "--base=origin/main"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: Python backends",
+      "type": "process",
+      "command": "pnpm",
+      "args": [
+        "exec",
+        "nx",
+        "run-many",
+        "-t",
+        "lint",
+        "build",
+        "format:check",
+        "test:coverage",
+        "-p",
+        "backends-bff,backends-workers,backends-core"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: CI CLI",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["exec", "nx", "run", "ci-cli:test"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: Go CLI",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["exec", "nx", "run", "memwell-cli:test"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Validate: Infrastructure",
+      "type": "process",
+      "command": "pnpm",
+      "args": ["exec", "nx", "run-many", "-t", "build", "lint", "format:check", "-p", "infra"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,10 +1,20 @@
 {
   "recommendations": [
-    "golang.go",
-    "esbenp.prettier-vscode",
-    "ms-azuretools.vscode-bicep",
-    "editorconfig.editorconfig",
+    "angular.ng-template",
+    "charliermarsh.ruff",
+    "davidanson.vscode-markdownlint",
     "dbaeumer.vscode-eslint",
-    "ms-playwright.playwright"
+    "editorconfig.editorconfig",
+    "esbenp.prettier-vscode",
+    "golang.go",
+    "ms-azuretools.vscode-azurefunctions",
+    "ms-azuretools.vscode-bicep",
+    "ms-playwright.playwright",
+    "ms-python.debugpy",
+    "ms-python.python",
+    "ms-python.vscode-pylance",
+    "nrwl.angular-console",
+    "redhat.vscode-yaml",
+    "timonwong.shellcheck"
   ]
 }

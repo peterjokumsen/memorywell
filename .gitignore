@@ -268,3 +268,10 @@ perf-auth-state.json
 .mw-perf-auth/
 test-results/
 playwright-report/
+
+# Shared VS Code configuration only
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/tasks.json
+!.vscode/launch.json
