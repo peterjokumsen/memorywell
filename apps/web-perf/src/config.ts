@@ -31,7 +31,7 @@ type Env = Record<string, string | undefined>;
 
 function readDefault(env: Env, key: string): string | undefined {
   const value = env[key]?.trim();
-  return value ? value : undefined;
+  return value || undefined;
 }
 
 function parseBoundedInt(

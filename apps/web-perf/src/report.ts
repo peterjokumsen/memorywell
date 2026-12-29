@@ -136,37 +136,44 @@ function errorCategoriesFor(
     .sort((left, right) => right.count - left.count || left.category.localeCompare(right.category));
 }
 
+interface ApiPathAccumulator {
+  durations: number[];
+  bytes: number[];
+  statuses: Map<string, number>;
+  failures: number;
+}
+
+type PerfRequest = PerfSample['requests'][number];
+
+function recordApiRequest(byPath: Map<string, ApiPathAccumulator>, request: PerfRequest): void {
+  if (!isApiPath(request.path)) return;
+  const entry: ApiPathAccumulator = byPath.get(request.path) ?? {
+    durations: [],
+    bytes: [],
+    statuses: new Map<string, number>(),
+    failures: 0,
+  };
+  if (request.durationMs !== null) entry.durations.push(request.durationMs);
+  if (request.bytes !== null) entry.bytes.push(request.bytes);
+  const status = request.status === null ? 'failed' : String(request.status);
+  entry.statuses.set(status, (entry.statuses.get(status) ?? 0) + 1);
+  if (!request.ok) entry.failures += 1;
+  byPath.set(request.path, entry);
+}
+
 function summarizeApiPaths(samples: readonly PerfSample[]): ApiPathSummary[] {
-  interface ApiPathAccumulator {
-    durations: number[];
-    bytes: number[];
-    statuses: Map<string, number>;
-    failures: number;
-  }
   const byPath = new Map<string, ApiPathAccumulator>();
   for (const sample of samples) {
-    for (const request of sample.requests) {
-      if (!isApiPath(request.path)) continue;
-      const entry: ApiPathAccumulator = byPath.get(request.path) ?? {
-        durations: [],
-        bytes: [],
-        statuses: new Map<string, number>(),
-        failures: 0,
-      };
-      if (request.durationMs !== null) entry.durations.push(request.durationMs);
-      if (request.bytes !== null) entry.bytes.push(request.bytes);
-      const status = request.status === null ? 'failed' : String(request.status);
-      entry.statuses.set(status, (entry.statuses.get(status) ?? 0) + 1);
-      if (!request.ok) entry.failures += 1;
-      byPath.set(request.path, entry);
-    }
+    for (const request of sample.requests) recordApiRequest(byPath, request);
   }
   return [...byPath.entries()]
     .map(([path, data]) => ({
       path,
       requestCount: [...data.statuses.values()].reduce((sum, value) => sum + value, 0),
       failures: data.failures,
-      statuses: Object.fromEntries([...data.statuses.entries()].sort()),
+      statuses: Object.fromEntries(
+        [...data.statuses.entries()].sort(([left], [right]) => left.localeCompare(right)),
+      ),
       duration: summarizeValues(data.durations),
       bytes: summarizeValues(data.bytes),
     }))
@@ -204,7 +211,9 @@ function summarizeGroup(
       totalResources > 0 ? Math.round((totalCacheHits / totalResources) * 1000) / 10 : null,
     errorSamples: samples.filter((sample) => sample.errors.length > 0).length,
     errorCategories: errorCategoriesFor(samples),
-    remoteOrigins: [...new Set(samples.flatMap((sample) => sample.remoteOrigins))].sort(),
+    remoteOrigins: [...new Set(samples.flatMap((sample) => sample.remoteOrigins))].sort(
+      (left, right) => left.localeCompare(right),
+    ),
   };
 }
 
@@ -329,22 +338,28 @@ function availabilityFor(
   const publicLanding = publicSamples.length
     ? { status: 'measured' as const, reason: null }
     : { status: 'unavailable' as const, reason: 'No public landing samples were captured.' };
-  const authenticated = metadata.authEnabled
-    ? authSamples.length
-      ? { status: 'measured' as const, reason: null }
-      : { status: 'unavailable' as const, reason: 'Authenticated samples were not captured.' }
-    : {
-        status: 'not-configured' as const,
-        reason: metadata.authReason ?? 'PERF_AUTH_STORAGE_STATE was not configured.',
-      };
   return {
     publicLanding,
-    authenticated,
+    authenticated: authenticatedAvailability(authSamples, metadata),
     telemetry: {
       status: metadata.telemetry.status,
       reason: metadata.telemetry.reason,
     },
   };
+}
+
+function authenticatedAvailability(
+  authSamples: readonly PerfSample[],
+  metadata: ReportMetadata,
+): PerfReport['availability']['authenticated'] {
+  if (!metadata.authEnabled) {
+    return {
+      status: 'not-configured',
+      reason: metadata.authReason ?? 'PERF_AUTH_STORAGE_STATE was not configured.',
+    };
+  }
+  if (authSamples.length > 0) return { status: 'measured', reason: null };
+  return { status: 'unavailable', reason: 'Authenticated samples were not captured.' };
 }
 
 export function buildReport(
@@ -353,7 +368,9 @@ export function buildReport(
 ): PerfReport {
   const samples = [...rawSamples].sort(compareSampleOrder);
   const groups = groupSamples(samples);
-  const browserVersions = [...new Set(samples.map((sample) => sample.browserVersion))].sort();
+  const browserVersions = [...new Set(samples.map((sample) => sample.browserVersion))].sort(
+    (left, right) => left.localeCompare(right),
+  );
   const availability = availabilityFor(samples, metadata);
   const limitations = [...DEFAULT_LIMITATIONS];
   if (availability.authenticated.status !== 'measured') {
@@ -422,83 +439,88 @@ function metricCell(group: SummaryGroup, key: string): string {
   return `${formatValue(stats.median)} / ${formatValue(stats.p95)} (n=${stats.count})`;
 }
 
+function budgetStatus(met: boolean | null): string {
+  if (met === null) return 'unavailable';
+  return met ? 'met' : 'not met';
+}
+
+function codeValue(value: string | null): string {
+  return value === null ? 'unavailable' : `\`${value}\``;
+}
+
 function budgetRow(budget: BudgetResult): string {
-  const status = budget.met === null ? 'unavailable' : budget.met ? 'met' : 'not met';
+  const status = budgetStatus(budget.met);
   const observed =
     budget.observedMs === null ? 'unavailable' : `${budget.observedMs.toFixed(1)} ms`;
   const note = budget.note ? ` ${budget.note}` : '';
   return `| ${budget.id} | < ${budget.thresholdMs} ms | ${observed} | ${budget.sampleCount} | ${status}.${note} |`;
 }
 
+function markdownGroupRow(group: SummaryGroup): string {
+  const small = group.smallSample ? ' (small)' : '';
+  const cacheHit = group.cacheHitRate === null ? 'unavailable' : group.cacheHitRate.toFixed(1);
+  return `| ${group.journey} | ${group.cohort} | ${group.sampleCount}${small} | ${metricCell(group, 'ttfbMs')} | ${metricCell(group, 'fcpMs')} | ${metricCell(group, 'lcpMs')} | ${metricCell(group, 'cls')} | ${metricCell(group, 'shellVisibleMs')} | ${metricCell(group, 'contentReadyMs')} | ${metricCell(group, 'dataReadyMs')} | ${formatValue(group.requestCount.median)} / ${formatValue(group.requestCount.p95)} | ${formatValue(group.transferBytes.median)} / ${formatValue(group.transferBytes.p95)} | ${formatValue(group.apiRequestDuration.median)} / ${formatValue(group.apiRequestDuration.p95)} | ${cacheHit} | ${group.errorSamples} |`;
+}
+
+function markdownTelemetryLines(report: PerfReport): string[] {
+  const reasonSuffix = report.telemetry.reason ? ` (${report.telemetry.reason})` : '';
+  const coldWorker = report.telemetry.coldStart.verifiedColdWorker;
+  const revisionMatch = report.telemetry.deployment.matchesRun;
+  return [
+    `- Status: ${report.telemetry.status}${reasonSuffix}`,
+    `- Spans: total=${report.telemetry.totalSpans}, matched=${report.telemetry.matchedSpans}, unmatched=${report.telemetry.unmatchedSpans}`,
+    `- Cosmos: calls=${report.telemetry.cosmos.calls}, RU=${report.telemetry.cosmos.totalRequestCharge ?? 'unavailable'}, throttled=${report.telemetry.cosmos.throttled}, failures=${report.telemetry.cosmos.failures}`,
+    `- Cold worker verified: ${coldWorker === null ? 'unavailable' : String(coldWorker)}`,
+    `- Deployment revision match: ${revisionMatch === null ? 'unavailable' : String(revisionMatch)}`,
+  ];
+}
+
 export function renderMarkdown(report: PerfReport): string {
-  const lines: string[] = [];
-  lines.push('# MemoryWell deployed performance report', '');
-  lines.push(`- Run: \`${report.run.id}\``);
-  lines.push(`- Base origin: \`${report.run.baseOrigin}\``);
-  lines.push(`- Generated: ${report.generatedAt}`);
-  lines.push(
-    `- Deployment revision: ${report.run.deploymentRevision ? `\`${report.run.deploymentRevision}\`` : 'unavailable'}`,
-  );
-  lines.push(`- Environment: ${report.run.deploymentEnvironment ?? 'unavailable'}`);
-  lines.push(`- Repetitions: ${report.run.repetitions}; idle wait: ${report.run.idleWaitMs} ms`);
-  lines.push(
-    `- Browser: ${report.environment.browserVersions.length ? report.environment.browserVersions.join(', ') : 'unavailable'}`,
-  );
-  lines.push('');
-  lines.push('## Availability', '');
-  lines.push('| Area | Status | Detail |', '| --- | --- | --- |');
-  lines.push(
+  const browser = report.environment.browserVersions.length
+    ? report.environment.browserVersions.join(', ')
+    : 'unavailable';
+  const lines = [
+    '# MemoryWell deployed performance report',
+    '',
+    `- Run: \`${report.run.id}\``,
+    `- Base origin: \`${report.run.baseOrigin}\``,
+    `- Generated: ${report.generatedAt}`,
+    `- Deployment revision: ${codeValue(report.run.deploymentRevision)}`,
+    `- Environment: ${report.run.deploymentEnvironment ?? 'unavailable'}`,
+    `- Repetitions: ${report.run.repetitions}; idle wait: ${report.run.idleWaitMs} ms`,
+    `- Browser: ${browser}`,
+    '',
+    '## Availability',
+    '',
+    '| Area | Status | Detail |',
+    '| --- | --- | --- |',
     `| Public landing | ${report.availability.publicLanding.status} | ${report.availability.publicLanding.reason ?? ''} |`,
-  );
-  lines.push(
     `| Authenticated journeys | ${report.availability.authenticated.status} | ${report.availability.authenticated.reason ?? ''} |`,
-  );
-  lines.push(
     `| Backend/Cosmos telemetry | ${report.availability.telemetry.status} | ${report.availability.telemetry.reason ?? ''} |`,
-  );
-  lines.push('');
-  lines.push('## Budgets', '');
-  lines.push(
+    '',
+    '## Budgets',
+    '',
     '| Budget | Target | Observed p95 | Samples | Status |',
     '| --- | --- | --- | --- | --- |',
-  );
-  for (const budget of report.budgets) lines.push(budgetRow(budget));
-  lines.push('');
-  lines.push('## Summary by journey and cohort', '');
-  lines.push(
+    ...report.budgets.map(budgetRow),
+    '',
+    '## Summary by journey and cohort',
+    '',
     'All metric cells are median / p95 (sample count). Missing values are explicit as unavailable.',
     '',
-  );
-  lines.push(
     '| Journey | Cohort | Samples | TTFB ms | FCP ms | LCP ms | CLS | Shell ms | Content ms | Data-ready ms | Requests | Bytes | API p50 / p95 | Cache hit % | Error samples |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-  );
-  for (const group of report.summary.groups) {
-    lines.push(
-      `| ${group.journey} | ${group.cohort} | ${group.sampleCount}${group.smallSample ? ' (small)' : ''} | ${metricCell(group, 'ttfbMs')} | ${metricCell(group, 'fcpMs')} | ${metricCell(group, 'lcpMs')} | ${metricCell(group, 'cls')} | ${metricCell(group, 'shellVisibleMs')} | ${metricCell(group, 'contentReadyMs')} | ${metricCell(group, 'dataReadyMs')} | ${formatValue(group.requestCount.median)} / ${formatValue(group.requestCount.p95)} | ${formatValue(group.transferBytes.median)} / ${formatValue(group.transferBytes.p95)} | ${formatValue(group.apiRequestDuration.median)} / ${formatValue(group.apiRequestDuration.p95)} | ${group.cacheHitRate === null ? 'unavailable' : group.cacheHitRate.toFixed(1)} | ${group.errorSamples} |`,
-    );
-  }
-  lines.push('');
-  lines.push('## Backend and Cosmos telemetry', '');
-  lines.push(
-    `- Status: ${report.telemetry.status}${report.telemetry.reason ? ` (${report.telemetry.reason})` : ''}`,
-  );
-  lines.push(
-    `- Spans: total=${report.telemetry.totalSpans}, matched=${report.telemetry.matchedSpans}, unmatched=${report.telemetry.unmatchedSpans}`,
-  );
-  lines.push(
-    `- Cosmos: calls=${report.telemetry.cosmos.calls}, RU=${report.telemetry.cosmos.totalRequestCharge ?? 'unavailable'}, throttled=${report.telemetry.cosmos.throttled}, failures=${report.telemetry.cosmos.failures}`,
-  );
-  lines.push(
-    `- Cold worker verified: ${report.telemetry.coldStart.verifiedColdWorker === null ? 'unavailable' : String(report.telemetry.coldStart.verifiedColdWorker)}`,
-  );
-  lines.push(
-    `- Deployment revision match: ${report.telemetry.deployment.matchesRun === null ? 'unavailable' : String(report.telemetry.deployment.matchesRun)}`,
-  );
-  lines.push('');
-  lines.push('## Limitations', '');
-  for (const limitation of report.limitations) lines.push(`- ${limitation}`);
-  lines.push('');
+    ...report.summary.groups.map(markdownGroupRow),
+    '',
+    '## Backend and Cosmos telemetry',
+    '',
+    ...markdownTelemetryLines(report),
+    '',
+    '## Limitations',
+    '',
+    ...report.limitations.map((limitation) => `- ${limitation}`),
+    '',
+  ];
   return lines.join('\n');
 }
 
@@ -511,11 +533,13 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
+function htmlCells(tag: string, cells: readonly string[]): string {
+  return cells.map((cell) => `<${tag}>${escapeHtml(cell)}</${tag}>`).join('');
+}
+
 function htmlTable(headers: readonly string[], rows: readonly (readonly string[])[]): string {
-  const head = headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('');
-  const body = rows
-    .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`)
-    .join('\n');
+  const head = htmlCells('th', headers);
+  const body = rows.map((row) => `<tr>${htmlCells('td', row)}</tr>`).join('\n');
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
@@ -559,7 +583,7 @@ export function renderHtml(report: PerfReport): string {
     `${budget.description} (< ${budget.thresholdMs} ms)`,
     budget.observedMs === null ? 'unavailable' : `${budget.observedMs.toFixed(1)} ms`,
     String(budget.sampleCount),
-    budget.met === null ? 'unavailable' : budget.met ? 'met' : 'not met',
+    budgetStatus(budget.met),
     budget.note ?? '',
   ]);
   const limitations = report.limitations.map((item) => `<li>${escapeHtml(item)}</li>`).join('\n');

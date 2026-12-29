@@ -11,7 +11,7 @@ export function readSamplesFromDirectory(directory: string): ParsedSampleResult 
   if (!existsSync(directory)) return { samples: [], invalidFiles: 0 };
   const samples: PerfSample[] = [];
   let invalidFiles = 0;
-  for (const entry of readdirSync(directory).sort()) {
+  for (const entry of readdirSync(directory).sort((left, right) => left.localeCompare(right))) {
     if (!entry.endsWith('.json')) continue;
     try {
       const parsed: unknown = JSON.parse(readFileSync(join(directory, entry), 'utf8'));

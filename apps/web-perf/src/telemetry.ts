@@ -258,7 +258,9 @@ export function summarizeTelemetry(payload: unknown, options: TelemetryOptions):
       duration: summarizeValues(data.durations),
     }))
     .sort((left, right) => left.role.localeCompare(right.role));
-  const observedRevisions = [...accumulator.revisions].sort();
+  const observedRevisions = [...accumulator.revisions].sort((left, right) =>
+    left.localeCompare(right),
+  );
   return {
     status: 'provided',
     reason: accumulator.matchedSpans === 0 ? 'no-correlated-spans' : null,
