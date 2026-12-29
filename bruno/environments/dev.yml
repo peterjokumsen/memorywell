@@ -6,3 +6,11 @@ variables:
   - name: bff_url
     value: https://bff-memwell-dev.azurewebsites.net
     description: Deployed BFF Function App base url
+  - name: contributor_access_token
+    value: ''
+  - name: chronicle_id
+    value: ''
+  - name: memory_id
+    value: ''
+  - name: memory_etag
+    value: ''

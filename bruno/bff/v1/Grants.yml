@@ -1,0 +1,20 @@
+info:
+  name: List integration grants
+  type: http
+  seq: 6
+
+http:
+  method: GET
+  url: '{{bff_url}}/api/v1/grants'
+  auth: bearer
+
+auth:
+  bearer:
+    token: '{{contributor_access_token}}'
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

@@ -193,6 +193,42 @@ async def review_report(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, handlers.review_report)
 
 
+@app.route(route="v1/chronicles", methods=["GET", "OPTIONS"])
+async def contributor_chronicles(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.contributor_chronicles)
+
+
+@app.route(
+    route="v1/chronicles/{chronicleId}/memories", methods=["GET", "POST", "OPTIONS"]
+)
+async def contributor_memories_collection(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.contributor_memories_collection)
+
+
+@app.route(
+    route="v1/chronicles/{chronicleId}/memories/{id}",
+    methods=["GET", "PATCH", "OPTIONS"],
+)
+async def contributor_memory_item(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.contributor_memory_item)
+
+
+@app.route(
+    route="v1/chronicles/{chronicleId}/memories/{id}/media",
+    methods=["GET", "POST", "OPTIONS"],
+)
+async def contributor_memory_media(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.contributor_memory_media)
+
+
+@app.route(
+    route="v1/chronicles/{chronicleId}/memories/{id}/transcript",
+    methods=["POST", "OPTIONS"],
+)
+async def contributor_memory_transcript(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.contributor_memory_transcript)
+
+
 @app.route(route="v1/grants", methods=["GET", "POST", "OPTIONS"])
 async def integration_grants_collection(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, handlers.integration_grants_collection)

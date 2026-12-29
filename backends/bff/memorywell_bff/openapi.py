@@ -263,6 +263,170 @@ def _add_integration_grants(paths: dict[str, Any]) -> None:
     }
 
 
+def _path_param(name: str) -> dict[str, Any]:
+    return {"name": name, "in": "path", "required": True, "schema": {"type": "string"}}
+
+
+def _add_contributor_v1(paths: dict[str, Any]) -> None:
+    paths["/api/v1/chronicles"] = {
+        "get": {
+            "responses": _responses(("200", "OK"), ("401", _UNAUTHORIZED), ("403", _FORBIDDEN))
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+    memories_collection = "/api/v1/chronicles/{chronicleId}/memories"
+    paths[memories_collection] = {
+        "get": {
+            "parameters": [
+                _path_param("chronicleId"),
+                _query_parameter("q"),
+                _query_parameter("tag"),
+                _query_parameter("from"),
+                _query_parameter("to"),
+                _query_parameter("limit"),
+                _query_parameter("offset"),
+            ],
+            "responses": _responses(("200", "OK"), ("401", _UNAUTHORIZED), ("403", _FORBIDDEN)),
+        },
+        "post": {
+            "parameters": [_path_param("chronicleId")],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    APPLICATION_JSON: {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "text": {"type": "string"},
+                                "date": {"type": "string"},
+                                "topic": {"type": "string"},
+                                "milestone": {"type": "string"},
+                                "tags": {"type": "array", "items": {"type": "string"}},
+                                "isPrivate": {"type": "boolean"},
+                            },
+                            "required": ["text"],
+                        }
+                    }
+                },
+            },
+            "responses": _responses(
+                ("201", "Created"),
+                ("400", _BAD_REQUEST),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("409", "Conflict"),
+                ("422", _UNPROCESSABLE_ENTITY),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+    memory_item = "/api/v1/chronicles/{chronicleId}/memories/{id}"
+    paths[memory_item] = {
+        "get": {
+            "parameters": [_path_param("chronicleId"), _path_param("id")],
+            "responses": _responses(
+                ("200", "OK"), ("401", _UNAUTHORIZED), ("403", _FORBIDDEN), ("404", _NOT_FOUND)
+            ),
+        },
+        "patch": {
+            "parameters": [_path_param("chronicleId"), _path_param("id")],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    APPLICATION_JSON: {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "text": {"type": "string"},
+                                "date": {"type": "string"},
+                                "topic": {"type": "string"},
+                                "milestone": {"type": "string"},
+                                "tags": {"type": "array", "items": {"type": "string"}},
+                                "isPrivate": {"type": "boolean"},
+                            },
+                        }
+                    }
+                },
+            },
+            "responses": _responses(
+                ("200", "OK"),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("404", _NOT_FOUND),
+                ("409", "Conflict"),
+                ("412", "Precondition Failed"),
+                ("428", "Precondition Required"),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+    media_path = "/api/v1/chronicles/{chronicleId}/memories/{id}/media"
+    paths[media_path] = {
+        "get": {
+            "parameters": [
+                _path_param("chronicleId"),
+                _path_param("id"),
+                _query_parameter("kind"),
+                _query_parameter("variant"),
+            ],
+            "responses": _responses(
+                ("200", "OK"),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("404", _NOT_FOUND),
+            ),
+        },
+        "post": {
+            "parameters": [_path_param("chronicleId"), _path_param("id")],
+            "requestBody": {
+                "required": True,
+                "content": {"multipart/form-data": {"schema": {"type": "object"}}},
+            },
+            "responses": _responses(
+                ("200", "OK"),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("404", _NOT_FOUND),
+                ("409", "Conflict"),
+                ("413", "Payload Too Large"),
+                ("422", _UNPROCESSABLE_ENTITY),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+    transcript_path = "/api/v1/chronicles/{chronicleId}/memories/{id}/transcript"
+    paths[transcript_path] = {
+        "post": {
+            "parameters": [_path_param("chronicleId"), _path_param("id")],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    APPLICATION_JSON: {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "text": {"type": "string"},
+                                "language": {"type": "string"},
+                                "durationSeconds": {"type": "number"},
+                                "source": {"type": "string"},
+                            },
+                            "required": ["text"],
+                        }
+                    }
+                },
+            },
+            "responses": _responses(
+                ("201", "Created"),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("404", _NOT_FOUND),
+                ("422", _UNPROCESSABLE_ENTITY),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+
+
 def _add_session(paths: dict[str, Any]) -> None:
     paths["/api/session"] = {
         "get": {
@@ -464,6 +628,7 @@ class OpenApiContract:
         _add_review_alias(paths)
         _add_review_report(paths)
         _add_integration_grants(paths)
+        _add_contributor_v1(paths)
         _add_session(paths)
         _add_agent_operations(paths)
         schemas["Session"] = _session_schema()

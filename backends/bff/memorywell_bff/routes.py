@@ -85,6 +85,27 @@ ROUTE_TABLE: tuple[RouteDefinition, ...] = (
         "v1/grants/{id}/revoke",
         ("POST", "OPTIONS"),
     ),
+    RouteDefinition("contributor_chronicles", "v1/chronicles", ("GET", "OPTIONS")),
+    RouteDefinition(
+        "contributor_memories_collection",
+        "v1/chronicles/{chronicleId}/memories",
+        ("GET", "POST", "OPTIONS"),
+    ),
+    RouteDefinition(
+        "contributor_memory_item",
+        "v1/chronicles/{chronicleId}/memories/{id}",
+        ("GET", "PATCH", "OPTIONS"),
+    ),
+    RouteDefinition(
+        "contributor_memory_media",
+        "v1/chronicles/{chronicleId}/memories/{id}/media",
+        ("GET", "POST", "OPTIONS"),
+    ),
+    RouteDefinition(
+        "contributor_memory_transcript",
+        "v1/chronicles/{chronicleId}/memories/{id}/transcript",
+        ("POST", "OPTIONS"),
+    ),
     RouteDefinition("uploads", "uploads", ("POST", "OPTIONS")),
     RouteDefinition("media_item", "media/{memoryId}", ("GET", "OPTIONS")),
     RouteDefinition("health", "health", ("GET", "OPTIONS")),

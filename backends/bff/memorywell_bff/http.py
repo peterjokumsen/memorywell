@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from memorywell_core.invites import InviteClaimService
 
     from .auth import BffAuthentication
+    from .contributor_api import ContributorApiService
     from .crud import BffCrudService
     from .integrations import BffIntegrationService
     from .legacy import BffLegacyMemoryService
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from .upload import BffUploadService
 
 _INVALID_REQUEST_BODY = "Invalid request body"
+_CONTRIBUTOR_API_NOT_CONFIGURED = "Contributor API not configured"
 
 
 @dataclass
@@ -140,6 +142,7 @@ class BffHandlers:
         self.legacy: BffLegacyMemoryService = deps["legacy"]
         self.store = deps["store"]
         self.integrations: BffIntegrationService | None = deps.get("integrations")
+        self.contributor: ContributorApiService | None = deps.get("contributor")
         authentication = deps.get("authentication")
         if authentication is None:
             from .auth import BffAuthentication
@@ -293,12 +296,107 @@ class BffHandlers:
         result = await self.legacy.list_by_chronicle_async(principal, chronicle_id)
         return self.response_for(request, result)
 
-    async def integration_grants_collection(self, request: BffHttpRequest) -> BffHttpResponse:
+    def _contributor_unauthorized(self) -> BffResult:
+        return BffResult.json_result(401, '{"detail":"Unauthorized"}')
+
+    def _contributor_segments(self, request: BffHttpRequest) -> list[str]:
+        return [unquote(segment) for segment in request.path.rstrip("/").split("/") if segment]
+
+    def _contributor_guard(self, request: BffHttpRequest) -> tuple[Any, BffHttpResponse | None]:
         if request.method.upper() == "OPTIONS":
-            return self.response_for(request, BffResult(204))
-        if self.integrations is None:
-            return self.response_for(request, BffResult.text(503, "Integrations not configured"))
+            return None, self.response_for(request, BffResult(204))
+        if self.contributor is None:
+            return None, self.response_for(
+                request, BffResult.text(503, _CONTRIBUTOR_API_NOT_CONFIGURED)
+            )
         principal = self._principal(request)
+        if principal is None:
+            return None, self.response_for(request, self._contributor_unauthorized())
+        return principal, None
+
+    def _contributor_resource_ids(self, request: BffHttpRequest) -> tuple[str, str]:
+        segments = self._contributor_segments(request)
+        chronicle_id = segments[3] if len(segments) > 3 else ""
+        memory_id = segments[5] if len(segments) > 5 else ""
+        return chronicle_id, memory_id
+
+    def _integrations_guard(self, request: BffHttpRequest) -> tuple[Any, BffHttpResponse | None]:
+        if request.method.upper() == "OPTIONS":
+            return None, self.response_for(request, BffResult(204))
+        if self.integrations is None:
+            return None, self.response_for(
+                request, BffResult.text(503, "Integrations not configured")
+            )
+        return self._principal(request), None
+
+    async def contributor_chronicles(self, request: BffHttpRequest) -> BffHttpResponse:
+        principal, early = self._contributor_guard(request)
+        if early is not None:
+            return early
+        assert self.contributor is not None
+        result = await self.contributor.list_chronicles_async(principal, request)
+        return self.response_for(request, result)
+
+    async def contributor_memories_collection(self, request: BffHttpRequest) -> BffHttpResponse:
+        principal, early = self._contributor_guard(request)
+        if early is not None:
+            return early
+        assert self.contributor is not None
+        chronicle_id, _ = self._contributor_resource_ids(request)
+        if request.method.upper() == "GET":
+            result = await self.contributor.list_memories_async(principal, chronicle_id, request)
+        else:
+            result = await self.contributor.create_memory_async(principal, chronicle_id, request)
+        return self.response_for(request, result)
+
+    async def contributor_memory_item(self, request: BffHttpRequest) -> BffHttpResponse:
+        principal, early = self._contributor_guard(request)
+        if early is not None:
+            return early
+        assert self.contributor is not None
+        chronicle_id, memory_id = self._contributor_resource_ids(request)
+        if request.method.upper() == "GET":
+            result = await self.contributor.get_memory_async(
+                principal, chronicle_id, memory_id, request
+            )
+        else:
+            result = await self.contributor.update_memory_async(
+                principal, chronicle_id, memory_id, request
+            )
+        return self.response_for(request, result)
+
+    async def contributor_memory_media(self, request: BffHttpRequest) -> BffHttpResponse:
+        principal, early = self._contributor_guard(request)
+        if early is not None:
+            return early
+        assert self.contributor is not None
+        chronicle_id, memory_id = self._contributor_resource_ids(request)
+        if request.method.upper() == "GET":
+            result = await self.contributor.get_media_async(
+                principal, chronicle_id, memory_id, request
+            )
+        else:
+            result = await self.contributor.attach_media_async(
+                principal, chronicle_id, memory_id, request
+            )
+        return self.response_for(request, result)
+
+    async def contributor_memory_transcript(self, request: BffHttpRequest) -> BffHttpResponse:
+        principal, early = self._contributor_guard(request)
+        if early is not None:
+            return early
+        assert self.contributor is not None
+        chronicle_id, memory_id = self._contributor_resource_ids(request)
+        result = await self.contributor.submit_transcript_async(
+            principal, chronicle_id, memory_id, request
+        )
+        return self.response_for(request, result)
+
+    async def integration_grants_collection(self, request: BffHttpRequest) -> BffHttpResponse:
+        principal, early = self._integrations_guard(request)
+        if early is not None:
+            return early
+        assert self.integrations is not None
         if request.method.upper() == "GET":
             result = await self.integrations.list_async(principal, request.query())
         else:
@@ -308,11 +406,10 @@ class BffHandlers:
         return self.response_for(request, result)
 
     async def integration_grant_revoke(self, request: BffHttpRequest) -> BffHttpResponse:
-        if request.method.upper() == "OPTIONS":
-            return self.response_for(request, BffResult(204))
-        if self.integrations is None:
-            return self.response_for(request, BffResult.text(503, "Integrations not configured"))
-        principal = self._principal(request)
+        principal, early = self._integrations_guard(request)
+        if early is not None:
+            return early
+        assert self.integrations is not None
         segments = request.path.rstrip("/").split("/")
         grant_id = unquote(segments[-2]) if len(segments) >= 2 else ""
         result = await self.integrations.revoke_async(principal, grant_id)
