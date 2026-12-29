@@ -329,7 +329,7 @@ test.describe('responsive shell navigation', () => {
       .getByRole('navigation', { name: 'Main navigation' })
       .getByRole('link', { name: /Review/ });
     await expect(reviewLink.locator('.nav-count')).toHaveText('1');
-    expect(requests.some((request) => request.path === '/api/flags')).toBe(true);
+    expect(requests.filter((request) => request.path === '/api/flags')).toHaveLength(1);
 
     await page.unroute('**/api/**');
     await page.unroute('**/api/session');

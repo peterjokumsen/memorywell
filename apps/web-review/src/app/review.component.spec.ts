@@ -8,7 +8,7 @@ import {
   UserFacingError,
 } from '@memorywell/ts-lib-api-client';
 import type { ReviewFlag } from '@memorywell/ts-lib-domain';
-import { SessionContextService } from '@memorywell/web-lib-auth';
+import { ReviewFlagsService, SessionContextService } from '@memorywell/web-lib-auth';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
 import { ReviewFlagCardComponent } from './review-flag-card.component';
@@ -27,6 +27,7 @@ describe('ReviewComponent', () => {
   let dialog: MatDialog;
   let queue: ReviewQueueService;
   let session: SessionContextService;
+  let reviewFlags: ReviewFlagsService;
 
   const memoryFlag: FlagDoc = {
     id: 'f1',
@@ -85,6 +86,7 @@ describe('ReviewComponent', () => {
     dialog = TestBed.inject(MatDialog);
     queue = TestBed.inject(ReviewQueueService);
     session = TestBed.inject(SessionContextService);
+    reviewFlags = TestBed.inject(ReviewFlagsService);
     session.selectHousehold('hh-1');
   });
 
@@ -117,6 +119,25 @@ describe('ReviewComponent', () => {
       expect(flag.type).toBe('alias');
       expect(flag.reason).toBe('No reason provided');
       expect(flag.authorAlias).toBe('Unknown contributor');
+    });
+
+    it('invalidates shared review count cache after mutation actions', async () => {
+      component.flags.set([memoryFlag]);
+      const invalidate = vi.spyOn(reviewFlags, 'invalidate');
+      vi.spyOn(defaultBffClient, 'updateFlagStatus').mockResolvedValue({
+        ...memoryFlag,
+        status: 'approved',
+      });
+      await component.resolveMemory(component.flags()[0], 'approved');
+      expect(invalidate).toHaveBeenCalledWith('hh-1');
+
+      component.flags.set([aliasFlag]);
+      vi.spyOn(queue, 'applyAlias').mockResolvedValue({
+        ...aliasFlag,
+        status: 'approved',
+      } as ReviewFlag);
+      await component.applyAlias(component.flags()[0]);
+      expect(invalidate).toHaveBeenCalledTimes(2);
     });
 
     it('sets a friendly fallback when loading fails with an unknown error', async () => {
