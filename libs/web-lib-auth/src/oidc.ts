@@ -103,7 +103,11 @@ export function discoveryUrlFor(config: OidcConfig): string {
 }
 
 function normalizedIssuer(value: string): string {
-  return value.trim().replace(/\/+$/, '');
+  let trimmed = value.trim();
+  while (trimmed.endsWith('/')) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return trimmed;
 }
 
 function isSecureEndpoint(value: string | undefined): boolean {

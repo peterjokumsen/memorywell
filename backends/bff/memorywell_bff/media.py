@@ -13,6 +13,7 @@ from .authorization import BffAuthorizationService
 from .models import BffResult, is_deleted, read_string
 
 _NOT_FOUND = "Not found"
+_INVALID_MEDIA_RANGE = "Invalid media range"
 
 
 class BffMediaService:
@@ -124,7 +125,7 @@ def _range_result(
 ) -> BffResult:
     raw = range_header.strip()
     if not raw.lower().startswith("bytes=") or "," in raw:
-        return _error(416, "Invalid media range")
+        return _error(416, _INVALID_MEDIA_RANGE)
     start_raw, _, end_raw = raw[6:].partition("-")
     total = len(data)
     try:
@@ -138,9 +139,9 @@ def _range_result(
             start = int(start_raw.strip())
             end = int(end_raw.strip()) if end_raw.strip() else total - 1
     except ValueError:
-        return _error(416, "Invalid media range")
+        return _error(416, _INVALID_MEDIA_RANGE)
     if start < 0 or end < start or start >= total:
-        return _error(416, "Invalid media range")
+        return _error(416, _INVALID_MEDIA_RANGE)
     end = min(end, total - 1)
     chunk = data[start : end + 1]
     return BffResult.binary(
