@@ -1,7 +1,8 @@
-param appInsightsConnectionString string
+@description('Static Web App hosting SKU. Free is the default target; use Standard only for an owner-approved documented blocker.')
+@allowed(['Free', 'Standard'])
+param sku string = 'Free'
 param name string
 param location string
-param sku string = 'Standard'
 param tags object = {}
 
 resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
@@ -18,12 +19,5 @@ resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
   properties: {}
 }
 
-resource appSettings 'Microsoft.Web/staticSites/config@2023-12-01' = {
-  parent: swa
-  name: 'appsettings'
-  properties: {
-    APPLICATIONINSIGHTS_CONNECTION_STRING: appInsightsConnectionString
-  }
-}
-
 output appUrl string = 'https://${swa.properties.defaultHostname}'
+output sku string = swa.sku.name

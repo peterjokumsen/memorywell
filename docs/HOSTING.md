@@ -97,6 +97,23 @@ Functions or SWA private endpoints:
   SWA hosts only shell/remote static assets and has no private endpoint
   requirement.
 
+Implementation (#553): `infra/functions.bicep`/`infra/modules/swa.bicep`
+default to `sku: Free`; `SWA_SKU=Standard` is an explicit validated fallback
+(`Free`/`Standard` only) for an owner-approved recorded blocker. `publish web`
+no longer calls `staticwebapp backends link` and generates environment-specific
+`/memorywell-config.js` from provision outputs plus
+`ENTRA_EXTERNAL_ID_ISSUER`, `ENTRA_API_CLIENT_ID`, `ENTRA_SPA_CLIENT_ID`
+(optional `MEMORYWELL_API_BASE_URL`/`MEMORYWELL_WEB_ORIGIN` HTTPS overrides).
+The SWA static config serves SPA/federation assets/routes with no `/api`
+proxy or `/.auth` dependency (an accidental `/api/*` request returns 404), and
+the SPA loads runtime config before bootstrap, uses direct bearer API calls and
+provider end-session logout. Offline Go/BFF/Angular tests cover generated
+config fail-closed validation, no backend link, OIDC PKCE login/callback/logout,
+direct API base URL/bearer headers, CORS allow/deny, spoofed-header rejection,
+invite/membership, role downgrade and cross-household denial. Live dev/staging
+SKU switch, custom-domain/TLS/Free quota validation and deployed E2E acceptance
+remain owner-approved work; no live SKU change is performed by source tests.
+
 Therefore **source-level feasibility is confirmed for the default Free SKU**
 with caveats: no SWA SLA, two-custom-domain limit, no SWA-hosted private
 endpoint, and API ingress reachable by browsers while auth/CORS/origin controls

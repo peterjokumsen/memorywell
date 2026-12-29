@@ -76,10 +76,9 @@ test.describe('invite claim', () => {
       page.getByRole('heading', { name: 'Sign in to claim your invitation' }),
     ).toBeVisible();
     await expect(page.locator('form')).toHaveCount(0);
-    await expect(page.getByRole('link', { name: 'Sign in with Microsoft' })).toHaveAttribute(
-      'href',
-      '/.auth/login/aad?post_login_redirect_uri=%2Finvite',
-    );
+    const signIn = page.getByRole('link', { name: 'Sign in with Microsoft' });
+    await expect(signIn).toHaveAttribute('href', '/');
+    await expect(signIn).not.toHaveAttribute('href', /.*\.auth\/.*/);
   });
 
   test('missing invite code or alias is rejected without calling the BFF', async ({ page }) => {

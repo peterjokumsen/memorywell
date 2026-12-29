@@ -9,10 +9,9 @@ test.describe('public landing', () => {
     await expect(page.getByRole('heading', { name: 'MemoryWell' })).toBeVisible();
     await expect(page.getByText('How it works')).toBeVisible();
     await expect(page.getByText('Private by design, shared with care')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Sign in with Microsoft' })).toHaveAttribute(
-      'href',
-      '/.auth/login/aad?post_login_redirect_uri=/dashboard',
-    );
+    const signIn = page.getByRole('link', { name: 'Sign in with Microsoft' });
+    await expect(signIn).toHaveAttribute('href', '/');
+    await expect(signIn).not.toHaveAttribute('href', /.*\.auth\/.*/);
     const invite = page.getByRole('link', { name: 'Have an invitation? Claim it' });
     await expect(invite).toHaveAttribute('href', '/invite');
     await invite.click();

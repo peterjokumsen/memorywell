@@ -294,6 +294,11 @@ func deployWebShell(ctx context.Context, opts Options, remotesBaseURL string, da
 		opts.Log.Error(err.Error())
 		return 1
 	}
+	runtimeConfig, err := resolveWebRuntimeConfig(opts, data)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
 	opts.Log.Step("Acquiring SWA token...")
 	tokenResult := opts.Az.Capture(ctx, az.AZ(
 		"staticwebapp", "secrets", "list", flagName, swaName,
@@ -323,6 +328,12 @@ func deployWebShell(ctx context.Context, opts Options, remotesBaseURL string, da
 		return 1
 	}
 	defer cleanup()
+	if !opts.Log.DryRun() {
+		if err := writeWebRuntimeConfig(deployDir, runtimeConfig); err != nil {
+			opts.Log.Error(err.Error())
+			return 1
+		}
+	}
 
 	opts.Log.Step("Deploying web-shell to Azure Static Web Apps...")
 	result = opts.Az.Run(ctx, az.Cmd(
@@ -331,14 +342,6 @@ func deployWebShell(ctx context.Context, opts Options, remotesBaseURL string, da
 	))
 	if result.ExitCode != 0 {
 		return result.ExitCode
-	}
-	bffAppName := data.GetString("bff.functionAppName")
-	if bffAppName == "" && !isDevProfile(opts.Config) {
-		opts.Log.Error("BFF function app name is required to link the Static Web App in " + opts.Config.Environment + ".")
-		return 1
-	}
-	if bffAppName != "" {
-		return linkBFF(ctx, opts, swaName, bffAppName)
 	}
 	return 0
 }
@@ -492,30 +495,6 @@ func addNoIndexHeader(configPath string) error {
 		return fmt.Errorf("write dev noindex header: %w", err)
 	}
 	return nil
-}
-
-func linkBFF(ctx context.Context, opts Options, swaName, bffAppName string) int {
-	opts.Log.Step("Linking BFF as bring-your-own API...")
-	bffOk := opts.Az.Capture(ctx, az.AZ(
-		"functionapp", "show", flagName, bffAppName,
-		flagResourceGroup, opts.Config.RGName, flagQuery, "name", "-o", "tsv",
-	), false)
-	if bffOk.ExitCode != 0 {
-		opts.Log.Error("BFF Function App " + bffAppName + " not found in " + opts.Config.RGName + "; cannot link Static Web App.")
-		return 1
-	}
-	subID := trim(opts.Az.Capture(ctx, az.AZ("account", "show", flagQuery, "id", "-o", "tsv"), true).Stdout)
-	bffResourceID := "/subscriptions/" + subID + "/resourceGroups/" + opts.Config.RGName +
-		"/providers/Microsoft.Web/sites/" + bffAppName
-	region := trim(opts.Az.Capture(ctx, az.AZ(
-		"staticwebapp", "show", flagName, swaName,
-		flagResourceGroup, opts.Config.RGName, flagQuery, "location", "-o", "tsv",
-	), true).Stdout)
-	return opts.Az.Run(ctx, az.AZ(
-		"staticwebapp", "backends", "link", flagName, swaName,
-		flagResourceGroup, opts.Config.RGName,
-		"--backend-resource-id", bffResourceID, "--backend-region", region,
-	)).ExitCode
 }
 
 func ensureStorageAccess(ctx context.Context, opts Options, storageAccount string) {

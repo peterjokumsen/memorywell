@@ -64,10 +64,9 @@ test.describe('shell', () => {
     await page.goto('/');
 
     await expect(page.getByRole('button', { name: 'Continue as Dev Owner' })).toHaveCount(0);
-    await expect(page.getByRole('link', { name: 'Sign in with Microsoft' })).toHaveAttribute(
-      'href',
-      '/.auth/login/aad?post_login_redirect_uri=/dashboard',
-    );
+    const signIn = page.getByRole('link', { name: 'Sign in with Microsoft' });
+    await expect(signIn).toHaveAttribute('href', '/');
+    await expect(signIn).not.toHaveAttribute('href', /.*\.auth\/.*/);
   });
 
   test('owner sees the full navigation including review and admin', async ({ page }) => {

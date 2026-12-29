@@ -670,3 +670,168 @@ describe('OIDC lifecycle in AuthService', () => {
     expect(logoutFail.state()).toBe('signed_out');
   });
 });
+
+describe('Direct OIDC and API runtime configuration', () => {
+  const runtimeConfig = {
+    apiBaseUrl: 'https://api.example',
+    auth: {
+      authority: 'https://tenant.ciamlogin.com/t/v2.0',
+      clientId: 'spa-client',
+      redirectUri: 'https://web.example/',
+      postLogoutRedirectUri: 'https://web.example/',
+      scopes: ['openid', 'profile', 'api://api-client/access_as_user'],
+      resource: 'api://api-client',
+    },
+  };
+  const discovery = {
+    authorization_endpoint: 'https://tenant.ciamlogin.com/t/oauth2/v2.0/authorize',
+    token_endpoint: 'https://tenant.ciamlogin.com/t/oauth2/v2.0/token',
+    issuer: 'https://tenant.ciamlogin.com/t/v2.0',
+    end_session_endpoint: 'https://tenant.ciamlogin.com/t/oauth2/v2.0/logout',
+  };
+
+  function stubBrowser(options: { href?: string; search?: string } = {}) {
+    const values = new Map<string, string>();
+    const sessionStorage = {
+      getItem: vi.fn((key: string) => values.get(key) ?? null),
+      setItem: vi.fn((key: string, value: string) => values.set(key, value)),
+      removeItem: vi.fn((key: string) => values.delete(key)),
+    };
+    const location = {
+      origin: 'https://web.example',
+      href: options.href ?? 'https://web.example/dashboard',
+      pathname: '/dashboard',
+      search: options.search ?? '',
+      hash: '',
+      assign: vi.fn(),
+    };
+    const history = { replaceState: vi.fn() };
+    vi.stubGlobal('window', { location, history });
+    vi.stubGlobal('sessionStorage', sessionStorage);
+    return { sessionStorage, location, history };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('logs in via Authorization Code + PKCE and preserves a safe return path', async () => {
+    vi.stubGlobal('__MEMORYWELL_CONFIG__', runtimeConfig);
+    const { location, sessionStorage } = stubBrowser();
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify(discovery), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const auth = new AuthService(new SessionContextService());
+    expect(auth.signInHref).toBe('/');
+    expect(auth.signOutHref).toBe('/');
+    await auth.login('/invite?code=keep');
+    expect(fetchMock).toHaveBeenCalledWith(
+      discovery.issuer + '/.well-known/openid-configuration',
+      expect.anything(),
+    );
+    const target = new URL(String(location.assign.mock.calls[0]?.[0]));
+    expect(target.origin + target.pathname).toBe(discovery.authorization_endpoint);
+    expect(target.searchParams.get('response_type')).toBe('code');
+    expect(target.searchParams.get('client_id')).toBe('spa-client');
+    expect(target.searchParams.get('redirect_uri')).toBe('https://web.example/');
+    expect(target.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(target.searchParams.get('scope')).toContain('api://api-client/access_as_user');
+    const pending = JSON.parse(String(sessionStorage.setItem.mock.calls[0]?.[1])) as {
+      state: string;
+      returnTo: string;
+    };
+    expect(target.searchParams.get('state')).toBe(pending.state);
+    expect(pending.returnTo).toBe('/invite?code=keep');
+  });
+
+  it('handles the OIDC callback and calls the configured direct API with a bearer token', async () => {
+    vi.stubGlobal('__MEMORYWELL_CONFIG__', runtimeConfig);
+    const { location, history, sessionStorage } = stubBrowser({
+      href: 'https://web.example/?code=auth-code&state=state-1',
+      search: '?code=auth-code&state=state-1',
+    });
+    const pending = {
+      state: 'state-1',
+      nonce: 'nonce-1',
+      codeVerifier: 'verifier-1',
+      issuer: discovery.issuer,
+      redirectUri: 'https://web.example/',
+      returnTo: '/dashboard',
+    };
+    sessionStorage.setItem('mw-oidc-pending', JSON.stringify(pending));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/.well-known/openid-configuration')) {
+        return new Response(JSON.stringify(discovery), { status: 200 });
+      }
+      if (url === discovery.token_endpoint) {
+        return new Response(
+          JSON.stringify({ access_token: 'access-token', token_type: 'Bearer', expires_in: 600 }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://api.example/api/session') {
+        return new Response(JSON.stringify(createSessionResponse({ role: 'Owner' })), {
+          status: 200,
+        });
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const auth = new AuthService(new SessionContextService());
+    await auth.loadSession(fetchMock as unknown as typeof fetch);
+    expect(auth.state()).toBe('ready');
+    expect(history.replaceState).toHaveBeenCalledWith({}, '', '/dashboard');
+    const sessionCall = fetchMock.mock.calls.find(
+      (call) => String(call[0]) === 'https://api.example/api/session',
+    );
+    expect(sessionCall).toBeTruthy();
+    expect((sessionCall?.[1] as RequestInit).headers).toMatchObject({
+      Authorization: 'Bearer access-token',
+    });
+    expect((sessionCall?.[1] as RequestInit).credentials).toBe('omit');
+    expect(location.assign).not.toHaveBeenCalledWith(expect.stringContaining('/.auth/'));
+  });
+
+  it('logs out through the provider end-session endpoint without SWA .auth fallback', async () => {
+    vi.stubGlobal('__MEMORYWELL_CONFIG__', runtimeConfig);
+    const { location, sessionStorage } = stubBrowser();
+    sessionStorage.setItem(
+      'mw-oidc-tokens',
+      JSON.stringify({ accessToken: 'token', expiresAt: Date.now() + 60000, tokenType: 'Bearer' }),
+    );
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(discovery), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const auth = new AuthService(new SessionContextService());
+    await auth.logout();
+    const target = new URL(String(location.assign.mock.calls[0]?.[0]));
+    expect(target.origin + target.pathname).toBe(discovery.end_session_endpoint);
+    expect(target.searchParams.get('post_logout_redirect_uri')).toBe('https://web.example/');
+    expect(target.searchParams.get('client_id')).toBe('spa-client');
+    expect(sessionStorage.removeItem).toHaveBeenCalledWith('mw-oidc-tokens');
+    expect(auth.state()).toBe('signed_out');
+  });
+
+  it('uses the direct API base URL for session loading and fails closed without sign-in config', async () => {
+    vi.stubGlobal('__MEMORYWELL_CONFIG__', { apiBaseUrl: 'https://api.example' });
+    const { location } = stubBrowser();
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify(createSessionResponse({ role: 'Observer' })), { status: 200 }),
+    );
+    const auth = new AuthService(new SessionContextService());
+    await auth.loadSession(fetchMock as unknown as typeof fetch);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.example/api/session',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+    await auth.login('/dashboard');
+    expect(location.assign).not.toHaveBeenCalledWith(expect.stringContaining('/.auth/'));
+    expect(auth.state()).toBe('error');
+    expect(auth.errorMessage()).toContain('Sign-in is not configured');
+  });
+});

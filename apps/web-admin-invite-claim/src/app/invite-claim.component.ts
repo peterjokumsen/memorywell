@@ -83,7 +83,9 @@ function claimErrorMessage(err: unknown): string {
         </mat-card-content>
         <mat-card-actions>
           @if (auth.signedOut()) {
-            <a mat-flat-button color="primary" [href]="signInHref">Sign in with Microsoft</a>
+            <a mat-flat-button color="primary" [href]="signInHref" (click)="signIn($event)"
+              >Sign in with Microsoft</a
+            >
           } @else {
             <button
               mat-flat-button
@@ -118,7 +120,9 @@ function claimErrorMessage(err: unknown): string {
               </p>
             </mat-card-content>
             <mat-card-actions>
-              <a mat-flat-button color="primary" [href]="signInHref">Sign in with Microsoft</a>
+              <a mat-flat-button color="primary" [href]="signInHref" (click)="signIn($event)"
+                >Sign in with Microsoft</a
+              >
             </mat-card-actions>
           </mat-card>
         }
@@ -164,7 +168,9 @@ function claimErrorMessage(err: unknown): string {
               />
               @if (requiresSignIn()) {
                 <div class="invite-recovery">
-                  <a mat-stroked-button [href]="signInHref">Sign in again</a>
+                  <a mat-stroked-button [href]="signInHref" (click)="signIn($event)"
+                    >Sign in again</a
+                  >
                 </div>
               }
               <form (ngSubmit)="claim()" class="invite-form" novalidate>
@@ -309,11 +315,16 @@ export class InviteClaimComponent {
   }
 
   get signInHref(): string {
+    return this.auth.signInHref;
+  }
+
+  async signIn(event: Event): Promise<void> {
+    event.preventDefault();
     const path =
       typeof window === 'undefined'
         ? '/invite'
         : `${window.location.pathname}${window.location.search}`;
-    return `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent(path || '/invite')}`;
+    await this.auth.login(path || '/invite');
   }
 
   async claim(): Promise<void> {

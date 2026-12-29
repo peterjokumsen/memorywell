@@ -14,7 +14,8 @@ live resources are in [INFRASTRUCTURE_RETIREMENT.md](INFRASTRUCTURE_RETIREMENT.m
   (private profiles), storage and monitoring foundation
 - `infra/databases.bicep` — Key Vault and Cosmos DB
 - `infra/functions.bicep` — single Python BFF Function App (keyless Flex
-  Consumption) and Static Web App
+  Consumption) and Static Web App (Free SKU default; explicit `SWA_SKU=Standard`
+  fallback with recorded blocker)
 
 Reusable resource definitions are in `infra/modules/`. The deployment commands
 create the environment resource group before deploying templates that declare

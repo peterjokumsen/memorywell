@@ -26,6 +26,11 @@ func (f fakeHTTP) Do(*http.Request) (*http.Response, error) {
 
 func newPublishOptions(t *testing.T, h func(az.Command) az.Result) (Options, *bytes.Buffer) {
 	t.Helper()
+	t.Setenv("MEMORYWELL_API_BASE_URL", "https://api.example")
+	t.Setenv("MEMORYWELL_WEB_ORIGIN", "https://web.example")
+	t.Setenv("ENTRA_EXTERNAL_ID_ISSUER", "https://tenant.ciamlogin.com/tenant/v2.0")
+	t.Setenv("ENTRA_API_CLIENT_ID", "api-client")
+	t.Setenv("ENTRA_SPA_CLIENT_ID", "spa-client")
 	buf := &bytes.Buffer{}
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
 	root := t.TempDir()
@@ -327,17 +332,10 @@ func TestPublishWebWithStorage(t *testing.T) {
 	if !strings.Contains(string(manifest), "https://web.example.com/remotes/mfe1") {
 		t.Fatalf("manifest = %s", manifest)
 	}
-	var linked bool
 	for _, cmd := range opts.Az.(*az.Fake).Ran() {
 		if len(cmd.Args) > 2 && cmd.Args[0] == "staticwebapp" && cmd.Args[1] == "backends" {
-			linked = true
-			if !strings.Contains(strings.Join(cmd.Args, " "), "bff-mw-dev") {
-				t.Fatalf("args = %v", cmd.Args)
-			}
+			t.Fatalf("Static Web App must not link a backend: %v", cmd.Args)
 		}
-	}
-	if !linked {
-		t.Fatal("BFF backend was not linked")
 	}
 }
 

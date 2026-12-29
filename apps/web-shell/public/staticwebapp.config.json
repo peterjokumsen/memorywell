@@ -4,6 +4,12 @@
   },
   "routes": [
     {
+      "route": "/memorywell-config.js",
+      "headers": {
+        "Cache-Control": "no-cache, must-revalidate"
+      }
+    },
+    {
       "route": "/*.{js,css}",
       "headers": {
         "Cache-Control": "public, max-age=31536000, immutable"
@@ -29,22 +35,12 @@
     },
     {
       "route": "/api/*",
-      "headers": {
-        "Cache-Control": "no-store"
-      }
-    },
-    {
-      "route": "/.auth/*",
-      "headers": {
-        "Cache-Control": "no-store"
-      }
+      "statusCode": 404
     }
   ],
   "navigationFallback": {
     "rewrite": "/index.html",
     "exclude": [
-      "/api/*",
-      "/.auth/*",
       "/federation.manifest*.json",
       "/robots.txt",
       "/*.{css,js,json,ico,png,svg,woff2,woff}"

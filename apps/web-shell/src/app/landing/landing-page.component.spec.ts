@@ -50,7 +50,8 @@ describe('LandingPageComponent', () => {
     expect(element.querySelector('a[href="/invite"]')?.textContent).toContain(
       'Have an invitation? Claim it',
     );
-    expect(element.querySelectorAll('a[href^="/.auth/login/aad"]')).toHaveLength(1);
+    expect(element.querySelectorAll('a[href="/"]')).toHaveLength(1);
+    expect(element.querySelector('a[href*="/.auth"]')).toBeNull();
     expect(element.querySelector('.hero-art')?.getAttribute('role')).toBe('img');
     expect(element.querySelector('.hero-art')?.getAttribute('aria-label')).toContain(
       'family scrapbook',
@@ -100,15 +101,13 @@ describe('LandingPageComponent layout reservation', () => {
 
     expect(element.querySelectorAll('.hero-action-placeholder')).toHaveLength(2);
     expect(element.querySelector('.hero-note-sizer')?.getAttribute('aria-hidden')).toBe('true');
-    expect(element.querySelector('a[href^="/.auth/login"]')).toBeNull();
+    expect(element.querySelector('a[href="/"]')).toBeNull();
 
     await auth.loadSession(sessionFetch(null));
     fixture.detectChanges();
     element = fixture.nativeElement as HTMLElement;
 
     expect(element.querySelectorAll('.hero-action-placeholder')).toHaveLength(0);
-    expect(element.querySelector('a[href^="/.auth/login"]')?.textContent).toContain(
-      'Sign in with Microsoft',
-    );
+    expect(element.querySelector('a[href="/"]')?.textContent).toContain('Sign in with Microsoft');
   });
 });

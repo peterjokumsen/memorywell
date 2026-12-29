@@ -1,5 +1,9 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { createTraceparent, setDefaultRequestHeadersProvider } from '@memorywell/ts-lib-api-client';
+import {
+  createTraceparent,
+  resolveApiBaseUrl,
+  setDefaultRequestHeadersProvider,
+} from '@memorywell/ts-lib-api-client';
 import { clearMemoryDraftsForIdentity, isOwnerRole, type Role } from '@memorywell/ts-lib-domain';
 import {
   buildAuthorizationRequest,
@@ -168,11 +172,11 @@ export class AuthService {
   }
 
   get signInHref(): string {
-    return this.oidcConfig ? '/' : '/.auth/login/aad?post_login_redirect_uri=/dashboard';
+    return '/';
   }
 
   get signOutHref(): string {
-    return this.oidcConfig ? '/' : '/.auth/logout?post_logout_redirect_uri=/';
+    return '/';
   }
 
   private authorizationHeaders(): Record<string, string> {
@@ -186,16 +190,17 @@ export class AuthService {
 
   async login(redirectPath = '/dashboard'): Promise<void> {
     if (!this.oidcConfig) {
-      if (typeof window !== 'undefined') {
-        window.location.assign(
-          `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent('/' + redirectPath.replace(/^\/+/, ''))}`,
-        );
-      }
+      this.lastIdentityId = null;
+      this._principal.set(null);
+      this._memberships.set([]);
+      this._canInitializeHousehold.set(false);
+      this._errorMessage.set('Sign-in is not configured for this deployment.');
+      this._state.set('error');
       return;
     }
     try {
       const discovery = await loadDiscovery(this.oidcConfig);
-      const request = await buildAuthorizationRequest(this.oidcConfig, discovery);
+      const request = await buildAuthorizationRequest(this.oidcConfig, discovery, redirectPath);
       storePendingAuthorization(request.pending);
       if (typeof window !== 'undefined') {
         window.location.assign(request.url);
@@ -209,12 +214,7 @@ export class AuthService {
     const config = this.oidcConfig;
     clearTokens();
     this.signOut();
-    if (!config) {
-      if (typeof window !== 'undefined') {
-        window.location.assign('/.auth/logout?post_logout_redirect_uri=/');
-      }
-      return;
-    }
+    if (!config) return;
     try {
       const discovery = await loadDiscovery(config);
       if (discovery.end_session_endpoint && typeof window !== 'undefined') {
@@ -257,7 +257,8 @@ export class AuthService {
       url.searchParams.delete('session_state');
       url.searchParams.delete('iss');
       if (typeof window.history?.replaceState === 'function') {
-        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+        const target = pending.returnTo ? pending.returnTo : url.pathname + url.search + url.hash;
+        window.history.replaceState({}, '', target);
       }
       return true;
     } catch {
@@ -343,7 +344,7 @@ export class AuthService {
       return;
     }
     try {
-      const response = await fetchImpl('/api/session', {
+      const response = await fetchImpl(`${resolveApiBaseUrl()}/api/session`, {
         credentials: this.oidcConfig ? 'omit' : 'include',
         headers: {
           Accept: 'application/json',

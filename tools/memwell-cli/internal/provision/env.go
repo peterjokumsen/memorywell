@@ -392,12 +392,39 @@ func (o *Options) finishDatabasesWork(ctx context.Context, depName, fingerprint 
 	return 0
 }
 
+const (
+	defaultSWASku = "Free"
+	swaSkuEnv     = "SWA_SKU"
+)
+
+// resolveSWASku returns the target Static Web App SKU. Free is the default;
+// Standard is allowed only as an explicit owner fallback.
+func (o *Options) resolveSWASku() (string, error) {
+	raw := strings.TrimSpace(o.Lookup(swaSkuEnv))
+	if raw == "" {
+		return defaultSWASku, nil
+	}
+	switch strings.ToLower(raw) {
+	case "free":
+		return "Free", nil
+	case "standard":
+		return "Standard", nil
+	default:
+		return "", fmt.Errorf("invalid %s %q (expected Free or Standard)", swaSkuEnv, raw)
+	}
+}
+
 // ProvisionFunctions deploys the Functions and BFF hosting infrastructure and
 // publishes the Functions, BFF and web artifacts on create runs.
 func ProvisionFunctions(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-functions")
 	if err := opts.validateProfileOverrides(); err != nil {
+		opts.Log.Error(err.Error())
+		opts.failPhase(phaseFunctions, 1, invalidProfileConfigReason)
+		return 1
+	}
+	if _, err := opts.resolveSWASku(); err != nil {
 		opts.Log.Error(err.Error())
 		opts.failPhase(phaseFunctions, 1, invalidProfileConfigReason)
 		return 1
@@ -503,8 +530,14 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 	opts.runAzAccountSet(ctx)
 	opts.succeedOperation(phaseFunctions, "", opPrepare, "configuration valid")
 	opts.startOperation(phaseFunctions, "", opDeploy, "Deploy functions.bicep")
+	swaSku, err := opts.resolveSWASku()
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
 	rc := opts.withDeploymentProgress(phaseFunctions, opDeploy, func() int {
 		return opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "functions.bicep",
+			"swaSku="+swaSku,
 			"storageAccountName="+outputs.GetString("foundation.storageAccountName"),
 			"bffDeploymentContainerName="+outputs.GetString("foundation.bffDeploymentContainerName"),
 			"cosmosAccountEndpoint="+outputs.GetString(outputDatabasesCosmosAccountEndpoint),
