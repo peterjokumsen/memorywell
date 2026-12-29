@@ -158,6 +158,30 @@ class ContributorRateLimiter:
         return True, 0
 
 
+def _replay_entry_validation_error(
+    entry: dict[str, Any],
+    existing: dict[str, Any],
+    operation: str,
+    resource_type: str,
+) -> BffResult | None:
+    if existing.get("requestDigest") != entry.get("digest"):
+        return _json_error(409, "Idempotency-Key was reused with a different request")
+    status = existing.get("status")
+    if status == "pending":
+        return _json_error(409, "Idempotent request is still being processed")
+    if status != "completed":
+        return _json_error(409, "Idempotent request is unavailable")
+    stored_operation = existing.get("operation")
+    if isinstance(stored_operation, str) and stored_operation.strip():
+        if stored_operation != operation:
+            return _json_error(409, "Idempotency-Key was reused with a different operation")
+    stored_type = existing.get("resourceType")
+    if isinstance(stored_type, str) and stored_type.strip():
+        if stored_type != resource_type:
+            return _json_error(409, "Idempotent resource type does not match")
+    return None
+
+
 class ContributorApiService:
     def __init__(
         self,
@@ -488,30 +512,13 @@ class ContributorApiService:
         existing = entry.get("existing")
         if not isinstance(existing, dict):
             return None, None, _json_error(409, "Idempotent request is still being processed")
-        if existing.get("requestDigest") != entry.get("digest"):
-            return (
-                None,
-                None,
-                _json_error(409, "Idempotency-Key was reused with a different request"),
-            )
-        if existing.get("status") == "pending":
-            return None, None, _json_error(409, "Idempotent request is still being processed")
-        if existing.get("status") != "completed":
-            return None, None, _json_error(409, "Idempotent request is unavailable")
-        stored_operation = read_string(existing, "operation")
-        if stored_operation and stored_operation != operation:
-            return (
-                None,
-                None,
-                _json_error(409, "Idempotency-Key was reused with a different operation"),
-            )
-        stored_type = read_string(existing, "resourceType")
-        if stored_type and stored_type != resource_type:
-            return None, None, _json_error(409, "Idempotent resource type does not match")
-        resource_id = read_string(existing, "resourceId")
-        if not resource_id:
+        error = _replay_entry_validation_error(entry, existing, operation, resource_type)
+        if error is not None:
+            return None, None, error
+        resource_id = existing.get("resourceId")
+        if not isinstance(resource_id, str) or not resource_id.strip():
             return None, None, _json_error(409, "Idempotent resource is unavailable")
-        return existing, resource_id, None
+        return existing, resource_id.strip(), None
 
     async def _idempotency_replay(
         self,
