@@ -144,12 +144,13 @@ fields above. Keep raw exports outside the repository and out of artifacts.
 Suggested budgets are evaluated on p95 values in the report and remain
 explicit when unmet or unavailable:
 
-| Budget                      | Metric                                          | Initial target |
-| --------------------------- | ----------------------------------------------- | -------------- |
-| `initial-visible-content`   | Public landing FCP (cold + warm samples)        | < 1500 ms      |
-| `landing-lcp`               | Public landing LCP (cold + warm samples)        | < 2500 ms      |
-| `warm-api-p95`              | Warm cohort `/api/**` request duration          | < 500 ms       |
-| `warm-dashboard-data-ready` | Warm authenticated dashboard time to data-ready | < 2000 ms      |
+| Budget                       | Metric                                                | Initial target |
+| ---------------------------- | ----------------------------------------------------- | -------------- |
+| `initial-visible-content`    | Public landing FCP (cold + warm samples)              | < 1500 ms      |
+| `landing-lcp`                | Public landing LCP (cold + warm samples)              | < 2500 ms      |
+| `warm-api-p95`               | Warm cohort `/api/**` request duration                | < 500 ms       |
+| `warm-dashboard-data-ready`  | Warm authenticated dashboard document-load data-ready | < 2000 ms      |
+| `warm-navigation-data-ready` | Warm authenticated SPA-navigation data-ready          | < 2000 ms      |
 
 Cold/idle-first data is reported separately. Percentiles are descriptive and
 flagged when `n < 5`; do not treat small-sample p95 as a stable regression
@@ -190,6 +191,22 @@ unverified live telemetry and unexecuted authenticated runs must be labeled as
 such. See [`performance/baseline-2026-12-29-public.md`](performance/baseline-2026-12-29-public.md)
 and the #522 issue for the current baseline/after evidence record and cost
 guardrails (`#237`/`#239`).
+
+## Lighthouse mobile validation (2026-12-29)
+
+See [`performance/lighthouse-2026-12-29-mobile.md`](performance/lighthouse-2026-12-29-mobile.md)
+for the three-run mobile Lighthouse baseline/after evidence on the local
+production shell build (Lighthouse 13.6.0, Chrome 159, simulated mobile
+throttling). Median performance moved from 93 (runs 93/93/94) to 96 (runs
+96/96/96), total transfer from 490.4 KiB to 347.3 KiB, requests from 189 to 61
+(99 to 35 non-blob), unused-JS estimate from 538 KiB to 376 KiB, render-blocking
+from 450–1,280 ms to none, CLS from 0.09 deployed/0 locally-baseline to 0.0011,
+and SEO from 82 to 100. Roboto is self-hosted via Fontsource: one Latin
+variable WOFF2 (46,816 bytes transfer; static 400/500/700 would be 71,280
+bytes) is content-hashed/immutable and there are zero external font requests. The report also records the authenticated Playwright
+benchmark and read-only owner/startup validation against the currently deployed
+dev revision; deployed after-validation and live cache/robots checks remain
+pending owner-approved deployment.
 
 ## Python BFF cold-start profiling and lazy assembly (PR5)
 

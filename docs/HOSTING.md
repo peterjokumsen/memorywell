@@ -58,7 +58,12 @@ approach zero, excluding durable data and necessary safeguards.
 The templates describe configuration, not the live state of every Azure
 environment. `./tools/shims/memwell publish web` deploys the frontend to Static
 Web Apps; `./tools/shims/memwell provision env` applies the environment Bicep
-templates.
+templates. Non-dev publishes ship the checked-in `robots.txt` that allows only
+the public landing root (`Allow: /$`) and disallows all private/API/auth routes.
+Dev publishes deploy from an isolated staging copy with `Disallow: /`,
+`X-Robots-Tag: noindex, nofollow` and a `noindex, nofollow` meta robots tag, so
+disposable dev is not indexed and dev-generated files can never mutate or carry
+over into non-dev/production build output.
 
 ## Retired runtime container path (#366)
 
