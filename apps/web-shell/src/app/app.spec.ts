@@ -144,6 +144,8 @@ describe('App (web-shell)', () => {
       },
     ]);
     fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
 
     const switcher = fixture.nativeElement.querySelector(
       'button.chronicle-switch',

@@ -8,7 +8,6 @@ import {
 } from '@memorywell/web-lib-auth';
 import { ensureHostFederation } from '../federation';
 import { LandingPageComponent } from './landing/landing-page.component';
-import { LockedRecipientComponent } from './locked-recipient/locked-recipient.component';
 import { createManifestLoader, createRemoteRouteLoader } from './remote-route-loader';
 
 const fetchManifest = createManifestLoader();
@@ -35,7 +34,10 @@ export const routes: Routes = [
   {
     path: 'locked',
     canActivate: [lockedRecipientGuard],
-    component: LockedRecipientComponent,
+    loadComponent: () =>
+      import('./locked-recipient/locked-recipient.component').then(
+        (module) => module.LockedRecipientComponent,
+      ),
   },
   {
     path: 'dashboard',
