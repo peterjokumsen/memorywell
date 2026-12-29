@@ -140,6 +140,26 @@ without its conversation history.
   scopes and main validated-ancestor fallback, and `docs/CI_WORKERS.md` for
   the opt-in Nx Cloud worker pilot, no-Cloud switch and safe fallback.
 
+## Engineering and Pre-Review Guidance
+
+- Follow the domain and ownership boundaries in `docs/ARCHITECTURE.md`.
+  Prefer typed, deterministic domain decisions separated from Azure, storage,
+  network, filesystem and subprocess effects where useful. Compose existing
+  services and adapters rather than introducing parallel abstractions.
+- Keep authorization, household isolation, stable identities and data
+  contracts explicit. Design writes, handlers and background work for safe
+  retries, idempotency, concurrency and recovery when applicable; never
+  infer success from missing or partial evidence.
+- Reproduce defects with behavior-focused regression tests where practical.
+  Use deterministic synthetic fixtures and appropriate unit, contract,
+  integration and browser coverage; include conflicts and failure paths.
+- Before opening or updating a PR, review the complete diff for correctness,
+  privacy/security, concurrency, compatibility, coverage, accessibility,
+  performance, cost and documentation. Resolve actionable findings under the
+  existing complexity, validation and remediation rules without weakening
+  gates or expanding scope. Preserve the three-attempt limit and no-Cloud
+  defaults.
+
 ## Maintainability & Cognitive Complexity
 
 Treat automation, CI utilities, CLI scripts and infrastructure tooling as
