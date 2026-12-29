@@ -46,6 +46,26 @@ shell with repository lockfiles/venvs; no live Azure calls):
 | Documentation/format                         | `pnpm docs:dup`, `pre-commit run --files <changed files>`                                                                                                                                                                                                                                                                                               | Passed; 0 documentation clones and clean whitespace/format/JSON/YAML hooks.                                                                                                                                                                                                                                                                                                         |
 | SWA/static/media source checks               | Included in BFF/readiness, Go CLI, API-client/UI tests                                                                                                                                                                                                                                                                                                  | Runtime config explicit HTTPS API origin + issuer/client/redirect/logout/scopes fail-closed; no linked `/api` proxy or `/.auth`; private media fetched with bearer headers into cached `blob:` URLs (never token query params), ranges + private cache headers supported, CORS exposes required headers to allowlisted origins only, object URLs revoked on logout/identity switch. |
 
+## Current-head remote CI/Sonar evidence
+
+Watched on the exact pushed candidates on 2026-12-29 with blocking
+`./tools/shims/ci_pr-watch`:
+
+| PR                                                           | Candidate head                             | Base           | Required                                                                                         | SonarCloud Code Analysis                                                               |
+| ------------------------------------------------------------ | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| [#578](https://github.com/peterjokumsen/memorywell/pull/578) | `444105dd27719e55593fdf41814e7da4489aafb2` | `main@1391e60` | [SUCCESS](https://github.com/peterjokumsen/memorywell/actions/runs/52616032249/job/162820389254) | [SUCCESS](https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&pullRequest=578) |
+| [#579](https://github.com/peterjokumsen/memorywell/pull/579) | `016a2fae64976b5af3a8cd8c5609afc4dc8853ff` | `#578@444105d` | [SUCCESS](https://github.com/peterjokumsen/memorywell/actions/runs/52616353736/job/162825552854) | [SUCCESS](https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&pullRequest=579) |
+| [#580](https://github.com/peterjokumsen/memorywell/pull/580) | `91161b55f32b423848c7c715ac40e18ae6072754` | `#579@016a2fa` | [SUCCESS](https://github.com/peterjokumsen/memorywell/actions/runs/52616364711/job/162821985959) | [SUCCESS](https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&pullRequest=580) |
+
+PR #578 and #579 heads above remain the exact code heads. This evidence-record
+update is a documentation-only commit on #580; its final head is independently
+watched for Required/SonarCloud and recorded in the #545/#554 handover comments.
+Remediation remained within the persisted attempt records (`ci_attempts`): PR
+#578 required three recorded remediation rounds (cognitive complexity, Core
+Pyright typing, Sonar replay validation) plus final coverage regression tests;
+PR #579 required one recorded Sonar-fix round; PR #580 passed without
+remediation attempts. Human review and merges remain owner-only.
+
 ### Open offline/owner-gated acceptance items
 
 The following remain explicitly unverified or require owner approval and are not
