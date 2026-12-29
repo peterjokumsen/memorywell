@@ -36,7 +36,9 @@ from .models import (
 
 _HOUSEHOLD_ID_PATH = "/householdId"
 _CHRONICLE_ID_PATH = "/chronicleId"
-_FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_FIELD_NAME = re.compile(r"^[A-Za-z_]\w*$", re.ASCII)
+_SELECT_ALL_WHERE = "SELECT * FROM c WHERE "
+_AND_JOIN = " AND "
 
 
 def _validated_fields(fields: Sequence[str] | None) -> tuple[str, ...] | None:
@@ -581,7 +583,7 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
         container = await self._container("memories")
         conditions, parameters, partition_key = _memory_query_parts(query)
         if query.visibility.role is MemoryWellRole.OWNER:
-            sql = "SELECT * FROM c WHERE " + " AND ".join(conditions)
+            sql = _SELECT_ALL_WHERE + _AND_JOIN.join(conditions)
             return await asyncio.to_thread(self._query, container, sql, parameters, partition_key)
         return await self._query_visible_memories(
             container, conditions, parameters, partition_key, query
@@ -599,9 +601,7 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
         legacy = f"NOT ({modern})"
         modern_params = list(parameters)
         modern_sql = (
-            "SELECT * FROM c WHERE "
-            + " AND ".join([*conditions, modern])
-            + " ORDER BY c.createdAt DESC"
+            _SELECT_ALL_WHERE + _AND_JOIN.join([*conditions, modern]) + " ORDER BY c.createdAt DESC"
         )
         if query.limit is not None:
             modern_sql += " OFFSET 0 LIMIT @window"
@@ -609,7 +609,7 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
         modern_items = await asyncio.to_thread(
             self._query, container, modern_sql, modern_params, partition_key
         )
-        legacy_sql = "SELECT * FROM c WHERE " + " AND ".join([*conditions, legacy])
+        legacy_sql = _SELECT_ALL_WHERE + _AND_JOIN.join([*conditions, legacy])
         legacy_items = await asyncio.to_thread(
             self._query, container, legacy_sql, list(parameters), partition_key
         )
@@ -757,7 +757,7 @@ def _build_list_query(
             raise ValueError(f"Invalid filter field: {key!r}")
         conditions.append(f"c.{key} = @{key}")
         parameters.append({"name": f"@{key}", "value": value})
-    return query + " WHERE " + " AND ".join(conditions), parameters
+    return query + " WHERE " + _AND_JOIN.join(conditions), parameters
 
 
 def _deleted_condition() -> str:
