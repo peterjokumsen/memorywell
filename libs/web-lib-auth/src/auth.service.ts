@@ -1,4 +1,5 @@
 import { Injectable, computed, signal } from '@angular/core';
+import { createTraceparent } from '@memorywell/ts-lib-api-client';
 import { clearMemoryDraftsForIdentity, isOwnerRole, type Role } from '@memorywell/ts-lib-domain';
 import { SessionContextService } from './session-context.service';
 
@@ -140,6 +141,7 @@ export class AuthService {
   private readonly _errorMessage = signal<string | null>(null);
   private loadSequence = 0;
   private lastIdentityId: string | null = null;
+  private inFlightLoad: Promise<void> | null = null;
 
   readonly principal = this._principal.asReadonly();
   readonly memberships = this._memberships.asReadonly();
@@ -178,13 +180,36 @@ export class AuthService {
 
   constructor(private readonly sessionContext: SessionContextService) {}
 
+  /**
+   * Loads the session once for shell startup, guards and route transitions.
+   * Concurrent callers share the in-flight request; explicit refresh/sign-out
+   * flows keep using loadSession so they can still invalidate prior attempts.
+   */
+  async ensureSessionLoaded(fetchImpl: typeof fetch = fetch): Promise<void> {
+    if (this._state() !== 'loading') return;
+    if (this.inFlightLoad) return this.inFlightLoad;
+    return this.loadSession(fetchImpl);
+  }
+
   async loadSession(fetchImpl: typeof fetch = fetch): Promise<void> {
+    const run = this.performLoad(fetchImpl);
+    this.inFlightLoad = run;
+    try {
+      await run;
+    } finally {
+      if (this.inFlightLoad === run) {
+        this.inFlightLoad = null;
+      }
+    }
+  }
+
+  private async performLoad(fetchImpl: typeof fetch): Promise<void> {
     const sequence = ++this.loadSequence;
     this.beginLoading();
     try {
       const response = await fetchImpl('/api/session', {
         credentials: 'include',
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json', traceparent: createTraceparent() },
       });
       if (!this.isCurrentLoad(sequence)) return;
       if (response.status === 401) {

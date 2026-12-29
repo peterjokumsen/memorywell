@@ -1,5 +1,5 @@
 import { inject } from '@angular/core';
-import { CanActivateFn, Router } from '@angular/router';
+import { CanActivateFn, Router, UrlTree } from '@angular/router';
 import { canContribute, isOwnerRole, isRecipientRole } from '@memorywell/ts-lib-domain';
 import { AuthService } from './auth.service';
 
@@ -55,11 +55,22 @@ export function redirectForRouteGuard(auth: AccessState, kind: ProtectedRouteKin
   return isOwnerRole(auth.currentRole()) ? null : '/dashboard';
 }
 
-function runGuard(kind: ProtectedRouteKind): boolean | ReturnType<Router['createUrlTree']> {
-  const auth = inject(AuthService);
-  const router = inject(Router);
+function decideGuard(
+  auth: AuthService,
+  router: Router,
+  kind: ProtectedRouteKind,
+): boolean | UrlTree {
   const redirect = redirectForRouteGuard(auth, kind);
   return redirect ? router.createUrlTree([redirect]) : true;
+}
+
+function runGuard(kind: ProtectedRouteKind): boolean | UrlTree | Promise<boolean | UrlTree> {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  if (auth.state() === 'loading') {
+    return auth.ensureSessionLoaded().then(() => decideGuard(auth, router, kind));
+  }
+  return decideGuard(auth, router, kind);
 }
 
 export const authGuard: CanActivateFn = () => runGuard('auth');

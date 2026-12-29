@@ -32,6 +32,25 @@ test.describe('public landing', () => {
     });
   }
 
+  test('public landing boots without fetching federation metadata and loads session once', async ({
+    page,
+  }) => {
+    let sessionRequests = 0;
+    const urls: string[] = [];
+    page.on('request', (request) => urls.push(request.url()));
+    await page.route('**/api/session', (route) => {
+      sessionRequests += 1;
+      return route.fulfill({ status: 401, json: { detail: 'Unauthorized' } });
+    });
+
+    await page.goto('/');
+
+    await expect(page.getByRole('heading', { name: 'MemoryWell' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sign in with Microsoft' })).toBeVisible();
+    expect(sessionRequests).toBe(1);
+    expect(urls.filter((url) => /federation\.manifest|\/remotes\//.test(url))).toEqual([]);
+  });
+
   test('landing actions are keyboard reachable', async ({ page }) => {
     await stubGuest(page);
     await page.goto('/');

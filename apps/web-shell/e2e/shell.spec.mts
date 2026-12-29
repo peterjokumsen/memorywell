@@ -23,6 +23,35 @@ test.describe('shell', () => {
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
   });
 
+  test('protected deep link waits for one shared session load without exposing landing or protected content', async ({
+    page,
+  }) => {
+    let sessionRequests = 0;
+    let releaseSession: () => void = () => undefined;
+    const sessionGate = new Promise<void>((resolve) => {
+      releaseSession = resolve;
+    });
+    await page.route('**/api/session', async (route) => {
+      sessionRequests += 1;
+      await sessionGate;
+      return route.fulfill({ status: 200, json: sessionBody() });
+    });
+    await mockBff(page);
+
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+
+    await expect(page.getByText('Checking your session')).toBeVisible();
+    expect(sessionRequests).toBe(1);
+    await expect(page.getByText('How it works')).toHaveCount(0);
+    await expect(page.locator('mw-dashboard')).toHaveCount(0);
+
+    releaseSession();
+
+    await expect(page.getByRole('heading', { name: 'Your Family' })).toBeVisible();
+    expect(sessionRequests).toBe(1);
+    await expect(page.getByText('How it works')).toHaveCount(0);
+  });
+
   test('guest visiting a protected route is redirected to the landing page', async ({ page }) => {
     await stubGuest(page);
     await page.goto('/dashboard');

@@ -20,6 +20,8 @@ interface AccessState {
 
 function runGuard(guard: CanActivateFn, state: AccessState): boolean | { commands: unknown[] } {
   const auth = {
+    state: () => 'ready',
+    ensureSessionLoaded: vi.fn().mockResolvedValue(undefined),
     isAuthenticated: () => state.authenticated,
     currentRole: () => state.role,
   };
@@ -79,6 +81,61 @@ describe('web-lib-auth route guards', () => {
       commands: ['/dashboard'],
     });
     expect(runGuard(lockedRecipientGuard, { authenticated: true, role: 'Recipient' })).toBe(true);
+  });
+
+  it('waits for session initialization before deciding access', async () => {
+    let resolveLoad: () => void = () => undefined;
+    const ensureSessionLoaded = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+    let authenticated = false;
+    const auth = {
+      state: () => 'loading',
+      ensureSessionLoaded,
+      isAuthenticated: () => authenticated,
+      currentRole: () => (authenticated ? ('Owner' as const) : undefined),
+    };
+    const router = { createUrlTree: vi.fn((commands: unknown[]) => ({ commands })) };
+    const injector = Injector.create({
+      providers: [
+        { provide: AuthService, useValue: auth },
+        { provide: Router, useValue: router },
+      ],
+    });
+
+    const decision = runInInjectionContext(injector, () =>
+      authGuard({} as never, {} as never),
+    ) as Promise<boolean | { commands: unknown[] }>;
+    expect(ensureSessionLoaded).toHaveBeenCalledTimes(1);
+    expect(router.createUrlTree).not.toHaveBeenCalled();
+
+    authenticated = true;
+    resolveLoad();
+    await expect(decision).resolves.toBe(true);
+  });
+
+  it('redirects fail-closed when the awaited session resolves unavailable', async () => {
+    const auth = {
+      state: () => 'loading',
+      ensureSessionLoaded: vi.fn().mockResolvedValue(undefined),
+      isAuthenticated: () => false,
+      currentRole: () => undefined,
+    };
+    const router = { createUrlTree: vi.fn((commands: unknown[]) => ({ commands })) };
+    const injector = Injector.create({
+      providers: [
+        { provide: AuthService, useValue: auth },
+        { provide: Router, useValue: router },
+      ],
+    });
+
+    const decision = await (runInInjectionContext(injector, () =>
+      ownerGuard({} as never, {} as never),
+    ) as Promise<unknown>);
+    expect(decision).toEqual({ commands: ['/'] });
   });
 
   it('maps public and protected paths and shares redirect decisions', () => {

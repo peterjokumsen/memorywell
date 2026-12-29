@@ -157,6 +157,35 @@ describe('App protected route revalidation', () => {
     expect(fixture.nativeElement.textContent).toContain('initial');
   });
 
+  it('shows the session gate while an initial protected navigation waits for the session', async () => {
+    const pending = deferredResponse();
+    const load = auth.loadSession(vi.fn(() => pending.promise));
+    const navigation = router.navigateByUrl('/dashboard');
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('[data-probe]')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Checking your session');
+
+    pending.resolve(
+      jsonResponse(
+        createSessionResponse({
+          role: 'Owner',
+          userId: 'route-user-1',
+          householdId: 'h1',
+          contributorId: 'c1',
+        }),
+      ),
+    );
+    await load;
+    await navigation;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(router.url).toBe('/dashboard');
+    expect(fixture.nativeElement.querySelector('[data-probe]')).not.toBeNull();
+  });
+
   it.each(['/admin', '/review'] as const)(
     'redirects and replaces mounted %s content on role downgrade',
     async (path) => {

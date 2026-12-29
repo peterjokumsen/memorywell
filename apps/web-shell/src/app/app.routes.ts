@@ -6,17 +6,28 @@ import {
   lockedRecipientGuard,
   ownerGuard,
 } from '@memorywell/web-lib-auth';
+import { ensureHostFederation } from '../federation';
 import { LandingPageComponent } from './landing/landing-page.component';
 import { LockedRecipientComponent } from './locked-recipient/locked-recipient.component';
-import { RemoteUnavailableComponent } from './remote-unavailable.component';
+import { createManifestLoader, createRemoteRouteLoader } from './remote-route-loader';
+
+const fetchManifest = createManifestLoader();
+
+async function loadRemote(remoteName: string, remoteEntry: string) {
+  const loaded = (await loadRemoteModule({
+    remoteName,
+    remoteEntry,
+    exposedModule: './Routes',
+  })) as { routes: Routes };
+  return { routes: loaded.routes };
+}
 
 function remoteRoutes(remoteName: string) {
-  return () =>
-    loadRemoteModule(remoteName, './Routes')
-      .then((m) => m.routes)
-      .catch(() => [
-        { path: '', component: RemoteUnavailableComponent, data: { remote: remoteName } },
-      ]);
+  return createRemoteRouteLoader(remoteName, {
+    ensureHostFederation,
+    fetchManifest,
+    loadRemote,
+  });
 }
 
 export const routes: Routes = [

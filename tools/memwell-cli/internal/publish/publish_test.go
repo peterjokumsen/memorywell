@@ -347,7 +347,8 @@ func TestPublishWebRemote(t *testing.T) {
 	if code := PublishWeb(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
-	var built, uploaded bool
+	var built bool
+	var uploads []string
 	for _, cmd := range opts.Az.(*az.Fake).Ran() {
 		joined := strings.Join(cmd.Args, " ")
 		if cmd.Name == "pnpm" && strings.Contains(joined, "web-dashboard") {
@@ -357,14 +358,38 @@ func TestPublishWebRemote(t *testing.T) {
 			}
 		}
 		if cmd.Name == "az" && strings.Contains(joined, "upload-batch") {
-			uploaded = true
 			if !strings.Contains(joined, "remotes/web-dashboard") {
 				t.Fatalf("args = %s", joined)
 			}
+			uploads = append(uploads, joined)
 		}
 	}
-	if !built || !uploaded {
-		t.Fatalf("built=%t uploaded=%t", built, uploaded)
+	if !built || len(uploads) != 3 {
+		t.Fatalf("built=%t uploads=%d %v", built, len(uploads), uploads)
+	}
+	if !strings.Contains(uploads[0], remoteFreshCacheControl) || strings.Contains(uploads[0], "--pattern") {
+		t.Fatalf("fresh upload args = %s", uploads[0])
+	}
+	if !strings.Contains(uploads[1], remoteImmutableCache) || !strings.Contains(uploads[1], "--pattern "+remoteHashedJSPattern) {
+		t.Fatalf("hashed js upload args = %s", uploads[1])
+	}
+	if !strings.Contains(uploads[2], remoteImmutableCache) || !strings.Contains(uploads[2], "--pattern "+remoteHashedCSSPattern) {
+		t.Fatalf("hashed css upload args = %s", uploads[2])
+	}
+}
+
+func TestRemoteUploadArgsKeepFreshManifestAndImmutableHashedAssetsSeparate(t *testing.T) {
+	fresh := strings.Join(remoteUploadArgs("st", "web-dashboard", "/dist", remoteFreshCacheControl, ""), " ")
+	if !strings.Contains(fresh, remoteFreshCacheControl) || strings.Contains(fresh, "--pattern") {
+		t.Fatalf("fresh args = %s", fresh)
+	}
+	js := strings.Join(remoteUploadArgs("st", "web-dashboard", "/dist", remoteImmutableCache, remoteHashedJSPattern), " ")
+	if !strings.Contains(js, remoteImmutableCache) || !strings.Contains(js, "--pattern "+remoteHashedJSPattern) {
+		t.Fatalf("js args = %s", js)
+	}
+	css := strings.Join(remoteUploadArgs("st", "web-dashboard", "/dist", remoteImmutableCache, remoteHashedCSSPattern), " ")
+	if !strings.Contains(css, "--pattern "+remoteHashedCSSPattern) {
+		t.Fatalf("css args = %s", css)
 	}
 }
 
