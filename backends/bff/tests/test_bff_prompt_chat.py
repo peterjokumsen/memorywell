@@ -154,10 +154,8 @@ async def test_chat_saves_memory_marks_prompt_responded_and_returns_followup() -
     )
     assert response.status_code == 200
     payload = json.loads(response.body)
-    assert payload == {
-        "reply": "What detail do you remember most?",
-        "savedMemoryId": "memory-1",
-    }
+    assert payload["reply"] == "What detail do you remember most?"
+    assert payload["savedMemoryId"] == "memory-1"
     saved_request = writer.requests[0]
     assert saved_request.contributor_id == "contrib-1"
     assert saved_request.alias == "Nana"
@@ -177,6 +175,7 @@ async def test_chat_saves_memory_marks_prompt_responded_and_returns_followup() -
     assert followups[0]["parentPromptId"] == "prompt-c1-contrib-1-20261221"
     assert followups[0]["triggerMemoryId"] == "memory-1"
     assert followups[0]["persona"] == "curious-learner"
+    assert payload["followupPromptId"] == followups[0]["id"]
 
 
 async def test_chat_marks_delivered_prompt_responded_and_links_followup() -> None:
@@ -934,3 +933,177 @@ async def test_chat_returns_conflict_for_responded_prompt_missing_memory_id() ->
     response = await service.chat_async(principal(), chat_request("Same answer", "prompt-corrupt"))
     assert response.status_code == 409
     assert writer.requests == []
+
+
+class StoringWriter(FakeMemoryWriter):
+    def __init__(self, store):
+        super().__init__()
+        self.store = store
+        self.fail_after_persistence = False
+
+    async def process_async(self, request):
+        memory = await super().process_async(request)
+        if request.id:
+            memory.id = request.id
+        memory.tags = ["initial"]
+        await self.store.upsert_async("memories", memory.to_dict())
+        if self.fail_after_persistence:
+            self.fail_after_persistence = False
+            raise RuntimeError("interrupted after memory persistence")
+        return memory
+
+
+async def test_chat_association_spans_multiple_explicit_turns() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    for prompt_id, created_at, status in (
+        ("prompt-turn-1", "2026-12-21T08:00:00+00:00", "delivered"),
+        ("prompt-other", "2026-12-21T09:00:00+00:00", "pending"),
+    ):
+        await store.upsert_async(
+            "prompts",
+            {
+                "id": prompt_id,
+                "householdId": "h1",
+                "chronicleId": "c1",
+                "contributorId": "contrib-1",
+                "question": f"Question for {prompt_id}",
+                "status": status,
+                "createdAt": created_at,
+            },
+        )
+    service, writer, _chat, _cadence = build_chat_service(store)
+    first = await service.chat_async(principal(), chat_request("First answer", "prompt-turn-1"))
+    assert first.status_code == 200
+    first_payload = json.loads(first.body)
+    first_followup = first_payload["followupPromptId"]
+    assert first_payload["savedMemoryId"] == "memory-1"
+    assert first_followup
+
+    second = await service.chat_async(principal(), chat_request("Second answer", first_followup))
+    assert second.status_code == 200
+    second_payload = json.loads(second.body)
+    assert second_payload["savedMemoryId"] == "memory-2"
+    assert second_payload["followupPromptId"] != first_followup
+    assert writer.requests[1].prompt_id == first_followup
+
+    original = await store.find_async("prompts", "prompt-turn-1", "c1")
+    first_followup_doc = await store.find_async("prompts", first_followup, "c1")
+    second_followup_doc = await store.find_async(
+        "prompts", second_payload["followupPromptId"], "c1"
+    )
+    other = await store.find_async("prompts", "prompt-other", "c1")
+    assert original is not None and original["status"] == "responded"
+    assert original["responseMemoryId"] == "memory-1"
+    assert first_followup_doc is not None
+    assert first_followup_doc["status"] == "responded"
+    assert first_followup_doc["responseMemoryId"] == "memory-2"
+    assert first_followup_doc["parentPromptId"] == "prompt-turn-1"
+    assert second_followup_doc is not None
+    assert second_followup_doc["parentPromptId"] == first_followup
+    assert second_followup_doc["triggerMemoryId"] == "memory-2"
+    assert other is not None and other["status"] == "pending"
+
+
+async def test_chat_retry_after_finalize_interruption_preserves_memory_data(monkeypatch) -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "prompts",
+        {
+            "id": "prompt-interrupt",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "question": "What happened?",
+            "status": "delivered",
+            "createdAt": "2026-12-21T08:00:00+00:00",
+        },
+    )
+    writer = StoringWriter(store)
+    service, _writer, _chat, cadence = build_chat_service(store, writer=writer)
+    original_finalize = cadence.finalize_response_async
+    state = {"fail": True}
+
+    async def flaky_finalize(*args, **kwargs):
+        if state["fail"]:
+            state["fail"] = False
+            raise RuntimeError("interrupted before prompt finalization")
+        return await original_finalize(*args, **kwargs)
+
+    monkeypatch.setattr(cadence, "finalize_response_async", flaky_finalize)
+    with pytest.raises(RuntimeError):
+        await service.chat_async(
+            principal(), chat_request("Interrupted answer", "prompt-interrupt")
+        )
+    assert len(writer.requests) == 1
+    memory_id = writer.requests[0].id
+    assert memory_id
+    existing = await store.find_async("memories", memory_id, "c1")
+    assert existing is not None
+    existing["tags"] = ["concurrent"]
+    existing["isPrivate"] = True
+    existing["photoUrl"] = f"/api/media/{memory_id}?kind=photo&variant=display"
+    existing["text"] = "Concurrent edit"
+    await store.upsert_async("memories", existing)
+
+    response = await service.chat_async(
+        principal(), chat_request("Interrupted answer", "prompt-interrupt")
+    )
+    assert response.status_code == 200
+    payload = json.loads(response.body)
+    assert payload["savedMemoryId"] == memory_id
+    assert payload["followupPromptId"]
+    assert len(writer.requests) == 1
+    stored = await store.find_async("memories", memory_id, "c1")
+    assert stored is not None
+    assert stored["tags"] == ["concurrent"]
+    assert stored["isPrivate"] is True
+    assert stored["photoUrl"] == f"/api/media/{memory_id}?kind=photo&variant=display"
+    assert stored["text"] == "Concurrent edit"
+    prompt = await store.find_async("prompts", "prompt-interrupt", "c1")
+    assert prompt is not None and prompt["responseMemoryId"] == memory_id
+
+
+async def test_chat_retry_after_writer_interruption_skips_duplicate_processing() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await store.upsert_async(
+        "prompts",
+        {
+            "id": "prompt-writer-interrupt",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "question": "What happened?",
+            "status": "pending",
+            "createdAt": "2026-12-21T08:00:00+00:00",
+        },
+    )
+    writer = StoringWriter(store)
+    writer.fail_after_persistence = True
+    service, _writer, _chat, _cadence = build_chat_service(store, writer=writer)
+    with pytest.raises(RuntimeError):
+        await service.chat_async(
+            principal(), chat_request("Persisted then interrupted", "prompt-writer-interrupt")
+        )
+    assert len(writer.requests) == 1
+    memory_id = writer.requests[0].id
+    assert memory_id
+    existing = await store.find_async("memories", memory_id, "c1")
+    assert existing is not None
+    existing["tags"] = ["kept"]
+    await store.upsert_async("memories", existing)
+
+    response = await service.chat_async(
+        principal(), chat_request("Persisted then interrupted", "prompt-writer-interrupt")
+    )
+    assert response.status_code == 200
+    payload = json.loads(response.body)
+    assert payload["savedMemoryId"] == memory_id
+    assert len(writer.requests) == 1
+    stored = await store.find_async("memories", memory_id, "c1")
+    assert stored is not None and stored["tags"] == ["kept"]
+    prompt = await store.find_async("prompts", "prompt-writer-interrupt", "c1")
+    assert prompt is not None and prompt["status"] == "responded"
+    assert prompt["responseMemoryId"] == memory_id

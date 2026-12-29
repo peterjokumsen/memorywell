@@ -66,9 +66,13 @@ Additional consolidated BFF routes:
   the message through the shared memory pipeline, finalizes that prompt with
   `responded`/`respondedAt`/`responseMemoryId`, persists an idempotent delivered
   follow-up prompt linked to the actual parent prompt and returns
-  `{ reply, savedMemoryId }`. Concurrent responses cannot overwrite an active or
-  completed response association (`409` conflict/busy); retrying the same prompt
-  response returns the existing saved memory/follow-up without duplication.
+  `{ reply, savedMemoryId, followupPromptId }` so the next turn can explicitly
+  associate with that follow-up. Concurrent responses cannot overwrite an active
+  or completed response association (`409` conflict/busy); retrying the same
+  prompt response returns the existing saved memory/follow-up without
+  duplication. Prompt-response memory IDs are deterministic and existing stored
+  memory is reused on retries after interruption, so retries do not overwrite
+  concurrent memory edits or duplicate processing.
   Missing session or chronicle context is rejected rather than falling back to
   `default`/`anonymous` identifiers. Quota or unconfigured model calls never
   bypass AI limits: the memory is still persisted and a deterministic follow-up

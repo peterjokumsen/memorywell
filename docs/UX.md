@@ -127,7 +127,9 @@ composer never substitutes `default`/`anonymous` identifiers.
 The multiline composer supports Enter to send and Shift+Enter for a new line,
 stays reachable above the fixed mobile navigation, and preserves the user's
 message and a retry action when a send fails without duplicating the user's
-history. A reply with a confirmed `savedMemoryId` shows saved feedback; an
+history. Each reply retains the returned `followupPromptId` so the next turn
+explicitly associates with that displayed follow-up prompt. A reply with a
+confirmed `savedMemoryId` shows saved feedback; an
 unsaved reply offers "Save as memory" using the shared capture save flow,
 confirms only after persistence succeeds, and blocks duplicate saves while
 pending or saved. Saving a reply never pretends a reply was persisted.

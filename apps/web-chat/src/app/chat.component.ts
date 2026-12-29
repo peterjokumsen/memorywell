@@ -570,8 +570,10 @@ export class ChatComponent implements OnInit {
         ...(promptId ? { promptId } : {}),
       };
       const res = await defaultBffClient.sendChatPrompt(payload);
-      if (promptId && this.activePromptId === promptId) this.activePromptId = null;
-      const replyId = crypto.randomUUID();
+      const followupPromptId = res.followupPromptId?.trim() || undefined;
+      if (followupPromptId) this.activePromptId = followupPromptId;
+      else if (promptId && this.activePromptId === promptId) this.activePromptId = null;
+      const replyId = followupPromptId ?? crypto.randomUUID();
       this.messages.update((list) => [
         ...list,
         {
@@ -580,6 +582,7 @@ export class ChatComponent implements OnInit {
           text: res.reply,
           timestamp: new Date().toISOString(),
           savedMemoryId: res.savedMemoryId,
+          ...(followupPromptId ? { followupPromptId } : {}),
         },
       ]);
       if (!res.savedMemoryId) {

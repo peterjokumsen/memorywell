@@ -233,6 +233,60 @@ describe('ChatComponent', () => {
     });
   });
 
+  it('retains follow-up prompt ids across multiple conversation turns', async () => {
+    await setup();
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
+      id: 'prompt-turn-1',
+      question: 'What happened first?',
+      kind: 'followup',
+      status: 'delivered',
+      createdAt: '2026-12-21T08:00:00.000Z',
+    });
+    await comp.loadPendingPrompt();
+    const send = vi
+      .spyOn(defaultBffClient, 'sendChatPrompt')
+      .mockResolvedValueOnce({
+        reply: 'Follow-up one?',
+        savedMemoryId: 'memory-1',
+        followupPromptId: 'prompt-turn-2',
+      })
+      .mockResolvedValueOnce({
+        reply: 'Follow-up two?',
+        savedMemoryId: 'memory-2',
+        followupPromptId: 'prompt-turn-3',
+      })
+      .mockResolvedValueOnce({
+        reply: 'Thank you.',
+        savedMemoryId: 'memory-3',
+        followupPromptId: 'prompt-turn-4',
+      });
+
+    comp.draft = 'First answer';
+    await comp.send();
+    const firstReply = comp.messages()[comp.messages().length - 1];
+    expect(firstReply.id).toBe('prompt-turn-2');
+    expect(firstReply.followupPromptId).toBe('prompt-turn-2');
+
+    comp.draft = 'Second answer';
+    await comp.send();
+    expect(send).toHaveBeenNthCalledWith(2, {
+      chronicleId: 'c1',
+      contributorId: 'contributor-1',
+      message: 'Second answer',
+      promptId: 'prompt-turn-2',
+    });
+
+    comp.draft = 'Third answer';
+    await comp.send();
+    expect(send).toHaveBeenNthCalledWith(3, {
+      chronicleId: 'c1',
+      contributorId: 'contributor-1',
+      message: 'Third answer',
+      promptId: 'prompt-turn-3',
+    });
+    expect(comp.messages()[comp.messages().length - 1].followupPromptId).toBe('prompt-turn-4');
+  });
+
   it('retries the same displayed prompt association after a failed send', async () => {
     await setup();
     vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
