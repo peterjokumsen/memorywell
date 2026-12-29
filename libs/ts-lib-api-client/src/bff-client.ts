@@ -257,8 +257,9 @@ export class BffClient {
     contributorId: string;
     message: string;
     persona?: string;
-  }): Promise<{ reply: string; savedMemoryId?: string }> {
-    return apiJson<{ reply: string; savedMemoryId?: string }>(
+    promptId?: string;
+  }): Promise<{ reply: string; savedMemoryId?: string; followupPromptId?: string }> {
+    return apiJson<{ reply: string; savedMemoryId?: string; followupPromptId?: string }>(
       '/api/prompts/chat',
       { method: 'POST', body: JSON.stringify(payload) },
       this.config,

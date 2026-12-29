@@ -94,6 +94,7 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   savedMemoryId?: string;
+  followupPromptId?: string;
 }
 
 export interface AuditEntry {

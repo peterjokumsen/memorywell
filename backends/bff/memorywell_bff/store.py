@@ -77,6 +77,18 @@ class BffCosmosStoreDefaults:
         await self.delete_async(entity, document_id, partition_key)
         return True
 
+    async def create_if_absent_async(self: Any, entity: str, document: dict[str, Any]) -> bool:
+        document_id = read_string(document, "id") or ""
+        existing = await self.find_async(
+            entity,
+            document_id,
+            read_string(document, "chronicleId") or read_string(document, "householdId"),
+        )
+        if existing is not None:
+            return False
+        await self.upsert_async(entity, document)
+        return True
+
     async def mutate_entity_async(
         self: Any,
         entity: str,
@@ -150,6 +162,19 @@ class InMemoryBffCosmosStore(BffCosmosStoreDefaults):
             else:
                 items.append(copy.deepcopy(document))
             self._touch_version(entity, document_id)
+
+    async def create_if_absent_async(self, entity: str, document: dict[str, Any]) -> bool:
+        await asyncio.sleep(0)
+        with self._gate:
+            items = self._items.setdefault(entity, [])
+            document_id = read_string(document, "id") or ""
+            if any(item.get("id") == document_id for item in items):
+                return False
+            cloned = copy.deepcopy(document)
+            cloned.pop("_etag", None)
+            items.append(cloned)
+            self._touch_version(entity, document_id)
+            return True
 
     async def find_versioned_async(
         self: Any, entity: str, document_id: str, partition_key: str | None
@@ -383,6 +408,23 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
     async def upsert_async(self, entity: str, document: dict[str, Any]) -> None:
         container = await self._container(entity)
         await asyncio.to_thread(container.upsert_item, body=document)
+
+    async def create_if_absent_async(self, entity: str, document: dict[str, Any]) -> bool:
+        container = await self._container(entity)
+        payload = copy.deepcopy(document)
+        payload.pop("_etag", None)
+        try:
+            created = await asyncio.to_thread(container.create_item, body=payload)
+        except CosmosResourceExistsError:
+            return False
+        except CosmosHttpResponseError as error:
+            if error.status_code == 409:
+                return False
+            raise
+        etag = created.get("_etag") if isinstance(created, Mapping) else None
+        if isinstance(etag, str):
+            document["_etag"] = etag
+        return True
 
     async def replace_if_version_async(
         self,

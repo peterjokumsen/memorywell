@@ -201,6 +201,131 @@ describe('ChatComponent', () => {
     expect(fixture.nativeElement.querySelectorAll('.message-row')).toHaveLength(3);
   });
 
+  it('associates a response with the displayed prompt and clears it after success', async () => {
+    await setup();
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
+      id: 'prompt-displayed',
+      question: 'What happened on the walk?',
+      kind: 'followup',
+      status: 'delivered',
+      createdAt: '2026-12-21T08:00:00.000Z',
+    });
+    await comp.loadPendingPrompt();
+    const send = vi.spyOn(defaultBffClient, 'sendChatPrompt').mockResolvedValue({
+      reply: 'Thank you for sharing that memory.',
+      savedMemoryId: 'memory-1',
+    });
+    comp.draft = 'We fed the ducks.';
+    await comp.send();
+    expect(send).toHaveBeenNthCalledWith(1, {
+      chronicleId: 'c1',
+      contributorId: 'contributor-1',
+      message: 'We fed the ducks.',
+      promptId: 'prompt-displayed',
+    });
+
+    comp.draft = 'A separate memory.';
+    await comp.send();
+    expect(send).toHaveBeenNthCalledWith(2, {
+      chronicleId: 'c1',
+      contributorId: 'contributor-1',
+      message: 'A separate memory.',
+    });
+  });
+
+  it('retains follow-up prompt ids across multiple conversation turns', async () => {
+    await setup();
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
+      id: 'prompt-turn-1',
+      question: 'What happened first?',
+      kind: 'followup',
+      status: 'delivered',
+      createdAt: '2026-12-21T08:00:00.000Z',
+    });
+    await comp.loadPendingPrompt();
+    const send = vi
+      .spyOn(defaultBffClient, 'sendChatPrompt')
+      .mockResolvedValueOnce({
+        reply: 'Follow-up one?',
+        savedMemoryId: 'memory-1',
+        followupPromptId: 'prompt-turn-2',
+      })
+      .mockResolvedValueOnce({
+        reply: 'Follow-up two?',
+        savedMemoryId: 'memory-2',
+        followupPromptId: 'prompt-turn-3',
+      })
+      .mockResolvedValueOnce({
+        reply: 'Thank you.',
+        savedMemoryId: 'memory-3',
+        followupPromptId: 'prompt-turn-4',
+      });
+
+    comp.draft = 'First answer';
+    await comp.send();
+    const firstReply = comp.messages()[comp.messages().length - 1];
+    expect(firstReply.id).toBe('prompt-turn-2');
+    expect(firstReply.followupPromptId).toBe('prompt-turn-2');
+
+    comp.draft = 'Second answer';
+    await comp.send();
+    expect(send).toHaveBeenNthCalledWith(2, {
+      chronicleId: 'c1',
+      contributorId: 'contributor-1',
+      message: 'Second answer',
+      promptId: 'prompt-turn-2',
+    });
+
+    comp.draft = 'Third answer';
+    await comp.send();
+    expect(send).toHaveBeenNthCalledWith(3, {
+      chronicleId: 'c1',
+      contributorId: 'contributor-1',
+      message: 'Third answer',
+      promptId: 'prompt-turn-3',
+    });
+    expect(comp.messages()[comp.messages().length - 1].followupPromptId).toBe('prompt-turn-4');
+  });
+
+  it('retries the same displayed prompt association after a failed send', async () => {
+    await setup();
+    vi.spyOn(defaultBffClient, 'getPendingPrompt').mockResolvedValue({
+      id: 'prompt-retry',
+      question: 'What do you remember?',
+      kind: 'followup',
+      status: 'pending',
+      createdAt: '2026-12-21T08:00:00.000Z',
+    });
+    await comp.loadPendingPrompt();
+    const send = vi
+      .spyOn(defaultBffClient, 'sendChatPrompt')
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({
+        reply: 'Tell me more.',
+        savedMemoryId: 'memory-2',
+      });
+    comp.draft = 'The porch light.';
+    await comp.send();
+    expect(comp.failedSend()).toMatchObject({
+      text: 'The porch light.',
+      promptId: 'prompt-retry',
+    });
+    await comp.retryFailed();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(1, {
+      chronicleId: 'c1',
+      contributorId: 'contributor-1',
+      message: 'The porch light.',
+      promptId: 'prompt-retry',
+    });
+    expect(send).toHaveBeenNthCalledWith(2, {
+      chronicleId: 'c1',
+      contributorId: 'contributor-1',
+      message: 'The porch light.',
+      promptId: 'prompt-retry',
+    });
+  });
+
   it('prevents duplicate sends while a request is in progress', async () => {
     await setup();
     let resolveSend: (value: { reply: string }) => void = () => undefined;

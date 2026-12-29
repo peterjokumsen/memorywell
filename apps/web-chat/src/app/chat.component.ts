@@ -36,6 +36,7 @@ interface MessageMeta {
 interface FailedSend {
   text: string;
   chronicleId: string;
+  promptId?: string | null;
 }
 
 const PROACTIVE_WELCOME =
@@ -387,6 +388,7 @@ export class ChatComponent implements OnInit {
   readonly messageMeta = signal<Record<string, MessageMeta>>({});
   readonly canonicalAlias = signal<string | null>(null);
   private aliasFallback = this.auth.principal()?.userDetails ?? 'Family Member';
+  private activePromptId: string | null = null;
   draft = '';
 
   readonly chronicleId = computed(() => this.session.activeChronicleId());
@@ -422,6 +424,7 @@ export class ChatComponent implements OnInit {
       if (!prompt?.question) return;
       if (this.cadence() === 'none' && prompt.kind !== 'followup') return;
       if (this.messages().some((message) => message.id === prompt.id)) return;
+      this.activePromptId = prompt.id;
       this.messages.set([
         {
           id: prompt.id,
@@ -556,15 +559,21 @@ export class ChatComponent implements OnInit {
       this.error.set('Your session or chronicle is unavailable. Please refresh and try again.');
       return;
     }
+    const promptId = failed ? failed.promptId : this.activePromptId;
     this.sending.set(true);
     this.error.set(null);
     try {
-      const res = await defaultBffClient.sendChatPrompt({
+      const payload = {
         chronicleId,
         contributorId,
         message: text,
-      });
-      const replyId = crypto.randomUUID();
+        ...(promptId ? { promptId } : {}),
+      };
+      const res = await defaultBffClient.sendChatPrompt(payload);
+      const followupPromptId = res.followupPromptId?.trim() || undefined;
+      if (followupPromptId) this.activePromptId = followupPromptId;
+      else if (promptId && this.activePromptId === promptId) this.activePromptId = null;
+      const replyId = followupPromptId ?? crypto.randomUUID();
       this.messages.update((list) => [
         ...list,
         {
@@ -573,6 +582,7 @@ export class ChatComponent implements OnInit {
           text: res.reply,
           timestamp: new Date().toISOString(),
           savedMemoryId: res.savedMemoryId,
+          ...(followupPromptId ? { followupPromptId } : {}),
         },
       ]);
       if (!res.savedMemoryId) {
@@ -582,7 +592,7 @@ export class ChatComponent implements OnInit {
       this.scrollToLatest();
     } catch (err) {
       this.error.set(toUserFacingMessage(err, 'We could not reach Prompter. Please try again.'));
-      this.failedSend.set({ text, chronicleId });
+      this.failedSend.set({ text, chronicleId, promptId });
       if (!this.draft.trim()) this.draft = text;
     } finally {
       this.sending.set(false);

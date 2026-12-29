@@ -1,5 +1,14 @@
+import copy
+
+import pytest
+from azure.cosmos.exceptions import CosmosHttpResponseError, CosmosResourceExistsError
+
 from memorywell_bff.adapters import BffDocumentStore, BffMemoryStore, create_bff_store
-from memorywell_bff.store import InMemoryBffCosmosStore
+from memorywell_bff.store import (
+    BffCosmosStoreDefaults,
+    CosmosEntityStore,
+    InMemoryBffCosmosStore,
+)
 from memorywell_core.persistence import MemoryDocument
 
 
@@ -48,3 +57,79 @@ def test_store_registration_selects_store_from_environment_flag() -> None:
     assert isinstance(create_bff_store({}, "1"), InMemoryBffCosmosStore)
     assert isinstance(create_bff_store({}, None), object)
     assert type(create_bff_store({}, "0")).__name__ == "CosmosEntityStore"
+
+
+class _DefaultsStore(BffCosmosStoreDefaults):
+    def __init__(self) -> None:
+        self.items: dict[tuple[str, str], dict] = {}
+
+    async def find_async(self, entity, document_id, partition_key):
+        return copy.deepcopy(self.items.get((entity, document_id)))
+
+    async def upsert_async(self, entity, document):
+        self.items[(entity, document["id"])] = copy.deepcopy(document)
+
+
+class _FakeContainer:
+    def __init__(self) -> None:
+        self.error = None
+        self.docs: dict[str, dict] = {}
+
+    def create_item(self, *, body):
+        if self.error is not None:
+            raise self.error
+        if body["id"] in self.docs:
+            raise CosmosResourceExistsError(message="exists")
+        stored = {**body, "_etag": "etag-created"}
+        self.docs[body["id"]] = stored
+        return stored
+
+
+class _FakeDatabase:
+    def __init__(self, container: _FakeContainer) -> None:
+        self.container = container
+
+    def create_container_if_not_exists(self, *, id, partition_key):
+        return self.container
+
+
+class _FakeClient:
+    def __init__(self, container: _FakeContainer) -> None:
+        self.container = container
+
+    def create_database_if_not_exists(self, *, id):
+        return _FakeDatabase(self.container)
+
+
+async def test_store_create_if_absent_defaults_and_in_memory_duplicates() -> None:
+    defaults = _DefaultsStore()
+    document = {"id": "p1", "chronicleId": "c1"}
+    assert await defaults.create_if_absent_async("prompts", document)
+    assert not await defaults.create_if_absent_async("prompts", document)
+
+    memory_store = InMemoryBffCosmosStore()
+    assert await memory_store.create_if_absent_async("prompts", document)
+    assert not await memory_store.create_if_absent_async("prompts", document)
+
+
+async def test_cosmos_entity_store_create_if_absent_handles_success_and_conflicts() -> None:
+    container = _FakeContainer()
+    cosmos = CosmosEntityStore({})
+    cosmos._client = _FakeClient(container)
+    document = {"id": "d1", "householdId": "h1", "_etag": "old"}
+    assert await cosmos.create_if_absent_async("contributors", document)
+    assert document["_etag"] == "etag-created"
+    assert not await cosmos.create_if_absent_async(
+        "contributors", {"id": "d1", "householdId": "h1"}
+    )
+    container.error = CosmosResourceExistsError(message="race")
+    assert not await cosmos.create_if_absent_async(
+        "contributors", {"id": "d2", "householdId": "h1"}
+    )
+    container.error = CosmosHttpResponseError(status_code=409, message="conflict")
+    assert not await cosmos.create_if_absent_async(
+        "contributors", {"id": "d3", "householdId": "h1"}
+    )
+    container.error = CosmosHttpResponseError(status_code=500, message="boom")
+    with pytest.raises(CosmosHttpResponseError):
+        await cosmos.create_if_absent_async("contributors", {"id": "d4", "householdId": "h1"})

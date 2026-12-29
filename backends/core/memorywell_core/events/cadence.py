@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..agents.prompter import Prompter
@@ -12,6 +14,31 @@ from ..errors import AiQuotaExceededError, InvalidOperationError
 from ..json_util import read_string
 from ..time_util import compact_date, iso, parse_iso, utc_now
 from .domain import DomainEvent, IEventPublisher
+
+
+async def _create_prompt_async(documents: Any, prompt: dict[str, Any]) -> bool:
+    from ..persistence import create_document_async
+
+    return await create_document_async(documents, "prompts", prompt)
+
+
+async def _mutate_prompt_async(
+    documents: Any,
+    prompt_id: str,
+    chronicle_id: str,
+    mutator: Any,
+) -> dict[str, Any] | None:
+    from ..persistence import mutate_document_async
+
+    return await mutate_document_async(documents, "prompts", prompt_id, chronicle_id, mutator)
+
+
+@dataclass(frozen=True)
+class PromptResponseClaim:
+    outcome: str
+    prompt: dict[str, Any] | None = None
+    claim_id: str | None = None
+    previous_status: str | None = None
 
 
 def _parse_date(value: Any) -> datetime | None:
@@ -145,7 +172,15 @@ class CadenceEventService:
 class CadencePromptService:
     STATUS_PENDING = "pending"
     STATUS_DELIVERED = "delivered"
+    STATUS_RESPONDING = "responding"
     STATUS_RESPONDED = "responded"
+    CLAIM_TIMEOUT = timedelta(minutes=5)
+    CLAIM_FIELDS = (
+        "responseClaimId",
+        "responseClaimRequestKey",
+        "responseClaimedAt",
+        "responseClaimPreviousStatus",
+    )
 
     def __init__(
         self,
@@ -235,17 +270,15 @@ class CadencePromptService:
         )
         existing = await self._documents.get_async("prompts", prompt_id, chronicle_id)
         if existing is not None:
-            if (
-                status == self.STATUS_DELIVERED
-                and read_string(existing, "status") == self.STATUS_PENDING
-            ):
-                updated = dict(existing)
-                updated["status"] = self.STATUS_DELIVERED
-                updated["deliveredAt"] = iso(timestamp)
-                updated["updatedAt"] = iso(timestamp)
-                await self._documents.upsert_async("prompts", updated)
-                return updated
-            return existing
+            return await self._reconcile_followup_async(
+                existing,
+                chronicle_id,
+                contributor_id,
+                prompt_id,
+                parent_prompt_id,
+                status,
+                timestamp,
+            )
         contributor = await self._find_contributor(contributor_id)
         resolved_alias = (
             alias
@@ -281,8 +314,99 @@ class CadencePromptService:
             trigger_memory_id=memory_id,
             persona=persona,
         )
-        await self._documents.upsert_async("prompts", prompt)
+        if await _create_prompt_async(self._documents, prompt):
+            return prompt
+        existing = await self._documents.get_async("prompts", prompt_id, chronicle_id)
+        if existing is None:
+            return prompt
+        return await self._reconcile_followup_async(
+            existing,
+            chronicle_id,
+            contributor_id,
+            prompt_id,
+            parent_prompt_id,
+            status,
+            timestamp,
+        )
+
+    def _followup_needs_reconcile(
+        self,
+        existing: dict[str, Any],
+        requested_status: str,
+        requested_parent: str | None,
+    ) -> bool:
+        needs_status = (
+            requested_status == self.STATUS_DELIVERED
+            and read_string(existing, "status") == self.STATUS_PENDING
+        )
+        needs_parent = requested_parent is not None and not read_string(existing, "parentPromptId")
+        return needs_status or needs_parent
+
+    def _apply_followup_updates(
+        self,
+        prompt: dict[str, Any],
+        requested_status: str,
+        requested_parent: str | None,
+        timestamp: datetime,
+    ) -> bool:
+        changed = False
+        if (
+            requested_status == self.STATUS_DELIVERED
+            and read_string(prompt, "status") == self.STATUS_PENDING
+        ):
+            prompt["status"] = self.STATUS_DELIVERED
+            prompt["deliveredAt"] = iso(timestamp)
+            changed = True
+        if requested_parent is not None and not read_string(prompt, "parentPromptId"):
+            prompt["parentPromptId"] = requested_parent
+            changed = True
+        if changed:
+            prompt["updatedAt"] = iso(timestamp)
+        return changed
+
+    def _reconcile_followup_document(
+        self,
+        prompt: dict[str, Any],
+        contributor_id: str,
+        requested_status: str,
+        requested_parent: str | None,
+        timestamp: datetime,
+    ) -> dict[str, Any] | None:
+        if read_string(prompt, "contributorId") != contributor_id:
+            return None
+        if not self._apply_followup_updates(prompt, requested_status, requested_parent, timestamp):
+            return None
         return prompt
+
+    async def _reconcile_followup_async(
+        self,
+        existing: dict[str, Any],
+        chronicle_id: str,
+        contributor_id: str,
+        prompt_id: str,
+        parent_prompt_id: str | None,
+        requested_status: str,
+        timestamp: datetime,
+    ) -> dict[str, Any]:
+        requested_parent = (
+            parent_prompt_id.strip()
+            if parent_prompt_id is not None and parent_prompt_id.strip()
+            else None
+        )
+        if not self._followup_needs_reconcile(existing, requested_status, requested_parent):
+            return existing
+
+        def reconcile(prompt: dict[str, Any]) -> dict[str, Any] | None:
+            return self._reconcile_followup_document(
+                prompt,
+                contributor_id,
+                requested_status,
+                requested_parent,
+                timestamp,
+            )
+
+        updated = await _mutate_prompt_async(self._documents, prompt_id, chronicle_id, reconcile)
+        return updated if updated is not None else existing
 
     async def latest_pending_async(
         self, chronicle_id: str, contributor_id: str
@@ -303,6 +427,28 @@ class CadencePromptService:
             pending, key=lambda prompt: _activity_at(prompt) or datetime.min.replace(tzinfo=UTC)
         )
 
+    async def latest_respondable_async(
+        self, chronicle_id: str, contributor_id: str
+    ) -> dict[str, Any] | None:
+        prompts = await self._documents.list_async(
+            "prompts",
+            {"chronicleId": chronicle_id, "contributorId": contributor_id},
+        )
+        return self._latest_respondable(prompts)
+
+    @classmethod
+    def _latest_respondable(cls, prompts: list[dict[str, Any]]) -> dict[str, Any] | None:
+        candidates = [
+            prompt
+            for prompt in prompts
+            if read_string(prompt, "status") in {cls.STATUS_PENDING, cls.STATUS_DELIVERED}
+        ]
+        if not candidates:
+            return None
+        return max(
+            candidates, key=lambda prompt: _activity_at(prompt) or datetime.min.replace(tzinfo=UTC)
+        )
+
     async def deliver_pending_async(
         self,
         chronicle_id: str,
@@ -314,15 +460,247 @@ class CadencePromptService:
         prompt = await self._find_prompt(chronicle_id, contributor_id, prompt_id)
         if prompt is None:
             return None
-        status = read_string(prompt, "status")
-        if status in {self.STATUS_DELIVERED, self.STATUS_RESPONDED}:
+        resolved_id = read_string(prompt, "id")
+        if resolved_id is None or not resolved_id.strip():
             return prompt
-        updated = dict(prompt)
-        updated["status"] = self.STATUS_DELIVERED
-        updated["deliveredAt"] = iso(timestamp)
-        updated["updatedAt"] = iso(timestamp)
-        await self._documents.upsert_async("prompts", updated)
-        return updated
+        outcome: list[dict[str, Any] | None] = []
+
+        def deliver(candidate: dict[str, Any]) -> dict[str, Any] | None:
+            if read_string(candidate, "contributorId") != contributor_id:
+                outcome.append(None)
+                return None
+            status = read_string(candidate, "status")
+            if status in {
+                self.STATUS_DELIVERED,
+                self.STATUS_RESPONDING,
+                self.STATUS_RESPONDED,
+            }:
+                outcome.append(dict(candidate))
+                return None
+            if status != self.STATUS_PENDING:
+                outcome.append(None)
+                return None
+            candidate["status"] = self.STATUS_DELIVERED
+            candidate["deliveredAt"] = iso(timestamp)
+            candidate["updatedAt"] = iso(timestamp)
+            outcome.append(dict(candidate))
+            return candidate
+
+        await _mutate_prompt_async(self._documents, resolved_id, chronicle_id, deliver)
+        return outcome[-1] if outcome and outcome[-1] is not None else None
+
+    @staticmethod
+    def response_request_key(
+        chronicle_id: str,
+        contributor_id: str,
+        prompt_id: str,
+        message: str,
+    ) -> str:
+        from ..persistence.uuid5 import Uuid5
+
+        return str(
+            Uuid5.create(f"prompt-response|{chronicle_id}|{contributor_id}|{prompt_id}|{message}")
+        )
+
+    async def get_prompt_async(
+        self, chronicle_id: str, contributor_id: str, prompt_id: str
+    ) -> dict[str, Any] | None:
+        prompt = await self._documents.get_async("prompts", prompt_id, chronicle_id)
+        if prompt is None:
+            return None
+        if read_string(prompt, "contributorId") != contributor_id:
+            return None
+        if read_string(prompt, "chronicleId") != chronicle_id:
+            return None
+        return prompt
+
+    def _claim_outcome(
+        self,
+        prompt: dict[str, Any],
+        contributor_id: str,
+        request_key: str,
+        claim_id: str,
+        timestamp: datetime,
+    ) -> PromptResponseClaim:
+        if read_string(prompt, "contributorId") != contributor_id:
+            return PromptResponseClaim("not_found")
+        status = read_string(prompt, "status")
+        if status == self.STATUS_RESPONDED:
+            outcome = (
+                "idempotent"
+                if read_string(prompt, "responseRequestKey") == request_key
+                else "conflict"
+            )
+            return PromptResponseClaim(outcome, dict(prompt))
+        previous = self._claimable_previous_status(prompt, status, timestamp)
+        if previous is None:
+            outcome = "busy" if status == self.STATUS_RESPONDING else "conflict"
+            return PromptResponseClaim(outcome, dict(prompt))
+        self._mark_claiming(prompt, previous, request_key, claim_id, timestamp)
+        return PromptResponseClaim("claimed", dict(prompt), claim_id, previous)
+
+    def _claimable_previous_status(
+        self, prompt: dict[str, Any], status: str | None, timestamp: datetime
+    ) -> str | None:
+        if status in {self.STATUS_PENDING, self.STATUS_DELIVERED}:
+            return status
+        if status != self.STATUS_RESPONDING:
+            return None
+        claimed_at = _parse_date(prompt.get("responseClaimedAt"))
+        if claimed_at is not None and timestamp - claimed_at < self.CLAIM_TIMEOUT:
+            return None
+        return read_string(prompt, "responseClaimPreviousStatus") or self.STATUS_DELIVERED
+
+    def _mark_claiming(
+        self,
+        prompt: dict[str, Any],
+        previous_status: str,
+        request_key: str,
+        claim_id: str,
+        timestamp: datetime,
+    ) -> None:
+        prompt["status"] = self.STATUS_RESPONDING
+        prompt["responseClaimId"] = claim_id
+        prompt["responseClaimRequestKey"] = request_key
+        prompt["responseClaimedAt"] = iso(timestamp)
+        prompt["responseClaimPreviousStatus"] = previous_status
+        prompt["updatedAt"] = iso(timestamp)
+
+    async def claim_response_async(
+        self,
+        chronicle_id: str,
+        contributor_id: str,
+        prompt_id: str,
+        request_key: str,
+        now: datetime | None = None,
+    ) -> PromptResponseClaim:
+        timestamp = now or utc_now()
+        claim_id = str(uuid.uuid4())
+        outcome: list[PromptResponseClaim] = []
+
+        def claim(prompt: dict[str, Any]) -> dict[str, Any] | None:
+            result = self._claim_outcome(prompt, contributor_id, request_key, claim_id, timestamp)
+            outcome.append(result)
+            return prompt if result.outcome == "claimed" else None
+
+        await _mutate_prompt_async(self._documents, prompt_id, chronicle_id, claim)
+        return outcome[-1] if outcome else PromptResponseClaim("not_found")
+
+    async def finalize_response_async(
+        self,
+        chronicle_id: str,
+        contributor_id: str,
+        prompt_id: str,
+        claim_id: str,
+        memory_id: str,
+        request_key: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        timestamp = now or utc_now()
+        outcome: list[dict[str, Any] | None] = []
+
+        def finalize(prompt: dict[str, Any]) -> dict[str, Any] | None:
+            if (
+                read_string(prompt, "status") != self.STATUS_RESPONDING
+                or read_string(prompt, "responseClaimId") != claim_id
+                or read_string(prompt, "contributorId") != contributor_id
+            ):
+                outcome.append(None)
+                return None
+            prompt["status"] = self.STATUS_RESPONDED
+            prompt["respondedAt"] = iso(timestamp)
+            prompt["responseMemoryId"] = memory_id
+            prompt["responseRequestKey"] = request_key
+            prompt.setdefault("deliveredAt", iso(timestamp))
+            prompt["updatedAt"] = iso(timestamp)
+            for field in self.CLAIM_FIELDS:
+                prompt.pop(field, None)
+            outcome.append(dict(prompt))
+            return prompt
+
+        await _mutate_prompt_async(self._documents, prompt_id, chronicle_id, finalize)
+        return outcome[-1] if outcome else None
+
+    async def release_response_claim_async(
+        self,
+        chronicle_id: str,
+        contributor_id: str,
+        prompt_id: str,
+        claim_id: str,
+        now: datetime | None = None,
+    ) -> bool:
+        timestamp = now or utc_now()
+        outcome: list[bool] = []
+
+        def release(prompt: dict[str, Any]) -> dict[str, Any] | None:
+            if (
+                read_string(prompt, "status") != self.STATUS_RESPONDING
+                or read_string(prompt, "responseClaimId") != claim_id
+                or read_string(prompt, "contributorId") != contributor_id
+            ):
+                outcome.append(False)
+                return None
+            prompt["status"] = (
+                read_string(prompt, "responseClaimPreviousStatus") or self.STATUS_DELIVERED
+            )
+            prompt["updatedAt"] = iso(timestamp)
+            for field in self.CLAIM_FIELDS:
+                prompt.pop(field, None)
+            outcome.append(True)
+            return prompt
+
+        await _mutate_prompt_async(self._documents, prompt_id, chronicle_id, release)
+        return outcome[-1] if outcome else False
+
+    async def find_followup_for_memory_async(
+        self, chronicle_id: str, contributor_id: str, memory_id: str
+    ) -> dict[str, Any] | None:
+        prompts = await self._documents.list_async(
+            "prompts",
+            {"chronicleId": chronicle_id, "contributorId": contributor_id},
+        )
+        matches = [
+            prompt for prompt in prompts if read_string(prompt, "triggerMemoryId") == memory_id
+        ]
+        if not matches:
+            return None
+        return max(
+            matches,
+            key=lambda prompt: _activity_at(prompt) or datetime.min.replace(tzinfo=UTC),
+        )
+
+    async def _resolve_responded_prompt_id(
+        self, chronicle_id: str, contributor_id: str, prompt_id: str | None
+    ) -> str | None:
+        candidate = prompt_id
+        if candidate is None or not candidate.strip():
+            latest = await self.latest_respondable_async(chronicle_id, contributor_id)
+            candidate = read_string(latest, "id") if latest is not None else None
+        if candidate is None or not candidate.strip():
+            return None
+        return candidate
+
+    def _mark_responded_fields(
+        self,
+        prompt: dict[str, Any],
+        contributor_id: str,
+        memory_id: str,
+        timestamp: datetime,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        if read_string(prompt, "contributorId") != contributor_id:
+            return None, False
+        status = read_string(prompt, "status")
+        if status == self.STATUS_RESPONDED:
+            same = read_string(prompt, "responseMemoryId") == memory_id
+            return (dict(prompt), False) if same else (None, False)
+        if status not in {self.STATUS_PENDING, self.STATUS_DELIVERED}:
+            return None, False
+        prompt["status"] = self.STATUS_RESPONDED
+        prompt["respondedAt"] = iso(timestamp)
+        prompt["responseMemoryId"] = memory_id
+        prompt.setdefault("deliveredAt", iso(timestamp))
+        prompt["updatedAt"] = iso(timestamp)
+        return dict(prompt), True
 
     async def mark_responded_async(
         self,
@@ -333,17 +711,22 @@ class CadencePromptService:
         now: datetime | None = None,
     ) -> dict[str, Any] | None:
         timestamp = now or utc_now()
-        prompt = await self._find_respondable_prompt(chronicle_id, contributor_id, prompt_id)
-        if prompt is None:
+        resolved_id = await self._resolve_responded_prompt_id(
+            chronicle_id, contributor_id, prompt_id
+        )
+        if resolved_id is None:
             return None
-        updated = dict(prompt)
-        updated["status"] = self.STATUS_RESPONDED
-        updated["respondedAt"] = iso(timestamp)
-        updated["responseMemoryId"] = memory_id
-        updated.setdefault("deliveredAt", iso(timestamp))
-        updated["updatedAt"] = iso(timestamp)
-        await self._documents.upsert_async("prompts", updated)
-        return updated
+        outcome: list[dict[str, Any] | None] = []
+
+        def mark(prompt: dict[str, Any]) -> dict[str, Any] | None:
+            result, changed = self._mark_responded_fields(
+                prompt, contributor_id, memory_id, timestamp
+            )
+            outcome.append(result)
+            return prompt if changed else None
+
+        await _mutate_prompt_async(self._documents, resolved_id, chronicle_id, mark)
+        return outcome[-1] if outcome else None
 
     @staticmethod
     def _prompt_document(
@@ -417,20 +800,7 @@ class CadencePromptService:
     ) -> dict[str, Any] | None:
         if prompt_id and prompt_id.strip():
             return await self._find_prompt(chronicle_id, contributor_id, prompt_id)
-        prompts = await self._documents.list_async(
-            "prompts",
-            {"chronicleId": chronicle_id, "contributorId": contributor_id},
-        )
-        candidates = [
-            prompt
-            for prompt in prompts
-            if read_string(prompt, "status") in {self.STATUS_PENDING, self.STATUS_DELIVERED}
-        ]
-        if not candidates:
-            return None
-        return max(
-            candidates, key=lambda prompt: _activity_at(prompt) or datetime.min.replace(tzinfo=UTC)
-        )
+        return await self.latest_respondable_async(chronicle_id, contributor_id)
 
     async def _find_contributor(self, contributor_id: str) -> dict[str, Any] | None:
         contributor = await self._documents.get_async("contributors", contributor_id, None)

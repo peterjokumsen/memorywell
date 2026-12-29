@@ -85,6 +85,9 @@ class BffDocumentStore:
             max_attempts,
         )
 
+    async def try_create_async(self, container_name: str, document: dict[str, Any]) -> bool:
+        return await self._store.create_if_absent_async(container_name, document)
+
     async def delete_async(
         self, container_name: str, document_id: str, partition_key: str | None = None
     ) -> None:
