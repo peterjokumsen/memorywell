@@ -190,3 +190,65 @@ unverified live telemetry and unexecuted authenticated runs must be labeled as
 such. See [`performance/baseline-2026-12-29-public.md`](performance/baseline-2026-12-29-public.md)
 and the #522 issue for the current baseline/after evidence record and cost
 guardrails (`#237`/`#239`).
+
+## Python BFF cold-start profiling and lazy assembly (PR5)
+
+Local component profiling was run in the repository `backends` Python 3.11
+virtual environment on a Linux host, using fresh subprocesses for external
+timings and Python `-X importtime` for import breakdown. These are local
+measurements, not deployed Azure Flex cold-start measurements; host startup,
+region latency, managed-identity token priming, Cosmos connection setup and
+telemetry export remain unverified until an owner-approved dev deployment and
+telemetry capture.
+
+Before lazy assembly (commit `2d9f7c3`):
+
+- `import function_app` took ~0.68 s in-process (998 loaded modules; ~0.82 s
+  external subprocess median). `memorywell_bff.application` import was ~0.60 s
+  (894 modules), including `memorywell_core.agents` ~416 ms,
+  `memorywell_core.events` ~232 ms, persistence/`psycopg` ~164 ms and
+  media/`azure.storage.blob`/PIL ~77 ms.
+- The module exported an eagerly assembled `application` whose optional AI,
+  event, media and invite services were all imported before the first request.
+
+After lazy assembly (this phase):
+
+- `import function_app` took ~0.16 s in-process (302 loaded modules; ~0.20–0.21 s
+  external subprocess median). `memorywell_bff.application` import was ~0.10 s
+  (175 modules; ~0.13 s external).
+- `create_bff_application({"BFF_USE_IN_MEMORY_STORE": "1"})` after import took
+  ~0.36 s in-process (~0.44 s external, including Python/Functions module
+  imports) and still did not load `memorywell_core.agents`,
+  `memorywell_core.events`, `memorywell_core.media`,
+  `memorywell_core.persistence.processing/postgres`, `psycopg`, PIL,
+  `azure.storage.blob` or `azure.eventgrid`.
+- BFF `function_app.py` resolves handlers lazily on the first request; the
+  session/dashboard CRUD, authorization, ownership and review/session services
+  are assembled eagerly, while AI, event publishing, media storage/upload and
+  invite-claim services are thread-safe process-lifetime lazy proxies
+  (`LazyBffService`) initialized once on first use. Injecting fake/test
+  services still resolves to the injected objects, and `Core` persistence
+  exports are lazily loaded without changing BFF/Workers behavior.
+- Regression tests (`backends/bff/tests/test_bff_cold_start.py`,
+  `backends/core/tests/test_persistence_lazy_exports.py`) verify the light
+  import path, no optional heavy module imports on session startup, lazy
+  handler resolution and patch preservation, single lazy initialization,
+  injected service reuse, worker entry import parity and lazy persistence
+  exports. No dependency, requirements, hosting, Flex size, always-ready count
+  or region change was made; scale-to-zero and near-R0 guardrails remain
+  unchanged.
+
+### After-deployment comparison and remaining evidence
+
+An after report against deployed dev is **blocked pending owner approval to
+deploy**. Once approved, run the same public/authenticated commands from the
+baseline section with the same browser, location, network, repetitions and
+idle wait, pass the confirmed deployment revision via
+`PERF_DEPLOYMENT_REVISION`, and attach an optional sanitized telemetry export
+via `PERF_TELEMETRY_FILE`. Compare the JSON/Markdown/HTML reports using the
+template above and record actual measured deltas, Cosmos calls/RU/throttling
+and exact deployment SHAs. Do not present local import timings or source
+hypotheses as deployed latency or savings. Region and Flex-size changes are
+not recommended from local profiling; any change requires live telemetry
+evidence (including confirmed region and cold-start spans) and separate owner
+approval. Current hosts keep FC1, 2048 MB and zero always-ready instances.

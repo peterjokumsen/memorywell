@@ -2,17 +2,43 @@
 
 from __future__ import annotations
 
+import threading
+from typing import TYPE_CHECKING, Any
+
 import azure.functions as func
 
-from memorywell_bff.application import create_bff_application
-from memorywell_bff.http import BffHttpRequest, BffHttpResponse
+if TYPE_CHECKING:
+    from memorywell_bff.http import BffHttpRequest, BffHttpResponse
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
-application = create_bff_application()
-handlers = application.handlers
+application: Any = None
+_application_lock = threading.Lock()
+
+
+class _LazyHandlers:
+    def __getattr__(self, name: str) -> Any:
+        return getattr(_resolve_handlers(), name)
+
+
+handlers: Any = _LazyHandlers()
+
+
+def _resolve_handlers() -> Any:
+    global application, handlers
+    if not isinstance(handlers, _LazyHandlers):
+        return handlers
+    with _application_lock:
+        if isinstance(handlers, _LazyHandlers):
+            from memorywell_bff.application import create_bff_application
+
+            application = create_bff_application()
+            handlers = application.handlers
+    return handlers
 
 
 def _request(req: func.HttpRequest) -> BffHttpRequest:
+    from memorywell_bff.http import BffHttpRequest
+
     return BffHttpRequest(
         method=req.method,
         url=req.url,
