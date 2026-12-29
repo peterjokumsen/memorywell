@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from memorywell_core.config import Settings
 from memorywell_core.security import (
     AuthenticatedPrincipal,
     CorsPolicySettings,
@@ -143,6 +144,9 @@ class BffHandlers:
         self.store = deps["store"]
         self.integrations: BffIntegrationService | None = deps.get("integrations")
         self.contributor: ContributorApiService | None = deps.get("contributor")
+        self.mcp = deps.get("mcp")
+        settings = deps.get("settings")
+        self.settings = settings if isinstance(settings, Settings) else Settings()
         authentication = deps.get("authentication")
         if authentication is None:
             from .auth import BffAuthentication
@@ -391,6 +395,66 @@ class BffHandlers:
             principal, chronicle_id, memory_id, request
         )
         return self.response_for(request, result)
+
+    def _mcp_resource_metadata_url(self, request: BffHttpRequest) -> str:
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(request.url)
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}/api/.well-known/oauth-protected-resource"
+        return "/api/.well-known/oauth-protected-resource"
+
+    async def mcp_handler(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        if request.method.upper() != "POST":
+            return self.response_for(
+                request, BffResult.json_result(405, '{"detail":"Method not allowed"}')
+            )
+        principal = self._principal(request)
+        if principal is None:
+            metadata_url = self._mcp_resource_metadata_url(request)
+            from memorywell_core.integrations import (
+                configured_contributor_scopes,
+            )
+
+            scopes = " ".join(configured_contributor_scopes(self.settings))
+            result = BffResult.json_result(
+                401,
+                '{"detail":"Unauthorized"}',
+            )
+            result = BffResult(
+                401,
+                result.body,
+                result.content_type,
+                headers={
+                    "WWW-Authenticate": (
+                        f'Bearer resource_metadata="{metadata_url}", scope="{scopes}"'
+                    )
+                },
+            )
+            return self.response_for(request, result)
+        if self.mcp is None:
+            return self.response_for(request, BffResult.text(503, "MCP adapter not configured"))
+        result, status = await self.mcp.handle_async(
+            principal, request, request.header("MCP-Protocol-Version")
+        )
+        if result is None:
+            return self.response_for(request, BffResult(status))
+        if result.status_code != status:
+            result = BffResult(status, result.body, result.content_type, headers=result.headers)
+        return self.response_for(request, result)
+
+    async def mcp_metadata(self, request: BffHttpRequest) -> BffHttpResponse:
+        await asyncio.sleep(0)
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        from .mcp import protected_resource_metadata
+
+        metadata = protected_resource_metadata(request, self.settings)
+        return self.response_for(
+            request, BffResult.json_result(200, json.dumps(metadata, separators=(",", ":")))
+        )
 
     async def integration_grants_collection(self, request: BffHttpRequest) -> BffHttpResponse:
         principal, early = self._integrations_guard(request)

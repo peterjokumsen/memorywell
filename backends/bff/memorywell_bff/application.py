@@ -64,6 +64,13 @@ class BffApplication:
     authentication: BffAuthentication
     integrations: Any
     contributor: Any
+    mcp: Any
+
+
+def _mcp_adapter(contributor: Any, config: Settings) -> Any:
+    from .mcp import McpAdapter
+
+    return McpAdapter(contributor, config)
 
 
 def _contributor_service(
@@ -178,6 +185,7 @@ def create_bff_application(
             config,
         )
     )
+    mcp = LazyBffService(lambda: _mcp_adapter(contributor, config))
     legacy = BffLegacyMemoryService(crud)
     resolved_authentication: BffAuthentication = (
         authentication
@@ -211,6 +219,8 @@ def create_bff_application(
         authentication=resolved_authentication,
         integrations=integrations,
         contributor=contributor,
+        mcp=mcp,
+        settings=config,
     )
     return BffApplication(
         handlers=handlers,
@@ -226,4 +236,5 @@ def create_bff_application(
         authentication=resolved_authentication,
         integrations=integrations,
         contributor=contributor,
+        mcp=mcp,
     )

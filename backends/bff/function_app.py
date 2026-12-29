@@ -229,6 +229,18 @@ async def contributor_memory_transcript(req: func.HttpRequest) -> func.HttpRespo
     return await _handle(req, handlers.contributor_memory_transcript)
 
 
+@app.route(route="mcp", methods=["POST", "OPTIONS"])
+async def mcp(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.mcp_handler)
+
+
+@app.route(
+    route=".well-known/oauth-protected-resource", methods=["GET", "OPTIONS"]
+)
+async def mcp_metadata(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.mcp_metadata)
+
+
 @app.route(route="v1/grants", methods=["GET", "POST", "OPTIONS"])
 async def integration_grants_collection(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, handlers.integration_grants_collection)

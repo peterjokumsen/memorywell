@@ -106,6 +106,12 @@ ROUTE_TABLE: tuple[RouteDefinition, ...] = (
         "v1/chronicles/{chronicleId}/memories/{id}/transcript",
         ("POST", "OPTIONS"),
     ),
+    RouteDefinition("mcp", "mcp", ("POST", "OPTIONS")),
+    RouteDefinition(
+        "mcp_metadata",
+        ".well-known/oauth-protected-resource",
+        ("GET", "OPTIONS"),
+    ),
     RouteDefinition("uploads", "uploads", ("POST", "OPTIONS")),
     RouteDefinition("media_item", "media/{memoryId}", ("GET", "OPTIONS")),
     RouteDefinition("health", "health", ("GET", "OPTIONS")),
@@ -127,7 +133,7 @@ def route_is_valid(route: str) -> bool:
     if not segments:
         return False
     for segment in segments:
-        if _ROUTE_PARAM.match(segment):
+        if _ROUTE_PARAM.match(segment) or segment == ".well-known":
             continue
         if not is_kebab_case_route(segment):
             return False
@@ -282,7 +288,11 @@ def _validate_openapi_paths(methods: dict[str, set[str]]) -> list[str]:
             violations.append(f"OpenAPI path '{path}' must start with /api/")
             continue
         for segment in segments[1:]:
-            if _ROUTE_PARAM.match(segment) or is_kebab_case_route(segment):
+            if (
+                _ROUTE_PARAM.match(segment)
+                or segment == ".well-known"
+                or is_kebab_case_route(segment)
+            ):
                 continue
             violations.append(f"OpenAPI path '{path}' contains non-kebab-case segment '{segment}'")
     return violations
