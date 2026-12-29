@@ -920,14 +920,10 @@ async def test_stale_pending_and_upload_authorization_coverage() -> None:
     ).status_code == 404
     observer = AuthenticatedPrincipal("subject-3", "Olive", ISSUER, client_id="ai-client-1")
     assert (await contributor._replay_media(observer, {}, context, "c1", "m1")).status_code == 403
-    transcript_body, _ = await contributor._replay_stored_resource(
-        principal, context, "c1", "transcript", "t1"
-    )
-    assert transcript_body["id"] == "t1"
+    missing_transcript_memory = await contributor._replay_transcript(principal, context, "c1", "t1")
+    assert missing_transcript_memory.status_code == 409
     full_contributor = AuthenticatedPrincipal("subject-2", "Sam", ISSUER, client_id="ai-client-1")
-    denied_transcript = await contributor._replay_stored_resource(
-        full_contributor, context, "c1", "transcript", "t2"
-    )
+    denied_transcript = await contributor._replay_transcript(full_contributor, context, "c1", "t2")
     assert denied_transcript.status_code == 403
 
     await add_grant(store, subject="subject-2", scopes=ALL_API_SCOPES, grant_id="grant-2")
