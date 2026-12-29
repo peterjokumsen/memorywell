@@ -13,7 +13,11 @@ import {
   CreateEntityDialogComponent,
   type CreateEntityDialogData,
 } from './dashboard-create.dialog';
-import { HouseholdOverviewService } from './household-overview.service';
+import {
+  HouseholdOverviewService,
+  type HouseholdOverview,
+  type HouseholdOverviewTasks,
+} from './household-overview.service';
 import { hasMoreMemories, RECENT_PAGE_SIZE, selectRecentMemories } from './recent-memories';
 
 @Injectable()
@@ -52,14 +56,19 @@ export class DashboardStore {
     this.loadError.set(null);
     this.activityError.set(null);
     this.feedback.set({ message: null, tone: 'info' });
+    const authKey = this.authContextKey();
     try {
       const households = await this.api.listHouseholds();
+      if (this.authContextKey() !== authKey) return;
       this.session.setHouseholds(households);
       const householdId = this.session.activeHouseholdId();
       if (householdId) {
         await this.loadHousehold(householdId);
+      } else {
+        this.loading.set(false);
       }
     } catch (err) {
+      if (this.authContextKey() !== authKey) return;
       const message = toUserFacingMessage(
         err,
         'We could not load your dashboard. Please try again.',
@@ -79,46 +88,93 @@ export class DashboardStore {
 
   async loadHousehold(householdId: string): Promise<boolean> {
     const loadId = ++this.activeLoadId;
+    const contextKey = this.loadContextKey();
     this.loading.set(true);
     this.loadingActivity.set(true);
     this.loadError.set(null);
     this.activityError.set(null);
     this.feedback.set({ message: null, tone: 'info' });
+    this.pendingReviews.set(0);
     this.allMemories.set([]);
     this.visibleCount.set(RECENT_PAGE_SIZE);
-    try {
-      const overview = await this.overview.load(householdId, this.isOwner());
-      if (loadId !== this.activeLoadId) return false;
-      this.session.setChronicles(overview.chronicles);
-      this.pendingReviews.set(overview.pendingReviews);
+    const tasks = this.overviewTasks(householdId);
+    const chroniclesTask = tasks.chronicles.then((chronicles) => {
+      if (!this.isCurrentLoad(loadId, contextKey)) return;
+      this.session.setChronicles(chronicles);
+      this.loading.set(false);
+    });
+    const reviewsTask = tasks.pendingReviews.then((pendingReviews) => {
+      if (!this.isCurrentLoad(loadId, contextKey)) return;
+      this.pendingReviews.set(pendingReviews);
+    });
+    const memoriesTask = tasks.memories.then((result) => {
+      if (!this.isCurrentLoad(loadId, contextKey)) return;
       this.allMemories.set(
         filterVisibleMemories(
-          overview.memories,
+          result.memories,
           this.auth.currentRole(),
           this.auth.principal()?.userId,
         ),
       );
       this.activityError.set(
-        overview.memoriesUnavailable
-          ? 'We could not load recent activity. Please try again.'
-          : null,
+        result.memoriesUnavailable ? 'We could not load recent activity. Please try again.' : null,
       );
-      return true;
+      this.loadingActivity.set(false);
+    });
+    try {
+      await Promise.all([chroniclesTask, reviewsTask, memoriesTask]);
+      return this.isCurrentLoad(loadId, contextKey);
     } catch (err) {
-      if (loadId !== this.activeLoadId) return false;
+      if (!this.isCurrentLoad(loadId, contextKey)) return false;
+      this.activeLoadId += 1;
+      this.session.setChronicles([]);
+      this.allMemories.set([]);
+      this.pendingReviews.set(0);
       const message = toUserFacingMessage(
         err,
         'We could not load this household. Please try again.',
       );
       this.loadError.set(message);
       this.fail(message);
+      this.loading.set(false);
+      this.loadingActivity.set(false);
       return false;
     } finally {
-      if (loadId === this.activeLoadId) {
+      if (this.isCurrentLoad(loadId, contextKey)) {
         this.loading.set(false);
         this.loadingActivity.set(false);
       }
     }
+  }
+
+  private overviewTasks(householdId: string): HouseholdOverviewTasks {
+    if (typeof this.overview.start === 'function') {
+      return this.overview.start(householdId, this.isOwner());
+    }
+    const legacy = this.overview.load(householdId, this.isOwner());
+    return {
+      chronicles: legacy.then((overview: HouseholdOverview) => overview.chronicles),
+      pendingReviews: legacy.then((overview: HouseholdOverview) => overview.pendingReviews),
+      memories: legacy.then((overview: HouseholdOverview) => ({
+        memories: overview.memories,
+        ...(overview.memoriesUnavailable ? { memoriesUnavailable: true } : {}),
+      })),
+    };
+  }
+
+  private authContextKey(): string {
+    const principal = this.auth.principal();
+    return [this.auth.state(), principal?.identityProvider ?? '', principal?.userId ?? ''].join(
+      '|',
+    );
+  }
+
+  private loadContextKey(): string {
+    return `${this.authContextKey()}|${this.session.activeHouseholdId() ?? ''}`;
+  }
+
+  private isCurrentLoad(loadId: number, contextKey: string): boolean {
+    return loadId === this.activeLoadId && contextKey === this.loadContextKey();
   }
 
   async createHousehold(): Promise<void> {

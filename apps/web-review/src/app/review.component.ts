@@ -16,7 +16,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { defaultBffClient, toUserFacingMessage } from '@memorywell/ts-lib-api-client';
 import type { ReviewFlag } from '@memorywell/ts-lib-domain';
-import { SessionContextService } from '@memorywell/web-lib-auth';
+import { ReviewFlagsService, SessionContextService } from '@memorywell/web-lib-auth';
 import {
   EmptyStateComponent,
   ErrorStateComponent,
@@ -129,6 +129,7 @@ export class ReviewComponent implements OnInit {
   private readonly session = inject(SessionContextService);
   private readonly dialog = inject(MatDialog);
   private readonly queue = inject(ReviewQueueService);
+  private readonly reviewFlags = inject(ReviewFlagsService);
   private readonly injector = inject(Injector);
   readonly flagCards = viewChildren(ReviewFlagCardComponent);
   readonly focusAnchor = viewChild<ElementRef<HTMLElement>>('focusAnchor');
@@ -209,6 +210,7 @@ export class ReviewComponent implements OnInit {
     try {
       await defaultBffClient.updateFlagStatus(flag.id, status);
       this.removeFlag(flag.id);
+      this.invalidateReviewCount();
       this.announce(`Memory flag ${status}.`);
     } catch (err) {
       this.flags.set(previousQueue);
@@ -271,6 +273,7 @@ export class ReviewComponent implements OnInit {
     try {
       const updated = await this.queue.applyAlias(flag);
       this.removeFlag(flag.id);
+      this.invalidateReviewCount();
       this.announce(`Alias applied for ${updated.authorAlias || flag.authorAlias}.`);
     } catch (err) {
       this.flags.set(previousQueue);
@@ -299,6 +302,7 @@ export class ReviewComponent implements OnInit {
     try {
       await defaultBffClient.updateFlagStatus(flag.id, 'dismissed');
       this.removeFlag(flag.id);
+      this.invalidateReviewCount();
       this.announce('Alias request rejected.');
     } catch (err) {
       this.flags.set(previousQueue);
@@ -324,6 +328,10 @@ export class ReviewComponent implements OnInit {
 
   private announce(message: string): void {
     this.announcement.set(message);
+  }
+
+  private invalidateReviewCount(): void {
+    this.reviewFlags.invalidate(this.session.activeHouseholdId() ?? undefined);
   }
 
   private removeFlag(id: string): void {
