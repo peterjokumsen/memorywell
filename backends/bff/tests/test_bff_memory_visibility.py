@@ -1,9 +1,18 @@
+import base64
 import json
 
+from memorywell_bff.application import create_bff_application
 from memorywell_bff.authorization import BffAuthorizationService
 from memorywell_bff.crud import BffCrudService
+from memorywell_bff.http import BffHttpRequest
 from memorywell_bff.store import InMemoryBffCosmosStore
+from memorywell_core.media import InMemoryMediaBlobStore
 from memorywell_core.security import AuthenticatedPrincipal, MemoryVisibility, MemoryWellRole
+
+
+def headers_for(user_id):
+    payload = {"identityProvider": "aad", "userId": user_id, "userDetails": user_id}
+    return {"x-ms-client-principal": base64.b64encode(json.dumps(payload).encode()).decode()}
 
 
 def caller(user_id):
@@ -34,6 +43,7 @@ async def seed(store):
         ("private-contrib", "contrib-1", True),
         ("private-owner", "owner-1", True),
         ("owner-private-other", "owner-2", True),
+        ("owner-public", "owner-1", False),
     ]
     for memory_id, contributor_id, is_private in memories:
         await store.upsert_async(
@@ -45,6 +55,11 @@ async def seed(store):
                 "contributorId": contributor_id,
                 "isPrivate": is_private,
                 "text": memory_id,
+                "audioMedia": {
+                    "container": "voice-notes",
+                    "blobName": f"{memory_id}.mp3",
+                    "contentType": "audio/mpeg",
+                },
             },
         )
     return BffCrudService(store, BffAuthorizationService(store))
@@ -68,7 +83,7 @@ async def test_visibility_by_role() -> None:
     contributor = await read_ids(service, "contrib-1")
     assert contributor == ["private-contrib", "public"]
     observer = await read_ids(service, "observer-1")
-    assert observer == ["public"]
+    assert observer == ["owner-public", "public"]
     assert MemoryVisibility.can_view(True, MemoryWellRole.OWNER, False, False)
     assert not MemoryVisibility.can_view(True, MemoryWellRole.OWNER, False, True)
 
@@ -109,6 +124,58 @@ async def test_only_owners_can_mark_memories_private_and_patch_authorizes() -> N
         {"householdId": "h2"},
     )
     assert other_household.status_code == 403
+
+
+async def test_item_and_media_reads_match_collection_visibility() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    blobs = InMemoryMediaBlobStore()
+    for memory_id in ("public", "owner-public", "private-contrib", "owner-private-other"):
+        await blobs.upload_blob_async(
+            "voice-notes", f"{memory_id}.mp3", f"audio-{memory_id}".encode(), "audio/mpeg"
+        )
+    app = create_bff_application({}, store=store, media_store=blobs)
+
+    async def item(user_id: str, memory_id: str) -> int:
+        response = await app.crud.item_async(
+            caller(user_id), "memories", memory_id, "GET", {"chronicleId": "c1"}, None
+        )
+        return response.status_code
+
+    async def media(user_id: str, memory_id: str) -> int:
+        response = await app.handlers.media_handler(
+            BffHttpRequest(
+                "GET",
+                f"https://example.test/api/media/{memory_id}?kind=voice&chronicleId=c1",
+                headers_for(user_id),
+            )
+        )
+        return response.status_code
+
+    # Full Contributors see only their own contributions, including by item id
+    # and media streaming; another contributor's public memory stays denied.
+    assert await item("contrib-1", "public") == 200
+    assert await item("contrib-1", "private-contrib") == 200
+    assert await item("contrib-1", "owner-public") == 403
+    assert await item("contrib-1", "private-owner") == 403
+    assert await media("contrib-1", "public") == 200
+    assert await media("contrib-1", "owner-public") == 403
+
+    # Observers may read non-private memories but never private ones.
+    assert await item("observer-1", "public") == 200
+    assert await item("observer-1", "owner-public") == 200
+    assert await item("observer-1", "private-contrib") == 403
+    assert await media("observer-1", "owner-public") == 200
+    assert await media("observer-1", "private-contrib") == 403
+
+    # Owners see public memories and non-Owner private memories, but not
+    # another Owner's private memory.
+    assert await item("owner-1", "public") == 200
+    assert await item("owner-1", "private-contrib") == 200
+    assert await item("owner-1", "owner-public") == 200
+    assert await item("owner-1", "owner-private-other") == 403
+    assert await media("owner-1", "public") == 200
+    assert await media("owner-1", "owner-private-other") == 403
 
 
 async def test_household_memory_query_scopes_supports_paging_and_rejects_invalid() -> None:
