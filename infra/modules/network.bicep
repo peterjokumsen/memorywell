@@ -3,13 +3,9 @@ import { ResourceGroupInputs } from './_types.bicep'
 param inputs ResourceGroupInputs
 param vnetAddressPrefix string = '10.20.0.0/16'
 param privateEndpointsSubnetPrefix string = '10.20.4.0/24'
-param coreFunctionsSubnetPrefix string = '10.20.5.0/24'
 param bffFunctionsSubnetPrefix string = '10.20.6.0/24'
-param enablePostgres bool = false
-param enablePostgresPrivateEndpoint bool = false
 param enableKeyVaultPrivateEndpoint bool = false
 
-var usePostgresPrivateNetworking = enablePostgres && enablePostgresPrivateEndpoint
 var useKeyVaultPrivateNetworking = enableKeyVaultPrivateEndpoint
 
 resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
@@ -36,27 +32,10 @@ resource privateEndpointsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-
   }
 }
 
-resource coreFunctionsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
-  parent: vnet
-  name: 'snet-functions'
-  dependsOn: [privateEndpointsSubnet]
-  properties: {
-    addressPrefix: coreFunctionsSubnetPrefix
-    delegations: [
-      {
-        name: 'functions'
-        properties: {
-          serviceName: 'Microsoft.App/environments'
-        }
-      }
-    ]
-  }
-}
-
 resource bffFunctionsSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' = {
   parent: vnet
   name: 'snet-bff-functions'
-  dependsOn: [coreFunctionsSubnet]
+  dependsOn: [privateEndpointsSubnet]
   properties: {
     addressPrefix: bffFunctionsSubnetPrefix
     delegations: [
@@ -76,15 +55,7 @@ resource cosmosDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = {
   tags: inputs.tags
 }
 
-// Private DNS zones are created only for endpoints enabled in this
-// environment. Service Bus and Blob have no private endpoints in the default
-// topology, so their zones are not provisioned.
-resource postgresDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = if (usePostgresPrivateNetworking) {
-  name: 'privatelink.postgres.database.azure.com'
-  location: 'global'
-  tags: inputs.tags
-}
-
+// Private DNS zones are created only for endpoints enabled in this environment.
 resource keyVaultDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = if (useKeyVaultPrivateNetworking) {
   name: 'privatelink.vaultcore.azure.net'
   location: 'global'
@@ -93,20 +64,6 @@ resource keyVaultDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' = if (us
 
 resource cosmosDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = {
   parent: cosmosDnsZone
-  name: '${inputs.global.baseName}-${inputs.global.environment}-vnet'
-  location: 'global'
-  dependsOn: [bffFunctionsSubnet]
-  tags: inputs.tags
-  properties: {
-    virtualNetwork: {
-      id: vnet.id
-    }
-    registrationEnabled: false
-  }
-}
-
-resource postgresDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = if (usePostgresPrivateNetworking) {
-  parent: postgresDnsZone
   name: '${inputs.global.baseName}-${inputs.global.environment}-vnet'
   location: 'global'
   dependsOn: [bffFunctionsSubnet]
@@ -136,8 +93,6 @@ resource keyVaultDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@
 output vnetId string = vnet.id
 output vnetName string = vnet.name
 output privateEndpointsSubnetId string = privateEndpointsSubnet.id
-output coreFunctionsSubnetId string = coreFunctionsSubnet.id
 output bffFunctionsSubnetId string = bffFunctionsSubnet.id
 output cosmosPrivateDnsZoneId string = cosmosDnsZone.id
-output postgresPrivateDnsZoneId string = usePostgresPrivateNetworking ? postgresDnsZone.id : ''
 output keyVaultPrivateDnsZoneId string = useKeyVaultPrivateNetworking ? keyVaultDnsZone.id : ''

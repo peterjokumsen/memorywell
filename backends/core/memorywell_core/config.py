@@ -9,7 +9,7 @@ from collections.abc import Mapping
 class Settings:
     """Reads explicit configuration values first, then environment variables.
 
-    Supports both literal keys (``AZURE_OPENAI_ENDPOINT``) and double-underscore
+    Supports both literal keys (``ENTRA_EXTERNAL_ID_ISSUER``) and double-underscore
     colon keys (``CosmosDBConnection:accountEndpoint``); environment lookups
     also try the Functions double-underscore form.
     """

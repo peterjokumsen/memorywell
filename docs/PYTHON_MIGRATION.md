@@ -1,5 +1,11 @@
 # Python backend migration inventory and parity baseline
 
+> **BYOAI supersession (#545/#552):** the later source cutover retired
+> `backends/workers`, messaging/event/queue APIs, PostgreSQL/pgvector and other
+> obsolete runtime packages. Lists below record the historical migration
+> baseline; see [ADR 0008](adr/0008-byoai-cutover.md) and
+> [ARCHITECTURE.md](ARCHITECTURE.md) for current architecture.
+
 Parent: #487. This living inventory mapped every repository-owned .NET file,
 test and contract to its Python implementation. `#488` established tooling and
 this baseline; `#489`–`#493` completed the port, packaging, deployment and

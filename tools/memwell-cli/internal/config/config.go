@@ -18,8 +18,6 @@ const (
 	DefaultEnvironment = "dev"
 	// DefaultCosmosDatabase is the Cosmos database name used by every service.
 	DefaultCosmosDatabase = "memorywell"
-	// PostgresConnectionStringKey is the Key Vault secret holding the DSN.
-	PostgresConnectionStringKey = "postgres-connection-string"
 	// DefaultCosmosMode keeps serverless hosting unless explicitly changed.
 	DefaultCosmosMode         = "serverless"
 	DefaultCosmosThroughputRU = 400
@@ -35,20 +33,16 @@ type Config struct {
 	Environment             string
 	Location                string
 	SubscriptionID          string
-	PostgresAdminPassword   string
-	EnablePostgres          bool
 	DeveloperObjectID       string
 	EnableDevSyntheticUsers bool
 
-	RGName                      string
-	SharedRGName                string
-	VaultName                   string
-	CosmosAccountName           string
-	FunctionAppName             string
-	CosmosEndpoint              string
-	CosmosDatabase              string
-	PostgresConnectionStringKey string
-	CacheDir                    string
+	RGName            string
+	SharedRGName      string
+	VaultName         string
+	CosmosAccountName string
+	CosmosEndpoint    string
+	CosmosDatabase    string
+	CacheDir          string
 
 	CosmosMode             string
 	CosmosFreeTier         bool
@@ -97,27 +91,23 @@ func FromEnv(root string, env map[string]string) Config {
 		}
 	}
 	return Config{
-		Root:                        root,
-		BaseName:                    base,
-		Environment:                 environment,
-		Location:                    env["LOCATION"],
-		SubscriptionID:              env["SUBSCRIPTION_ID"],
-		PostgresAdminPassword:       env["POSTGRES_ADMIN_PASSWORD"],
-		EnablePostgres:              parseBool(env["ENABLE_POSTGRES"]),
-		DeveloperObjectID:           env["DEVELOPER_OBJECT_ID"],
-		EnableDevSyntheticUsers:     parseBool(env[EnableDevSyntheticUsersEnv]),
-		RGName:                      fmt.Sprintf("rg-%s-%s", base, environment),
-		SharedRGName:                fmt.Sprintf("rg-%s-shared", base),
-		VaultName:                   fmt.Sprintf("kv-%s-%s", base, environment),
-		CosmosAccountName:           fmt.Sprintf("cosmos-%s-%s", base, environment),
-		FunctionAppName:             fmt.Sprintf("func-%s-%s", base, environment),
-		CosmosEndpoint:              fmt.Sprintf("https://cosmos-%s-%s.documents.azure.com:443/", base, environment),
-		CosmosDatabase:              DefaultCosmosDatabase,
-		PostgresConnectionStringKey: PostgresConnectionStringKey,
-		CacheDir:                    cacheDir,
-		CosmosMode:                  cosmosMode,
-		CosmosFreeTier:              parseBool(env["COSMOS_FREE_TIER"]),
-		CosmosSharedThroughput:      throughput,
+		Root:                    root,
+		BaseName:                base,
+		Environment:             environment,
+		Location:                env["LOCATION"],
+		SubscriptionID:          env["SUBSCRIPTION_ID"],
+		DeveloperObjectID:       env["DEVELOPER_OBJECT_ID"],
+		EnableDevSyntheticUsers: parseBool(env[EnableDevSyntheticUsersEnv]),
+		RGName:                  fmt.Sprintf("rg-%s-%s", base, environment),
+		SharedRGName:            fmt.Sprintf("rg-%s-shared", base),
+		VaultName:               fmt.Sprintf("kv-%s-%s", base, environment),
+		CosmosAccountName:       fmt.Sprintf("cosmos-%s-%s", base, environment),
+		CosmosEndpoint:          fmt.Sprintf("https://cosmos-%s-%s.documents.azure.com:443/", base, environment),
+		CosmosDatabase:          DefaultCosmosDatabase,
+		CacheDir:                cacheDir,
+		CosmosMode:              cosmosMode,
+		CosmosFreeTier:          parseBool(env["COSMOS_FREE_TIER"]),
+		CosmosSharedThroughput:  throughput,
 	}
 }
 
@@ -150,12 +140,6 @@ func parseBool(raw string) bool {
 	default:
 		return false
 	}
-}
-
-// PostgresServerName is the derived Flexible Server name used by provisioning
-// and backup verification.
-func (c Config) PostgresServerName() string {
-	return fmt.Sprintf("pg-%s-%s", c.BaseName, c.Environment)
 }
 
 // ValidateBaseName checks the name used to build resource names and URLs.
@@ -229,9 +213,6 @@ func (c Config) ValidateDerivedNames() error {
 	if name := c.SWAName(); len(name) > 63 {
 		return fmt.Errorf("Static Web App name %q is %d characters; Azure requires at most 63 (shorten BASE_NAME)", name, len(name))
 	}
-	if name := c.FunctionAppName; len(name) > 60 {
-		return fmt.Errorf("Function App name %q is %d characters; Azure requires at most 60 (shorten BASE_NAME)", name, len(name))
-	}
 	env := c.Environment
 	if env == "" {
 		env = DefaultEnvironment
@@ -259,9 +240,6 @@ func (c Config) DerivedEnv() []string {
 		{"COSMOS_DATABASE", c.CosmosDatabase},
 		{"COSMOS_ENDPOINT", c.CosmosEndpoint},
 		{"COSMOS_MODE", c.CosmosMode},
-		{"FUNCTION_APP_NAME", c.FunctionAppName},
-		{"ENABLE_POSTGRES", strconv.FormatBool(c.EnablePostgres)},
-		{"POSTGRES_CONNECTION_STRING_KEY", c.PostgresConnectionStringKey},
 		{EnableDevSyntheticUsersEnv, strconv.FormatBool(c.DevSyntheticUsersEnabled())},
 	}
 	env := make([]string, 0, len(pairs))

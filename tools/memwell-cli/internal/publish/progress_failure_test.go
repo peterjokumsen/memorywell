@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
-	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
@@ -26,47 +25,6 @@ func withTTYLogger(opts Options, buf *bytes.Buffer) Options {
 		Now:     opts.Now,
 	})
 	return opts
-}
-
-func TestPublishFunctionsCacheHitSkipsProgressAndSummary(t *testing.T) {
-	opts, buf := newPublishOptions(t, nil)
-	opts = withTTYLogger(opts, buf)
-	fp := pythonArtifactFingerprint(opts.Config.Root, "workers")
-	entries := map[string]cache.Entry{}
-	cache.Record(entries, "publish:functions", scopedFingerprint(opts.Config, fp), "")
-	if err := cache.Save(opts.Config.PublishCachePath(), entries); err != nil {
-		t.Fatal(err)
-	}
-	if code := PublishFunctions(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d\n%s", code, buf.String())
-	}
-	out := buf.String()
-	for _, want := range []string{"[cache-hit]", "Publishing functions: 0 completed, 1 skipped, 0 failed", "code unchanged"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output missing %q:\n%s", want, out)
-		}
-	}
-	if strings.Contains(out, "check-prerequisites") || strings.Contains(out, "Publishing Python Functions") {
-		t.Fatalf("cache-hit created child progress/actions:\n%s", out)
-	}
-}
-
-func TestPublishFailureSummary(t *testing.T) {
-	opts, buf := newPublishOptions(t, nil)
-	opts.LookPath = func(string) bool { return false }
-	if code := PublishFunctions(context.Background(), opts); code != 1 {
-		t.Fatalf("code = %d", code)
-	}
-	out := buf.String()
-	for _, want := range []string{
-		"Publishing failed (publish functions; exit code: 1; elapsed:",
-		"Failed step: check-prerequisites",
-		"Next step:", "Full log: ",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output missing %q:\n%s", want, out)
-		}
-	}
 }
 
 func TestPublishAllProgressHierarchy(t *testing.T) {
@@ -102,10 +60,9 @@ func TestPublishAllProgressHierarchy(t *testing.T) {
 	out := buf.String()
 	for _, want := range []string{
 		"Publishing all",
-		"Publishing functions",
 		"Publishing BFF",
 		"Publishing web",
-		"Publishing all: 3 completed, 0 skipped, 0 failed",
+		"Publishing all: 2 completed, 0 skipped, 0 failed",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)

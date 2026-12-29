@@ -75,7 +75,6 @@ func RunResources(ctx context.Context, opts Options) int {
 		RGName:      opts.Config.RGName,
 	}
 	probes := []Probe{
-		FunctionAppProbe{opts: probeOpts, app: outputs.GetString("functions.functionAppName")},
 		FunctionAppProbe{opts: probeOpts, app: outputs.GetString("bff.functionAppName")},
 		BFFProbe{opts: probeOpts, fqdn: outputs.GetString("bff.functionAppFqdn")},
 		WebProbe{opts: probeOpts, url: outputs.GetString("functions.webAppUrl")},

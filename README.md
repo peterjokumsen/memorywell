@@ -19,7 +19,8 @@ latest nightly visual report and recent eligible pull request CI dashboards.
 - Focused implementation docs: `docs/INFRASTRUCTURE.md`,
   `docs/DB_SCHEMA_CURRENT.md`, `docs/WEB_API_BFF.md`, `docs/API_CONSOLIDATION.md`, `docs/EVENTS.md`,
   `docs/FRONTEND.md`, `docs/VOICE_PHOTO_PIPELINE.md`, `docs/OBSERVABILITY.md`,
-  and `docs/HOSTING.md`
+  `docs/API_V1.md`, `docs/AUTH_IDENTITY.md`, `docs/MCP_INTEGRATIONS.md`,
+  `docs/INFRASTRUCTURE_RETIREMENT.md`, and `docs/HOSTING.md`
 - [`AGENTS.md`](AGENTS.md) — agent commands and repository guardrails
 - [`.agents/workflows/README.md`](.agents/workflows/README.md) — canonical
   issue-driven playbooks, OpenCode commands, and portable invocation guide
@@ -30,7 +31,7 @@ latest nightly visual report and recent eligible pull request CI dashboards.
 - Install Python backend dependencies:
   `(cd backends && uv sync --frozen --all-packages --all-groups)`
 - Test the Python backends:
-  `pnpm exec nx run-many -t lint,typecheck,build,format:check,test:coverage -p "backends-core,backends-bff,backends-workers"`
+  `pnpm exec nx run-many -t lint,typecheck,build,format:check,test:coverage -p "backends-core,backends-bff"`
 - Start the local stack: `pnpm dev:all` (or run the host and remotes separately
   with `pnpm dev:shell` and `pnpm dev:remotes`)
 - Build all Angular apps: `pnpm build:web`
@@ -41,7 +42,7 @@ latest nightly visual report and recent eligible pull request CI dashboards.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs pre-commit, BFF/Workers/Core/web/tools tests,
+`.github/workflows/ci.yml` runs pre-commit, BFF/Core/web/tools tests,
 the web build and lint, Bicep validation/formatting, shell checks, and
 documentation duplication checks.
 

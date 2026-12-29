@@ -1,5 +1,10 @@
 # Deployed dev performance benchmark
 
+> **Historical baseline note:** timelines mentioning
+> `persistence/processing`, PostgreSQL/`psycopg`, embeddings, events or Workers
+> record pre-BYOAI measurements. Those code paths were retired by #552; current
+> manual writes are deterministic and synchronous.
+
 `apps/web-perf` is an opt-in Playwright project for measuring the
 already-deployed dev app without provisioning, deploying, mutating data or
 adding required CI work. The harness is intentionally separate from the normal

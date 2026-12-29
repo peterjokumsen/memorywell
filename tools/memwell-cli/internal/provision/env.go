@@ -15,13 +15,10 @@ import (
 
 const (
 	paramPrivateEndpointsSubnetID = "foundation.privateEndpointsSubnetId"
-	paramCoreFunctionsSubnetID    = "foundation.coreFunctionsSubnetId"
 	paramBffFunctionsSubnetID     = "foundation.bffFunctionsSubnetId"
 	paramCosmosPrivateDnsZoneID   = "foundation.cosmosPrivateDnsZoneId"
-	paramPostgresPrivateDnsZoneID = "foundation.postgresPrivateDnsZoneId"
 	paramKeyVaultPrivateDnsZoneID = "foundation.keyVaultPrivateDnsZoneId"
 	outputFoundationStorageID     = "foundation.storageAccountId"
-	outputFoundationDLQContainer  = "foundation.dlqContainerName"
 )
 
 const (
@@ -108,13 +105,6 @@ func (o *Options) envBool(name string, fallback bool) bool {
 	return value
 }
 
-func (o *Options) postgresKeyName() string {
-	if value := o.Lookup("POSTGRES_KEY_NAME"); value != "" {
-		return value
-	}
-	return "postgres"
-}
-
 // deploymentPrincipalObjectID resolves the explicit scoped deployment identity
 // used for staging/prod role assignments. Dev keeps interactive operator grants.
 func (o *Options) deploymentPrincipalObjectID() string {
@@ -138,42 +128,34 @@ func (o *Options) signedInPrincipalObjectID() string {
 	return strings.TrimSpace(result.Stdout)
 }
 
-func (o *Options) foundationFingerprint(enablePostgres, enablePostgresPrivateEndpoint, enableKeyVaultPrivateEndpoint bool) string {
+func (o *Options) foundationFingerprint(enableKeyVaultPrivateEndpoint bool) string {
 	inputs := append([]string{
-		strings.Join(MessagingQueues, ","),
-		fmt.Sprintf("enablePostgres=%t", enablePostgres),
-		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
 		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", enableKeyVaultPrivateEndpoint),
 	}, o.profileFingerprintInputs()...)
 	return o.infraFingerprint(inputs...)
 }
 
 func (o *Options) databasesFingerprint(outputs *config.Outputs) string {
-	inputs := append([]string{strings.Join(MessagingQueues, ",")}, o.profileFingerprintInputs()...)
+	inputs := append([]string{}, o.profileFingerprintInputs()...)
 	inputs = append(inputs,
 		outputs.GetString(outputFoundationIdentityPrincipalID),
 		o.networkOutput(outputs, paramPrivateEndpointsSubnetID),
 		o.networkOutput(outputs, paramCosmosPrivateDnsZoneID),
-		o.networkOutput(outputs, paramPostgresPrivateDnsZoneID),
 		o.networkOutput(outputs, paramKeyVaultPrivateDnsZoneID),
 	)
 	return o.infraFingerprint(inputs...)
 }
 
 func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
-	inputs := append([]string{strings.Join(MessagingQueues, ",")}, o.profileFingerprintInputs()...)
+	inputs := append([]string{}, o.profileFingerprintInputs()...)
 	for _, path := range []string{
-		outputEventGridDomainEndpoint,
 		outputFoundationIdentityID,
 		outputFoundationIdentityClientID,
 		"foundation.storageAccountName",
-		"foundation.deploymentContainerName",
 		"foundation.bffDeploymentContainerName",
 		outputFoundationAppInsightsConnectionString,
 		outputDatabasesCosmosAccountEndpoint,
 		outputDatabasesCosmosDatabaseName,
-		outputDatabasesKeyVaultUri,
-		paramCoreFunctionsSubnetID,
 		paramBffFunctionsSubnetID,
 	} {
 		inputs = append(inputs, o.networkOutput(outputs, path))
@@ -181,31 +163,17 @@ func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
 	return o.infraFingerprint(inputs...)
 }
 
-func (o *Options) eventGridFingerprint(outputs *config.Outputs) string {
-	inputs := append([]string{
-		strings.Join(MessagingQueues, ","),
-		outputs.GetString(outputFoundationMessagingQueueNamesCsv),
-		outputs.GetString(outputFoundationIdentityPrincipalID),
-		outputs.GetString(outputFoundationStorageID),
-		outputs.GetString(outputFoundationStorageAccountName),
-		outputs.GetString(outputFoundationDLQContainer),
-	}, o.profileFingerprintInputs()...)
-	return o.infraFingerprint(inputs...)
-}
-
 // ProvisionFoundation deploys the environment foundation.
 func ProvisionFoundation(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-foundation")
-	enablePostgres := opts.envBool("ENABLE_POSTGRES", false)
-	enablePostgresPrivateEndpoint := opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)
 	enableKeyVaultPrivateEndpoint := opts.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)
 	if err := opts.validateProfileOverrides(); err != nil {
 		opts.Log.Error(err.Error())
 		opts.failPhase(phaseFoundation, 1, invalidProfileConfigReason)
 		return 1
 	}
-	fingerprint := opts.foundationFingerprint(enablePostgres, enablePostgresPrivateEndpoint, enableKeyVaultPrivateEndpoint)
+	fingerprint := opts.foundationFingerprint(enableKeyVaultPrivateEndpoint)
 	opts.beginPhase(phaseFoundation, "")
 	opts.declareOperation(phaseFoundation, "", opCheckResourceGroup, "Check foundation resource group")
 	if opts.Action == "create" && opts.shouldSkip(ctx, "env:foundation", fingerprint) &&
@@ -215,7 +183,7 @@ func ProvisionFoundation(ctx context.Context, opts Options) int {
 		return 0
 	}
 	opts.startOperation(phaseFoundation, "", opCheckResourceGroup, "Check foundation resource group")
-	rc := provisionFoundationWork(ctx, opts, fingerprint, enablePostgres, enablePostgresPrivateEndpoint, enableKeyVaultPrivateEndpoint)
+	rc := provisionFoundationWork(ctx, opts, fingerprint, enableKeyVaultPrivateEndpoint)
 	if rc != 0 {
 		opts.failPhase(phaseFoundation, rc, "foundation deployment failed")
 		return rc
@@ -232,7 +200,7 @@ func provisionFoundationWork(
 	ctx context.Context,
 	opts Options,
 	fingerprint string,
-	enablePostgres, enablePostgresPrivateEndpoint, enableKeyVaultPrivateEndpoint bool,
+	enableKeyVaultPrivateEndpoint bool,
 ) int {
 	cfg := opts.Config
 	depName := opts.deploymentName(ctx) + "-foundation"
@@ -263,8 +231,6 @@ func provisionFoundationWork(
 		return opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "foundation.bicep",
 			"developerPrincipalObjectId="+cfg.DeveloperObjectID,
 			"deploymentPrincipalObjectId="+opts.deploymentPrincipalObjectID(),
-			fmt.Sprintf("enablePostgres=%t", enablePostgres),
-			fmt.Sprintf("enablePostgresPrivateEndpoint=%t", enablePostgresPrivateEndpoint),
 			fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", enableKeyVaultPrivateEndpoint),
 			fmt.Sprintf("enableDevSyntheticUsers=%t", cfg.DevSyntheticUsersEnabled()),
 		)...)
@@ -293,7 +259,7 @@ func provisionFoundationWork(
 	return 0
 }
 
-// ProvisionDatabases deploys Cosmos DB, PostgreSQL and Key Vault content.
+// ProvisionDatabases deploys Cosmos DB and Key Vault content.
 func ProvisionDatabases(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-databases")
@@ -340,11 +306,7 @@ func provisionDatabasesWork(ctx context.Context, opts Options, fingerprint strin
 	opts.runAzAccountSet(ctx)
 	opts.succeedOperation(phaseDatabases, "", opPrepare, "configuration valid")
 
-	clientIP, rc := opts.resolveDatabaseClientIP(ctx, cfg, outputs)
-	if rc != 0 {
-		return rc
-	}
-	if rc := opts.deployDatabases(ctx, depName, outputs, clientIP); rc != 0 {
+	if rc := opts.deployDatabases(ctx, depName, outputs); rc != 0 {
 		return rc
 	}
 	return opts.finishDatabasesWork(ctx, depName, fingerprint)
@@ -373,55 +335,19 @@ func (o *Options) validateDatabasesConfig(cfg config.Config) int {
 		o.failOperation(phaseDatabases, "", opPrepare, "invalid Cosmos configuration")
 		return 1
 	}
-	if !cfg.EnablePostgres || strings.TrimSpace(cfg.PostgresAdminPassword) != "" {
-		return 0
-	}
-	o.Log.Error("POSTGRES_ADMIN_PASSWORD is required when ENABLE_POSTGRES=true.")
-	o.failOperation(phaseDatabases, "", opPrepare, "missing Postgres admin password")
-	return 1
+	return 0
 }
 
-func (o *Options) resolveDatabaseClientIP(ctx context.Context, cfg config.Config, outputs *config.Outputs) (string, int) {
-	const operationDescription = "Resolve client IP"
-	o.declareOperation(phaseDatabases, "", opResolveClientIP, operationDescription)
-	if !cfg.EnablePostgres {
-		o.skipOperation(phaseDatabases, "", opResolveClientIP, "Postgres disabled")
-		return "", 0
-	}
-	o.startOperation(phaseDatabases, "", opResolveClientIP, operationDescription)
-	clientIP := o.curlClientIP(ctx)
-	if clientIP != "" {
-		o.succeedOperation(phaseDatabases, "", opResolveClientIP, "client IP resolved")
-		return clientIP, 0
-	}
-	if postgresUsesPrivateNetworking(o, outputs) {
-		o.warnOperation(phaseDatabases, "", opResolveClientIP, "client IP unavailable; private endpoint does not need a firewall rule")
-		return "", 0
-	}
-	o.failOperation(phaseDatabases, "", opResolveClientIP, "client IP unavailable for Postgres firewall rule")
-	o.Log.Error("Could not determine a public client IP for Postgres; set CLIENT_IP, enable the Postgres private endpoint, or leave ENABLE_POSTGRES=false.")
-	return "", 1
-}
-
-func postgresUsesPrivateNetworking(opts *Options, outputs *config.Outputs) bool {
-	if !opts.Config.PrivateNetworkingRequired() {
-		return false
-	}
-	return opts.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false) &&
-		strings.TrimSpace(outputs.GetString(paramPrivateEndpointsSubnetID)) != "" &&
-		strings.TrimSpace(outputs.GetString(paramPostgresPrivateDnsZoneID)) != ""
-}
-
-func (o *Options) deployDatabases(ctx context.Context, depName string, outputs *config.Outputs, clientIP string) int {
+func (o *Options) deployDatabases(ctx context.Context, depName string, outputs *config.Outputs) int {
 	cfg := o.Config
 	fid := outputs.GetString(outputFoundationIdentityPrincipalID)
 	o.startOperation(phaseDatabases, "", opDeploy, "Deploy databases.bicep")
 	return o.withDeploymentProgress(phaseDatabases, opDeploy, func() int {
-		return o.runDatabasesDeployment(ctx, cfg.RGName, depName, o.databasesDeploymentArgs(depName, outputs, fid, clientIP)...)
+		return o.runDatabasesDeployment(ctx, cfg.RGName, depName, o.databasesDeploymentArgs(depName, outputs, fid)...)
 	})
 }
 
-func (o *Options) databasesDeploymentArgs(depName string, outputs *config.Outputs, fid, clientIP string) []string {
+func (o *Options) databasesDeploymentArgs(depName string, outputs *config.Outputs, fid string) []string {
 	cfg := o.Config
 	privateProfile := cfg.PrivateNetworkingRequired()
 	args := []string{
@@ -431,20 +357,14 @@ func (o *Options) databasesDeploymentArgs(depName string, outputs *config.Output
 		"cosmosMode=" + cfg.CosmosMode,
 		fmt.Sprintf("enableFreeTier=%t", cfg.CosmosFreeTier),
 		fmt.Sprintf("cosmosSharedThroughput=%d", cfg.CosmosSharedThroughput),
-		fmt.Sprintf("enablePostgres=%t", cfg.EnablePostgres),
-		"postgresKeyName=" + o.postgresKeyName(),
-		"postgresClientIp=" + clientIP,
-		"postgresAdministratorPassword=" + cfg.PostgresAdminPassword,
 		"developerPrincipalObjectId=" + cfg.DeveloperObjectID,
 		"deploymentPrincipalObjectId=" + o.deploymentPrincipalObjectID(),
 		"signedInPrincipalObjectId=" + o.signedInPrincipalObjectID(),
 		fmt.Sprintf("identityPrincipalIds=['%s']", fid),
 		"privateEndpointsSubnetId=" + o.networkOutput(outputs, paramPrivateEndpointsSubnetID),
 		"cosmosPrivateDnsZoneId=" + o.networkOutput(outputs, paramCosmosPrivateDnsZoneID),
-		"postgresPrivateDnsZoneId=" + o.networkOutput(outputs, paramPostgresPrivateDnsZoneID),
 		"keyVaultPrivateDnsZoneId=" + o.networkOutput(outputs, paramKeyVaultPrivateDnsZoneID),
 		fmt.Sprintf("disableCosmosPublicNetworkAccess=%t", o.disableCosmosPublicNetworkAccess()),
-		fmt.Sprintf("enablePostgresPrivateEndpoint=%t", privateProfile && o.envBool("ENABLE_POSTGRES_PRIVATE_ENDPOINT", false)),
 		fmt.Sprintf("enableKeyVaultPrivateEndpoint=%t", privateProfile && o.envBool("ENABLE_KEYVAULT_PRIVATE_ENDPOINT", false)),
 		fmt.Sprintf("enableDevSyntheticUsers=%t", cfg.DevSyntheticUsersEnabled()),
 	}
@@ -538,15 +458,10 @@ func (o *Options) publishFunctionsArtifacts(ctx context.Context) int {
 			return 0
 		}
 		o.Log.Error("Publisher is not configured.")
-		o.declareOperation(phaseFunctions, "", opPublishFunctions, "Publish Functions code")
-		o.failOperation(phaseFunctions, "", opPublishFunctions, "publisher is not configured")
+		o.declareOperation(phaseFunctions, "", opPublishBFF, "Publish BFF")
+		o.failOperation(phaseFunctions, "", opPublishBFF, "publisher is not configured")
 		o.failPhase(phaseFunctions, 1, "publisher is not configured")
 		return 1
-	}
-	if rc := o.publishFunctionsTarget(opPublishFunctions, "Publish Functions code", "publishing functions failed", func() int {
-		return o.Publisher.Functions(ctx, o.IgnoreCache)
-	}); rc != 0 {
-		return rc
 	}
 	if rc := o.publishFunctionsTarget(opPublishBFF, "Publish BFF", "publishing BFF failed", func() int {
 		return o.Publisher.BFF(ctx, o.IgnoreCache)
@@ -591,7 +506,6 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 	rc := opts.withDeploymentProgress(phaseFunctions, opDeploy, func() int {
 		return opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "functions.bicep",
 			"storageAccountName="+outputs.GetString("foundation.storageAccountName"),
-			"deploymentContainerName="+outputs.GetString("foundation.deploymentContainerName"),
 			"bffDeploymentContainerName="+outputs.GetString("foundation.bffDeploymentContainerName"),
 			"cosmosAccountEndpoint="+outputs.GetString(outputDatabasesCosmosAccountEndpoint),
 			paramCosmosDatabase+outputs.GetString(outputDatabasesCosmosDatabaseName),
@@ -599,12 +513,13 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 			"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
 			"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
 			"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
-			"keyVaultUri="+outputs.GetString(outputDatabasesKeyVaultUri),
-			fmt.Sprintf("enablePostgres=%t", cfg.EnablePostgres),
-			"postgresConnKey="+opts.postgresKeyName(),
-			"eventGridDomainEndpoint="+outputs.GetString(outputEventGridDomainEndpoint),
-			"coreFunctionsSubnetId="+opts.networkOutput(outputs, paramCoreFunctionsSubnetID),
 			"bffFunctionsSubnetId="+opts.networkOutput(outputs, paramBffFunctionsSubnetID),
+			"entraIssuer="+opts.Lookup("ENTRA_EXTERNAL_ID_ISSUER"),
+			"entraApiClientId="+opts.Lookup("ENTRA_API_CLIENT_ID"),
+			"entraTenantId="+opts.Lookup("ENTRA_TENANT_ID"),
+			"entraJwksUri="+opts.Lookup("ENTRA_JWKS_URI"),
+			"mcpResourceUrl="+opts.Lookup("MCP_RESOURCE_URL"),
+			"integrationAllowedScopes="+opts.Lookup("INTEGRATION_ALLOWED_SCOPES"),
 			fmt.Sprintf("enableDevSyntheticUsers=%t", cfg.DevSyntheticUsersEnabled()),
 		)...)
 	})
@@ -655,7 +570,7 @@ func (o *Options) runDatabasesDeployment(ctx context.Context, rgName, depName st
 		}
 		delay := time.Duration(attempt) * 10 * time.Second
 		o.Log.Warn(fmt.Sprintf(
-			"Databases deployment hit a transient PostgreSQL busy failure (attempt %d/%d); retrying in %s...",
+			"Databases deployment hit a transient Azure busy failure (attempt %d/%d); retrying in %s...",
 			attempt, maxAttempts, delay,
 		))
 		if o.Sleep != nil {
@@ -668,179 +583,4 @@ func isBusyDatabaseFailure(output string) bool {
 	lower := strings.ToLower(output)
 	return strings.Contains(lower, "serverisbusy") ||
 		strings.Contains(lower, "busy processing another operation")
-}
-
-func validateMessagingQueueRouting(queueCSV string) []string {
-	available := map[string]bool{}
-	for _, entry := range strings.Split(queueCSV, ",") {
-		if name := strings.TrimSpace(entry); name != "" {
-			available[name] = true
-		}
-	}
-	var missing []string
-	for _, required := range MessagingQueues {
-		if !available[required] {
-			missing = append(missing, required)
-		}
-	}
-	return missing
-}
-
-// validateMessagingQueueOutputs prevents Event Grid subscriptions from being
-// deployed when the foundation storage queues are missing or stale.
-func (o *Options) validateMessagingQueueOutputs(outputs *config.Outputs) int {
-	queueCSV := outputs.GetString(outputFoundationMessagingQueueNamesCsv)
-	missing := validateMessagingQueueRouting(queueCSV)
-	if len(missing) > 0 {
-		o.Log.Error("Storage queue routing is incomplete or missing: " + strings.Join(missing, ", "))
-		o.Log.Error("Provision/refresh the foundation storage queues before Event Grid subscriptions.")
-		return 1
-	}
-	return 0
-}
-
-// ProvisionEventGrid deploys the Event Grid domain, direct Storage Queue
-// subscriptions and messaging alerts independently of Function app startup.
-func ProvisionEventGrid(ctx context.Context, opts Options) int {
-	opts.setDefaults()
-	opts.Log.InitCommandLog("provision-eventgrid")
-	if err := opts.Config.ValidateProfile(); err != nil {
-		opts.Log.Error(err.Error())
-		opts.failPhase(phaseEventGrid, 1, invalidProfileConfigReason)
-		return 1
-	}
-	outputs := opts.loadOutputs()
-	fingerprint := opts.eventGridFingerprint(outputs)
-	opts.beginPhase(phaseEventGrid, "")
-	opts.declareOperation(phaseEventGrid, "", opPrepare, "Prepare Event Grid deployment")
-	if opts.Action == "create" && opts.shouldSkip(ctx, "env:eventgrid", fingerprint) &&
-		opts.refreshCachedOutputs(ctx, "eventgrid", opts.saveEventGridOutputs) {
-		opts.skipOperation(phaseEventGrid, "", opPrepare, cacheHitReason)
-		opts.skipPhase(phaseEventGrid, cacheHitReason)
-		return 0
-	}
-	opts.startOperation(phaseEventGrid, "", opPrepare, "Prepare Event Grid deployment")
-	rc := provisionEventGridWork(ctx, opts, outputs, fingerprint)
-	if rc != 0 {
-		opts.failPhase(phaseEventGrid, rc, "eventgrid deployment failed")
-		return rc
-	}
-	detail := ""
-	if opts.Action == actionWhatIf {
-		detail = whatIfCompleteDetail
-	}
-	opts.completePhase(phaseEventGrid, detail)
-	return 0
-}
-
-func provisionEventGridWork(ctx context.Context, opts Options, outputs *config.Outputs, fingerprint string) int {
-	cfg := opts.Config
-	opts.Log.Step("Provisioning eventgrid...")
-	depName := opts.deploymentName(ctx) + "-eventgrid"
-	if opts.Action == actionWhatIf {
-		missing := opts.missingWhatIfOutputs(outputs, []string{
-			outputFoundationIdentityPrincipalID,
-			outputFoundationStorageID,
-			outputFoundationStorageAccountName,
-			outputFoundationDLQContainer,
-			outputFoundationMessagingQueueNamesCsv,
-		})
-		if len(missing) > 0 {
-			opts.failOperation(phaseEventGrid, "", opPrepare, missingDepsReason)
-			return opts.reportMissingDependencies(missing)
-		}
-	}
-	opts.runAzAccountSet(ctx)
-	if rc := opts.validateMessagingQueueOutputs(outputs); rc != 0 {
-		if opts.Log.DryRun() {
-			opts.Log.Warn("Dry-run continuing with incomplete storage queue routing output.")
-			opts.warnOperation(phaseEventGrid, "", opPrepare, "dry-run: queue routing incomplete")
-		} else {
-			opts.failOperation(phaseEventGrid, "", opPrepare, "storage queue routing incomplete or missing")
-			return rc
-		}
-	} else {
-		opts.succeedOperation(phaseEventGrid, "", opPrepare, "storage queue routing verified")
-	}
-
-	args := opts.deploymentArgs(depName, "eventgrid.bicep",
-		"identityPrincipalId="+outputs.GetString(outputFoundationIdentityPrincipalID),
-		"storageAccountId="+outputs.GetString(outputFoundationStorageID),
-		"storageAccountName="+outputs.GetString(outputFoundationStorageAccountName),
-		"dlqContainerName="+outputs.GetString(outputFoundationDLQContainer),
-	)
-	opts.startOperation(phaseEventGrid, "", opDeploy, "Deploy eventgrid.bicep")
-	rc := opts.withDeploymentProgress(phaseEventGrid, opDeploy, func() int {
-		return opts.runEventGridDeployment(ctx, cfg.RGName, depName, args)
-	})
-	if rc != 0 {
-		return rc
-	}
-	if opts.Action == actionWhatIf {
-		if !opts.promptWhatIf() {
-			return 1
-		}
-		opts.Log.Detail("Event Grid what-if completed.")
-		return 0
-	}
-	opts.startOperation(phaseEventGrid, "", opSaveOutputs, "Save Event Grid outputs")
-	if opts.saveEventGridOutputs(ctx, depName, false) != 0 {
-		opts.failOperation(phaseEventGrid, "", opSaveOutputs, "saving Event Grid outputs failed")
-		return 1
-	}
-	opts.succeedOperation(phaseEventGrid, "", opSaveOutputs, "")
-	opts.Log.Detail("Event Grid provisioned.")
-	if opts.Action == "create" {
-		opts.recordSuccess("env:eventgrid", fingerprint)
-	}
-	return 0
-}
-
-func (o *Options) runEventGridDeployment(ctx context.Context, rgName, depName string, args []string) int {
-	const maxAttempts = 5
-	reporter, hasReporter := o.Sub.Progress.(*viewDeploymentReporter)
-	if hasReporter {
-		reporter.deferFailure = true
-		defer func() { reporter.deferFailure = false }()
-	}
-	for attempt := 1; ; attempt++ {
-		rc := o.Sub.Run(ctx, rgName, depName, args...)
-		if rc == 0 {
-			if hasReporter {
-				reporter.pendingFailure = nil
-			}
-			return 0
-		}
-		if attempt >= maxAttempts || !isRbacPropagationFailure(o.Sub.LastOutput) {
-			if hasReporter {
-				reporter.flushDeferredFailure()
-			}
-			return rc
-		}
-		delay := time.Duration(attempt) * 5 * time.Second
-		o.Log.Warn(fmt.Sprintf(
-			"Event Grid deployment hit a transient RBAC propagation failure (attempt %d/%d); retrying in %s...",
-			attempt, maxAttempts, delay,
-		))
-		if o.Sleep != nil {
-			o.Sleep(delay)
-		}
-	}
-}
-
-func isRbacPropagationFailure(output string) bool {
-	lower := strings.ToLower(output)
-	for _, marker := range []string{
-		"authorizationfailed",
-		"does not have authorization",
-		"is not authorized to perform",
-		"linkedauthorizationfailed",
-		"role assignment",
-		"principal does not exist",
-	} {
-		if strings.Contains(lower, marker) {
-			return true
-		}
-	}
-	return false
 }

@@ -10,10 +10,9 @@ The current project list is:
 
 - `web-perf` — opt-in deployed-performance Playwright harness in `apps/web-perf` (`perf`, offline `test`/`test:coverage`; see [`PERFORMANCE.md`](PERFORMANCE.md))
 - `web-shell` — Angular 22 Native Federation host in `apps/web-shell`
-- `web-dashboard`, `web-timeline`, `web-capture`, `web-chat`, `web-review`, `web-admin`, `web-admin-invite-claim` — Angular 22 remote micro-frontends in `apps/web-*`
+- `web-dashboard`, `web-timeline`, `web-capture`, `web-integrations`, `web-review`, `web-admin`, `web-admin-invite-claim` — Angular 22 remote micro-frontends in `apps/web-*`
 - `@memorywell/ts-lib-api-types`, `ts-lib-domain`, `ts-lib-api-client`, `web-lib-auth`, `web-lib-ui` — shared libraries in `libs/`
-- `backends-bff` (`platform:python`) — Python 3.11 Functions BFF, `function_app.py` and tests in `backends/bff`
-- `backends-workers` (`platform:python`) — Python 3.11 background Functions and tests in `backends/workers`
+- `backends-bff` (`platform:python`) — Python 3.11 single Functions API/BFF, `function_app.py` and tests in `backends/bff`
 - `backends-core` (`platform:python`) — shared Python Core package and tests in `backends/core`
 - `memwell-cli` — Go automation CLI in `tools/memwell-cli` with `build`, `test`, `test:coverage`, `lint`, `serve`, and `tidy` targets
 - `ci-cli` — Python CI automation CLI in `tools/ci-cli` with `test`, `test:coverage`, `lint`, `setup-tools`, `test-affected`, and `benchmark-parallel` targets (scope resolution, Sonar gate verification, release orchestration, agent-driven PR validation/diagnostics, versioned structured report collection/validation/aggregation, and the bounded Nx Cloud worker/fallback wrapper; `lint` enforces AST syntax, pinned Ruff/complexipy complexity policy in `tools/ci-cli/complexity.toml` per [`PYTHON_QUALITY.md`](PYTHON_QUALITY.md), and TypeScript evaluator checking; `setup-tools` installs the hash-pinned local tool venv; shims under `tools/shims/ci*`)
@@ -35,20 +34,19 @@ using `nx:run-commands` targets backed by the locked `uv` workspace at
 Use `pnpm nx show projects` to inspect the project list and
 `pnpm nx show project <name>` to inspect configured targets.
 
-Run `pnpm exec nx run-many -t lint build format:check test:coverage -p "backends-bff,backends-workers,backends-core"`
+Run `pnpm exec nx run-many -t lint build format:check test:coverage -p "backends-bff,backends-core"`
 (or `pnpm test:python`-style individual targets `lint`, `typecheck`, `build`,
 `package`, `format:check`, `format`, `test`, `test:coverage`). Available
 targets differ by project; do not assume every project has every target.
-`nx.json` keeps `affected.legacy: true`; `backends-bff` and `backends-workers`
-declare `implicitDependencies: ["backends-core"]` so a shared Core change
-selects the hosts and a host-only change stays isolated. Test files are owned
+`nx.json` keeps `affected.legacy: true`; `backends-bff` declares
+`implicitDependencies: ["backends-core"]` so a shared Core change selects the
+single API host and a host-only change stays isolated. Test files are owned
 by their backend project rather than separate test projects. Project releases
 exclude `infra` only.
 
 ## Other workspace areas
 
-- `backends/bff` — Python Azure Functions v2 backend-for-frontend (`function_app.py`, `memorywell_bff`)
-- `backends/workers` — Python Azure Functions v2 background workers (`function_app.py`, `memorywell_workers`)
+- `backends/bff` — single Python Azure Functions v2 HTTP API/BFF (`function_app.py`, `memorywell_bff`)
 - `backends/core` — shared Python package (`memorywell_core`) and tests
 - `scripts/` — Cosmos emulator launcher
 - `tools/` — Go/Python automation CLIs, workspace-local Nx plugins, and shims
@@ -66,7 +64,7 @@ out or changing dependencies. Ruff formatting/linting, Pyright strict typing,
 pytest and pytest-cov are pinned in `backends/pyproject.toml`; complexity
 policy lives in `tools/ci-cli/complexity.toml`.
 
-Each `backends/{core,bff,workers}` project declares these canonical Nx targets:
+Each `backends/{core,bff}` project declares these canonical Nx targets:
 
 - `lint` — `uv run --frozen --all-packages --group dev ruff check --no-cache`
   over the package and its tests, calibrated complexity check, and Pyright
@@ -77,14 +75,14 @@ Each `backends/{core,bff,workers}` project declares these canonical Nx targets:
   (mutating, uncached) over the package and its tests.
 - `test` — `pytest -q <package>/tests` from `backends/`.
 - `test:coverage` — workspace-root invocation writing disjoint Cobertura XML
-  to `coverage/backends/{core,bff,workers}/coverage.xml` with relative source
+  to `coverage/backends/{core,bff}/coverage.xml` with relative source
   paths (`COVERAGE_RCFILE=backends/pyproject.toml`); outputs match Nx metadata
   used by `ci verify-coverage`.
 - `typecheck` — Pyright strict check for the project.
 
 Target inputs include `default`, `pythonBackend` (`backends/pyproject.toml`,
 `backends/uv.lock`, `backends/ruff.toml`, `backends/pyrightconfig.json`,
-`backends/**/pyproject.toml`, uv-version) and, for BFF/Workers, `^production`.
+`backends/**/pyproject.toml`, uv-version) and, for BFF, `^production`.
 `format:check` excludes `dist`. `bff` also exposes the inferred Playwright
 `e2e` target (`platform:python`) using the uv-managed Python Functions host. Legacy MSBuild/NuGet/C# tooling is not
 required; historical ADR 0007 records the migration.
@@ -95,8 +93,8 @@ Typical commands:
 (cd backends && uv sync --frozen --all-packages --all-groups --no-build)
 pnpm exec nx run backends-core:format:check
 pnpm exec nx run backends-core:format
-pnpm exec nx run-many -t format:check -p "backends-bff,backends-workers,backends-core"
-pnpm exec nx run-many -t lint,build,format:check,test:coverage -p "backends-bff,backends-workers,backends-core"
+pnpm exec nx run-many -t format:check -p "backends-bff,backends-core"
+pnpm exec nx run-many -t lint,build,format:check,test:coverage -p "backends-bff,backends-core"
 ```
 
 CI's unified Nx validation (`lint,build,format:check`) runs these project

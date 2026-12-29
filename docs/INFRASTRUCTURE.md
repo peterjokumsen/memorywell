@@ -3,19 +3,24 @@
 Azure resource definitions live in the subscription-scoped Bicep files under
 `infra/`. Provisioning behavior is implemented by the Go CLI in
 `tools/memwell-cli`; check those files for current parameters and ordering.
+The target BYOAI topology is defined in
+[ADR 0008](adr/0008-byoai-cutover.md); retirement/cleanup rules for existing
+live resources are in [INFRASTRUCTURE_RETIREMENT.md](INFRASTRUCTURE_RETIREMENT.md).
 
 ## Bicep entry points
 
 - `infra/shared.bicep` — shared resource group and budget
-- `infra/foundation.bicep` — environment identity, VNet/subnets/private DNS,
-  storage, and monitoring foundation
-- `infra/databases.bicep` — Key Vault, Cosmos DB, and optional PostgreSQL
-- `infra/functions.bicep` — background Workers, web BFF and Static Web App (keyless Flex Consumption + SWA Standard)
-- `infra/eventgrid.bicep` — Event Grid Basic domain, direct Storage Queue subscriptions, DLQ/poison alerts
+- `infra/foundation.bicep` — environment identity, VNet/subnets/private DNS
+  (private profiles), storage and monitoring foundation
+- `infra/databases.bicep` — Key Vault and Cosmos DB
+- `infra/functions.bicep` — single Python BFF Function App (keyless Flex
+  Consumption) and Static Web App
 
 Reusable resource definitions are in `infra/modules/`. The deployment commands
 create the environment resource group before deploying templates that declare
-it as an existing group.
+it as an existing group. There is one Functions API deployable; background
+Workers, Event Grid, queue/DLQ, PostgreSQL/pgvector and optional Secret modules
+were removed from the target templates by #552.
 
 ## Deployment profiles
 
@@ -23,14 +28,13 @@ it as an existing group.
 `tools/memwell-cli/internal/config/profile.go`):
 
 - `dev` — low-cost networkless profile: no VNet, subnets, Cosmos private
-  endpoint, private DNS zone/link or Function VNet integration. The foundation
-  emits explicit empty network outputs and dev rejects private-network
-  overrides. Public endpoints still use managed identity, Cosmos
-  `disableLocalAuth: true`, least-privilege data-plane RBAC, TLS, no anonymous
-  blob access, explicit application CORS and authenticated BFF/owner
-  authorization. Dev grants the configured `DEVELOPER_OBJECT_ID` scoped Cosmos
-  DB Data Contributor access for operator tooling; staging/test/prod do not.
-  Synthetic/disposable tags apply.
+  endpoint, private DNS zone/link or BFF VNet integration. The foundation emits
+  explicit empty network outputs and dev rejects private-network overrides.
+  Public endpoints still use managed identity, Cosmos `disableLocalAuth: true`,
+  least-privilege data-plane RBAC, TLS, no anonymous blob access, explicit
+  application CORS and authenticated BFF/API authorization. Dev grants the
+  configured `DEVELOPER_OBJECT_ID` scoped Cosmos DB Data Contributor access for
+  operator tooling; staging/test/prod do not. Synthetic/disposable tags apply.
 - `staging` — production-parity private networking with synthetic
   `protected`/`synthetic` tags and on-demand lifecycle. Cosmos public access is
   disabled and missing/invalid private outputs fail closed, never falling back
@@ -44,39 +48,41 @@ it as an existing group.
 
 `ENABLE_DEV_SYNTHETIC_USERS` is the #393 deployment capability contract: default
 off, valid only on the dev disposable/synthetic profile, rejected by Go for
-other profiles and forced `false` in staging/test/prod.
+other profiles and forced `false` in staging/test/prod. Non-dev authentication
+uses Entra External ID bearer-token validation configured through
+`ENTRA_EXTERNAL_ID_ISSUER`, `ENTRA_API_CLIENT_ID`, `ENTRA_TENANT_ID`,
+`ENTRA_JWKS_URI`, `MCP_RESOURCE_URL` and `INTEGRATION_ALLOWED_SCOPES`; see
+[AUTH_IDENTITY.md](AUTH_IDENTITY.md).
 
-See [ADR 0007](adr/0007-deployment-profiles.md) for the decision, migration and
-rollback policy.
+See [ADR 0007](adr/0007-deployment-profiles.md) for the profile decision,
+migration and rollback policy.
 
 ## Private networking topology
 
 `infra/modules/network.bicep` is conditionally deployed by `foundation.bicep`
 only when the resolved profile enables networking (staging/test/prod). It
-creates one VNet per environment with parameterized address prefixes and three
+creates one VNet per environment with parameterized address prefixes and two
 active subnets:
 
 - `snet-private-endpoints` (`/24`) for private endpoints.
-- `snet-functions` and `snet-bff-functions` (`/24` each, delegated to
-  `Microsoft.App/environments`) for the Workers and BFF VNet integration.
-- The retired `snet-containerapps` subnet is no longer provisioned by the
-  template; an existing live subnet remains until owner-approved retirement.
+- `snet-bff-functions` (`/24`, delegated to `Microsoft.App/environments`) for
+  the single BFF Function VNet integration.
+
+Previously deployed environments may still contain retired subnets such as
+`snet-functions` or `snet-containerapps`; omission does not delete them. Retain
+until owner-approved cleanup.
 
 Private DNS zones are created only for enabled private endpoints inside private
 profiles; dev creates none:
 
 - Cosmos DB (`privatelink.documents.azure.com`) is always created with its
   private endpoint in staging/test/prod.
-- PostgreSQL (`privatelink.postgres.database.azure.com`) is created only when
-  both `ENABLE_POSTGRES=true` and `ENABLE_POSTGRES_PRIVATE_ENDPOINT=true`.
 - Key Vault (`privatelink.vaultcore.azure.net`) is created only when
   `ENABLE_KEYVAULT_PRIVATE_ENDPOINT=true`.
-- Service Bus (`privatelink.servicebus.windows.net`) and Blob
-  (`privatelink.blob.core.windows.net`) zones are not provisioned by default:
-  the current topology has no Service Bus or Storage private endpoints. Any
-  existing zones in live resource groups are left untouched by deployments
-  (ARM omission does not delete resources) and can be retired only with owner
-  approval after confirming no endpoint depends on them.
+- Historical PostgreSQL/Service Bus/Blob DNS zone IDs are no longer consumed by
+  the target topology. Any existing zones in live resource groups are left
+  untouched by deployments (ARM omission does not delete resources) and can be
+  retired only with owner approval after confirming no endpoint depends on them.
 
 - In staging/test/prod, Cosmos DB gets a private endpoint (`Sql` group) and its
   `publicNetworkAccess` is disabled. In dev no endpoint or DNS zone is created,
@@ -86,29 +92,26 @@ profiles; dev creates none:
 - Private-profile templates fail closed when required subnet/DNS outputs are
   missing or a public Cosmos fallback is configured; the CLI validates the same
   invariants before mutation.
-- PostgreSQL (when `ENABLE_POSTGRES=true`) and Key Vault private endpoints are
-  implemented with the same reusable `infra/modules/private-endpoint.bicep`
-  module and are opt-in in private profiles
-  (`ENABLE_POSTGRES_PRIVATE_ENDPOINT`, `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
-  default `false`). PostgreSQL DNS also requires `ENABLE_POSTGRES=true`; Key
-  Vault DNS follows `ENABLE_KEYVAULT_PRIVATE_ENDPOINT`. Dev rejects both flags.
-  No Service Bus private endpoint or DNS zone is provisioned by default.
-- In private profiles the Workers and BFF Function Apps use their delegated
-  subnets for outbound private endpoint resolution; dev passes empty subnet
-  IDs and creates no VNet integration.
+- Key Vault private endpoint is opt-in in private profiles
+  (`ENABLE_KEYVAULT_PRIVATE_ENDPOINT`, default `false`) using the shared
+  `infra/modules/private-endpoint.bicep` module; Key Vault DNS follows the flag.
+  Dev rejects it.
+- In private profiles the BFF Function uses `snet-bff-functions` for outbound
+  private endpoint resolution; dev passes an empty subnet ID and creates no VNet
+  integration.
 
 ### Private network cost notes
 
 Planning estimates vary by region; validate current Azure pricing before
 enabling optional endpoints:
 
-| Item                                  | Approximate monthly cost                | Notes                                                                                 |
-| ------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
-| VNet, subnets, DNS links              | $0                                      | Azure does not charge for the VNet/subnet resources                                   |
-| Private endpoint                      | ~$0.01/hour (~$7.30/month) per endpoint | Billed hourly plus data processed (~$0.01/GB)                                         |
-| Private DNS zone                      | ~$0.50/month per zone                   | Plus a small query charge; only zones for enabled endpoints are created               |
-| Cosmos DB private endpoint            | ~$7.30/month                            | Required in default private profiles (staging/test/prod); omitted in dev              |
-| Postgres/Key Vault optional endpoints | ~$7.30/month each                       | Enable only when the service must be isolated; keep RBAC/Entra auth and TLS otherwise |
+| Item                        | Approximate monthly cost                | Notes                                                                                 |
+| --------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------- |
+| VNet, subnets, DNS links    | $0                                      | Azure does not charge for the VNet/subnet resources                                   |
+| Private endpoint            | ~$0.01/hour (~$7.30/month) per endpoint | Billed hourly plus data processed (~$0.01/GB)                                         |
+| Private DNS zone            | ~$0.50/month per zone                   | Plus a small query charge; only zones for enabled endpoints are created               |
+| Cosmos DB private endpoint  | ~$7.30/month                            | Required in default private profiles (staging/test/prod); omitted in dev              |
+| Key Vault optional endpoint | ~$7.30/month                            | Enable only when the service must be isolated; keep RBAC/Entra auth and TLS otherwise |
 
 At continuous dev uptime the networkless default avoids the Cosmos endpoint +
 DNS pair, a planning baseline of **~$7.80/month** (~$0.01/hour per endpoint for
@@ -123,20 +126,19 @@ json` when authorized and available. No deployment is run by validation checks.
 ## Provisioning flow
 
 1. Copy `.env.example` to the ignored `.env` and fill in the required
-   subscription, environment, and location values. `tools/memwell-cli/internal/config` owns
+   subscription, environment and location values (plus Entra/MCP identifiers
+   when validating delegated auth). `tools/memwell-cli/internal/config` owns
    resource naming and loads this file.
 2. Run `./tools/shims/provision all` for the shared and environment resources.
    Foundation outputs include the VNet/subnet and private DNS zone IDs, the
-   StorageV2 account and the Storage Queue route names. PostgreSQL is optional
-   and disabled by default; set `ENABLE_POSTGRES=true` and
-   `POSTGRES_ADMIN_PASSWORD` before provisioning when the mirror is required.
-   The environment-only entry point is `./tools/shims/provision env` when
-   shared resources already exist.
+   StorageV2 account and the BFF deployment container. The environment-only
+   entry point is `./tools/shims/provision env` when shared resources already
+   exist.
 3. Use `--action what-if` to preview Bicep deployments without publishing code
    or container images. Dependent environment templates use
    `.provision-outputs.json`, so a full what-if cascade requires outputs from a
    previous successful foundation deployment. `--bicep-only` applies Bicep but
-   skips code/image publication.
+   skips code publication.
 4. `./tools/shims/memwell provision env` writes deployment outputs to the
    isolated `.memwell/<subscription>/<base>/<environment>/outputs.json` (or
    `PROVISION_OUTPUTS_FILE`) with subscription/base/environment/profile
@@ -156,58 +158,28 @@ effective profile inputs are unchanged, printing `[cache-hit]`. Use
 `IGNORE_PROVISION_CACHE=1` to force a full re-run. Caching is bypassed for
 `--action what-if` and `--bicep-only`.
 
-`./tools/shims/memwell provision env` provisions the foundation, databases,
-Event Grid and Functions/BFF/SWA layers in that order so publisher endpoints
-and queue subscriptions exist before publication, and publishes the Workers,
-BFF and web projects on a normal create run. `./tools/shims/memwell provision`
-first provisions shared resources (shared resource group and budget; no
-runtime registry) and then the environment. Deployment modes are `all` and
-`databases`. No Docker build, GHCR/ACR token or API container image is
-required.
+`./tools/shims/memwell provision env` provisions the foundation, databases and
+Functions/BFF/SWA layers in that order, then publishes the BFF and web projects
+on a normal create run. `./tools/shims/memwell provision` first provisions
+shared resources (shared resource group and budget; no runtime registry) and
+then the environment. Deployment modes are `all` and `databases`. No Docker
+build, GHCR/ACR token, worker Function App, Event Grid deployment, PostgreSQL
+deployment or API container image is required.
 
-The background Workers app and BFF run on the Python 3.11 Functions v2 runtime
-from `backends/workers` and `backends/bff`; shared logic lives in the
-`memorywell-core` Python wheel built from `backends/core`. Their Flex
-Consumption runtime is declared as `python` `3.11` in the corresponding Bicep
-modules. `./tools/shims/memwell publish functions` and
-`./tools/shims/memwell publish bff` produce clean Linux staging artifacts
-(pinned `requirements.txt`, shared Core wheel and package manifest) and publish
-with Core Tools remote build (`--build remote`), preserving the existing FC1
-profiles, identities, VNet and Easy Auth boundary.
+The single BFF runs on the Python 3.11 Functions v2 runtime from `backends/bff`;
+shared deterministic logic lives in the `memorywell-core` Python wheel built
+from `backends/core`. Its Flex Consumption runtime is declared as `python`
+`3.11` in `infra/modules/bff-function.bicep`. `./tools/shims/memwell publish
+bff` and `./tools/shims/memwell publish web` produce clean Linux staging
+artifacts (pinned `requirements.txt`, shared Core wheel and package manifest)
+and deploy with Core Tools remote build (`--build remote`) and Static Web App
+deployment, preserving keyless identities, VNet integration and direct bearer/
+CORS/Entra configuration. Retired `publish functions` and `--only eventgrid`
+paths fail validation rather than silently no-oping.
 
-### Direct messaging provisioning
-
-- `infra/modules/storage.bicep` creates the eight logical queues (`cadence`,
-  `transcription`, `memory-writer`, `memory-digest`, `guardian-review`,
-  `owner-review`, `alias-requested`, `alias-updated`), their `<queue>-poison`
-  partners and the existing `eventgrid-dlq` blob container in the environment
-  StorageV2 account. Foundation outputs `messagingQueueNamesCsv`.
-- `infra/modules/eventgrid.bicep` creates the Event Grid Basic domain with a
-  system-assigned managed identity, explicit domain topics, one StorageQueue
-  subscription per consumed route using
-  `deliveryWithResourceIdentity`/`deadLetterWithResourceIdentity`, least-
-  privilege queue-sender/blob roles on the environment storage account and
-  30-attempt/24h retry. There are no
-  webhook destinations, Function keys or handshake routes; `invite.claimed` is
-  provisioned with no consumer.
-- `infra/modules/functions.bicep` removes Service Bus settings and grants the
-  Function identity Storage Queue Data Message Processor on the consumed and
-  poison queues; the existing account-level queue role remains for keyless
-  `AzureWebJobsStorage` host state. `infra/modules/dlqalert.bicep` alerts on
-  poison queue depth and Event Grid delivery failures/dead letters.
-- Provisioning fails before creating Event Grid subscriptions if the
-  foundation's queue route output is missing/incomplete. Provision cache
-  fingerprints include all `infra/` templates/modules and route inputs so
-  transitive template changes cannot be skipped. Event Grid deployment retries
-  transient RBAC-propagation failures a bounded number of times and returns
-  permanent failures immediately.
-- No Function keys are read and no app-setting patch step is performed:
-  Event Grid is provisioned before Functions/API so `EVENT_GRID_DOMAIN_ENDPOINT`
-  is applied directly by the templates. No live Service Bus namespace is
-  deleted by provisioning or teardown automation; owner-approved drain,
-  reconciliation and legacy cleanup are tracked in #341. See
-  [`EVENTS.md`](EVENTS.md) and
-  [`adr/0005-direct-storage-queue-delivery.md`](adr/0005-direct-storage-queue-delivery.md).
+The Static Web App target uses the Free SKU (`infra/modules/swa.bicep`) with
+direct browser-to-API calls; see [HOSTING.md](HOSTING.md) for the Free feasibility
+decision and any recorded Standard fallback blocker.
 
 ## Validation and teardown
 
@@ -235,9 +207,7 @@ profiles, identities, VNet and Easy Auth boundary.
   contract.
 - CI runs the inferred `build`, `lint` and `format:check` targets inside the
   unified `ci nx-validate` affected/full graph (`--targets
-lint,build,format:check,test:coverage`); the legacy standalone Bicep steps
-  and `build/bicep` GitHub Actions cache were removed after parity was
-  verified. `format` remains an explicit local, non-cacheable target.
+lint,build,format:check,test:coverage`).
 - Run read-only resource validation with `./tools/shims/validate resources`
   (includes Application Insights configuration and recent telemetry ingestion),
   or telemetry-only probes with `./tools/shims/validate telemetry`. See
@@ -255,8 +225,8 @@ lint,build,format:check,test:coverage`); the legacy standalone Bicep steps
   and cost type. See [`HOSTING.md`](HOSTING.md) for baseline assumptions,
   unavailable/stale data handling and the before/after report template.
 - Use `./tools/shims/memwell backup verify` for read-only verification of
-  Cosmos continuous/periodic backup policy, PostgreSQL retention, Key Vault
-  soft-delete/purge protection and Blob versioning/soft-delete; see
+  Cosmos continuous/periodic backup policy, Key Vault soft-delete/purge
+  protection and Blob versioning/soft-delete; see
   [`BACKUP_RESTORE.md`](BACKUP_RESTORE.md) for RPO/RTO, restore drill and
   reconciliation evidence.
 - The scheduled GitHub teardown workflow and its OIDC setup are documented in
@@ -273,19 +243,22 @@ status.
   `rg-<base>-shared` are not deleted by template omission and remain until
   owner-approved retirement; see [`HOSTING.md`](HOSTING.md) and ADR 0006.
   The shared resource group, budget alerts and other safeguards remain.
-- PostgreSQL Flexible Server (B1ms) is optional via `ENABLE_POSTGRES=true`
-  (default `false`); when disabled, no server/DSN secret is managed and apps
-  omit `POSTGRES_CONNECTION_STRING` and use the in-memory mirror fallback.
-  Existing servers are left untouched unless explicitly torn down. New
-  defaults provision no Service Bus namespace (direct Event Grid → Storage
-  Queue delivery replaces the Standard base fee); existing live namespaces are
-  retained until owner-approved drain/reconciliation. Storage remains
-  StorageV2/LRS rather than adding a dedicated messaging service.
-- SWA stays on the Standard SKU because bringing your own Functions requires
-  Standard.
+- Workers, Event Grid, Storage queues/DLQ, Cosmos leases/consumer-ledger and
+  PostgreSQL/pgvector are retired from the target source and templates. Existing
+  live instances are left untouched unless explicitly torn down/cleaned up under
+  owner approval; no new defaults provision them.
+- Storage remains StorageV2/LRS and keeps private originals/derivatives,
+  temporary-upload lifecycle, soft delete/versioning and the BFF deployment/host
+  container (`bff-deployment`).
+- Static Web App defaults to the Free SKU target for static hosting of the
+  shell/remotes; it does not host the API. If an owner-approved validation finds
+  a blocking Free limit, retain Standard and record the exact reproducible
+  blocker, cost and next steps.
 - Expected idle cost when no environment is deployed: **$0** compute with no
-  always-on resources; a retained legacy ACR may still incur its historical
-  fixed fee until owner-approved retirement.
+  always-on resources; a retained legacy ACR or other retired live resources may
+  still incur historical fixed fees until owner-approved retirement. Actual
+  baseline/after spend must be captured with `memwell cost`; planning figures
+  are not measured savings.
 - Budget notifications are wired via `infra/modules/budget.bicep` with
   configurable `budgetAmount`, `budgetContactEmails`, `budgetContactRoles`,
   `budgetThresholds` (default 50/80/100%) and `budgetForecastThresholds`

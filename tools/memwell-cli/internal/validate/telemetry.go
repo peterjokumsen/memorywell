@@ -237,12 +237,6 @@ func telemetryProbes(opts Options, outputs *config.Outputs) []Probe {
 		AppInsightsProbe{opts: probeOpts},
 		AppTelemetryConfigProbe{
 			opts:    probeOpts,
-			kind:    "functions",
-			appName: outputs.GetString("functions.functionAppName"),
-			service: "memorywell-functions",
-		},
-		AppTelemetryConfigProbe{
-			opts:    probeOpts,
 			kind:    "bff",
 			appName: outputs.GetString("bff.functionAppName"),
 			service: "memorywell-bff",

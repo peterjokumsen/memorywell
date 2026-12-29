@@ -1,5 +1,4 @@
-// Package publish deploys MemoryWell artifacts: Python Workers, the Python
-// BFF, and the web micro-frontends.
+// Package publish deploys MemoryWell artifacts: the Python BFF and the web micro-frontends.
 package publish
 
 import (
@@ -69,8 +68,6 @@ func Run(ctx context.Context, opts Options, target string) int {
 	switch target {
 	case "", "all":
 		return PublishAll(ctx, opts)
-	case "functions":
-		return PublishFunctions(ctx, opts)
 	case "bff":
 		return PublishBFF(ctx, opts)
 	case "web":
@@ -87,8 +84,6 @@ func PublishAll(ctx context.Context, opts Options) int {
 	start := opts.Now()
 	opts.Log.InitCommandLog("publish-all")
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", opts.Config.SubscriptionID))
-	functionsOpts := opts
-	functionsOpts.nested = true
 	bffOpts := opts
 	bffOpts.nested = true
 	webOpts := opts
@@ -97,14 +92,13 @@ func PublishAll(ctx context.Context, opts Options) int {
 		name string
 		run  func() int
 	}{
-		{"functions", func() int { return PublishFunctions(ctx, functionsOpts) }},
 		{"bff", func() int { return PublishBFF(ctx, bffOpts) }},
 		{"web", func() int { return PublishWeb(ctx, webOpts) }},
 	}
 	rc := 0
 	failedStep := ""
 	completed := []string{}
-	opts.Log.ProgressSteps(3, "Publishing all", func(p *log.Progress) {
+	opts.Log.ProgressSteps(2, "Publishing all", func(p *log.Progress) {
 		for _, phase := range phases {
 			before := p.Fraction()
 			rc = phase.run()

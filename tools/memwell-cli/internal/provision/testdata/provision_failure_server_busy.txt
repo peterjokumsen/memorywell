@@ -5,8 +5,7 @@ MemoryWell provisioning - all
   Action:       create (requested)
   Cache:        enabled (unchanged phases reused)
   Log:          <log>
-  Plan: Provision shared infrastructure -> Provisioning foundation -> Provisioning databases -> Provisioning eventgrid
-    -> Provisioning functions
+  Plan: Provision shared infrastructure -> Provisioning foundation -> Provisioning databases -> Provisioning functions
 [running] Provision shared infrastructure
   [running] Check shared resource group state
   [succeeded] Check shared resource group state — existing state: Succeeded; requested action: create (0s)
@@ -34,22 +33,20 @@ MemoryWell provisioning - all
 [running] Provisioning databases
   [running] Validate database prerequisites
   [succeeded] Validate database prerequisites — configuration valid (0s)
-  [skipped] Resolve client IP — Postgres disabled (0s)
   [running] Deploy databases.bicep
     Preparing/validating template databases.bicep
     Submitting deployment request
     deployment attempt failed; checking retry eligibility
-    [warning] Databases deployment hit a transient PostgreSQL busy failure (attempt 1/3); retrying in 10s...
+    [warning] Databases deployment hit a transient Azure busy failure (attempt 1/3); retrying in 10s...
     Preparing/validating template databases.bicep
     Submitting deployment request
     deployment attempt failed; checking retry eligibility
-    [warning] Databases deployment hit a transient PostgreSQL busy failure (attempt 2/3); retrying in 20s...
+    [warning] Databases deployment hit a transient Azure busy failure (attempt 2/3); retrying in 20s...
     Preparing/validating template databases.bicep
     Submitting deployment request
     deployment attempt failed; checking retry eligibility
   [failed] Deploy databases.bicep — PostgreSQL server is busy (0s)
 [failed] Provisioning databases — PostgreSQL server is busy (0s)
-[not-run] Provisioning eventgrid
 [not-run] Provisioning functions
 Provisioning failed (0s)
 
@@ -70,7 +67,7 @@ Recommended action:
 Summary:
   + 2 completed
   x 1 failed
-  . 2 not run
+  . 1 not run
 
 Log: <log>
 Exit code: 1

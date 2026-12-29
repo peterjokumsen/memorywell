@@ -8,10 +8,8 @@ import (
 )
 
 const (
-	envEnablePostgresPrivateEndpoint = "ENABLE_POSTGRES_PRIVATE_ENDPOINT"
 	envEnableKeyVaultPrivateEndpoint = "ENABLE_KEYVAULT_PRIVATE_ENDPOINT"
 	envDisableCosmosPublicNetwork    = "DISABLE_COSMOS_PUBLIC_NETWORK_ACCESS"
-	envEnablePostgres                = "ENABLE_POSTGRES"
 )
 
 func parseOptionBool(raw string) (bool, error) {
@@ -48,11 +46,6 @@ func (o *Options) validateProfileOverrides() error {
 	if err := cfg.ValidateDevSyntheticUsers(); err != nil {
 		return err
 	}
-	enablePostgres := o.envBool(envEnablePostgres, false)
-	postgresPrivate, _, err := o.lookupBool(envEnablePostgresPrivateEndpoint)
-	if err != nil {
-		return fmt.Errorf("%s: %w", envEnablePostgresPrivateEndpoint, err)
-	}
 	keyVaultPrivate, _, err := o.lookupBool(envEnableKeyVaultPrivateEndpoint)
 	if err != nil {
 		return fmt.Errorf("%s: %w", envEnableKeyVaultPrivateEndpoint, err)
@@ -61,13 +54,10 @@ func (o *Options) validateProfileOverrides() error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", envDisableCosmosPublicNetwork, err)
 	}
-	if postgresPrivate && !enablePostgres {
-		return fmt.Errorf("%s=true requires ENABLE_POSTGRES=true so the PostgreSQL private DNS zone is provisioned", envEnablePostgresPrivateEndpoint)
-	}
 	profile := cfg.Profile()
 	if !profile.PrivateNetworkingRequired {
-		if postgresPrivate || keyVaultPrivate {
-			return fmt.Errorf("private endpoint overrides (%s/%s) are incompatible with the %s profile", envEnablePostgresPrivateEndpoint, envEnableKeyVaultPrivateEndpoint, profile.Name)
+		if keyVaultPrivate {
+			return fmt.Errorf("%s is incompatible with the %s profile", envEnableKeyVaultPrivateEndpoint, profile.Name)
 		}
 		if disableCosmosExplicit && disableCosmos {
 			return fmt.Errorf("%s=true is incompatible with the %s profile; Cosmos public network access stays enabled in dev", envDisableCosmosPublicNetwork, profile.Name)
@@ -105,8 +95,6 @@ func (o *Options) profileFingerprintInputs() []string {
 		fmt.Sprintf("privateNetworkingRequired=%t", profile.PrivateNetworkingRequired),
 		fmt.Sprintf("lifecycle=%s", profile.Lifecycle),
 		fmt.Sprintf("dataClass=%s", profile.DataClass),
-		fmt.Sprintf("%s=%t", envEnablePostgres, o.envBool(envEnablePostgres, false)),
-		fmt.Sprintf("%s=%t", envEnablePostgresPrivateEndpoint, o.envBool(envEnablePostgresPrivateEndpoint, false)),
 		fmt.Sprintf("%s=%t", envEnableKeyVaultPrivateEndpoint, o.envBool(envEnableKeyVaultPrivateEndpoint, false)),
 		fmt.Sprintf("%s=%t", envDisableCosmosPublicNetwork, o.disableCosmosPublicNetworkAccess()),
 		fmt.Sprintf("enableDevSyntheticUsers=%t", cfg.DevSyntheticUsersEnabled()),
@@ -117,9 +105,6 @@ func (o *Options) requiredDatabaseOutputPaths() []string {
 	fields := []string{outputFoundationIdentityPrincipalID}
 	if o.Config.PrivateNetworkingRequired() {
 		fields = append(fields, paramPrivateEndpointsSubnetID, paramCosmosPrivateDnsZoneID)
-	}
-	if o.envBool(envEnablePostgres, false) && o.envBool(envEnablePostgresPrivateEndpoint, false) {
-		fields = append(fields, paramPostgresPrivateDnsZoneID)
 	}
 	if o.envBool(envEnableKeyVaultPrivateEndpoint, false) {
 		fields = append(fields, paramKeyVaultPrivateDnsZoneID)
@@ -132,16 +117,13 @@ func (o *Options) requiredFunctionOutputPaths() []string {
 		outputFoundationIdentityID,
 		outputFoundationIdentityClientID,
 		"foundation.storageAccountName",
-		"foundation.deploymentContainerName",
 		"foundation.bffDeploymentContainerName",
 		outputFoundationAppInsightsConnectionString,
 		outputDatabasesCosmosAccountEndpoint,
 		outputDatabasesCosmosDatabaseName,
-		outputDatabasesKeyVaultUri,
-		outputEventGridDomainEndpoint,
 	}
 	if o.Config.PrivateNetworkingRequired() {
-		fields = append(fields, paramCoreFunctionsSubnetID, paramBffFunctionsSubnetID)
+		fields = append(fields, paramBffFunctionsSubnetID)
 	}
 	return fields
 }

@@ -8,26 +8,28 @@ approach zero, excluding durable data and necessary safeguards.
 
 ## Hosting configuration
 
-> **Target cutover (#545/#546):** [ADR 0008](adr/0008-byoai-cutover.md)
-> replaces the Workers/Event Grid/queue/PostgreSQL-vector topology with one HTTP
-> Functions API, browser OIDC + delegated bearer auth and an SWA Free target
-> using direct API calls (Standard fallback requires a recorded blocker). Live
-> cleanup/SKU changes require explicit owner approval; incremental Bicep
-> omission does not delete existing Azure resources.
+> **BYOAI cutover (#545/#546, implemented in source by #547–#552):**
+> [ADR 0008](adr/0008-byoai-cutover.md) replaces the Workers/Event Grid/queue/
+> PostgreSQL-vector topology with one HTTP Functions API, Entra External ID
+> browser OIDC + delegated bearer auth and an SWA Free target using direct API
+> calls (Standard fallback requires a recorded blocker). Live cleanup/SKU
+> changes require explicit owner approval; incremental Bicep omission does not
+> delete existing Azure resources.
 
-- `infra/functions.bicep` deploys the background Workers app, the Web BFF and the
-  environment-scoped Static Web App (`web-<base>-<environment>`, Standard,
-  SWA-linked backend). Existing dev/prod deployments named `web-<base>` remain
-  readable through a warning legacy lookup until owner-approved migration. Both
-  Function apps run on Flex Consumption with no always-ready instances.
-  Background consumers are Storage Queue triggers on the existing environment
-  StorageV2 account; no always-ready or warm-up instances are provisioned.
-  There is no product Container App or runtime container image.
-- The Web BFF owns HTTP endpoints and OpenAPI behind Easy Auth; Workers retain
-  timer, Cosmos change-feed and Storage Queue processing. See ADR 0006 and
-  `API_CONSOLIDATION.md`.
+- `infra/functions.bicep` deploys the single BFF Function App and the
+  environment-scoped Static Web App (`web-<base>-<environment>`, Free SKU target
+  in `infra/modules/swa.bicep`). Existing dev/prod deployments named
+  `web-<base>` remain readable through a warning legacy lookup until
+  owner-approved migration. The BFF runs on Flex Consumption with no
+  always-ready instances and no application queue/background workers.
+- The BFF owns all HTTP endpoints, including the versioned contributor API
+  (`/api/v1`) and thin MCP adapter (`/api/mcp`), OpenAPI, session and manual
+  product flows behind verified Entra External ID bearer tokens (dev-only
+  explicit synthetic header mode remains gated by
+  `ENABLE_DEV_SYNTHETIC_USERS`). See [AUTH_IDENTITY.md](AUTH_IDENTITY.md),
+  [API_V1.md](API_V1.md) and [MCP_INTEGRATIONS.md](MCP_INTEGRATIONS.md).
 - The Log Analytics workspace has a configurable daily ingestion cap (default
-  1 GB/day) and retention (30 days dev / 90 days non-dev where configured);
+  1 GB/day) and retention (30 days dev/staging / 90 days prod where configured);
   keep it aligned with measured telemetry.
 - Cosmos DB defaults to **serverless**; `COSMOS_MODE=provisioned` with optional
   `COSMOS_FREE_TIER=true` / `COSMOS_SHARED_THROUGHPUT` (>= 400 RU/s) is
@@ -35,30 +37,29 @@ approach zero, excluding durable data and necessary safeguards.
   [ADR 0001](adr/0001-cosmos-hosting-mode.md) for eligibility checks, expected
   vs observed cost assumptions, benchmark thresholds and migration/rollback
   requirements.
-- PostgreSQL remains the default vector mirror for now: #238 evaluation found
-  local scoped-vector tests but requires live Cosmos/PostgreSQL benchmark and
-  #88 restore evidence before any cutover; see
-  [ADR 0004](adr/0004-cosmos-only-persistence.md).
+- Cosmos is the canonical data store (including invites, private media metadata,
+  transcripts, flags, alias history, grants and audit/idempotency/rate-limit
+  records). PostgreSQL/pgvector mirroring is retired from source; existing live
+  servers/data require owner-approved export/verification/cleanup. See
+  [DB_SCHEMA_CURRENT.md](DB_SCHEMA_CURRENT.md) and
+  [INFRASTRUCTURE_RETIREMENT.md](INFRASTRUCTURE_RETIREMENT.md).
 - Storage keeps blob versioning/soft delete enabled and separates canonical
   originals (`photos`, `voice-notes`) from regenerable `media-derived` and
-  short-lived `temporary-uploads`. Lifecycle policies tier only derivatives and
-  expire only temporary uploads; see
-  [VOICE_PHOTO_PIPELINE.md](VOICE_PHOTO_PIPELINE.md) and #245.
-- Backend hosting keeps the BFF and background Workers on Flex Consumption with
-  no always-ready instances and SWA Standard for linked-backend auth/roles;
-  the standalone API Container App was retired in #366
-  ([ADR 0006](adr/0006-consolidate-bff-retire-api.md)) and SWA is owned by
-  `infra/functions.bicep`.
+  short-lived `temporary-uploads`, plus the `bff-deployment` package/host
+  container. Lifecycle policies tier only derivatives and expire only temporary
+  uploads; see [VOICE_PHOTO_PIPELINE.md](VOICE_PHOTO_PIPELINE.md) and #245.
+  No application queues/DLQ are provisioned by the target template.
+- Backend hosting is one Flex Consumption BFF with no always-ready instances;
+  the standalone API Container App was retired in #366 and the Workers host was
+  retired by #552. No product runtime container image is required.
 - The current Bicep deployment does not define Redis. The Phase 2 roadmap's
   Redis entry was not implemented in the current templates.
-- New defaults provision Event Grid Basic → Storage Queue → Flex Consumption
-  without a Service Bus namespace, webhook endpoints or Function keys. Existing
-  Standard Service Bus namespaces (if deployed in a subscription) keep their
-  base fee until owner-approved drain/reconciliation and decommission; other
-  workloads retaining Standard namespaces are unaffected. Historical ~$10/month
-  (~$120/year) base-fee planning estimates are not measured savings; record
-  observed 30-day evidence via `./tools/shims/cost --days 30 --format json`.
-  See [`adr/0005-direct-storage-queue-delivery.md`](adr/0005-direct-storage-queue-delivery.md).
+- New defaults do not provision Event Grid, Storage queues, Service Bus,
+  PostgreSQL or Azure OpenAI model deployments. Existing live resources from
+  earlier deployments keep their cost until owner-approved drain/verification
+  and decommission; ARM omission is not deletion. Historical Service Bus/AI
+  planning estimates are not measured savings; record observed 30-day evidence
+  via `./tools/shims/cost --days 30 --format json`.
 - Budget notifications are deployed by `infra/shared.bicep` through
   `infra/modules/budget.bicep`.
 
@@ -72,12 +73,46 @@ Dev publishes deploy from an isolated staging copy with `Disallow: /`,
 disposable dev is not indexed and dev-generated files can never mutate or carry
 over into non-dev/production build output.
 
+## Static Web Apps Free feasibility (#553)
+
+Official Azure documentation reviewed 2026-12-29 confirms that SWA Free
+supports static hosting, free TLS certificates, custom domains (2 per app), 3
+staging environments, 250 MB app limit and preconfigured SWA authentication
+providers. It does **not** support custom authentication registrations, custom
+role functions, private endpoints or linked Bring-Your-Own Functions (Standard
+required), and has no SLA.
+
+The target architecture does not use SWA authentication, SWA roles, SWA linked
+Functions or SWA private endpoints:
+
+- Angular performs Entra External ID Authorization Code + PKCE in the browser.
+- The browser calls the Functions API directly over HTTPS; the API base URL is
+  provided at runtime through `window.__MEMORYWELL_CONFIG__.apiBaseUrl` (or the
+  equivalent config/meta injection) rather than assuming a linked `/api` origin.
+- The BFF validates bearer tokens against exact issuer/audience/tenant/expiry
+  claims, enforces live membership/roles/privacy, and applies explicit CORS
+  allowlists. Spoofed identity headers never grant access outside the explicit
+  dev-disposable synthetic mode.
+- Private Cosmos/Blob networking remains owned by the Functions/database layer;
+  SWA hosts only shell/remote static assets and has no private endpoint
+  requirement.
+
+Therefore **source-level feasibility is confirmed for the default Free SKU**
+with caveats: no SWA SLA, two-custom-domain limit, no SWA-hosted private
+endpoint, and API ingress reachable by browsers while auth/CORS/origin controls
+remain enforced. Owner-approved dev/staging validation must verify deployment,
+routing/assets/PWA/federation reload behavior, CORS/redirect origins, TLS/custom
+domain constraints and staging environment count before any live SKU change. If
+a blocking Free limit is found, retain Standard and record the exact
+reproducible blocker, added fixed cost and next steps in the issue/PR evidence.
+No live SKU change is performed by source validation.
+
 ## Retired runtime container path (#366)
 
 - No product Dockerfile, container manifest, runtime image publish path,
   Container Apps environment/subnet or GHCR/ACR pull/publish token is required
   for normal product provisioning. `memwell provision`/`provision env` and
-  `memwell publish` cover Workers, BFF and web only.
+  `memwell publish` cover the BFF and web only.
 - The former immutable CI workspace image workflow was retired by #379 in
   favor of native pinned runners; see
   [`CI_NATIVE_RUNNERS.md`](CI_NATIVE_RUNNERS.md) and owner cleanup guidance in
@@ -93,10 +128,14 @@ over into non-dev/production build output.
 
 ## Cost and safety guardrails
 
-- Cost strategy favors Cosmos DB serverless, scale-to-zero compute, Functions
-  Flex Consumption without always-ready instances, direct Storage Queue
-  messaging without a Standard Service Bus default, and a Log Analytics daily
-  cap. Redis is not part of the current Bicep deployment.
+- Cost strategy favors Cosmos DB serverless, scale-to-zero compute, one
+  Functions Flex Consumption BFF without always-ready instances, SWA Free for
+  static hosting, no application queues/Event Grid/PostgreSQL, and a Log
+  Analytics daily cap. Redis is not part of the current Bicep deployment.
+- Entra External ID core up to 50,000 MAU is free per published pricing; no
+  premium add-ons, SMS, ID Governance or paid M2M are required. External AI
+  inference is out of MemoryWell's billing: contributors bring their own AI
+  provider through the delegated API/MCP.
 - Cosmos mode expected costs (planning assumptions only; verify current
   regional pricing) are recorded in
   [ADR 0001](adr/0001-cosmos-hosting-mode.md): serverless per-RU/storage vs
@@ -105,7 +144,9 @@ over into non-dev/production build output.
   as observed.
 - The earlier **~$50–90/month while running** figure is a planning estimate,
   not measured or guaranteed current spend. Use Azure cost data and the budget
-  alerts for current estimates.
+  alerts for current estimates. Projected savings from retiring Workers,
+  Event Grid, queues and PostgreSQL require before/after `memwell cost` evidence
+  before being reported as measured.
 - `./tools/shims/memwell teardown` is the teardown path between study sessions;
   teardown is allowlisted, classification-gated and fail-closed. Dev is
   disposable/synthetic; staging is protected/synthetic and requires an explicit
@@ -114,18 +155,13 @@ over into non-dev/production build output.
 - Keep secrets out of the repository. Use ignored local environment files and
   the configured Azure secret-management path for deployed resources.
 - Backups are a safeguard, not a cost-cutting target: Cosmos uses continuous
-  backup by default, PostgreSQL retains >= 7 days while present, and Blob
-  keeps versioning/soft delete. Verify with
+  backup by default, Key Vault soft delete/purge protection is retained, and
+  Blob keeps versioning/soft delete. Verify with
   `./tools/shims/memwell backup verify`; see
   [`BACKUP_RESTORE.md`](BACKUP_RESTORE.md).
-- AI model calls are measured by pseudonymous household/agent with versioned
-  cost estimates, configurable household/agent quotas and embedding/
-  transcription caches; see [`AI_USAGE.md`](AI_USAGE.md). Quota exhaustion
-  preserves memory capture and flags deferred safety review rather than
-  dropping data.
 - Configure explicit CORS origins with `CORS_ALLOWED_ORIGINS` (for example the
-  Static Web App URL). The BFF rejects or omits wildcard/any-origin CORS
-  policies.
+  Static Web App URL plus local development origins). The BFF rejects or omits
+  wildcard/any-origin CORS policies.
 - Runtime registries are no longer part of product provisioning. Existing
   shared ACR resources, if present, remain until owner-approved retirement;
   idle cost target is $0 compute with no environment deployed.
@@ -134,12 +170,10 @@ over into non-dev/production build output.
   keeping keyless scoped RBAC, TLS and authenticated BFF; `staging` and `prod`
   create the production-equivalent private topology and disable Cosmos public
   access (missing private outputs fail closed). Legacy `test` keeps private
-  networking and persistent/family classification. Optional private endpoints
-  (PostgreSQL with `ENABLE_POSTGRES=true` and
-  `ENABLE_POSTGRES_PRIVATE_ENDPOINT=true`; Key Vault with
-  `ENABLE_KEYVAULT_PRIVATE_ENDPOINT=true`) remain opt-in in private profiles and
-  rejected in dev. Unused Service Bus and Blob DNS zones are no longer
-  provisioned by default; existing live zones remain untouched. See
+  networking and persistent/family classification. Optional Key Vault private
+  endpoint (`ENABLE_KEYVAULT_PRIVATE_ENDPOINT=true`) remains opt-in in private
+  profiles and rejected in dev. Unused Service Bus/Blob/PostgreSQL DNS zones
+  are not provisioned; existing live zones remain untouched. See
   [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) for topology and planning cost notes
   (~$7.80/month avoided per default Cosmos endpoint + DNS pair at continuous
   dev uptime; actual billing and staging cost require owner capture). Live
@@ -188,20 +222,22 @@ with every report:
 | Baseline status | Pending owner capture with a Cost Management Reader identity                               |
 
 Target budgets are hypotheses to validate, not guarantees: idle target **$0**
-when no environment is deployed; small active
-household target **$10–20/month** excluding durable data and safeguards where
-possible. Keep durable data, backups, monitoring and security safeguards.
+when no environment is deployed; small active household target **$10–20/month**
+excluding durable data and safeguards where possible. Keep durable data, backups,
+monitoring and security safeguards.
 
 ## Resource inventory and retention classes
 
 Inventory deployed resources with `./tools/shims/validate resources` (read-only
 probes) and inspect the teardown dry-run inventory with
 `./tools/shims/teardown --dry-run --purge-vault` (requires classification tags).
-"Read-only cost workflow" script:
+See [`INFRASTRUCTURE_RETIREMENT.md`](INFRASTRUCTURE_RETIREMENT.md) for the full
+target/retired resource map and owner-approved cleanup sequence.
 
-1. Confirm no orphaned/always-on resources: Flex Consumption without
-   always-ready instances, no stale storage, and any legacy Container App/ACR
-   resources explicitly classified for owner-approved retirement.
+1. Confirm no orphaned/always-on resources: one Flex Consumption BFF without
+   always-ready instances, no stale storage, and any legacy Container
+   App/Workers/Event Grid/PostgreSQL/ACR resources explicitly classified for
+   owner-approved retirement.
 2. Classify each resource before cleanup: disposable dev fixtures
    (`Lifecycle=disposable`, `DataClass=synthetic`) vs persistent family data,
    shared dependencies and backups (`Lifecycle=persistent`).
@@ -226,7 +262,7 @@ Confirm at least one recipient receives test notifications in your tenant.
 
 ## Before/after report template
 
-Copy this table into the #237 follow-up comment or PR description after
+Copy this table into the #237/#239 follow-up comment or PR description after
 capturing matching windows:
 
 ```markdown

@@ -1,5 +1,12 @@
 # API consolidation and retirement inventory (#366)
 
+> **BYOAI supersession (#545/#552):** the later source cutover retired the
+> background Workers host, Event Grid/queues, Cosmos prompts/digests/leases/
+> consumerEvents, PostgreSQL/pgvector and internal prompt/chat endpoints. This
+> document remains the historical #366 consolidation/security inventory; see
+> [ADR 0008](adr/0008-byoai-cutover.md) and [ARCHITECTURE.md](ARCHITECTURE.md)
+> for current runtime guidance.
+
 > Historical decision record (completed under #366). Runtime was later migrated
 > from .NET to Python 3.11 by #487–#493 (ADR 0007); this file preserves the
 > API-consolidation mapping and is not current runtime/tooling guidance.

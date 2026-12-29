@@ -148,7 +148,7 @@ emulated devices (`desktop-chrome`, `ipad-gen-7`, `pixel-7`) with:
 | `web-dashboard`          | populated, onboarding, empty chronicles, empty memories, multi-chronicle, long content, privacy menu, error, activity error                         | populated, multi-chronicle, onboarding, empty chronicles, empty memories, long content, error, activity error |
 | `web-timeline`           | populated, empty, varied memories (audio/photo/milestone/tags), filtered active, no-match search, error                                             | populated, varied memories, error                                                                             |
 | `web-capture`            | ready, saved, validation, error                                                                                                                     | ready, saved, validation, error                                                                               |
-| `web-chat`               | ready, conversation, error                                                                                                                          | ready, conversation, error                                                                                    |
+| `web-integrations`       | ready, active, error                                                                                                                                | ready-dark, active-dark, error-dark                                                                           |
 | `web-review`             | pending, duplicate context, all clear, error                                                                                                        | pending, duplicate context, all clear, error                                                                  |
 | `web-admin`              | populated contributors, invitations, empty contributors, empty households, error                                                                    | populated, empty contributors, empty households                                                               |
 | `web-admin-invite-claim` | ready, claimed, pending confirmation, validation, error                                                                                             | ready, validation, error                                                                                      |
@@ -185,7 +185,7 @@ Existing behavior specs stay desktop-only and keep `trace: retain-on-failure`;
 they also capture an attached screenshot automatically when they fail
 (`screenshot: only-on-failure`). Dedicated `*.screenshots.spec.mts` specs run
 for all web apps (`web-shell`, `web-dashboard`, `web-timeline`, `web-capture`,
-`web-chat`, `web-review`, `web-admin`, `web-admin-invite-claim`) on all three
+`web-integrations`, `web-review`, `web-admin`, `web-admin-invite-claim`) on all three
 devices. They use existing mocked BFF/session data, disable animations, and
 write deterministic full-page screenshots to:
 
@@ -563,19 +563,20 @@ report/parser fixtures run through `web-perf:test`/`test:coverage`, while live
 benchmark runs never execute in required CI, nightly automation or Pages
 publication.
 
-## Agent behavior
+## Deterministic domain behavior
 
-- **Prompter:** Questions use relevant chronicle context, avoid repeating recent
-  prompts, and respect the selected cadence. A cadence of `none` suppresses
-  proactive prompts while allowing an appropriate follow-up to a contributor's
-  own submission.
-- **Curator:** Text and media submissions are associated with the correct
-  chronicle and contributor; extracted metadata and memory writes are
-  consistent and safe to retry.
-- **Guardian:** New memories are classified and scored for safety, quality, and
-  duplication. Flagged items are available for owner review. Alias requests
-  belonging to the contributor are validated and either applied or routed for
-  review.
+- **Memory capture/update:** text and media submissions are associated with the
+  correct chronicle/contributor and persisted deterministically with privacy,
+  tags, dates, aliases and media links; no model/network/queue call occurs and
+  retries use stable IDs/ETags.
+- **Human review:** owner-visible flags come from explicit human reports or
+  alias conflicts and can be resolved in review; there is no Guardian model
+  score or background flag consumer.
+- **Contributor integrations:** `/api/v1` and `/api/mcp` require delegated
+  scopes plus explicit chronicle-scoped grants, enforce membership/privacy,
+  idempotency/conflicts, rate limits and redacted audit, and require `confirm`
+  for MCP mutations. See [API_V1.md](API_V1.md) and
+  [MCP_INTEGRATIONS.md](MCP_INTEGRATIONS.md).
 
 ## Shell navigation and responsive layout
 
@@ -595,15 +596,17 @@ for `Owner`, `Full Contributor`, `Observer` and `Recipient` roles:
 
 ## End-to-end behavior
 
-- A scheduled check-in can be delivered, answered with a voice note, and
-  transcribed so the memory and transcript appear in the intended chronicle.
-- An accepted alias change is reflected in a later prompt; an invalid or
+- Manual memory capture with optional photo/voice (and optional explicit
+  transcript record) appears in the intended chronicle timeline without AI,
+  queue or Event Grid dependencies.
+- An accepted alias change updates contributor/alias history; an invalid or
   conflicting request is surfaced for owner review.
-- A flagged memory appears in the owner review queue and can be resolved.
-- Event-driven processing can be traced through the relevant Storage Queue
-  route; a failed message is visible through its poison queue/Event Grid
-  dead-letter path and monitoring signals. Duplicate/replayed notifications are
-  skipped without repeating durable business effects.
+- A human-reported/flagged memory appears in the owner review queue and can be
+  resolved.
+- Contributor API/MCP create/update/attach/transcript flows behave identically
+  to web authorization/privacy, honor idempotency/ETag conflicts, require
+  explicit grants/confirmation, and record redacted audit entries. No
+  asynchronous processing or queue replay exists.
 
 ## Verification ownership
 

@@ -1,39 +1,41 @@
-# Agents
+# Agents and deterministic behavior
 
-Consolidated from Phases 4a–4c.
+The previous internal AI agents (Prompter, Curator, Guardian/RAG) were removed
+by the BYOAI cutover ([ADR 0008](adr/0008-byoai-cutover.md), #547/#552). There
+are no model-backed agents, prompt cadence loops, embeddings, event/queue
+consumers or background workers in MemoryWell. Contributors may use their own
+external AI assistant through the delegated API/MCP contract described in
+[API_V1.md](API_V1.md), [MCP_INTEGRATIONS.md](MCP_INTEGRATIONS.md) and
+[`skills/memorywell-contributor/SKILL.md`](../skills/memorywell-contributor/SKILL.md).
 
-This is a behavior summary for the Prompter, Curator, and Guardian. Their API
-logic lives in `backends/core` and is exposed through the BFF and Workers; the status of Storage Queue/Event Grid delivery
-and end-to-end wiring is tracked in [`EVENTS.md`](EVENTS.md). Do not infer that a
-provisioned trigger or subscription implements the behavior described below.
+## Deterministic domain behavior
 
-## Execution mode
+- **Memory capture/update:** contributors submit memory text/media directly
+  through the web or authorized contributor API. Shared deterministic Core
+  services validate fields/bounds, preserve contributor/alias snapshots,
+  privacy/visibility, tags, date/topic/milestone fields and media links, and
+  perform conditional updates without model inference, network calls or event
+  publishing.
+- **Aliases:** alias requests/history use shared validation and deterministic
+  application. A request either applies atomically when permitted or becomes a
+  human owner-review flag; there is no model validation step.
+- **Human moderation:** contributors/owners can report or review memories/flags
+  through authenticated routes (`POST /api/review/report`, owner review routes).
+  No Guardian scoring/duplicate model or background flag consumer is involved.
+- **Contributor integrations:** `/api/v1` and `/api/mcp` operate over the same
+  Core domain services and membership/privacy authorization as the web UI, with
+  explicit chronicle-scoped grants, delegated token verification, idempotency,
+  ETag conflicts, rate limits and redacted append-only audit records. MCP
+  mutations require `confirm: true`.
+- **No AI availability dependency:** manual capture, timeline, dashboard, media,
+  invites, owner bootstrap, review and aliases work with no provider configured
+  or reachable; Azure OpenAI/Event Grid/queue/PostgreSQL dependencies are
+  retired from source.
 
-Work is tracked in GitHub Issues (`peterjokumsen/memorywell`). The agent posts
-its ordered step plan as a comment on the issue before coding, implements on a
-`feat/<n>-<slug>` or `fix/<n>-<slug>` branch, runs local gates, and uses
-`gh stack` (`init`/`add`, `sync`/`rebase`, `submit`/`link`) to manage stack
-layers before opening or updating one PR for human validation and merge. The
-agent never merges or runs `gh stack merge`. Intermediate stack PRs use
-`Refs #<n>`; closing references apply only when work reaches the default
-branch. See [`STACKED_PRS.md`](STACKED_PRS.md) for stack, CI, and Sonar rules.
+## Execution/issue workflow
 
-## Phase 4a — Prompter
-
-- Persona system prompts, retrieval-augmented question generation with alias injection.
-- Cadence filtering, single-shot follow-ups.
-- Multi-turn fields written but gated behind feature flag.
-
-## Phase 4b — Curator
-
-- Metadata extraction with structured alias-intent output.
-- Canonical memory write with alias snapshot + embedding wiring.
-- Conversation API for recording/retrieving submissions.
-- Guardian validation of alias requests lands in Phase 4c.
-
-## Phase 4c — Guardian
-
-- Safety/sensitivity + quality/duplicate scoring on every new memory.
-- Writes `flag {reason, score, status}` and emits `memory.flagged` for owner review queue.
-- Alias-request validation (uniqueness, appropriateness, own-alias-only) with auto-apply on pass and flag on fail.
-  "
+Repository implementation/issue workflow lives in the root
+[`AGENTS.md`](../AGENTS.md), [`AGENTS.md`](../AGENTS.md) and
+[`.agents/workflows/`](../.agents/workflows/README.md); this file previously
+summarized removed agent behavior and is kept as the architecture behavior
+reference.

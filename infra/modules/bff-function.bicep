@@ -11,10 +11,12 @@ param cosmosAccountEndpoint string
 param cosmosDatabase string
 param appInsightsConnectionString string = ''
 param corsAllowedOrigins string = ''
-param keyVaultUri string
-param postgresConnKey string
-param enablePostgres bool = false
-param eventGridDomainEndpoint string = ''
+param entraIssuer string = ''
+param entraApiClientId string = ''
+param entraTenantId string = ''
+param entraJwksUri string = ''
+param mcpResourceUrl string = ''
+param integrationAllowedScopes string = ''
 param functionsSubnetId string = ''
 param enableDevSyntheticUsers bool = false
 
@@ -44,19 +46,15 @@ var baseAppSettings = [
     value: inputs.global.environment == 'dev' ? 'Information' : 'Warning'
   }
   { name: 'Logging__LogLevel__MemoryWell', value: 'Information' }
-  { name: 'EVENT_GRID_DOMAIN_ENDPOINT', value: eventGridDomainEndpoint }
+  { name: 'ENTRA_EXTERNAL_ID_ISSUER', value: entraIssuer }
+  { name: 'ENTRA_API_CLIENT_ID', value: entraApiClientId }
+  { name: 'ENTRA_TENANT_ID', value: entraTenantId }
+  { name: 'ENTRA_JWKS_URI', value: entraJwksUri }
+  { name: 'MCP_RESOURCE_URL', value: mcpResourceUrl }
+  { name: 'INTEGRATION_ALLOWED_SCOPES', value: integrationAllowedScopes }
   { name: 'CORS_ALLOWED_ORIGINS', value: corsAllowedOrigins }
   { name: 'DEV_SYNTHETIC_USERS_ENABLED', value: devSyntheticEnabled ? 'true' : 'false' }
 ]
-
-var postgresAppSettings = enablePostgres
-  ? [
-      {
-        name: 'POSTGRES_CONNECTION_STRING'
-        value: '@Microsoft.KeyVault(SecretUri=${keyVaultUri}secrets/${postgresConnKey})'
-      }
-    ]
-  : []
 
 var appInsightsAppSettings = empty(appInsightsConnectionString)
   ? []
@@ -113,7 +111,7 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
     siteConfig: {
       minTlsVersion: '1.2'
       publicNetworkAccess: 'Enabled'
-      appSettings: concat(baseAppSettings, postgresAppSettings, appInsightsAppSettings)
+      appSettings: concat(baseAppSettings, appInsightsAppSettings)
     }
     functionAppConfig: {
       runtime: {
@@ -134,20 +132,6 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
           }
         }
       }
-    }
-  }
-}
-
-resource authSettings 'Microsoft.Web/sites/config@2023-12-01' = {
-  parent: app
-  name: 'authsettingsV2'
-  properties: {
-    globalValidation: {
-      requireAuthentication: true
-      unauthenticatedClientAction: 'Return401'
-    }
-    platform: {
-      enabled: true
     }
   }
 }

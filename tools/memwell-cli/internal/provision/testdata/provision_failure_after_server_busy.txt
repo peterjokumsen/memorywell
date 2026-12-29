@@ -17,7 +17,7 @@ Recommended action:
 Summary:
   ✓ 2 completed
   ✗ 1 failed
-  · 2 not run
+  · 1 not run
 
 Log: <log>
 Exit code: 1

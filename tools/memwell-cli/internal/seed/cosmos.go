@@ -6,6 +6,7 @@ import (
 )
 
 const (
+	partitionID          = "/id"
 	partitionHouseholdID = "/householdId"
 	partitionChronicleID = "/chronicleId"
 )
@@ -13,20 +14,23 @@ const (
 // PartitionKeys mirrors the business-container partition keys from
 // infra/modules/cosmos.bicep.
 var PartitionKeys = map[string]string{
-	"households":   "/id",
-	"instance":     "/id",
-	"chronicles":   partitionHouseholdID,
-	"contributors": partitionHouseholdID,
-	"invites":      partitionHouseholdID,
-	"prompts":      partitionChronicleID,
-	"memories":     partitionChronicleID,
-	"transcripts":  partitionChronicleID,
-	"flags":        partitionChronicleID,
-	"aliasHistory": partitionChronicleID,
+	"households":        partitionID,
+	"instance":          partitionID,
+	"chronicles":        partitionHouseholdID,
+	"contributors":      partitionHouseholdID,
+	"invites":           partitionHouseholdID,
+	"memories":          partitionChronicleID,
+	"transcripts":       partitionChronicleID,
+	"flags":             partitionChronicleID,
+	"aliasHistory":      partitionChronicleID,
+	"integrationGrants": "/userId",
+	"auditEvents":       partitionHouseholdID,
+	"idempotencyKeys":   "/userId",
+	"rateLimits":        partitionID,
 }
 
 // SeedCosmos writes the household, chronicles, contributors, memory, flags and
-// alias history, returning the memory document for the PostgreSQL mirror.
+// alias history, returning the memory document for verification.
 func SeedCosmos(ctx context.Context, store CosmosStore, now func() string) (map[string]any, error) {
 	timestamp := now()
 
@@ -89,7 +93,7 @@ func EnsureContainer(ctx context.Context, store CosmosStore, name string) error 
 	if !ok {
 		return fmt.Errorf("unknown container %q", name)
 	}
-	return store.CreateContainer(ctx, name, partitionKey, name == "memories")
+	return store.CreateContainer(ctx, name, partitionKey)
 }
 
 // CountItems returns the item count for a container.

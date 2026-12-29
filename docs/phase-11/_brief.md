@@ -1,5 +1,10 @@
 # Phase 11 — Migrate Python APIs to .NET with REPR
 
+> **Historical phase brief:** the later BYOAI cutover (#545/#547–#552) retired
+> `backends/workers`, messaging/event/queue processing, PostgreSQL/pgvector and
+> internal AI agents. See [ADR 0008](../adr/0008-byoai-cutover.md) for the
+> current architecture; this file preserves the #487–#493 migration record.
+
 > Historical phase record. The backend layout was consolidated in #366: the
 > standalone API was retired and projects now live under `backends/bff`,
 > `backends/workers` and `backends/core` (see ADR 0006 and

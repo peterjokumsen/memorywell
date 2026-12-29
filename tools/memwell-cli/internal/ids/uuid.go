@@ -12,7 +12,7 @@ var NamespaceURL = [16]byte{
 }
 
 // UUID5 derives a deterministic name-based UUID (version 5, SHA-1). The seed
-// relies on it so the PostgreSQL upsert conflicts across runs.
+// relies on it so seeded document IDs stay stable across runs.
 func UUID5(namespace [16]byte, name string) string {
 	hash := sha1.New()
 	hash.Write(namespace[:])

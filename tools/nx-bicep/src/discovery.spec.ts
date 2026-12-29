@@ -121,7 +121,7 @@ describe('discoverBicepProjectDescriptors', () => {
     ]);
     const owned = findOwnedBicepFiles(workspaceRoot, descriptors[0], ['infra']);
     expect(owned).toContain('foundation.bicep');
-    expect(owned).toContain('eventgrid.bicep');
+    expect(owned).toContain('databases.bicep');
     expect(owned).toContain('modules/workbook.bicep');
     expect(owned).toContain('shared.bicepparam');
     expect(owned).not.toContain('modules/workbook.json');
