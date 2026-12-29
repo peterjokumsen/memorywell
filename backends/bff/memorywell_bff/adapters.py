@@ -19,6 +19,21 @@ class BffMemoryStore:
         await self._store.upsert_async("memories", document)
         return MemoryDocument.from_dict(document)
 
+    async def update_fields_async(
+        self,
+        memory_id: str,
+        chronicle_id: str,
+        updates: Mapping[str, Any],
+    ) -> MemoryDocument | None:
+        def mutate(document: dict[str, Any]) -> dict[str, Any]:
+            document.update(updates)
+            return document
+
+        document = await self._store.mutate_entity_async(
+            "memories", memory_id, chronicle_id, mutate
+        )
+        return MemoryDocument.from_dict(document) if document is not None else None
+
     async def get_async(self, memory_id: str, chronicle_id: str | None) -> MemoryDocument | None:
         document = await self._store.find_async("memories", memory_id, chronicle_id)
         return MemoryDocument.from_dict(document) if document is not None else None
@@ -53,6 +68,22 @@ class BffDocumentStore:
 
     async def upsert_async(self, container_name: str, document: dict[str, Any]) -> None:
         await self._store.upsert_async(container_name, document)
+
+    async def mutate_document_async(
+        self,
+        container_name: str,
+        document_id: str,
+        partition_key: str | None,
+        mutator: Any,
+        max_attempts: int = 5,
+    ) -> dict[str, Any] | None:
+        return await self._store.mutate_entity_async(
+            container_name,
+            document_id,
+            partition_key,
+            mutator,
+            max_attempts,
+        )
 
     async def delete_async(
         self, container_name: str, document_id: str, partition_key: str | None = None

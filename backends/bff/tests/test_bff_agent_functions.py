@@ -248,6 +248,16 @@ async def multipart(parts):
 async def test_upload_endpoint_returns_metadata_and_publishes_deterministic_event() -> None:
     store = InMemoryBffCosmosStore()
     await seed_owner(store)
+    await store.upsert_async(
+        "memories",
+        {
+            "id": "m1",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "contributorId": "contrib-1",
+            "text": "A memory",
+        },
+    )
     publisher = RecordingEventPublisher()
     handlers = build_handlers(store, publisher=publisher)
     content_type, body = await multipart(

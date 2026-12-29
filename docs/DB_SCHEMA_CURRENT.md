@@ -38,10 +38,13 @@ includes the single-shot/multi-turn fields used by the current data shape.
 Memory writes from the API, BFF, and Functions all go through the shared
 `memorywell_core` processing pipeline. A canonical memory document keeps both
 legacy (`body`, `aliasAtWriteTime`) and web (`text`, `authorAlias`) fields in
-sync, adds extracted metadata (`topic`, `milestone`, `date`),
-`aliasChangeRequested`/`requestedAlias`, a 1536-dimensional `embedding`
-(float array matching the Cosmos vector policy), timestamps, and Guardian
-processing state (`changeFeedProcessed`, `guardianStatus`, `guardianFlagId`).
+sync, adds extracted metadata (`topic`, `milestone`, `date`), contributor
+`tags`, media links/metadata (`photoUrl`, `photoMedia`, `audioUrl`,
+`audioMedia`, `hasAudio`), `aliasChangeRequested`/`requestedAlias`, a
+1536-dimensional `embedding` (float array matching the Cosmos vector policy),
+timestamps, and Guardian processing state (`changeFeedProcessed`,
+`guardianStatus`, `guardianFlagId`). Worker processing round-trips these
+fields rather than replacing upload-linked media metadata.
 Guardian review flags (`flags`) and alias history entries are written with
 deterministic IDs so retries upsert rather than duplicate them. Digests are
 stored in the `digests` container keyed by chronicle and UTC day.

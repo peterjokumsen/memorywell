@@ -7,6 +7,7 @@ from PIL import Image
 from memorywell_bff.application import create_bff_application
 from memorywell_bff.http import BffHttpRequest
 from memorywell_bff.store import InMemoryBffCosmosStore
+from memorywell_core.errors import InvalidOperationError
 from memorywell_core.events import RecordingEventPublisher
 from memorywell_core.media import InMemoryMediaBlobStore
 from memorywell_core.persistence import Uuid5
@@ -363,3 +364,108 @@ async def test_media_retrieval_defaults_to_available_kind_and_fails_closed() -> 
         )
     )
     assert no_media.status_code == 404
+
+
+async def test_upload_rejects_missing_or_deleted_memory_without_success() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    blobs = InMemoryMediaBlobStore()
+    publisher = RecordingEventPublisher()
+    app = create_bff_application({}, store=store, event_publisher=publisher, media_store=blobs)
+    await store.delete_async("memories", "m1", "c1")
+    content_type, body = await multipart(
+        [
+            ("chronicle_id", "c1"),
+            ("memory_id", "m1"),
+            ("file", ("photo.png", "image/png", image_bytes())),
+        ]
+    )
+    missing_photo = await app.handlers.uploads_handler(
+        BffHttpRequest(
+            "POST",
+            "http://localhost/api/uploads",
+            {"Content-Type": content_type, **headers_for(principal())},
+            body,
+        )
+    )
+    assert missing_photo.status_code == 404
+    assert await store.find_async("memories", "m1", "c1") is None
+
+    await store.upsert_async(
+        "memories",
+        {
+            "id": "m1",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "isDeleted": True,
+            "deletedAt": "2026-12-21T09:00:00+00:00",
+            "text": "Deleted memory",
+        },
+    )
+    deleted_photo = await app.handlers.uploads_handler(
+        BffHttpRequest(
+            "POST",
+            "http://localhost/api/uploads",
+            {"Content-Type": content_type, **headers_for(principal())},
+            body,
+        )
+    )
+    assert deleted_photo.status_code == 404
+    assert publisher.events == []
+    deleted = await store.find_async("memories", "m1", "c1")
+    assert deleted is not None and deleted["isDeleted"] is True
+
+    audio = b"ID3" + b"\x00" * 16
+    voice_type, voice_body = await multipart(
+        [
+            ("chronicle_id", "c1"),
+            ("memory_id", "m-missing-voice"),
+            ("kind", "voice"),
+            ("file", ("voice.mp3", "audio/mpeg", audio)),
+        ]
+    )
+    missing_voice = await app.handlers.uploads_handler(
+        BffHttpRequest(
+            "POST",
+            "http://localhost/api/uploads",
+            {"Content-Type": voice_type, **headers_for(principal())},
+            voice_body,
+        )
+    )
+    assert missing_voice.status_code == 404
+    assert publisher.events == []
+
+
+async def test_upload_reports_conflict_when_media_link_mutation_fails() -> None:
+    class ConflictingStore(InMemoryBffCosmosStore):
+        async def mutate_entity_async(self, entity, document_id, partition_key, mutator, *args):
+            if entity == "memories":
+                raise InvalidOperationError("Concurrent update conflict.")
+            return await super().mutate_entity_async(
+                entity, document_id, partition_key, mutator, *args
+            )
+
+    store = ConflictingStore()
+    await seed(store)
+    blobs = InMemoryMediaBlobStore()
+    publisher = RecordingEventPublisher()
+    app = create_bff_application({}, store=store, event_publisher=publisher, media_store=blobs)
+    audio = b"ID3" + b"\x00" * 16
+    content_type, body = await multipart(
+        [
+            ("chronicle_id", "c1"),
+            ("memory_id", "m1"),
+            ("kind", "voice"),
+            ("file", ("voice.mp3", "audio/mpeg", audio)),
+        ]
+    )
+    response = await app.handlers.uploads_handler(
+        BffHttpRequest(
+            "POST",
+            "http://localhost/api/uploads",
+            {"Content-Type": content_type, **headers_for(principal())},
+            body,
+        )
+    )
+    assert response.status_code == 409
+    assert publisher.events == []

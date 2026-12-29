@@ -4,11 +4,13 @@ from types import SimpleNamespace
 import pytest
 from azure.cosmos.exceptions import (
     CosmosAccessConditionFailedError,
+    CosmosHttpResponseError,
     CosmosResourceExistsError,
     CosmosResourceNotFoundError,
 )
 
 from memorywell_core.agents import EmbeddingDimensions
+from memorywell_core.errors import InvalidOperationError
 from memorywell_core.events import DomainEvent, EventGridEventPublisher
 from memorywell_core.persistence import (
     CosmosConfiguration,
@@ -28,6 +30,9 @@ class FakeContainer:
         self.docs: dict[str, dict] = {}
         self.calls: list[tuple] = []
         self.fail_replace = False
+        self.replace_http_error = None
+        self.replace_conflicts = 0
+        self.before_replace_conflict = None
 
     def read_item(self, *, item, partition_key):
         self.calls.append(("read", item, partition_key))
@@ -71,8 +76,15 @@ class FakeContainer:
 
     def replace_item(self, *, item, body, etag, match_condition):
         self.calls.append(("replace", item, self._partition_key(body), etag, bool(match_condition)))
+        if self.replace_conflicts > 0:
+            self.replace_conflicts -= 1
+            if self.before_replace_conflict is not None:
+                self.before_replace_conflict(self, item)
+            raise CosmosAccessConditionFailedError(message="conflict")
         if self.fail_replace:
             raise CosmosAccessConditionFailedError(message="conflict")
+        if self.replace_http_error is not None:
+            raise self.replace_http_error
         stored = dict(body)
         stored["_etag"] = "etag-replaced"
         self.docs[item] = stored
@@ -197,6 +209,133 @@ async def test_cosmos_memory_store_reads_lists_searches_and_validates(monkeypatc
         await store.search_async("", "u1", None, [0.1], 5)
     with pytest.raises(ValueError):
         await store.search_async("c1", "u1", None, [0.1], 5)
+
+
+async def test_cosmos_memory_store_update_fields_retries_conflict_and_preserves_concurrent_fields(
+    monkeypatch,
+) -> None:
+    store, client = _configured_store(monkeypatch, CosmosMemoryStore)
+    await store.upsert_async(
+        MemoryDocument(
+            id="m1",
+            chronicle_id="c1",
+            contributor_id="u1",
+            household_id="h1",
+            text="hello",
+            body="hello",
+        )
+    )
+    container = client.containers["memories"]
+
+    def concurrent_update(fake_container, item):
+        current = fake_container.docs[item]
+        current["photoUrl"] = "/api/media/m1?kind=photo&variant=display"
+        current["tags"] = ["concurrent"]
+        current["isPrivate"] = True
+        current["_etag"] = "etag-concurrent"
+
+    container.before_replace_conflict = concurrent_update
+    container.replace_conflicts = 1
+    updated = await store.update_fields_async(
+        "m1",
+        "c1",
+        {"guardianStatus": "clean", "changeFeedProcessed": True},
+    )
+    assert updated is not None
+    assert updated.guardian_status == "clean"
+    assert updated.change_feed_processed is True
+    assert updated.photo_url == "/api/media/m1?kind=photo&variant=display"
+    assert updated.tags == ["concurrent"]
+    assert updated.is_private is True
+
+
+async def test_cosmos_document_store_mutate_document_async_retries_and_validates(
+    monkeypatch,
+) -> None:
+    store, client = _configured_store(monkeypatch, CosmosDocumentStore)
+    await store.upsert_async(
+        "contributors",
+        {"id": "d1", "householdId": "h1", "keep": "yes", "value": 1},
+    )
+    container = client.containers["contributors"]
+
+    def concurrent_update(fake_container, item):
+        fake_container.docs[item]["keep"] = "concurrent"
+        fake_container.docs[item]["_etag"] = "etag-concurrent"
+
+    container.before_replace_conflict = concurrent_update
+    container.replace_conflicts = 1
+
+    def increment(document):
+        document["value"] += 1
+        return document
+
+    updated = await store.mutate_document_async("contributors", "d1", "h1", increment)
+    assert updated is not None
+    assert updated["value"] == 2
+    assert updated["keep"] == "concurrent"
+    assert await store.mutate_document_async("contributors", "missing", "h1", increment) is None
+    assert await store.mutate_document_async("contributors", "d1", "h1", lambda _doc: None) is None
+
+    container.docs["no-etag"] = {"id": "no-etag", "householdId": "h1"}
+    with pytest.raises(InvalidOperationError):
+        await store.mutate_document_async("contributors", "no-etag", "h1", increment)
+
+    container.fail_replace = True
+    with pytest.raises(InvalidOperationError):
+        await store.mutate_document_async("contributors", "d1", "h1", increment)
+
+
+async def test_cosmos_memory_store_update_fields_validates_and_handles_missing(
+    monkeypatch,
+) -> None:
+    store, client = _configured_store(monkeypatch, CosmosMemoryStore)
+    with pytest.raises(ValueError):
+        await store.update_fields_async("m1", "  ", {"guardianStatus": "clean"})
+    assert await store.update_fields_async("missing", "c1", {"guardianStatus": "clean"}) is None
+    await store.upsert_async(
+        MemoryDocument(
+            id="m1",
+            chronicle_id="c1",
+            contributor_id="u1",
+            household_id="h1",
+            text="hello",
+            body="hello",
+        )
+    )
+    container = client.containers["memories"]
+    container.docs["no-etag"] = {"id": "no-etag", "chronicleId": "c1"}
+    with pytest.raises(InvalidOperationError):
+        await store.update_fields_async("no-etag", "c1", {"guardianStatus": "clean"})
+
+
+async def test_cosmos_memory_store_update_fields_http_errors_and_conflict_exhaustion(
+    monkeypatch,
+) -> None:
+    store, client = _configured_store(monkeypatch, CosmosMemoryStore)
+    await store.upsert_async(
+        MemoryDocument(
+            id="m1",
+            chronicle_id="c1",
+            contributor_id="u1",
+            household_id="h1",
+            text="hello",
+            body="hello",
+        )
+    )
+    container = client.containers["memories"]
+    container.fail_replace = True
+    with pytest.raises(InvalidOperationError):
+        await store.update_fields_async("m1", "c1", {"guardianStatus": "clean"})
+
+    container.fail_replace = False
+    container.replace_http_error = CosmosHttpResponseError(status_code=404, message="missing")
+    with pytest.raises(InvalidOperationError):
+        await store.update_fields_async("m1", "c1", {"guardianStatus": "clean"})
+
+    container.replace_http_error = CosmosHttpResponseError(status_code=500, message="boom")
+    with pytest.raises(CosmosHttpResponseError):
+        await store.update_fields_async("m1", "c1", {"guardianStatus": "clean"})
 
 
 def test_cosmos_configuration_variants_and_loopback_gateway(monkeypatch) -> None:

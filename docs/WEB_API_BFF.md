@@ -76,11 +76,14 @@ Additional consolidated BFF routes:
   magic bytes/image decoding, safe filename, memory id and canonical contributor
   membership (`422`/`403`), persisted privately to `voice-notes` or `photos`
   with deterministic content-hash names and photo derivatives in
-  `media-derived`, and linked to an existing memory document
-  (`photoUrl`/`photoMedia` or `hasAudio`/`audioUrl`/`audioMedia`). Voice uploads
-  publish deterministic `voice.received` (memory id + content hash) and return
-  `status=queued` with `event_id`; photo uploads return `status=stored` with
-  `kind`, `content_hash`, `container`, `blob_name` and derived variants.
+  `media-derived`, and linked to an existing live memory document
+  (`photoUrl`/`photoMedia` or `hasAudio`/`audioUrl`/`audioMedia`). Uploads whose
+  memory is missing/deleted return `404`, and link mutation conflicts return
+  `409`; success is never reported and voice events are not published unless
+  the memory link succeeds. Voice uploads publish deterministic `voice.received`
+  (memory id + content hash) and return `status=queued` with `event_id`; photo
+  uploads return `status=stored` with `kind`, `content_hash`, `container`,
+  `blob_name` and derived variants.
 - `GET /api/media/{memoryId}` — authorized streaming retrieval
   (`kind=photo|voice`, `variant=display|thumbnail|original`) after membership
   and memory visibility checks; returns private headers and raw bytes, failing

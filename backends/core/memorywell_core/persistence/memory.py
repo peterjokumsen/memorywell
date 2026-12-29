@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
+from azure.core import MatchConditions
 from azure.cosmos import PartitionKey
-from azure.cosmos.exceptions import CosmosResourceNotFoundError
+from azure.cosmos.exceptions import (
+    CosmosAccessConditionFailedError,
+    CosmosHttpResponseError,
+    CosmosResourceExistsError,
+    CosmosResourceNotFoundError,
+)
 
 from ..config import Settings
 from ..errors import InvalidOperationError
@@ -74,6 +81,22 @@ def _floats(value: Any) -> list[float] | None:
     return [float(item) for item in value]
 
 
+def _optional_mapping(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ValueError("Expected mapping or null")
+    return copy.deepcopy(dict(value))
+
+
+def _string_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("Expected list of strings")
+    return [copy.deepcopy(item) for item in value if isinstance(item, str)]
+
+
 @dataclass
 class MemoryDocument:
     id: str = ""
@@ -104,6 +127,12 @@ class MemoryDocument:
     change_feed_processed: bool = False
     guardian_status: str | None = None
     guardian_flag_id: str | None = None
+    tags: list[str] = field(default_factory=list)
+    photo_url: str | None = None
+    photo_media: dict[str, Any] | None = None
+    audio_url: str | None = None
+    audio_media: dict[str, Any] | None = None
+    has_audio: bool = False
 
     @property
     def content(self) -> str:
@@ -139,6 +168,12 @@ class MemoryDocument:
             "changeFeedProcessed": self.change_feed_processed,
             "guardianStatus": self.guardian_status,
             "guardianFlagId": self.guardian_flag_id,
+            "tags": copy.deepcopy(self.tags),
+            "photoUrl": self.photo_url,
+            "photoMedia": copy.deepcopy(self.photo_media),
+            "audioUrl": self.audio_url,
+            "audioMedia": copy.deepcopy(self.audio_media),
+            "hasAudio": self.has_audio,
         }
 
     @classmethod
@@ -174,6 +209,12 @@ class MemoryDocument:
             change_feed_processed=_boolean(document.get("changeFeedProcessed")),
             guardian_status=_optional_string(document.get("guardianStatus")),
             guardian_flag_id=_optional_string(document.get("guardianFlagId")),
+            tags=_string_list(document.get("tags")),
+            photo_url=_optional_string(document.get("photoUrl")),
+            photo_media=_optional_mapping(document.get("photoMedia")),
+            audio_url=_optional_string(document.get("audioUrl")),
+            audio_media=_optional_mapping(document.get("audioMedia")),
+            has_audio=_boolean(document.get("hasAudio")),
         )
 
 
@@ -208,7 +249,19 @@ def clone_memory(memory: MemoryDocument) -> MemoryDocument:
         change_feed_processed=memory.change_feed_processed,
         guardian_status=memory.guardian_status,
         guardian_flag_id=memory.guardian_flag_id,
+        tags=copy.deepcopy(memory.tags),
+        photo_url=memory.photo_url,
+        photo_media=copy.deepcopy(memory.photo_media),
+        audio_url=memory.audio_url,
+        audio_media=copy.deepcopy(memory.audio_media),
+        has_audio=memory.has_audio,
     )
+
+
+def apply_memory_updates(memory: MemoryDocument, updates: Mapping[str, Any]) -> MemoryDocument:
+    document = memory.to_dict()
+    document.update(copy.deepcopy(dict(updates)))
+    return MemoryDocument.from_dict(document)
 
 
 class IMemoryStore(Protocol):
@@ -219,6 +272,13 @@ class IMemoryStore(Protocol):
     ) -> MemoryDocument | None: ...
 
     async def list_async(self, chronicle_id: str) -> list[MemoryDocument]: ...
+
+    async def update_fields_async(
+        self,
+        memory_id: str,
+        chronicle_id: str,
+        updates: Mapping[str, Any],
+    ) -> MemoryDocument | None: ...
 
 
 class IMemoryMirror(Protocol):
@@ -239,6 +299,13 @@ class IVectorMemoryStore(Protocol):
 class IMemoryRepository(Protocol):
     async def save_async(self, memory: MemoryDocument) -> MemoryDocument: ...
 
+    async def update_fields_async(
+        self,
+        memory_id: str,
+        chronicle_id: str,
+        updates: Mapping[str, Any],
+    ) -> MemoryDocument | None: ...
+
     async def get_async(
         self, memory_id: str, chronicle_id: str | None = None
     ) -> MemoryDocument | None: ...
@@ -249,28 +316,47 @@ class IMemoryRepository(Protocol):
 class InMemoryMemoryStore:
     def __init__(self) -> None:
         self._items: dict[str, MemoryDocument] = {}
+        self._gate = asyncio.Lock()
 
     async def upsert_async(self, memory: MemoryDocument) -> MemoryDocument:
         await asyncio.sleep(0)
-        self._items[memory.id] = clone_memory(memory)
-        return clone_memory(memory)
+        async with self._gate:
+            self._items[memory.id] = clone_memory(memory)
+            return clone_memory(memory)
 
     async def get_async(self, memory_id: str, chronicle_id: str | None) -> MemoryDocument | None:
         await asyncio.sleep(0)
-        memory = self._items.get(memory_id)
-        if memory is None:
-            return None
-        if chronicle_id is not None and memory.chronicle_id != chronicle_id:
-            return None
-        return clone_memory(memory)
+        async with self._gate:
+            memory = self._items.get(memory_id)
+            if memory is None:
+                return None
+            if chronicle_id is not None and memory.chronicle_id != chronicle_id:
+                return None
+            return clone_memory(memory)
+
+    async def update_fields_async(
+        self,
+        memory_id: str,
+        chronicle_id: str,
+        updates: Mapping[str, Any],
+    ) -> MemoryDocument | None:
+        await asyncio.sleep(0)
+        async with self._gate:
+            memory = self._items.get(memory_id)
+            if memory is None or memory.chronicle_id != chronicle_id:
+                return None
+            updated = apply_memory_updates(memory, updates)
+            self._items[memory_id] = clone_memory(updated)
+            return clone_memory(updated)
 
     async def list_async(self, chronicle_id: str) -> list[MemoryDocument]:
         await asyncio.sleep(0)
-        return [
-            clone_memory(memory)
-            for memory in self._items.values()
-            if memory.chronicle_id == chronicle_id and not memory.is_deleted
-        ]
+        async with self._gate:
+            return [
+                clone_memory(memory)
+                for memory in self._items.values()
+                if memory.chronicle_id == chronicle_id and not memory.is_deleted
+            ]
 
 
 class InMemoryMemoryMirror:
@@ -303,6 +389,28 @@ class MemoryRepository:
         for attempt in range(1, self._attempts + 1):
             try:
                 saved = await self._store.upsert_async(memory)
+                await self._mirror.upsert_async(saved)
+                return saved
+            except Exception as error:
+                if attempt >= self._attempts:
+                    last_error = error
+                    break
+                last_error = error
+                await asyncio.sleep(self._retry_delay)
+        raise last_error or InvalidOperationError("Memory persistence failed.")
+
+    async def update_fields_async(
+        self,
+        memory_id: str,
+        chronicle_id: str,
+        updates: Mapping[str, Any],
+    ) -> MemoryDocument | None:
+        last_error: Exception | None = None
+        for attempt in range(1, self._attempts + 1):
+            try:
+                saved = await self._store.update_fields_async(memory_id, chronicle_id, updates)
+                if saved is None:
+                    return None
                 await self._mirror.upsert_async(saved)
                 return saved
             except Exception as error:
@@ -351,6 +459,69 @@ class CosmosMemoryStore:
         payload = memory.to_dict()
         saved = await asyncio.to_thread(container.upsert_item, body=payload)
         return MemoryDocument.from_dict(saved or payload)
+
+    @staticmethod
+    def _update_payload(
+        current: Mapping[str, Any], updates: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], str]:
+        etag = current.get("_etag")
+        if not isinstance(etag, str) or not etag.strip():
+            raise InvalidOperationError("Memory document is missing an ETag for CAS update.")
+        payload = copy.deepcopy(dict(current))
+        payload.pop("_etag", None)
+        payload.update(copy.deepcopy(dict(updates)))
+        return payload, etag
+
+    @staticmethod
+    async def _replace_if_etag(
+        container: Any,
+        memory_id: str,
+        payload: Mapping[str, Any],
+        etag: str,
+    ) -> dict[str, Any] | None:
+        try:
+            replaced = await asyncio.to_thread(
+                container.replace_item,
+                item=memory_id,
+                body=dict(payload),
+                etag=etag,
+                match_condition=MatchConditions.IfNotModified,
+            )
+        except (
+            CosmosAccessConditionFailedError,
+            CosmosResourceNotFoundError,
+            CosmosResourceExistsError,
+        ):
+            return None
+        except CosmosHttpResponseError as error:
+            if error.status_code in {404, 409, 412}:
+                return None
+            raise
+        return dict(replaced or payload)
+
+    async def update_fields_async(
+        self,
+        memory_id: str,
+        chronicle_id: str,
+        updates: Mapping[str, Any],
+    ) -> MemoryDocument | None:
+        if not chronicle_id or not chronicle_id.strip():
+            raise ValueError("Chronicle id is required for conditional memory updates.")
+        container = await self._get_container()
+        for attempt in range(1, 6):
+            try:
+                current = await asyncio.to_thread(
+                    container.read_item, item=memory_id, partition_key=chronicle_id
+                )
+            except CosmosResourceNotFoundError:
+                return None
+            payload, etag = self._update_payload(current, updates)
+            replaced = await self._replace_if_etag(container, memory_id, payload, etag)
+            if replaced is not None:
+                return MemoryDocument.from_dict(replaced)
+            if attempt < 5:
+                await asyncio.sleep(0.01 * attempt)
+        raise InvalidOperationError("Concurrent memory update conflict.")
 
     async def get_async(self, memory_id: str, chronicle_id: str | None) -> MemoryDocument | None:
         container = await self._get_container()
