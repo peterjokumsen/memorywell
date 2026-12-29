@@ -54,6 +54,18 @@ func TestRetiredInfrastructureIsAbsentFromTargetTemplates(t *testing.T) {
 			t.Errorf("cosmos.bicep still defines retired container/vector %s", forbidden)
 		}
 	}
+	swa := readInfraFile(t, "modules/swa.bicep")
+	if !strings.Contains(swa, "param sku string = 'Free'") || !strings.Contains(swa, "@allowed(['Free', 'Standard'])") {
+		t.Errorf("swa.bicep must default to Free with an explicit Standard fallback")
+	}
+	if strings.Contains(swa, "staticSites/config") || strings.Contains(swa, "backends") {
+		t.Errorf("swa.bicep should not configure linked backend/app settings")
+	}
+	for _, expected := range []string{"param swaSku string = 'Free'", "sku: swaSku", "output webAppSku string = swa.outputs.sku"} {
+		if !strings.Contains(functions, expected) {
+			t.Errorf("functions.bicep missing SWA Free wiring %q", expected)
+		}
+	}
 	bff := readInfraFile(t, "modules/bff-function.bicep")
 	for _, expected := range []string{"ENTRA_EXTERNAL_ID_ISSUER", "MCP_RESOURCE_URL", "INTEGRATION_ALLOWED_SCOPES", "DEV_SYNTHETIC_USERS_ENABLED"} {
 		if !strings.Contains(bff, expected) {

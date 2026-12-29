@@ -15,6 +15,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import {
   defaultBffClient,
+  resolveApiBaseUrl,
   toUserFacingMessage,
   type IntegrationGrant,
 } from '@memorywell/ts-lib-api-client';
@@ -227,9 +228,7 @@ export class IntegrationManagementComponent implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly session = inject(SessionContextService);
 
-  readonly apiBaseUrl =
-    (globalThis as { __MEMORYWELL_CONFIG__?: { apiBaseUrl?: string } }).__MEMORYWELL_CONFIG__
-      ?.apiBaseUrl ?? '';
+  readonly apiBaseUrl = resolveApiBaseUrl();
   readonly grants = signal<IntegrationGrant[]>([]);
   readonly chronicles = signal<ChildChronicle[]>([]);
   readonly availableScopes = signal<string[]>([]);

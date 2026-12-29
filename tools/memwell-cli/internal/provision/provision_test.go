@@ -291,6 +291,9 @@ func TestProvisionFunctionsPassesEntraSettingsAndSingleSubnet(t *testing.T) {
 	if strings.Contains(strings.Join(args, " "), "coreFunctionsSubnetId") || strings.Contains(strings.Join(args, " "), "eventGridDomainEndpoint") {
 		t.Fatalf("obsolete parameters passed: %v", args)
 	}
+	if paramFromArgs(args, "swaSku") != "Free" {
+		t.Fatalf("swaSku = %q, want Free", paramFromArgs(args, "swaSku"))
+	}
 	if paramFromArgs(args, "entraIssuer") != env["ENTRA_EXTERNAL_ID_ISSUER"] ||
 		paramFromArgs(args, "entraApiClientId") != env["ENTRA_API_CLIENT_ID"] ||
 		paramFromArgs(args, "mcpResourceUrl") != env["MCP_RESOURCE_URL"] {
@@ -373,5 +376,39 @@ func TestValidateEnvArgsRejectsRetiredPhases(t *testing.T) {
 		if code := validateEnvArgs(opts); code != 1 {
 			t.Fatalf("--only %s code = %d, want 1", only, code)
 		}
+	}
+}
+
+func TestProvisionFunctionsAllowsExplicitStandardSwaFallbackAndRejectsInvalidSku(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.Config.Environment = "staging"
+	opts.Config.RGName = "rg-mw-staging"
+	opts.Config.VaultName = "kv-mw-staging"
+	opts.BicepOnly = true
+	env := map[string]string{"SWA_SKU": "Standard"}
+	opts.Lookup = func(name string) string { return env[name] }
+	saveTestOutputs(t, opts,
+		map[string]any{
+			"identityId": "id", "identityClientId": "client", "storageAccountName": "st",
+			"bffDeploymentContainerName": "bff-deploy", "appInsightsConnectionString": "conn",
+			"bffFunctionsSubnetId": "/subnet/bff",
+		},
+		map[string]any{"cosmosAccountEndpoint": "https://cosmos/", "cosmosDatabaseName": "mw"},
+	)
+	if code := ProvisionFunctions(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if len(rec.deployments) != 1 || paramFromArgs(rec.deployments[0].Args, "swaSku") != "Standard" {
+		t.Fatalf("Standard fallback not passed: %+v", rec.deployments)
+	}
+
+	opts2, buf2, rec2 := newProvisionOptions(t)
+	env["SWA_SKU"] = "Premium"
+	opts2.Lookup = func(name string) string { return env[name] }
+	if code := ProvisionFunctions(context.Background(), opts2); code != 1 {
+		t.Fatalf("invalid sku code = %d, want 1", code)
+	}
+	if len(rec2.deployments) != 0 || !strings.Contains(buf2.String(), "invalid SWA_SKU") {
+		t.Fatalf("invalid sku should fail before deployment: %s", buf2.String())
 	}
 }

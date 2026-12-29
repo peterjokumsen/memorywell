@@ -582,6 +582,11 @@ func TestAdapters(t *testing.T) {
 		return az.Result{}
 	}}
 	t.Setenv("PUBLISH_APPS", "web-shell")
+	t.Setenv("MEMORYWELL_API_BASE_URL", "https://api.example")
+	t.Setenv("MEMORYWELL_WEB_ORIGIN", "https://web.example")
+	t.Setenv("ENTRA_EXTERNAL_ID_ISSUER", "https://tenant.ciamlogin.com/tenant/v2.0")
+	t.Setenv("ENTRA_API_CLIENT_ID", "api-client")
+	t.Setenv("ENTRA_SPA_CLIENT_ID", "spa-client")
 	shellDist := filepath.Join(rc.Config.Root, "dist", "apps", "web-shell", "browser")
 	if err := os.MkdirAll(shellDist, 0o755); err != nil {
 		t.Fatal(err)

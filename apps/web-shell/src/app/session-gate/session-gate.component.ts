@@ -14,9 +14,6 @@ import {
   type JourneyStep,
 } from '@memorywell/web-lib-ui';
 
-const SIGN_OUT_HREF = '/.auth/logout?post_logout_redirect_uri=/';
-const SIGN_IN_HREF = '/.auth/login/aad?post_login_redirect_uri=/dashboard';
-
 @Component({
   selector: 'mw-session-gate',
   standalone: true,
@@ -82,7 +79,7 @@ const SIGN_IN_HREF = '/.auth/login/aad?post_login_redirect_uri=/dashboard';
               </form>
             </mat-card-content>
             <mat-card-actions>
-              <a mat-button [href]="signOutHref">Sign out</a>
+              <a mat-button [href]="signOutHref" (click)="signOut($event)">Sign out</a>
             </mat-card-actions>
           </mat-card>
         }
@@ -109,7 +106,7 @@ const SIGN_IN_HREF = '/.auth/login/aad?post_login_redirect_uri=/dashboard';
             </mat-card-content>
             <mat-card-actions>
               <a mat-flat-button color="primary" routerLink="/invite">Claim an invitation</a>
-              <a mat-button [href]="signOutHref">Sign out</a>
+              <a mat-button [href]="signOutHref" (click)="signOut($event)">Sign out</a>
             </mat-card-actions>
           </mat-card>
         }
@@ -136,8 +133,8 @@ const SIGN_IN_HREF = '/.auth/login/aad?post_login_redirect_uri=/dashboard';
               >
                 {{ retrying() ? 'Retrying…' : 'Retry session' }}
               </button>
-              <a mat-stroked-button [href]="signInHref">Sign in again</a>
-              <a mat-button [href]="signOutHref">Sign out</a>
+              <a mat-stroked-button [href]="signInHref" (click)="signIn($event)">Sign in again</a>
+              <a mat-button [href]="signOutHref" (click)="signOut($event)">Sign out</a>
             </mat-card-actions>
           </mat-card>
         }
@@ -203,8 +200,18 @@ const SIGN_IN_HREF = '/.auth/login/aad?post_login_redirect_uri=/dashboard';
 export class SessionGateComponent {
   readonly auth = inject(AuthService);
   private readonly router = inject(Router);
-  readonly signOutHref = SIGN_OUT_HREF;
-  readonly signInHref = SIGN_IN_HREF;
+  readonly signOutHref = this.auth.signOutHref;
+  readonly signInHref = this.auth.signInHref;
+
+  async signOut(event: Event): Promise<void> {
+    event.preventDefault();
+    await this.auth.logout();
+  }
+
+  async signIn(event: Event): Promise<void> {
+    event.preventDefault();
+    await this.auth.login('/dashboard');
+  }
 
   readonly setupSteps: readonly JourneyStep[] = [
     {

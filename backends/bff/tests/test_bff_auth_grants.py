@@ -424,3 +424,49 @@ async def test_integration_service_unconfigured_and_scope_edges() -> None:
         json.dumps({"chronicleId": "c1", "scopes": ["memory.read"], "userId": "other"}),
     )
     assert forbidden.status_code == 403
+
+
+async def test_direct_api_cors_allows_only_configured_origin_and_rejects_spoofed_identity() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    settings = {**PROD, "CORS_ALLOWED_ORIGINS": "https://web.example"}
+    app = create_bff_application(settings, store=store)
+
+    preflight = await app.handlers.session_handler(
+        BffHttpRequest(
+            "OPTIONS",
+            "https://api.test/api/session",
+            {
+                "Origin": "https://web.example",
+                "Access-Control-Request-Headers": "Authorization, Content-Type",
+            },
+        )
+    )
+    assert preflight.status_code == 204
+    assert preflight.headers["Access-Control-Allow-Origin"] == "https://web.example"
+    assert preflight.headers["Access-Control-Allow-Headers"] == "Authorization, Content-Type"
+
+    denied = await app.handlers.session_handler(
+        BffHttpRequest(
+            "OPTIONS",
+            "https://api.test/api/session",
+            {"Origin": "https://evil.example", "Access-Control-Request-Headers": "Authorization"},
+        )
+    )
+    assert denied.status_code == 204
+    assert "Access-Control-Allow-Origin" not in denied.headers
+
+    spoofed = await app.handlers.session_handler(
+        BffHttpRequest(
+            "GET",
+            "https://api.test/api/session",
+            {"Origin": "https://web.example", **synthetic_header()},
+        )
+    )
+    assert spoofed.status_code == 401
+    assert "Set-Cookie" not in spoofed.headers
+    assert "memberships" not in spoofed.text
+    assert (
+        "Access-Control-Allow-Origin" not in spoofed.headers
+        or spoofed.headers["Access-Control-Allow-Origin"] == "https://web.example"
+    )

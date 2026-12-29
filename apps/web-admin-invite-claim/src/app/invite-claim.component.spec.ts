@@ -44,9 +44,10 @@ describe('InviteClaimComponent', () => {
 
     expect(element.textContent).toContain('Sign in to claim your invitation');
     expect(element.querySelector('form')).toBeNull();
-    expect(
-      element.querySelector('a[href^="/.auth/login/aad?post_login_redirect_uri="]'),
-    ).not.toBeNull();
+    const signIn = element.querySelector('a[href="/"]') as HTMLAnchorElement | null;
+    expect(signIn?.textContent).toContain('Sign in with Microsoft');
+    expect(element.querySelector('a[href*="/.auth"]')).toBeNull();
+    expect(signIn?.getAttribute('href')).not.toContain('/.auth');
   });
 
   it('shows a retryable session error state', async () => {
@@ -372,7 +373,8 @@ describe('InviteClaimComponent', () => {
       '.invite-recovery a',
     ) as HTMLAnchorElement | null;
     expect(link?.textContent).toContain('Sign in again');
-    expect(link?.getAttribute('href')).toContain('/.auth/login/aad');
+    expect(link?.getAttribute('href')).toBe('/');
+    expect(link?.getAttribute('href')).not.toContain('/.auth');
   });
 
   it('shows a sign-in action when a pending claim session is signed out', async () => {
@@ -394,7 +396,8 @@ describe('InviteClaimComponent', () => {
     fixture.detectChanges();
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Confirm household access');
-    expect(fixture.nativeElement.querySelector('a[href^="/.auth/login/aad"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href="/"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href*="/.auth"]')).toBeNull();
   });
 
   it('reports a claimed invite without a household id without replaying the invite', async () => {

@@ -189,7 +189,9 @@ updatedAt? }` and is written by `memwell owner bootstrap/repair` (see
   live chronicle-scoped grants; see [API_V1.md](API_V1.md). Grants never grant
   Owner/admin/delete capabilities and revocation/expiry denies immediately.
 - CORS uses an explicit allowlist from `CORS_ALLOWED_ORIGINS` (comma-separated
-  origins, usually the Static Web App URL plus local development origins).
+  origins, usually the Static Web App URL plus local development origins); the
+  browser calls the BFF directly at its configured API origin, not through a
+  Static Web App linked `/api` proxy.
   Wildcards are rejected. The API fails preflight/requests from origins outside
   the allowlist; the BFF mirrors the same configured allowlist when writing
   CORS response headers. CORS is never authorization.

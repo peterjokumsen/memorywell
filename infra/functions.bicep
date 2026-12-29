@@ -14,6 +14,9 @@ param cosmosDatabase string
 param identityId string
 param identityClientId string
 param appInsightsConnectionString string
+@description('Static Web App SKU; Free is the default target and Standard requires an owner-approved blocker.')
+@allowed(['Free', 'Standard'])
+param swaSku string = 'Free'
 param corsAllowedOrigins string = ''
 param entraIssuer string = ''
 param entraApiClientId string = ''
@@ -80,7 +83,7 @@ module swa './modules/swa.bicep' = {
   name: '${deployment().name}-swa'
   scope: rg
   params: {
-    appInsightsConnectionString: appInsightsConnectionString
+    sku: swaSku
     name: 'web-${baseName}-${environment}'
     location: location
     tags: tags
@@ -90,3 +93,4 @@ module swa './modules/swa.bicep' = {
 output bffFunctionAppName string = bffFunction.outputs.appName
 output bffFunctionAppFqdn string = bffFunction.outputs.defaultHostname
 output webAppUrl string = swa.outputs.appUrl
+output webAppSku string = swa.outputs.sku

@@ -44,7 +44,7 @@ func TestStagingPublishUsesEnvironmentScopedSWANameAndNoInteractiveGrants(t *tes
 	if code := PublishWeb(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d\n%s", code, buf.String())
 	}
-	var tokenName, linkedName string
+	var tokenName string
 	for _, cmd := range opts.Az.(*az.Fake).Captured() {
 		joined := strings.Join(cmd.Args, " ")
 		if strings.Contains(joined, "staticwebapp secrets") {
@@ -58,15 +58,15 @@ func TestStagingPublishUsesEnvironmentScopedSWANameAndNoInteractiveGrants(t *tes
 	}
 	for _, cmd := range opts.Az.(*az.Fake).Ran() {
 		joined := strings.Join(cmd.Args, " ")
-		if strings.Contains(joined, "staticwebapp backends link") {
-			linkedName = cmd.Args[4]
+		if strings.Contains(joined, "staticwebapp backends") {
+			t.Fatalf("staging publish must not link a Static Web App backend: %s", joined)
 		}
 		if strings.Contains(joined, "role assignment") || strings.Contains(joined, "signed-in-user") {
 			t.Fatalf("staging publish attempted interactive grant: %s", joined)
 		}
 	}
-	if tokenName != "web-mw-staging" || linkedName != "web-mw-staging" {
-		t.Fatalf("tokenName=%q linkedName=%q\n%s", tokenName, linkedName, buf.String())
+	if tokenName != "web-mw-staging" {
+		t.Fatalf("tokenName=%q\n%s", tokenName, buf.String())
 	}
 	manifest, err := os.ReadFile(filepath.Join(shellDist, "federation.manifest.json"))
 	if err != nil {
@@ -360,7 +360,7 @@ func TestDeployWebShellFailureBranches(t *testing.T) {
 			t.Fatalf("output = %q", buf.String())
 		}
 	})
-	t.Run("staging missing BFF app", func(t *testing.T) {
+	t.Run("staging missing runtime config", func(t *testing.T) {
 		opts, buf := newStagingPublishOptions(t, func(cmd az.Command) az.Result {
 			joined := strings.Join(cmd.Args, " ")
 			switch {
@@ -371,13 +371,15 @@ func TestDeployWebShellFailureBranches(t *testing.T) {
 			}
 			return az.Result{}
 		})
+		t.Setenv("MEMORYWELL_API_BASE_URL", "")
+		t.Setenv("MEMORYWELL_WEB_ORIGIN", "")
 		opts.setDefaults()
 		shellDist := filepath.Join(opts.Config.Root, "dist", "apps", "web-shell", "browser")
 		writeFile(t, filepath.Join(shellDist, "federation.manifest.prod.json"), `{"mfe1":"__REMOTES_BASE_URL__/mfe1"}`)
-		if code := deployWebShell(context.Background(), opts, "https://cdn.example/remotes", &config.Outputs{}); code != 1 {
+		if code := deployWebShell(context.Background(), opts, "", &config.Outputs{}); code != 1 {
 			t.Fatalf("code = %d, want 1", code)
 		}
-		if !strings.Contains(buf.String(), "BFF function app name is required") {
+		if !strings.Contains(buf.String(), "BFF API base URL is required") {
 			t.Fatalf("output = %q", buf.String())
 		}
 	})
@@ -398,10 +400,6 @@ func TestManifestAndStorageHelperBranches(t *testing.T) {
 	}
 	opts.Log.SetDryRun(false)
 
-	opts.Az = &az.Fake{Handler: func(az.Command) az.Result { return az.Result{ExitCode: 1} }}
-	if code := linkBFF(context.Background(), opts, "web-mw-dev", "bff-missing"); code != 1 {
-		t.Fatalf("linkBFF code = %d, want 1", code)
-	}
 	opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
 		if strings.Contains(strings.Join(cmd.Args, " "), "storage account show") {
 			return az.Result{Stdout: "/scope\n"}

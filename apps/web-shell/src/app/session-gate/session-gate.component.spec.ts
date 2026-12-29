@@ -141,7 +141,8 @@ describe('SessionGateComponent', () => {
 
     const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
     expect(button.textContent).toContain('Retry session');
-    expect(fixture.nativeElement.querySelector('a[href^="/.auth/login/aad"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href="/"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href*="/.auth"]')).toBeNull();
     await fixture.componentInstance.retrySession();
     expect(retry).toHaveBeenCalled();
   });

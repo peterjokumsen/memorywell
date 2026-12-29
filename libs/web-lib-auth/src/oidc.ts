@@ -32,6 +32,7 @@ interface PendingAuthorization {
   codeVerifier: string;
   issuer: string;
   redirectUri: string;
+  returnTo?: string;
 }
 
 const PENDING_KEY = 'mw-oidc-pending';
@@ -155,9 +156,23 @@ export function clearPendingAuthorization(): void {
   sessionStore()?.removeItem(PENDING_KEY);
 }
 
+export function safeReturnTo(value: string | undefined): string {
+  const candidate = (value ?? '').trim();
+  if (
+    candidate.startsWith('/') &&
+    !candidate.startsWith('//') &&
+    !candidate.includes('\\') &&
+    !/[\r\n]/.test(candidate)
+  ) {
+    return candidate;
+  }
+  return '/dashboard';
+}
+
 export async function buildAuthorizationRequest(
   config: OidcConfig,
   discovery: OidcDiscovery,
+  returnTo = '/dashboard',
 ): Promise<{ url: string; pending: PendingAuthorization }> {
   const pair = await createPkcePair();
   const pending: PendingAuthorization = {
@@ -166,6 +181,7 @@ export async function buildAuthorizationRequest(
     codeVerifier: pair.verifier,
     issuer: discovery.issuer,
     redirectUri: defaultRedirectUri(config),
+    returnTo: safeReturnTo(returnTo),
   };
   const params = new URLSearchParams({
     response_type: 'code',

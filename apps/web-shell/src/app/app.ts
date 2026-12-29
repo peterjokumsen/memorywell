@@ -129,6 +129,7 @@ const SIGN_OUT_ICON =
                 class="mw-button mw-button--text sign-out-link"
                 aria-label="Sign out"
                 [href]="signOutHref"
+                (click)="signOut($event)"
               >
                 <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                   <path [attr.d]="signOutIcon" />
@@ -281,6 +282,11 @@ export class App {
   readonly activeChronicleId = this.session.activeChronicleId;
 
   readonly signOutHref = this.auth.signOutHref;
+
+  async signOut(event: Event): Promise<void> {
+    event.preventDefault();
+    await this.auth.logout();
+  }
   readonly isLockedRecipient = computed(
     () => this.auth.state() === 'ready' && isRecipientRole(this.auth.currentRole()),
   );

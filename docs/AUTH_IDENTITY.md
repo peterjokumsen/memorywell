@@ -12,6 +12,7 @@ Set these non-secret values through deployment app settings/environment:
 | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `ENTRA_EXTERNAL_ID_ISSUER`    | Exact External ID v2 issuer, e.g. `https://<tenant>.ciamlogin.com/<tenant-id>/v2.0`                   |
 | `ENTRA_API_CLIENT_ID`         | API audience (API app registration client ID / App ID URI audience)                                   |
+| `ENTRA_SPA_CLIENT_ID`         | Public SPA app registration client ID (browser Authorization Code + PKCE; no secret)                  |
 | `ENTRA_TENANT_ID`             | Expected tenant ID (validated against `tid`)                                                          |
 | `ENTRA_JWKS_URI`              | Optional explicit JWKS URI; otherwise discovered from `<issuer>/.well-known/openid-configuration`     |
 | `ENTRA_DISCOVERY_URL`         | Optional explicit OIDC discovery URL                                                                  |
@@ -29,8 +30,14 @@ membership remains authoritative on every request.
 
 ## Browser OIDC
 
-Production static hosting injects `window.__MEMORYWELL_CONFIG__` (or a
-`memorywell-config` meta tag JSON) with an `auth` object:
+`memwell publish web` generates environment-specific `/memorywell-config.js`
+(from the staged web build, never mutating source build output) which sets
+`window.__MEMORYWELL_CONFIG__` before Angular boots. The config is produced from
+provision outputs (`bff.functionAppFqdn`, `functions.webAppUrl`) or explicit
+`MEMORYWELL_API_BASE_URL` / `MEMORYWELL_WEB_ORIGIN` HTTPS-origin overrides plus
+the non-secret `ENTRA_EXTERNAL_ID_ISSUER`, `ENTRA_API_CLIENT_ID` and
+`ENTRA_SPA_CLIENT_ID` variables; missing/invalid/non-HTTPS/wildcard values fail
+publish closed. The generated object contains an `auth` object:
 
 ```json
 {
@@ -48,9 +55,14 @@ Production static hosting injects `window.__MEMORYWELL_CONFIG__` (or a
 
 The SPA performs Authorization Code + PKCE (S256) with state/nonce validation,
 stores access tokens only in session memory/sessionStorage for the browser
-session, attaches `Authorization: Bearer` to API calls and handles redirect and
-logout. Without an `auth` configuration (local synthetic dev/tests) it keeps
-same-origin `/api/session` cookie behaviour. Tokens are never logged.
+session, preserves a safe internal return path across the redirect, attaches
+`Authorization: Bearer` to direct API calls at the configured `apiBaseUrl`,
+and logs out through the provider `end_session_endpoint` using the configured
+post-logout redirect. It does not use SWA `/.auth` login/logout routes,
+SWA-linked `/api` proxying or platform identity headers. Without an `auth`
+configuration it only supports local mocked/dev runtime behavior: sign-in fails
+closed with a configuration message rather than falling back to platform auth.
+Tokens are never logged or persisted outside the browser session store.
 
 ## Tenant and consent setup (owner-approved)
 
@@ -58,10 +70,14 @@ same-origin `/api/session` cookie behaviour. Tokens are never logged.
    staging/production) using supported identity tooling; do not reuse the
    workforce tenant or paid M2M/premium add-ons.
 2. Register a public SPA client (authorization code + PKCE, exact redirect/logout
-   URIs) and an API app registration exposing delegated contributor scopes plus
-   `access_as_user` for the browser.
-3. Configure API audience/authority/environment app settings and the browser
-   runtime config; keep environment identifiers isolated.
+   URI `https://<web-host>/`; no client secret) and an API app registration
+   exposing delegated contributor scopes plus `access_as_user` for the browser.
+3. Configure API audience/authority/environment app settings
+   (`ENTRA_EXTERNAL_ID_ISSUER`, `ENTRA_API_CLIENT_ID`) and SPA client
+   (`ENTRA_SPA_CLIENT_ID`), `CORS_ALLOWED_ORIGINS=https://<web-host>` and the
+   optional explicit publish overrides; keep environment identifiers isolated.
+   The publish step generates the browser runtime config and fails closed when
+   config is missing or invalid.
 4. Contributors consent in the web UI by choosing a chronicle and least-privilege
    scopes. Grants are stored in `integrationGrants`, listed and revoked through
    `/api/v1/grants`; external clients cannot create/revoke grants and receive
@@ -70,7 +86,9 @@ same-origin `/api/session` cookie behaviour. Tokens are never logged.
 5. Revocation/expiry takes effect on the next request; live membership and
    privacy visibility are re-checked each time.
 
-Live tenant creation/configuration, identity migration and consent verification
-require explicit owner approval. Existing dev data mappings must be exported
+The staging lifecycle workflow passes non-secret Entra/MCP/SPA client IDs from
+GitHub environment variables; values are not committed. Live tenant
+creation/configuration, identity migration and consent verification require
+explicit owner approval. Existing dev data mappings must be exported
 and reconciled against verified `(iss, sub)` pairs; never match by email or
 display name.
